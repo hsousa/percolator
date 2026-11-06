@@ -1,7 +1,7 @@
 import Foundation
 
 /// One capability the worker may advertise and the check that decides it. Later tasks register theirs (framebuffer,
-/// rotation, accessibility, axSettings, hid) next to the ops that implement them.
+/// rotation, accessibility, axSettings, hid, keyboard) next to the ops that implement them.
 public struct CapabilityProbe: Sendable {
     public let name: String
     public let check: @Sendable (LoadedFrameworks?) -> Bool
@@ -14,7 +14,7 @@ public struct CapabilityProbe: Sendable {
 
 public enum Capabilities {
     /// Every name a worker may advertise.
-    public static let names: Set<String> = ["framebuffer", "rotation", "accessibility", "axSettings", "hid"]
+    public static let names: Set<String> = ["framebuffer", "rotation", "accessibility", "axSettings", "hid", "keyboard"]
 
     /// The names whose probe passes. `loader` runs once; a nil result (frameworks missing) is passed to every probe.
     public static func probe(

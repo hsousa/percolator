@@ -133,11 +133,63 @@ import PercolatorProtocol
     @Test func everySimulatorRequestNamesItsSession() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
-        let simulatorSamples = Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }
-        #expect(simulatorSamples.count == 16)
+        let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
+        #expect(simulatorSamples.count == 19)
+        // Every simulator kind of `samples` is among them (none missed).
+        let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
+        #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
         for request in simulatorSamples {
             #expect(request.simulatorSessionID == rig.mine.id, "\(request.method)")
         }
+    }
+
+    /// The agent simulator tools (#291): the allowed kinds of its own session pass the scope (this rig has no simulator
+    /// service, so they fail as unavailable, or `openTab` opens a tab); the others are denied even for its own session.
+    @Test func ownSessionSimulatorRequestsPassTheScopeOnlyForAllowedKinds() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let samples = Self.simulatorSamples(rig.mine.id, agent: nil)
+        #expect(Set(samples.map(\.method)).isSuperset(of: Self.allowedSimulatorMethods))
+        for request in samples {
+            let response = await scoped(rig, request)
+            if Self.allowedSimulatorMethods.contains(request.method) {
+                if case .failure(let error) = response {
+                    #expect(!error.message.contains("not allowed for this tool"), "\(request.method)")
+                }
+            } else {
+                expectDenied(response, "\(request.method)")
+            }
+        }
+        #expect(await rig.f.store.session(rig.mine.id)?.simulatorTabs?.count == 1)
+    }
+
+    @Test func simulatorRequestsForAnotherSessionAreDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let before = await rig.f.store.snapshot
+        for request in Self.simulatorSamples(rig.other.id, agent: nil) {
+            expectDenied(await scoped(rig, request), "\(request.method)")
+        }
+        #expect(await rig.f.store.snapshot == before)
+    }
+
+    /// Tool connections skip the read loop's `simulatorRefusal`, so the allowlist itself checks a screenshot's `attachTo`:
+    /// only an agent of the scope's session.
+    @Test func aScreenshotAttachedToAnAgentOutsideItsSessionIsDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        func screenshot(_ agent: AgentID) -> Request {
+            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.mine.id, udid: "UDID", attachTo: agent))
+        }
+        let own = await scoped(rig, screenshot(rig.scope.agentID))
+        guard case .failure(let error) = own else { Issue.record("expected unavailable, got \(own)"); return }
+        #expect(error.code == .simulatorUnavailable)
+        let foreign = try #require(rig.other.agents.first?.id)
+        expectDenied(await scoped(rig, screenshot(foreign)), "other session's agent")
+        expectDenied(await scoped(rig, screenshot(AgentID(host: ManagerFixture.host, local: "nobody"))), "unknown agent")
+        // Named under the other session with its own agent: still the wrong session.
+        let elsewhere = Request.simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.other.id, udid: "UDID", attachTo: foreign))
+        expectDenied(await scoped(rig, elsewhere), "other session")
     }
 
     /// `host.setSetting` is host-level, never a scoped (tool) request: denied before anything is written.
@@ -262,26 +314,43 @@ import PercolatorProtocol
             .portOpen(PortOpenParams(port: 80)),
             .portClose(PortCloseParams(streamID: 0x8000_0001)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
+        ] + simulatorSamples(rig.other.id, agent: nil)
+    }
+
+    /// Every `simulator.*` request kind once, naming `session` (`attachTo` = `agent`).
+    static func simulatorSamples(_ session: SessionID, agent: AgentID?) -> [Request] {
+        let device = SimulatorDeviceParams(sessionID: session, udid: "UDID")
+        return [
             .simulatorList(SessionTarget(sessionID: session)),
-            .simulatorBoot(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
-            .simulatorShutdown(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
-            .simulatorAttach(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
-            .simulatorDetach(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorBoot(device),
+            .simulatorShutdown(device),
+            .simulatorAttach(device),
+            .simulatorDetach(device),
             .simulatorControl(SimulatorControlParams(sessionID: session, udid: "UDID", setting: .appearance, value: "dark")),
             .simulatorInput(SimulatorInputParams(sessionID: session, udid: "UDID", seq: 1, events: [])),
-            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "UDID", attachTo: nil)),
+            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "UDID", attachTo: agent)),
             .simulatorSubscribe(SessionTarget(sessionID: session)),
             .simulatorUnsubscribe(SessionTarget(sessionID: session)),
-            .simulatorRecover(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorRecover(device),
             .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "UDID", button: .home)),
-            .simulatorRotate(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
-            .simulatorErase(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorRotate(device),
+            .simulatorErase(device),
             .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session)),
             .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: session.host, local: "t"), udid: "UDID")),
+            .simulatorUITree(device),
+            .simulatorApp(SimulatorAppParams(sessionID: session, udid: "UDID", action: .launch, value: "com.apple.Preferences")),
+            .simulatorText(SimulatorTextParams(sessionID: session, udid: "UDID", text: "hi")),
         ]
     }
 
-    static let kindCount = 108
+    /// The `simulator.*` kinds a tool may send for its own session (spec #291); the rest stay denied.
+    static let allowedSimulatorMethods: Set<String> = [
+        "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.input",
+        "simulator.button", "simulator.control", "simulator.screenshot", "simulator.uiTree", "simulator.app", "simulator.text",
+        "simulator.openTab",
+    ]
+
+    static let kindCount = 111
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -395,6 +464,9 @@ import PercolatorProtocol
         case .simulatorErase: 105
         case .simulatorOpenTab: 106
         case .simulatorSetTabDevice: 107
+        case .simulatorUITree: 108
+        case .simulatorApp: 109
+        case .simulatorText: 110
         }
     }
 }

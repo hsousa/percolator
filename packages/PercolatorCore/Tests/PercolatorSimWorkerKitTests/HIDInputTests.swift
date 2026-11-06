@@ -56,12 +56,15 @@ final class FakeHIDProvider: HIDTransportProvider, @unchecked Sendable {
     private var makes = 0
     let hid: Bool
     let rotation: Bool
+    let keyboard: Bool
     let transport: FakeTransport
     let makeError: HIDError?
 
-    init(hid: Bool = true, rotation: Bool = true, transport: FakeTransport = FakeTransport(), makeError: HIDError? = nil) {
+    init(hid: Bool = true, rotation: Bool = true, keyboard: Bool = true, transport: FakeTransport = FakeTransport(),
+         makeError: HIDError? = nil) {
         self.hid = hid
         self.rotation = rotation
+        self.keyboard = keyboard
         self.transport = transport
         self.makeError = makeError
     }
@@ -70,6 +73,7 @@ final class FakeHIDProvider: HIDTransportProvider, @unchecked Sendable {
 
     func isHIDAvailable(_ frameworks: LoadedFrameworks?) -> Bool { hid }
     func isRotationAvailable(_ frameworks: LoadedFrameworks?) -> Bool { rotation }
+    func isKeyboardAvailable(_ frameworks: LoadedFrameworks?) -> Bool { hid && keyboard }
 
     func makeTransport(udid: String, developerDir: String) async throws -> any HIDTransport {
         lock.withLock { makes += 1 }
@@ -358,7 +362,7 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
 
     @Test func helloAdvertisesHIDAndRotation() async {
         let hello = await table(FakeHIDProvider()).handle(WorkerRequest(id: 1, op: "hello"))
-        #expect(hello.result?["capabilities"] == "hid,rotation")
+        #expect(hello.result?["capabilities"] == "hid,keyboard,rotation")
         #expect(hello.result?["orientation"] == "portrait")
     }
 
@@ -468,6 +472,44 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
         #expect(await ops.handle(touch(2, "down", "0.5", "0.25")).message == "hid timed out") // queued: dropped
         transport.openGate()
         #expect(await ops.handle(request(3, "button", ["name": "lock"])).ok)
+        #expect(transport.events == [.button(.home), .button(.lock)])
+    }
+
+    private func textDeadlines(_ text: Duration) -> HIDDeadlines {
+        HIDDeadlines(touch: .milliseconds(100), button: .milliseconds(100), rotate: .milliseconds(100), text: text,
+                     keystroke: .zero)
+    }
+
+    @Test func timedOutKeysBehindAStalledEventAreDroppedWhole() async {
+        let transport = FakeTransport()
+        let ops = table(FakeHIDProvider(transport: transport), deadlines: textDeadlines(.milliseconds(100)))
+        #expect(await ops.handle(touch(1, "down", "0.5", "0.25")).ok)
+        transport.stall()
+        #expect(await ops.handle(touch(2, "move", "0.6", "0.25")).message == "hid timed out") // delivered, stalled
+        #expect(await ops.handle(request(3, "text", ["text": "Hi"])).message == "hid timed out") // queued: dropped
+        transport.openGate()
+        #expect(await ops.handle(touch(4, "up", "0.8", "0.25")).ok)
+        #expect(transport.events == [
+            .touch(.down, x: 0.5, y: 0.25, pointer: 0), .touch(.move, x: 0.6, y: 0.25, pointer: 0),
+            .touch(.up, x: 0.8, y: 0.25, pointer: 0),
+        ])
+    }
+
+    @Test func cancelledKeysBehindAStalledEventAreDroppedWhole() async {
+        let transport = FakeTransport()
+        let controller = HIDController(provider: FakeHIDProvider(transport: transport), developerDir: LazyString { "/dev" },
+                                       deadlines: textDeadlines(.seconds(30)))
+        transport.stall()
+        let stalled = Task { try await controller.button(udid: hidUDID, .home) }
+        #expect(await eventually { transport.events.count == 1 })
+        let typing = Task { try await controller.type(udid: hidUDID, [KeyStroke(usage: 4)]) }
+        #expect(await eventually { await controller.queuedOps == 1 })
+        typing.cancel()
+        _ = await typing.result
+        stalled.cancel()
+        _ = await stalled.result
+        transport.openGate()
+        try? await controller.button(udid: hidUDID, .lock)
         #expect(transport.events == [.button(.home), .button(.lock)])
     }
 

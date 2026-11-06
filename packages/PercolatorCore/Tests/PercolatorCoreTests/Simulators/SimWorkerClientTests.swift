@@ -405,6 +405,15 @@ import Testing
         #expect(timeouts.hello > DeveloperDirectory.timeout + SDKIdentity.queryTimeout * 3)
         // frame: the worker answers "frame timed out" before the client gives up on it.
         #expect(Duration.milliseconds(SimWorkerTimeouts.maxFrameTimeoutMs) < timeouts.duration(for: "frame"))
+        // text: the worker's own deadline for the longest accepted op (every character and key a stroke).
+        let deadlines = HIDDeadlines.standard
+        #expect(timeouts.duration(for: "text") > deadlines.text + deadlines.keystroke * TextOpArgs.maxStrokes)
+        #expect(SimulatorService.maxTextCharacters == TextOpArgs.maxCharacters)
+        #expect(SimulatorService.maxTextKeys == TextOpArgs.maxKeys)
+        #expect(SimulatorService.textKeys == Set(KeyboardKey.allCases.map(\.rawValue)))
+        // uiTree: the whole walk, then one last request's wait.
+        #expect(timeouts.duration(for: "uiTree") > .seconds(AXTreeReader.walkBudget) + .seconds(2))
+        #expect(timeouts.duration(for: "uiTree") >= .seconds(15))
     }
 
     @Test func frameTimeoutsAreClampedBelowTheClientBudget() {

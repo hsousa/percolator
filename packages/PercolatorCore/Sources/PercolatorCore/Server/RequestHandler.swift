@@ -103,7 +103,7 @@ public struct RequestHandler: RequestHandling {
     /// anything is looked up or changed.
     public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?) async -> Response {
         if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
-        return await route(request, connection: connection, isRemote: isRemote)
+        return await route(request, connection: connection, isRemote: isRemote, isTool: scope != nil)
     }
 
     public func connectionEnded(_ connection: UUID) async {
@@ -111,7 +111,8 @@ public struct RequestHandler: RequestHandling {
         await simulators?.connectionEnded(connection)
     }
 
-    private func route(_ request: Request, connection: UUID?, isRemote: Bool) async -> Response {
+    /// `isTool`: a scoped (`.tool`) connection (its simulator attach starts no frame ring).
+    private func route(_ request: Request, connection: UUID?, isRemote: Bool, isTool: Bool = false) async -> Response {
         do {
             switch request {
             case .hello(let hello):
@@ -166,8 +167,9 @@ public struct RequestHandler: RequestHandling {
             case .slotsPrioritize, .slotsCancel:
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
-                .simulatorInput, .simulatorScreenshot, .simulatorRecover, .simulatorButton, .simulatorRotate, .simulatorErase:
-                return try await handleSimulator(request, connection: connection, isRemote: isRemote)
+                .simulatorInput, .simulatorScreenshot, .simulatorRecover, .simulatorButton, .simulatorRotate, .simulatorErase,
+                .simulatorUITree, .simulatorApp, .simulatorText:
+                return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
             case .terminalOpen(let params):
@@ -264,8 +266,10 @@ public struct RequestHandler: RequestHandling {
 
     /// The allowlist of a scoped (`.tool`) connection. Default deny: a request kind not listed here, including any added
     /// later, is refused. Allowed: `browser.open` in its own session; `layout.apply` on its own session whose ops (at
-    /// least one) all close browser tabs that session holds now; read-only `diff.file`/`files.*` of its own session.
+    /// least one) all close browser tabs that session holds now; read-only `diff.file`/`files.*` of its own session; the
+    /// agent simulator tools' requests (`allowsSimulator`).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
+        if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
         switch request {
         case .browserOpen(let params):
             return params.sessionID == scope.sessionID
@@ -287,11 +291,32 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// `simulator.*` requests (`route` hands over only those). Plain request/response; tool scopes never reach this
-    /// (`allows` names none).
+    /// A scoped connection's `simulator.*` (#291): list, boot, shutdown, attach, detach, input, button, control,
+    /// screenshot, uiTree, app, text, openTab, each naming the scope's session. A screenshot's `attachTo` agent must be in
+    /// that session too (tool connections skip the read loop's `simulatorRefusal`). Subscribe/unsubscribe (server
+    /// streams), recover, rotate, erase, setTabDevice stay denied.
+    private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
+        guard request.simulatorSessionID == scope.sessionID else { return false }
+        switch request {
+        case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorInput, .simulatorButton,
+             .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorOpenTab:
+            return true
+        case .simulatorScreenshot(let params):
+            guard let agent = params.attachTo else { return true }
+            return await store.session(containingAgent: agent)?.id == scope.sessionID
+        default:
+            return false
+        }
+    }
+
+    /// `simulator.*` requests (`route` hands over only those). Plain request/response. A tool (scoped) connection reaches
+    /// this only for what `allowsSimulator` names; its connection id is the holder like any client's (attach holds the
+    /// device for it, `connectionEnded` releases it).
     /// `simulator.attach` hands the ring name to local connections only (`wantsRing: !isRemote`): a remote peer can't
-    /// map this Mac's shared memory, and the name is never sent off the host.
-    private func handleSimulator(_ request: Request, connection: UUID?, isRemote: Bool) async throws -> Response {
+    /// map this Mac's shared memory, and the name is never sent off the host. A tool connection's attach starts no ring
+    /// (`startsRing: false`: it never reads frames, so its hold must not keep the worker's frame pump running); remote
+    /// UI connections still start it (their encode lane reads it).
+    private func handleSimulator(_ request: Request, connection: UUID?, isRemote: Bool, isTool: Bool) async throws -> Response {
         guard let simulators else { return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available")) }
         switch request {
         case .simulatorList: return .simulators(try await simulators.list())
@@ -300,7 +325,8 @@ public struct RequestHandler: RequestHandling {
         case .simulatorAttach(let params):
             // The stream id is allocated only after a successful attach (garbage udids never grow the stream map). A
             // connection-less call (in-process tests) gets a throwaway connection id.
-            var attached = try await simulators.attach(params, holder: connection ?? SimulatorService.noConnection, wantsRing: !isRemote)
+            var attached = try await simulators.attach(params, holder: connection ?? SimulatorService.noConnection,
+                                                       wantsRing: !isRemote && !isTool, startsRing: !isTool)
             attached.streamID = await simulatorStreamID(connection ?? UUID(), params.udid, params.sessionID)
             return .simulatorAttached(attached)
         // Drops only this connection's hold; the last hold detaches (`connectionEnded` drops the rest).
@@ -314,6 +340,11 @@ public struct RequestHandler: RequestHandling {
         case .simulatorRotate(let params): _ = try await simulators.rotate(params, connection: connection ?? SimulatorService.noConnection)
         case .simulatorErase(let params): try await simulators.erase(params)
         case .simulatorRecover(let params): try await simulators.recover(params, connection: connection ?? SimulatorService.noConnection)
+        // Agent tools (#291): uiTree/text need this connection's hold like input; app needs a booted device only.
+        case .simulatorUITree(let params):
+            return .simulatorUITree(try await simulators.uiTree(params, connection: connection ?? SimulatorService.noConnection))
+        case .simulatorText(let params): try await simulators.text(params, connection: connection ?? SimulatorService.noConnection)
+        case .simulatorApp(let params): try await simulators.app(params)
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator request"))
         }
         return .accepted

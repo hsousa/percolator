@@ -138,3 +138,61 @@ public struct SimulatorState: Codable, Hashable, Sendable {
         self.sessionID = sessionID; self.devices = devices; self.attached = attached
     }
 }
+
+/// One accessibility element of a device's UI tree. Frame is normalised 0–1 in the displayed orientation. Added in 68 (#291).
+public struct SimulatorUIElement: Codable, Hashable, Sendable {
+    public var role: String
+    public var label: String?
+    public var value: String?
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+    public var enabled: Bool
+    public init(role: String, label: String? = nil, value: String? = nil, x: Double, y: Double, w: Double, h: Double, enabled: Bool) {
+        self.role = role; self.label = label; self.value = value
+        self.x = x; self.y = y; self.w = w; self.h = h; self.enabled = enabled
+    }
+}
+
+/// `simulator.uiTree`'s answer: the screen size in points and its elements. Added in 68 (#291).
+public struct SimulatorUITree: Codable, Hashable, Sendable {
+    public var width: Int
+    public var height: Int
+    public var elements: [SimulatorUIElement]
+    public init(width: Int, height: Int, elements: [SimulatorUIElement]) {
+        self.width = width; self.height = height; self.elements = elements
+    }
+}
+
+/// What `simulator.app` does with its `value`. Strict: an unknown value fails the request decode. Added in 68 (#291).
+public enum SimulatorAppAction: String, Codable, Hashable, Sendable, CaseIterable {
+    /// `value` = bundle id.
+    case launch
+    /// `value` = bundle id.
+    case terminate
+    /// `value` = URL.
+    case openURL
+}
+
+/// `simulator.app`'s params; answered `.accepted`. Added in 68 (#291).
+public struct SimulatorAppParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var action: SimulatorAppAction
+    public var value: String
+    public init(sessionID: SessionID, udid: String, action: SimulatorAppAction, value: String) {
+        self.sessionID = sessionID; self.udid = udid; self.action = action; self.value = value
+    }
+}
+
+/// `simulator.text`'s params: type `text`, then press `keys` (names as the daemon validates them); answered `.accepted`. Added in 68 (#291).
+public struct SimulatorTextParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var text: String
+    public var keys: [String]?
+    public init(sessionID: SessionID, udid: String, text: String, keys: [String]? = nil) {
+        self.sessionID = sessionID; self.udid = udid; self.text = text; self.keys = keys
+    }
+}

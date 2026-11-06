@@ -273,6 +273,9 @@ extension Request {
         case .simulatorRecover(let params), .simulatorRotate(let params), .simulatorErase(let params): params.sessionID
         case .simulatorButton(let params): params.sessionID
         case .simulatorOpenTab(let params): params.sessionID
+        case .simulatorUITree(let params): params.sessionID
+        case .simulatorApp(let params): params.sessionID
+        case .simulatorText(let params): params.sessionID
         case .simulatorSetTabDevice(let params): params.sessionID
         default: nil
         }

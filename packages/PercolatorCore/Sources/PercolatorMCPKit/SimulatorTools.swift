@@ -1,0 +1,453 @@
+import Foundation
+import PercolatorProtocol
+
+/// The simulator tools (#291): see, touch and type into an iOS simulator of this Mac, shown in the session's simulator
+/// tab. Coordinates are normalised 0–1 of the displayed screen (origin top left), the space `simulator_ui_tree` prints.
+/// Every argument is checked here (a bad one never reaches the daemon); the daemon validates again and its refusal is the
+/// tool's error text. `udid` is optional everywhere but `simulator_close` (a shutdown is never guessed): omitted = the
+/// one booted simulator (none or several → an error naming `simulator_list`).
+public enum SimulatorTools {
+    public static let all: [ToolDefinition] = [
+        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app,
+    ]
+
+    static let maxTextLength = 1000
+    static let maxKeys = 100
+    static let keyNames = ["return", "delete", "tab", "escape", "space", "left", "right", "up", "down"]
+    static let defaultSwipeMilliseconds = 300
+    static let maxSwipeMilliseconds = 5000
+    /// Moves between a swipe's down and up: about one per 20 ms, at least 2, at most 60.
+    static func swipeMoveCount(durationMs: Int) -> Int { min(60, max(2, durationMs / 20)) }
+    static let maxValueLength = 2048
+    static let maxUDIDLength = 64
+
+    /// How a swipe waits between its batches (tests pass a no-op).
+    typealias Sleeper = SimulatorSleeper
+    static let realSleep: Sleeper = { try await Task.sleep(for: $0) }
+
+    // MARK: tools
+
+    static let list = ToolDefinition(
+        name: "simulator_list",
+        description: """
+            List this Mac's iOS simulators, one per line: udid, name, (runtime), state (Booted, Shutdown, …). The other \
+            simulator tools take a udid from here; omitted, they use the one booted simulator.
+            """,
+        inputSchema: schema([:])
+    ) { arguments, context in
+        _ = try Arguments(arguments, allowed: [])
+        return ToolResult(text: SimulatorFormat.devices(try await context.simulators()))
+    }
+
+    static let open = ToolDefinition(
+        name: "simulator_open",
+        description: """
+            Boot an iOS simulator if it isn't booted (waits until it is), and show it in this Percolator session's \
+            simulator tab next to the conversation. Returns the device line (udid, name, runtime, state). Without udid it \
+            uses the one booted simulator: a shut-down simulator needs its udid from simulator_list to be booted. Booting \
+            may take a while: if the answer says it is still booting, call simulator_open again to keep waiting.
+            """,
+        inputSchema: schema(["udid": udidProperty])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["udid"])
+        let udid = try await resolve(args, context)
+        let device = try await context.openSimulator(udid: udid)
+        return ToolResult(text: "Opened \(SimulatorFormat.device(device)), shown in this session's simulator tab.")
+    }
+
+    static let close = ToolDefinition(
+        name: "simulator_close",
+        description: """
+            Shut an iOS simulator down (its tab stays open). udid is required (from simulator_list): a simulator is never \
+            shut down by guess. Returns a confirmation line.
+            """,
+        inputSchema: schema(["udid": closeUDIDProperty], required: ["udid"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["udid"])
+        guard args.values["udid"] != nil else {
+            throw ToolError("simulator_close needs the udid of the simulator to shut down (simulator_list lists them).")
+        }
+        let udid = try await resolve(args, context)
+        try await context.closeSimulator(udid: udid)
+        return ToolResult(text: "Shut down \(udid).")
+    }
+
+    static let screenshot = ToolDefinition(
+        name: "simulator_screenshot",
+        description: """
+            Capture a booted simulator's screen. Returns a PNG image (scaled down when large) and a line with its pixel size. \
+            To tap something, prefer simulator_ui_tree's coordinates; on the image, x and y are fractions of its width and height.
+            """,
+        inputSchema: schema(["udid": udidProperty])
+    ) { arguments, context in
+        let udid = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
+        let captured = try await context.simulatorScreenshot(udid: udid)
+        let fitted = ScreenshotFitter.fitted(captured)
+        let png = fitted ?? captured
+        let size = SimulatorFormat.pngSize(png).map { " \($0.width)x\($0.height) pixels" } ?? ""
+        let scaled = fitted == nil ? "" : SimulatorFormat.pngSize(captured).map {
+            ", scaled down from \($0.width)x\($0.height) to fit the image size limit"
+        } ?? ", scaled down to fit the image size limit"
+        return ToolResult(text: "Screenshot of \(udid)\(size)\(scaled).", images: [ToolImage(data: png, mimeType: "image/png")])
+    }
+
+    static let tap = ToolDefinition(
+        name: "simulator_tap",
+        description: """
+            Tap a booted simulator's screen at (x, y), fractions 0-1 of the screen with the origin top left (the tap=(x,y) \
+            simulator_ui_tree prints). Returns a confirmation line; check the result with simulator_screenshot or \
+            simulator_ui_tree.
+            """,
+        inputSchema: schema(["x": fractionProperty("Horizontal position, 0 (left) to 1 (right)."),
+                             "y": fractionProperty("Vertical position, 0 (top) to 1 (bottom)."), "udid": udidProperty],
+                            required: ["x", "y"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["x", "y", "udid"])
+        let x = try args.fraction("x"), y = try args.fraction("y")
+        let udid = try await resolve(args, context)
+        try await context.simulatorTouch(udid: udid, events: [
+            SimulatorTouch(phase: .down, x: x, y: y, pointer: 0), SimulatorTouch(phase: .up, x: x, y: y, pointer: 0),
+        ])
+        return ToolResult(text: "Tapped (\(SimulatorFormat.number(x)), \(SimulatorFormat.number(y))) on \(udid).")
+    }
+
+    static let swipe = makeSwipe(sleep: realSleep)
+
+    /// `simulator_swipe` with its waits through `sleep` (tests).
+    static func makeSwipe(sleep: @escaping Sleeper) -> ToolDefinition {
+        ToolDefinition(
+            name: "simulator_swipe",
+            description: """
+                Drag one finger across a booted simulator's screen from (x1, y1) to (x2, y2), fractions 0-1 with the origin \
+                top left, over durationMs milliseconds (default 300, at most 5000). To scroll down a list (see what is below), \
+                swipe upward, e.g. from y 0.7 to y 0.3. Returns a confirmation line.
+                """,
+            inputSchema: schema([
+                "x1": fractionProperty("Start, horizontal 0-1."), "y1": fractionProperty("Start, vertical 0-1."),
+                "x2": fractionProperty("End, horizontal 0-1."), "y2": fractionProperty("End, vertical 0-1."),
+                "durationMs": .object(["type": .string("integer"), "minimum": .number(0),
+                                       "maximum": .number(Double(maxSwipeMilliseconds)),
+                                       "description": .string("How long the drag takes, in milliseconds (default 300).")]),
+                "udid": udidProperty,
+            ], required: ["x1", "y1", "x2", "y2"])
+        ) { arguments, context in
+            let args = try Arguments(arguments, allowed: ["x1", "y1", "x2", "y2", "durationMs", "udid"])
+            let start = (x: try args.fraction("x1"), y: try args.fraction("y1"))
+            let end = (x: try args.fraction("x2"), y: try args.fraction("y2"))
+            let duration = try args.integer("durationMs", in: 0...maxSwipeMilliseconds) ?? defaultSwipeMilliseconds
+            let udid = try await resolve(args, context)
+            try await performSwipe(udid: udid, from: start, to: end, durationMs: duration, context: context, sleep: sleep)
+            let from = "(\(SimulatorFormat.number(start.x)), \(SimulatorFormat.number(start.y)))"
+            let to = "(\(SimulatorFormat.number(end.x)), \(SimulatorFormat.number(end.y)))"
+            return ToolResult(text: "Swiped from \(from) to \(to) over \(duration) ms on \(udid).")
+        }
+    }
+
+    /// The batches of one swipe: `[down]`, then each move alone, spaced evenly over `durationMs`, then `[up]` at the end
+    /// point. A failure or cancellation after the down still lifts the finger (best effort, its own task) so the device
+    /// never keeps a touch down; the first error is thrown.
+    static func swipeBatches(from start: (x: Double, y: Double), to end: (x: Double, y: Double), durationMs: Int) -> [[SimulatorTouch]] {
+        let moves = swipeMoveCount(durationMs: durationMs)
+        var batches = [[SimulatorTouch(phase: .down, x: start.x, y: start.y, pointer: 0)]]
+        for step in 1...moves {
+            let t = Double(step) / Double(moves)
+            batches.append([SimulatorTouch(phase: .move, x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t, pointer: 0)])
+        }
+        batches.append([SimulatorTouch(phase: .up, x: end.x, y: end.y, pointer: 0)])
+        return batches
+    }
+
+    /// The whole swipe is one `simulatorGesture` (one input section in the context: nothing interleaves).
+    private static func performSwipe(
+        udid: String, from start: (x: Double, y: Double), to end: (x: Double, y: Double), durationMs: Int,
+        context: any ToolContext, sleep: @escaping Sleeper
+    ) async throws {
+        let batches = swipeBatches(from: start, to: end, durationMs: durationMs)
+        let spacing = Duration.milliseconds(durationMs) / (batches.count - 2)
+        try await context.simulatorGesture(udid: udid, batches: batches, spacing: spacing, sleep: sleep)
+    }
+
+    static let type = ToolDefinition(
+        name: "simulator_type",
+        description: """
+            Type into the focused field of a booted simulator (tap the field first): `text` (printable ASCII, tabs and \
+            line breaks, at most 1000 characters), then press `keys` in order (return, delete, tab, escape, space, left, \
+            right, up, down; at most 100). Returns a confirmation line.
+            """,
+        inputSchema: schema([
+            "text": .object(["type": .string("string"), "description": .string("What to type (US keyboard, ASCII).")]),
+            "keys": .object(["type": .string("array"),
+                             "items": .object(["type": .string("string"), "enum": .array(keyNames.map { .string($0) })]),
+                             "description": .string("Keys to press after the text, in order.")]),
+            "udid": udidProperty,
+        ])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["text", "keys", "udid"])
+        let text = try args.optionalString("text") ?? ""
+        try validateText(text)
+        let keys = try args.optionalStrings("keys") ?? []
+        guard keys.count <= maxKeys else { throw ToolError("keys holds at most \(maxKeys) keys") }
+        if let bad = keys.first(where: { !keyNames.contains($0) }) {
+            throw ToolError("Unknown key \"\(SimulatorFormat.sanitized(bad, max: 40))\": keys must be among \(keyNames.joined(separator: ", "))")
+        }
+        guard !text.isEmpty || !keys.isEmpty else { throw ToolError("Pass text to type, keys to press, or both") }
+        let udid = try await resolve(args, context)
+        try await context.simulatorText(udid: udid, text: text, keys: keys)
+        var parts: [String] = []
+        if !text.isEmpty { parts.append("Typed \(text.count) character\(text.count == 1 ? "" : "s")") }
+        if !keys.isEmpty { parts.append("\(parts.isEmpty ? "Pressed" : "pressed") \(keys.joined(separator: ", "))") }
+        return ToolResult(text: parts.joined(separator: " and ") + " on \(udid).")
+    }
+
+    /// The daemon's text rule: at most 1000 Characters of printable ASCII, `\t`, `\n`, `\r`, `\r\n`.
+    static func validateText(_ text: String) throws {
+        guard text.count <= maxTextLength else { throw ToolError("text holds at most \(maxTextLength) characters") }
+        let allowed = text.allSatisfy { character in
+            character == "\r\n" || character.unicodeScalars.allSatisfy { scalar in
+                (0x20...0x7E).contains(scalar.value) || scalar == "\n" || scalar == "\r" || scalar == "\t"
+            }
+        }
+        guard allowed else { throw ToolError("text can only hold printable ASCII characters, tabs and line breaks") }
+    }
+
+    static let button = ToolDefinition(
+        name: "simulator_button",
+        description: "Press a booted simulator's hardware button: home (go to the home screen) or lock. Returns a confirmation line.",
+        inputSchema: schema([
+            "button": .object(["type": .string("string"), "enum": .array(SimulatorButton.allCases.map { .string($0.rawValue) }),
+                               "description": .string("home or lock.")]),
+            "udid": udidProperty,
+        ], required: ["button"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["button", "udid"])
+        let name = try args.choice("button", of: SimulatorButton.self)
+        let udid = try await resolve(args, context)
+        try await context.simulatorButton(udid: udid, name: name)
+        return ToolResult(text: "Pressed \(name.rawValue) on \(udid).")
+    }
+
+    static let uiTree = ToolDefinition(
+        name: "simulator_ui_tree",
+        description: """
+            Read the accessibility elements on a booted simulator's screen as text: a header with the screen size, then one \
+            element per line, `role "label" value="…" tap=(x,y) frame=(x,y,w,h)`, all fractions 0-1 of the screen (origin \
+            top left). Pass tap=(x,y) to simulator_tap. Cheaper than a screenshot for finding what to tap.
+            """,
+        inputSchema: schema(["udid": udidProperty])
+    ) { arguments, context in
+        let udid = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
+        do {
+            return ToolResult(text: SimulatorFormat.uiTree(try await context.simulatorUITree(udid: udid)))
+        } catch let error where isNoFrontmostApp(error) {
+            throw ToolError(noFrontmostApp(udid))
+        }
+    }
+
+    /// The worker's "no frontmost app" refusal (seen live: a freshly created device's home screen answers it for ~15 s
+    /// after `Booted`; the next reads list SpringBoard) as advice the agent can act on.
+    static func noFrontmostApp(_ udid: String) -> String {
+        """
+        No app is in front on \(udid) yet (a just-booted simulator shows its home screen a few seconds after booting): \
+        call simulator_ui_tree again shortly, launch an app with simulator_app, or look with simulator_screenshot.
+        """
+    }
+
+    static func isNoFrontmostApp(_ error: any Error) -> Bool {
+        let message = (error as? ToolError)?.message ?? (error as? ProtocolError)?.message
+        return message == "no frontmost app"
+    }
+
+    static let settings = ToolDefinition(
+        name: "simulator_settings",
+        description: """
+            Change a booted simulator's setting. Values: appearance light|dark; contentSize a content-size category \
+            (extra-small … accessibility-extra-extra-extra-large); increaseContrast, reduceMotion, reduceTransparency, \
+            buttonShapes, voiceOver on|off; colorFilter none|grayscale|protanopia|deuteranopia|tritanopia; liquidGlass \
+            clear|tinted; locationSet "<latitude>,<longitude>"; locationClear (no value). Returns a confirmation line.
+            """,
+        inputSchema: schema([
+            "setting": .object(["type": .string("string"), "enum": .array(SimulatorSetting.allCases.map { .string($0.rawValue) }),
+                                "description": .string("Which setting.")]),
+            "value": .object(["type": .string("string"), "description": .string("The new value (see the description).")]),
+            "udid": udidProperty,
+        ], required: ["setting"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["setting", "value", "udid"])
+        let setting = try args.choice("setting", of: SimulatorSetting.self)
+        let value = try args.optionalString("value") ?? ""
+        guard value.utf8.count <= 256, !value.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw ToolError("value must be one short line")
+        }
+        guard setting == .locationClear || !value.isEmpty else { throw ToolError("value is required for \(setting.rawValue)") }
+        let udid = try await resolve(args, context)
+        try await context.simulatorControl(udid: udid, setting: setting, value: value)
+        let text = setting == .locationClear ? "Cleared the location" : "Set \(setting.rawValue) to \(value)"
+        return ToolResult(text: "\(text) on \(udid).")
+    }
+
+    static let app = ToolDefinition(
+        name: "simulator_app",
+        description: """
+            Launch or terminate an app on a booted simulator by bundle id (com.example.App), or open a URL there \
+            (openURL: a web page, or an app's deep link). Returns a confirmation line.
+            """,
+        inputSchema: schema([
+            "action": .object(["type": .string("string"), "enum": .array(SimulatorAppAction.allCases.map { .string($0.rawValue) }),
+                               "description": .string("launch, terminate (value = bundle id) or openURL (value = URL).")]),
+            "value": .object(["type": .string("string"), "description": .string("The bundle id or URL.")]),
+            "udid": udidProperty,
+        ], required: ["action", "value"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["action", "value", "udid"])
+        let action = try args.choice("action", of: SimulatorAppAction.self)
+        let value = try args.string("value")
+        guard !value.isEmpty, value.utf8.count <= maxValueLength,
+              !value.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control }) else {
+            throw ToolError(action == .openURL ? "value must be a URL (no spaces)" : "value must be a bundle id (no spaces)")
+        }
+        let udid = try await resolve(args, context)
+        try await context.simulatorApp(udid: udid, action: action, value: value)
+        let verb = switch action {
+        case .launch: "Launched"
+        case .terminate: "Terminated"
+        case .openURL: "Opened"
+        }
+        return ToolResult(text: "\(verb) \(value) on \(udid).")
+    }
+
+    // MARK: device resolution
+
+    /// The `udid` argument, or the one booted simulator.
+    static func resolve(_ args: Arguments, _ context: any ToolContext) async throws -> String {
+        if let udid = try args.optionalString("udid") {
+            let allowed = udid.utf8.allSatisfy { byte in
+                (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) || byte == UInt8(ascii: "-")
+            }
+            guard !udid.isEmpty, udid.utf8.count <= maxUDIDLength, allowed else {
+                throw ToolError("udid must be a simulator udid from simulator_list")
+            }
+            return udid
+        }
+        let booted = try await context.simulators().filter { $0.state == .booted }
+        switch booted.count {
+        case 0:
+            throw ToolError("No simulator is booted. Call simulator_list to see the simulators, then simulator_open with one's udid.")
+        case 1:
+            return booted[0].udid
+        default:
+            let ids = booted.map(\.udid).joined(separator: ", ")
+            throw ToolError("\(booted.count) simulators are booted (\(ids)): pass udid (simulator_list lists them).")
+        }
+    }
+
+    // MARK: schema pieces
+
+    static let udidProperty: JSONValue = .object([
+        "type": .string("string"),
+        "description": .string("The simulator's udid from simulator_list; omitted = the one booted simulator."),
+    ])
+
+    static let closeUDIDProperty: JSONValue = .object([
+        "type": .string("string"),
+        "description": .string("The udid (from simulator_list) of the simulator to shut down."),
+    ])
+
+    static func fractionProperty(_ description: String) -> JSONValue {
+        .object(["type": .string("number"), "minimum": .number(0), "maximum": .number(1), "description": .string(description)])
+    }
+
+    static func schema(_ properties: [String: JSONValue], required: [String] = []) -> JSONValue {
+        var object: [String: JSONValue] = [
+            "type": .string("object"), "properties": .object(properties), "additionalProperties": .bool(false),
+        ]
+        if !required.isEmpty { object["required"] = .array(required.map { .string($0) }) }
+        return .object(object)
+    }
+}
+
+/// How a `ToolContext` runs one gesture's batches (its `simulatorGesture`), inside whatever input section it holds.
+public enum SimulatorGesture {
+    /// Sends `batches` in order through `send(index, batch)`, `sleep(spacing)` before each batch after the second. Any
+    /// error or cancellation lifts the finger with `lift(up at the last point sent)`, then the first error is thrown.
+    /// `lift` must survive the caller's cancellation (send it from its own task).
+    public static func perform(
+        batches: [[SimulatorTouch]], spacing: Duration, sleep: SimulatorSleeper,
+        isolation: isolated (any Actor)? = #isolation,
+        send: (Int, [SimulatorTouch]) async throws -> Void, lift: (SimulatorTouch) async -> Void
+    ) async throws {
+        var last = batches.first?.first.map { (x: $0.x, y: $0.y) } ?? (x: 0, y: 0)
+        do {
+            for (index, batch) in batches.enumerated() {
+                if index > 1 { try await sleep(spacing) }
+                try Task.checkCancellation()
+                try await send(index, batch)
+                if let touch = batch.last { last = (touch.x, touch.y) }
+            }
+        } catch {
+            await lift(SimulatorTouch(phase: .up, x: last.x, y: last.y, pointer: 0))
+            throw error
+        }
+    }
+}
+
+/// A tool call's arguments, checked strictly: an object (or nothing), only the tool's own names, a JSON `null` = absent.
+struct Arguments {
+    let values: [String: JSONValue]
+
+    init(_ arguments: JSONValue, allowed: Set<String>) throws {
+        switch arguments {
+        case .null: values = [:]
+        case .object(let object): values = object.filter { $0.value != .null }
+        default: throw ToolError("Arguments must be an object")
+        }
+        if let unknown = values.keys.sorted().first(where: { !allowed.contains($0) }) {
+            throw ToolError("Unknown argument \"\(SimulatorFormat.sanitized(unknown, max: 40))\"")
+        }
+    }
+
+    func optionalString(_ name: String) throws -> String? {
+        guard let value = values[name] else { return nil }
+        guard let string = value.stringValue else { throw ToolError("\(name) must be a string") }
+        return string
+    }
+
+    func string(_ name: String) throws -> String {
+        guard let string = try optionalString(name) else { throw ToolError("\(name) is required and must be a string") }
+        return string
+    }
+
+    func optionalStrings(_ name: String) throws -> [String]? {
+        guard let value = values[name] else { return nil }
+        guard let array = value.arrayValue else { throw ToolError("\(name) must be an array of strings") }
+        return try array.map {
+            guard let string = $0.stringValue else { throw ToolError("\(name) must be an array of strings") }
+            return string
+        }
+    }
+
+    /// A required finite number in 0...1.
+    func fraction(_ name: String) throws -> Double {
+        guard let number = values[name]?.doubleValue else { throw ToolError("\(name) is required and must be a number from 0 to 1") }
+        guard number.isFinite, (0...1).contains(number) else { throw ToolError("\(name) must be a number from 0 to 1") }
+        return number
+    }
+
+    /// An optional whole number in `range`.
+    func integer(_ name: String, in range: ClosedRange<Int>) throws -> Int? {
+        guard let value = values[name] else { return nil }
+        guard let number = value.doubleValue, number.isFinite, number.rounded() == number,
+              number >= Double(range.lowerBound), number <= Double(range.upperBound) else {
+            throw ToolError("\(name) must be a whole number from \(range.lowerBound) to \(range.upperBound)")
+        }
+        return Int(number)
+    }
+
+    /// A required string naming one of `Choice`'s cases (case-sensitive).
+    func choice<Choice: RawRepresentable & CaseIterable>(_ name: String, of _: Choice.Type) throws -> Choice where Choice.RawValue == String {
+        let names = Choice.allCases.map(\.rawValue).joined(separator: ", ")
+        guard let raw = values[name]?.stringValue, let choice = Choice(rawValue: raw) else {
+            throw ToolError("\(name) must be one of: \(names)")
+        }
+        return choice
+    }
+}

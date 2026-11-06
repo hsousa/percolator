@@ -57,6 +57,11 @@ actor SimulatorProvider {
         _ = try await map { try await simctl.run(["erase", udid]) }
     }
 
+    /// Runs `simctl <arguments>` (the caller validated them), errors mapped like boot/shutdown.
+    func run(_ arguments: [String]) async throws {
+        _ = try await map { try await simctl.run(arguments) }
+    }
+
     /// `udid`'s boot state from `devices()`; nil when it isn't listed (unknown, unavailable or not iOS).
     func state(of udid: String) async throws -> SimulatorBootState? {
         try await devices().first { $0.udid == udid }?.state

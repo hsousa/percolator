@@ -65,6 +65,24 @@ import Testing
         #expect(McpServerLaunch.defaultServerName == "percolator")
     }
 
+    /// The launch hint names every tool `percolator-mcp` serves (#291), browser first, and a grant carries it.
+    @Test func theHintNamesEveryToolTheKitServes() async throws {
+        for tool in MCPLaunch.registry.tools {
+            #expect(McpServerLaunch.toolsHint.contains("`\(tool.name)`"), "\(tool.name)")
+        }
+        #expect(McpServerLaunch.toolsHint.hasPrefix(McpServerLaunch.browserHint))
+        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.simulatorHint))
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let setup = McpServerSetup(
+            tokens: ToolTokenRegistry(), command: URL(fileURLWithPath: "/usr/bin/true"), socket: temp.url.appending(path: "d.sock"),
+            configRoot: temp.url.appending(path: "mcp")
+        )
+        let grant = try #require(await setup.grant(
+            session: SessionID(host: ManagerFixture.host, local: "s"), agent: AgentID(host: ManagerFixture.host, local: "a")))
+        #expect(grant.launch.hint == McpServerLaunch.toolsHint)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func everyLaunchGetsItsOwnTokenWhichGoesWithIt() async throws {
         try await Self.withRig { rig in

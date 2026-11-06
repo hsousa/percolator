@@ -16,6 +16,7 @@ import Testing
         let client: DaemonClient
         let session: SessionID
         let agent: AgentID
+        let socket: URL
 
         func stop() async {
             await client.close()
@@ -49,7 +50,7 @@ import Testing
               let agent = await daemon.manager.store.session(home)?.agents.first?.id else {
             throw SetupFailed()
         }
-        return Rig(temp: temp, daemon: daemon, client: client, session: home, agent: agent)
+        return Rig(temp: temp, daemon: daemon, client: client, session: home, agent: agent, socket: paths.socket)
     }
 
     private struct SetupFailed: Error {}
@@ -95,7 +96,7 @@ import Testing
         let touch = SimulatorTouch(phase: .down, x: 0.5, y: 0.5, pointer: 0)
         let input = SimulatorInputParams(sessionID: rig.session, udid: "B2", seq: 1, events: [touch])
         guard case .failure(let error) = try await rig.client.request(.simulatorInput(input)) else { Issue.record("expected failure"); return }
-        #expect(error.code == .simulatorUnavailable)
+        #expect(error.code == .simulatorNotAttached)
         let device = SimulatorDeviceParams(sessionID: rig.session, udid: "B2")
         // No framebuffer capability: attached without a ring.
         #expect(try await rig.client.request(.simulatorAttach(device)) == .simulatorAttached(SimulatorAttached(
@@ -206,35 +207,118 @@ import Testing
         #expect(await rig.daemon.simulatorStates.subscriberCount == 0)
     }
 
+    /// A tool (agent MCP) connection over the real socket (#291): drives its own session's simulator as the holder, is
+    /// denied the server streams and the kinds outside the allowlist, and its hold ends with the connection.
     @Test(.timeLimit(.minutes(1)))
-    func toolScopedConnectionsAreDeniedEverySimulatorRequest() async throws {
-        let rig = try await ToolConnectionTests.rig()
-        var opened: DaemonClient?
-        do {
-            let scope = try rig.scope(of: rig.mine)
-            let token = await rig.tokens.mint(scope: scope)
-            let (client, response) = try await ToolConnectionTests.hello(rig, kind: .tool, token: token)
-            opened = client
-            guard case .welcome = response else { Issue.record("expected welcome"); await client.close(); await rig.teardown(); return }
-            let device = SimulatorDeviceParams(sessionID: rig.mine.id, udid: "B2")
-            let requests: [Request] = [
-                .simulatorList(SessionTarget(sessionID: rig.mine.id)), .simulatorBoot(device), .simulatorShutdown(device),
-                .simulatorAttach(device), .simulatorDetach(device),
-                .simulatorControl(SimulatorControlParams(sessionID: rig.mine.id, udid: "B2", setting: .appearance, value: "dark")),
-                .simulatorInput(SimulatorInputParams(sessionID: rig.mine.id, udid: "B2", seq: 1, events: [])),
-                .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.mine.id, udid: "B2", attachTo: nil)),
-                .simulatorSubscribe(SessionTarget(sessionID: rig.mine.id)), .simulatorUnsubscribe(SessionTarget(sessionID: rig.mine.id)),
+    func aToolConnectionDrivesItsOwnSessionsSimulatorAndReleasesItOnClose() async throws {
+        let worker = StubWorker(capabilities: ["accessibility", "keyboard"])
+        await worker.setReply("uiTree", result: ["width": "402", "height": "874", "elements": "[]"])
+        try await Self.run(FakeSimctl(script: []), worker: worker) { rig in
+            let token = await rig.daemon.toolTokens.mint(scope: ToolScope(sessionID: rig.session, agentID: rig.agent))
+            let transport = try await FramedConnection.connect(unixPath: rig.socket.path)
+            let tool = await DaemonClient.open(transport: transport)
+            guard case .welcome = try await tool.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .tool, token: token))) else {
+                Issue.record("expected welcome"); await tool.close(); return
+            }
+            let device = SimulatorDeviceParams(sessionID: rig.session, udid: "B2")
+            guard case .simulatorAttached = try await tool.request(.simulatorAttach(device)) else {
+                Issue.record("attach"); await tool.close(); return
+            }
+            #expect(try await tool.request(.simulatorUITree(device)) == .simulatorUITree(SimulatorUITree(width: 402, height: 874, elements: [])))
+            #expect(try await tool.request(.simulatorText(SimulatorTextParams(sessionID: rig.session, udid: "B2", text: "hi"))) == .accepted)
+            // The tool holds the device: another connection that never attached is refused its input.
+            guard case .failure(let refused) = try await rig.client.request(.simulatorUITree(device)) else {
+                Issue.record("expected the non-holder to be refused"); await tool.close(); return
+            }
+            #expect(refused.code == .simulatorNotAttached)
+            let stranger = SessionID(host: rig.session.host, local: "elsewhere")
+            let denied: [Request] = [
+                .simulatorSubscribe(SessionTarget(sessionID: rig.session)), .simulatorUnsubscribe(SessionTarget(sessionID: rig.session)),
+                .simulatorRecover(device), .simulatorRotate(device), .simulatorErase(device),
+                .simulatorUITree(SimulatorDeviceParams(sessionID: stranger, udid: "B2")),
+                .simulatorList(SessionTarget(sessionID: stranger)),
             ]
-            for request in requests {
-                guard case .failure(let error) = try await client.request(request) else { Issue.record("\(request.method) passed"); continue }
+            for request in denied {
+                guard case .failure(let error) = try await tool.request(request) else { Issue.record("\(request.method) passed"); continue }
                 #expect(error.message.contains("not allowed for this tool"), "\(request.method): \(error.message)")
             }
-        } catch {
-            await opened?.close()
-            await rig.teardown()
-            throw error
+            #expect(await worker.stopped == false)
+            await tool.close()
+            let deadline = ContinuousClock.now + .seconds(10)
+            while await !worker.stopped, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(await worker.stopped)
+            #expect(await rig.daemon.simulators.isAttached("B2") == false)
         }
-        await opened?.close()
-        await rig.teardown()
+    }
+
+    /// A tool connection opened for `scope`.
+    private static func openTool(_ rig: Rig, scope: ToolScope) async throws -> DaemonClient? {
+        let token = await rig.daemon.toolTokens.mint(scope: scope)
+        let tool = await DaemonClient.open(transport: try await FramedConnection.connect(unixPath: rig.socket.path))
+        guard case .welcome = try await tool.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .tool, token: token))) else {
+            await tool.close(); return nil
+        }
+        return tool
+    }
+
+    /// Devices are host-wide: a tool attaching a udid another connection already holds becomes a holder too and may
+    /// then drive it (a non-holder is refused).
+    @Test(.timeLimit(.minutes(1)))
+    func aToolAttachingAnAlreadyHeldDeviceBecomesAHolderAndMayDriveIt() async throws {
+        let worker = StubWorker(capabilities: ["accessibility", "keyboard"])
+        await worker.setReply("uiTree", result: ["width": "402", "height": "874", "elements": "[]"])
+        try await Self.run(FakeSimctl(script: []), worker: worker) { rig in
+            let scope = ToolScope(sessionID: rig.session, agentID: rig.agent)
+            guard let first = try await Self.openTool(rig, scope: scope), let second = try await Self.openTool(rig, scope: scope) else {
+                Issue.record("tool connections"); return
+            }
+            let device = SimulatorDeviceParams(sessionID: rig.session, udid: "B2")
+            let typed = Request.simulatorText(SimulatorTextParams(sessionID: rig.session, udid: "B2", text: "hi"))
+            guard case .simulatorAttached = try await first.request(.simulatorAttach(device)) else { Issue.record("attach"); return }
+            guard case .failure(let refused) = try await second.request(.simulatorUITree(device)) else {
+                Issue.record("expected the non-holder to be refused"); return
+            }
+            #expect(refused.code == .simulatorNotAttached)
+            guard case .simulatorAttached = try await second.request(.simulatorAttach(device)) else { Issue.record("attach 2"); return }
+            #expect(try await second.request(.simulatorUITree(device)) == .simulatorUITree(SimulatorUITree(width: 402, height: 874, elements: [])))
+            #expect(try await second.request(typed) == .accepted)
+            let touch = SimulatorTouch(phase: .down, x: 0.5, y: 0.5, pointer: 0)
+            #expect(try await second.request(.simulatorInput(SimulatorInputParams(sessionID: rig.session, udid: "B2", seq: 1, events: [touch]))) == .accepted)
+            await first.close()
+            await second.close()
+        }
+    }
+
+    /// A successful tool screenshot with an own-session `attachTo` commits the attachment to that agent; an agent of
+    /// another session is denied before anything is captured.
+    @Test(.timeLimit(.minutes(1)))
+    func aToolScreenshotAttachesToItsOwnSessionsAgentAndIsDeniedForAnotherSessions() async throws {
+        let simctl = FakeSimctl(script: [.success(Self.png)])
+        try await Self.run(simctl) { rig in
+            let other = try await GitFixture.makeRepository(in: rig.temp.url, name: "other")
+            guard case .project(let project) = try await rig.client.request(.projectAdd(ProjectAddParams(path: other.path))),
+                  let otherHome = project.homeSessionID,
+                  let otherAgent = await rig.daemon.manager.store.session(otherHome)?.agents.first?.id,
+                  let tool = try await Self.openTool(rig, scope: ToolScope(sessionID: rig.session, agentID: rig.agent)) else {
+                Issue.record("setup"); return
+            }
+            guard case .failure(let denied) = try await tool.request(
+                .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.session, udid: "B2", attachTo: otherAgent))) else {
+                Issue.record("expected denial"); await tool.close(); return
+            }
+            #expect(denied.message.contains("not allowed for this tool"))
+            #expect(simctl.calls.isEmpty)
+            guard case .simulatorScreenshot(let shot) = try await tool.request(
+                .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.session, udid: "B2", attachTo: rig.agent))),
+                  let id = shot.attachmentID else {
+                Issue.record("expected an attachment id"); await tool.close(); return
+            }
+            #expect(shot.png == Self.png)
+            guard case .attachmentData(let read) = try await rig.client.request(.attachmentRead(AttachmentReadParams(agentID: rig.agent, id: id))) else {
+                Issue.record("attachment not committed to the agent"); await tool.close(); return
+            }
+            #expect(read.data == Self.png)
+            await tool.close()
+        }
     }
 }

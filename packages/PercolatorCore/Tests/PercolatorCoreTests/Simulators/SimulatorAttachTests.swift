@@ -185,6 +185,63 @@ import Testing
         #expect(await ops(worker).isEmpty)
     }
 
+    // MARK: Tool holds (#291): attach without starting the frame ring
+
+    @Test func aToolAttachStartsNoRing() async throws {
+        let ring = try ring()
+        defer { ring.close() }
+        let worker = await framebufferWorker(ring)
+        let service = make(worker)
+        let attached = try await service.attach(device(), holder: UUID(), wantsRing: false, startsRing: false, streamID: stream)
+        #expect(attached == SimulatorAttached(udid: "A1", streamID: stream, width: 0, height: 0, orientationDegrees: 0, ringName: nil))
+        #expect(await ops(worker).isEmpty)
+        #expect(await service.ring(udid: "A1") == nil)
+        #expect(await service.isAttached("A1"))
+    }
+
+    @Test func aUIAttachAfterAToolAttachStartsTheRing() async throws {
+        let ring = try ring()
+        defer { ring.close() }
+        let worker = await framebufferWorker(ring)
+        let service = make(worker)
+        _ = try await service.attach(device(), holder: UUID(), wantsRing: false, startsRing: false, streamID: stream)
+        let ui = try await service.attach(device(), holder: UUID(), wantsRing: true, streamID: stream)
+        #expect(ui.ringName == ring.name)
+        #expect(await ops(worker) == ["ringStart"])
+    }
+
+    @Test func aToolAttachAfterAUIAttachLeavesTheRingRunning() async throws {
+        let ring = try ring()
+        defer { ring.close() }
+        let worker = await framebufferWorker(ring)
+        let service = make(worker)
+        let ui = UUID(), tool = UUID()
+        _ = try await service.attach(device(), holder: ui, wantsRing: true, streamID: stream)
+        _ = try await service.attach(device(), holder: tool, wantsRing: false, startsRing: false, streamID: stream)
+        #expect(await ops(worker) == ["ringStart"])
+        // The tool leaving keeps the UI holder's ring; the UI's last hold stops it.
+        try await service.release(device(), holder: tool)
+        #expect(await ops(worker) == ["ringStart"])
+        #expect(await service.ring(udid: "A1")?.name == ring.name)
+        #expect(isLinked(ring.name))
+        try await service.release(device(), holder: ui)
+        #expect(await ops(worker) == ["ringStart", "ringStop"])
+        #expect(!isLinked(ring.name))
+    }
+
+    @Test func theLastToolHoldReleasedSendsNoRingStop() async throws {
+        let ring = try ring()
+        defer { ring.close() }
+        let worker = await framebufferWorker(ring)
+        let service = make(worker)
+        let tool = UUID()
+        _ = try await service.attach(device(), holder: tool, wantsRing: false, startsRing: false, streamID: stream)
+        try await service.release(device(), holder: tool)
+        #expect(await ops(worker).isEmpty)
+        #expect(await worker.stopped)
+        #expect(!(await service.isAttached("A1")))
+    }
+
     @Test func shutdownAllUnlinksEveryRing() async throws {
         let ring = try ring()
         defer { ring.close() }
@@ -588,6 +645,36 @@ final class DetachLog: @unchecked Sendable {
             udid: "A1", streamID: SimulatorWire.streamFlag | 9, width: 4, height: 2, orientationDegrees: 0, ringName: nil)))
         #expect(calls.all.map(\.0) == [local, remote])
         #expect(calls.all.map(\.1) == ["A1", "A1"])
+        await simulators.shutdownAll()
+    }
+
+    /// A tool (scoped) connection holds the device without starting the frame ring (nobody would read it); a UI
+    /// connection attaching later starts it.
+    @Test func aToolAttachStartsNoRingAndALaterLocalAttachDoes() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let ring = try FrameRingWriter(name: FrameRingWriter.makeName(pid: getpid()), width: 4, height: 2, bytesPerRow: 16,
+                                       orientationDegrees: 0, epoch: 1, registry: RingRegistry())
+        defer { ring.close() }
+        let worker = StubWorker(capabilities: ["framebuffer"])
+        await worker.setReply("ringStart", result: ["name": ring.name, "width": "4", "height": "2", "bytesPerRow": "16",
+                                                   "slots": "3", "orientationDegrees": "0", "epoch": "1"])
+        let simulators = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in worker },
+                                          attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals,
+                                     hostID: ManagerFixture.host, gate: .test, simulators: simulators,
+                                     simulatorStreamID: { _, _, _ in SimulatorWire.streamFlag | 9 })
+        let session = SessionID(host: ManagerFixture.host, local: "s")
+        let scope = ToolScope(sessionID: session, agentID: AgentID(host: ManagerFixture.host, local: "a"))
+        let request = Request.simulatorAttach(SimulatorDeviceParams(sessionID: session, udid: "A1"))
+        #expect(await handler.handle(request, connection: UUID(), isRemote: false, scope: scope) == .simulatorAttached(
+            SimulatorAttached(udid: "A1", streamID: SimulatorWire.streamFlag | 9, width: 0, height: 0, orientationDegrees: 0,
+                              ringName: nil)))
+        #expect(await worker.requests.map(\.op).isEmpty)
+        #expect(await handler.handle(request, connection: UUID(), isRemote: false, scope: nil) == .simulatorAttached(
+            SimulatorAttached(udid: "A1", streamID: SimulatorWire.streamFlag | 9, width: 4, height: 2, orientationDegrees: 0,
+                              ringName: ring.name)))
+        #expect(await worker.requests.map(\.op) == ["ringStart"])
         await simulators.shutdownAll()
     }
 

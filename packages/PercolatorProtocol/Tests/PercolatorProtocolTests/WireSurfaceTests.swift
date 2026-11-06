@@ -123,6 +123,9 @@ import Testing
         case .simulatorErase: "simulator.erase"
         case .simulatorOpenTab: "simulator.openTab"
         case .simulatorSetTabDevice: "simulator.setTabDevice"
+        case .simulatorUITree: "simulator.uiTree"
+        case .simulatorApp: "simulator.app"
+        case .simulatorText: "simulator.text"
         case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
@@ -157,6 +160,7 @@ import Testing
         case .simulatorScreenshot: "simulatorScreenshot"
         case .simulatorAttached: "simulatorAttached"
         case .simulatorTab: "simulatorTab"
+        case .simulatorUITree: "simulatorUITree"
         case .accepted: "accepted"
         case .conversation: "conversation"
         case .history: "history"
@@ -402,6 +406,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         67: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        68: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -458,6 +464,7 @@ import Testing
         65: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         66: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         67: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        68: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -483,6 +490,7 @@ import Testing
         65: ["mac", "ios", "cli", "test", "tool"],
         66: ["mac", "ios", "cli", "test", "tool"],
         67: ["mac", "ios", "cli", "test", "tool"],
+        68: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     /// How `PercolatorJSON` encodes `Date(timeIntervalSince1970: 0.25)`; pinned from version 57 (earlier versions wrote
@@ -499,6 +507,7 @@ import Testing
         65: "1970-01-01T00:00:00.250Z",
         66: "1970-01-01T00:00:00.250Z",
         67: "1970-01-01T00:00:00.250Z",
+        68: "1970-01-01T00:00:00.250Z",
     ]
 
     @Test func currentVersionMatchesItsPinnedDateEncoding() throws {
@@ -528,6 +537,7 @@ import Testing
         65: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         66: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         67: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
+        68: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -653,6 +663,9 @@ import Testing
             .simulatorErase(SimulatorDeviceParams(sessionID: session.id, udid: "U")),
             .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session.id)),
             .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session.id, tabID: simulatorTab, udid: "U")),
+            .simulatorUITree(SimulatorDeviceParams(sessionID: session.id, udid: "U")),
+            .simulatorApp(SimulatorAppParams(sessionID: session.id, udid: "U", action: .launch, value: "b")),
+            .simulatorText(SimulatorTextParams(sessionID: session.id, udid: "U", text: "t", keys: ["return"])),
         ]
     }
 
@@ -680,6 +693,7 @@ import Testing
             .simulatorScreenshot(SimulatorScreenshot(png: Data([1]), attachmentID: nil)),
             .simulatorAttached(SimulatorAttached(udid: "U", streamID: SimulatorWire.streamFlag | 1, width: 1, height: 2, orientationDegrees: 0, ringName: nil)),
             .simulatorTab(simulatorTab),
+            .simulatorUITree(SimulatorUITree(width: 1, height: 2, elements: [])),
             .accepted,
             .conversation(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0)),
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
@@ -869,6 +883,9 @@ import Testing
         67: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
              "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        68: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -941,6 +958,8 @@ import Testing
              "host.settings"],
         67: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
              "host.settings"],
+        68: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
+             "host.settings"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -1010,6 +1029,7 @@ import Testing
         65: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
         66: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
         67: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "portClosed", "notification"],
+        68: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "portClosed", "notification"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1063,6 +1083,7 @@ import Testing
         65: [96, 96, 96],
         66: [96, 96, 96],
         67: [96, 96, 96],
+        68: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1115,6 +1136,7 @@ import Testing
         65: ["expired": 1, "used": 2, "invalid": 3],
         66: ["expired": 1, "used": 2, "invalid": 3],
         67: ["expired": 1, "used": 2, "invalid": 3],
+        68: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1229,6 +1251,7 @@ import Testing
         65: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         66: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         67: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
+        68: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1322,5 +1345,6 @@ extension WireSurfaceTests {
         65: [64, 96, 96],
         66: [64, 96, 96],
         67: [64, 96, 96],
+        68: [64, 96, 96],
     ]
 }

@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorMCPKit
 
-// percolator-mcp (#258): the MCP server (stdio) an agent runs to reach its session's browser tabs through percolatord.
+// percolator-mcp (#258): the MCP server (stdio) an agent runs to reach its session's browser tabs and simulators through percolatord.
 // Env: PERCOLATOR_MCP_SOCKET, PERCOLATOR_MCP_TOKEN, PERCOLATOR_MCP_SESSION (see PercolatorMCPKit/AGENTS.md).
 // stdout carries only JSON-RPC; diagnostics go to stderr. Ends at EOF on stdin.
 
@@ -12,7 +12,7 @@ let context = MCPLaunch.context(environment: ProcessInfo.processInfo.environment
     FileHandle.standardError.write(Data("percolator-mcp: \(message)\n".utf8))
 }
 let output = StdioLineWriter(handle: .standardOutput)
-let server = MCPServer(registry: .browser(), context: context)
+let server = MCPServer(registry: MCPLaunch.registry, context: context)
 await server.run(input: StdioLineWriter.lines(from: .standardInput)) { line in
     await output.write(line)
 }

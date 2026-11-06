@@ -6,7 +6,30 @@ public protocol ToolContext: Sendable {
     func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab
     func browserTabs() async throws -> [BrowserTab]
     func closeBrowser(tab: BrowserTabID) async throws
+
+    // Simulator tools (#291): every call names its device; `udid` resolution happens in `SimulatorTools`.
+    func simulators() async throws -> [SimulatorDevice]
+    /// Boots the device if needed (waiting until booted), holds it, and shows it in the session's simulator tab.
+    func openSimulator(udid: String) async throws -> SimulatorDevice
+    /// Releases the hold and shuts the device down; the tab stays.
+    func closeSimulator(udid: String) async throws
+    /// PNG bytes.
+    func simulatorScreenshot(udid: String) async throws -> Data
+    /// One input batch (pointer 0, normalised 0–1, ≤ 64 events).
+    func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws
+    /// One whole gesture (a swipe): `batches` in order, `sleep(spacing)` before each batch after the second, run as one
+    /// input section (no other input interleaves on the pointer). A failure or cancellation after the first batch lifts
+    /// the finger first (`SimulatorGesture.perform`).
+    func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws
+    func simulatorText(udid: String, text: String, keys: [String]) async throws
+    func simulatorButton(udid: String, name: SimulatorButton) async throws
+    func simulatorUITree(udid: String) async throws -> SimulatorUITree
+    func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws
+    func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws
 }
+
+/// How a gesture waits between its batches (tests pass a recorder).
+public typealias SimulatorSleeper = @Sendable (Duration) async throws -> Void
 
 /// A failure meant for the agent: its `message` becomes the tool result's text (`isError`).
 public struct ToolError: Error, Sendable, Equatable, CustomStringConvertible {
@@ -19,21 +42,36 @@ public struct ToolError: Error, Sendable, Equatable, CustomStringConvertible {
     public var description: String { message }
 }
 
+/// An image part of a tool result (MCP `image` content).
+public struct ToolImage: Sendable, Equatable {
+    public let data: Data
+    public let mimeType: String
+
+    public init(data: Data, mimeType: String) {
+        self.data = data
+        self.mimeType = mimeType
+    }
+}
+
 public struct ToolResult: Sendable, Equatable {
     public let text: String
     public let isError: Bool
+    /// Sent after the text part, each as `{"type":"image","data":<base64>,"mimeType":…}`.
+    public let images: [ToolImage]
 
-    public init(text: String, isError: Bool = false) {
+    public init(text: String, isError: Bool = false, images: [ToolImage] = []) {
         self.text = text
         self.isError = isError
+        self.images = images
     }
 
     /// The `tools/call` result object.
     var json: JSONValue {
-        .object([
-            "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
-            "isError": .bool(isError),
-        ])
+        let textPart: JSONValue = .object(["type": .string("text"), "text": .string(text)])
+        let imageParts: [JSONValue] = images.map {
+            .object(["type": .string("image"), "data": .string($0.data.base64EncodedString()), "mimeType": .string($0.mimeType)])
+        }
+        return .object(["content": .array([textPart] + imageParts), "isError": .bool(isError)])
     }
 
     /// Any error a handler throws, worded for the agent: a `ToolError`'s or a daemon `ProtocolError`'s message as is.
@@ -83,6 +121,15 @@ public struct ToolRegistry: Sendable {
 
     public static func browser() -> ToolRegistry {
         ToolRegistry(BrowserTools.all)
+    }
+
+    public static func simulator() -> ToolRegistry {
+        ToolRegistry(SimulatorTools.all)
+    }
+
+    /// What `percolator-mcp` serves: the browser tools, then the simulator tools.
+    public static func all() -> ToolRegistry {
+        ToolRegistry(BrowserTools.all + SimulatorTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

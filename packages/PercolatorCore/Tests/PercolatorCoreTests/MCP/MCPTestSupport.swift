@@ -47,6 +47,86 @@ actor FakeToolContext: ToolContext {
         closed.append(tab)
         tabs.removeAll { $0.id == tab }
     }
+
+    // MARK: simulators
+
+    /// One simulator call, as recorded.
+    enum SimulatorCall: Equatable {
+        case list, open(String), close(String), screenshot(String), touch(String, [SimulatorTouch]), text(String, String, [String])
+        case button(String, SimulatorButton), uiTree(String), control(String, SimulatorSetting, String)
+        case app(String, SimulatorAppAction, String)
+    }
+
+    var devices: [SimulatorDevice] = []
+    var simulatorCalls: [SimulatorCall] = []
+    var tree = SimulatorUITree(width: 402, height: 874, elements: [])
+    var png = Data()
+    /// Touch batches (0-based, counted over every touch call) that throw `touchFailure` after being recorded.
+    var failingTouches: Set<Int> = []
+    var touchFailure: any Error = ToolError("touch failed")
+    private var touchCount = 0
+
+    func setDevices(_ devices: [SimulatorDevice]) { self.devices = devices }
+    func setTree(_ tree: SimulatorUITree) { self.tree = tree }
+    func setPNG(_ png: Data) { self.png = png }
+    func failTouches(_ indices: Set<Int>, with error: any Error) {
+        failingTouches = indices
+        touchFailure = error
+    }
+    /// Every call but `list` (what reached the "daemon" for a device).
+    var deviceCalls: [SimulatorCall] { simulatorCalls.filter { $0 != .list } }
+
+    private func record(_ call: SimulatorCall) throws {
+        simulatorCalls.append(call)
+        if let failure { throw failure }
+    }
+
+    func simulators() async throws -> [SimulatorDevice] {
+        try record(.list)
+        return devices
+    }
+
+    func openSimulator(udid: String) async throws -> SimulatorDevice {
+        try record(.open(udid))
+        return devices.first { $0.udid == udid } ?? SimulatorDevice(udid: udid, name: "Device", runtime: "iOS 27.0", state: .booted, isAvailable: true)
+    }
+
+    func closeSimulator(udid: String) async throws { try record(.close(udid)) }
+
+    func simulatorScreenshot(udid: String) async throws -> Data {
+        try record(.screenshot(udid))
+        return png
+    }
+
+    func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws {
+        try record(.touch(udid, events))
+        defer { touchCount += 1 }
+        if failingTouches.contains(touchCount) { throw touchFailure }
+    }
+
+    func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws {
+        try await SimulatorGesture.perform(batches: batches, spacing: spacing, sleep: sleep) { _, batch in
+            try await self.simulatorTouch(udid: udid, events: batch)
+        } lift: { touch in
+            await Task { try? await self.simulatorTouch(udid: udid, events: [touch]) }.value
+        }
+    }
+
+    func simulatorText(udid: String, text: String, keys: [String]) async throws { try record(.text(udid, text, keys)) }
+    func simulatorButton(udid: String, name: SimulatorButton) async throws { try record(.button(udid, name)) }
+
+    func simulatorUITree(udid: String) async throws -> SimulatorUITree {
+        try record(.uiTree(udid))
+        return tree
+    }
+
+    func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws {
+        try record(.control(udid, setting, value))
+    }
+
+    func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws {
+        try record(.app(udid, action, value))
+    }
 }
 
 /// An `MCPServer` running over in-memory lines: `send` a line, `next()` reads the next line it wrote.
@@ -67,7 +147,7 @@ final class MCPHarness: Sendable {
         }
     }
 
-    init(registry: ToolRegistry = .browser(), context: any ToolContext) {
+    init(registry: ToolRegistry = MCPLaunch.registry, context: any ToolContext) {
         let (inputStream, input) = AsyncStream.makeStream(of: Data.self)
         let (outputs, output) = AsyncStream.makeStream(of: Data.self)
         self.input = input
@@ -100,10 +180,14 @@ final class MCPHarness: Sendable {
 
     /// `tools/call` of `name` with `arguments` (JSON text).
     func callTool(id: Int, _ name: String, arguments: String = "{}") async -> (text: String?, isError: Bool?) {
-        let response = await call(id: id, method: "tools/call", params: #"{"name": "\#(name)", "arguments": \#(arguments)}"#)
-        let result = response?["result"]
+        let result = await callToolResult(id: id, name, arguments: arguments)
         let text = result?["content"]?.arrayValue?.first?["text"]?.stringValue
         return (text, result?["isError"]?.boolValue)
+    }
+
+    /// `tools/call`'s whole `result` object.
+    func callToolResult(id: Int, _ name: String, arguments: String = "{}") async -> JSONValue? {
+        await call(id: id, method: "tools/call", params: #"{"name": "\#(name)", "arguments": \#(arguments)}"#)?["result"]
     }
 
     func finish() async {

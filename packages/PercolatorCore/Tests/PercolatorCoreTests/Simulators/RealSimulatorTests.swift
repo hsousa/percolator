@@ -9,7 +9,7 @@ import Testing
 @Suite(.serialized, .videoToolboxExclusive, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_SIMULATOR"] == "1"), .timeLimit(.minutes(5)))
 struct RealSimulatorTests {
     /// Boot + `bootstatus` take longer than the daemon's 30 s simctl deadline.
-    private let simctl = ProcessSimctlRunner(deadline: .seconds(240))
+    let simctl = ProcessSimctlRunner(deadline: .seconds(240))
     private let session = SessionID(host: HostID(rawValue: "h"), local: "s")
 
     @Test func workerDrivesARealSimulator() async throws {
@@ -179,7 +179,7 @@ struct RealSimulatorTests {
     }
 
     /// Newest iOS runtime that `simctl create` accepts for an iPhone type (a runtime can refuse a listed type).
-    private func createDevice() async throws -> String {
+    func createDevice() async throws -> String {
         let listing = try await simctl.run(["list", "runtimes", "-j"])
         let runtimes = try JSONDecoder().decode(RuntimeList.self, from: listing).runtimes
             .filter { $0.isAvailable && $0.platform == "iOS" }
@@ -222,7 +222,7 @@ struct RealSimulatorTests {
         return (width, height)
     }
 
-    private static func text(_ data: Data) -> String {
+    static func text(_ data: Data) -> String {
         (String(bytes: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

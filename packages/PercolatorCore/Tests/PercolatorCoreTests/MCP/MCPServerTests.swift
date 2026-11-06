@@ -95,7 +95,7 @@ import PercolatorMCPKit
 
     @Test(.timeLimit(.minutes(1)))
     func toolsListHasTheThreeBrowserToolsWithObjectSchemas() async throws {
-        let harness = MCPHarness(context: FakeToolContext())
+        let harness = MCPHarness(registry: .browser(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         #expect(tools.compactMap { $0["name"]?.stringValue } == ["browser_open", "browser_list", "browser_close"])
         for tool in tools {

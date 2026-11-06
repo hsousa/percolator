@@ -142,6 +142,10 @@ public enum Request: Sendable, Equatable {
     /// The device must be shut down.
     case simulatorErase(SimulatorDeviceParams)
     case simulatorOpenTab(SimulatorOpenTabParams)
+    /// `simulator.uiTree` answers `.simulatorUITree`; `simulator.app` and `simulator.text` answer `.accepted`. Added in 68 (#291).
+    case simulatorUITree(SimulatorDeviceParams)
+    case simulatorApp(SimulatorAppParams)
+    case simulatorText(SimulatorTextParams)
     case simulatorSetTabDevice(SimulatorTabDeviceParams)
     /// `port.close`: end a port stream; answered `.accepted`. Added in 56 (#259).
     case portClose(PortCloseParams)
@@ -258,6 +262,9 @@ public enum Request: Sendable, Equatable {
         case .simulatorRotate: "simulator.rotate"
         case .simulatorErase: "simulator.erase"
         case .simulatorOpenTab: "simulator.openTab"
+        case .simulatorUITree: "simulator.uiTree"
+        case .simulatorApp: "simulator.app"
+        case .simulatorText: "simulator.text"
         case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
@@ -356,6 +363,9 @@ public enum Request: Sendable, Equatable {
             try container.encode(params, forKey: key)
         case .simulatorButton(let params): try container.encode(params, forKey: key)
         case .simulatorOpenTab(let params): try container.encode(params, forKey: key)
+        case .simulatorUITree(let params): try container.encode(params, forKey: key)
+        case .simulatorApp(let params): try container.encode(params, forKey: key)
+        case .simulatorText(let params): try container.encode(params, forKey: key)
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .portClose(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
@@ -466,6 +476,9 @@ public enum Request: Sendable, Equatable {
         case "simulator.rotate": .simulatorRotate(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.erase": .simulatorErase(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.openTab": .simulatorOpenTab(try container.decode(SimulatorOpenTabParams.self, forKey: key))
+        case "simulator.uiTree": .simulatorUITree(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.app": .simulatorApp(try container.decode(SimulatorAppParams.self, forKey: key))
+        case "simulator.text": .simulatorText(try container.decode(SimulatorTextParams.self, forKey: key))
         case "simulator.setTabDevice": .simulatorSetTabDevice(try container.decode(SimulatorTabDeviceParams.self, forKey: key))
         case "port.close": .portClose(try container.decode(PortCloseParams.self, forKey: key))
         case "slots.subscribe": .slotsSubscribe
@@ -519,6 +532,8 @@ public enum Response: Sendable, Equatable {
     case simulatorAttached(SimulatorAttached)
     /// `simulator.openTab`'s answer: the opened tab. Added in 67 (#290).
     case simulatorTab(SimulatorTabID)
+    /// `simulator.uiTree`'s answer. Added in 68 (#291).
+    case simulatorUITree(SimulatorUITree)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -588,6 +603,7 @@ public enum Response: Sendable, Equatable {
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
         case .simulatorAttached(let value): try put("simulatorAttached", value)
         case .simulatorTab(let value): try put("simulatorTab", value)
+        case .simulatorUITree(let value): try put("simulatorUITree", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -643,6 +659,7 @@ public enum Response: Sendable, Equatable {
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
         case "simulatorAttached": .simulatorAttached(try container.decode(SimulatorAttached.self, forKey: key))
         case "simulatorTab": .simulatorTab(try container.decode(SimulatorTabID.self, forKey: key))
+        case "simulatorUITree": .simulatorUITree(try container.decode(SimulatorUITree.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

@@ -64,6 +64,7 @@
 /// 65: host.setSetting, Snapshot.hostSettings, host.settings, Device.isCurrent, remote requests open to paired devices (#212)
 /// 66: sidebar.apply, the sidebarLayout result, the sidebar event, Snapshot.sidebar, Project.createdAt; removed projects.setGrouping, projectGrouping, projects.order, Snapshot.projectGrouping, ProjectGrouping, ProjectOrder (#304)
 /// 67: Surface.simulator + SimulatorTab/Session.simulatorTabs, simulator.subscribe/unsubscribe (simulator envelope: SimulatorState, SimulatorDeviceState, SimulatorWorkerStatus, SimulatorSettingValues), simulator.recover/button/rotate/erase/openTab/setTabDevice, the simulatorTab result, SimulatorScreenshot.attachment (#290)
+/// 68: simulator.uiTree/app/text, the simulatorUITree result, SimulatorUITree/SimulatorUIElement/SimulatorAppAction/SimulatorAppParams/SimulatorTextParams (#291)
 public enum ProtocolVersion {
-    public static let current = 67
+    public static let current = 68
 }

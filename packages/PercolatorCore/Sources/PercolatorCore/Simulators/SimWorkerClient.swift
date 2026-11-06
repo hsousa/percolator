@@ -11,6 +11,10 @@ struct SimWorkerTimeouts: Sendable, Equatable {
     var hello: Duration = .seconds(90)
     /// axSet/axGet/axStatus on a cold cache: helper compile (120 s) + `simctl spawn` (30 s).
     var axSettings: Duration = .seconds(180)
+    /// `uiTree`: the worker's walk (10 s) + one last AX request (2 s), with room for a slow device lookup.
+    var uiTree: Duration = .seconds(30)
+    /// `text`: the worker's deadline 5 s + 25 ms × strokes (1000 characters + 100 keys = 32.5 s).
+    var text: Duration = .seconds(45)
 
     /// `frame {timeoutMs}` is clamped to this, below `standard`, so the worker answers "frame timed out" first.
     static let maxFrameTimeoutMs = 25_000
@@ -19,6 +23,8 @@ struct SimWorkerTimeouts: Sendable, Equatable {
         switch op {
         case "hello": hello
         case "axSet", "axGet", "axStatus": axSettings
+        case "uiTree": uiTree
+        case "text": text
         default: standard
         }
     }

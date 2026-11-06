@@ -4,11 +4,12 @@ import ObjectiveC
 @preconcurrency import XPC
 
 // (mechanism only: guest dtuhidd reached through `-[SimDevice lookup:error:]` + libxpc's simulator bridge, and the
-// guest `PurpleWorkspacePort` for orientation). Message contents and byte layouts: `HIDWire.swift` (idb / Baguette).
+// guest `PurpleWorkspacePort` for orientation). Message contents and byte layouts: `HIDWire.swift` (idb / Baguette),
+// `KeyboardWire.swift` (found in the runtime's dtuhidd).
 
 /// The live provider. Probes are static symbol checks (whether the guest service answers is known per send):
 /// `rotation` = CoreSimulator + the device lookup (`SimDisplayAPI.resolvesDeviceLookup`) + `lookup:error:`;
-/// `hid` = that + libxpc's simulator bridge. Neither needs the framebuffer's display API.
+/// `hid` = that + libxpc's simulator bridge; `keyboard` = `hid` (default). None needs the framebuffer's display API.
 public struct SimHIDTransportProvider: HIDTransportProvider {
     public init() {}
 
@@ -40,7 +41,8 @@ final class SimHIDTransport: HIDTransport, @unchecked Sendable {
     private let queue = DispatchQueue(label: "percolator-sim-worker.hid")
     // Confined to `queue`.
     private var device: AnyObject?
-    private var link: DigitizerLink?
+    private var link: GuestHIDLink?
+    private var keyboardLink: GuestHIDLink?
 
     init(udid: String, developerDir: String) {
         self.udid = udid
@@ -68,6 +70,10 @@ final class SimHIDTransport: HIDTransport, @unchecked Sendable {
             try PurpleOrientationChannel.send(orientation.purpleValue, to: device)
             return
         }
+        if case .keys(let strokes) = event {
+            try type(strokes, on: device)
+            return
+        }
         do {
             let link = try openLink(device)
             for (index, message) in DigitizerWire.message(for: event).enumerated() {
@@ -80,11 +86,30 @@ final class SimHIDTransport: HIDTransport, @unchecked Sendable {
         }
     }
 
-    private func openLink(_ device: AnyObject) throws(HIDError) -> DigitizerLink {
+    private func openLink(_ device: AnyObject) throws(HIDError) -> GuestHIDLink {
         if let link, !link.isBroken { return link }
-        let fresh = try DigitizerLink.open(on: device)
+        let fresh = try GuestHIDLink.open(on: device, feature: DigitizerWire.featureIdentifier)
         link = fresh
         return fresh
+    }
+
+    /// Every press/release on the keyboard feature, in order. A failed send releases what may still be held
+    /// (`KeyboardWire.send`; dtuhidd also resets its keyboard when the connection drops) and drops the link.
+    private func type(_ strokes: [KeyStroke], on device: AnyObject) throws(HIDError) {
+        let actions = KeyboardWire.actions(for: strokes)
+        do {
+            let link: GuestHIDLink
+            if let keyboardLink, !keyboardLink.isBroken {
+                link = keyboardLink
+            } else {
+                link = try GuestHIDLink.open(on: device, feature: KeyboardWire.featureIdentifier)
+                keyboardLink = link
+            }
+            try KeyboardWire.send(actions) { action throws(HIDError) in try link.transmit(KeyboardWire.message(action)) }
+        } catch {
+            keyboardLink = nil
+            throw error
+        }
     }
 
     private func bootedDevice() throws(HIDError) -> AnyObject {
@@ -101,6 +126,7 @@ final class SimHIDTransport: HIDTransport, @unchecked Sendable {
         }
         guard SimDisplayAPI.uint64(found, SimDisplayAPI.deviceState) == SimDisplayAPI.booted else {
             link = nil
+            keyboardLink = nil
             throw .unavailable("device not booted")
         }
         return found
@@ -173,9 +199,9 @@ struct XPCBridge: @unchecked Sendable {
     }
 }
 
-/// One XPC connection to the guest's dtuhidd digitizer feature. dtuhidd never replies, so `transmit` proves only
-/// local transmission: a barrier (libxpc handed everything before it to the connection) plus no error event so far.
-final class DigitizerLink: @unchecked Sendable {
+/// One XPC connection to a guest dtuhidd feature (digitizer or keyboard). dtuhidd never replies, so `transmit` proves
+/// only local transmission: a barrier (libxpc handed everything before it to the connection) plus no error event so far.
+final class GuestHIDLink: @unchecked Sendable {
     static let barrierWait: DispatchTimeInterval = .seconds(2)
 
     private let connection: xpc_connection_t
@@ -188,9 +214,9 @@ final class DigitizerLink: @unchecked Sendable {
 
     var isBroken: Bool { lock.withLock { broken } }
 
-    static func open(on device: AnyObject) throws(HIDError) -> DigitizerLink {
+    static func open(on device: AnyObject, feature: String) throws(HIDError) -> GuestHIDLink {
         guard let bridge = XPCBridge.shared else { throw .unavailable("no libxpc simulator bridge") }
-        let port = try GuestServices.sendRight(named: DigitizerWire.featureIdentifier, on: device).get()
+        let port = try GuestServices.sendRight(named: feature, on: device).get()
         // Measured live (Xcode 27, mach_port_get_refs): creating (and releasing) the endpoint leaves our send urefs
         // unchanged, the resumed connection adds its own. So the endpoint never consumes the right `lookup:error:`
         // gave us: release ours on every path, success included (touches keep working after it).
@@ -201,7 +227,7 @@ final class DigitizerLink: @unchecked Sendable {
         guard let connection = bridge.connectionForEndpoint(endpoint) else {
             throw .unavailable("dtuhidd refused the host connection")
         }
-        let link = DigitizerLink(connection: connection)
+        let link = GuestHIDLink(connection: connection)
         xpc_connection_set_event_handler(connection) { [weak link] event in
             guard xpc_get_type(event) == XPC_TYPE_ERROR, let link else { return }
             link.lock.withLock { link.broken = true }

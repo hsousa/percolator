@@ -8,28 +8,52 @@ import PercolatorProtocol
 /// next call tries again.
 ///
 /// The session's tabs come from the scoped welcome (its own session only) and its `session.upserted` events.
+///
+/// Simulators (#291): the connection attaches a device lazily, on the first call that needs the daemon's hold (touch,
+/// type, button, ui tree, settings, open) and keeps the hold while it stays connected (the daemon drops it when the
+/// connection ends). A new connection holds nothing: the next such call attaches again and input `seq` restarts at 1
+/// (the daemon keys it per connection, session, udid). Input-like calls (touch, type, button, app) are never resent
+/// after a lost connection, since the first attempt may have reached the device: the agent is told to look before
+/// retrying. Everything else (list, screenshot, ui tree, settings, open, close) is resent once like the browser calls.
 public actor DaemonSession: ToolContext {
     typealias Connector = @Sendable () async throws -> (DaemonClient, Welcome)
 
     private let connector: Connector
     private let sessionID: SessionID
     private let tabWait: Duration
+    private let bootWait: Duration
+    private let bootPoll: Duration
     private var client: DaemonClient?
+    /// udid → the last input `seq` sent; an entry = the current connection holds that simulator.
+    private var holds: [String: UInt64] = [:]
+    /// Touch/type/button calls run one at a time, so batches reach the daemon in `seq` order.
+    private var inputBusy = false
+    private var inputWaiters: [CheckedContinuation<Void, Never>] = []
     private var connecting: Task<DaemonClient, any Error>?
     private var eventsTask: Task<Void, Never>?
     private var tabs: [BrowserTab] = []
 
     /// `tabWait`: how long `openBrowser` waits for the opened tab to arrive in a `session.upserted` before answering
     /// with what it asked for.
-    public init(socket: URL, token: String, sessionID: SessionID, tabWait: Duration = .seconds(2)) {
-        self.init(sessionID: sessionID, tabWait: tabWait) { try await Self.connect(socket: socket, token: token) }
+    /// `bootWait`: how long `openSimulator` waits for a booting device to report Booted.
+    /// Under the 60 s tool timeout of clients such as Codex (which ignore cancellation); a longer boot answers "still
+    /// booting" and the next `simulator_open` waits on.
+    public static let defaultBootWait: Duration = .seconds(45)
+
+    public init(socket: URL, token: String, sessionID: SessionID, tabWait: Duration = .seconds(2), bootWait: Duration = defaultBootWait) {
+        self.init(sessionID: sessionID, tabWait: tabWait, bootWait: bootWait) { try await Self.connect(socket: socket, token: token) }
     }
 
     /// Tests: `connector` makes each connection (a fault-injecting transport, say).
-    init(sessionID: SessionID, tabWait: Duration = .seconds(2), connector: @escaping Connector) {
+    init(
+        sessionID: SessionID, tabWait: Duration = .seconds(2), bootWait: Duration = defaultBootWait, bootPoll: Duration = .milliseconds(500),
+        connector: @escaping Connector
+    ) {
         self.connector = connector
         self.sessionID = sessionID
         self.tabWait = tabWait
+        self.bootWait = bootWait
+        self.bootPoll = bootPoll
     }
 
     public func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab {
@@ -58,7 +82,11 @@ public actor DaemonSession: ToolContext {
 
     /// Sends `request`, reconnecting once if the connection turns out to be gone. A daemon refusal throws its message.
     /// `acceptsRefusalAfterRetry`: asked when the resend is refused; true turns the refusal into success (idempotent ops).
-    private func send(_ request: Request, acceptsRefusalAfterRetry: ((isolated DaemonSession) -> Bool)? = nil) async throws -> Response {
+    /// `resend` false: never sent again after a lost connection (input-like); the error names `what` and says to look first.
+    private func send(
+        _ request: Request, resend: Bool = true, what: String = "the request",
+        acceptsRefusalAfterRetry: ((isolated DaemonSession) -> Bool)? = nil
+    ) async throws -> Response {
         var retried = false
         while true {
             let client = try await connected()
@@ -69,7 +97,8 @@ public actor DaemonSession: ToolContext {
                 throw CancellationError()
             } catch {
                 drop(client)
-                if retried { throw ToolError("Percolator daemon unreachable: the connection was lost (\(error))") }
+                if !resend { throw Self.lostInput(what, error) }
+                if retried { throw Self.lost(error) }
                 retried = true
                 continue
             }
@@ -112,6 +141,7 @@ public actor DaemonSession: ToolContext {
 
     private func adopt(_ client: DaemonClient, welcome: Welcome) {
         self.client = client
+        holds = [:]
         tabs = welcome.snapshot.sessions.first { $0.id == sessionID }?.browserTabs ?? []
         eventsTask?.cancel()
         eventsTask = Task { [weak self] in
@@ -130,6 +160,7 @@ public actor DaemonSession: ToolContext {
     private func drop(_ dropped: DaemonClient) {
         guard dropped === client else { return }
         client = nil
+        holds = [:]
         eventsTask?.cancel()
         eventsTask = nil
         Task { await dropped.close() }
@@ -140,7 +171,259 @@ public actor DaemonSession: ToolContext {
         await client?.close()
     }
 
+    private static func lost(_ error: any Error) -> ToolError {
+        ToolError("Percolator daemon unreachable: the connection was lost (\(error))")
+    }
+
+    private static func lostInput(_ what: String, _ error: any Error) -> ToolError {
+        ToolError("""
+            The connection to Percolator was lost while sending \(what) (\(error)). It may or may not have reached the \
+            simulator, so it wasn't sent again: check with simulator_screenshot or simulator_ui_tree before retrying.
+            """)
+    }
+
+    private static let detachedMidGesture = ToolError("""
+        The simulator was detached during the swipe (released, shut down or erased elsewhere), so the rest of it wasn't \
+        sent: check with simulator_screenshot or simulator_ui_tree before retrying.
+        """)
+
+    private static let lostMidGesture = ToolError("""
+        The connection to Percolator was lost during the swipe, so the rest of it wasn't sent: check with \
+        simulator_screenshot or simulator_ui_tree before retrying.
+        """)
+
     private static func unexpected(_ response: Response) -> ToolError {
         ToolError("Unexpected answer from the Percolator daemon: \(response)")
+    }
+
+    // MARK: simulators (#291)
+
+    public func simulators() async throws -> [SimulatorDevice] {
+        let response = try await send(.simulatorList(SessionTarget(sessionID: sessionID)))
+        guard case .simulators(let devices) = response else { throw Self.unexpected(response) }
+        return devices
+    }
+
+    /// Boots the device unless it is booted or booting, waits ≤ `bootWait` for Booted, then holds it and opens (or
+    /// reuses) the session's simulator tab for it.
+    public func openSimulator(udid: String) async throws -> SimulatorDevice {
+        var device = try await self.device(udid)
+        if device.state != .booted {
+            if device.state != .booting {
+                // A resend refused because the first boot went through is fine: the wait below decides.
+                _ = try await send(.simulatorBoot(params(udid))) { _ in true }
+            }
+            device = try await waitUntilBooted(udid)
+        }
+        let response = try await sendHeld(udid, resend: true, what: "simulator_open") { session in
+            .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: udid))
+        }
+        guard case .simulatorTab = response else { throw Self.unexpected(response) }
+        return device
+    }
+
+    /// Drops this connection's hold, then shuts the device down unless it already is. The tab stays.
+    public func closeSimulator(udid: String) async throws {
+        _ = try await send(.simulatorDetach(params(udid)))
+        holds[udid] = nil
+        guard try await device(udid).state != .shutdown else { return }
+        _ = try await send(.simulatorShutdown(params(udid))) { _ in true }
+    }
+
+    public func simulatorScreenshot(udid: String) async throws -> Data {
+        let response = try await send(.simulatorScreenshot(SimulatorScreenshotParams(sessionID: sessionID, udid: udid, attachTo: nil)))
+        guard case .simulatorScreenshot(let shot) = response else { throw Self.unexpected(response) }
+        return shot.png
+    }
+
+    public func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws {
+        try await serially { try await sendTouch(udid, events, reattach: true) }
+    }
+
+    /// The whole gesture holds the input lane (sleeps included), so no other touch lands between its down and up. Only
+    /// the first batch may re-attach after a dropped hold: a later one would go to a hold that never saw the down, so the
+    /// gesture stops there (`SimulatorGesture` lifts the finger, from its own task: it survives cancellation).
+    public func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws {
+        try await serially {
+            try await SimulatorGesture.perform(batches: batches, spacing: spacing, sleep: sleep) { index, batch in
+                try await self.sendTouch(udid, batch, reattach: index == 0)
+            } lift: { touch in
+                await Task { try? await self.sendTouch(udid, [touch], reattach: true) }.value
+            }
+        }
+    }
+
+    /// One touch batch with the hold's next seq (callers hold the input lane).
+    private func sendTouch(_ udid: String, _ events: [SimulatorTouch], reattach: Bool) async throws {
+        _ = try await sendHeld(udid, resend: false, what: "the touch", takesSeq: true, reattach: reattach) { session, seq in
+            .simulatorInput(SimulatorInputParams(sessionID: session, udid: udid, seq: seq, events: events))
+        }
+    }
+
+    public func simulatorText(udid: String, text: String, keys: [String]) async throws {
+        try await serially {
+            _ = try await sendHeld(udid, resend: false, what: "the typing") {
+                .simulatorText(SimulatorTextParams(sessionID: $0, udid: udid, text: text, keys: keys.isEmpty ? nil : keys))
+            }
+        }
+    }
+
+    public func simulatorButton(udid: String, name: SimulatorButton) async throws {
+        try await serially {
+            _ = try await sendHeld(udid, resend: false, what: "the button press") {
+                .simulatorButton(SimulatorButtonParams(sessionID: $0, udid: udid, button: name))
+            }
+        }
+    }
+
+    public func simulatorUITree(udid: String) async throws -> SimulatorUITree {
+        let response = try await sendHeld(udid, resend: true, what: "simulator_ui_tree") { .simulatorUITree(SimulatorDeviceParams(sessionID: $0, udid: udid)) }
+        guard case .simulatorUITree(let tree) = response else { throw Self.unexpected(response) }
+        return tree
+    }
+
+    public func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws {
+        _ = try await sendHeld(udid, resend: true, what: "simulator_settings") {
+            .simulatorControl(SimulatorControlParams(sessionID: $0, udid: udid, setting: setting, value: value))
+        }
+    }
+
+    public func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws {
+        _ = try await send(
+            .simulatorApp(SimulatorAppParams(sessionID: sessionID, udid: udid, action: action, value: value)), resend: false, what: "simulator_app"
+        )
+    }
+
+    private func params(_ udid: String) -> SimulatorDeviceParams {
+        SimulatorDeviceParams(sessionID: sessionID, udid: udid)
+    }
+
+    private func device(_ udid: String) async throws -> SimulatorDevice {
+        guard let device = try await simulators().first(where: { $0.udid == udid }) else {
+            throw ToolError("No simulator \(udid) on this Mac: simulator_list lists them.")
+        }
+        return device
+    }
+
+    /// Polls until Booted, at most `bootWait` (then "still booting: call again", which waits on without a second boot).
+    /// Shutdown on `shutdownPolls` consecutive polls = the boot fell through: fail now rather than wait it out.
+    private func waitUntilBooted(_ udid: String) async throws -> SimulatorDevice {
+        let deadline = ContinuousClock.now + bootWait
+        var shutdownSeen = 0
+        while true {
+            let device = try await self.device(udid)
+            if device.state == .booted { return device }
+            shutdownSeen = device.state == .shutdown ? shutdownSeen + 1 : 0
+            if shutdownSeen >= Self.shutdownPolls {
+                throw ToolError("\(udid) shut down again instead of booting: check simulator_list, then call simulator_open again.")
+            }
+            guard ContinuousClock.now < deadline else {
+                throw ToolError("\(udid) is still booting: call simulator_open again to keep waiting.")
+            }
+            try await Task.sleep(for: bootPoll)
+        }
+    }
+
+    /// Consecutive Shutdown polls after the boot request that end the wait.
+    static let shutdownPolls = 2
+
+    /// The touch/type/button lane: one call at a time, in arrival order.
+    private func serially(_ body: () async throws -> Void) async throws {
+        if inputBusy {
+            await withCheckedContinuation { inputWaiters.append($0) }
+        } else {
+            inputBusy = true
+        }
+        defer {
+            if inputWaiters.isEmpty { inputBusy = false } else { inputWaiters.removeFirst().resume() }
+        }
+        try Task.checkCancellation()
+        try await body()
+    }
+
+    private func sendHeld(_ udid: String, resend: Bool, what: String, request: (SessionID) -> Request) async throws -> Response {
+        try await sendHeld(udid, resend: resend, what: what, takesSeq: false) { session, _ in request(session) }
+    }
+
+    /// Sends `request` on a connection holding `udid` (attaching first when it doesn't). `takesSeq`: the request gets the
+    /// next input seq of this hold. A refusal saying the device isn't attached (the daemon dropped the hold: detached,
+    /// shut down or erased elsewhere) attaches again and retries once; nothing was applied, so input may retry too.
+    /// `reattach` false (a gesture's later batches): that refusal ends the call instead (`detachedMidGesture`). A lost
+    /// connection before `request` went out (during the attach) always retries; after it, only with `resend`.
+    private func sendHeld(
+        _ udid: String, resend: Bool, what: String, takesSeq: Bool, reattach: Bool = true, request: (SessionID, UInt64) -> Request
+    ) async throws -> Response {
+        var retried = false
+        var reattached = false
+        while true {
+            let client = try await connected()
+            // A gesture's later batch never goes to a new hold (reconnected: the daemon dropped the old one).
+            if !reattach, holds[udid] == nil { throw Self.lostMidGesture }
+            do {
+                try await hold(udid, on: client)
+            } catch let lost as LostConnection {
+                drop(client)
+                if retried { throw Self.lost(lost.underlying) }
+                retried = true
+                continue
+            }
+            // A reconnect raced the attach: hold on the new connection first.
+            guard client === self.client, let last = holds[udid] else { continue }
+            let seq = takesSeq ? last + 1 : 0
+            if takesSeq { holds[udid] = seq }
+            let response: Response
+            do {
+                response = try await client.request(request(sessionID, seq))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                drop(client)
+                if !resend { throw Self.lostInput(what, error) }
+                if retried { throw Self.lost(error) }
+                retried = true
+                continue
+            }
+            if case .failure(let refusal) = response {
+                if refusal.code == .simulatorNotAttached, !reattached {
+                    reattached = true
+                    if client === self.client { holds[udid] = nil }
+                    guard reattach else { throw Self.detachedMidGesture }
+                    continue
+                }
+                throw ToolError(refusal.message)
+            }
+            return response
+        }
+    }
+
+    private struct LostConnection: Error {
+        let underlying: any Error
+    }
+
+    /// `simulator.attach` on `client` unless the current connection already holds `udid`. Transport errors throw
+    /// `LostConnection`; a refusal its message.
+    private func hold(_ udid: String, on client: DaemonClient) async throws {
+        guard client !== self.client || holds[udid] == nil else { return }
+        let response: Response
+        do {
+            response = try await client.request(.simulatorAttach(params(udid)))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw LostConnection(underlying: error)
+        }
+        if case .failure(let refusal) = response { throw ToolError(refusal.message) }
+        guard case .simulatorAttached = response else { throw Self.unexpected(response) }
+        if client === self.client, holds[udid] == nil { holds[udid] = 0 }
+    }
+
+    /// Tests: the simulators the current connection holds, with their last input seq.
+    func heldSimulators() -> [String: UInt64] {
+        holds
+    }
+
+    /// Tests: input calls queued behind the one running.
+    func queuedInputCount() -> Int {
+        inputWaiters.count
     }
 }

@@ -3,7 +3,7 @@ import os
 import PercolatorProtocol
 
 /// The percolator MCP server (`percolator-mcp`, #258) one agent launch is given: the command, the environment it needs
-/// to reach this session's browser tabs, the server name the agent sees its tools under, and a short system-prompt hint.
+/// to reach this session's browser tabs and simulators, the server name the agent sees its tools under, and a short system-prompt hint.
 /// Provider-neutral: each provider tells its CLI in its own way (Claude a `--mcp-config` file, Codex `-c` overrides).
 struct McpServerLaunch: Sendable, Hashable {
     /// The variables `percolator-mcp` reads (`PercolatorMCPKit.MCPLaunch`; Core can't import the kit, a test pins them).
@@ -20,6 +20,17 @@ struct McpServerLaunch: Sendable, Hashable {
         you wrote, a running dev server, docs), call the percolator `browser_open` tool with its http(s) URL instead of \
         asking them to open it; `browser_list` lists the open tabs and `browser_close` closes one.
         """
+    /// The built-in hint for the simulator tools (#291).
+    static let simulatorHint = """
+        To run or check an iOS app in a simulator, use the percolator simulator tools: `simulator_list` lists devices, \
+        `simulator_open` boots one and shows it to the person in this session's simulator tab, `simulator_app` launches an \
+        app or opens a URL, `simulator_ui_tree` lists the on-screen elements with tap coordinates (cheaper than \
+        `simulator_screenshot`), `simulator_tap`, `simulator_swipe`, `simulator_type` and `simulator_button` act on the \
+        screen (coordinates are fractions 0-1 of the screen, origin top left), `simulator_settings` changes appearance, \
+        text size, accessibility or location, and `simulator_close` shuts the device down.
+        """
+    /// What an agent launch is told: browser, then simulator.
+    static let toolsHint = browserHint + "\n\n" + simulatorHint
 
     let command: URL
     let env: [String: String]
@@ -72,7 +83,7 @@ struct McpServerSetup: Sendable {
         let launch = McpServerLaunch(
             command: command,
             env: [McpServerLaunch.socketVariable: socket.path, McpServerLaunch.tokenVariable: token, McpServerLaunch.sessionVariable: session.description],
-            serverName: McpServerLaunch.defaultServerName, hint: McpServerLaunch.browserHint,
+            serverName: McpServerLaunch.defaultServerName, hint: McpServerLaunch.toolsHint,
             configFile: configRoot.appending(path: "\(agent.local)-\(nonce).json")
         )
         return McpGrant(launch: launch, token: token, tokens: tokens)

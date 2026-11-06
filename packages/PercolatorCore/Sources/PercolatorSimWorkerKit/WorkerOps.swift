@@ -10,6 +10,8 @@ public struct WorkerOpTable: WorkerOps {
     private let hooks: [HelloHook]
     let developerDir: LazyString
     let loader: @Sendable () -> LoadedFrameworks?
+    /// The device orientation the HID ops track (`withHID`), read by `withAccessibility` to map frames.
+    let orientation: OrientationCell
 
     /// Resolves the developer directory and loads the frameworks once, on first use (`handle` primes both on a GCD
     /// thread before any op runs: `xcode-select` and `dlopen` block), then caches them for every later op.
@@ -19,7 +21,8 @@ public struct WorkerOpTable: WorkerOps {
     ) {
         let lazy = LazyString(resolver)
         let frameworks = Lazy<LoadedFrameworks?>(loader ?? { FrameworkLoader.load(developerDir: lazy.value) })
-        self.init(developerDir: lazy, handlers: [:], probes: [], hooks: [], loader: { frameworks.value })
+        self.init(developerDir: lazy, handlers: [:], probes: [], hooks: [], loader: { frameworks.value },
+                  orientation: OrientationCell())
     }
 
     public init(developerDir: String, loader: (@Sendable () -> LoadedFrameworks?)? = nil) {
@@ -28,8 +31,9 @@ public struct WorkerOpTable: WorkerOps {
 
     private init(
         developerDir: LazyString, handlers: [String: Handler], probes: [CapabilityProbe],
-        hooks: [HelloHook], loader: @escaping @Sendable () -> LoadedFrameworks?
+        hooks: [HelloHook], loader: @escaping @Sendable () -> LoadedFrameworks?, orientation: OrientationCell
     ) {
+        self.orientation = orientation
         self.developerDir = developerDir
         self.handlers = handlers
         self.probes = probes
@@ -40,11 +44,13 @@ public struct WorkerOpTable: WorkerOps {
     public func registering(_ op: String, handler: @escaping Handler) -> WorkerOpTable {
         var next = handlers
         next[op] = handler
-        return WorkerOpTable(developerDir: developerDir, handlers: next, probes: probes, hooks: hooks, loader: loader)
+        return WorkerOpTable(developerDir: developerDir, handlers: next, probes: probes, hooks: hooks, loader: loader,
+                             orientation: orientation)
     }
 
     public func probing(_ probe: CapabilityProbe) -> WorkerOpTable {
-        WorkerOpTable(developerDir: developerDir, handlers: handlers, probes: probes + [probe], hooks: hooks, loader: loader)
+        WorkerOpTable(developerDir: developerDir, handlers: handlers, probes: probes + [probe], hooks: hooks, loader: loader,
+                      orientation: orientation)
     }
 
     /// Async work `hello` awaits before probing (e.g. resolving something that needs a child process, off the sync
@@ -53,7 +59,7 @@ public struct WorkerOpTable: WorkerOps {
         prepare: @escaping @Sendable () async -> Void, reasons: @escaping @Sendable () -> [String: String]
     ) -> WorkerOpTable {
         WorkerOpTable(developerDir: developerDir, handlers: handlers, probes: probes,
-                      hooks: hooks + [HelloHook(prepare: prepare, reasons: reasons)], loader: loader)
+                      hooks: hooks + [HelloHook(prepare: prepare, reasons: reasons)], loader: loader, orientation: orientation)
     }
 
     public func handle(_ request: WorkerRequest) async -> WorkerReply {

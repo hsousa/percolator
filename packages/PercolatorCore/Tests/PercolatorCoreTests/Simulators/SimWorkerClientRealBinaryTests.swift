@@ -21,14 +21,17 @@ struct SimWorkerClientRealBinaryTests {
         #expect(reply.result?.keys.contains("xcode") == true)
         // axSettings: advertised iff the host resolves the iphonesimulator SDK (the worker's first hello).
         // framebuffer: iff CoreSimulator loads and its display API resolves. rotation: CoreSimulator's device lookup
-        // plus `SimDevice lookup:error:` (no display API); hid: that plus the libxpc simulator bridge.
+        // plus `SimDevice lookup:error:` (no display API); hid: that plus the libxpc simulator bridge; keyboard: = hid.
+        // accessibility: CoreSimulator's device lookup plus AccessibilityPlatformTranslation's AXPTranslator.
         let capabilities = try await client.capabilities()
-        #expect(capabilities.isSubset(of: ["axSettings", "framebuffer", "hid", "rotation"]))
+        #expect(capabilities.isSubset(of: ["accessibility", "axSettings", "framebuffer", "hid", "keyboard", "rotation"]))
+        #expect(capabilities.contains("keyboard") == capabilities.contains("hid"))
         #expect(capabilities.contains("axSettings") == Self.hostHasSimulatorSDK())
         let coreSimulator = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator"
         #expect(capabilities.contains("framebuffer") == FileManager.default.fileExists(atPath: coreSimulator))
         #expect(!capabilities.contains("rotation") || FileManager.default.fileExists(atPath: coreSimulator))
         #expect(!capabilities.contains("hid") || capabilities.contains("rotation"))
+        #expect(!capabilities.contains("accessibility") || FileManager.default.fileExists(atPath: coreSimulator))
         // No device has this random udid: CoreSimulator is loaded and queried, nothing it prints reaches the replies.
         let frame = try await client.send(SimWorkerRequest(op: "frame", args: ["timeoutMs": "10000"]))
         #expect(!frame.ok)

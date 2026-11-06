@@ -7,15 +7,22 @@ public struct HIDDeadlines: Sendable, Equatable {
     public var touch: Duration
     public var button: Duration
     public var rotate: Duration
+    /// A `text` op gets `text + keystroke × strokes`.
+    public var text: Duration
+    public var keystroke: Duration
 
-    public init(touch: Duration, button: Duration, rotate: Duration) {
+    public init(touch: Duration, button: Duration, rotate: Duration, text: Duration = .seconds(5),
+                keystroke: Duration = .milliseconds(25)) {
         self.touch = touch
         self.button = button
         self.rotate = rotate
+        self.text = text
+        self.keystroke = keystroke
     }
 
     /// A button press is two sends each followed by a barrier wait (up to 2 s each) plus the 50 ms hold, so it gets
-    /// more than one touch event's 3 s. A rotation is one mach send bounded by a 2 s send timeout.
+    /// more than one touch event's 3 s. A rotation is one mach send bounded by a 2 s send timeout. Text: 2–4 sends per
+    /// stroke, each with its barrier (live: ~1 ms each); 1000 strokes → 30 s.
     public static let standard = HIDDeadlines(touch: .seconds(3), button: .seconds(8), rotate: .seconds(3))
 
     public func timeout(for event: HIDEvent) -> Duration {
@@ -23,6 +30,7 @@ public struct HIDDeadlines: Sendable, Equatable {
         case .touch: touch
         case .button: button
         case .orientation: rotate
+        case .keys(let strokes): text + keystroke * strokes.count
         }
     }
 }
@@ -42,14 +50,16 @@ actor HIDController {
     private let provider: any HIDTransportProvider
     private let developerDir: LazyString
     private let deadlines: HIDDeadlines
-    private let tracked = OrientationCell()
+    private let tracked: OrientationCell
     private var cached: (udid: String, transport: any HIDTransport)?
     /// The last `down` (portrait point) no `up` has followed yet.
     private var held: (ticket: HIDTicket, x: Double, y: Double)?
     private var turnTaken = false
     private var line: [CheckedContinuation<Void, Never>] = []
 
-    init(provider: any HIDTransportProvider, developerDir: LazyString, deadlines: HIDDeadlines) {
+    init(provider: any HIDTransportProvider, developerDir: LazyString, deadlines: HIDDeadlines,
+         tracked: OrientationCell = OrientationCell()) {
+        self.tracked = tracked
         self.provider = provider
         self.developerDir = developerDir
         self.deadlines = deadlines
@@ -90,6 +100,13 @@ actor HIDController {
     func button(udid: String, _ button: HIDButton) async throws {
         try await inTurn {
             try await deliver(.button(button), HIDTicket(.droppable), on: transport(udid: udid))
+        }
+    }
+
+    /// One `text` op: all its strokes as one event (typed whole or, on failure, with every held key released).
+    func type(udid: String, _ strokes: [KeyStroke]) async throws {
+        try await inTurn {
+            try await deliver(.keys(strokes), HIDTicket(.droppable), on: transport(udid: udid))
         }
     }
 
@@ -162,7 +179,8 @@ actor HIDController {
     }
 }
 
-/// The tracked orientation, readable without the actor (`hello` reports it).
+/// The tracked orientation, readable without the actor (`hello` reports it, `uiTree` maps frames with it). One per
+/// `WorkerOpTable`.
 final class OrientationCell: @unchecked Sendable {
     private let lock = NSLock()
     private var current = DeviceOrientation.portrait
@@ -174,13 +192,18 @@ final class OrientationCell: @unchecked Sendable {
 }
 
 extension WorkerOpTable {
-    /// Registers `touch`, `button`, `rotate`, `orientationSet`, the `hid` / `rotation` probes and `hello`'s
-    /// `orientation` key (the tracked value).
+    static let keyboardUnavailableReason =
+        "the guest HID keyboard service cannot be reached (CoreSimulator device lookup or libxpc simulator bridge missing)"
+
+    /// Registers `touch`, `button`, `rotate`, `orientationSet`, `text`, the `hid` / `rotation` / `keyboard` probes,
+    /// `hello`'s `orientation` key (the tracked value) and `reason.keyboard` when that probe fails.
     public func withHID(_ provider: some HIDTransportProvider, deadlines: HIDDeadlines = .standard) -> WorkerOpTable {
-        let controller = HIDController(provider: provider, developerDir: developerDir, deadlines: deadlines)
+        let controller = HIDController(provider: provider, developerDir: developerDir, deadlines: deadlines,
+                                       tracked: orientation)
         let loader = self.loader
         let hid: @Sendable () -> Bool = { provider.isHIDAvailable(loader()) }
         let rotation: @Sendable () -> Bool = { provider.isRotationAvailable(loader()) }
+        let keyboard: @Sendable () -> Bool = { provider.isKeyboardAvailable(loader()) }
         return registering("touch") { request in
             await Self.hidReply(request.id) {
                 let (phase, x, y) = try HIDOpArgs.touch(request.args)
@@ -211,9 +234,22 @@ extension WorkerOpTable {
                 return Self.orientationReply(request.id, try await controller.setOrientation(udid: request.udid, value))
             }
         }
+        .registering("text") { request in
+            await Self.hidReply(request.id) {
+                let strokes = try TextOpArgs.strokes(request.args)
+                guard keyboard() else { return .failure(request.id, "keyboard unavailable") }
+                try await controller.type(udid: request.udid, strokes)
+                return .success(request.id)
+            }
+        }
         .probing(CapabilityProbe(name: "hid") { provider.isHIDAvailable($0) })
         .probing(CapabilityProbe(name: "rotation") { provider.isRotationAvailable($0) })
-        .hooking(prepare: {}, reasons: { ["orientation": controller.orientation.rawValue] })
+        .probing(CapabilityProbe(name: "keyboard") { provider.isKeyboardAvailable($0) })
+        .hooking(prepare: {}, reasons: {
+            var extra = ["orientation": controller.orientation.rawValue]
+            if !keyboard() { extra["reason.keyboard"] = Self.keyboardUnavailableReason }
+            return extra
+        })
     }
 
     private static func orientationReply(_ id: Int, _ orientation: DeviceOrientation) -> WorkerReply {

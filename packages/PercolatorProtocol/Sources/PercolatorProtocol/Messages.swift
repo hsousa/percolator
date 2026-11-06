@@ -398,6 +398,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case simulatorUnavailable
         /// Added in 60 (#24): the simulator worker crashed twice; `simulator.recover` (a later plan) relaunches it.
         case workerFuse
+        /// Added in 68 (#291): the connection doesn't hold the simulator (input, button, rotate, recover, uiTree, text
+        /// before its `simulator.attach`, or after its hold was dropped: detach/shutdown/erase elsewhere). Attaching
+        /// again and retrying recovers.
+        case simulatorNotAttached
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

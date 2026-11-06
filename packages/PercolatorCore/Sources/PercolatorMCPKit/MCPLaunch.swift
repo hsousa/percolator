@@ -7,6 +7,8 @@ public enum MCPLaunch {
     public static let tokenVariable = "PERCOLATOR_MCP_TOKEN"
     /// The session id, wire form `host:local`.
     public static let sessionVariable = "PERCOLATOR_MCP_SESSION"
+    /// The tools `percolator-mcp` serves (browser + simulator).
+    public static var registry: ToolRegistry { .all() }
 
     /// A `DaemonSession` for a complete environment. Otherwise the problem is logged once and every tool call fails
     /// with it, so the agent sees why rather than a server that won't start.
@@ -14,12 +16,12 @@ public enum MCPLaunch {
         let missing = [socketVariable, tokenVariable, sessionVariable].filter { (environment[$0] ?? "").isEmpty }
         let problem: String
         if !missing.isEmpty {
-            problem = "Percolator browser tools aren't configured: \(missing.joined(separator: ", ")) not set"
+            problem = "Percolator tools aren't configured: \(missing.joined(separator: ", ")) not set"
         } else if let socket = environment[socketVariable], let token = environment[tokenVariable],
                   let session = environment[sessionVariable].flatMap(SessionID.init(string:)) {
             return DaemonSession(socket: URL(fileURLWithPath: socket), token: token, sessionID: session)
         } else {
-            problem = "Percolator browser tools aren't configured: \(sessionVariable) is not a session id"
+            problem = "Percolator tools aren't configured: \(sessionVariable) is not a session id"
         }
         log(problem)
         return UnavailableContext(message: problem)
@@ -33,4 +35,17 @@ struct UnavailableContext: ToolContext {
     func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab { throw ToolError(message) }
     func browserTabs() async throws -> [BrowserTab] { throw ToolError(message) }
     func closeBrowser(tab: BrowserTabID) async throws { throw ToolError(message) }
+    func simulators() async throws -> [SimulatorDevice] { throw ToolError(message) }
+    func openSimulator(udid: String) async throws -> SimulatorDevice { throw ToolError(message) }
+    func closeSimulator(udid: String) async throws { throw ToolError(message) }
+    func simulatorScreenshot(udid: String) async throws -> Data { throw ToolError(message) }
+    func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws { throw ToolError(message) }
+    func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws {
+        throw ToolError(message)
+    }
+    func simulatorText(udid: String, text: String, keys: [String]) async throws { throw ToolError(message) }
+    func simulatorButton(udid: String, name: SimulatorButton) async throws { throw ToolError(message) }
+    func simulatorUITree(udid: String) async throws -> SimulatorUITree { throw ToolError(message) }
+    func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws { throw ToolError(message) }
+    func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws { throw ToolError(message) }
 }

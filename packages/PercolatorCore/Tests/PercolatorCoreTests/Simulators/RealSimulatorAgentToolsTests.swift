@@ -1,0 +1,207 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+@testable import PercolatorMCPKit
+
+/// Opt-in (#291 acceptance, part of `RealSimulatorTests`): an agent's `percolator-mcp` tools (`MCPServer` +
+/// `DaemonSession` on a `.tool` connection) drive a real simulator through a real `Daemon` (production simctl, the built
+/// `percolator-sim-worker`) with no client showing the session: open (boot), screenshot, ui tree, tap through Settings,
+/// type into its search field, toggle appearance, launch/openURL, close. Own scratch device; every other booted device
+/// stays untouched (each call passes `udid`).
+extension RealSimulatorTests {
+    @Test func agentToolsDriveARealSimulator() async throws {
+        let executable = try #require(BundledExecutable.locate("percolator-sim-worker"), "percolator-sim-worker isn't built")
+        let udid = try await createDevice()
+        var thrown: (any Error)?
+        do {
+            try await AgentToolsRig.run(executable: executable) { rig in
+                try await exerciseTools(udid: udid, rig: rig)
+            }
+        } catch {
+            thrown = error
+        }
+        let simctl = simctl
+        await Task.detached {
+            _ = try? await simctl.run(["shutdown", udid])
+            _ = try? await simctl.run(["delete", udid])
+        }.value
+        if let thrown { throw thrown }
+    }
+
+    private func exerciseTools(udid: String, rig: AgentToolsRig) async throws {
+        let harness = MCPHarness(context: await rig.context())
+        defer { Task { await harness.finish() } }
+        let target = #""udid": "\#(udid)""#
+        var id = 0
+        func call(_ name: String, _ arguments: String = "") async -> (text: String, isError: Bool) {
+            id += 1
+            let joined = arguments.isEmpty ? "{\(target)}" : "{\(target), \(arguments)}"
+            let result = await harness.callTool(id: id, name, arguments: joined)
+            return (result.text ?? "", result.isError ?? true)
+        }
+
+        // List: our device, shut down.
+        id += 1
+        let listed = await harness.callTool(id: id, "simulator_list")
+        #expect(listed.isError == false)
+        #expect(listed.text?.split(separator: "\n").contains { $0.hasPrefix(udid) && $0.hasSuffix("Shutdown") } == true, "\(listed.text ?? "")")
+
+        // Open boots it (a cold boot may outlast one call's 45 s wait: call again).
+        var opened = await call("simulator_open")
+        for _ in 0..<4 where opened.text.contains("still booting") { opened = await call("simulator_open") }
+        try #require(!opened.isError && opened.text.hasPrefix("Opened \(udid)"), "open: \(opened.text)")
+        #expect(await rig.daemon.simulators.isAttached(udid))
+
+        // Springboard comes up after Booted: wait for a non-empty tree.
+        let home = try await tree(until: "home screen", call) { $0.elements.count > 3 }
+        #expect(home.elements.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) }, "home: \(home.text)")
+        #expect(home.width > 0 && home.height > 0)
+
+        // Screenshot: text + a PNG image part.
+        id += 1
+        let shot = try #require(await harness.callToolResult(id: id, "simulator_screenshot", arguments: "{\(target)}"))
+        let content = try #require(shot["content"]?.arrayValue)
+        #expect(shot["isError"]?.boolValue == false, "\(shot)")
+        #expect(content.first?["text"]?.stringValue?.hasPrefix("Screenshot of \(udid) ") == true, "\(content.first ?? .null)")
+        #expect(content.count == 2)
+        #expect(content.last?["type"]?.stringValue == "image")
+        #expect(content.last?["mimeType"]?.stringValue == "image/png")
+        let png = try #require(content.last?["data"]?.stringValue.flatMap { Data(base64Encoded: $0) })
+        #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), "\(png.count) bytes")
+
+        // Settings: launch, wait for its General row, tap it, the tree changes to General (About row).
+        let launched = await call("simulator_app", #""action": "launch", "value": "com.apple.Preferences""#)
+        #expect(!launched.isError, "launch: \(launched.text)")
+        let settings = try await tree(until: "Settings General row", call) { $0.element(labelled: "General") != nil }
+        let general = try #require(settings.element(labelled: "General"))
+        let tapped = await call("simulator_tap", #""x": \#(general.x), "y": \#(general.y)"#)
+        #expect(!tapped.isError, "tap: \(tapped.text)")
+        let generalScreen = try await tree(until: "General screen", call) { $0.element(labelled: "About") != nil }
+        #expect(generalScreen.text != settings.text)
+
+        // Typing: back to the Settings root, tap its search field, type, the field's value shows the text.
+        _ = await call("simulator_app", #""action": "terminate", "value": "com.apple.Preferences""#)
+        _ = await call("simulator_app", #""action": "launch", "value": "com.apple.Preferences""#)
+        let root = try await tree(until: "Settings root", call) { $0.searchField != nil && $0.element(labelled: "General") != nil }
+        let field = try #require(root.searchField)
+        _ = await call("simulator_tap", #""x": \#(field.x), "y": \#(field.y)"#)
+        try await Task.sleep(for: .seconds(1))
+        let typed = await call("simulator_type", #""text": "Wallpaper""#)
+        if typed.isError, typed.text.contains("isn't available") {
+            Issue.record("keyboard not available: \(typed.text)")
+        } else {
+            #expect(!typed.isError, "type: \(typed.text)")
+            _ = try await tree(until: "typed search text", call) { $0.text.contains("value=\"Wallpaper\"") }
+        }
+
+        // Settings: appearance dark then light, read back by simctl.
+        for appearance in ["dark", "light"] {
+            let set = await call("simulator_settings", #""setting": "appearance", "value": "\#(appearance)""#)
+            #expect(!set.isError, "appearance \(appearance): \(set.text)")
+            #expect(Self.text(try await simctl.run(["ui", udid, "appearance"])) == appearance)
+        }
+
+        // openURL: a settings deep link, the app comes back (no network needed).
+        _ = await call("simulator_button", #""button": "home""#)
+        let url = await call("simulator_app", #""action": "openURL", "value": "App-prefs:General""#)
+        #expect(!url.isError, "openURL: \(url.text)")
+
+        // Close: shut down, detached.
+        let closed = await call("simulator_close")
+        #expect(!closed.isError && closed.text == "Shut down \(udid).", "close: \(closed.text)")
+        #expect(await !rig.daemon.simulators.isAttached(udid))
+    }
+
+    /// Polls `simulator_ui_tree` (≤ 60 s) until `done` holds on two identical reads in a row (a fresh device's Settings
+    /// inserts rows while it loads: a tap on a moving row lands elsewhere); throws with the last tree otherwise.
+    private func tree(until what: String, _ call: (String, String) async -> (text: String, isError: Bool),
+                      _ done: (LiveTree) -> Bool) async throws -> LiveTree {
+        var last = ""
+        for _ in 0..<60 {
+            let result = await call("simulator_ui_tree", "")
+            defer { last = result.text }
+            // Right after boot the home screen isn't frontmost for ~15 s: the tool's advice, not a raw worker message.
+            if result.isError { #expect(result.text.hasPrefix("No app is in front on"), "ui tree: \(result.text)") }
+            if !result.isError, result.text == last, let tree = LiveTree(result.text), done(tree) { return tree }
+            try await Task.sleep(for: .seconds(1))
+        }
+        Issue.record("no \(what) in the ui tree; last: \(last)")
+        throw LiveToolsFailed()
+    }
+}
+
+private struct LiveToolsFailed: Error {}
+
+/// `simulator_ui_tree` text, parsed: the header size and each element line's role, label, value and tap point.
+private struct LiveTree {
+    struct Element { var role: String; var label: String?; var value: String?; var x: Double; var y: Double }
+    let text: String
+    let width: Int, height: Int
+    let elements: [Element]
+
+    init?(_ text: String) {
+        guard let header = text.firstMatch(of: /^Screen (\d+)x(\d+) points/), let width = Int(header.1), let height = Int(header.2) else { return nil }
+        self.text = text
+        self.width = width
+        self.height = height
+        elements = text.split(separator: "\n").compactMap { line in
+            guard let tap = line.firstMatch(of: /tap=\(([0-9.]+),([0-9.]+)\)/), let x = Double(tap.1), let y = Double(tap.2) else { return nil }
+            let role = String(line.prefix { $0 != " " })
+            let label = line.firstMatch(of: /^\S+ "((?:[^"\\]|\\.)*)"/).map { String($0.1) }
+            let value = line.firstMatch(of: /\ value="((?:[^"\\]|\\.)*)"/).map { String($0.1) }
+            return Element(role: role, label: label, value: value, x: x, y: y)
+        }
+    }
+
+    func element(labelled label: String) -> Element? { elements.first { $0.label == label } }
+    /// iOS 27 Settings: a floating `TextField value="Search"` at the bottom (a `Button "Search"` row is the Search pane).
+    var searchField: Element? { elements.first { ($0.role == "TextField" || $0.role == "SearchField") && $0.value == "Search" } }
+}
+
+/// A real `Daemon` (production simctl, the built worker) with a project whose home session the tool connection is scoped to.
+private struct AgentToolsRig {
+    let daemon: Daemon
+    let session: SessionID
+    let agent: AgentID
+    let socket: URL
+
+    private struct SetupFailed: Error {}
+
+    func context() async -> DaemonSession {
+        let token = await daemon.toolTokens.mint(scope: ToolScope(sessionID: session, agentID: agent))
+        let socket = socket
+        return DaemonSession(sessionID: session) {
+            try await DaemonClient.connect(socketPath: socket, clientKind: .tool, token: token)
+        }
+    }
+
+    static func run(executable: URL, _ body: (AgentToolsRig) async throws -> Void) async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "live")
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            simWorkerFactory: { SimWorkerClient(executable: executable, udid: $0) }, simulatorStatePollInterval: .seconds(3600)
+        )
+        try await daemon.start()
+        do {
+            let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+            guard case .project(let project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
+                  let home = project.homeSessionID,
+                  let agent = await daemon.manager.store.session(home)?.agents.first?.id else {
+                await client.close()
+                throw SetupFailed()
+            }
+            // No client shows the session from here on: the "pane closed" case.
+            await client.close()
+            try await body(AgentToolsRig(daemon: daemon, session: home, agent: agent, socket: paths.socket))
+        } catch {
+            await daemon.stop()
+            throw error
+        }
+        await daemon.stop()
+    }
+}

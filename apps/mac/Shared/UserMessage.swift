@@ -81,6 +81,7 @@ enum UserMessage {
         case .portLimit: String(localized: "The host has too many forwarded connections open.")
         case .simulatorUnavailable: String(localized: "The iOS Simulator isn't available on that host.")
         case .workerFuse: String(localized: "The simulator worker stopped after crashing twice.")
+        case .simulatorNotAttached: String(localized: "The simulator isn't attached here any more. Open it again.")
         }
     }
 

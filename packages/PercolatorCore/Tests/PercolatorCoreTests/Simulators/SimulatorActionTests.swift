@@ -29,7 +29,7 @@ import Testing
         let worker = StubWorker(capabilities: ["hid"])
         let service = make(worker)
         let lock = SimulatorButtonParams(sessionID: session, udid: Self.udid, button: .lock)
-        #expect(await code { try await service.button(lock, connection: nil) } == .simulatorUnavailable)
+        #expect(await code { try await service.button(lock, connection: nil) } == .simulatorNotAttached)
         _ = try await service.attach(device, holder: UUID(), wantsRing: false)
         try await service.button(lock, connection: nil)
         #expect(await worker.requests.filter { $0.op == "button" }.map(\.args) == [["name": "lock"]])
@@ -53,9 +53,9 @@ import Testing
         _ = try await service.attach(device, holder: holder, wantsRing: false)
         let before = await worker.requests.count
         let home = SimulatorButtonParams(sessionID: session, udid: Self.udid, button: .home)
-        #expect(await code { try await service.button(home, connection: stranger) } == .simulatorUnavailable)
-        #expect(await code { _ = try await service.rotate(device, connection: stranger) } == .simulatorUnavailable)
-        #expect(await code { try await service.recover(device, connection: stranger) } == .simulatorUnavailable)
+        #expect(await code { try await service.button(home, connection: stranger) } == .simulatorNotAttached)
+        #expect(await code { _ = try await service.rotate(device, connection: stranger) } == .simulatorNotAttached)
+        #expect(await code { try await service.recover(device, connection: stranger) } == .simulatorNotAttached)
         #expect(await worker.requests.count == before)
         #expect(await worker.recoverCalls == 0)
         #expect(await worker.invalidations == 0)
@@ -245,7 +245,7 @@ import Testing
 
     @Test func recoverUnattachedIsUnavailable() async {
         let service = make(StubWorker())
-        #expect(await code { try await service.recover(device, connection: nil) } == .simulatorUnavailable)
+        #expect(await code { try await service.recover(device, connection: nil) } == .simulatorNotAttached)
     }
 
     /// Through `RequestHandler`: each action answers `.accepted` and carries the request's connection (a connection
@@ -268,7 +268,7 @@ import Testing
         guard case .failure(let refused) = await handler.handle(.simulatorButton(home), connection: other, isRemote: false) else {
             Issue.record("a connection without a hold was served"); return
         }
-        #expect(refused.code == .simulatorUnavailable)
+        #expect(refused.code == .simulatorNotAttached)
         #expect(await service.orientation(udid: Self.udid) == 90)
         #expect(await worker.invalidations == 1)
         #expect(await handler.handle(.simulatorErase(device), connection: other, isRemote: false) == .accepted)

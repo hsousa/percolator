@@ -28,14 +28,15 @@ enum DigitizerWire {
     }
 
     /// The messages one event becomes, in send order: a touch is one; a button press is press then release (the
-    /// transport holds between them); an orientation is not a digitizer message (Purple port, see below).
+    /// transport holds between them); an orientation (Purple port, see below) and keys (`KeyboardWire`) are not
+    /// digitizer messages.
     static func message(for event: HIDEvent) -> [XPCValue] {
         switch event {
         case let .touch(phase, x, y, _):
             [touch(phase, x: x, y: y)]
         case .button(let button):
             [press(button, down: true), press(button, down: false)]
-        case .orientation:
+        case .orientation, .keys:
             []
         }
     }
@@ -49,20 +50,21 @@ enum DigitizerWire {
         case .up, .cancel: 2
         }
         let point = XPCValue.map(["x": .real(x), "y": .real(y)])
-        return envelope("IndigoDigitizerEvent", ["eventType": .unsigned(stage), "target": .unsigned(0), "edge": .unsigned(0),
+        return envelope(featureIdentifier, "IndigoDigitizerEvent", ["eventType": .unsigned(stage), "target": .unsigned(0), "edge": .unsigned(0),
                                                  "pointOne": point])
     }
 
     /// `state` 1 = pressed, 2 = released.
     static func press(_ button: HIDButton, down: Bool) -> XPCValue {
         let (page, code) = usage(button)
-        return envelope("IndigoButtonEvent", ["state": .unsigned(down ? 1 : 2), "usageCode": .unsigned(code),
+        return envelope(featureIdentifier, "IndigoButtonEvent", ["state": .unsigned(down ? 1 : 2), "usageCode": .unsigned(code),
                                               "usagePage": .unsigned(page)])
     }
 
-    private static func envelope(_ kind: String, _ payload: [String: XPCValue]) -> XPCValue {
+    /// The envelope every dtuhidd feature message shares (`KeyboardWire` too).
+    static func envelope(_ feature: String, _ kind: String, _ payload: [String: XPCValue]) -> XPCValue {
         .map([
-            "featureIdentifier": .text(featureIdentifier),
+            "featureIdentifier": .text(feature),
             "payload": .map(payload),
             "messageType": .text(kind),
             "isBarrier": .flag(false),

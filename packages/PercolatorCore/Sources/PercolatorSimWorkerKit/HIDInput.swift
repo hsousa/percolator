@@ -47,11 +47,13 @@ public enum TouchPhase: String, Sendable { case down, move, up, cancel }
 public enum HIDButton: String, Sendable { case home, lock }
 
 /// One input event for the transport. Touch coordinates are normalised 0–1 in the device's PORTRAIT frame (already
-/// mapped from the displayed orientation by `CoordinateMapper`).
+/// mapped from the displayed orientation by `CoordinateMapper`). `keys`: one `text` op's strokes, typed in order on
+/// the keyboard feature (never leaves a key held).
 public enum HIDEvent: Equatable, Sendable {
     case touch(TouchPhase, x: Double, y: Double, pointer: Int)
     case button(HIDButton)
     case orientation(DeviceOrientation)
+    case keys([KeyStroke])
 }
 
 public enum HIDError: Error, Equatable, CustomStringConvertible {
@@ -124,12 +126,18 @@ public final class HIDTicket: @unchecked Sendable {
     }
 }
 
-/// Decides the `hid` and `rotation` capabilities and makes the transport for a device.
+/// Decides the `hid`, `rotation` and `keyboard` capabilities and makes the transport for a device.
 public protocol HIDTransportProvider: Sendable {
     func isHIDAvailable(_ frameworks: LoadedFrameworks?) -> Bool
     func isRotationAvailable(_ frameworks: LoadedFrameworks?) -> Bool
+    /// Default: same as `hid` (the keyboard feature is reached the same way as the digitizer).
+    func isKeyboardAvailable(_ frameworks: LoadedFrameworks?) -> Bool
     /// Throws `HIDError.unavailable` when the device cannot be reached (not cached: retried).
     func makeTransport(udid: String, developerDir: String) async throws -> any HIDTransport
+}
+
+extension HIDTransportProvider {
+    public func isKeyboardAvailable(_ frameworks: LoadedFrameworks?) -> Bool { isHIDAvailable(frameworks) }
 }
 
 /// Maps a point normalised in the displayed orientation onto the portrait screen the digitizer reports in.
@@ -142,6 +150,17 @@ public enum CoordinateMapper {
         case .landscapeLeft: (1 - y, x)
         }
         return CGPoint(x: u * screenSize.width, y: v * screenSize.height)
+    }
+
+    /// The inverse of `map` on the unit square: portrait (u, v) → displayed (x, y). Accessibility frames of an app
+    /// that stayed portrait are mapped with it (`ScreenGeometry`).
+    public static func unmap(u: Double, v: Double, orientation: DeviceOrientation) -> CGPoint {
+        switch orientation {
+        case .portrait: CGPoint(x: u, y: v)
+        case .portraitUpsideDown: CGPoint(x: 1 - u, y: 1 - v)
+        case .landscapeRight: CGPoint(x: 1 - v, y: u)
+        case .landscapeLeft: CGPoint(x: v, y: 1 - u)
+        }
     }
 }
 

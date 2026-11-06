@@ -27,13 +27,13 @@ actor SimulatorService {
     static let maxPointer = 0
     private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
-    private let provider: SimulatorProvider
+    let provider: SimulatorProvider
     private let controls: SimulatorControlService
     private let simctl: any SimctlRunning
     private let workerFactory: @Sendable (String) -> any SimWorking
     private let attachments: any SimulatorAttaching
     private let registry = WorkerRegistry()
-    private let validator: SimulatorIDValidator
+    let validator: SimulatorIDValidator
     private var workerCapabilities: [String: Set<String>] = [:]
     private var closed = false
     /// Attaches between factory and registration, by udid; `detach`/`shutdown`/`shutdownAll` clear them to abort.
@@ -191,8 +191,10 @@ actor SimulatorService {
     /// detached, this attach throws "detached while attaching"). Idempotent per (holder, `params.sessionID`): each
     /// session attaching on one connection gets its own hold. A failed FIRST attach drops the hold; a failed re-attach
     /// keeps the one the holder already had (it owns it until it detaches).
+    /// `startsRing` false (tool connections, #291: they never read frames): no `ringStart`, the reply carries no ring
+    /// (width/height/orientation 0, like a ring failure); a ring another holder started keeps running untouched.
     func attach(_ params: SimulatorDeviceParams, holder: UUID = SimulatorService.noConnection, wantsRing: Bool,
-                streamID: UInt32 = SimulatorWire.streamFlag | 1) async throws -> SimulatorAttached {
+                startsRing: Bool = true, streamID: UInt32 = SimulatorWire.streamFlag | 1) async throws -> SimulatorAttached {
         let udid = params.udid
         let hold = HoldKey(connection: holder, session: params.sessionID)
         let isNew = holders[udid, default: []].insert(hold).inserted
@@ -201,7 +203,7 @@ actor SimulatorService {
         if isNew { lastInputSeq[InputKey(connection: holder, session: params.sessionID, udid: udid)] = nil }
         do {
             try await attach(params)
-            let ring = try await refreshRing(udid: udid)
+            let ring = startsRing ? try await refreshRing(udid: udid) : nil
             try await requireHold(hold, udid: udid)
             // AX only on the first read for this worker (extra holders re-read simctl only).
             await refreshSettings(udid: udid, readAX: settings[udid] == nil)
@@ -599,10 +601,10 @@ actor SimulatorService {
     }
 
     /// The attached worker, when `connection` (nil = in-process, unchecked) may drive it: a held device only from a holder.
-    private func heldWorker(_ udid: String, connection: UUID?, refusal: String) throws -> any SimWorking {
+    func heldWorker(_ udid: String, connection: UUID?, refusal: String) throws -> any SimWorking {
         guard let worker = registry.worker(for: udid),
               connection.map({ connection in holders[udid] == nil || isHeld(udid, by: connection) }) ?? true else {
-            throw ProtocolError(code: .simulatorUnavailable, message: refusal)
+            throw ProtocolError(code: .simulatorNotAttached, message: refusal)
         }
         return worker
     }
@@ -746,7 +748,7 @@ actor SimulatorService {
         // attached without a holder (`attach(_:)`, in-process) takes it from anyone.
         guard let worker = registry.worker(for: params.udid),
               holders[params.udid] == nil || isHeld(params.udid, by: connection) else {
-            throw ProtocolError(code: .simulatorUnavailable, message: "Attach the simulator before sending input")
+            throw ProtocolError(code: .simulatorNotAttached, message: "Attach the simulator before sending input")
         }
         try Self.validate(params.events)
         // `seq` is consumed once the batch passes validation; a failed batch is not retried and does not block later seqs.

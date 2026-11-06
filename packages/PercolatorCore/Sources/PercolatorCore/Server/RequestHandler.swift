@@ -160,14 +160,16 @@ public struct RequestHandler: RequestHandling {
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .portOpen, .portClose, .sub, .unsub, .notificationsSubscribe,
-                .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead:
+                .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .slotsPrioritize, .slotsCancel:
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
-                .simulatorInput, .simulatorScreenshot:
+                .simulatorInput, .simulatorScreenshot, .simulatorRecover, .simulatorButton, .simulatorRotate, .simulatorErase:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote)
+            case .simulatorOpenTab, .simulatorSetTabDevice:
+                return try await handleSimulatorTab(request)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -298,13 +300,20 @@ public struct RequestHandler: RequestHandling {
         case .simulatorAttach(let params):
             // The stream id is allocated only after a successful attach (garbage udids never grow the stream map). A
             // connection-less call (in-process tests) gets a throwaway connection id.
-            var attached = try await simulators.attach(params, wantsRing: !isRemote)
+            var attached = try await simulators.attach(params, holder: connection ?? SimulatorService.noConnection, wantsRing: !isRemote)
             attached.streamID = await simulatorStreamID(connection ?? UUID(), params.udid, params.sessionID)
             return .simulatorAttached(attached)
-        case .simulatorDetach(let params): try await simulators.detach(params)
+        // Drops only this connection's hold; the last hold detaches (`connectionEnded` drops the rest).
+        case .simulatorDetach(let params): try await simulators.release(params, holder: connection ?? SimulatorService.noConnection)
         case .simulatorControl(let params): try await simulators.control(params)
         case .simulatorInput(let params): try await simulators.input(params, connection: connection ?? SimulatorService.noConnection)
         case .simulatorScreenshot(let params): return .simulatorScreenshot(try await simulators.screenshot(params))
+        // Button/rotate/recover need this connection's hold on a held device; erase drops every hold (device shut down).
+        // Orientation reaches clients through the ring header / lane `config`, not this reply.
+        case .simulatorButton(let params): try await simulators.button(params, connection: connection ?? SimulatorService.noConnection)
+        case .simulatorRotate(let params): _ = try await simulators.rotate(params, connection: connection ?? SimulatorService.noConnection)
+        case .simulatorErase(let params): try await simulators.erase(params)
+        case .simulatorRecover(let params): try await simulators.recover(params, connection: connection ?? SimulatorService.noConnection)
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator request"))
         }
         return .accepted
@@ -351,6 +360,18 @@ public struct RequestHandler: RequestHandling {
             return .project(try await manager.setProjectDefault(params))
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a project request"))
+        }
+    }
+
+    /// `simulator.openTab`/`setTabDevice`: tab records only (StateStore), no simulator service. Remote devices may send them
+    /// once subscribed to the session (gate in `DaemonServer`).
+    private func handleSimulatorTab(_ request: Request) async throws -> Response {
+        switch request {
+        case .simulatorOpenTab(let params): return .simulatorTab(try await manager.openSimulatorTab(params))
+        case .simulatorSetTabDevice(let params):
+            try await manager.setSimulatorTabDevice(params)
+            return .accepted
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator tab request"))
         }
     }
 

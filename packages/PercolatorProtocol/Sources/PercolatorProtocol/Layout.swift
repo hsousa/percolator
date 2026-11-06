@@ -27,6 +27,8 @@ public enum Surface: Hashable, Sendable {
     case tasks(AgentID)
     /// A tab of `Session.browserTabs`; wire kind `browser`, `id` the tab's. Added in 46 (#255).
     case browser(BrowserTabID)
+    /// A tab of `Session.simulatorTabs`; wire kind `simulator`, `id` the tab's. Added in 67 (#290).
+    case simulator(SimulatorTabID)
     /// `kind` is empty when the peer sent none; `extra` holds every other field it sent, so they survive a round trip.
     case unknown(kind: String, id: String?, extra: [String: JSONValue] = [:])
 }
@@ -42,6 +44,7 @@ extension Surface: Identifiable {
         case .terminal(let id): "terminal:\(id)"
         case .tasks(let id): "tasks:\(id)"
         case .browser(let id): "browser:\(id)"
+        case .simulator(let id): "simulator:\(id)"
         case .unknown(let kind, let id, _): "unknown:\(kind):\(id ?? "")"
         }
     }
@@ -82,6 +85,8 @@ extension Surface: Codable {
             if let rawID, let id = AgentID(string: rawID) { self = .tasks(id) } else { self = try Self.unknown(kind, rawID, container) }
         case "browser":
             if let rawID, let id = BrowserTabID(string: rawID) { self = .browser(id) } else { self = try Self.unknown(kind, rawID, container) }
+        case "simulator":
+            if let rawID, let id = SimulatorTabID(string: rawID) { self = .simulator(id) } else { self = try Self.unknown(kind, rawID, container) }
         default:
             self = try Self.unknown(kind, rawID, container)
         }
@@ -117,6 +122,9 @@ extension Surface: Codable {
             try container.encode(id, forKey: Self.idKey)
         case .browser(let id):
             try container.encode("browser", forKey: Self.kindKey)
+            try container.encode(id, forKey: Self.idKey)
+        case .simulator(let id):
+            try container.encode("simulator", forKey: Self.kindKey)
             try container.encode(id, forKey: Self.idKey)
         case .unknown(let kind, let id, let extra):
             for (key, value) in extra { try container.encode(value, forKey: AnyKey(key)) }
@@ -229,20 +237,22 @@ public struct SessionLayout: Codable, Hashable, Sendable {
         }
     }
 
-    /// This layout after the session changed from `old` to `new`: tabs for agents, terminals and browser tabs that no longer exist are
-    /// dropped, and ones that appeared (and that the layout doesn't already place) are appended to their default region.
-    /// Surfaces of other kinds are kept as they are.
+    /// This layout after the session changed from `old` to `new`: tabs for agents, terminals, browser and simulator tabs that no
+    /// longer exist are dropped, and agents/terminals that appeared (and that the layout doesn't already place) are appended to
+    /// their default region. Surfaces of other kinds are kept as they are.
     public func reconciled(from old: Session, to new: Session) -> SessionLayout {
         var result = self
         let liveAgents = Set(new.agents.map(\.id))
         let liveTerminals = Set(new.terminals.map(\.id))
         let liveBrowsers = Set((new.browserTabs ?? []).map(\.id))
+        let liveSimulators = Set((new.simulatorTabs ?? []).map(\.id))
         for region in LayoutRegion.allCases {
             result.setSurfaces(result.surfaces(in: region).filter { surface in
                 switch surface {
                 case .agent(let id), .tasks(let id): liveAgents.contains(id)
                 case .terminal(let id): liveTerminals.contains(id)
                 case .browser(let id): liveBrowsers.contains(id)
+                case .simulator(let id): liveSimulators.contains(id)
                 case .diff, .files, .settings, .home, .unknown: true
                 }
             }, in: region)

@@ -57,12 +57,8 @@ actor SimulatorControlService {
         case .increaseContrast:
             return .simctl(["ui", udid, "increase_contrast", try enabled(value)])
         case .locationSet:
-            let parts = value.split(separator: ",", omittingEmptySubsequences: false).map { Double($0) }
-            guard parts.count == 2, let lat = parts[0], let lon = parts[1], abs(lat) <= 90, abs(lon) <= 180 else {
-                throw bad("location")
-            }
-            // Rebuilt from the parsed numbers so exponent/hex forms (`1e1`, `0x1p3`) never reach simctl.
-            return .simctl(["location", udid, "set", String(format: "%.6f,%.6f", lat, lon)])
+            guard let location = Self.location(value) else { throw bad("location") }
+            return .simctl(["location", udid, "set", location])
         case .locationClear:
             return .simctl(["location", udid, "clear"])
         case .reduceMotion, .reduceTransparency, .buttonShapes, .voiceOver:
@@ -107,6 +103,14 @@ actor SimulatorControlService {
         case "off": "disabled"
         default: throw bad("toggle")
         }
+    }
+
+    /// `"lat,lon"` (|lat| ≤ 90, |lon| ≤ 180) rebuilt as `%.6f,%.6f` from the parsed numbers, so exponent/hex forms
+    /// (`1e1`, `0x1p3`) never reach simctl; nil when invalid. Also what `SimulatorService` records as the location.
+    static func location(_ value: String) -> String? {
+        let parts = value.split(separator: ",", omittingEmptySubsequences: false).map { Double($0) }
+        guard parts.count == 2, let lat = parts[0], let lon = parts[1], abs(lat) <= 90, abs(lon) <= 180 else { return nil }
+        return String(format: "%.6f,%.6f", lat, lon)
     }
 
     private static func bad(_ what: String) -> ProtocolError {

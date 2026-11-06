@@ -186,7 +186,20 @@ final class SceneModel {
         if let draft = composerDrafts[agent] { return draft }
         let draft = make()
         composerDrafts[agent] = draft
+        for info in pendingStored.removeValue(forKey: agent) ?? [] { draft.attachStored(info) }
         return draft
+    }
+
+    /// Screenshots attached from a simulator tab (#290) for drafts this window hasn't made yet.
+    @ObservationIgnored private var pendingStored: [AgentID: [AttachmentInfo]] = [:]
+
+    /// Adds a stored attachment to `agent`'s draft in this window; a draft not made yet takes it when it is made. The
+    /// draft's refusal (strip full, numbers exhausted) comes back; a pending one can't refuse yet.
+    @discardableResult
+    func attachToComposer(_ info: AttachmentInfo, agent: AgentID) -> String? {
+        if let draft = composerDrafts[agent] { return draft.attachStored(info) }
+        pendingStored[agent, default: []].append(info)
+        return nil
     }
 
     /// This window's Tasks tab state for `agent` (selection, cleared rows, polled output); transient, never persisted.
@@ -332,6 +345,7 @@ final class SceneModel {
     private func clearHostState() {
         tasksModels.removeAll()
         composerDrafts.removeAll()
+        pendingStored.removeAll()
         diffSelections.removeAll()
         confirmingRemoveProject = nil
         removeProjectKept = nil
@@ -533,6 +547,7 @@ final class SceneModel {
         if let agent = returnConfirmation, !agentIDs.contains(agent) { returnConfirmation = nil }
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
         composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
+        pendingStored = pendingStored.filter { agentIDs.contains($0.key) }
         let terminalIDs = Set(sessions.flatMap(\.terminals).map(\.id))
         dismissedRestoreNotices = dismissedRestoreNotices.filter { terminalIDs.contains($0.key) }
         reconcile(with: sessions)

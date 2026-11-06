@@ -72,6 +72,32 @@ struct WorkspaceActions {
         }
     }
 
+    /// Opens a simulator tab (`simulator.openTab`; nil `udid`: no device chosen yet) in `region` (nil: the daemon's
+    /// default), and selects and focuses it. A refusal shows in the window's alert.
+    @discardableResult
+    func openSimulator(udid: String? = nil, region: LayoutRegion? = nil, in session: Session) async -> SimulatorTabID? {
+        do {
+            let id = try await store.openSimulatorTab(session: session.id, udid: udid, region: region)
+            // The session event may not be here yet: remember the tab as selected and focused where it lands.
+            let placed = store.session(session.id)?.effectiveLayout.region(of: .simulator(id)) ?? region ?? .side
+            scene.willOpen(.simulator(id), in: placed, session: session.id)
+            return id
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+            return nil
+        }
+    }
+
+    /// The device a simulator tab shows (`simulator.setTabDevice`); the change arrives with the session. A refusal shows
+    /// in the window's alert.
+    func setSimulatorDevice(_ tab: SimulatorTabID, udid: String, in session: Session) async {
+        do {
+            try await store.setSimulatorTabDevice(tab, udid: udid, session: session.id)
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+        }
+    }
+
     /// True when the daemon accepted the change.
     @discardableResult
     func setCollapsed(_ region: LayoutRegion, _ collapsed: Bool, in session: Session) async -> Bool {

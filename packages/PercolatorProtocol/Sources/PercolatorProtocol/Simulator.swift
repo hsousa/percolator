@@ -87,7 +87,22 @@ public struct SimulatorScreenshot: Codable, Hashable, Sendable {
     /// attachment (`attachmentID`) keeps the full-resolution bytes.
     public var png: Data
     public var attachmentID: AttachmentID?
-    public init(png: Data, attachmentID: AttachmentID?) { self.png = png; self.attachmentID = attachmentID }
+    /// The committed attachment's info, set with `attachmentID`. Added in 67 (#290).
+    public var attachment: AttachmentInfo?
+
+    public init(png: Data, attachmentID: AttachmentID?, attachment: AttachmentInfo? = nil) {
+        self.png = png; self.attachmentID = attachmentID; self.attachment = attachment
+    }
+
+    private enum CodingKeys: String, CodingKey { case png, attachmentID, attachment }
+
+    /// Tolerant: a missing or malformed `attachment` decodes as nil.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        png = try container.decode(Data.self, forKey: .png)
+        attachmentID = try container.decodeIfPresent(AttachmentID.self, forKey: .attachmentID)
+        attachment = (try? container.decodeIfPresent(AttachmentInfo.self, forKey: .attachment)) ?? nil
+    }
 }
 
 /// `simulator.attach`'s answer. Added in 64 (#289).

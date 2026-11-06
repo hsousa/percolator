@@ -120,6 +120,10 @@ struct SessionWorkspaceView: View {
                         Task { await actions.openBrowser(in: session) }
                     }
                     .accessibilityIdentifier("add-browser")
+                    Button("Simulator", systemImage: "iphone") {
+                        Task { await actions.openSimulator(in: session) }
+                    }
+                    .accessibilityIdentifier("add-simulator")
                     if tasksSupported {
                         Button(tasksTitle, systemImage: "list.bullet.rectangle") {
                             guard let agent = tasksAgent else { return }

@@ -59,12 +59,18 @@ public actor DaemonClient {
     var filesStreams: [SessionID: FilesSubscription] = [:]
     /// `ports.subscribe` streams by session (`DaemonClient+Ports.swift`); each snapshot replaces the last.
     var portsStreams: [SessionID: AsyncStream<PortsSnapshot>.Continuation] = [:]
+    /// `simulator.subscribe` followers by session (`DaemonClient+Simulator.swift`, #290): one subscribe per session.
+    var simulatorFollowers: [SessionID: SimulatorFollowers] = [:]
+    /// The last follower's `simulator.unsubscribe` still in flight, by session: a new subscribe waits for it.
+    var simulatorUnsubscribes: [SessionID: Task<Void, Never>] = [:]
     /// The one `notifications.subscribe` stream (`DaemonClient+Notifications.swift`, #177).
     var notificationStream: AsyncStream<HostNotification>.Continuation?
     /// Port tunnel routing (`DaemonClient+PortTunnel.swift`, #259; not `ports.subscribe`).
     var portTunnels = PortTunnelRouting()
     /// Simulator video lanes by stream id (`DaemonClient+SimulatorLane.swift`, #289).
     var simulatorLanes: [UInt32: SimulatorLane] = [:]
+    /// The last epoch of the lane last closed on each id: a lane opened later continues after it.
+    var simulatorLaneEpochs: [UInt32: UInt32] = [:]
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -824,8 +830,8 @@ public actor DaemonClient {
         case let .ports(snapshot): deliverPorts(snapshot)
         case let .portClosed(closed): receivePortClosed(closed)
         case let .notification(notification): deliverNotification(notification)
-        case .request:
-            break
+        case let .simulator(state): deliverSimulator(state)
+        case .request: break
         }
     }
 
@@ -889,6 +895,7 @@ public actor DaemonClient {
         slotStream = nil
         finishFilesStreams()
         finishPortsStreams()
+        finishSimulatorFollowers()
         finishNotificationStream()
         finishPortTunnels()
         finishSimulatorLanes()

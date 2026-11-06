@@ -64,7 +64,7 @@ struct AttachmentService: SimulatorAttaching {
     /// Commits in-memory `data` (e.g. a simulator screenshot) as if uploaded for `agent`: staged in `.uploads/` (0600, written
     /// through the staged inode so the mode holds), then hashed and classified like `finish`, so the id equals an upload of
     /// the same bytes and a repeat dedups. The stored kind is classified from the bytes.
-    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentID {
+    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentInfo {
         let (location, session) = try await location(for: agent)
         try checkDiskSpace(for: Int64(data.count), name: name, in: location)
         let file = try store.makeUploadFile(in: location)
@@ -74,7 +74,7 @@ struct AttachmentService: SimulatorAttaching {
         }
         let upload = ConnectionUploads.Finished(agent: agent, session: session, location: location, name: name, mimeType: mimeType,
                                             size: Int64(data.count), file: file)
-        return try await finish(upload).id
+        return try await finish(upload)
     }
 
     @concurrent static func writeUpload(_ data: Data, to file: URL) async throws {

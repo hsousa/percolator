@@ -109,6 +109,8 @@ public final class Daemon: Sendable {
     let simulators: SimulatorService
     /// Internal for tests. Simulator video lanes and their stream ids (#289).
     let simulatorLanes: SimulatorLanes
+    /// Internal for tests. Pushed simulator state per session (#290); the drain stops it.
+    let simulatorStates: SimulatorStateHub
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
@@ -166,17 +168,18 @@ public final class Daemon: Sendable {
     ///     it. Only the DEBUG executable passes another (`ProtocolVersionOverride`, for UI tests of a mismatch).
     ///   - testProviders: Ids registered as Claude-backed `TestAliasProvider`s after Claude (`TestProviderSwitch.ids()`,
     ///     DEBUG executables only, for UI tests that need a second provider).
+    ///   - simulators: Scripted `simctl`/worker (`SimulatorOverride.current()`, DEBUG executables only, for UI tests).
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
-        gitStatus: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil
+        gitStatus: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil, simulators: SimulatorOverrides = .none
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
             testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus,
-            fullDiskAccess: fullDiskAccess
+            fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory
         )
     }
 
@@ -199,7 +202,9 @@ public final class Daemon: Sendable {
         fullDiskAccess: FullDiskAccessProbe? = nil, hostSettingsProbes: HostSettingsService.Probes = .system, xcslotBinary: URL? = XcslotHelper.url,
         simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil,
         simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
-        frameEncoderFactory: @escaping FrameEncoderFactory = { VideoToolboxEncoder() }
+        frameEncoderFactory: @escaping FrameEncoderFactory = { VideoToolboxEncoder() },
+        /// Test seam: the simulator state hub's poll interval (tests that subscribe pass an hour so it never polls).
+        simulatorStatePollInterval: Duration = .seconds(2)
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -296,9 +301,8 @@ public final class Daemon: Sendable {
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let files = FileService(store: store, watches: watches, hub: hub)
-        let (simulators, lanes) = await Self.makeSimulators(
-            simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator,
-            encoders: frameEncoderFactory)
+        let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
+            simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory, pollInterval: simulatorStatePollInterval)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
@@ -308,6 +312,7 @@ public final class Daemon: Sendable {
         self.hostSettings = hostSettings
         self.simulators = simulators
         self.simulatorLanes = lanes
+        self.simulatorStates = simulatorStates
         self.shutdownRequests = shutdownRequests
         self.toolTokens = toolTokens
         self.instanceLock = instanceLock
@@ -336,7 +341,7 @@ public final class Daemon: Sendable {
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
             ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots, notifications: notifier,
-            remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, gate: gate, toolTokens: toolTokens
+            remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, simulatorStates: simulatorStates, gate: gate, toolTokens: toolTokens
         )
         self.attachmentStore = attachmentService.store
         self.server = server
@@ -347,8 +352,8 @@ public final class Daemon: Sendable {
     /// one lane per attached udid with a recorded ring (`ServiceRingSource`), made on its first `start`; a detach stops it.
     private static func makeSimulators(
         simctl: (any SimctlRunning)?, workerFactory: (@Sendable (String) -> any SimWorking)?, attachments: AttachmentService,
-        validator: @escaping SimulatorIDValidator, encoders: @escaping FrameEncoderFactory
-    ) async -> (SimulatorService, SimulatorLanes) {
+        validator: @escaping SimulatorIDValidator, encoders: @escaping FrameEncoderFactory, pollInterval: Duration
+    ) async -> (SimulatorService, SimulatorLanes, SimulatorStateHub) {
         let simulators = SimulatorService(
             simctl: simctl ?? ProcessSimctlRunner(),
             workerFactory: workerFactory ?? { udid in
@@ -362,7 +367,18 @@ public final class Daemon: Sendable {
                                    isBooted: { [weak simulators] in await simulators?.isBooted(udid: udid) ?? false })
         })
         await simulators.setOnDetach { [weak lanes] udid in await lanes?.detach(udid: udid) }
-        return (simulators, lanes)
+        await simulators.setOnRelease { [weak lanes] released in await lanes?.release(released) }
+        // Never a hello here: `deviceStates` reads cached capabilities only.
+        let hub = SimulatorStateHub(read: { [weak simulators] in
+            guard let simulators else { return (nil, []) }
+            return (try? await simulators.list(), await simulators.deviceStates())
+        }, interval: pollInterval)
+        // After a change the hub re-reads and pushes; off the caller (a boot or control answer never waits on `simctl list`).
+        await simulators.setOnChange { [weak hub] in
+            guard let hub else { return }
+            Task { await hub.nudge() }
+        }
+        return (simulators, lanes, hub)
     }
 
     /// Port discovery (#257) over every session's process roots: its terminals' and agents' live processes.
@@ -769,6 +785,8 @@ public final class Daemon: Sendable {
         await remoteListener.stop()
         // No tool connection (an agent's percolator-mcp) is admitted or served from here on.
         await toolTokens.revokeAll()
+        // Simulator state streams end (polling stops) before the workers do.
+        await simulatorStates.stop()
         // Before the server drains: attached simulator workers stop and no new input reaches them.
         await simulators.shutdownAll()
         async let drained: Void = server.stop()

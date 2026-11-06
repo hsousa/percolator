@@ -151,6 +151,23 @@ import Testing
         #expect(result.side == [.unknown(kind: "simulator", id: nil)])
     }
 
+    @Test func reconciledDropsSimulatorSurfacesWhoseTabIsGone() {
+        let first = SimulatorTabID(host: Self.host, local: "t1")
+        let second = SimulatorTabID(host: Self.host, local: "t2")
+        let layout = SessionLayout(main: [.agent(Self.agent), .simulator(first)], side: [.simulator(second)])
+        var old = Self.session(layout: layout)
+        old.simulatorTabs = [SimulatorTab(id: first), SimulatorTab(id: second, udid: "U")]
+        var new = old
+        new.simulatorTabs = [SimulatorTab(id: first)]
+        let result = layout.reconciled(from: old, to: new)
+        #expect(result.main == [.agent(Self.agent), .simulator(first)])
+        #expect(result.side.isEmpty)
+        new.simulatorTabs = nil
+        let none = layout.reconciled(from: old, to: new)
+        #expect(none.main == [.agent(Self.agent)])
+        #expect(none.side.isEmpty)
+    }
+
     @Test func reconcilingDoesNotMoveATerminalTheUserAlreadyPlaced() {
         let old = Self.session()
         let new = Self.session(terminals: [Self.terminalA])

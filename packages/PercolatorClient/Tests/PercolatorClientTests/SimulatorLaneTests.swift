@@ -180,6 +180,45 @@ private func makeLane(_ sink: FakeLaneSink, _ outbox: LaneOutbox, id: UInt32 = 0
         #expect(out.acks == failedAcks + [.ack(epoch: 2, seq: 0, receiptUs: 777), .ack(epoch: 2, seq: 1, receiptUs: 777)])
     }
 
+    /// #290: a remote view's lane leaves the codec fallback to its owner (`SimulatorStream`).
+    @Test func withoutRestartTheThirdDecodeFailureStopsAsDecodeFailed() async {
+        let sink = FakeLaneSink(results: [false, false, false])
+        let out = LaneOutbox()
+        let lane = SimulatorLane(streamID: 0x4000_0001, sink: sink, maxLongSide: 800, codecPrefs: [.hevc, .h264], clock: { 777 },
+                                 send: { await out.send($0) }, restartOnDecodeFailure: false)
+        await lane.start()
+        await lane.receive(laneConfig(epoch: 1))
+        for seq in UInt32(0)..<3 { await lane.receive(laneFrame(seq)) }
+        #expect(lane.currentState == .decodeFailed)
+        #expect(out.acks.count == 3)                                   // credit still returned
+        #expect(out.messages.last == .stop(.normal))
+        #expect(out.messages.filter { if case .start = $0 { true } else { false } }.count == 1)
+        await lane.receive(laneFrame(3))                               // nothing after the failure
+        #expect(sink.decoded == [0, 1, 2])
+        // A local stop after the failure sends nothing more; a start restarts from it.
+        await lane.stop()
+        #expect(out.messages.filter { $0 == .stop(.normal) }.count == 1)
+        await lane.start()
+        #expect(lane.currentState == .starting)
+        #expect(out.messages.last == .start(version: SimulatorLaneMessage.laneVersion, epoch: 2, maxLongSide: 800, codecPrefs: [.hevc, .h264]))
+    }
+
+    @Test func aFinishedLaneNeverSendsAgainAndStartsFromItsFirstEpoch() async {
+        let out = LaneOutbox()
+        let lane = SimulatorLane(streamID: 0x4000_0001, sink: FakeLaneSink(), maxLongSide: 800, codecPrefs: [.h264], clock: { 777 },
+                                 send: { await out.send($0) }, firstEpoch: 5)
+        #expect(lane.lastEpoch == 4)
+        await lane.start()
+        #expect(out.messages == [.start(version: SimulatorLaneMessage.laneVersion, epoch: 5, maxLongSide: 800, codecPrefs: [.h264])])
+        #expect(lane.lastEpoch == 5)
+        lane.finish(reason: .superseded)
+        #expect(lane.currentState == .stopped(.superseded))
+        await lane.start()
+        await lane.stop()
+        await lane.receive(laneConfig(epoch: 5))
+        #expect(out.messages.count == 1)
+    }
+
     @Test func deltaFrameRightAfterRestartIsDroppedAckedWithExactlyOneKeyframeRequest() async {
         let sink = FakeLaneSink()
         let out = LaneOutbox()

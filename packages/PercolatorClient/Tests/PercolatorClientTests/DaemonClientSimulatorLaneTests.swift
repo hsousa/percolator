@@ -118,6 +118,46 @@ import Testing
         #expect(last == .stopped(.normal))
     }
 
+    private func start(_ epoch: UInt32) -> SimulatorLaneMessage {
+        .start(version: SimulatorLaneMessage.laneVersion, epoch: epoch, maxLongSide: 0, codecPrefs: [.h264])
+    }
+
+    /// #290: the daemon supersedes a connection's stream silently, so superseding is client-local: a second lane on an
+    /// id ends the first `.superseded`, which then sends nothing (its `stop` would end the new lane's stream).
+    @Test func aSecondLaneOnTheSameIdSupersedesTheFirstLocally() async throws {
+        let h = try await PortHarness.start()
+        defer { Task { await h.stop() } }
+        let sinkA = FakeLaneSink()
+        let sinkB = FakeLaneSink()
+        let laneA = await h.client.openSimulatorLane(streamID: Self.a, sink: sinkA, maxLongSide: 0, codecPrefs: [.h264])
+        await laneA.start()
+        await laneA.start()
+        #expect(await pollUntil { sentLane(h, Self.a) == [start(1), start(2)] })
+        let laneB = await h.client.openSimulatorLane(streamID: Self.a, sink: sinkB, maxLongSide: 0, codecPrefs: [.h264])
+        var last: SimulatorLaneState?
+        for await state in laneA.states { last = state }
+        #expect(last == .stopped(.superseded))
+        // B continues after A's epoch: a straggling ack of A's stream never credits B's.
+        await laneB.start()
+        #expect(await pollUntil { sentLane(h, Self.a).last == start(3) })
+        await h.client.closeSimulatorLane(laneA)
+        await laneA.start()
+        await laneA.stop()
+        #expect(await h.client.simulatorLanes[Self.a] === laneB)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(sentLane(h, Self.a) == [start(1), start(2), start(3)])
+        await push(h, Self.a, laneConfig(epoch: 3))
+        await push(h, Self.a, laneFrame(0))
+        #expect(await pollUntil { sinkB.decoded == [0] })
+        #expect(sinkA.decoded.isEmpty)
+        // Closing the owner stops it; a later lane on the id continues after its epoch.
+        await h.client.closeSimulatorLane(laneB)
+        #expect(await pollUntil { sentLane(h, Self.a).last == .stop(.normal) })
+        let laneC = await h.client.openSimulatorLane(streamID: Self.a, sink: FakeLaneSink(), maxLongSide: 0, codecPrefs: [.h264])
+        await laneC.start()
+        #expect(await pollUntil { sentLane(h, Self.a).last == start(4) })
+    }
+
     @Test func connectionCloseEndsEveryLaneStateStreamStopped() async throws {
         let h = try await PortHarness.start()
         let lane = await h.client.openSimulatorLane(streamID: Self.a, sink: FakeLaneSink(), maxLongSide: 0, codecPrefs: [.h264])

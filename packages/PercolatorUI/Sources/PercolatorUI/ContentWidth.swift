@@ -19,6 +19,12 @@ public enum ContentWidth {
     public static let linkPreviewCard: CGFloat = 320
     /// The composer's slash-command popover (`SlashCommandPopover`), at most; narrower in a narrow pane.
     public static let slashPopover: CGFloat = 360
+    /// The simulator controls panel as a sheet over the picture (narrow tab), at most.
+    public static let simulatorControlsSheet: CGFloat = 360
+    /// The simulator controls panel docked beside the picture (wide tab).
+    public static let simulatorControlsDocked: CGFloat = 300
+    /// The simulator device picker popover.
+    public static let simulatorPicker: CGFloat = 300
 }
 
 extension View {

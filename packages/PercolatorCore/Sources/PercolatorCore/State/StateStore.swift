@@ -467,6 +467,8 @@ public actor StateStore {
         updated.layout = layout
         // Closing a browser tab's surface removes the tab itself, in this same write (#255).
         updated.browserTabs = BrowserTabs.removingClosed(by: ops, from: current, layout: layout)
+        // Closing a simulator tab's surface removes its record in this same write (#290).
+        updated.simulatorTabs = SimulatorTabs.removingClosed(by: ops, from: current, layout: layout)
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.sessionUpserted(updated))
@@ -501,6 +503,35 @@ public actor StateStore {
         }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let updated = try BrowserTabs.update(params, in: current)
+        guard updated != current else { return current }
+        try save(updated)
+        hub.publish(.sessionUpserted(updated))
+        return updated
+    }
+
+    /// `simulator.openTab` (#290): adds the tab (or reuses the session's tab already on `udid`), places and shows it, then
+    /// persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
+    public func openSimulatorTab(udid: String?, region: LayoutRegion, in id: SessionID, newID: SimulatorTabID) throws -> SimulatorTabID {
+        guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let isHome = projectsByID[current.projectID]?.homeSessionID == id
+        let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID, isHome: isHome)
+        if updated != current {
+            try save(updated)
+            hub.publish(.sessionUpserted(updated))
+        }
+        return tab
+    }
+
+    /// `simulator.setTabDevice` (#290): stores the device a tab shows; nothing is published when nothing changed. Unknown
+    /// session or tab `notFound`; archived session `invalidRequest`.
+    @discardableResult
+    public func setSimulatorTabDevice(_ params: SimulatorTabDeviceParams) throws -> Session {
+        guard let current = sessionsByID[params.sessionID] else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let updated = try SimulatorTabs.setDevice(params, in: current)
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.sessionUpserted(updated))

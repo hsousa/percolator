@@ -13,11 +13,13 @@ actor RecordingAttacher: SimulatorAttaching {
         let mimeType: String
         let agent: AgentID
     }
-    nonisolated let fixedID = AttachmentID(hashing: Data("fixed".utf8))
+    static let fixedInfo = AttachmentInfo(id: AttachmentID(hashing: Data("fixed".utf8)), name: "Simulator.png", kind: .image,
+                                          mimeType: "image/png", size: 5)
+    nonisolated var fixedID: AttachmentID { Self.fixedInfo.id }
     private(set) var ingested: [Item] = []
-    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentID {
+    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentInfo {
         ingested.append(Item(data: data, name: name, mimeType: mimeType, agent: agent))
-        return fixedID
+        return Self.fixedInfo
     }
 }
 
@@ -155,18 +157,17 @@ final class FactoryCalls: @unchecked Sendable {
         let worker = StubWorker(fused: true)
         let service = make(worker: worker)
         try await service.attach(device())
-        await service.recover(udid: "A1")
+        try await service.recover(device(), connection: nil)
         #expect(await worker.recoverCalls == 1)
         #expect(await worker.status == .running)
     }
 
-    @Test func recoverOnAnUnavailableWorkerOrUnattachedUdidIsANoOp() async throws {
+    @Test func recoverOnAnUnavailableWorkerKeepsItAttached() async throws {
         let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in UnavailableWorker() },
                                        attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
         try await service.attach(device())
         #expect(await service.capabilities(udid: "A1").isEmpty)
-        await service.recover(udid: "A1")
-        await service.recover(udid: "B2")
+        try await service.recover(device(), connection: nil)
         #expect(await service.isAttached("A1"))
     }
 
@@ -353,6 +354,8 @@ final class FactoryCalls: @unchecked Sendable {
         let result = try await make(simctl: FakeSimctl(responses: [Self.png]), attach: attach).screenshot(
             SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent))
         #expect(result.attachmentID == attach.fixedID)
+        #expect(result.attachment == RecordingAttacher.fixedInfo)
+        #expect(result.attachmentID == result.attachment?.id)
         let item = try #require(await attach.ingested.first)
         #expect(item.agent == agent && item.mimeType == "image/png" && item.data == Self.png)
         #expect(item.name.wholeMatch(of: /Simulator \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.png/) != nil)

@@ -30,4 +30,13 @@ protocol SimWorking: Sendable {
     func stop() async
     func capabilities() async throws -> Set<String>
     func recover() async
+    /// Drops the cached hello: the next `capabilities()` re-hellos (the AX helper Retry; `simulator.recover`).
+    func invalidateCapabilities() async
+    /// The last hello's `reason.<capability>` keys, prefix stripped; `[:]` before a hello (and after `invalidateCapabilities`).
+    func helloReasons() async -> [String: String]
+}
+
+extension SimWorking {
+    func invalidateCapabilities() async {}
+    func helloReasons() async -> [String: String] { [:] }
 }

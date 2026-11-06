@@ -1,0 +1,423 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// Everything the surface asks of its host (the Mac tab): device choice persists through the daemon's tab record,
+/// screenshots end on the client Mac's pasteboard/disk.
+public struct SimulatorSurfaceActions {
+    public var pick: @MainActor (SimulatorPickerSections.Pick) -> Void
+    public var shutDown: @MainActor () -> Void
+    /// After the in-surface confirmation.
+    public var erase: @MainActor () -> Void
+    public var press: @MainActor (SimulatorButton) -> Void
+    public var rotate: @MainActor () -> Void
+    public var screenshot: @MainActor (_ optionDown: Bool) -> Void
+    public var control: @MainActor (SimulatorSetting, String) -> Void
+    public var recover: @MainActor () -> Void
+    /// = recover (re-hello).
+    public var retryAccessibility: @MainActor () -> Void
+    public var retryDecode: @MainActor () -> Void
+    public var toastAttach: @MainActor () -> Void
+    public var toastSave: @MainActor () -> Void
+    public var toastReveal: @MainActor () -> Void
+
+    public init(
+        pick: @escaping @MainActor (SimulatorPickerSections.Pick) -> Void,
+        shutDown: @escaping @MainActor () -> Void,
+        erase: @escaping @MainActor () -> Void,
+        press: @escaping @MainActor (SimulatorButton) -> Void,
+        rotate: @escaping @MainActor () -> Void,
+        screenshot: @escaping @MainActor (_ optionDown: Bool) -> Void,
+        control: @escaping @MainActor (SimulatorSetting, String) -> Void,
+        recover: @escaping @MainActor () -> Void,
+        retryAccessibility: @escaping @MainActor () -> Void,
+        retryDecode: @escaping @MainActor () -> Void,
+        toastAttach: @escaping @MainActor () -> Void,
+        toastSave: @escaping @MainActor () -> Void,
+        toastReveal: @escaping @MainActor () -> Void
+    ) {
+        self.pick = pick; self.shutDown = shutDown; self.erase = erase; self.press = press; self.rotate = rotate
+        self.screenshot = screenshot; self.control = control; self.recover = recover
+        self.retryAccessibility = retryAccessibility; self.retryDecode = retryDecode
+        self.toastAttach = toastAttach; self.toastSave = toastSave; self.toastReveal = toastReveal
+    }
+}
+
+/// What the surface shows, from the session's and stream's observed state (pure; the view only lays it out).
+struct SimulatorSurfaceModel: Equatable {
+    var label: SimulatorDeviceLabel
+    var sections: SimulatorPickerSections
+    var toolbar: SimulatorToolbarState
+    var controls: SimulatorControlsModel
+    /// Read-back values (none known: all nil).
+    var values: SimulatorSettingValues
+    var overlay: SimulatorOverlay
+    var content: SimulatorOverlayContent?
+
+    static func make(
+        phase: SimulatorSession.Phase, udid: String?, devices: [SimulatorDevice], deviceState: SimulatorDeviceState?,
+        attachment: SimulatorAttached?, attachError: String?, mode: SimulatorStream.Mode, decode: SimulatorStream.Decode
+    ) -> SimulatorSurfaceModel {
+        // `udid`'s entry, as `SimulatorSession.device`.
+        let device = udid.flatMap { udid in devices.first { $0.udid == udid } }
+        let label = SimulatorDeviceLabel.make(device, hasUDID: udid != nil)
+        let overlay = SimulatorOverlay.make(phase: phase, device: device, deviceState: deviceState, mode: mode, decode: decode,
+                                            attachError: attachError)
+        let retry = offersStreamRetry(phase: phase, mode: mode, hasAttachment: attachment != nil)
+        return SimulatorSurfaceModel(
+            label: label, sections: .make(devices: devices, current: udid),
+            toolbar: .make(device: device, state: deviceState, attached: attachment != nil),
+            controls: .make(state: deviceState), values: deviceState?.settings ?? SimulatorSettingValues(), overlay: overlay,
+            content: SimulatorOverlayContent.make(overlay, label: label, device: device, hasUDID: udid != nil,
+                                                  offersStreamRetry: retry))
+    }
+
+    /// The lane stopped (`normal`/`detached`) while the session still holds its attachment: nothing restarts on its own
+    /// until the next attachment, so the spinner offers Retry (`SimulatorStream.retry`).
+    static func offersStreamRetry(phase: SimulatorSession.Phase, mode: SimulatorStream.Mode, hasAttachment: Bool) -> Bool {
+        phase == .live && mode == .waiting && hasAttachment
+    }
+
+    /// What the picture shows and how it turns. Ring and lane both rotate by `pictureDegrees` (the device state's), the
+    /// value the touch layer maps with: the worker never writes the ring header's orientation, and the lane config's
+    /// comes from that header.
+    enum Picture: Equatable {
+        case ring(name: String, generation: Int, degrees: Int)
+        case lane(degrees: Int)
+        case none
+    }
+
+    static func picture(mode: SimulatorStream.Mode, deviceState: SimulatorDeviceState?) -> Picture {
+        switch mode {
+        case .ring(let name, let generation): .ring(name: name, generation: generation, degrees: pictureDegrees(deviceState))
+        case .lane: .lane(degrees: pictureDegrees(deviceState))
+        case .waiting, .noPicture: .none
+        }
+    }
+
+    /// The ONE orientation for the picture and the touch layer (clockwise; 0 before any state).
+    static func pictureDegrees(_ deviceState: SimulatorDeviceState?) -> Int { deviceState?.orientationDegrees ?? 0 }
+
+    /// The touch layer's picture size (the attach answer's unrotated width/height; a lane's decoder may be downscaled but
+    /// keeps the aspect): only over a shown picture (ring or lane) with nothing covering it, else nil (no layer).
+    static func inputPixelSize(overlay: SimulatorOverlay, mode: SimulatorStream.Mode, attachment: SimulatorAttached?) -> CGSize? {
+        guard overlay == .none, let attachment, attachment.width > 0, attachment.height > 0 else { return nil }
+        switch mode {
+        case .ring, .lane: return CGSize(width: attachment.width, height: attachment.height)
+        case .waiting, .noPicture: return nil
+        }
+    }
+
+    /// The picture fades under a blocking overlay or an open controls sheet (the overlay itself never fades).
+    static func dimmed(_ overlay: SimulatorOverlay, sheetOpen: Bool) -> Bool {
+        if sheetOpen { return true }
+        switch overlay {
+        case .fused, .notBooted, .attachFailed, .decodeFailed, .elsewhere: return true
+        case .none, .connecting, .noPicture, .unavailable: return false
+        }
+    }
+
+    /// Where the controls panel shows: nowhere unless shown and enabled (a device that stops being booted hides it),
+    /// else docked or a sheet by the surface's width.
+    static func controlsPlacement(shown: Bool, enabled: Bool, width: Double) -> SimulatorControlsModel.Presentation? {
+        guard shown, enabled else { return nil }
+        return SimulatorControlsModel.presentation(width: width)
+    }
+
+    /// The Controls button turning disabled resets `controlsShown`, so re-enabling never reopens the panel.
+    static func closesControls(enabled: Bool) -> Bool { !enabled }
+}
+
+/// One overlay's look: container id, words, and its one button.
+struct SimulatorOverlayContent: Equatable {
+    enum Action: Equatable {
+        /// `actions.recover` (fused worker, refused attach).
+        case recover
+        /// `actions.retryDecode` (`SimulatorStream.retry`).
+        case retryDecode, showHere, retryStream
+
+        var id: String {
+            switch self {
+            case .recover: "simulator-recover"
+            case .retryDecode: "simulator-decode-retry"
+            case .showHere: "simulator-show-here"
+            case .retryStream: "simulator-stream-retry"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .recover: String(localized: "Recover", bundle: #bundle)
+            case .retryDecode, .retryStream: String(localized: "Retry", bundle: #bundle)
+            case .showHere: String(localized: "Show Here", bundle: #bundle)
+            }
+        }
+    }
+
+    var id: String
+    var title: String?
+    var message: String?
+    var systemImage: String?
+    var showsProgress = false
+    var action: Action?
+
+    static func make(
+        _ overlay: SimulatorOverlay, label: SimulatorDeviceLabel, device: SimulatorDevice?, hasUDID: Bool,
+        offersStreamRetry: Bool
+    ) -> SimulatorOverlayContent? {
+        switch overlay {
+        case .none:
+            return nil
+        case .connecting:
+            return SimulatorOverlayContent(id: "simulator-connecting", showsProgress: true,
+                                           action: offersStreamRetry ? .retryStream : nil)
+        case .notBooted:
+            return notBooted(label: label, device: device, hasUDID: hasUDID)
+        case .noPicture:
+            return SimulatorOverlayContent(id: "simulator-no-picture", title: String(localized: "No picture", bundle: #bundle),
+                                           systemImage: "rectangle.slash")
+        case .fused:
+            return SimulatorOverlayContent(
+                id: "simulator-fused", title: String(localized: "The simulator helper stopped", bundle: #bundle),
+                message: String(localized: "It crashed repeatedly. Recover starts it again.", bundle: #bundle),
+                systemImage: "exclamationmark.triangle", action: .recover)
+        case .attachFailed(let message):
+            return SimulatorOverlayContent(
+                id: "simulator-attach-failed", title: String(localized: "Can't show \(label.title)", bundle: #bundle),
+                message: message, systemImage: "exclamationmark.triangle", action: .recover)
+        case .decodeFailed:
+            return SimulatorOverlayContent(
+                id: "simulator-decode-failed", title: String(localized: "The video stream can't be decoded", bundle: #bundle),
+                systemImage: "exclamationmark.triangle", action: .retryDecode)
+        case .elsewhere:
+            return SimulatorOverlayContent(
+                id: "simulator-elsewhere", title: String(localized: "Showing in another window", bundle: #bundle),
+                systemImage: "macwindow.on.rectangle", action: .showHere)
+        case .unavailable(let message):
+            return SimulatorOverlayContent(
+                id: "simulator-unavailable", title: String(localized: "Simulators unavailable", bundle: #bundle),
+                message: message, systemImage: "iphone.slash")
+        }
+    }
+
+    /// Worded from the device's boot state: a booting device is never "shut down".
+    private static func notBooted(label: SimulatorDeviceLabel, device: SimulatorDevice?, hasUDID: Bool) -> SimulatorOverlayContent {
+        let id = "simulator-not-booted"
+        guard let device else {
+            return hasUDID
+                ? SimulatorOverlayContent(
+                    id: id, title: String(localized: "This simulator is no longer available", bundle: #bundle),
+                    message: String(localized: "Choose another from the device menu.", bundle: #bundle), systemImage: "iphone.slash")
+                : SimulatorOverlayContent(
+                    id: id, title: String(localized: "No simulator chosen", bundle: #bundle),
+                    message: String(localized: "Choose one from the device menu.", bundle: #bundle), systemImage: "iphone")
+        }
+        switch device.state {
+        case .booting:
+            return SimulatorOverlayContent(id: id, title: String(localized: "\(label.title) is starting up", bundle: #bundle),
+                                           showsProgress: true)
+        case .shuttingDown:
+            return SimulatorOverlayContent(id: id, title: String(localized: "\(label.title) is shutting down", bundle: #bundle),
+                                           showsProgress: true)
+        case .shutdown:
+            return SimulatorOverlayContent(
+                id: id, title: String(localized: "\(label.title) is shut down", bundle: #bundle),
+                message: String(localized: "Boot it from the device menu.", bundle: #bundle), systemImage: "power")
+        case .booted, .unknown:
+            return SimulatorOverlayContent(
+                id: id, title: String(localized: "\(label.title) isn't running", bundle: #bundle),
+                message: String(localized: "Boot it from the device menu.", bundle: #bundle), systemImage: "power")
+        }
+    }
+}
+
+/// What covers the picture (`SimulatorOverlayContent`); its button runs the matching surface action.
+struct SimulatorOverlayView: View {
+    let content: SimulatorOverlayContent
+    let actions: SimulatorSurfaceActions
+
+    var body: some View {
+        VStack(spacing: Spacing.l) {
+            if content.showsProgress { ProgressView().controlSize(.large) }
+            if let systemImage = content.systemImage {
+                Image(systemName: systemImage).font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            if let title = content.title {
+                Text(verbatim: title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+            }
+            if let message = content.message {
+                Text(verbatim: message).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            if let action = content.action {
+                Button { run(action) } label: { Text(verbatim: action.title) }
+                    .buttonStyle(.glass)
+                    .accessibilityIdentifier(action.id)
+            }
+        }
+        .padding(Spacing.xxl)
+        .frame(maxWidth: ContentWidth.statePanel)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(content.id)
+    }
+
+    private func run(_ action: SimulatorOverlayContent.Action) {
+        switch action {
+        case .recover: actions.recover()
+        case .retryDecode, .showHere, .retryStream: actions.retryDecode()
+        }
+    }
+}
+
+#if os(macOS)
+/// The simulator tab (#290): the picture (This Mac's ring or a remote lane), what covers it, the floating toolbar, the
+/// controls panel (docked when wide, a sheet when narrow) and the screenshot toast.
+public struct SimulatorSurface: View {
+    private let session: SimulatorSession
+    private let stream: SimulatorStream
+    private let decoder: LaneDecoder?
+    private let toast: SimulatorScreenshotToastModel
+    private let isLocalHost: Bool
+    private let actions: SimulatorSurfaceActions
+    @State private var controlsShown: Bool
+    @State private var confirmErase = false
+    @State private var toolbarHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
+                isLocalHost: Bool, actions: SimulatorSurfaceActions) {
+        self.init(session: session, stream: stream, decoder: decoder, toast: toast, isLocalHost: isLocalHost, actions: actions,
+                  controlsShown: false)
+    }
+
+    /// `controlsShown`: the panel's starting state (tests).
+    init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
+         isLocalHost: Bool, actions: SimulatorSurfaceActions, controlsShown: Bool) {
+        self.session = session
+        self.stream = stream
+        self.decoder = decoder
+        self.toast = toast
+        self.isLocalHost = isLocalHost
+        self.actions = actions
+        self.controlsShown = controlsShown
+    }
+
+    private var model: SimulatorSurfaceModel {
+        .make(phase: session.phase, udid: session.key.udid, devices: session.devices, deviceState: session.deviceState,
+              attachment: session.attachment, attachError: session.attachError, mode: stream.mode, decode: stream.decode)
+    }
+
+    public var body: some View {
+        let model = model
+        GeometryReader { proxy in
+            let placement = SimulatorSurfaceModel.controlsPlacement(
+                shown: controlsShown, enabled: model.toolbar.controls, width: Double(proxy.size.width))
+            HStack(spacing: 0) {
+                ZStack(alignment: .top) {
+                    picture
+                        .overlay { inputLayer(model.overlay) }
+                        .opacity(SimulatorSurfaceModel.dimmed(model.overlay, sheetOpen: placement == .sheet) ? 0.4 : 1)
+                        .padding(.top, toolbarHeight)
+                        .overlay { if let content = model.content { SimulatorOverlayView(content: content, actions: actions) } }
+                    VStack(spacing: 0) {
+                        SimulatorToolbar(label: model.label, state: model.toolbar,
+                                         layout: .make(width: SimulatorToolbarLayout.toolbarWidth(
+                                            paneWidth: Double(proxy.size.width), docked: placement == .docked,
+                                            dockedWidth: Double(ContentWidth.simulatorControlsDocked))),
+                                         sections: model.sections,
+                                         current: session.key.udid, controlsShown: $controlsShown, actions: actions,
+                                         onConfirmErase: { confirmErase = true })
+                        .padding(Spacing.m)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
+                        if placement == .sheet {
+                            // The placement id sits on its own group around the panel (which keeps `simulator-controls-panel`).
+                            ZStack {
+                                Self.placementAnchor
+                                SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions,
+                                                       onClose: { controlsShown = false })
+                            }
+                            .frame(maxWidth: ContentWidth.simulatorControlsSheet)
+                            .glassEffect(in: .rect(cornerRadius: 16))
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("simulator-controls-sheet")
+                            .padding([.horizontal, .bottom], Spacing.m)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    if let shown = toast.toast {
+                        SimulatorScreenshotToast(
+                            toast: shown, canReveal: SimulatorScreenshotFlow.canReveal(isLocalHost: isLocalHost, saved: shown.savedURL),
+                            actions: actions, onDismiss: { toast.dismiss() })
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .padding(Spacing.m)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                if placement == .docked {
+                    Divider()
+                    ZStack {
+                        Self.placementAnchor
+                        SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions,
+                                               onClose: { controlsShown = false })
+                    }
+                    .frame(width: ContentWidth.simulatorControlsDocked)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("simulator-controls-docked")
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: placement)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: toast.toast?.id)
+        }
+        // A device that stops being booted closes the panel for good (it never pops back unasked).
+        .onChange(of: model.toolbar.controls) { _, enabled in
+            if SimulatorSurfaceModel.closesControls(enabled: enabled) { controlsShown = false }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("simulator-surface")
+        .alert(Text("Erase content and settings?", bundle: #bundle), isPresented: $confirmErase) {
+            Button(role: .destructive) { actions.erase() } label: { Text("Erase", bundle: #bundle) }
+                .accessibilityIdentifier("simulator-erase-confirm")
+            Button(role: .cancel) {} label: { Text("Cancel", bundle: #bundle) }
+        } message: {
+            Text("Everything on \(model.label.title) is deleted. This can't be undone.", bundle: #bundle)
+        }
+    }
+
+    /// A zero-size second child of the placement group. With the panel as the ZStack's only child, SwiftUI applies the
+    /// group's `.accessibilityElement(children: .contain)` to the panel's own element instead of making a new one, so the
+    /// placement id overwrote `simulator-controls-panel` (only `simulator-controls-docked` was in the VM UI test's tree).
+    /// A second child makes the ZStack a real container with its own element; hidden and zero-size, it draws nothing.
+    private static var placementAnchor: some View {
+        Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+
+    /// Tap, drag and scroll over the shown picture (nothing covering it); the session's queue gates and numbers them.
+    @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay) -> some View {
+        if let size = SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) {
+            SimulatorInputLayer(pixelSize: size, orientationDegrees: SimulatorSurfaceModel.pictureDegrees(session.deviceState),
+                                isEnabled: session.canSendInput, send: { [session] touch in session.send(touch) })
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var picture: some View {
+        switch SimulatorSurfaceModel.picture(mode: stream.mode, deviceState: session.deviceState) {
+        case .ring(let name, let generation, let degrees):
+            SimulatorRingView(ringName: name, generation: generation, orientationDegrees: degrees,
+                              onRingReplaced: { [stream] in Task { @MainActor in stream.ringReplaced() } },
+                              onRingLost: { [stream] in Task { @MainActor in stream.ringLost() } })
+        case .lane(let degrees):
+            if let decoder {
+                SimulatorVideoView(decoder: decoder, orientationDegrees: degrees)
+            } else {
+                Color.clear
+            }
+        case .none:
+            Color.clear
+        }
+    }
+}
+#endif

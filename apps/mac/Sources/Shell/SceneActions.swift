@@ -78,6 +78,12 @@ struct SceneActions {
         Task { await workspace.openBrowser(region: region, in: session) }
     }
 
+    /// A simulator tab with no device chosen yet, where the daemon puts it (side).
+    func newSimulatorTab() {
+        guard let session = current else { return }
+        Task { await workspace.openSimulator(in: session) }
+    }
+
     func cycleTab(_ step: Int) {
         guard let session = current else { return }
         scene.cycleMainTab(step, in: session)

@@ -150,6 +150,24 @@ public final class ComposerDraft {
         return restored
     }
 
+    /// A stored attachment (a simulator screenshot the daemon committed, #290) joins the strip as a ready item, its token
+    /// after the text (one space). The host's stored text follows (`persistText`: no composer may be on screen). The
+    /// notice says why it didn't (strip full, numbers exhausted); then nothing changes (a kept press stays kept).
+    @discardableResult
+    public func attachStored(_ info: AttachmentInfo) -> String? {
+        var next = attachments
+        let taken = [PromptAttachment(number: 1, id: info.id, info: info)]
+        let restored = next.restore(taken, text: ComposerAttachments.tokenText(1, kind: info.kind), currentText: text)
+        if let notice = ComposerAttachmentFlow.skippedNotice(restored.skipped) { return notice }
+        pendingSend = nil
+        attachments = next
+        let separator = ComposerState.isEmpty(text) || text.last?.isWhitespace == true ? "" : " "
+        text = (ComposerState.isEmpty(text) ? "" : text) + separator + restored.text
+        hooks.persistText(text)
+        changed()
+        return nil
+    }
+
     // MARK: Sending
 
     /// Send pressed with `prompt`: `.send` → the caller sends now (`send`); `.wait` → kept until the uploads finish.

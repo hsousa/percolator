@@ -47,6 +47,8 @@ public final class DaemonServer: @unchecked Sendable {
     private let portTunnel: PortTunnelConfiguration
     /// Simulator video lanes (#289); nil: lane data frames are ignored.
     private let simulatorLanes: SimulatorLanes?
+    /// Pushed simulator state per session (#290); nil: `simulator.subscribe` answers `simulatorUnavailable`.
+    private let simulatorStates: (any SimulatorStateSubscribing)?
     private let remote: RemoteService?
     private let sessions: (any SessionResolving)?
     private let attachments: AttachmentService?
@@ -75,7 +77,7 @@ public final class DaemonServer: @unchecked Sendable {
          diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
          slots: (any SlotSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, remote: RemoteService? = nil,
          sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(),
-         simulatorLanes: SimulatorLanes? = nil,
+         simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          toolTokens: ToolTokenRegistry? = nil,
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
@@ -91,6 +93,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.notifications = notifications
         self.portTunnel = portTunnel
         self.simulatorLanes = simulatorLanes
+        self.simulatorStates = simulatorStates
         self.remote = remote
         self.sessions = sessions
         self.attachments = attachments
@@ -187,11 +190,11 @@ public final class DaemonServer: @unchecked Sendable {
             guard !stopped else { return false }
             // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
             // swiftlint:disable:next line_length
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, portTunnel, simulatorLanes, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, portTunnel, simulatorLanes, simulatorStates, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
                     ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
-                    simulatorLanes: simulatorLanes, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
+                    simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
@@ -370,7 +373,8 @@ public final class DaemonServer: @unchecked Sendable {
     /// `agent.subscribe`/`agent.unsubscribe` each start a per-agent task that takes over from the previous one (`follow`),
     /// so a long rebuild never holds up the loop.
     /// `diff.subscribe`/`diff.unsubscribe` work the same way per session (`followDiff`), so a slow first `git diff` never does.
-    /// `files.subscribe`/`files.unsubscribe` likewise (`followFiles`), and `ports.subscribe`/`ports.unsubscribe` (`followPorts`).
+    /// `files.subscribe`/`files.unsubscribe` likewise (`followFiles`), `ports.subscribe`/`ports.unsubscribe` (`followPorts`) and
+    /// `simulator.subscribe`/`simulator.unsubscribe` (`followSimulators`).
     /// `notifications.subscribe` likewise, one per connection (`followNotifications`).
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
     /// Each request after hello goes to `handle(_:connection:)` with `connectionID`; once every request it sent has
@@ -383,7 +387,8 @@ public final class DaemonServer: @unchecked Sendable {
         ports: (any PortSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, slots: (any SlotSubscribing)? = nil,
         toolTokens: ToolTokenRegistry? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
-        portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(), simulatorLanes: SimulatorLanes? = nil, connectionID: UUID = UUID(),
+        portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(), simulatorLanes: SimulatorLanes? = nil,
+        simulatorStates: (any SimulatorStateSubscribing)? = nil, connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true },
         deviceID: @escaping @Sendable () -> String? = { nil }
@@ -391,7 +396,7 @@ public final class DaemonServer: @unchecked Sendable {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
             notifications: notifications, slots: slots, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
-            simulatorLanes: simulatorLanes, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens,
+            simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens,
             deviceID: deviceID
         )
         switch kind {
@@ -434,6 +439,7 @@ public final class DaemonServer: @unchecked Sendable {
         var diffStreams: [SessionID: Task<Void, Never>] = [:]
         var filesStreams: [SessionID: Task<Void, Never>] = [:]
         var portsStreams: [SessionID: Task<Void, Never>] = [:]
+        var simulatorStreams: [SessionID: Task<Void, Never>] = [:]
         // The `notifications.subscribe` subscription, its pump and request chain; host-level, one per connection.
         let notificationsFollow = NotificationsFollow()
         // The `slots.subscribe` stream (or the unsubscribe waiting for it); machine-wide, so one per connection.
@@ -470,6 +476,7 @@ public final class DaemonServer: @unchecked Sendable {
             slotsStream?.cancel()
             for task in filesStreams.values { task.cancel() }
             for task in portsStreams.values { task.cancel() }
+            for task in simulatorStreams.values { task.cancel() }
             notificationsFollow.cancel()
             // Each forwarder detaches its subscriber as it exits.
             for stream in terminalStreams.values { stream.task.cancel() }
@@ -652,7 +659,7 @@ public final class DaemonServer: @unchecked Sendable {
                             continue
                         }
                         // Its video lane subscriptions end now (the lanes only stop encoders: nothing to wait for).
-                        await served.simulatorLanes?.sessionUnsubscribed(connection: connectionID, session: session)
+                        await served.simulatorLanes?.sessionUnsubscribed(connection: connectionID, session: session, topics: topics)
                         // Stop this session's streams; the answer goes out once every one is done, so no push follows it.
                         // Agent and diff streams are replaced by stand-ins (a later subscribe takes over from them, like
                         // after an unsubscribe) and answered off the read loop: they may be mid-subscribe.
@@ -671,24 +678,10 @@ public final class DaemonServer: @unchecked Sendable {
                             streams[agent] = AgentStream(task: standIn, subscribed: subscribed)
                             stopping.append(standIn)
                         }
-                        if let previous = diffStreams[session] {
-                            previous.cancel()
-                            let standIn = Task { await previous.value }
-                            diffStreams[session] = standIn
-                            stopping.append(standIn)
-                        }
-                        if let previous = filesStreams[session] {
-                            previous.cancel()
-                            let standIn = Task { await previous.value }
-                            filesStreams[session] = standIn
-                            stopping.append(standIn)
-                        }
-                        if let previous = portsStreams[session] {
-                            previous.cancel()
-                            let standIn = Task { await previous.value }
-                            portsStreams[session] = standIn
-                            stopping.append(standIn)
-                        }
+                        stopping += [
+                            Self.standIn(for: session, in: &diffStreams), Self.standIn(for: session, in: &filesStreams),
+                            Self.standIn(for: session, in: &portsStreams), Self.standIn(for: session, in: &simulatorStreams)
+                        ].compactMap { $0 }
                         for terminal in terminalSessions.filter({ $0.value == session }).keys {
                             terminalSessions[terminal] = nil
                             let removed = terminalStreams.filter { $0.value.terminal == terminal }
@@ -866,6 +859,10 @@ public final class DaemonServer: @unchecked Sendable {
                             continue
                         }
                         attachmentWork = Self.reading(params, attachments)
+                    case .simulatorSubscribe, .simulatorUnsubscribe:
+                        // Before the `simulator.` gate below: answered here with its own topic check (`followSimulatorRequest`).
+                        try await followSimulatorRequest(request, id: id, served: served, topics: topics, streams: &simulatorStreams, on: connection)
+                        continue
                     case _ where request.method.hasPrefix("simulator."):
                         // Handled off the read loop below; refused here when the topic or the screenshot's agent doesn't fit.
                         // Fails closed: a `simulator.*` request `simulatorSessionID` doesn't name a session for is refused, not ungated.

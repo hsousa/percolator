@@ -2,93 +2,117 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import PercolatorProtocol
+import Synchronization
 import Testing
 import VideoToolbox
 @testable import PercolatorCore
 
 /// `VideoToolboxEncoder` against the real VideoToolbox: codec choice, sizes, keyframes, a decode round trip, stop.
-/// Skipped (not failed) where no compression session can be created (VM/CI without an encoder).
-@Suite(.timeLimit(.minutes(1)), .enabled(if: VideoToolboxProbe.canEncode, "no VideoToolbox encoder on this machine"))
+/// Skipped (not failed) where no compression session can be created (VM/CI without an encoder). `.videoToolboxExclusive`:
+/// no other VideoToolbox suite runs meanwhile; `.serialized`: one encoder session at a time inside it. Every encoder is
+/// stopped (session invalidated) even when a test throws (`withEncoder`); decodes run off the cooperative pool
+/// (`RoundTrip.decodeOffPool`).
+@Suite(.serialized, .videoToolboxExclusive, .timeLimit(.minutes(1)),
+       .enabled(if: VideoToolboxProbe.canEncode, "no VideoToolbox encoder on this machine"))
 struct VideoToolboxEncoderTests {
     static let width = 320
     static let height = 568
 
-    @Test func encodesKeyframeFirstWithParameterSets() async throws {
-        let encoder = VideoToolboxEncoder()
-        let config = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
-        #expect(config.codec == .h264)
-        #expect(config.pixelWidth == Self.width)
-        #expect(config.pixelHeight == Self.height)
-        #expect(config.parameterSets.count >= 2)
-        #expect(config.parameterSets.allSatisfy { !$0.isEmpty })
-        var frames: [EncodedFrame] = []
-        for index in 0..<6 {
-            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: index)
-            if let frame = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                                    ptsUs: UInt64(index) * 33_333, forceKeyframe: index == 0) {
-                frames.append(frame)
-            }
+    /// Runs `body` with `encoder` and always stops it afterwards (also when `body` throws), so no compression session
+    /// outlives the test.
+    @discardableResult
+    static func withEncoder<T>(_ encoder: VideoToolboxEncoder = VideoToolboxEncoder(),
+                               _ body: (VideoToolboxEncoder) async throws -> T) async throws -> T {
+        do {
+            let value = try await body(encoder)
+            await encoder.stop()
+            return value
+        } catch {
+            await encoder.stop()
+            throw error
         }
-        await encoder.stop()
+    }
+
+    @Test func encodesKeyframeFirstWithParameterSets() async throws {
+        let frames = try await Self.withEncoder { encoder in
+            let config = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            #expect(config.codec == .h264)
+            #expect(config.pixelWidth == Self.width)
+            #expect(config.pixelHeight == Self.height)
+            #expect(config.parameterSets.count >= 2)
+            #expect(config.parameterSets.allSatisfy { !$0.isEmpty })
+            var frames: [EncodedFrame] = []
+            for index in 0..<6 {
+                let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: index)
+                if let frame = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                                        ptsUs: UInt64(index) * 33_333, forceKeyframe: index == 0) {
+                    frames.append(frame)
+                }
+            }
+            return frames
+        }
         #expect(!frames.isEmpty)  // real time: the encoder may drop
         #expect(frames.first?.keyframe == true)
         #expect(frames.allSatisfy { !$0.payload.isEmpty })
     }
 
     @Test func forceKeyframeYieldsKeyframe() async throws {
-        let encoder = VideoToolboxEncoder()
-        _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
-        var last: EncodedFrame?
-        for index in 0..<4 {
-            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: index)
-            last = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                            ptsUs: UInt64(index + 1) * 33_333, forceKeyframe: index == 3)
+        let last = try await Self.withEncoder { encoder in
+            _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            var last: EncodedFrame?
+            for index in 0..<4 {
+                let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: index)
+                last = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                                ptsUs: UInt64(index + 1) * 33_333, forceKeyframe: index == 3)
+            }
+            return last
         }
-        await encoder.stop()
         #expect(last?.keyframe == true)
     }
 
     @Test func scalesToTargetSize() async throws {
-        let encoder = VideoToolboxEncoder()
         let target = VideoEncodeLane.targetSize(width: Self.width, height: Self.height, maxLongSide: 160)
-        let config = try await encoder.configure(codecPrefs: [.h264], width: target.width, height: target.height)
+        let (config, frame) = try await Self.withEncoder { encoder in
+            let config = try await encoder.configure(codecPrefs: [.h264], width: target.width, height: target.height)
+            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
+            let frame = try #require(try await encoder.encode(pixels, width: Self.width, height: Self.height,
+                                                              bytesPerRow: Self.width * 4, ptsUs: 1000, forceKeyframe: true))
+            return (config, frame)
+        }
         #expect(config.pixelHeight == 160)
         #expect(config.pixelWidth % 2 == 0 && config.pixelHeight % 2 == 0)
-        let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
-        let frame = try #require(try await encoder.encode(pixels, width: Self.width, height: Self.height,
-                                                          bytesPerRow: Self.width * 4, ptsUs: 1000, forceKeyframe: true))
-        await encoder.stop()
-        let decoded = try RoundTrip.decode([frame], config: config)
+        let decoded = try await RoundTrip.decodeOffPool([frame], config: config)
         #expect(decoded.first?.width == config.pixelWidth)
         #expect(decoded.first?.height == config.pixelHeight)
         #expect(decoded.first?.isVaried == true)
     }
 
     @Test func hevcPrefsGiveHevcOrH264Fallback() async throws {
-        let encoder = VideoToolboxEncoder()
-        let config = try await encoder.configure(codecPrefs: [.hevc, .h264], width: Self.width, height: Self.height)
-        await encoder.stop()
+        let config = try await Self.withEncoder { encoder in
+            try await encoder.configure(codecPrefs: [.hevc, .h264], width: Self.width, height: Self.height)
+        }
         #expect(config.codec == .hevc || config.codec == .h264)
         #expect(config.parameterSets.count >= (config.codec == .hevc ? 3 : 2))
     }
 
     @Test(arguments: [SimulatorCodec.h264, .hevc]) func roundTripDecodes(codec: SimulatorCodec) async throws {
-        let encoder = VideoToolboxEncoder()
-        let config = try await encoder.configure(codecPrefs: [codec, .h264], width: Self.width, height: Self.height)
-        if codec == .h264 || VideoToolboxProbe.hardwareHEVC { #expect(config.codec == codec) }
-        var frames: [EncodedFrame] = []
-        var firstShift: Int?
-        for index in 0..<6 {
-            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: index)
-            if let frame = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                                    ptsUs: UInt64(index + 1) * 33_333, forceKeyframe: index == 0) {
-                frames.append(frame)
-                firstShift = firstShift ?? index
+        let (config, frames, firstShift) = try await Self.withEncoder { encoder in
+            let config = try await encoder.configure(codecPrefs: [codec, .h264], width: Self.width, height: Self.height)
+            var frames: [EncodedFrame] = []
+            var firstShift: Int?
+            for index in 0..<6 {
+                let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: index)
+                if let frame = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                                        ptsUs: UInt64(index + 1) * 33_333, forceKeyframe: index == 0) {
+                    frames.append(frame)
+                    firstShift = firstShift ?? index
+                }
             }
+            return (config, frames, firstShift)
         }
-        await encoder.stop()
+        if codec == .h264 || VideoToolboxProbe.hardwareHEVC { #expect(config.codec == codec) }
         #expect(!frames.isEmpty)
-        let decoded = try RoundTrip.decode(frames, config: config)
+        let decoded = try await RoundTrip.decodeOffPool(frames, config: config)
         #expect(decoded.count == frames.count)
         #expect(decoded.allSatisfy { $0.width == config.pixelWidth && $0.height == config.pixelHeight })
         #expect(decoded.first?.isVaried == true)
@@ -96,110 +120,129 @@ struct VideoToolboxEncoderTests {
     }
 
     @Test func paddedRowsRoundTrip() async throws {
-        let encoder = VideoToolboxEncoder()
-        let config = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
         let stride = Self.width * 4 + 64
-        let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0, bytesPerRow: stride)
-        let frame = try #require(try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: stride,
-                                                          ptsUs: 1000, forceKeyframe: true))
-        await encoder.stop()
-        let decoded = try #require(try RoundTrip.decode([frame], config: config).first)
+        let (config, frame) = try await Self.withEncoder { encoder in
+            let config = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0, bytesPerRow: stride)
+            let frame = try #require(try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: stride,
+                                                              ptsUs: 1000, forceKeyframe: true))
+            return (config, frame)
+        }
+        let decoded = try #require(try await RoundTrip.decodeOffPool([frame], config: config).first)
         #expect(decoded.width == Self.width)
         #expect(decoded.isVaried)
         Gradient.expectMatches(decoded, shift: 0)
     }
 
     @Test func firstEncodeAfterConfigureIsKeyframeWithoutForce() async throws {
-        let encoder = VideoToolboxEncoder()
-        _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
-        let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
-        let frame = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                             ptsUs: 1000, forceKeyframe: false)
-        await encoder.stop()
+        let frame = try await Self.withEncoder { encoder in
+            _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
+            return try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                            ptsUs: 1000, forceKeyframe: false)
+        }
         #expect(try #require(frame).keyframe)
     }
 
-    @Test func encodeBeforeConfigureThrowsNotConfigured() async {
-        let encoder = VideoToolboxEncoder()
-        let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
-        do {
-            _ = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                         ptsUs: 1000, forceKeyframe: true)
-            Issue.record("encode before configure should have thrown")
-        } catch {
-            #expect("\(error)".contains("isn't configured"))
+    @Test func encodeBeforeConfigureThrowsNotConfigured() async throws {
+        try await Self.withEncoder { encoder in
+            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
+            do {
+                _ = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                             ptsUs: 1000, forceKeyframe: true)
+                Issue.record("encode before configure should have thrown")
+            } catch {
+                #expect("\(error)".contains("isn't configured"))
+            }
         }
-        await encoder.stop()
     }
 
     @Test func secondConcurrentEncodeThrowsBusy() async throws {
         let gate = DispatchSemaphore(value: 0)
-        let encoder = VideoToolboxEncoder(encodeGate: { gate.wait() })
-        _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
-        let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
-        let first = Task {
-            try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                     ptsUs: 1000, forceKeyframe: true)
+        // Never leave the encoder's queue parked in the gate (a failed `#require` would skip the signal below).
+        let opened = Mutex(false)
+        let open = { if opened.withLock({ defer { $0 = true }; return !$0 }) { gate.signal() } }
+        defer { open() }
+        try await Self.withEncoder(VideoToolboxEncoder(encodeGate: { gate.wait() })) { encoder in
+            _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
+            let first = Task {
+                try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                         ptsUs: 1000, forceKeyframe: true)
+            }
+            guard await Self.waitUntil({ encoder.isEncoding }) else {
+                open()
+                Issue.record("the first encode never started")
+                _ = await first.result
+                return
+            }
+            do {
+                _ = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                             ptsUs: 2000, forceKeyframe: false)
+                Issue.record("second encode should have thrown")
+            } catch {
+                #expect("\(error)".contains("busy"))
+            }
+            open()
+            // The first encode is unaffected by the rejected one.
+            #expect(try await first.value != nil)
+            #expect(!encoder.isEncoding)
         }
-        try #require(await Self.waitUntil { encoder.isEncoding })
-        do {
-            _ = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                         ptsUs: 2000, forceKeyframe: false)
-            Issue.record("second encode should have thrown")
-        } catch {
-            #expect("\(error)".contains("busy"))
-        }
-        gate.signal()
-        // The first encode is unaffected by the rejected one.
-        #expect(try await first.value != nil)
-        #expect(!encoder.isEncoding)
-        await encoder.stop()
     }
 
     @Test func stopIsIdempotentAndEncodeAfterStopThrows() async throws {
-        let encoder = VideoToolboxEncoder()
-        _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
-        await encoder.stop()
-        await encoder.stop()
-        let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
-        do {
-            _ = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                         ptsUs: 1000, forceKeyframe: true)
-            Issue.record("encode after stop should have thrown")
-        } catch {
-            #expect("\(error)".contains("stopped"))
-        }
-        await #expect(throws: (any Error).self) {
+        try await Self.withEncoder { encoder in
             _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            await encoder.stop()
+            await encoder.stop()
+            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
+            do {
+                _ = try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                             ptsUs: 1000, forceKeyframe: true)
+                Issue.record("encode after stop should have thrown")
+            } catch {
+                #expect("\(error)".contains("stopped"))
+            }
+            await #expect(throws: (any Error).self) {
+                _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            }
         }
     }
 
     @Test func stopDuringEncodeReleasesTheWaiterAtOnce() async throws {
         let gate = DispatchSemaphore(value: 0)
-        let encoder = VideoToolboxEncoder(encodeGate: { gate.wait() })
-        _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
-        let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
-        let encoding = Task {
-            try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                     ptsUs: 1000, forceKeyframe: true)
+        let opened = Mutex(false)
+        let open = { if opened.withLock({ defer { $0 = true }; return !$0 }) { gate.signal() } }
+        defer { open() }
+        try await Self.withEncoder(VideoToolboxEncoder(encodeGate: { gate.wait() })) { encoder in
+            _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            let pixels = Gradient.bgra(width: Self.width, height: Self.height, shift: 0)
+            let encoding = Task {
+                try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                         ptsUs: 1000, forceKeyframe: true)
+            }
+            guard await Self.waitUntil({ encoder.isEncoding }) else {
+                open()
+                Issue.record("the encode never started")
+                _ = await encoding.result
+                return
+            }
+            // The queue is parked inside the encode: stop must still release the waiting caller.
+            let stopping = Task { await encoder.stop() }
+            let released = await Self.completes(within: .seconds(10)) { await encoding.result }
+            open()
+            #expect(released != nil)
+            if case .success? = released { Issue.record("a stopped encode should throw") }
+            await stopping.value
         }
-        try #require(await Self.waitUntil { encoder.isEncoding })
-        // The queue is parked inside the encode: stop must still release the waiting caller.
-        let stopping = Task { await encoder.stop() }
-        let released = await Self.completes(within: .seconds(10)) { await encoding.result }
-        gate.signal()
-        #expect(released != nil)
-        if case .success? = released { Issue.record("a stopped encode should throw") }
-        await stopping.value
-        await encoder.stop()
     }
 
-    /// Polls `condition` (a flag flip, not a duration) for up to 10 s.
+    /// Polls `condition` (a flag flip, not a duration) for up to 10 s, 1 ms apart (never a busy spin on a pool thread).
     static func waitUntil(_ condition: @Sendable () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             if condition() { return true }
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
         return condition()
     }
@@ -221,23 +264,64 @@ struct VideoToolboxEncoderTests {
         return nil
     }
 
-    @Test func emptyPrefsThrow() async {
-        let encoder = VideoToolboxEncoder()
-        await #expect(throws: (any Error).self) {
-            _ = try await encoder.configure(codecPrefs: [], width: Self.width, height: Self.height)
+    @Test func emptyPrefsThrow() async throws {
+        try await Self.withEncoder { encoder in
+            await #expect(throws: (any Error).self) {
+                _ = try await encoder.configure(codecPrefs: [], width: Self.width, height: Self.height)
+            }
         }
     }
 
     @Test func shortPixelBufferThrows() async throws {
-        let encoder = VideoToolboxEncoder()
-        _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
-        await #expect(throws: (any Error).self) {
-            _ = try await encoder.encode(Data(count: 16), width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
-                                         ptsUs: 1000, forceKeyframe: true)
+        try await Self.withEncoder { encoder in
+            _ = try await encoder.configure(codecPrefs: [.h264], width: Self.width, height: Self.height)
+            await #expect(throws: (any Error).self) {
+                _ = try await encoder.encode(Data(count: 16), width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
+                                             ptsUs: 1000, forceKeyframe: true)
+            }
         }
-        await encoder.stop()
     }
 }
+
+/// Only one suite tagged `.videoToolboxExclusive` runs at a time (the suite's whole run holds the gate): VideoToolbox
+/// suites never share the hardware coder with each other. Waiters queue FIFO.
+struct VideoToolboxExclusive: SuiteTrait, TestScoping {
+    private actor Gate {
+        private var busy = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func acquire() async {
+            guard busy else {
+                busy = true
+                return
+            }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func release() {
+            if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() }
+        }
+    }
+
+    private static let gate = Gate()
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        await Self.gate.acquire()
+        do {
+            try await function()
+            await Self.gate.release()
+        } catch {
+            await Self.gate.release()
+            throw error
+        }
+    }
+}
+
+extension Trait where Self == VideoToolboxExclusive {
+    /// See `VideoToolboxExclusive`.
+    static var videoToolboxExclusive: Self { Self() }
+}
+
 
 enum VideoToolboxProbe {
     /// True when an H.264 compression session can be created here.
@@ -351,6 +435,30 @@ enum RoundTrip {
         }
     }
 
+    /// One serial queue for every test decode: `decode` blocks (`VTDecompressionSessionWaitForAsynchronousFrames`), so
+    /// it never runs on a cooperative-pool thread, and two test decodes never hold decoder sessions at once.
+    private static let queue = DispatchQueue(label: "percolator.tests.roundtrip-decode")
+
+    /// `decode` on `queue`; the caller waits at most `timeout` (the blocked queue is left to finish on its own).
+    static func decodeOffPool(_ frames: [EncodedFrame], config: EncoderConfig,
+                              timeout: Duration = .seconds(15)) async throws -> [Decoded] {
+        let pending = Mutex<CheckedContinuation<[Decoded], any Error>?>(nil)
+        return try await withCheckedThrowingContinuation { continuation in
+            pending.withLock { $0 = continuation }
+            queue.async {
+                let result = Result { try decode(frames, config: config) }
+                pending.withLock { $0.take() }?.resume(with: result)
+            }
+            // Whichever comes first resumes; the other finds nothing to resume (the deadline then holds nothing).
+            let (seconds, attoseconds) = timeout.components
+            let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
+            DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(nanoseconds)) {
+                pending.withLock { $0.take() }?.resume(throwing: Failure(what: "decode timed out", status: -1))
+            }
+        }
+    }
+
+    /// Blocking: call through `decodeOffPool` from async code.
     static func decode(_ frames: [EncodedFrame], config: EncoderConfig) throws -> [Decoded] {
         let format = try formatDescription(config)
         let attributes = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary

@@ -24,6 +24,9 @@ final class HostScope {
     /// One `FilesSession` per session, shared by every window showing its Files tab.
     let filesSessions: FilesSessionRegistry
     let portsSessions: PortsSessionRegistry
+    /// One `SimulatorSession` per (session, device), shared by every window showing it; no warm capacity: the last
+    /// release detaches the device at once.
+    let simulatorSessions: SimulatorSessionRegistry
     /// One `TerminalSession` per terminal, shared by every window showing it.
     let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for this host's sessions that need you, and clears unread for what a window is showing.
@@ -95,6 +98,7 @@ final class HostScope {
         filesSessions = FilesSessionRegistry(store: store)
         let portsSessions = PortsSessionRegistry(store: store)
         self.portsSessions = portsSessions
+        simulatorSessions = SimulatorSessionRegistry(store: store)
         terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         let ref = connection.ref
         // The name when the scope was built: a remote's title never reads as This Mac's, even without its connection.

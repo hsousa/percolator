@@ -37,10 +37,54 @@ actor StubWorker: SimWorking {
     private var ringStartWaiter: CheckedContinuation<Void, Never>?
     /// When set, `ringStop` never replies (until its task is cancelled).
     private let hangRingStop: Bool
+    /// Ops that don't reply until `unhang(op)` (then answer as scripted) or their task is cancelled (recorded in
+    /// `cancelledOps`).
+    private let hangOps: Set<String>
+    private var unhung: Set<String> = []
+    private(set) var cancelledOps: [String] = []
+    /// Hung sends parked by op (continuation-based: nothing polls, so a test that never unhangs leaves no timer
+    /// spinning; cancellation resumes the parked send at once).
+    private var hung: [Int: (op: String, continuation: CheckedContinuation<Void, any Error>)] = [:]
+    private var cancelledHangs: Set<Int> = []
+    private var nextHang = 0
+    func unhang(_ op: String) {
+        unhung.insert(op)
+        for (id, entry) in hung where entry.op == op {
+            hung[id] = nil
+            entry.continuation.resume()
+        }
+    }
+
+    private func parkHung(_ op: String) async throws {
+        nextHang += 1
+        let id = nextHang
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if cancelledHangs.remove(id) != nil || Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if unhung.contains(op) {
+                    continuation.resume()
+                } else {
+                    hung[id] = (op, continuation)
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelHang(id) }
+        }
+    }
+
+    private func cancelHang(_ id: Int) {
+        guard let entry = hung.removeValue(forKey: id) else {
+            cancelledHangs.insert(id)
+            return
+        }
+        entry.continuation.resume(throwing: CancellationError())
+    }
 
     init(failingPhases: Set<String> = [], holdFirstTouch: Bool = false, holdCapabilities: Bool = false, holdRingStart: Bool = false, hangRingStop: Bool = false,
          capabilities: Set<String> = [], helloFails: Bool = false,
-         fused: Bool = false) {
+         fused: Bool = false, hangOps: Set<String> = []) {
+        self.hangOps = hangOps
         capabilitySet = capabilities
         self.helloFails = helloFails
         self.fused = fused
@@ -112,8 +156,16 @@ actor StubWorker: SimWorking {
             try Task.checkCancellation()
         }
         if hangRingStop, request.op == "ringStop" { try await Task.sleep(for: .seconds(3600)) }
+        if hangOps.contains(request.op), !unhung.contains(request.op) {
+            do {
+                try await parkHung(request.op)
+            } catch {
+                cancelledOps.append(request.op)
+                throw error
+            }
+        }
         if let phase = request.args["phase"], failingPhases.contains(phase) { throw Failure() }
-        if throwingOps.contains(request.op) { throw Failure() }
+        if let error = throwingOps[request.op] { throw error }
         if let scripted {
             return SimWorkerReply(id: request.id, ok: scripted.ok, message: scripted.message, result: scripted.result)
         }
@@ -122,12 +174,12 @@ actor StubWorker: SimWorking {
 
     /// Scripted replies by op (later calls replace earlier ones); unscripted ops reply ok with no result.
     private var replies: [String: (ok: Bool, message: String?, result: [String: String]?)] = [:]
-    private var throwingOps: Set<String> = []
+    private var throwingOps: [String: any Error] = [:]
     func setReply(_ op: String, ok: Bool = true, message: String? = nil, result: [String: String]? = nil) {
         replies[op] = (ok, message, result)
     }
-    /// Every later `send` of `op` throws (after being recorded).
-    func setThrowing(_ op: String) { throwingOps.insert(op) }
+    /// Every later `send` of `op` throws `error` (after being recorded).
+    func setThrowing(_ op: String, error: any Error = Failure()) { throwingOps[op] = error }
     private var statusOverride: SimWorkerStatus?
     /// What `status` reports from now on (a crashed worker is `restarting`).
     func setStatus(_ status: SimWorkerStatus) { statusOverride = status }
@@ -151,4 +203,10 @@ actor StubWorker: SimWorking {
         recoverCalls += 1
         recovered = true
     }
+    /// `invalidateCapabilities()` calls (the AX helper Retry re-hello).
+    private(set) var invalidations = 0
+    func invalidateCapabilities() { invalidations += 1 }
+    private var reasons: [String: String] = [:]
+    func setReasons(_ value: [String: String]) { reasons = value }
+    func helloReasons() -> [String: String] { reasons }
 }

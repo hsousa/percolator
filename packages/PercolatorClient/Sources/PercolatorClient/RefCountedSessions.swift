@@ -12,6 +12,7 @@ extension DiffSession: FollowingSession {}
 extension AgentSession: FollowingSession {}
 extension FilesSession: FollowingSession {}
 extension PortsSession: FollowingSession {}
+extension SimulatorSession: FollowingSession {}
 
 /// One session object per key, shared by every view showing it (two windows on one session): a connection holds one stream
 /// per key, so separate objects would replace each other's subscription. Reference-counted: the first `acquire` starts the
@@ -129,6 +130,16 @@ extension RefCountedSessions where Key == SessionID, Session == PortsSession {
     /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
     public convenience init(store: DaemonStore) {
         self.init { PortsSession(session: $0, source: { store.client }, topic: SessionTopic(store, session: $0)) }
+    }
+}
+
+public typealias SimulatorSessionRegistry = RefCountedSessions<SimulatorKey, SimulatorSession>
+
+extension RefCountedSessions where Key == SimulatorKey, Session == SimulatorSession {
+    /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226). No warm
+    /// capacity: a released device detaches at once.
+    public convenience init(store: DaemonStore) {
+        self.init { key in SimulatorSession(key: key, source: { store.client }, topic: SessionTopic(store, session: key.session)) }
     }
 }
 

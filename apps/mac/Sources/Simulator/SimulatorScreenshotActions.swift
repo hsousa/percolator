@@ -1,0 +1,62 @@
+import AppKit
+import Foundation
+import PercolatorUI
+import UniformTypeIdentifiers
+
+/// Where a simulator screenshot ends on this Mac (#290): the pasteboard, the Desktop, a save panel, Finder. The
+/// pasteboard and the Desktop are seams for tests.
+@MainActor
+struct SimulatorScreenshotActions {
+    var pasteboard: NSPasteboard = .general
+    var desktop: () -> URL = { FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0] }
+
+    /// Collisions tried after the plain name before giving up (" 2" … " 999").
+    static let maxSuffix = 999
+
+    /// Replaces the pasteboard's contents with the PNG.
+    func copy(_ png: Data) {
+        pasteboard.clearContents()
+        pasteboard.setData(png, forType: .png)
+    }
+
+    /// Writes to the Desktop under `SimulatorScreenshotFlow.fileName(at: now)`, then " 2", " 3"… on a collision: never
+    /// overwrites a file.
+    func saveDirectly(_ png: Data, now: Date) throws -> URL {
+        let folder = desktop()
+        let name = SimulatorScreenshotFlow.fileName(at: now)
+        for index in 1...Self.maxSuffix {
+            let url = folder.appending(path: Self.candidate(name, index: index), directoryHint: .notDirectory)
+            do {
+                try png.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
+    /// The save panel (PNG, the default name); nil when cancelled. A failed write throws.
+    func saveWithPanel(_ png: Data, now: Date) async throws -> URL? {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = SimulatorScreenshotFlow.fileName(at: now)
+        panel.canCreateDirectories = true
+        guard await panel.begin() == .OK, let url = panel.url else { return nil }
+        try png.write(to: url, options: .atomic)
+        return url
+    }
+
+    func reveal(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// `name` for the first try, then "<stem> <index>.<ext>".
+    static func candidate(_ name: String, index: Int) -> String {
+        guard index > 1 else { return name }
+        let url = URL(filePath: name)
+        let stem = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        return ext.isEmpty ? "\(stem) \(index)" : "\(stem) \(index).\(ext)"
+    }
+}

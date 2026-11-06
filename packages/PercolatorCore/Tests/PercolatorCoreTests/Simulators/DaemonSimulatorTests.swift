@@ -7,6 +7,8 @@ import Testing
 /// `simulator.*` over a real daemon socket, with a fake simctl and worker.
 @Suite struct DaemonSimulatorTests {
     private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
+    /// The state hub never polls here: a poll would take a scripted `simctl list` response meant for a later call.
+    private static let noPoll: Duration = .seconds(3600)
 
     private struct Rig {
         let temp: TempDir
@@ -31,12 +33,13 @@ import Testing
         if looseIDs {
             daemon = try await Daemon(
                 paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
-                simctl: simctl, simWorkerFactory: { _ in worker }, simulatorIDValidator: SimulatorProvider.validateLoose
+                simctl: simctl, simWorkerFactory: { _ in worker }, simulatorIDValidator: SimulatorProvider.validateLoose,
+                simulatorStatePollInterval: Self.noPoll
             )
         } else {
             daemon = try await Daemon(
                 paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
-                simctl: simctl, simWorkerFactory: { _ in worker }
+                simctl: simctl, simWorkerFactory: { _ in worker }, simulatorStatePollInterval: Self.noPoll
             )
         }
         try await daemon.start()
@@ -143,6 +146,8 @@ import Testing
             let id = shot.attachmentID else {
             Issue.record("expected an attachment id"); return
         }
+        #expect(shot.attachment?.id == id)
+        #expect(shot.attachment?.mimeType == "image/png")
         guard case .attachmentData(let read) = try await rig.client.request(.attachmentRead(AttachmentReadParams(agentID: rig.agent, id: id))) else {
             Issue.record("read failed"); return
         }
@@ -165,6 +170,42 @@ import Testing
         }
     }
 
+    /// The service's change hook is wired to the state hub (#290): a boot re-reads and pushes the new list.
+    @Test(.timeLimit(.minutes(1)))
+    func aBootPushesTheNewDeviceListToStateSubscribers() async throws {
+        let booted = SimulatorProviderTests.listJSON.replacingOccurrences(
+            of: #""udid":"B2","name":"iPhone 17","state":"Shutdown""#, with: #""udid":"B2","name":"iPhone 17","state":"Booted""#)
+        let simctl = FakeSimctl(script: [
+            .success(Data(SimulatorProviderTests.listJSON.utf8)),
+            .success(Data()),
+            .success(Data(booted.utf8)),
+        ])
+        try await Self.run(simctl) { rig in
+            let subscription = await rig.daemon.simulatorStates.subscribe(rig.session)
+            #expect(subscription.state.devices.first { $0.udid == "B2" }?.state == .shutdown)
+            let answer = try await rig.client.request(.simulatorBoot(SimulatorDeviceParams(sessionID: rig.session, udid: "B2")))
+            #expect(answer == .accepted)
+            var events = subscription.events.makeAsyncIterator()
+            let pushed = await events.next()
+            #expect(pushed?.sessionID == rig.session)
+            #expect(pushed?.devices.first { $0.udid == "B2" }?.state == .booted)
+            await rig.daemon.simulatorStates.unsubscribe(subscription.id)
+        }
+    }
+
+    /// The daemon's drain stops the hub: live streams end, polling stops, a later subscribe gets a finished stream.
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingTheDaemonStopsTheStateHub() async throws {
+        let rig = try await Self.start(FakeSimctl(script: [.success(Data(SimulatorProviderTests.listJSON.utf8))]))
+        let subscription = await rig.daemon.simulatorStates.subscribe(rig.session)
+        #expect(await rig.daemon.simulatorStates.isPolling)
+        await rig.stop()
+        var events = subscription.events.makeAsyncIterator()
+        #expect(await events.next() == nil)
+        #expect(await rig.daemon.simulatorStates.isPolling == false)
+        #expect(await rig.daemon.simulatorStates.subscriberCount == 0)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func toolScopedConnectionsAreDeniedEverySimulatorRequest() async throws {
         let rig = try await ToolConnectionTests.rig()
@@ -182,6 +223,7 @@ import Testing
                 .simulatorControl(SimulatorControlParams(sessionID: rig.mine.id, udid: "B2", setting: .appearance, value: "dark")),
                 .simulatorInput(SimulatorInputParams(sessionID: rig.mine.id, udid: "B2", seq: 1, events: [])),
                 .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.mine.id, udid: "B2", attachTo: nil)),
+                .simulatorSubscribe(SessionTarget(sessionID: rig.mine.id)), .simulatorUnsubscribe(SessionTarget(sessionID: rig.mine.id)),
             ]
             for request in requests {
                 guard case .failure(let error) = try await client.request(request) else { Issue.record("\(request.method) passed"); continue }

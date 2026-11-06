@@ -1,0 +1,94 @@
+import Foundation
+
+/// Scripted stand-ins for `xcrun simctl` and `percolator-sim-worker` (`TestDaemon(simulators: true)` points the DEBUG
+/// daemon at them through `PERCOLATOR_SIMCTL` / `PERCOLATOR_SIM_WORKER`), so a UI test drives the simulator tab with no
+/// Xcode simulator at all. Both are `#!/bin/zsh -f` (no user startup files, builtins only but `base64`).
+///
+/// simctl state lives in `<home>/fake-sim/<udid>.<key>` (`state` Booted/Shutdown, `appearance`, `content_size`,
+/// `increase_contrast`, `erased` marker): `list devices -j` lists the two devices below on "iOS 27.0", `boot`/`shutdown`
+/// write the state, `erase` touches `<udid>.erased`, `ui <udid> <key> [value]` reads (defaults light / large /
+/// disabled) or writes, `location …` succeeds, `io … screenshot … <file>` writes a 1×1 PNG to the last argument,
+/// anything else exits 1 "unsupported".
+///
+/// The worker answers `hello` with `hid,rotation` (no `framebuffer`: the daemon asks no ring, the tab shows "No picture";
+/// no `axSettings`: the controls show the reason below), `button` ok, `rotate` landscapeRight/90, `ringStart`
+/// ok:false, `ringStop` ok, everything else ok:false "unknown op".
+enum FakeSimulator {
+    /// "iPhone 17 Pro", Booted.
+    static let booted = "6F1D2B3A-0000-4000-8000-0000000000B1"
+    /// "iPad Air", Shutdown.
+    static let off = "6F1D2B3A-0000-4000-8000-0000000000B2"
+    /// The worker's `reason.axSettings` (the controls' Accessibility section shows it).
+    static let axReason = "Needs Xcode and the iOS Simulator SDK (UI test)"
+
+    /// A 1×1 PNG (the screenshot every `io … screenshot` writes).
+    static let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+    static func stateDirectory(in home: URL) -> URL { home.appending(path: "fake-sim", directoryHint: .isDirectory) }
+
+    /// Writes both scripts (0755) into `home` and creates the state directory.
+    static func write(into home: URL) throws -> (simctl: URL, worker: URL) {
+        let state = stateDirectory(in: home)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let simctl = home.appending(path: "fake-simctl")
+        let worker = home.appending(path: "fake-sim-worker")
+        try simctlScript(state: state.path).write(to: simctl, atomically: true, encoding: .utf8)
+        try workerScript.write(to: worker, atomically: true, encoding: .utf8)
+        for url in [simctl, worker] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        return (simctl, worker)
+    }
+
+    private static func simctlScript(state: String) -> String {
+        """
+        #!/bin/zsh -f
+        dir='\(state)'
+        value() { if [[ -r "$dir/$1.$2" ]]; then print -r -- "$(<"$dir/$1.$2")"; else print -r -- "$3"; fi }
+        device() { print -rn -- "{\\"udid\\":\\"$1\\",\\"name\\":\\"$2\\",\\"state\\":\\"$(value $1 state $3)\\",\\"isAvailable\\":true}"; }
+        case "$1" in
+          list)
+            print -rn -- '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":['
+            device '\(booted)' 'iPhone 17 Pro' Booted
+            print -rn -- ','
+            device '\(off)' 'iPad Air' Shutdown
+            print -r -- ']}}'
+            ;;
+          boot) print -r -- Booted > "$dir/$2.state" ;;
+          shutdown) print -r -- Shutdown > "$dir/$2.state" ;;
+          erase) : > "$dir/$2.erased" ;;
+          ui)
+            case "$3" in
+              appearance) default=light ;;
+              content_size) default=large ;;
+              increase_contrast) default=disabled ;;
+              *) print -u2 -r -- "unsupported"; exit 1 ;;
+            esac
+            if (( $# >= 4 )); then print -r -- "$4" > "$dir/$2.$3"; else value "$2" "$3" "$default"; fi
+            ;;
+          location) ;;
+          io)
+            if [[ "$3" != screenshot ]]; then print -u2 -r -- "unsupported"; exit 1; fi
+            print -rn -- '\(pngBase64)' | /usr/bin/base64 -D > "${@[-1]}"
+            ;;
+          *) print -u2 -r -- "unsupported"; exit 1 ;;
+        esac
+        exit 0
+        """
+    }
+
+    private static let workerScript = """
+    #!/bin/zsh -f
+    while IFS= read -r line; do
+      id=${${line#*\\"id\\":}%%[,\\}]*}
+      op=${${line#*\\"op\\":\\"}%%\\"*}
+      case "$op" in
+        hello) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"capabilities\\":\\"hid,rotation\\",\\"reason.axSettings\\":\\"\(axReason)\\"}}" ;;
+        button|ringStop) print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
+        rotate) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"orientation\\":\\"landscapeRight\\",\\"degrees\\":\\"90\\"}}" ;;
+        ringStart) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"framebuffer unavailable: fake\\"}" ;;
+        *) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"unknown op\\"}" ;;
+      esac
+    done
+    """
+}

@@ -51,6 +51,10 @@ public struct TabPresentation: Equatable, Sendable {
             title = Self.browserTitle(session.browserTabs?.first { $0.id == id })
             symbol = "globe"
             isExited = false
+        case .simulator:
+            title = String(localized: "Simulator", bundle: #bundle)
+            symbol = "iphone"
+            isExited = false
         case .unknown(let kind, _, _):
             title = kind
             symbol = "questionmark.square.dashed"

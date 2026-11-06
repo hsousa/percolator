@@ -55,6 +55,10 @@ enum LayoutEngine {
             guard session.browserTabs?.contains(where: { $0.id == id }) == true else {
                 throw ProtocolError(code: .notFound, message: "No such browser tab \(id) in this session")
             }
+        case .simulator(let id):
+            guard session.simulatorTabs?.contains(where: { $0.id == id }) == true else {
+                throw ProtocolError(code: .notFound, message: "No such simulator tab \(id) in this session")
+            }
         case .diff, .files, .settings, .home:
             break
         case .unknown(let kind, _, _):

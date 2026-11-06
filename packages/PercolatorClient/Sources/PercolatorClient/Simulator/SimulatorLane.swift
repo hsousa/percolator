@@ -52,6 +52,8 @@ public struct SimulatorEncodedFrame: Sendable {
 public enum SimulatorLaneState: Equatable, Sendable {
     case idle, starting, streaming
     case stopped(SimulatorLaneStopReason)
+    /// `restartOnDecodeFailure` false: the 3rd consecutive decode failure stopped the stream (`stop(.normal)` sent).
+    case decodeFailed
 }
 
 /// Client end of one simulator video stream. Messages are processed one at a time (`enqueue` feeds a serial inbox; the
@@ -61,9 +63,10 @@ public enum SimulatorLaneState: Equatable, Sendable {
 /// Not acked: frames of a stale epoch or retired by a start/stop during the decode, and frames arriving before the
 /// accepted config of the current epoch (the daemon sends config before any frame of a stream, so those are in-flight
 /// stragglers of the previous stream; acking them could falsely credit the new one). Never restarts on its own after a
-/// daemon `stop`.
+/// daemon `stop`. 3 consecutive decode failures restart it (new epoch), or with `restartOnDecodeFailure` false end it
+/// `.decodeFailed` (`stop(.normal)` sent; `start()` restarts it).
 public actor SimulatorLane {
-    /// Consecutive decode failures that make the lane restart with a new epoch.
+    /// Consecutive decode failures that make the lane restart with a new epoch (or end `.decodeFailed`).
     static let failureLimit = 3
 
     public nonisolated let streamID: UInt32
@@ -77,6 +80,10 @@ public actor SimulatorLane {
     private nonisolated let statesContinuation: AsyncStream<SimulatorLaneState>.Continuation
     private nonisolated let inbox: AsyncStream<SimulatorLaneMessage>.Continuation
     private nonisolated let published = Mutex(SimulatorLaneState.idle)
+    /// Set by `finish()`: `start`/`stop` are no-ops and no traffic is accepted (the id may belong to another lane now).
+    private nonisolated let finished = Mutex(false)
+    /// The epoch of the last `start` (`firstEpoch - 1` before any), readable without awaiting the actor.
+    private nonisolated let publishedEpoch: Mutex<UInt32>
 
     private var state = SimulatorLaneState.idle
     private var epoch: UInt32 = 0
@@ -84,10 +91,15 @@ public actor SimulatorLane {
     private var awaitingKeyframe = false
     private var keyframeRequested = false
     private var failures = 0
+    private let restartOnDecodeFailure: Bool
 
     public init(streamID: UInt32, sink: any SimulatorFrameSink, maxLongSide: UInt16, codecPrefs: [SimulatorCodec],
-                clock: @escaping @Sendable () -> UInt64, send: @escaping @Sendable (SimulatorLaneMessage) async -> Void) {
+                clock: @escaping @Sendable () -> UInt64, send: @escaping @Sendable (SimulatorLaneMessage) async -> Void,
+                restartOnDecodeFailure: Bool = true, firstEpoch: UInt32 = 1) {
         self.streamID = streamID
+        epoch = firstEpoch &- 1
+        publishedEpoch = Mutex(firstEpoch &- 1)
+        self.restartOnDecodeFailure = restartOnDecodeFailure
         self.sink = sink
         self.maxLongSide = maxLongSide
         self.codecPrefs = codecPrefs
@@ -115,17 +127,24 @@ public actor SimulatorLane {
     /// Queues a message for `receive` (called by the connection's reader; never suspends it).
     public nonisolated func enqueue(_ message: SimulatorLaneMessage) { inbox.yield(message) }
 
-    /// Connection gone or lane closed: the state ends `.stopped` (unless it already is) and `states` finishes.
-    public nonisolated func finish() {
+    /// The epoch of the last `start` (a replacement lane on this id continues after it).
+    nonisolated var lastEpoch: UInt32 { publishedEpoch.withLock { $0 } }
+
+    /// Connection gone, lane closed (`.detached`) or replaced by another lane on its id (`.superseded`): the state ends
+    /// `.stopped(reason)` (unless already stopped), `states` finishes, and later `start`/`stop` send nothing.
+    public nonisolated func finish(reason: SimulatorLaneStopReason = .detached) {
+        finished.withLock { $0 = true }
         inbox.finish()
         let alreadyStopped = published.withLock { state -> Bool in
             if case .stopped = state { return true }
-            state = .stopped(.detached)
+            state = .stopped(reason)
             return false
         }
-        if !alreadyStopped { statesContinuation.yield(.stopped(.detached)) }
+        if !alreadyStopped { statesContinuation.yield(.stopped(reason)) }
         statesContinuation.finish()
     }
+
+    private var isFinished: Bool { finished.withLock { $0 } }
 
     /// Sends `start` with the next epoch; supersedes a running stream (the daemon restarts from a keyframe).
     public func start() async {
@@ -134,8 +153,9 @@ public actor SimulatorLane {
 
     /// Local stop: `stop(.normal)` to the daemon; later frames are ignored.
     public func stop() async {
+        guard !isFinished else { return }
         switch state {
-        case .idle, .stopped: return
+        case .idle, .stopped, .decodeFailed: return
         case .starting, .streaming: break
         }
         setState(.stopped(.normal))
@@ -167,9 +187,10 @@ public actor SimulatorLane {
     }
 
     private var acceptsTraffic: Bool {
+        if isFinished { return false }
         switch state {
-        case .starting, .streaming: true
-        case .idle, .stopped: false
+        case .starting, .streaming: return true
+        case .idle, .stopped, .decodeFailed: return false
         }
     }
 
@@ -201,7 +222,14 @@ public actor SimulatorLane {
         await sendAck(frame, epoch: frameEpoch)
         guard acceptsTraffic, epoch == frameEpoch, configured else { return }
         if failures >= Self.failureLimit {
-            await restart()
+            if restartOnDecodeFailure {
+                await restart()
+            } else {
+                // The owner decides what next (codec fallback): stop the daemon's stream, start nothing.
+                configured = false
+                setState(.decodeFailed)
+                await send(.stop(.normal))
+            }
         } else {
             awaitingKeyframe = true
             keyframeRequested = true
@@ -214,7 +242,9 @@ public actor SimulatorLane {
     }
 
     private func restart() async {
+        guard !isFinished else { return }
         epoch = epoch &+ 1
+        publishedEpoch.withLock { $0 = epoch }
         configured = false
         awaitingKeyframe = false
         keyframeRequested = false

@@ -114,11 +114,15 @@ enum ComposerAttachmentFlow {
     /// `notice` counts the ones that didn't fit.
     static func restore(_ insertion: ComposerInsertion, text: String, attachments: inout ComposerAttachments) -> (text: String, notice: String?) {
         let restored = attachments.restore(insertion.attachments, text: insertion.text, currentText: text)
-        let notice: String? = switch restored.skipped {
-        case 0: nil
+        return (ComposerState.text(afterTaking: restored.text, current: text), skippedNotice(restored.skipped))
+    }
+
+    /// Why `skipped` restored/stored attachments aren't in the strip; nil when none were skipped.
+    static func skippedNotice(_ skipped: Int) -> String? {
+        switch skipped {
+        case ...0: nil
         case 1: String(localized: "1 attachment didn't fit", bundle: .module)
-        default: String(localized: "\(restored.skipped) attachments didn't fit", bundle: .module)
+        default: String(localized: "\(skipped) attachments didn't fit", bundle: .module)
         }
-        return (ComposerState.text(afterTaking: restored.text, current: text), notice)
     }
 }

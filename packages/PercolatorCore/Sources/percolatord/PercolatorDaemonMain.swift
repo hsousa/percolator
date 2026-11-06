@@ -23,7 +23,7 @@ struct PercolatorDaemonMain {
                 autoName: AutoNameSwitch.isEnabled(),
                 protocolVersion: ProtocolVersionOverride.protocolVersion(), testProviders: TestProviderSwitch.ids(),
                 systemAccountStatus: SystemStatusSwitch.isEnabled(), gitStatus: GitStatusSwitch.isEnabled(),
-                fullDiskAccess: .system()
+                fullDiskAccess: .system(), simulators: SimulatorOverride.current()
             )
         } catch {
             fail(error)

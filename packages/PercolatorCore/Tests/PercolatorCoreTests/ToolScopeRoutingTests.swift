@@ -134,7 +134,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }
-        #expect(simulatorSamples.count == 8)
+        #expect(simulatorSamples.count == 16)
         for request in simulatorSamples {
             #expect(request.simulatorSessionID == rig.mine.id, "\(request.method)")
         }
@@ -270,10 +270,18 @@ import PercolatorProtocol
             .simulatorControl(SimulatorControlParams(sessionID: session, udid: "UDID", setting: .appearance, value: "dark")),
             .simulatorInput(SimulatorInputParams(sessionID: session, udid: "UDID", seq: 1, events: [])),
             .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "UDID", attachTo: nil)),
+            .simulatorSubscribe(SessionTarget(sessionID: session)),
+            .simulatorUnsubscribe(SessionTarget(sessionID: session)),
+            .simulatorRecover(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "UDID", button: .home)),
+            .simulatorRotate(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorErase(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session)),
+            .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: session.host, local: "t"), udid: "UDID")),
         ]
     }
 
-    static let kindCount = 100
+    static let kindCount = 108
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -379,6 +387,14 @@ import PercolatorProtocol
         case .simulatorInput: 97
         case .simulatorScreenshot: 98
         case .hostSetSetting: 99
+        case .simulatorSubscribe: 100
+        case .simulatorUnsubscribe: 101
+        case .simulatorRecover: 102
+        case .simulatorButton: 103
+        case .simulatorRotate: 104
+        case .simulatorErase: 105
+        case .simulatorOpenTab: 106
+        case .simulatorSetTabDevice: 107
         }
     }
 }

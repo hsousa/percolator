@@ -6,7 +6,7 @@ import Testing
 
 /// Opt-in (`PERCOLATOR_REAL_SIMULATOR=1`): the real `percolator-sim-worker` against a real simulator this test creates,
 /// boots, then shuts down and deletes (also on failure or a tripped time limit). Never touches any other device. Skipped by a plain `scripts/test.sh`.
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_SIMULATOR"] == "1"), .timeLimit(.minutes(5)))
+@Suite(.serialized, .videoToolboxExclusive, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_SIMULATOR"] == "1"), .timeLimit(.minutes(5)))
 struct RealSimulatorTests {
     /// Boot + `bootstatus` take longer than the daemon's 30 s simctl deadline.
     private let simctl = ProcessSimctlRunner(deadline: .seconds(240))
@@ -94,6 +94,19 @@ struct RealSimulatorTests {
             try await control.apply(SimulatorControlParams(sessionID: session, udid: udid, setting: .appearance, value: appearance))
             let shown = try await simctl.run(["ui", udid, "appearance"])
             #expect(Self.text(shown) == appearance)
+            // Read-back (#290): the getters' real output parses; with the AX helper, axStatus too.
+            let axSettings = capabilities.contains("axSettings")
+            let values = await SimulatorReadback.read(udid: udid, simctl: simctl, worker: client, axSettings: axSettings)
+            #expect(values.appearance == appearance, "read-back: \(values)")
+            #expect(values.contentSize != nil, "read-back: \(values)")
+            #expect(values.increaseContrast != nil, "read-back: \(values)")
+            // Values only checked to parse: one live run read reduceMotion "off" right after the axSet "on" + colour
+            // filter loop above (the next run read "on"): the helper is a fresh process per call and may see a stale
+            // preference briefly.
+            if axSettings {
+                #expect(values.reduceMotion != nil && values.reduceTransparency != nil && values.buttonShapes != nil
+                        && values.voiceOver != nil && values.colorFilter != nil, "read-back: \(values)")
+            }
         }
 
         try await exerciseRing(udid: udid, client: client, frameSize: (width, height))
@@ -156,7 +169,7 @@ struct RealSimulatorTests {
         #expect(frame.keyframe, "first frame is not a keyframe")
         #expect(!frame.payload.isEmpty)
         let config = EncoderConfig(codec: codec, pixelWidth: Int(pixelWidth), pixelHeight: Int(pixelHeight), parameterSets: parameterSets)
-        let decoded = try RoundTrip.decode([EncodedFrame(payload: frame.payload, keyframe: true)], config: config)
+        let decoded = try await RoundTrip.decodeOffPool([EncodedFrame(payload: frame.payload, keyframe: true)], config: config)
         #expect(decoded.first.map { $0.width == Int(pixelWidth) && $0.height == Int(pixelHeight) } == true, "decoded size")
         #expect(await lane.encoderCount == 1)
         await lane.connectionEnded(connection)

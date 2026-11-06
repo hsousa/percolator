@@ -13,6 +13,8 @@ public enum AgentTag {}
 public enum TerminalTag {}
 public enum BrowserTabTag {}
 public enum GroupTag {}
+/// Added in 67 (#290).
+public enum SimulatorTabTag {}
 
 /// An ID that is unique across hosts. Wire form: `"<host>:<local>"`.
 public struct QualifiedID<Tag>: Hashable, Sendable, CustomStringConvertible {
@@ -57,6 +59,8 @@ public typealias AgentID = QualifiedID<AgentTag>
 public typealias TerminalID = QualifiedID<TerminalTag>
 public typealias BrowserTabID = QualifiedID<BrowserTabTag>
 public typealias GroupID = QualifiedID<GroupTag>
+/// A tab of `Session.simulatorTabs`. Added in 67 (#290).
+public typealias SimulatorTabID = QualifiedID<SimulatorTabTag>
 
 /// Identifier of a Claude account in the host's registry: a slug of `[a-z0-9-]` (at most 64 characters, plus a `-N`
 /// suffix when that slug is taken or was retired), `"default"` for the machine's own login. Deliberately not a

@@ -1,0 +1,233 @@
+import Foundation
+import Observation
+import PercolatorClient
+import PercolatorProtocol
+
+// Everything the simulator tab's views decide (#290), pure so it is tested; the views only lay it out. AppKit-free.
+
+/// The device button's text: the device's name and runtime, or why there is none.
+public struct SimulatorDeviceLabel: Equatable, Sendable {
+    public var title: String
+    public var subtitle: String?
+
+    public init(title: String, subtitle: String?) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    /// `hasUDID` = the tab names a device; with no listed device that one is gone ("Unavailable Simulator").
+    public static func make(_ device: SimulatorDevice?, hasUDID: Bool) -> SimulatorDeviceLabel {
+        if let device { return SimulatorDeviceLabel(title: device.name, subtitle: device.runtime) }
+        let title = hasUDID ? String(localized: "Unavailable Simulator", bundle: #bundle)
+                            : String(localized: "Choose Simulator", bundle: #bundle)
+        return SimulatorDeviceLabel(title: title, subtitle: nil)
+    }
+}
+
+/// The device picker: booted (and booting) devices first, the rest below (a click boots them); the current device's
+/// Shut Down / Erase gates.
+public struct SimulatorPickerSections: Equatable, Sendable {
+    public enum Pick: Equatable, Sendable { case select(String), bootAndSelect(String) }
+
+    /// `.booted`/`.booting`, list order kept.
+    public var booted: [SimulatorDevice]
+    /// The rest (click boots).
+    public var available: [SimulatorDevice]
+    /// The current device is booted or booting.
+    public var canShutDown: Bool
+    /// The current device is `.shutdown` (the daemon refuses others).
+    public var canErase: Bool
+
+    public static func make(devices: [SimulatorDevice], current: String?) -> SimulatorPickerSections {
+        let state = current.flatMap { udid in devices.first { $0.udid == udid }?.state }
+        return SimulatorPickerSections(
+            booted: devices.filter { isUp($0.state) }, available: devices.filter { !isUp($0.state) },
+            canShutDown: state.map(isUp) ?? false, canErase: state == .shutdown)
+    }
+
+    public static func pick(_ device: SimulatorDevice) -> Pick {
+        isUp(device.state) ? .select(device.udid) : .bootAndSelect(device.udid)
+    }
+
+    private static func isUp(_ state: SimulatorBootState) -> Bool { state == .booted || state == .booting }
+}
+
+/// The tab toolbar's enabled buttons.
+public struct SimulatorToolbarState: Equatable, Sendable {
+    public var home, lock, rotate, screenshot, controls: Bool
+
+    public init(home: Bool, lock: Bool, rotate: Bool, screenshot: Bool, controls: Bool) {
+        self.home = home; self.lock = lock; self.rotate = rotate; self.screenshot = screenshot; self.controls = controls
+    }
+
+    /// Booted + attached + worker running: home/lock need "hid", rotate needs "rotation". Screenshot (simctl) and controls
+    /// need booted only. A fused worker disables home/lock/rotate (toolbar stays; Recover shows over the picture).
+    public static func make(device: SimulatorDevice?, state: SimulatorDeviceState?, attached: Bool) -> SimulatorToolbarState {
+        let booted = device?.state == .booted
+        let worker = booted && attached && state?.status == .running
+        let capabilities = Set(worker ? state?.capabilities ?? [] : [])
+        return SimulatorToolbarState(
+            home: capabilities.contains("hid"), lock: capabilities.contains("hid"), rotate: capabilities.contains("rotation"),
+            screenshot: booted, controls: booted)
+    }
+}
+
+/// How the toolbar fits its width. `wide`: device button with name + runtime, all five icon buttons. `compact`: the
+/// device button shows only its glyph and a truncated name (full name in the tooltip and a11y label), Home/Lock/Rotate
+/// fold into a `…` menu; Screenshot and Controls always stay. Compact needs ~160 pt, so nothing passes a pane edge at
+/// any width down to ~200 pt (the side region is ~229 pt on a 1024 pt window).
+public enum SimulatorToolbarLayout: Equatable, Sendable {
+    case wide, compact
+
+    /// The toolbar width (pane width less a docked panel) from which the wide layout fits: device button ~140 + five
+    /// icons ~168 + gaps and padding (~332), with room for a longer device name.
+    public static let wideMinWidth: Double = 360
+
+    /// Non-finite or narrower than `wideMinWidth` → compact.
+    public static func make(width: Double) -> SimulatorToolbarLayout {
+        width.isFinite && width >= wideMinWidth ? .wide : .compact
+    }
+
+    /// The width the toolbar gets in a pane `paneWidth` wide: a docked panel (and its divider) takes its share.
+    public static func toolbarWidth(paneWidth: Double, docked: Bool, dockedWidth: Double) -> Double {
+        docked ? paneWidth - dockedWidth - 1 : paneWidth
+    }
+}
+
+/// The controls panel: its sections, docked vs sheet, and the values it sends (`simulator.control` strings).
+public struct SimulatorControlsModel: Equatable, Sendable {
+    public enum Section: Equatable, Sendable { case display, accessibility, accessibilityUnavailable(reason: String), environment }
+    public enum Presentation: Equatable, Sendable { case docked, sheet }
+
+    public var sections: [Section]
+
+    public static let dockedMinWidth: Double = 640
+    public static var defaultAXReason: String {
+        String(localized: "Accessibility settings need Xcode and the iOS Simulator SDK.", bundle: #bundle)
+    }
+    /// simctl content-size categories, smallest first.
+    public static let contentSizes = [
+        "extra-small", "small", "medium", "large", "extra-large", "extra-extra-large", "extra-extra-extra-large",
+        "accessibility-medium", "accessibility-large", "accessibility-extra-large", "accessibility-extra-extra-large",
+        "accessibility-extra-extra-extra-large",
+    ]
+    public static let colorFilters = ["none", "grayscale", "protanopia", "deuteranopia", "tritanopia"]
+
+    /// Accessibility needs the worker's `axSettings` capability; without it the section says why (the helper's
+    /// `axReason`, else `defaultAXReason`).
+    public static func make(state: SimulatorDeviceState?) -> SimulatorControlsModel {
+        let accessibility: Section
+        if state?.capabilities.contains("axSettings") == true {
+            accessibility = .accessibility
+        } else {
+            let reason = state?.axReason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            accessibility = .accessibilityUnavailable(reason: reason.isEmpty ? defaultAXReason : reason)
+        }
+        return SimulatorControlsModel(sections: [.display, accessibility, .environment])
+    }
+
+    /// `>= dockedMinWidth` → docked beside the picture; narrower (or unmeasured) → a sheet.
+    public static func presentation(width: Double) -> Presentation { width >= dockedMinWidth ? .docked : .sheet }
+
+    public static func isOn(_ value: String?) -> Bool { value == "on" }
+    public static func value(_ on: Bool) -> String { on ? "on" : "off" }
+
+    /// "lat, lon" typed by the person → the wire's "lat,lon"; nil unless both are plain decimals (ASCII digits, optional
+    /// sign and fraction) within ±90 / ±180.
+    public static func location(from text: String) -> String? {
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, let lat = decimal(parts[0]), let lon = decimal(parts[1]),
+              abs(lat) <= 90, abs(lon) <= 180 else { return nil }
+        return parts[0] + "," + parts[1]
+    }
+
+    private static func decimal(_ text: String) -> Double? {
+        guard text.wholeMatch(of: /[+-]?[0-9]{1,3}(\.[0-9]{1,15})?/) != nil else { return nil }
+        return Double(text)
+    }
+}
+
+/// What covers the picture. Priority: unavailable > fused > notBooted > attachFailed > decodeFailed > elsewhere >
+/// connecting (waiting/loading/reconnecting) > noPicture.
+public enum SimulatorOverlay: Equatable, Sendable {
+    case none, connecting, notBooted, noPicture
+    /// The worker fused: Recover.
+    case fused
+    /// The attach was refused (`SimulatorSession.attachError`): Recover with the daemon's message.
+    case attachFailed(String)
+    /// The lane's H.264 retry failed too: Retry (`SimulatorStream.retry`).
+    case decodeFailed
+    /// Another view of this connection took the stream: Show Here (`retry`).
+    case elsewhere
+    case unavailable(String)
+
+    public static func make(
+        phase: SimulatorSession.Phase, device: SimulatorDevice?, deviceState: SimulatorDeviceState?,
+        mode: SimulatorStream.Mode, decode: SimulatorStream.Decode, attachError: String? = nil
+    ) -> SimulatorOverlay {
+        if case .unavailable(let message) = phase { return .unavailable(message) }
+        if deviceState?.status == .fused { return .fused }
+        // No device listed once the state arrived (none chosen, or gone) reads as not booted; while loading, connecting.
+        if let device { if device.state != .booted { return .notBooted } } else if phase == .live { return .notBooted }
+        if let attachError { return .attachFailed(attachError) }
+        switch decode {
+        case .failed: return .decodeFailed
+        case .elsewhere: return .elsewhere
+        case .ok, .retryingH264: break
+        }
+        if phase != .live || mode == .waiting { return .connecting }
+        if mode == .noPicture { return .noPicture }
+        return .none
+    }
+}
+
+/// Screenshot button rules: click copies + shows the toast, Option-click saves a file (the daemon's name).
+public enum SimulatorScreenshotFlow {
+    public enum Trigger: Equatable, Sendable { case copyAndToast, saveToFile }
+
+    public static func trigger(optionDown: Bool) -> Trigger { optionDown ? .saveToFile : .copyAndToast }
+
+    /// "Simulator yyyy-MM-dd at HH.mm.ss.png" in `calendar`'s time zone (the daemon's name for a saved screenshot).
+    public static func fileName(at date: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        func two(_ value: Int?) -> String { String(format: "%02d", value ?? 0) }
+        return "Simulator \(String(format: "%04d", parts.year ?? 0))-\(two(parts.month))-\(two(parts.day)) "
+            + "at \(two(parts.hour)).\(two(parts.minute)).\(two(parts.second)).png"
+    }
+
+    /// Reveal in Finder: This Mac only (a remote's path is on the remote), once saved.
+    public static func canReveal(isLocalHost: Bool, saved: URL?) -> Bool { isLocalHost && saved != nil }
+}
+
+/// The screenshot toast: one at a time, a new screenshot replaces it (new id, fresh state).
+@MainActor @Observable
+public final class SimulatorScreenshotToastModel {
+    public enum Attach: Equatable, Sendable { case idle, attaching, attached, failed(String) }
+
+    public struct Toast: Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public var png: Data
+        public var savedURL: URL?
+        public var attach: Attach
+
+        public init(id: UUID = UUID(), png: Data, savedURL: URL? = nil, attach: Attach = .idle) {
+            self.id = id; self.png = png; self.savedURL = savedURL; self.attach = attach
+        }
+    }
+
+    public private(set) var toast: Toast?
+
+    public init() {}
+
+    public func show(png: Data) { toast = Toast(png: png) }
+
+    /// Changes the shown toast; nothing when none shows.
+    public func update(_ change: (inout Toast) -> Void) {
+        guard var current = toast else { return }
+        change(&current)
+        toast = current
+    }
+
+    public func dismiss() { toast = nil }
+}

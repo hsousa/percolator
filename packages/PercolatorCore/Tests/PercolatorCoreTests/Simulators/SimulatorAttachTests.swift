@@ -625,6 +625,31 @@ final class DetachLog: @unchecked Sendable {
         #expect(await lanes.streamCount() == 0)
         await simulators.shutdownAll()
     }
+
+    /// Wire holds are per connection: one client's `simulator.detach` (e.g. its tab closed) leaves another client's device
+    /// attached; the other client's connection ending detaches it.
+    @Test func detachFromOneConnectionKeepsAnotherConnectionsDevice() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let worker = StubWorker()
+        let simulators = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in worker },
+                                          attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals,
+                                     hostID: ManagerFixture.host, gate: .test, simulators: simulators)
+        let params = SimulatorDeviceParams(sessionID: SessionID(host: ManagerFixture.host, local: "s"), udid: "A1")
+        let c1 = UUID()
+        let c2 = UUID()
+        for connection in [c1, c2] {
+            guard case .simulatorAttached = await handler.handle(.simulatorAttach(params), connection: connection, isRemote: false,
+                                                                 scope: nil) else { Issue.record("expected attached"); return }
+        }
+        #expect(await handler.handle(.simulatorDetach(params), connection: c1, isRemote: false, scope: nil) == .accepted)
+        #expect(await simulators.isAttached("A1"))
+        #expect(await worker.stopped == false)
+        await handler.connectionEnded(c2)
+        #expect(await simulators.isAttached("A1") == false)
+        #expect(await worker.stopped)
+    }
 }
 
 /// A `SimctlRunning` whose `list` call parks until `release()`; counts the calls started.

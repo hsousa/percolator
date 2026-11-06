@@ -47,6 +47,9 @@ struct SessionCommands: Commands {
             Button("New Browser Tab") { actions?.newBrowserTab() }
                 .keyboardShortcut(browserFocused ? KeyboardShortcut("t") : nil)
                 .disabled(actions?.hasSession != true)
+            Button("New Simulator Tab") { actions?.newSimulatorTab() }
+                .disabled(actions?.hasSession != true)
+                .accessibilityIdentifier("menu-new-simulator-tab")
             Button("Open Agent in Terminal") { actions?.openAgentInTerminal() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(actions?.canOpenAgentInTerminal != true)

@@ -68,6 +68,9 @@ final class TestDaemon: @unchecked Sendable {
     /// The file the daemon probes for Full Disk Access instead of TCC.db (DEBUG `PERCOLATOR_FULL_DISK_ACCESS_PROBE`):
     /// readable = granted. Default granted, so this Mac's real TCC state never reaches a UI test.
     let fullDiskAccessProbe: URL
+    /// The scripted `simctl` and worker (`FakeSimulator`) the daemon runs instead of the real ones (DEBUG
+    /// `PERCOLATOR_SIMCTL` / `PERCOLATOR_SIM_WORKER`); nil unless `simulators: true`.
+    let fakeSimulator: (simctl: URL, worker: URL)?
     private let binary: URL
     private let shell: URL
     private let log: URL
@@ -88,10 +91,12 @@ final class TestDaemon: @unchecked Sendable {
     /// `extraProviders` registers those ids as second providers (see the property).
     ///
     /// `autoName` leaves the daemon's session naming on (`NewSessionUITests`); off by default (`PERCOLATOR_AUTONAME=0`).
+    ///
+    /// `simulators` runs the daemon against `FakeSimulator`'s scripted `simctl` and worker (written into the home).
     init(
         remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil,
         autoName: Bool = false, extraProviders: [String] = [], systemStatus: Bool = false,
-        gitStatus: Bool = false, fullDiskAccess: Bool = true
+        gitStatus: Bool = false, fullDiskAccess: Bool = true, simulators: Bool = false
     ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
@@ -110,6 +115,12 @@ final class TestDaemon: @unchecked Sendable {
             try FileManager.default.setAttributes(
                 [.posixPermissions: fullDiskAccess ? 0o644 : 0o000], ofItemAtPath: fullDiskAccessProbe.path
             )
+        } catch {
+            try? FileManager.default.removeItem(at: home)
+            throw error
+        }
+        do {
+            fakeSimulator = simulators ? try FakeSimulator.write(into: home) : nil
         } catch {
             try? FileManager.default.removeItem(at: home)
             throw error
@@ -185,6 +196,13 @@ final class TestDaemon: @unchecked Sendable {
         return UInt16(bigEndian: address.sin_port)
     }
 
+    /// The fake simctl's stored `key` for `udid` (`<home>/fake-sim/<udid>.<key>`, trimmed); nil while never written.
+    func fakeSimulatorValue(_ udid: String, _ key: String) throws -> String? {
+        let url = FakeSimulator.stateDirectory(in: home).appending(path: "\(udid).\(key)")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
 
     /// Replaces the scripted terminal shell (`PERCOLATOR_TERMINAL_SHELL`) for terminals opened from now on: the daemon
@@ -223,6 +241,10 @@ final class TestDaemon: @unchecked Sendable {
         ]
         if !extraProviders.isEmpty { process.environment?["PERCOLATOR_TEST_PROVIDERS"] = extraProviders.joined(separator: ",") }
         if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
+        if let fakeSimulator {
+            process.environment?["PERCOLATOR_SIMCTL"] = fakeSimulator.simctl.path
+            process.environment?["PERCOLATOR_SIM_WORKER"] = fakeSimulator.worker.path
+        }
         let output = try FileHandle(forWritingTo: log)
         logHandle = output
         try output.seekToEnd()

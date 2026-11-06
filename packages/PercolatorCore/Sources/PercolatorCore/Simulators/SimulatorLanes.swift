@@ -2,13 +2,14 @@ import Foundation
 import PercolatorProtocol
 
 /// The daemon's video lanes (#289): one `VideoEncodeLane` per attached udid (made on its first `start`), and the video
-/// stream ids `simulator.attach` hands out per connection. Each stream remembers the (udid, session) it was allocated
-/// for: a remote connection's lane message counts only while that session is in its topics. Unknown streams, another
-/// connection's stream and garbage bytes are ignored (never a connection drop).
+/// stream ids `simulator.attach` hands out per connection. Each stream remembers its udid and every session that
+/// attached it on the connection: a remote connection's lane message counts only while one of those sessions is in its
+/// topics. Unknown streams, another connection's stream and garbage bytes are ignored (never a connection drop).
 actor SimulatorLanes {
     struct Stream: Equatable, Sendable {
         let udid: String
-        var sessionID: SessionID
+        /// The sessions that attached the udid on this connection (two tabs of one device share the stream).
+        var sessions: Set<SessionID>
     }
 
     static let maxStreamCounter: UInt32 = 0x3FFF_FFFF
@@ -28,11 +29,11 @@ actor SimulatorLanes {
     }
 
     /// `connection`'s stream for `udid`: the same id every time (re-attach), `SimulatorWire.streamFlag` | 1…0x3FFF_FFFF.
-    /// A re-attach under another session moves the stream to it.
+    /// An attach under another session adds that session to the stream (same id: one lane subscription per connection).
     func allocateStreamID(connection: UUID, udid: String, sessionID: SessionID) -> UInt32 {
         var owned = streams[connection] ?? [:]
         if let id = owned.first(where: { $0.value.udid == udid })?.key {
-            owned[id]?.sessionID = sessionID
+            owned[id]?.sessions.insert(sessionID)
             streams[connection] = owned
             return id
         }
@@ -43,7 +44,7 @@ actor SimulatorLanes {
             id = SimulatorWire.streamFlag | counter
         } while owned[id] != nil
         counters[connection] = counter
-        owned[id] = Stream(udid: udid, sessionID: sessionID)
+        owned[id] = Stream(udid: udid, sessions: [sessionID])
         streams[connection] = owned
         return id
     }
@@ -69,7 +70,7 @@ actor SimulatorLanes {
     /// One lane data frame from `connection`. `send` writes on that connection.
     func route(connection: UUID, data: TerminalData, isRemote: Bool, topics: Set<SessionID>, send: @escaping LaneSend) async {
         guard let message = SimulatorLaneMessage(data: data), let stream = streams[connection]?[data.streamID] else { return }
-        if isRemote, !topics.contains(stream.sessionID) { return }
+        if isRemote, topics.isDisjoint(with: stream.sessions) { return }
         guard case .start = message else {
             await lanes[stream.udid]?.receive(connection: connection, message)
             return
@@ -104,10 +105,12 @@ actor SimulatorLanes {
         return made
     }
 
-    /// `connection` left `session`'s topic: its subscriptions on that session's streams end (the streams stay, so a
-    /// later `sub` + `start` resumes).
-    func sessionUnsubscribed(connection: UUID, session: SessionID) async {
-        let udids = Set((streams[connection] ?? [:]).values.filter { $0.sessionID == session }.map(\.udid))
+    /// `connection` left `session`'s topic (`topics` = the ones it still has): its subscriptions on that session's
+    /// streams end unless another session of the stream is still in `topics` (the streams stay, so a later `sub` +
+    /// `start` resumes).
+    func sessionUnsubscribed(connection: UUID, session: SessionID, topics: Set<SessionID> = []) async {
+        let udids = Set((streams[connection] ?? [:]).values
+            .filter { $0.sessions.contains(session) && $0.sessions.isDisjoint(with: topics) }.map(\.udid))
         // Not `connectionEnded`: the start rate limit survives an unsub/sub cycle.
         for udid in udids { await lanes[udid]?.unsubscribe(connection) }
     }
@@ -119,6 +122,32 @@ actor SimulatorLanes {
         let udids = Set((streams.removeValue(forKey: connection) ?? [:]).values.map(\.udid))
         counters[connection] = nil
         for udid in udids { await lanes[udid]?.connectionEnded(connection) }
+    }
+
+    /// A session's hold on `udid` was released while the udid stays held: the session leaves `connection`'s stream (its
+    /// topic no longer admits it). When the connection released its last hold (`connectionReleased`) or no session of
+    /// the stream is left, the stream is forgotten (later lane messages on it are ignored; a re-attach allocates a
+    /// fresh one) and the connection's subscription and held start end. The start rate limit stays (as
+    /// `unsubscribe`), so a detach/attach cycle never bypasses it.
+    func release(_ released: SimulatorService.ReleasedHold) async {
+        let connection = released.connection, udid = released.udid
+        guard var owned = streams[connection], let id = owned.first(where: { $0.value.udid == udid })?.key else {
+            if released.connectionReleased { await lanes[udid]?.unsubscribe(connection) }
+            return
+        }
+        owned[id]?.sessions.remove(released.session)
+        guard released.connectionReleased || owned[id]?.sessions.isEmpty == true else {
+            streams[connection] = owned
+            return
+        }
+        owned[id] = nil
+        streams[connection] = owned.isEmpty ? nil : owned
+        await lanes[udid]?.unsubscribe(connection)
+    }
+
+    /// The sessions `connection`'s stream for `udid` belongs to (test seam).
+    func streamSessions(connection: UUID, udid: String) -> Set<SessionID> {
+        streams[connection]?.values.first { $0.udid == udid }?.sessions ?? []
     }
 
     /// The udid was detached (or shut down): its lane sends `stop(.detached)`, stops its encoders and unmaps the ring.

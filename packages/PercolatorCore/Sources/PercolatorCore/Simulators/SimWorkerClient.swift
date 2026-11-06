@@ -85,6 +85,8 @@ actor SimWorkerClient: SimWorking {
     private var restartNotBefore: ContinuousClock.Instant?
     private var state: SimWorkerStatus = .stopped
     private var cachedCapabilities: Set<String>?
+    /// The same hello's `reason.*` keys (prefix stripped); cleared with `cachedCapabilities`.
+    private var cachedReasons: [String: String]?
     private var closed = false
 
     init(executable: URL, udid: String, restartDelay: Duration = .seconds(1), healthyUptime: Duration = .seconds(60),
@@ -106,7 +108,27 @@ actor SimWorkerClient: SimWorking {
         let reply = try await send(SimWorkerRequest(op: "hello", args: [:]))
         let caps = Set((reply.result?["capabilities"] ?? "").split(separator: ",").map(String.init))
         cachedCapabilities = caps
+        cachedReasons = Self.reasons(in: reply.result ?? [:])
         return caps
+    }
+
+    /// Drops the cached hello (no I/O, child kept): the next `capabilities()` asks the worker again.
+    func invalidateCapabilities() async {
+        cachedCapabilities = nil
+        cachedReasons = nil
+    }
+
+    /// `async` like the requirement: a sync overload would lose to `SimWorking`'s default (`[:]`) at concrete call sites.
+    func helloReasons() async -> [String: String] { cachedReasons ?? [:] }
+
+    /// `reason.<capability>` keys of a hello result, prefix stripped (empty names dropped).
+    private static func reasons(in result: [String: String]) -> [String: String] {
+        let prefix = "reason."
+        var reasons: [String: String] = [:]
+        for (key, value) in result where key.hasPrefix(prefix) && key.count > prefix.count {
+            reasons[String(key.dropFirst(prefix.count))] = value
+        }
+        return reasons
     }
 
     private static var stoppedError: ProtocolError {
@@ -215,6 +237,7 @@ actor SimWorkerClient: SimWorking {
         let stopping = process
         process = nil
         cachedCapabilities = nil
+        cachedReasons = nil
         restartNotBefore = nil
         if state != .fused { state = .stopped; restartUsed = false }
         failPending(ProtocolError(code: .simulatorUnavailable, message: "Simulator worker stopped"))
@@ -305,6 +328,7 @@ actor SimWorkerClient: SimWorking {
         budgetReset?.cancel()
         budgetReset = nil
         cachedCapabilities = nil
+        cachedReasons = nil
         failPending(ProtocolError(code: .simulatorUnavailable, message: "Simulator worker crashed"))
         registerCrash()
     }

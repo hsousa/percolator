@@ -23,6 +23,8 @@ extension DaemonServer {
         let portTunnel: PortTunnelConfiguration
         /// Simulator video lanes (#289); nil: lane data frames are ignored.
         let simulatorLanes: SimulatorLanes?
+        /// Pushed simulator state (#290); nil: `simulator.subscribe` answers `simulatorUnavailable`.
+        let simulatorStates: (any SimulatorStateSubscribing)?
         let connectionID: UUID
         let streamStopTimeout: Duration
         let kind: ConnectionKind
@@ -267,6 +269,11 @@ extension Request {
         case .simulatorControl(let params): params.sessionID
         case .simulatorInput(let params): params.sessionID
         case .simulatorScreenshot(let params): params.sessionID
+        case .simulatorSubscribe(let target), .simulatorUnsubscribe(let target): target.sessionID
+        case .simulatorRecover(let params), .simulatorRotate(let params), .simulatorErase(let params): params.sessionID
+        case .simulatorButton(let params): params.sessionID
+        case .simulatorOpenTab(let params): params.sessionID
+        case .simulatorSetTabDevice(let params): params.sessionID
         default: nil
         }
     }

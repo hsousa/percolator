@@ -75,25 +75,30 @@ import Testing
         #expect(await rig.lanes.streamCount(connection: connection) == 3)
     }
 
-    /// A re-attach under another session keeps the stream id but moves it: admission follows the new session's topic,
-    /// and unsubscribing the old session no longer touches it.
-    @Test func aReAttachUnderAnotherSessionMovesTheStream() async throws {
+    /// An attach under another session keeps the stream id and adds the session: either session's topic admits it, and
+    /// unsubscribing one session ends the subscription only once no session of the stream is left in the topics.
+    @Test func anAttachUnderAnotherSessionJoinsTheStream() async throws {
         let rig = Rig()
         let connection = UUID()
         let stream = await rig.lanes.allocateStreamID(connection: connection, udid: "A1", sessionID: Self.session)
-        let moved = await rig.lanes.allocateStreamID(connection: connection, udid: "A1", sessionID: Self.other)
-        #expect(moved == stream)
+        let joined = await rig.lanes.allocateStreamID(connection: connection, udid: "A1", sessionID: Self.other)
+        #expect(joined == stream)
         let inbox = LaneInbox()
         await rig.lanes.route(connection: connection, data: rig.start(stream), isRemote: true, topics: [Self.session], send: inbox.send)
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(inbox.messages.isEmpty, "the old session's topic no longer admits it")
-        await rig.lanes.route(connection: connection, data: rig.start(stream), isRemote: true, topics: [Self.other], send: inbox.send)
-        try #require(await pollUntil { inbox.frames.count == 1 })
+        try #require(await pollUntil { inbox.frames.count == 1 }, "the first session's topic still admits it")
         let lane = try #require(await rig.lanes.lane(for: "A1"))
-        await rig.lanes.sessionUnsubscribed(connection: connection, session: Self.session)
+        // Session left, other still subscribed: the subscription stays.
+        await rig.lanes.sessionUnsubscribed(connection: connection, session: Self.session, topics: [Self.other])
         #expect(await lane.subscriberCount == 1)
-        await rig.lanes.sessionUnsubscribed(connection: connection, session: Self.other)
+        // Other left too (nothing left in the topics): it ends.
+        await rig.lanes.sessionUnsubscribed(connection: connection, session: Self.other, topics: [])
         #expect(await lane.subscriberCount == 0)
+        let unrelated = LaneInbox()
+        let third = SessionID(host: Self.host, local: "third")
+        await rig.lanes.route(connection: connection, data: rig.start(stream, epoch: 2), isRemote: true, topics: [third],
+                              send: unrelated.send)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(unrelated.messages.isEmpty, "a session that never attached it doesn't admit it")
         await rig.lanes.detach(udid: "A1")
     }
 

@@ -65,18 +65,28 @@ public struct SimulatorVideoView: NSViewRepresentable {
     }
 }
 
-/// This Mac's simulator straight from its shm ring (`RingRenderer`), aspect-fit, rotated by the ring header's
-/// orientation. A new `ringName` rebinds the same renderer (last frame kept); `onRingReplaced` = the worker retired
-/// the ring: the owner re-attaches and passes the new name. `onRingLost` = the ring is dead or missing (frozen, or the
+/// This Mac's simulator straight from its shm ring (`RingRenderer`), aspect-fit, rotated by `orientationDegrees` (the
+/// device state's: the same value the lane view and the touch layer use; the worker never writes the ring header's
+/// orientation, so it is ignored). A new `ringName` or `generation` rebinds the same renderer (last frame kept): the owner passes the
+/// attach generation (`SimulatorSession.attachGeneration`) so EVERY re-attach rebinds, the same name included (a rebind
+/// re-arms the renderer's lost/replaced callbacks). `onRingReplaced` = the worker retired the ring: the owner re-attaches
+/// and passes the new name. `onRingLost` = the ring is dead or missing (frozen, or the
 /// name gone): the owner re-attaches (relaunching a dead worker) and passes the name it gets. The renderer stops when
 /// the view goes away.
 public struct SimulatorRingView: NSViewRepresentable {
     private let ringName: String
+    private let generation: Int
+    private let orientationDegrees: Int
     private let onRingReplaced: (@Sendable () -> Void)?
     private let onRingLost: (@Sendable () -> Void)?
 
-    public init(ringName: String, onRingReplaced: (@Sendable () -> Void)? = nil, onRingLost: (@Sendable () -> Void)? = nil) {
+    public init(
+        ringName: String, generation: Int = 0, orientationDegrees: Int = 0, onRingReplaced: (@Sendable () -> Void)? = nil,
+        onRingLost: (@Sendable () -> Void)? = nil
+    ) {
         self.ringName = ringName
+        self.generation = generation
+        self.orientationDegrees = orientationDegrees
         self.onRingReplaced = onRingReplaced
         self.onRingLost = onRingLost
     }
@@ -86,6 +96,7 @@ public struct SimulatorRingView: NSViewRepresentable {
     public final class Coordinator: @unchecked Sendable {
         var renderer: RingRenderer?
         var ringName = ""
+        var generation = 0
         private let replaced = Mutex<(@Sendable () -> Void)?>(nil)
         private let lost = Mutex<(@Sendable () -> Void)?>(nil)
 
@@ -99,6 +110,14 @@ public struct SimulatorRingView: NSViewRepresentable {
             set { lost.withLock { $0 = newValue } }
         }
 
+        /// Records the view's (ring name, attach generation); true when either changed (the renderer must rebind).
+        func take(ringName: String, generation: Int) -> Bool {
+            guard ringName != self.ringName || generation != self.generation else { return false }
+            self.ringName = ringName
+            self.generation = generation
+            return true
+        }
+
         func ringReplaced() { onRingReplaced?() }
         func ringLost() { onRingLost?() }
     }
@@ -109,24 +128,24 @@ public struct SimulatorRingView: NSViewRepresentable {
         let content = CALayer()
         content.contentsGravity = .resizeAspect
         let view = RotatedLayerHostView(content: content)
+        view.degrees = orientationDegrees
         let coordinator = context.coordinator
         coordinator.onRingReplaced = onRingReplaced
         coordinator.onRingLost = onRingLost
         let renderer = RingRenderer(ringName: ringName, layer: content,
                                     onRingReplaced: { [weak coordinator] in coordinator?.ringReplaced() },
-                                    onRingLost: { [weak coordinator] in coordinator?.ringLost() },
-                                    onFrame: { [weak view] degrees in view?.degrees = degrees })
+                                    onRingLost: { [weak coordinator] in coordinator?.ringLost() })
         context.coordinator.renderer = renderer
-        context.coordinator.ringName = ringName
+        _ = context.coordinator.take(ringName: ringName, generation: generation)
         renderer.start()
         return view
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? RotatedLayerHostView)?.degrees = orientationDegrees
         context.coordinator.onRingReplaced = onRingReplaced
         context.coordinator.onRingLost = onRingLost
-        guard context.coordinator.ringName != ringName else { return }
-        context.coordinator.ringName = ringName
+        guard context.coordinator.take(ringName: ringName, generation: generation) else { return }
         context.coordinator.renderer?.rebind(ringName: ringName)
     }
 

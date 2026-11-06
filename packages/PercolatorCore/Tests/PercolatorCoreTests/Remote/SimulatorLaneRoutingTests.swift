@@ -78,8 +78,8 @@ import Testing
             return peer
         }
 
-        func attach(_ peer: Peer) async throws -> UInt32 {
-            let response = try await peer.request(.simulatorAttach(SimulatorDeviceParams(sessionID: SimulatorLaneRoutingTests.session, udid: "A1")))
+        func attach(_ peer: Peer, session: SessionID = SimulatorLaneRoutingTests.session) async throws -> UInt32 {
+            let response = try await peer.request(.simulatorAttach(SimulatorDeviceParams(sessionID: session, udid: "A1")))
             guard case .simulatorAttached(let attached) = response else { throw PeerError.unexpected("\(response)") }
             return attached.streamID
         }
@@ -146,6 +146,37 @@ import Testing
             #expect(try await peer.request(.unsub(.session(Self.session))) == .accepted)
             #expect(rig.bank.all.first?.isStopped == true)
             #expect(await rig.lanes.lane(for: "A1")?.subscriberCount == 0)
+        }
+    }
+
+    /// Two sessions' tabs of one device on one remote connection share a stream: leaving one session's topic keeps the
+    /// stream and the lane subscription (the other topic still admits it); leaving the last one ends the subscription.
+    @Test func twoSessionsSharingAStreamKeepItUntilTheLastTopicIsLeft() async throws {
+        let other = SessionID(host: Self.host, local: "other")
+        try await Rig.run { rig in
+            let peer = try await rig.remote()
+            #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+            #expect(try await peer.request(.sub(.session(other))) == .accepted)
+            let stream = try await rig.attach(peer)
+            #expect(try await rig.attach(peer, session: other) == stream)
+            try await rig.start(peer, stream: stream)
+            #expect(await pollUntil { rig.bank.count == 1 })
+
+            #expect(try await peer.request(.unsub(.session(Self.session))) == .accepted)
+            #expect(rig.bank.all.first?.isStopped == false)
+            #expect(await rig.lanes.lane(for: "A1")?.subscriberCount == 1)
+            #expect(await rig.lanes.streamCount() == 1)
+            // Still admitted under the other session's topic: a restart reaches the lane.
+            try await peer.transport.send(SimulatorLaneMessage.start(version: 1, epoch: 2, maxLongSide: 0, codecPrefs: [.h264])
+                .frame(streamID: stream))
+            #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)   // read loop past the start
+            #expect(await rig.lanes.lane(for: "A1")?.subscriberCount == 1)
+            #expect(try await peer.request(.unsub(.session(Self.session))) == .accepted)
+
+            #expect(try await peer.request(.unsub(.session(other))) == .accepted)
+            #expect(rig.bank.all.allSatisfy { $0.isStopped })
+            #expect(await rig.lanes.lane(for: "A1")?.subscriberCount == 0)
+            #expect(await rig.lanes.streamCount() == 1, "the stream stays for a later sub + start")
         }
     }
 

@@ -131,6 +131,18 @@ public enum Request: Sendable, Equatable {
     case simulatorControl(SimulatorControlParams)
     case simulatorInput(SimulatorInputParams)
     case simulatorScreenshot(SimulatorScreenshotParams)
+    /// Simulator client UI (#290), added in 67. `simulator.subscribe` answers `.accepted`, then `simulator` envelopes until
+    /// `simulator.unsubscribe`; `simulator.openTab` answers `.simulatorTab`; the rest `.accepted`.
+    case simulatorSubscribe(SessionTarget)
+    case simulatorUnsubscribe(SessionTarget)
+    case simulatorRecover(SimulatorDeviceParams)
+    case simulatorButton(SimulatorButtonParams)
+    /// 90° clockwise per call.
+    case simulatorRotate(SimulatorDeviceParams)
+    /// The device must be shut down.
+    case simulatorErase(SimulatorDeviceParams)
+    case simulatorOpenTab(SimulatorOpenTabParams)
+    case simulatorSetTabDevice(SimulatorTabDeviceParams)
     /// `port.close`: end a port stream; answered `.accepted`. Added in 56 (#259).
     case portClose(PortCloseParams)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
@@ -239,6 +251,14 @@ public enum Request: Sendable, Equatable {
         case .simulatorControl: "simulator.control"
         case .simulatorInput: "simulator.input"
         case .simulatorScreenshot: "simulator.screenshot"
+        case .simulatorSubscribe: "simulator.subscribe"
+        case .simulatorUnsubscribe: "simulator.unsubscribe"
+        case .simulatorRecover: "simulator.recover"
+        case .simulatorButton: "simulator.button"
+        case .simulatorRotate: "simulator.rotate"
+        case .simulatorErase: "simulator.erase"
+        case .simulatorOpenTab: "simulator.openTab"
+        case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
@@ -331,6 +351,12 @@ public enum Request: Sendable, Equatable {
         case .simulatorControl(let params): try container.encode(params, forKey: key)
         case .simulatorInput(let params): try container.encode(params, forKey: key)
         case .simulatorScreenshot(let params): try container.encode(params, forKey: key)
+        case .simulatorSubscribe(let params), .simulatorUnsubscribe(let params): try container.encode(params, forKey: key)
+        case .simulatorRecover(let params), .simulatorRotate(let params), .simulatorErase(let params):
+            try container.encode(params, forKey: key)
+        case .simulatorButton(let params): try container.encode(params, forKey: key)
+        case .simulatorOpenTab(let params): try container.encode(params, forKey: key)
+        case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .portClose(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
@@ -433,6 +459,14 @@ public enum Request: Sendable, Equatable {
         case "simulator.control": .simulatorControl(try container.decode(SimulatorControlParams.self, forKey: key))
         case "simulator.input": .simulatorInput(try container.decode(SimulatorInputParams.self, forKey: key))
         case "simulator.screenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshotParams.self, forKey: key))
+        case "simulator.subscribe": .simulatorSubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "simulator.unsubscribe": .simulatorUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "simulator.recover": .simulatorRecover(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.button": .simulatorButton(try container.decode(SimulatorButtonParams.self, forKey: key))
+        case "simulator.rotate": .simulatorRotate(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.erase": .simulatorErase(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.openTab": .simulatorOpenTab(try container.decode(SimulatorOpenTabParams.self, forKey: key))
+        case "simulator.setTabDevice": .simulatorSetTabDevice(try container.decode(SimulatorTabDeviceParams.self, forKey: key))
         case "port.close": .portClose(try container.decode(PortCloseParams.self, forKey: key))
         case "slots.subscribe": .slotsSubscribe
         case "slots.unsubscribe": .slotsUnsubscribe
@@ -483,6 +517,8 @@ public enum Response: Sendable, Equatable {
     case simulatorScreenshot(SimulatorScreenshot)
     /// `simulator.attach`'s answer. Added in 64 (#289).
     case simulatorAttached(SimulatorAttached)
+    /// `simulator.openTab`'s answer: the opened tab. Added in 67 (#290).
+    case simulatorTab(SimulatorTabID)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -551,6 +587,7 @@ public enum Response: Sendable, Equatable {
         case .simulators(let value): try put("simulators", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
         case .simulatorAttached(let value): try put("simulatorAttached", value)
+        case .simulatorTab(let value): try put("simulatorTab", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -605,6 +642,7 @@ public enum Response: Sendable, Equatable {
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
         case "simulatorAttached": .simulatorAttached(try container.decode(SimulatorAttached.self, forKey: key))
+        case "simulatorTab": .simulatorTab(try container.decode(SimulatorTabID.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
@@ -783,6 +821,9 @@ public enum Envelope: Sendable, Equatable {
     case filesChanged(FilesChanged)
     /// A session's discovered dev servers, pushed to connections subscribed with `ports.subscribe`. Added in 54 (#257).
     case ports(PortsSnapshot)
+    /// A session's simulator devices and attached-device state, pushed to connections subscribed with `simulator.subscribe`;
+    /// full replacement. Added in 67 (#290).
+    case simulator(SimulatorState)
     /// A port stream the daemon ended on its own, pushed to the connection that owns it. Added in 56 (#259).
     case portClosed(PortClosed)
     /// A host notification, pushed to connections subscribed with `notifications.subscribe`. Added in 59 (#177).
@@ -839,6 +880,8 @@ extension Envelope: Codable {
             self = .filesChanged(try container.decode(FilesChanged.self, forKey: .payload))
         case "ports":
             self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
+        case "simulator":
+            self = .simulator(try container.decode(SimulatorState.self, forKey: .payload))
         case "portClosed":
             self = .portClosed(try container.decode(PortClosed.self, forKey: .payload))
         case "notification":
@@ -894,6 +937,9 @@ extension Envelope: Codable {
         case let .ports(snapshot):
             try container.encode("ports", forKey: .type)
             try container.encode(snapshot, forKey: .payload)
+        case let .simulator(state):
+            try container.encode("simulator", forKey: .type)
+            try container.encode(state, forKey: .payload)
         case let .portClosed(closed):
             try container.encode("portClosed", forKey: .type)
             try container.encode(closed, forKey: .payload)

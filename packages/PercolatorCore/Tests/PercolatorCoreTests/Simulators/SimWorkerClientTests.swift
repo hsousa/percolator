@@ -13,6 +13,31 @@ import Testing
         await client.stop()
     }
 
+    @Test func helloReasonsAreTheReasonKeysWithThePrefixStripped() async throws {
+        let worker = try FakeSimWorker(capabilities: ["hid"], helloExtras: ["reason.axSettings": "no SDK", "xcode": "/X"])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        #expect(await client.helloReasons() == [:])
+        _ = try await client.capabilities()
+        #expect(await client.helloReasons() == ["axSettings": "no SDK"])
+        await client.stop()
+        #expect(await client.helloReasons() == [:])
+    }
+
+    @Test func invalidatingCapabilitiesMakesTheNextAskReHello() async throws {
+        let worker = try FakeSimWorker(capabilities: ["hid"], helloExtras: ["reason.axSettings": "no SDK"])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        _ = try await client.capabilities()
+        _ = try await client.capabilities()
+        #expect(worker.log().components(separatedBy: "recv hello").count - 1 == 1)
+        await client.invalidateCapabilities()
+        #expect(await client.helloReasons() == [:])
+        _ = try await client.capabilities()
+        #expect(worker.log().components(separatedBy: "recv hello").count - 1 == 2)
+        #expect(await client.helloReasons() == ["axSettings": "no SDK"])
+        #expect(worker.launchCount == 1)
+        await client.stop()
+    }
+
     @Test func axSetRoundTrips() async throws {
         let worker = try FakeSimWorker(capabilities: ["ax"])
         let client = SimWorkerClient(executable: worker.executable, udid: "A1")

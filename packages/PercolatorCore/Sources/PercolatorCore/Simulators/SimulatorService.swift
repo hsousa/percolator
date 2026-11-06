@@ -2,9 +2,10 @@ import Darwin
 import Foundation
 import os
 import PercolatorProtocol
+import Synchronization
 
 protocol SimulatorAttaching: Sendable {
-    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentID
+    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentInfo
 }
 
 /// The attached workers by udid. A lock-protected map so `SimulatorControlService` (its own actor) can look a worker up
@@ -38,7 +39,14 @@ actor SimulatorService {
     /// Attaches between factory and registration, by udid; `detach`/`shutdown`/`shutdownAll` clear them to abort.
     private var attaching: [String: (token: Int, task: Task<Void, any Error>)] = [:]
     private var nextAttachToken = 0
-    /// Last applied input `seq` per (connection, udid): each client numbers its own batches from 1, so one connection's
+    /// Who keeps each device's worker alive: one hold per (connection, session) (in-process callers `noConnection`). Two
+    /// sessions' tabs on one connection hold the device separately; the connection's lane and input end only when it
+    /// holds the device under no session.
+    private var holders: [String: Set<HoldKey>] = [:]
+    /// Last orientation (degrees) a rotate reported per udid: survives detach (the device keeps it), re-applied to every
+    /// NEW worker (which assumes portrait); dropped by erase.
+    private var orientations: [String: Int] = [:]
+    /// Last applied input `seq` per (connection, session, udid): each client tab numbers its own batches from 1, so one
     /// counter never swallows another's. Dropped with the udid (attach/detach/shutdown) or the connection (`connectionEnded`).
     private var lastInputSeq: [InputKey: UInt64] = [:]
     /// Last queued input batch per udid: each batch awaits its predecessor, so batches never interleave across awaits.
@@ -54,6 +62,24 @@ actor SimulatorService {
     /// The attach token of the registered worker per udid: tells a ring reply from a worker detached across the await.
     private var workerTokens: [String: Int] = [:]
     private var onDetach: (@Sendable (String) async -> Void)?
+    private var onRelease: (@Sendable (ReleasedHold) async -> Void)?
+    private var onChange: (@Sendable () async -> Void)?
+    /// Last read-back per attached udid (`refreshSettings`); dropped on detach.
+    private var settings: [String: SimulatorSettingValues] = [:]
+    /// Last location set per udid (`"%.6f,%.6f"`): simctl has no location getter. Cleared by `locationClear`, detach, erase.
+    private var locations: [String: String] = [:]
+    private let axReadBudget: Duration
+    private let axReadClock: any Clock<Duration>
+    /// Per udid: the last `refreshSettings` started and the newest applied (an older, slower read never overwrites).
+    private var settingsGenerations: [String: (started: Int, applied: Int)] = [:]
+    /// The outstanding `axStatus` per udid (at most one); `late` = a reader stopped waiting, so its landing pushes.
+    private var axReads: [String: (id: Int, task: Task<Void, Never>, late: Bool)] = [:]
+    private var nextAXReadID = 0
+    /// AX values a control just set, shown over the read-back until a read agrees or `axPendingTTL` passes.
+    private var pendingAX: [String: [SimulatorSetting: (value: String, at: ContinuousClock.Instant)]] = [:]
+    private var axRechecks: [String: Task<Void, Never>] = [:]
+    private let axRecheckDelay: Duration
+    private let axPendingTTL: Duration
     /// `isBooted`'s cache: the last completed device list (nil = `simctl list` failed), stamped when it COMPLETED, valid
     /// for `bootStateMaxAge`; `bootList` = the list in flight, shared by every caller (a hung list never spawns another).
     private var bootStates: (states: [String: SimulatorBootState]?, at: ContinuousClock.Instant)?
@@ -63,9 +89,18 @@ actor SimulatorService {
     /// Stands in for the connection on calls that have none (in-process tests, CLI paths).
     static let noConnection = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
+    /// Input numbering: each session's tab on a connection numbers its own batches (two tabs of one device on one
+    /// connection never swallow each other's).
     struct InputKey: Hashable, Sendable {
         let connection: UUID
+        let session: SessionID
         let udid: String
+    }
+
+    /// One hold on a device: the connection and the session it attached for.
+    struct HoldKey: Hashable, Sendable {
+        let connection: UUID
+        let session: SessionID
     }
 
     struct RingInfo: Equatable, Sendable {
@@ -82,8 +117,14 @@ actor SimulatorService {
 
     init(simctl: any SimctlRunning, workerFactory: @escaping @Sendable (String) -> any SimWorking,
          attachments: any SimulatorAttaching, validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
-         ringStopBudget: Duration = SimulatorService.ringStopBudget, bootStateMaxAge: Duration = .seconds(1)) {
+         ringStopBudget: Duration = SimulatorService.ringStopBudget, bootStateMaxAge: Duration = .seconds(1),
+         axReadBudget: Duration = SimulatorReadback.axBudget, axRecheckDelay: Duration = .milliseconds(1500),
+         axPendingTTL: Duration = .seconds(10), axReadClock: any Clock<Duration> = ContinuousClock()) {
         self.ringStopBudgetValue = ringStopBudget
+        self.axReadBudget = axReadBudget
+        self.axReadClock = axReadClock
+        self.axRecheckDelay = axRecheckDelay
+        self.axPendingTTL = axPendingTTL
         self.bootStateMaxAge = bootStateMaxAge
         self.validator = validator
         self.simctl = simctl
@@ -126,23 +167,245 @@ actor SimulatorService {
     }
 
     func list() async throws -> [SimulatorDevice] { try await provider.devices() }
-    func boot(_ params: SimulatorDeviceParams) async throws { try await provider.boot(udid: params.udid) }
+    func boot(_ params: SimulatorDeviceParams) async throws {
+        try await provider.boot(udid: params.udid)
+        await changed()
+    }
 
     /// Detaches first (worker stopped, input state cleared) so a failing `simctl shutdown` still leaves nothing attached.
     func shutdown(_ params: SimulatorDeviceParams) async throws {
-        try await detach(params)
-        try await provider.shutdown(udid: params.udid)
+        await teardown(params.udid)
+        // The detach happened either way: reported even when simctl fails.
+        do { try await provider.shutdown(udid: params.udid) } catch {
+            await changed()
+            throw error
+        }
+        await changed()
     }
 
     /// Attaches (worker + hello, as `attach(_:)`), then asks a `framebuffer`-capable worker for its ring (`ringStart`,
     /// idempotent on the worker: every attach re-asks, so a relaunched worker's new ring is reported). Ring failures
     /// are not attach failures: no ring, width/height 0. `ringName` only when `wantsRing` (local connections).
-    func attach(_ params: SimulatorDeviceParams, wantsRing: Bool,
+    /// `holder` (wire: the connection id) keeps the worker alive until it `release`s or its connection ends. The hold is
+    /// recorded before the awaits, so a `release`/`connectionEnded` during them is seen afterwards (last hold gone →
+    /// detached, this attach throws "detached while attaching"). Idempotent per (holder, `params.sessionID`): each
+    /// session attaching on one connection gets its own hold. A failed FIRST attach drops the hold; a failed re-attach
+    /// keeps the one the holder already had (it owns it until it detaches).
+    func attach(_ params: SimulatorDeviceParams, holder: UUID = SimulatorService.noConnection, wantsRing: Bool,
                 streamID: UInt32 = SimulatorWire.streamFlag | 1) async throws -> SimulatorAttached {
-        try await attach(params)
-        let ring = try await refreshRing(udid: params.udid)
-        return SimulatorAttached(udid: params.udid, streamID: streamID, width: ring?.width ?? 0, height: ring?.height ?? 0,
-                                 orientationDegrees: ring?.orientationDegrees ?? 0, ringName: wantsRing ? ring?.name : nil)
+        let udid = params.udid
+        let hold = HoldKey(connection: holder, session: params.sessionID)
+        let isNew = holders[udid, default: []].insert(hold).inserted
+        // A new hold is a new client tab whose input numbering restarts at 1 (a tab reopened after its release, while
+        // other holders kept the worker); a re-attach of an existing hold keeps counting.
+        if isNew { lastInputSeq[InputKey(connection: holder, session: params.sessionID, udid: udid)] = nil }
+        do {
+            try await attach(params)
+            let ring = try await refreshRing(udid: udid)
+            try await requireHold(hold, udid: udid)
+            // AX only on the first read for this worker (extra holders re-read simctl only).
+            await refreshSettings(udid: udid, readAX: settings[udid] == nil)
+            try await requireHold(hold, udid: udid)
+            await changed()
+            return SimulatorAttached(udid: udid, streamID: streamID, width: ring?.width ?? 0, height: ring?.height ?? 0,
+                                     orientationDegrees: ring?.orientationDegrees ?? 0, ringName: wantsRing ? ring?.name : nil)
+        } catch {
+            if isNew {
+                dropHold(hold, udid: udid)
+                // E.g. cancelled in `ringStart` after the worker registered: no hold left would ever detach it.
+                if holders[udid] == nil, registry.worker(for: udid) != nil { await teardown(udid) }
+            }
+            throw error
+        }
+    }
+
+    /// A hold released across an attach's await: the last one gone detaches; the attach fails.
+    private func requireHold(_ hold: HoldKey, udid: String) async throws {
+        guard holders[udid]?.contains(hold) != true else { return }
+        if holders[udid] == nil { await teardown(udid) }
+        throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while attaching")
+    }
+
+    /// `simulator.detach`: drops `holder`'s hold for `params.sessionID`; the last hold on the udid tears it down. No
+    /// such hold: no-op. Otherwise `onRelease` runs with `connectionReleased`: false while the connection still holds
+    /// the udid under another session (its stream drops only that session; lane and input stay), true for its last
+    /// hold (its video stream for the udid ends; its input is refused).
+    func release(_ params: SimulatorDeviceParams, holder: UUID) async throws {
+        let hold = HoldKey(connection: holder, session: params.sessionID)
+        guard holders[params.udid]?.contains(hold) == true else { return }
+        dropHold(hold, udid: params.udid)
+        if holders[params.udid] == nil {
+            await teardown(params.udid)
+        } else {
+            await onRelease?(ReleasedHold(connection: holder, udid: params.udid, session: params.sessionID,
+                                          connectionReleased: !isHeld(params.udid, by: holder)))
+        }
+        await changed()
+    }
+
+    /// A non-last release (`setOnRelease`): `connectionReleased` = the connection holds the udid under no session now.
+    struct ReleasedHold: Sendable, Equatable {
+        let connection: UUID
+        let udid: String
+        let session: SessionID
+        let connectionReleased: Bool
+    }
+
+    /// Whether `connection` holds `udid` under any session.
+    private func isHeld(_ udid: String, by connection: UUID) -> Bool {
+        holders[udid]?.contains { $0.connection == connection } == true
+    }
+
+    /// Runs on every release that leaves the udid held (`Daemon` wires `SimulatorLanes.release(_:)`: the session leaves
+    /// the connection's stream; the connection's last hold ends its stream and lane subscription).
+    func setOnRelease(_ hook: @escaping @Sendable (ReleasedHold) async -> Void) { onRelease = hook }
+
+    /// Runs at the end of every successful state-changing call (wire attach, release, detach, control, button, rotate,
+    /// erase, recover, boot, shutdown; `connectionEnded` when it detached something): `Daemon` pushes `deviceStates()`.
+    func setOnChange(_ hook: @escaping @Sendable () async -> Void) { onChange = hook }
+
+    /// Every attached device, by udid: worker status, cached capabilities (sorted; never a hello here), recorded
+    /// orientation, read-back settings with the pending AX overlay and location, and the hello's `reason.axSettings`.
+    func deviceStates() async -> [SimulatorDeviceState] {
+        var states: [SimulatorDeviceState] = []
+        for udid in registry.udids.sorted() {
+            guard let worker = registry.worker(for: udid) else { continue }
+            let status = await worker.status
+            let reasons = await worker.helloReasons()
+            states.append(SimulatorDeviceState(
+                udid: udid, status: SimulatorWorkerStatus(rawValue: status.rawValue) ?? .stopped,
+                capabilities: (workerCapabilities[udid] ?? []).sorted(), orientationDegrees: orientation(udid: udid),
+                settings: shownSettings(udid: udid), axReason: reasons["axSettings"]))
+        }
+        return states
+    }
+
+    /// `settings[udid]` with every unexpired pending AX value laid over it and the recorded location.
+    private func shownSettings(udid: String) -> SimulatorSettingValues {
+        var values = settings[udid] ?? SimulatorSettingValues()
+        let now = ContinuousClock.now
+        for (key, pending) in pendingAX[udid] ?? [:] where pending.at.duration(to: now) < axPendingTTL {
+            SimulatorReadback.setAX(key, pending.value, in: &values)
+        }
+        values.location = locations[udid]
+        return values
+    }
+
+    /// Re-reads `udid`'s settings: simctl getters always; the worker's `axStatus` only when `readAX` and the cached
+    /// capabilities have `axSettings`. Attached only; a result is dropped when the worker was detached or replaced
+    /// across the read, or a newer read already applied (per-udid generation). AX: one `axStatus` outstanding per udid
+    /// (joined, never duplicated), waited at most `axReadBudget` and never cancelled (a cancelled send would leave the
+    /// worker busy with no pending request in front of the next one, which then times out as a wedge); it lands in
+    /// `axReadLanded`, which pushes a change when nobody was still waiting for it.
+    func refreshSettings(udid: String, readAX: Bool = true) async {
+        guard let worker = registry.worker(for: udid), let token = workerTokens[udid] else { return }
+        let generation = (settingsGenerations[udid]?.started ?? 0) + 1
+        settingsGenerations[udid, default: (0, 0)].started = generation
+        async let read = SimulatorReadback.simctlValues(udid: udid, simctl: simctl)
+        if readAX, workerCapabilities[udid]?.contains("axSettings") == true {
+            await awaitAXRead(udid: udid, worker: worker, token: token)
+        }
+        let values = await read
+        guard workerTokens[udid] == token, generation > settingsGenerations[udid, default: (0, 0)].applied else { return }
+        settingsGenerations[udid, default: (0, 0)].applied = generation
+        var merged = values
+        if let known = settings[udid] { SimulatorReadback.copyAX(from: known, to: &merged) }
+        settings[udid] = merged
+    }
+
+    /// Starts (or joins) `udid`'s `axStatus` and waits for it at most `axReadBudget`; past it the read is marked late
+    /// (its landing pushes a change) and left running.
+    private func awaitAXRead(udid: String, worker: any SimWorking, token: Int) async {
+        let task: Task<Void, Never>
+        if let running = axReads[udid] {
+            task = running.task
+        } else {
+            nextAXReadID += 1
+            let id = nextAXReadID
+            task = Task { [weak self] in
+                let result = await SimulatorReadback.axStatus(worker)
+                await self?.axReadLanded(udid: udid, token: token, id: id, result: result)
+            }
+            axReads[udid] = (id, task, false)
+        }
+        guard await Self.finishes(task, within: axReadBudget, clock: axReadClock) == false else { return }
+        if axReads[udid]?.task == task { axReads[udid]?.late = true }
+    }
+
+    /// Whether `task` completes within `budget` on `clock`; never cancels it. The budget timer is cancelled as soon as
+    /// the task finishes first (no sleeper left behind per read).
+    static func finishes(_ task: Task<Void, Never>, within budget: Duration, clock: any Clock<Duration>) async -> Bool {
+        let resume = Mutex<CheckedContinuation<Bool, Never>?>(nil)
+        let timer = Mutex<Task<Void, Never>?>(nil)
+        return await withCheckedContinuation { continuation in
+            resume.withLock { $0 = continuation }
+            timer.withLock {
+                $0 = Task {
+                    guard (try? await clock.sleep(for: budget)) != nil else { return }
+                    resume.withLock { $0.take() }?.resume(returning: false)
+                }
+            }
+            Task {
+                await task.value
+                timer.withLock { $0 }?.cancel()
+                resume.withLock { $0.take() }?.resume(returning: true)
+            }
+        }
+    }
+
+    /// An `axStatus` reply (nil = failed: AX fields unknown). Applied only for the worker that was asked; pending
+    /// overlay keys the read now agrees with (or that expired) are dropped. A late read pushes a change.
+    private func axReadLanded(udid: String, token: Int, id: Int, result: [String: String]?) async {
+        guard let read = axReads[udid], read.id == id else { return }
+        axReads[udid] = nil
+        guard workerTokens[udid] == token else { return }
+        var values = settings[udid] ?? SimulatorSettingValues()
+        SimulatorReadback.applyAX(result ?? [:], to: &values)
+        settings[udid] = values
+        let now = ContinuousClock.now
+        pendingAX[udid] = pendingAX[udid]?.filter { key, pending in
+            values[key] != pending.value && pending.at.duration(to: now) < axPendingTTL
+        }
+        if pendingAX[udid]?.isEmpty == true { pendingAX[udid] = nil }
+        if read.late { await changed() }
+    }
+
+    /// One delayed AX re-read after an AX control (the helper may read a stale preference right after a set): replaces
+    /// any scheduled one; skipped when the worker changed meanwhile; pushes a change.
+    private func scheduleAXRecheck(udid: String) {
+        guard let token = workerTokens[udid] else { return }
+        axRechecks[udid]?.cancel()
+        let delay = axRecheckDelay
+        axRechecks[udid] = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.axRecheck(udid: udid, token: token)
+        }
+    }
+
+    private func axRecheck(udid: String, token: Int) async {
+        guard workerTokens[udid] == token else { return }
+        await refreshSettings(udid: udid, readAX: true)
+        await changed()
+    }
+
+    /// Waits for `udid`'s scheduled AX re-read, if any (test seam).
+    func awaitAXRecheck(udid: String) async { await axRechecks[udid]?.value }
+
+    /// Whether an `axStatus` is outstanding for `udid` (test seam).
+    func isReadingAX(udid: String) -> Bool { axReads[udid] != nil }
+
+    private func changed() async { await onChange?() }
+
+    /// The connections holding `udid` (test seam).
+    func holders(udid: String) -> Set<UUID> { Set((holders[udid] ?? []).map(\.connection)) }
+
+    /// Every (connection, session) hold on `udid` (test seam).
+    func holds(udid: String) -> Set<HoldKey> { holders[udid] ?? [] }
+
+    private func dropHold(_ hold: HoldKey, udid: String) {
+        holders[udid]?.remove(hold)
+        if holders[udid]?.isEmpty == true { holders[udid] = nil }
     }
 
     /// The recorded ring for `udid` (the video lane maps it: `ServiceRingSource`).
@@ -263,6 +526,9 @@ actor SimulatorService {
             await worker.stop()
             throw error
         }
+        // A new worker assumes portrait: re-apply the device's recorded orientation before registering it, so no caller
+        // reaches it still in portrait (best effort).
+        await reapplyOrientation(udid: udid, worker: worker)
         guard !closed, attaching[udid]?.token == token else {
             await worker.stop()
             throw closed ? Self.shuttingDown
@@ -272,6 +538,12 @@ actor SimulatorService {
         workerTokens[udid] = token
         workerCapabilities[udid] = capabilities
         clearInputSeq(udid: udid)
+    }
+
+    /// `orientationSet` to the recorded orientation (none for portrait/unknown); errors ignored.
+    private func reapplyOrientation(udid: String, worker: any SimWorking) async {
+        guard let name = orientations[udid].flatMap(Self.orientationName) else { return }
+        _ = try? await worker.send(SimWorkerRequest(op: "orientationSet", args: ["value": name]))
     }
 
     private static let shuttingDown = ProtocolError(code: .simulatorUnavailable, message: "The simulator service is shutting down")
@@ -286,21 +558,136 @@ actor SimulatorService {
         return fresh
     }
 
-    /// Clears a tripped crash fuse on the attached worker; no-op when not attached or the worker isn't fused.
-    func recover(udid: String) async {
-        await registry.worker(for: udid)?.recover()
+    /// `simulator.button`: worker `button {name}` (home|lock). `connection` nil = in-process (no hold check).
+    func button(_ params: SimulatorButtonParams, connection: UUID?) async throws {
+        _ = try await workerOp(params.udid, connection: connection,
+                               SimWorkerRequest(op: "button", args: ["name": params.button.rawValue]))
+        await changed()
     }
 
+    /// `simulator.rotate`: worker `rotate {direction: right}`; records the reply's `degrees` (re-applied to a new worker).
+    /// A reply without `degrees` keeps the known orientation; a worker detached or replaced across the await records
+    /// nothing (its successor was oriented from what was recorded then).
+    func rotate(_ params: SimulatorDeviceParams, connection: UUID?) async throws -> Int {
+        let token = workerTokens[params.udid]
+        let reply = try await workerOp(params.udid, connection: connection,
+                                       SimWorkerRequest(op: "rotate", args: ["direction": "right"]))
+        guard let degrees = reply.result?["degrees"].flatMap({ Int($0) }) else {
+            await changed()
+            return orientations[params.udid] ?? 0
+        }
+        guard token != nil, workerTokens[params.udid] == token else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while rotating")
+        }
+        orientations[params.udid] = degrees
+        await changed()
+        return degrees
+    }
+
+    /// The last orientation a rotate reported for `udid` (clockwise degrees from portrait), 0 when none.
+    func orientation(udid: String) -> Int { orientations[udid] ?? 0 }
+
+    /// The attached worker's ok reply. Unattached, a held device asked by a connection without a hold, or ok:false →
+    /// `simulatorUnavailable` (the worker's message); a thrown worker error (e.g. `workerFuse`) passes through.
+    private func workerOp(_ udid: String, connection: UUID?, _ request: SimWorkerRequest) async throws -> SimWorkerReply {
+        let worker = try heldWorker(udid, connection: connection, refusal: "Attach the simulator first")
+        let reply = try await worker.send(request)
+        guard reply.ok else {
+            throw ProtocolError(code: .simulatorUnavailable, message: reply.message ?? "The simulator refused \(request.op)")
+        }
+        return reply
+    }
+
+    /// The attached worker, when `connection` (nil = in-process, unchecked) may drive it: a held device only from a holder.
+    private func heldWorker(_ udid: String, connection: UUID?, refusal: String) throws -> any SimWorking {
+        guard let worker = registry.worker(for: udid),
+              connection.map({ connection in holders[udid] == nil || isHeld(udid, by: connection) }) ?? true else {
+            throw ProtocolError(code: .simulatorUnavailable, message: refusal)
+        }
+        return worker
+    }
+
+    /// `simulator.erase`: only a listed, shut-down device. Every hold dropped (forced detach), orientation forgotten,
+    /// then `simctl erase`.
+    func erase(_ params: SimulatorDeviceParams) async throws {
+        try validator(params.udid)
+        guard let state = try await provider.state(of: params.udid) else {
+            throw ProtocolError(code: .notFound, message: "No such simulator")
+        }
+        guard state == .shutdown else {
+            throw ProtocolError(code: .invalidRequest, message: "Shut down the simulator before erasing it")
+        }
+        await teardown(params.udid)
+        orientations[params.udid] = nil
+        locations[params.udid] = nil
+        // The detach happened either way: reported even when simctl fails.
+        do { try await provider.erase(udid: params.udid) } catch {
+            await changed()
+            throw error
+        }
+        await changed()
+    }
+
+    /// `simulator.recover`: a fused worker gets `recover()` then a ring re-ask (`ringStart` relaunches it); every worker
+    /// then drops its cached hello and re-hellos (the AX helper Retry: a fixed toolchain is picked up).
+    func recover(_ params: SimulatorDeviceParams, connection: UUID?) async throws {
+        let worker = try heldWorker(params.udid, connection: connection, refusal: "Attach the simulator before recovering it")
+        let fused = await worker.status == .fused
+        if fused { await worker.recover() }
+        await worker.invalidateCapabilities()
+        if fused {
+            // `refreshRing` asks `capabilities(udid:)` first (the relaunch's one hello), then `ringStart`; the relaunched
+            // child assumes portrait, so the recorded orientation is re-applied.
+            _ = try? await refreshRing(udid: params.udid)
+            await reapplyOrientation(udid: params.udid, worker: worker)
+        } else {
+            _ = await capabilities(udid: params.udid)
+        }
+        // A fixed toolchain (AX helper Retry) makes the accessibility values readable now.
+        await refreshSettings(udid: params.udid, readAX: true)
+        await changed()
+    }
+
+    /// Worker `orientationSet` value for recorded degrees; nil for portrait (a new worker starts there).
+    private static func orientationName(degrees: Int) -> String? {
+        switch degrees {
+        case 90: "landscapeRight"
+        case 180: "portraitUpsideDown"
+        case 270: "landscapeLeft"
+        default: nil
+        }
+    }
+
+    /// Forced `teardown` plus a change report: clears every hold on the udid. (`shutdown`, `erase` and a last-hold
+    /// `release` call `teardown` themselves; `shutdownAll` has its own path.)
     func detach(_ params: SimulatorDeviceParams) async throws {
-        attaching[params.udid] = nil
+        await teardown(params.udid)
+        await changed()
+    }
+
+    /// Read-back state of `udid` dropped; its outstanding `axStatus` and scheduled re-read cancelled (the worker is going).
+    private func forgetSettings(udid: String) {
+        settings[udid] = nil
+        locations[udid] = nil
+        pendingAX[udid] = nil
+        settingsGenerations[udid] = nil
+        axReads.removeValue(forKey: udid)?.task.cancel()
+        axRechecks.removeValue(forKey: udid)?.cancel()
+    }
+
+    /// `detach` without the change report (callers report once for their whole call).
+    private func teardown(_ udid: String) async {
+        holders[udid] = nil
+        attaching[udid] = nil
         // Forgotten before the hook's await: a lane opened meanwhile finds no ring, an in-flight ringStart is dropped.
-        workerTokens[params.udid] = nil
-        let ring = rings.removeValue(forKey: params.udid)
-        await onDetach?(params.udid)
-        clearInputSeq(udid: params.udid)
-        inputTail[params.udid] = nil
-        workerCapabilities[params.udid] = nil
-        guard let worker = registry.remove(params.udid) else {
+        workerTokens[udid] = nil
+        let ring = rings.removeValue(forKey: udid)
+        forgetSettings(udid: udid)
+        await onDetach?(udid)
+        clearInputSeq(udid: udid)
+        inputTail[udid] = nil
+        workerCapabilities[udid] = nil
+        guard let worker = registry.remove(udid) else {
             if let ring { shm_unlink(ring.name) }
             return
         }
@@ -313,11 +700,41 @@ actor SimulatorService {
     /// Input batches queued or running for `udid` (test seam).
     func pendingInputBatches(udid: String) -> Int { pendingBatches[udid] ?? 0 }
 
-    func control(_ params: SimulatorControlParams) async throws { try await controls.apply(params) }
+    /// Applies the control; on success records the location (`locationSet` → `"%.6f,%.6f"`, `locationClear` → none),
+    /// re-reads the settings and reports the change.
+    /// An AX control also lays the set value over the read-back (`pendingAX`), reads AX now and schedules one delayed
+    /// re-read. Nothing is recorded when the worker was detached or replaced across the apply.
+    func control(_ params: SimulatorControlParams) async throws {
+        let udid = params.udid
+        let token = workerTokens[udid]
+        try await controls.apply(params)
+        let isAX = SimulatorReadback.axKeys.contains(params.setting)
+        if workerTokens[udid] == token {
+            switch params.setting {
+            case .locationSet: locations[udid] = SimulatorControlService.location(params.value)
+            case .locationClear: locations[udid] = nil
+            default:
+                if isAX, token != nil { pendingAX[udid, default: [:]][params.setting] = (params.value, ContinuousClock.now) }
+            }
+        }
+        await refreshSettings(udid: udid, readAX: isAX)
+        if isAX { scheduleAXRecheck(udid: udid) }
+        await changed()
+    }
 
-    /// Drops that connection's counters (every udid), so a new connection starts at 1.
+    /// Connection gone: its input seq keys (a new connection starts at 1) AND its holds under every session (each udid
+    /// left without one is detached).
     func connectionEnded(_ connection: UUID) async {
         lastInputSeq = lastInputSeq.filter { $0.key.connection != connection }
+        var detached = false
+        for udid in holders.filter({ $0.value.contains { $0.connection == connection } }).keys.sorted() {
+            holders[udid] = holders[udid]?.filter { $0.connection != connection }
+            if holders[udid]?.isEmpty == true { holders[udid] = nil }
+            guard holders[udid] == nil else { continue }
+            await teardown(udid)
+            detached = true
+        }
+        if detached { await changed() }
     }
 
     private func clearInputSeq(udid: String) {
@@ -325,12 +742,15 @@ actor SimulatorService {
     }
 
     func input(_ params: SimulatorInputParams, connection: UUID = SimulatorService.noConnection) async throws {
-        guard let worker = registry.worker(for: params.udid) else {
+        // A held device takes input only from its holders (a connection that released it no longer drives it); one
+        // attached without a holder (`attach(_:)`, in-process) takes it from anyone.
+        guard let worker = registry.worker(for: params.udid),
+              holders[params.udid] == nil || isHeld(params.udid, by: connection) else {
             throw ProtocolError(code: .simulatorUnavailable, message: "Attach the simulator before sending input")
         }
         try Self.validate(params.events)
         // `seq` is consumed once the batch passes validation; a failed batch is not retried and does not block later seqs.
-        let key = InputKey(connection: connection, udid: params.udid)
+        let key = InputKey(connection: connection, session: params.sessionID, udid: params.udid)
         guard params.seq > (lastInputSeq[key] ?? 0) else { return }
         lastInputSeq[key] = params.seq
         let previous = inputTail[params.udid]
@@ -394,12 +814,12 @@ actor SimulatorService {
         guard png.starts(with: Self.pngSignature) else {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator didn't return a PNG image")
         }
-        var id: AttachmentID?
+        var info: AttachmentInfo?
         if let agent = params.attachTo {
-            id = try await attachments.ingest(data: png, name: "Simulator \(Self.stamp(Date())).png", mimeType: "image/png",
-                                              agent: agent)
+            info = try await attachments.ingest(data: png, name: "Simulator \(Self.stamp(Date())).png", mimeType: "image/png",
+                                                agent: agent)
         }
-        return SimulatorScreenshot(png: try await Self.inlineCopy(of: png), attachmentID: id)
+        return SimulatorScreenshot(png: try await Self.inlineCopy(of: png), attachmentID: info?.id, attachment: info)
     }
 
     /// Largest capture file read back (simctl's stdout cap was 16 MiB; a foldable's inner display PNG is well under this).
@@ -455,6 +875,7 @@ actor SimulatorService {
     func shutdownAll() async {
         closed = true
         attaching.removeAll()
+        holders.removeAll()
         // Forgotten before the hooks' awaits (as in `detach`).
         workerTokens.removeAll()
         let names = rings.values.map(\.name)
@@ -463,6 +884,9 @@ actor SimulatorService {
         lastInputSeq.removeAll()
         inputTail.removeAll()
         workerCapabilities.removeAll()
+        for udid in Set(settings.keys).union(locations.keys).union(axReads.keys).union(axRechecks.keys) {
+            forgetSettings(udid: udid)
+        }
         // No ringStop: stopping closes the worker's stdin, and it unlinks its rings on EOF.
         for worker in registry.removeAll() { await worker.stop() }
         for name in names { shm_unlink(name) }

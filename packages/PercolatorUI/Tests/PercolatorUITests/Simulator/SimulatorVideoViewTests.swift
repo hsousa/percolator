@@ -48,5 +48,15 @@ import Testing
         coordinator.ringReplaced()
         #expect(calls.withLock { $0 } == ["first", "second"])
     }
+
+    /// The owner rebinds after EVERY re-attach (#290): a new generation under the same ring name rebinds too.
+    @Test func theRingRebindsOnANewNameOrANewGeneration() {
+        let coordinator = SimulatorRingView.Coordinator()
+        #expect(coordinator.take(ringName: "/r", generation: 1))
+        #expect(!coordinator.take(ringName: "/r", generation: 1))
+        #expect(coordinator.take(ringName: "/r", generation: 2), "same name, new attach")
+        #expect(coordinator.take(ringName: "/s", generation: 2), "new name")
+        #expect(!coordinator.take(ringName: "/s", generation: 2))
+    }
 }
 #endif

@@ -13,13 +13,15 @@ final class FakeSimWorker: Sendable {
     private let directory: URL
 
     init(capabilities: [String], crashOnOp: String? = nil, hangOnOp: String? = nil, hangOnOps: [String] = [],
-         neverReads: Bool = false) throws {
+         neverReads: Bool = false, helloExtras: [String: String] = [:]) throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "fake-sim-worker-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         directory = dir
         logURL = dir.appending(path: "log")
         executable = dir.appending(path: "percolator-sim-worker")
         let caps = capabilities.joined(separator: ",")
+        // Extra hello result keys (e.g. `reason.axSettings`), sorted; plain text only (no quotes or backslashes).
+        let extras = helloExtras.sorted { $0.key < $1.key }.map { ",\\\"\($0.key)\\\":\\\"\($0.value)\\\"" }.joined()
         let crash = crashOnOp ?? "__never__"
         let hangs = ([hangOnOp ?? "__never__"] + hangOnOps).map { "'\($0)'" }.joined(separator: " ")
         let reads = neverReads ? "sleep 600\nexit 0\n" : ""
@@ -38,7 +40,7 @@ final class FakeSimWorker: Sendable {
           if [[ "$op" == '\(crash)' ]]; then exit 9; fi
           if (( ${hangs[(Ie)$op]} )); then continue; fi
           if [[ "$op" == hello ]]; then
-            print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"capabilities\\":\\"\(caps)\\"}}"
+            print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"capabilities\\":\\"\(caps)\\"\(extras)}}"
           elif [[ "$op" == frame ]]; then
             if [[ "$line" == *'"busy":"1"'* ]]; then
               print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"framebuffer busy\\"}"

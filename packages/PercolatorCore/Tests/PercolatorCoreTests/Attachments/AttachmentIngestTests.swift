@@ -20,8 +20,10 @@ import PercolatorProtocol
         let service = try service(temp)
         let agent = AgentID(host: Self.host, local: "a")
         let png = AttachmentFileTests.png()
-        let id = try await service.ingest(data: png, name: "Simulator 2026-11-04 at 10.00.00.png", mimeType: "image/png", agent: agent)
+        let info = try await service.ingest(data: png, name: "Simulator 2026-11-04 at 10.00.00.png", mimeType: "image/png", agent: agent)
+        let id = info.id
         #expect(id == AttachmentID(hashing: png))
+        #expect(info.kind == .image && info.size == Int64(png.count) && info.mimeType == "image/png")
         let read = try await service.read(AttachmentReadParams(agentID: agent, id: id))
         #expect(read.data == png)
         #expect(read.info.name == "Simulator 2026-11-04 at 10.00.00.png")
@@ -39,8 +41,8 @@ import PercolatorProtocol
         let service = try service(temp)
         let agent = AgentID(host: Self.host, local: "a")
         let png = AttachmentFileTests.png()
-        let first = try await service.ingest(data: png, name: "one.png", mimeType: "image/png", agent: agent)
-        let second = try await service.ingest(data: png, name: "two.png", mimeType: "image/png", agent: agent)
+        let first = try await service.ingest(data: png, name: "one.png", mimeType: "image/png", agent: agent).id
+        let second = try await service.ingest(data: png, name: "two.png", mimeType: "image/png", agent: agent).id
         #expect(first == second)
         let location = try service.store.location(project: Self.project, agent: agent)
         let index = await service.store.index(in: location)

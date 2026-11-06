@@ -72,7 +72,8 @@ struct RemoteFixture {
         makeHostKey: (@Sendable () throws -> Curve25519.KeyAgreement.PrivateKey)? = nil,
         listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { [] },
         gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
-        simulatorLanes: SimulatorLanes? = nil, serverHandler: (any RequestHandling)? = nil
+        simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
+        serverHandler: (any RequestHandling)? = nil
     ) async throws {
         temp = try TempDir()
         let key = Curve25519.KeyAgreement.PrivateKey()
@@ -105,7 +106,7 @@ struct RemoteFixture {
         server = DaemonServer(
             socketPath: temp.url.appending(path: "d.sock"), handler: serverHandler ?? handler, hub: hub, conversations: conversations, terminals: terminals,
             diffs: diffs, files: files, ports: ports, slots: slots, notifications: notifications, remote: remote, sessions: sessions, attachments: attachments,
-            portTunnel: portTunnel, simulatorLanes: simulatorLanes, gate: gate, beforeAdmission: seam
+            portTunnel: portTunnel, simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, gate: gate, beforeAdmission: seam
         )
     }
 

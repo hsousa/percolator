@@ -51,6 +51,17 @@ actor SimulatorProvider {
         }
     }
 
+    /// `simctl erase <udid>` (the caller checks the device is shut down; simctl refuses a booted one anyway).
+    func erase(udid: String) async throws {
+        try validator(udid)
+        _ = try await map { try await simctl.run(["erase", udid]) }
+    }
+
+    /// `udid`'s boot state from `devices()`; nil when it isn't listed (unknown, unavailable or not iOS).
+    func state(of udid: String) async throws -> SimulatorBootState? {
+        try await devices().first { $0.udid == udid }?.state
+    }
+
     /// `com.apple.CoreSimulator.SimRuntime.iOS-27-0` → `iOS 27.0`.
     static func runtimeName(_ id: String) -> String? {
         guard let tail = id.split(separator: ".").last else { return nil }

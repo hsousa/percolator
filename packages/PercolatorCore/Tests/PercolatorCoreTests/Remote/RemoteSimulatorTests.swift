@@ -61,6 +61,9 @@ import PercolatorProtocol
                 .simulatorControl(SimulatorControlParams(sessionID: session, udid: "B2", setting: .appearance, value: "dark")),
                 .simulatorInput(SimulatorInputParams(sessionID: session, udid: "B2", seq: 1, events: [])),
                 .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "B2", attachTo: nil)),
+                .simulatorRecover(device), .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "B2", button: .home)),
+                .simulatorRotate(device), .simulatorErase(device), .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: "B2")),
+                .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: Self.host, local: "tab"), udid: "B2")),
             ]
         }
     }
@@ -90,7 +93,7 @@ import PercolatorProtocol
             for request in rig.requests(for: rig.session) {
                 #expect(try await peer.request(request) == .accepted, "\(request.method)")
             }
-            #expect(await simulatorMethods(rig).count == 8)
+            #expect(await simulatorMethods(rig).count == 14)
         }
     }
 

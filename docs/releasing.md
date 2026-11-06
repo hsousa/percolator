@@ -77,8 +77,11 @@ scripts/release.sh                                # or: scripts/release.sh --ver
 
 This builds and checks everything without uploading anything to R2 (it does upload the app and the DMG to Apple's
 notary service, as notarization needs): the archive (signed with Developer ID at build
-time, helpers included), the export, `codesign --verify --deep --strict` on the app and both helpers (hardened runtime
-on, no `get-task-allow`), the Info.plist's feed, key and version, notarization and stapling of the app and the DMG,
+time, helpers included), the export, `codesign --verify --deep --strict` on the app and every helper, the browser
+host's framework and helper apps included (every `*.app` in its `Contents/Frameworks`; hardened runtime on, no
+`get-task-allow`; each CEF helper keeps exactly the entitlements `scripts/browser-host/sign.sh` gave it, so an export
+that dropped one fails here instead of crashing the shipped browser), the Info.plist's feed, key and version,
+notarization and stapling of the app and the DMG,
 `spctl`, and the new `appcast.xml` (the live one fetched, the new item added and signed with the Keychain key). The
 output is in `build/release/<version>/`. The appcast item embeds the public notes (`Percolator-<version>.md`).
 
@@ -93,6 +96,11 @@ output is in `build/release/<version>/`. The appcast item embeds the public note
   `project.yml`'s `PERCOLATOR_SU_PUBLIC_KEY`.
 - **Clean tree.** The git tree must be completely clean (the compiled notes are committed first), and the tag
   `mac/<version>` must not exist yet.
+- **Browser host (CEF).** The archive builds `Contents/Helpers/Percolator Browser Host.app` (#322) from the CEF
+  distribution pinned in `scripts/browser-host/cef/VERSION`, fetched by `scripts/browser-host/fetch-cef.sh` into
+  `~/Library/Caches/percolator/cef` (135 MB download, once per CEF version): an archive needs the network or a warm
+  cache, and fails without it. The host makes the app ~330 MB bigger; notarization covers its nested helper apps and
+  framework (each signed inside out with the hardened runtime and a secure timestamp, `scripts/browser-host/sign.sh`).
 - **Older items.** `generate_appcast` keeps the newest existing items, up to its `--maximum-versions` default (3 per
   branch), and drops older ones. That is all Sparkle needs: any older install still updates to the newest item.
 

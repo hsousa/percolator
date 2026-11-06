@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- Page-initiated navigation to ?to= (default: link-local, blocked for every origin): host emits nav.blocked. -->
+<html>
+<head><meta charset="utf-8"><title>Redirect</title></head>
+<body>
+<script>
+  location.replace(new URLSearchParams(location.search).get('to') || 'http://169.254.169.254/');
+</script>
+</body>
+</html>

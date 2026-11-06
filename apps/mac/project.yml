@@ -61,6 +61,15 @@ targets:
       - name: Embed the menu bar helper
         script: '"$SRCROOT/Scripts/embed-menu-bar.sh"'
         basedOnDependencyAnalysis: false
+      # CEF browser host (#322). Runs every build: Xcode tracks a directory input by its own mtime only (an edited
+      # source wouldn't re-run it); the script's stamps (sources, CEF version, config, signing) skip build and copy.
+      # The output makes the app's CodeSign depend on this phase: without it an incremental build that only changed
+      # the host skipped CodeSign and left the app's seal without it ("file added").
+      - name: Build and embed the browser host
+        script: '"$SRCROOT/Scripts/embed-browser-host.sh"'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/Percolator Browser Host.app/Contents/MacOS/Percolator Browser Host
     buildToolPlugins:
       - plugin: SwiftLintBuildToolPlugin
         package: SwiftLintPlugins

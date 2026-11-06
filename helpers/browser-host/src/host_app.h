@@ -1,0 +1,201 @@
+// CEF browser-process app and the per-tab client base (#322). UI thread only unless noted.
+// - HostApp: command-line switches (no LAN traffic, no notifications, mock keychain, never treated as hidden) and
+//   the context-initialised hook.
+// - BrowserRegistry: live browser count; holds one App Nap-off activity while any browser lives; the shell's quit
+//   waits for it to reach zero.
+// - PageClient: one per tab (tab.mm creates it with the tab's id). Owns everything a page may ask the host for:
+//   navigation policy (pbh::ClassifyUrl on Chromium's canonical URL in OnBeforeBrowse incl. redirects, and
+//   OnBeforePopup; subresources/WebSockets in OnBeforeResourceLoad, page_rules.h SubresourceVerdict), popups (always cancelled -> `popup` event), JS dialogs (answered here -> `dialog` event),
+//   downloads (cancelled -> `download.cancelled` event), device permissions (denied), file choosers (cancelled),
+//   context menus (empty). Tab-specific callbacks go to its PageObserver.
+#pragma once
+
+#include <atomic>
+#include <mutex>
+#include <string>
+
+#include "include/cef_app.h"
+#include "include/cef_client.h"
+#include "include/cef_resource_request_handler.h"
+#include "page_rules.h"
+#include "policy.h"
+#include "tab_manager.h"
+
+namespace pbh {
+
+class HostApp : public CefApp, public CefBrowserProcessHandler {
+ public:
+  explicit HostApp(std::function<void()> on_context_initialized);
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnBeforeCommandLineProcessing(const CefString& process_type, CefRefPtr<CefCommandLine> command_line) override;
+  void OnContextInitialized() override;
+
+ private:
+  std::function<void()> on_context_initialized_;
+  IMPLEMENT_REFCOUNTING(HostApp);
+};
+
+// Counted from CreateBrowser (tab.mm, on success) to OnBeforeClose, so a quit during creation waits for it too.
+namespace BrowserRegistry {
+void Added();
+void Removed();
+int Live();
+// Called (UI thread) each time the count drops to zero.
+void SetOnEmpty(std::function<void()> fn);
+}  // namespace BrowserRegistry
+
+// Tab-side callbacks of a PageClient (implemented by tab.mm). Defaults do nothing.
+class PageObserver {
+ public:
+  virtual ~PageObserver() = default;
+  virtual void OnAfterCreated(CefRefPtr<CefBrowser>) {}
+  // CEF DoClose: return true to finish the close yourself (a borderless window ignores performClose:).
+  virtual bool DoClose(CefRefPtr<CefBrowser>) { return false; }
+  virtual void OnBeforeClose(CefRefPtr<CefBrowser>) {}
+  virtual void OnTitleChange(CefRefPtr<CefBrowser>, const CefString&) {}
+  virtual void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&) {}
+  virtual void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool /*loading*/, bool /*back*/, bool /*forward*/) {}
+  virtual bool OnCursorChange(CefRefPtr<CefBrowser>, cef_cursor_type_t) { return false; }
+  virtual bool OnKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent&, CefEventHandle) { return false; }
+  virtual void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t, int /*error_code*/,
+                                         const CefString& /*error*/) {}
+  // A navigation the policy cancelled after it started (link click, redirect, canonical form of a nav request).
+  virtual void OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& /*url*/, Verdict, bool /*redirect*/) {}
+};
+
+class PageClient : public CefClient,
+                   public CefLifeSpanHandler,
+                   public CefRequestHandler,
+                   public CefResourceRequestHandler,
+                   public CefJSDialogHandler,
+                   public CefDownloadHandler,
+                   public CefPermissionHandler,
+                   public CefDialogHandler,
+                   public CefContextMenuHandler,
+                   public CefDisplayHandler,
+                   public CefLoadHandler,
+                   public CefKeyboardHandler {
+ public:
+  // `sink` must outlive the client; `observer` may be null and is cleared with DetachObserver().
+  PageClient(std::string tab_id, Origin origin, EventSink* sink, PageObserver* observer);
+
+  const std::string& tab_id() const { return tab_id_; }
+  // Who drives the tab (page_rules.h OriginState): tab.create `origin` (default Person); nav/back/forward/reload
+  // `origin` via RequestOrigin (Agent at once, Person from the next main-frame navigation, current once it commits);
+  // AgentControl for any `cdp` op. current: subresources, sub-frames, popups, page-initiated navigations. Any thread.
+  Origin origin() const {
+    std::lock_guard<std::mutex> lock(origin_mutex_);
+    return origin_.current();
+  }
+  void RequestOrigin(Origin o) {
+    std::lock_guard<std::mutex> lock(origin_mutex_);
+    origin_.Request(o);
+  }
+  void AgentControl() {
+    std::lock_guard<std::mutex> lock(origin_mutex_);
+    origin_.AgentControl();
+  }
+  // tab.create with no URL: the browser's own about:blank load is allowed once, whatever the origin (the policy
+  // refuses about:blank for Agent; it is not a navigation anyone asked for).
+  void AllowInitialBlank() { initial_blank_ = true; }
+  void DetachObserver() { observer_ = nullptr; }
+  uint64_t blocked_resources() const { return blocked_resources_; }
+
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefDialogHandler> GetDialogHandler() override { return this; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+
+  // CefLifeSpanHandler
+  bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup_id,
+                     const CefString& target_url, const CefString& target_frame_name,
+                     WindowOpenDisposition target_disposition, bool user_gesture, const CefPopupFeatures& features,
+                     CefWindowInfo& window_info, CefRefPtr<CefClient>& client, CefBrowserSettings& settings,
+                     CefRefPtr<CefDictionaryValue>& extra_info, bool* no_javascript_access) override;
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
+  bool DoClose(CefRefPtr<CefBrowser> browser) override;
+  void OnBeforeClose(CefRefPtr<CefBrowser> browser) override;
+
+  // CefRequestHandler
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
+                      bool user_gesture, bool is_redirect) override;
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status, int error_code,
+                                 const CefString& error_string) override;
+  // IO thread: every request of this browser gets this client as its resource handler.
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser> browser,
+                                                                 CefRefPtr<CefFrame> frame,
+                                                                 CefRefPtr<CefRequest> request, bool is_navigation,
+                                                                 bool is_download, const CefString& request_initiator,
+                                                                 bool& disable_default_handling) override;
+
+  // CefResourceRequestHandler (IO thread). Subresources, fetch/XHR, WebSocket handshakes, sub-frame documents:
+  // SubresourceVerdict with the tab's current origin; blocked -> cancelled (logged, no event). Never the main-frame
+  // document (OnBeforeBrowse owns it).
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                   CefRefPtr<CefRequest> request, CefRefPtr<CefCallback> callback) override;
+  void OnResourceRedirect(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
+                          CefRefPtr<CefResponse> response, CefString& new_url) override;
+
+  // CefJSDialogHandler
+  bool OnJSDialog(CefRefPtr<CefBrowser> browser, const CefString& origin_url, JSDialogType type,
+                  const CefString& message, const CefString& default_prompt, CefRefPtr<CefJSDialogCallback> callback,
+                  bool& suppress_message) override;
+  bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser, const CefString& message, bool is_reload,
+                            CefRefPtr<CefJSDialogCallback> callback) override;
+
+  // CefDownloadHandler
+  bool CanDownload(CefRefPtr<CefBrowser> browser, const CefString& url, const CefString& request_method) override;
+
+  // CefPermissionHandler
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                      const CefString& requesting_origin, uint32_t requested_permissions,
+                                      CefRefPtr<CefMediaAccessCallback> callback) override;
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id, const CefString& requesting_origin,
+                              uint32_t requested_permissions, CefRefPtr<CefPermissionPromptCallback> callback) override;
+
+  // CefDialogHandler
+  bool OnFileDialog(CefRefPtr<CefBrowser> browser, FileDialogMode mode, const CefString& title,
+                    const CefString& default_file_path, const std::vector<CefString>& accept_filters,
+                    const std::vector<CefString>& accept_extensions,
+                    const std::vector<CefString>& accept_descriptions,
+                    CefRefPtr<CefFileDialogCallback> callback) override;
+
+  // CefContextMenuHandler
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                           CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model) override;
+
+  // CefDisplayHandler
+  void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) override;
+  void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override;
+  bool OnCursorChange(CefRefPtr<CefBrowser> browser, CefCursorHandle cursor, cef_cursor_type_t type,
+                      const CefCursorInfo& custom_cursor_info) override;
+
+  // CefLoadHandler
+  void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType transition_type) override;
+  void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool can_go_back,
+                            bool can_go_forward) override;
+
+  // CefKeyboardHandler
+  bool OnKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event, CefEventHandle os_event) override;
+
+ private:
+  void ReportDialog(const char* kind, const std::string& message, const std::string& url, const char* action);
+  bool BlockResource(const std::string& url, const char* when);
+
+  std::string tab_id_;
+  mutable std::mutex origin_mutex_;
+  OriginState origin_;  // origin_mutex_
+  bool initial_blank_ = false;  // UI thread
+  std::atomic<uint64_t> blocked_resources_{0};
+  EventSink* sink_;
+  PageObserver* observer_;
+  IMPLEMENT_REFCOUNTING(PageClient);
+};
+
+}  // namespace pbh

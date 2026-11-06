@@ -39,6 +39,21 @@ case "$1" in
     [[ -n "${STUB_NO_MCP:-}" ]] || echo mcp > "$contents/Helpers/percolator-mcp"
     [[ -n "${STUB_NO_SIM_WORKER:-}" ]] || echo simworker > "$contents/Helpers/percolator-sim-worker"
     [[ -n "${STUB_NO_MENUBAR:-}" ]] || { mkdir -p "$contents/Helpers/Percolator Menu.app/Contents/MacOS"; echo menu > "$contents/Helpers/Percolator Menu.app/Contents/MacOS/Percolator Menu"; }
+    # The browser host, its framework and helper apps; STUB_NO_BROWSER_HELPER names one of those to leave out,
+    # STUB_EXTRA_BROWSER_HELPER adds an "(Alerts)" helper app.
+    host="$contents/Helpers/Percolator Browser Host.app"
+    if [[ -z "${STUB_NO_BROWSER_HOST:-}" ]]; then
+      mkdir -p "$host/Contents/MacOS"; echo host > "$host/Contents/MacOS/Percolator Browser Host"
+      framework="Chromium Embedded Framework.framework"
+      [[ "${STUB_NO_BROWSER_HELPER:-}" == "$framework" ]] ||
+        { mkdir -p "$host/Contents/Frameworks/$framework"; echo cef > "$host/Contents/Frameworks/$framework/Chromium Embedded Framework"; }
+      extra=(); [[ -n "${STUB_EXTRA_BROWSER_HELPER:-}" ]] && extra=(" (Alerts)")
+      for suffix in "" " (GPU)" " (Plugin)" " (Renderer)" ${extra[@]+"${extra[@]}"}; do
+        h="Percolator Browser Host Helper$suffix"
+        [[ "${STUB_NO_BROWSER_HELPER:-}" == "$h.app" ]] && continue
+        mkdir -p "$host/Contents/Frameworks/$h.app/Contents/MacOS"; echo helper > "$host/Contents/Frameworks/$h.app/Contents/MacOS/$h"
+      done
+    fi
     cat > "$contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -60,15 +75,32 @@ cat > "$bin/codesign" << 'STUB'
 #!/usr/bin/env bash
 echo "codesign $*" >> "$STUB_LOG"
 target="${*: -1}"
-matches() { [[ -n "$1" && "$target" == *"$1" ]]; }
+# A STUB_* bundle name matches one bundle: the whole last path component.
+matches() { [[ -n "$1" && "$target" == *"/$1" ]]; }
 case " $* " in
   *" --verify "*)
     if matches "${STUB_VERIFY_FAIL:-}"; then echo "$target: invalid signature" >&2; exit 1; fi ;;
   *" --entitlements "*)
-    if matches "${STUB_TASK_ALLOW:-}"; then
+    # Each browser host helper app's own entitlements, as sign.sh's install mode signs them; none for the rest.
+    # STUB_DROP_ENTITLEMENT / STUB_ADD_ENTITLEMENT = "<bundle>:<key>" take one away from / give one to one bundle.
+    keys=()
+    case "$target" in
+      *"/Percolator Browser Host Helper (Renderer).app") keys=(com.apple.security.cs.allow-jit) ;;
+      *"/Percolator Browser Host Helper (GPU).app") keys=(com.apple.security.cs.allow-unsigned-executable-memory) ;;
+      *"/Percolator Browser Host Helper (Plugin).app")
+        keys=(com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory
+          com.apple.security.cs.disable-library-validation) ;;
+    esac
+    if [[ -n "${STUB_DROP_ENTITLEMENT:-}" ]] && matches "${STUB_DROP_ENTITLEMENT%%:*}"; then
+      kept=()
+      for key in ${keys[@]+"${keys[@]}"}; do [[ "$key" == "${STUB_DROP_ENTITLEMENT#*:}" ]] || kept+=("$key"); done
+      keys=(${kept[@]+"${kept[@]}"})
+    fi
+    if [[ -n "${STUB_ADD_ENTITLEMENT:-}" ]] && matches "${STUB_ADD_ENTITLEMENT%%:*}"; then keys+=("${STUB_ADD_ENTITLEMENT#*:}"); fi
+    if matches "${STUB_TASK_ALLOW:-}"; then keys+=(com.apple.security.get-task-allow); fi
+    if ((${#keys[@]})); then
       echo '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
-      echo '  <key>com.apple.security.get-task-allow</key>'
-      echo '  <true/>'
+      for key in "${keys[@]}"; do echo "  <key>$key</key>"; echo '  <true/>'; done
       [[ -n "${STUB_NOISY:-}" ]] && for ((i = 0; i < 5000; i++)); do echo "  <key>com.example.padding.$i</key><false/>"; done
       echo '</dict></plist>'
     fi ;;
@@ -521,6 +553,63 @@ stops "a menu bar helper without the hardened runtime" "Percolator Menu.app is n
 stops "a menu bar helper with a bad signature" "verify failed for Percolator Menu.app" "STUB_VERIFY_FAIL=Percolator Menu.app"
 stops "a menu bar helper with get-task-allow" "Percolator Menu.app has the get-task-allow entitlement" "STUB_TASK_ALLOW=Percolator Menu.app"
 stops "a missing menu bar helper" "Percolator Menu.app is missing from the app" STUB_NO_MENUBAR=1
+browser_host_checked() { # the host app, its framework and each helper app: verified, flags read, entitlements read
+  local host="/Percolator.app/Contents/Helpers/Percolator Browser Host.app" target
+  for target in "$host" "$host/Contents/Frameworks/Chromium Embedded Framework.framework" \
+    "$host/Contents/Frameworks/Percolator Browser Host Helper.app" \
+    "$host/Contents/Frameworks/Percolator Browser Host Helper (GPU).app" \
+    "$host/Contents/Frameworks/Percolator Browser Host Helper (Plugin).app" \
+    "$host/Contents/Frameworks/Percolator Browser Host Helper (Renderer).app"; do
+    grep -q -e "^codesign --verify --deep --strict --verbose=2 .*$target\$" "$work/log" &&
+      grep -q -e "^codesign -d --verbose=2 .*$target\$" "$work/log" &&
+      grep -q -e "^codesign -d --entitlements - --xml .*$target\$" "$work/log" || return 1
+  done
+}
+run -- --version 26.2
+browser_host_checked; check "the browser host and its four helper apps are verified" $?
+stops "a missing browser host" "Percolator Browser Host.app is missing from the app" STUB_NO_BROWSER_HOST=1
+stops "a browser host without the hardened runtime" "Percolator Browser Host.app is not signed with the hardened runtime" \
+  "STUB_NO_RUNTIME=Percolator Browser Host.app"
+stops "a browser host helper app without the hardened runtime" \
+  "Percolator Browser Host Helper (GPU).app is not signed with the hardened runtime" \
+  "STUB_NO_RUNTIME=Percolator Browser Host Helper (GPU).app"
+stops "a browser host helper app with get-task-allow" \
+  "Percolator Browser Host Helper (Renderer).app has the get-task-allow entitlement" \
+  "STUB_TASK_ALLOW=Percolator Browser Host Helper (Renderer).app"
+stops "a browser host helper app with a bad signature" "verify failed for Percolator Browser Host Helper.app" \
+  "STUB_VERIFY_FAIL=Percolator Browser Host Helper.app"
+stops "a missing browser host helper app" "Percolator Browser Host Helper (Plugin).app is missing from the app" \
+  "STUB_NO_BROWSER_HELPER=Percolator Browser Host Helper (Plugin).app"
+stops "a missing CEF framework" "Chromium Embedded Framework.framework is missing from the app" \
+  "STUB_NO_BROWSER_HELPER=Chromium Embedded Framework.framework"
+stops "a CEF framework without the hardened runtime" \
+  "Chromium Embedded Framework.framework is not signed with the hardened runtime" \
+  "STUB_NO_RUNTIME=Chromium Embedded Framework.framework"
+# Each negative names one bundle; the message must name that one (the bundles before it passed).
+for bundle in "Percolator Browser Host.app" "Percolator Browser Host Helper.app" "Percolator Browser Host Helper (GPU).app" \
+  "Percolator Browser Host Helper (Plugin).app" "Percolator Browser Host Helper (Renderer).app"; do
+  stops "$bundle without the hardened runtime" "^error: $bundle is not signed with the hardened runtime" \
+    "STUB_NO_RUNTIME=$bundle"
+done
+jit=com.apple.security.cs.allow-jit
+unsigned_memory=com.apple.security.cs.allow-unsigned-executable-memory
+no_library_validation=com.apple.security.cs.disable-library-validation
+for case in "Percolator Browser Host Helper (Renderer).app:$jit" "Percolator Browser Host Helper (GPU).app:$unsigned_memory" \
+  "Percolator Browser Host Helper (Plugin).app:$jit" "Percolator Browser Host Helper (Plugin).app:$unsigned_memory" \
+  "Percolator Browser Host Helper (Plugin).app:$no_library_validation"; do
+  stops "${case%%:*} without ${case#*:}" "^error: ${case%%:*} lacks the ${case#*:} entitlement" "STUB_DROP_ENTITLEMENT=$case"
+done
+for bundle in "Percolator Browser Host.app" "Percolator Browser Host Helper.app" "Percolator Browser Host Helper (GPU).app" \
+  "Percolator Browser Host Helper (Renderer).app"; do
+  stops "$bundle with disable-library-validation" "^error: $bundle has the $no_library_validation entitlement" \
+    "STUB_ADD_ENTITLEMENT=$bundle:$no_library_validation"
+done
+run STUB_EXTRA_BROWSER_HELPER=1 -- --version 26.2
+((status == 0)) && grep -q -e '^codesign -d --verbose=2 .*/Percolator Browser Host Helper (Alerts).app$' "$work/log"
+check "an extra browser host helper app found in Frameworks is checked" $?
+stops "an extra browser host helper app without the hardened runtime" \
+  "^error: Percolator Browser Host Helper (Alerts).app is not signed with the hardened runtime" \
+  STUB_EXTRA_BROWSER_HELPER=1 "STUB_NO_RUNTIME=Percolator Browser Host Helper (Alerts).app"
 stops "a wrong SUFeedURL" "SUFeedURL is" STUB_FEED=https://example.com/appcast.xml
 stops "an empty SUPublicEDKey" "SUPublicEDKey is ''" STUB_KEY=
 stops "a SUPublicEDKey other than project.yml's" "SUPublicEDKey is 'otherKey='" STUB_KEY=otherKey=

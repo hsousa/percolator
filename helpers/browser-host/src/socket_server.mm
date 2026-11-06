@@ -1,0 +1,397 @@
+#include "socket_server.h"
+
+#import <Foundation/Foundation.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/ucred.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <cstring>
+#include <memory>
+
+#include "log.h"
+
+namespace pbh {
+
+namespace {
+
+// Closes a descriptor once every dispatch source on it was cancelled (closing under a live source is undefined).
+// Touched only on the server queue (cancel handlers run there).
+struct FdCloser {
+  int fd;
+  int refs = 0;
+};
+
+void Attach(const std::shared_ptr<FdCloser>& closer, dispatch_source_t src) {
+  closer->refs++;
+  std::shared_ptr<FdCloser> keep = closer;
+  dispatch_source_set_cancel_handler(src, ^{
+    if (--keep->refs == 0) close(keep->fd);
+  });
+}
+
+std::string Errno(const char* what) { return std::string(what) + ": " + strerror(errno); }
+
+void SetCloexecNoSigpipe(int fd) {
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  int on = 1;
+  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+}
+
+}  // namespace
+
+struct SocketServer::State : std::enable_shared_from_this<SocketServer::State> {
+  explicit State(const SocketLimits& l) : limits(l), budget(l.output) {}
+
+  SocketLimits limits;
+  OutputBudget budget;
+  dispatch_queue_t queue;
+  Callbacks callbacks;
+  std::string path;
+  dev_t dev = 0;
+  ino_t ino = 0;
+  bool bound = false;
+  bool closed = false;
+  int listen_fd = -1;
+  dispatch_source_t accept_src;
+  bool accept_suspended = false;
+  uint64_t accept_errors = 0;
+  // Owner (server queue only).
+  int owner_fd = -1;
+  bool had_owner = false;
+  bool lost_reported = false;
+  std::shared_ptr<FdCloser> owner_closer;
+  dispatch_source_t read_src;
+  dispatch_source_t write_src;
+  std::string inbuf;
+  size_t scanned = 0;  // inbuf bytes already searched for '\n'
+  std::string outbuf;
+  size_t out_off = 0;
+
+  size_t Queued() const { return outbuf.size() - out_off; }
+  void Accept();
+  void BackOffAccept();
+  void Read();
+  void Flush();
+  void Enqueue(const std::string& line, bool event);
+  void DropOwner(const char* why, bool report);
+};
+
+SocketServer::SocketServer() : SocketServer(SocketLimits{}) {}
+
+SocketServer::SocketServer(const SocketLimits& limits) : state_(std::make_shared<State>(limits)) {
+  state_->queue = dispatch_queue_create("dev.percolator.browser-host.socket", DISPATCH_QUEUE_SERIAL);
+}
+
+SocketServer::~SocketServer() { Close(); }
+
+bool SocketServer::Bind(const std::string& path, std::string* error) {
+  State* s = state_.get();
+  size_t slash = path.rfind('/');
+  if (path.empty() || path[0] != '/' || slash == std::string::npos) {
+    *error = "socket path must be absolute: " + path;
+    return false;
+  }
+  std::string dir = slash == 0 ? "/" : path.substr(0, slash);
+  struct stat st{};
+  if (lstat(dir.c_str(), &st) != 0) {
+    *error = Errno(("run dir " + dir).c_str());
+    return false;
+  }
+  if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0777) != 0700) {
+    *error = "run dir " + dir + " must be a directory owned by us with mode 0700 (not a link)";
+    return false;
+  }
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  if (path.size() >= sizeof addr.sun_path) {
+    *error = "socket path too long: " + path;
+    return false;
+  }
+  memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) {
+    *error = Errno("socket");
+    return false;
+  }
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  // Created 0600: no window where another user could connect before the chmod. Main thread, before CEF starts any
+  // thread that could create files under the narrowed umask.
+  mode_t old = umask(0177);
+  int rc = bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr);
+  int bind_errno = errno;
+  umask(old);
+  if (rc != 0) {
+    errno = bind_errno;
+    *error = Errno(("bind " + path).c_str());
+    close(fd);
+    return false;
+  }
+  if (chmod(path.c_str(), 0600) != 0 || lstat(path.c_str(), &st) != 0 || !S_ISSOCK(st.st_mode)) {
+    *error = Errno(("chmod " + path).c_str());
+    unlink(path.c_str());
+    close(fd);
+    return false;
+  }
+  s->dev = st.st_dev;
+  s->ino = st.st_ino;
+  s->bound = true;
+  s->path = path;
+  if (listen(fd, 1) != 0) {
+    *error = Errno("listen");
+    Close();
+    close(fd);
+    return false;
+  }
+  fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+  s->listen_fd = fd;
+  return true;
+}
+
+void SocketServer::Start(Callbacks callbacks) {
+  State* s = state_.get();
+  dispatch_sync(s->queue, ^{
+    if (s->closed || s->listen_fd < 0) return;
+    s->callbacks = callbacks;
+    s->accept_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, static_cast<uintptr_t>(s->listen_fd), 0, s->queue);
+    auto closer = std::make_shared<FdCloser>(FdCloser{s->listen_fd});
+    Attach(closer, s->accept_src);
+    dispatch_source_set_event_handler(s->accept_src, ^{ s->Accept(); });
+    dispatch_resume(s->accept_src);
+  });
+}
+
+// Out of descriptors: the connection stays in the backlog and the read source would fire again at once. Pause it.
+void SocketServer::State::BackOffAccept() {
+  accept_errors++;
+  if (accept_suspended || !accept_src) return;
+  if (accept_errors == 1 || accept_errors % 100 == 0) {
+    Log("socket: accept failed (%s), retrying in %lld ms (%llu failures)", strerror(errno),
+        static_cast<long long>(kAcceptBackoffMs), static_cast<unsigned long long>(accept_errors));
+  }
+  accept_suspended = true;
+  dispatch_suspend(accept_src);
+  std::weak_ptr<State> weak = weak_from_this();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kAcceptBackoffMs * static_cast<int64_t>(NSEC_PER_MSEC)), queue, ^{
+    std::shared_ptr<State> me = weak.lock();
+    if (!me || !me->accept_suspended || !me->accept_src) return;
+    me->accept_suspended = false;
+    dispatch_resume(me->accept_src);
+    // Retry now: the source may not fire again for a connection already pending. (macOS 27 measured: the failed
+    // accept already dropped that connection, so this finds the backlog empty; the backoff still bounds a spin.)
+    me->Accept();
+  });
+}
+
+void SocketServer::State::Accept() {
+  for (;;) {
+    int c = accept(listen_fd, nullptr, nullptr);
+    if (c < 0) {
+      if (errno == EINTR || errno == ECONNABORTED) continue;
+      if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) BackOffAccept();
+      return;  // EAGAIN: drained
+    }
+    SetCloexecNoSigpipe(c);
+    if (closed || owner_fd >= 0 || had_owner) {
+      Log("socket: refused a connection (%s)", had_owner && owner_fd < 0 ? "owner already left" : "owner attached");
+      close(c);
+      continue;
+    }
+    xucred cred{};
+    socklen_t len = sizeof cred;
+    if (getsockopt(c, SOL_LOCAL, LOCAL_PEERCRED, &cred, &len) != 0 || cred.cr_version != XUCRED_VERSION ||
+        cred.cr_uid != geteuid()) {
+      Log("socket: refused a peer that is not our user");
+      close(c);
+      continue;
+    }
+    fcntl(c, F_SETFL, fcntl(c, F_GETFL) | O_NONBLOCK);
+    owner_fd = c;
+    had_owner = true;
+    owner_closer = std::make_shared<FdCloser>(FdCloser{c});
+    read_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, static_cast<uintptr_t>(c), 0, queue);
+    Attach(owner_closer, read_src);
+    State* me = this;
+    dispatch_source_set_event_handler(read_src, ^{ me->Read(); });
+    dispatch_resume(read_src);
+    Log("socket: owner connected");
+    std::function<void()> cb = callbacks.on_owner_connected;
+    if (cb) dispatch_async(dispatch_get_main_queue(), ^{ cb(); });
+  }
+}
+
+void SocketServer::State::Read() {
+  if (owner_fd < 0) return;
+  char buf[1 << 16];
+  ssize_t n = read(owner_fd, buf, sizeof buf);
+  if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+  if (n <= 0) {
+    DropOwner(n == 0 ? "owner closed the socket" : "socket read failed", true);
+    return;
+  }
+  inbuf.append(buf, static_cast<size_t>(n));
+  size_t start = 0;
+  for (size_t i = scanned; i < inbuf.size(); i++) {
+    if (inbuf[i] != '\n') continue;
+    if (i - start > limits.max_line) {
+      DropOwner("request line over the limit", true);
+      return;
+    }
+    auto req = std::make_shared<Request>();
+    std::string line = inbuf.substr(start, i - start + 1);
+    if (ParseRequest(line, req.get())) {
+      std::function<void(const Request&)> cb = callbacks.on_request;
+      if (cb) dispatch_async(dispatch_get_main_queue(), ^{ cb(*req); });
+    } else if (int64_t id = 0; PeekRequestId(line, &id)) {
+      Log("socket: malformed request %lld (%zu bytes) refused", static_cast<long long>(id), i - start);
+      Enqueue(FormatReply(id, false, "invalidRequest", "malformed request", {}), false);
+      if (owner_fd < 0) return;
+    } else {
+      Log("socket: malformed request line (%zu bytes) dropped", i - start);
+    }
+    start = i + 1;
+  }
+  inbuf.erase(0, start);
+  scanned = inbuf.size();
+  if (inbuf.size() > limits.max_line) DropOwner("request line over the limit", true);
+}
+
+void SocketServer::State::Flush() {
+  for (;;) {
+    while (owner_fd >= 0 && out_off < outbuf.size()) {
+      ssize_t w = write(owner_fd, outbuf.data() + out_off, outbuf.size() - out_off);
+      if (w < 0 && errno == EINTR) continue;
+      if (w < 0 && errno == EAGAIN) break;
+      if (w <= 0) {
+        DropOwner("socket write failed", true);
+        return;
+      }
+      out_off += static_cast<size_t>(w);
+    }
+    if (owner_fd < 0) return;
+    // Backlog drained enough after shedding: tell the owner how many events it missed (never shed itself).
+    uint64_t shed = budget.Drained(Queued());
+    if (!shed) break;
+    Log("socket: %llu events shed (owner not reading)", static_cast<unsigned long long>(shed));
+    outbuf += FormatEvent("events.dropped", "", {{"count", std::to_string(shed)}, {"reason", "backlog"}});
+    outbuf += '\n';
+  }
+  if (out_off == outbuf.size()) {
+    outbuf.clear();
+    out_off = 0;
+  } else if (out_off > (size_t{1} << 20)) {
+    outbuf.erase(0, out_off);
+    out_off = 0;
+  }
+  bool pending = out_off < outbuf.size();
+  if (pending && !write_src) {
+    write_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_WRITE, static_cast<uintptr_t>(owner_fd), 0, queue);
+    Attach(owner_closer, write_src);
+    State* me = this;
+    dispatch_source_set_event_handler(write_src, ^{ me->Flush(); });
+    dispatch_resume(write_src);
+  } else if (!pending && write_src) {
+    dispatch_source_cancel(write_src);
+    write_src = nil;
+  }
+}
+
+void SocketServer::State::Enqueue(const std::string& line, bool event) {
+  if (owner_fd < 0) return;
+  switch (budget.Admit(Queued(), line.size() + 1, event)) {
+    case OutputBudget::Action::Shed:
+      return;
+    case OutputBudget::Action::Overflow:
+      DropOwner("owner not reading (replies over the limit)", true);
+      return;
+    case OutputBudget::Action::Queue:
+      break;
+  }
+  outbuf += line;
+  outbuf += '\n';
+  Flush();
+}
+
+void SocketServer::State::DropOwner(const char* why, bool report) {
+  if (owner_fd < 0) return;
+  Log("socket: owner dropped (%s)", why);
+  // Wake a peer blocked on us at once; the fd itself closes in the last cancel handler.
+  shutdown(owner_fd, SHUT_RDWR);
+  if (read_src) dispatch_source_cancel(read_src);
+  if (write_src) dispatch_source_cancel(write_src);
+  read_src = nil;
+  write_src = nil;
+  owner_closer.reset();
+  owner_fd = -1;
+  inbuf.clear();
+  scanned = 0;
+  outbuf.clear();
+  out_off = 0;
+  if (!report || lost_reported) return;
+  lost_reported = true;
+  std::function<void(const char*)> cb = callbacks.on_owner_lost;
+  std::string reason = why;
+  if (cb) dispatch_async(dispatch_get_main_queue(), ^{ cb(reason.c_str()); });
+}
+
+void SocketServer::SendReply(std::string line) {
+  std::shared_ptr<State> s = state_;
+  auto shared = std::make_shared<std::string>(std::move(line));
+  dispatch_async(s->queue, ^{ s->Enqueue(*shared, false); });
+}
+
+void SocketServer::SendEvent(std::string line) {
+  std::shared_ptr<State> s = state_;
+  auto shared = std::make_shared<std::string>(std::move(line));
+  dispatch_async(s->queue, ^{ s->Enqueue(*shared, true); });
+}
+
+SocketServer::Stats SocketServer::GetStats() {
+  State* s = state_.get();
+  __block Stats st;
+  dispatch_sync(s->queue, ^{
+    st.events_shed = s->budget.total_dropped();
+    st.accept_errors = s->accept_errors;
+    st.queued = s->Queued();
+    st.owner = s->owner_fd >= 0;
+  });
+  return st;
+}
+
+void SocketServer::Close() {
+  State* s = state_.get();
+  dispatch_sync(s->queue, ^{
+    if (s->closed) return;
+    s->closed = true;
+    // Try to deliver what is queued (replies, events) before the owner goes.
+    if (s->owner_fd >= 0 && s->out_off < s->outbuf.size()) {
+      int flags = fcntl(s->owner_fd, F_GETFL);
+      fcntl(s->owner_fd, F_SETFL, flags & ~O_NONBLOCK);
+      timeval tv{1, 0};
+      setsockopt(s->owner_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+      s->Flush();
+    }
+    s->DropOwner("host closing", false);
+    if (s->accept_src) {
+      dispatch_source_cancel(s->accept_src);  // closes listen_fd
+      // A suspended source never runs its cancel handler: resume it so the descriptor closes.
+      if (s->accept_suspended) dispatch_resume(s->accept_src);
+      s->accept_suspended = false;
+      s->accept_src = nil;
+    } else if (s->listen_fd >= 0) {
+      close(s->listen_fd);
+    }
+    s->listen_fd = -1;
+    if (s->bound) {
+      struct stat st{};
+      if (lstat(s->path.c_str(), &st) == 0 && st.st_dev == s->dev && st.st_ino == s->ino) unlink(s->path.c_str());
+      s->bound = false;
+    }
+  });
+}
+
+}  // namespace pbh

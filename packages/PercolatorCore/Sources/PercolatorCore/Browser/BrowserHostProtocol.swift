@@ -1,0 +1,126 @@
+import Foundation
+
+/// NDJSON wire between the daemon and the browser host helper (#322).
+/// One JSON object per line. Requests carry `id`; replies echo it; events carry `event`.
+public struct BrowserHostRequest: Codable, Sendable, Equatable {
+    /// Set by the client when sending.
+    public var id: Int
+    public var op: String
+    public var tab: String?
+    public var args: [String: String]
+
+    public init(op: String, tab: String? = nil, args: [String: String] = [:]) {
+        id = 0
+        self.op = op
+        self.tab = tab
+        self.args = args
+    }
+}
+
+public struct BrowserHostReply: Codable, Sendable, Equatable {
+    public var id: Int
+    public var ok: Bool
+    public var code: String?
+    public var message: String?
+    public var result: [String: String]?
+
+    public init(id: Int, ok: Bool, code: String? = nil, message: String? = nil, result: [String: String]? = nil) {
+        self.id = id
+        self.ok = ok
+        self.code = code
+        self.message = message
+        self.result = result
+    }
+}
+
+public struct BrowserHostEvent: Codable, Sendable, Equatable {
+    public var event: String
+    public var tab: String?
+    public var data: [String: String]
+
+    public init(event: String, tab: String? = nil, data: [String: String] = [:]) {
+        self.event = event
+        self.tab = tab
+        self.data = data
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        event = try container.decode(String.self, forKey: .event)
+        tab = try container.decodeIfPresent(String.self, forKey: .tab)
+        data = try container.decodeIfPresent([String: String].self, forKey: .data) ?? [:]
+    }
+}
+
+public enum BrowserHostMessage: Sendable, Equatable {
+    case reply(BrowserHostReply)
+    case event(BrowserHostEvent)
+}
+
+public enum BrowserHostCodec {
+    /// Longest accepted line (32 MiB).
+    public static let maxLine = 32 << 20
+
+    private struct Probe: Decodable {
+        var event: String?
+    }
+
+    /// JSON + `"\n"`.
+    public static func encode(_ request: BrowserHostRequest) throws -> Data {
+        var data = try JSONEncoder().encode(request)
+        data.append(UInt8(ascii: "\n"))
+        return data
+    }
+
+    /// `nil` = undecodable. Unknown fields are ignored. A line with an `event` key is an event, else a reply.
+    public static func decode(_ line: Data) -> BrowserHostMessage? {
+        let decoder = JSONDecoder()
+        do {
+            let probe = try decoder.decode(Probe.self, from: line)
+            if probe.event != nil {
+                return .event(try decoder.decode(BrowserHostEvent.self, from: line))
+            }
+            return .reply(try decoder.decode(BrowserHostReply.self, from: line))
+        } catch {
+            return nil
+        }
+    }
+}
+
+public enum BrowserHostOp {
+    public static let hello = "hello"
+    public static let tabCreate = "tab.create"
+    public static let tabDestroy = "tab.destroy"
+    public static let nav = "nav"
+    public static let back = "back"
+    public static let forward = "forward"
+    public static let reload = "reload"
+    public static let geometry = "geometry"
+    public static let input = "input"
+    public static let zoom = "zoom"
+    public static let screencast = "screencast"
+    public static let cdp = "cdp"
+}
+
+public enum BrowserHostEventName {
+    public static let ready = "ready"
+    public static let ctx = "ctx"
+    public static let title = "title"
+    public static let url = "url"
+    public static let loading = "loading"
+    public static let dialog = "dialog"
+    public static let popup = "popup"
+    public static let downloadCancelled = "download.cancelled"
+    public static let cdp = "cdp"
+    public static let tabCrashed = "tab.crashed"
+    /// A navigation the page started (link, redirect, script) that the host's page policy cancelled: `{url,reason,redirect}`.
+    public static let navBlocked = "nav.blocked"
+    public static let cursor = "cursor"
+    public static let text = "text"
+    public static let keyUnhandled = "key.unhandled"
+    /// Events the host shed: `{count, reason: rate|backlog}` (rate: per tab, tab set; backlog: host-wide, no tab).
+    public static let eventsDropped = "events.dropped"
+    /// Synthesized by `BrowserHostClient` (never sent by the host): a tracked tab whose replay `tab.create` the new host
+    /// refused is forgotten, `{reason: <reply code>}` (e.g. `blocked`: an agent tab on a loopback URL).
+    public static let tabDropped = "tab.dropped"
+}

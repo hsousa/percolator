@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>probe</title>
+<script>
+// Subresource probe (real-host drive): fetch, <img> and WebSocket to this page's own server (/hit/<kind>-<tag>,
+// the server records the paths it sees), plus fetches to link-local directly and through a redirect (/302sub).
+// probe(tag) resolves once every attempt settled (or after 1.5 s); ?tag=<t> runs it on load and sets the title.
+function probe(tag) {
+  const settle = (p) => Promise.race([p.then(() => "ok", () => "err"), new Promise((r) => setTimeout(() => r("timeout"), 1500))]);
+  const img = new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = res;
+    i.onerror = rej;
+    i.src = "/hit/img-" + tag;
+  });
+  const ws = new Promise((res, rej) => {
+    try {
+      const w = new WebSocket("ws://" + location.host + "/hit/ws-" + tag);
+      w.onopen = res;
+      w.onerror = rej;
+    } catch (e) {
+      rej(e);
+    }
+  });
+  return Promise.all([
+    settle(fetch("/hit/fetch-" + tag)),
+    settle(img),
+    settle(ws),
+    settle(fetch("http://169.254.169.254/hit-" + tag, { mode: "no-cors" })),
+    settle(fetch("/302sub?" + tag, { mode: "no-cors" })),
+  ]).then((r) => r.join(","));
+}
+const tag = new URLSearchParams(location.search).get("tag");
+if (tag) probe(tag).then((r) => (document.title = "probe " + tag + " " + r));
+</script>

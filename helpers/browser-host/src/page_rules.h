@@ -1,0 +1,58 @@
+// Small pure rules the tabs apply (#322): sizes, text clipping, scheme checks, subresource policy, tab origin.
+// Pure C++20; unit tested by tests/units_tests.cc.
+#pragma once
+
+#include <cstddef>
+#include <string>
+
+#include "policy.h"
+
+namespace pbh {
+
+// Integral points whose device-pixel size is even (4:2:0 encode, spike: a 1463 px frame encoded at 1462): round,
+// then -1 pt (at most twice) until round(pts * scale) is even; never below 2.
+double EvenPoints(double v, double scale);
+
+// At most `max` bytes, cut on a UTF-8 boundary, "…" appended when cut.
+std::string Clip(const std::string& s, size_t max);
+
+// Scheme (text before the first ':', case-insensitive) is http or https.
+bool IsHttpScheme(const std::string& url);
+
+// Subresource / WebSocket request (OnBeforeResourceLoad; never the main-frame document, that is OnBeforeBrowse):
+// http/https/ws/wss (ws -> http, wss -> https) go through ClassifyUrl with the tab origin (link-local blocked for
+// both origins, loopback/RFC 1918/CGNAT/local names for Agent); every other scheme (data:, blob:, about:,
+// chrome-extension:, devtools: … the page's own or CEF internals, no network) is Allow.
+Verdict SubresourceVerdict(const std::string& url, Origin origin);
+
+// A tab's origin (who drives it), host side.
+// - current(): what subresources, popups, sub-frames and page-initiated navigations are classified with.
+// - Request(o) (nav / back / forward / reload): Agent applies at once (more restrictive, never waits); Person is
+//   pending until the next main-frame navigation starts (OnNavigationStart, not a redirect), is used for that
+//   navigation and its redirects, and becomes current() only when it commits (OnCommit). A load that is blocked or
+//   fails before committing leaves current() as it was.
+// - AgentControl() (any `cdp` op): Agent at once, for current, the pending request and an in-flight navigation.
+// A pending Person request that produces no navigation (same-document history step) is applied to the next main-frame
+// navigation the tab starts.
+class OriginState {
+ public:
+  explicit OriginState(Origin initial) : current_(initial), navigation_(initial) {}
+  Origin current() const { return current_; }
+  bool pending() const { return pending_; }
+  void Request(Origin o);
+  void AgentControl();
+  // Main-frame OnBeforeBrowse: returns the origin to classify this navigation (or redirect) with.
+  Origin OnNavigationStart(bool redirect);
+  // Main-frame load committed (OnLoadStart).
+  void OnCommit() { current_ = navigation_; }
+
+ private:
+  Origin current_;
+  Origin navigation_;  // origin of the main-frame navigation in flight (or the last one)
+  bool pending_ = false;
+};
+
+// Ops that put an agent in control of the tab (origin Agent at once): `cdp`.
+bool GivesAgentControl(const std::string& op);
+
+}  // namespace pbh

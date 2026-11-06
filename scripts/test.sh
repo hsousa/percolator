@@ -2,9 +2,11 @@
 # Run `swift test` for every Percolator package (or one).
 #
 # Usage:
-#   scripts/test.sh                              all packages
+#   scripts/test.sh                              all packages, then the browser host's C++ tests (not with extra args)
 #   scripts/test.sh PercolatorCore                   one package
 #   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test`
+#   scripts/test.sh BrowserHost                  only the browser host's C++ tests (scripts/browser-host/test.sh);
+#                                                `--host` is the same. Queued like a package (weight 1).
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
 #   scripts/test.sh --ui                         Mac app UI tests: in the Tart VM (scripts/test-vm.sh) when this Mac has
 #                                                one, else on this Mac's own screen. PERCOLATOR_UI=vm|local|auto overrides
@@ -67,11 +69,30 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     ${scope[@]+"${scope[@]}"} \
     "$@"
 fi
+# The browser host's C++ unit tests (#322; helpers/browser-host, no CEF needed). Env-overridable for test-queue-wiring.sh.
+browser_host_test=${PERCOLATOR_BROWSER_HOST_TEST:-$root/scripts/browser-host/test.sh}
+run_browser_host() {
+  echo "== BrowserHost"
+  local rc=0
+  "$root/scripts/xcslot" run --weight 1 --label "test BrowserHost" -- "$browser_host_test" || rc=$?
+  [[ $rc -eq 75 ]] && { echo "test.sh: queue full (xcslot exit 75), stopping" >&2; exit 75; }
+  return $rc
+}
+if [[ $# -gt 0 && ( "$1" == "BrowserHost" || "$1" == "--host" ) ]]; then
+  shift
+  [[ $# -eq 0 ]] || { echo "test.sh: the browser host tests take no arguments (got: $*)" >&2; exit 2; }
+  run_browser_host
+  exit $?
+fi
 packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI)
+host_tests=1
 if [[ $# -gt 0 && "$1" != -* ]]; then
   packages=("$1")
+  host_tests=0
   shift
 fi
+# Extra args scope the swift test run (e.g. --filter), so they skip the browser host tests too.
+[[ $# -gt 0 ]] && host_tests=0
 status=0
 for package in "${packages[@]}"; do
   dir="$root/packages/$package"
@@ -87,4 +108,7 @@ for package in "${packages[@]}"; do
     status=1
   fi
 done
+if [[ $host_tests -eq 1 ]]; then
+  run_browser_host || status=1
+fi
 exit $status

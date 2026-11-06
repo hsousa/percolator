@@ -6,11 +6,14 @@ import Testing
 
 /// Records every kill(2) call; probes (signal 0) report "no such process" once `gone` is set.
 private final class KillRecorder: Sendable {
-    private let state = Mutex<(calls: [Int32], gone: Bool)>(([], false))
+    private let state = Mutex<(calls: [Int32], targets: [pid_t], gone: Bool)>(([], [], false))
 
     func kill(_ target: pid_t, _ signal: Int32) -> Int32 {
         let gone = state.withLock { state -> Bool in
-            if signal != 0 { state.calls.append(signal) }
+            if signal != 0 {
+                state.calls.append(signal)
+                state.targets.append(target)
+            }
             return state.gone
         }
         if gone {
@@ -23,6 +26,8 @@ private final class KillRecorder: Sendable {
     func markGone() { state.withLock { $0.gone = true } }
     /// Real signals only (probes excluded).
     var signals: [Int32] { state.withLock { $0.calls } }
+    /// The kill(2) target of each real signal (negative = the group).
+    var targets: [pid_t] { state.withLock { $0.targets } }
 }
 
 @Suite struct ProcessGroupTests {
@@ -51,6 +56,20 @@ private final class KillRecorder: Sendable {
         #expect(group.signal(SIGHUP))
         #expect(recorder.signals == [SIGHUP])
         #expect(!group.isGone)
+    }
+
+    @Test func signalLeaderReachesOnlyTheUnreapedLeader() {
+        let registry = ProcessGroupRegistry()
+        let recorder = KillRecorder()
+        let group = makeGroup(recorder, registry: registry)
+        #expect(group.signalLeader(SIGTERM))
+        #expect(recorder.signals == [SIGTERM])
+        #expect(recorder.targets == [424_242], "the leader's pid, not the group")
+        // Reaped: its pid may be reused, so it is never signalled again (members surviving or not).
+        group.reaped(.exited(0))
+        #expect(!group.isGone)
+        #expect(group.signalLeader(SIGTERM) == false)
+        #expect(recorder.signals == [SIGTERM])
     }
 
     @Test func terminateAfterExitReturnsImmediatelyAndSendsNothing() async {
@@ -207,13 +226,20 @@ private struct Injected: Error {}
     /// Holds the gate on another thread, runs `operation`, and checks it could not finish before the gate was released.
     /// `operation` must call its `started` argument right before the gated call; the 500 ms negative window opens only then,
     /// so an operation that is slow to begin cannot pass vacuously (a gated operation never wins the race).
-    private func expectGated(_ operation: @escaping @Sendable (_ started: @Sendable () -> Void) async -> Void) async {
+    /// `saturating` > 0 first parks that many cooperative-pool tasks on the held gate, as parallel tests spawning do.
+    private func expectGated(saturating: Int = 0, _ operation: @escaping @Sendable (_ started: @Sendable () -> Void) async -> Void) async {
         let release = Self.holdGate()
+        let blocked = (0 ..< saturating).map { _ in Task.detached { SpawnGate.withLock {} } }
         let events = Mutex<[String]>([])
         let finished = DispatchSemaphore(value: 0)
         let started = DispatchSemaphore(value: 0)
-        // A plain Task keeps the test's task-locals, so #expect/Issue.record inside `operation` attribute to this test.
-        let task = Task {
+        // `operation` runs on its own thread, not the cooperative pool: while the gate is held, parallel tests reaching it
+        // (any spawn, `ProcessRunner`'s pipes) park pool threads; once all are parked a pool task never starts, the release
+        // below waits out its 60 s, and the whole test process stalls (mass time-limit failures in full-package runs).
+        // An unstructured Task keeps the test's task-locals, so #expect/Issue.record inside `operation` attribute to it.
+        let executor = ThreadTaskExecutor()
+        defer { executor.shutdown() }
+        let task = Task(executorPreference: executor) {
             await operation { started.signal() }
             events.withLock { $0.append("operation finished") }
             finished.signal()
@@ -233,6 +259,7 @@ private struct Injected: Error {}
             }
         }
         await task.value
+        for task in blocked { await task.value }
         #expect(!finishedEarly)
         #expect(events.withLock { $0 } == ["gate released", "operation finished"])
     }
@@ -247,6 +274,21 @@ private struct Injected: Error {}
 
     @Test func managedProcessLaunchWaitsForTheGate() async {
         await expectGated { started in
+            started()
+            guard let process = try? ManagedProcess.launch(Self.configuration(), registry: ProcessGroupRegistry()) else {
+                Issue.record("launch failed")
+                return
+            }
+            for await _ in process.output {}
+            _ = await process.waitForExit()
+        }
+    }
+
+    /// Every cooperative thread parked on the gate (more blocked tasks than the pool has threads) must not keep the gated
+    /// operation from starting: the gate is released only once it has, so the whole test process would stall for the
+    /// 60 s `started` timeout (seen in full-package runs: 18 pool threads in `SpawnGate.makePipe`, mass test timeouts).
+    @Test func aGatedLaunchStartsWhileEveryPoolThreadWaitsOnTheGate() async {
+        await expectGated(saturating: 2 * ProcessInfo.processInfo.activeProcessorCount) { started in
             started()
             guard let process = try? ManagedProcess.launch(Self.configuration(), registry: ProcessGroupRegistry()) else {
                 Issue.record("launch failed")

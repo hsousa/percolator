@@ -55,6 +55,17 @@ final class ProcessGroup: Sendable {
         }
     }
 
+    /// Sends `signal` to the leader alone (not the group), only while it is unreaped: its pid can't be reused before the
+    /// reap, and the check and the kill happen under the lock `reaped` takes. Returns whether a signal was sent.
+    @discardableResult
+    func signalLeader(_ signal: Int32) -> Bool {
+        state.withLock { state in
+            guard state.termination == nil else { return false }
+            _ = kill(pid, signal)
+            return true
+        }
+    }
+
     /// Reaps the leader on a dedicated thread (it blocks in waitpid(2) for the process's whole life), then marks the group.
     func startReaper(onReaped: @escaping @Sendable (Termination) -> Void = { _ in }) {
         let pid = pid

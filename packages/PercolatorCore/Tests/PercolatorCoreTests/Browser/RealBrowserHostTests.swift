@@ -1,0 +1,445 @@
+import CoreGraphics
+import Darwin
+import Foundation
+import Synchronization
+import Testing
+
+@testable import PercolatorCore
+
+// Opt-in real browser host (#322): drives the built `helpers/browser-host/out/Percolator Browser Host.app` through
+// `BrowserHostClient` + `UnixSocketHostLauncher`. Build it first (scripts/browser-host/build.sh, which also signs), then:
+//   PERCOLATOR_REAL_BROWSER_HOST=1 scripts/test.sh PercolatorCore --filter RealBrowserHost 2>&1 | xcsift -f toon -E
+// Each test uses a temp /tmp dir (socket run dir + profile, never ~/.percolator*), serves helpers/browser-host/tests/page
+// from a `LoopbackHTTPServer`, and always stops the client and SIGKILLs this run's leftovers (command line holds the app
+// path under test or the run's socket path; never another run's host), then expects none. Skipped by a plain `scripts/test.sh`.
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_BROWSER_HOST"] == "1"),
+       .timeLimit(.minutes(5)))
+struct RealBrowserHostTests {
+    static let repo = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    static let builtApp = repo.appending(path: "helpers/browser-host/out/Percolator Browser Host.app", directoryHint: .isDirectory)
+    static let page = repo.appending(path: "helpers/browser-host/tests/page", directoryHint: .isDirectory)
+    static let title = "Percolator Browser Host Test"
+
+    // 1
+    @Test func readyThenTabGetsContextAndTitle() async throws {
+        try await withHost { host in
+            let mark = host.mark
+            try await host.client.createTab(id: "t1", url: host.url("/index.html"), width: 801, height: 601)
+            let ctx = try await host.event(BrowserHostEventName.ctx, tab: "t1", after: mark)
+            #expect(Int(ctx.data["id"] ?? "") ?? 0 != 0)
+            _ = try await host.event(BrowserHostEventName.title, tab: "t1", after: mark) { $0.data["title"] == Self.title }
+            #expect(host.events.contains { $0.event == BrowserHostEventName.ready })
+            #expect(await host.client.status == .running)
+        }
+    }
+
+    // 2
+    @Test func cdpEvaluatesOnePlusOne() async throws {
+        try await withHost { host in
+            try await host.openTestPage("t1")
+            #expect(try await host.evaluate("t1", "1+1") as? Int == 2)
+        }
+    }
+
+    // 3
+    @Test func pagePolicyBlocksPopupsAndDownloads() async throws {
+        try await withHost { host in
+            try await host.openTestPage("t1")
+            let client = host.client
+            let agentLoopback = await hostError { try await client.navigate(tab: "t1", url: host.url("/index.html?agent"), origin: .agent) }
+            #expect(agentLoopback == .blocked("local-network"))
+            for origin in [BrowserNavigationOrigin.agent, .person] {
+                let file = await hostError { try await client.navigate(tab: "t1", url: "file:///etc/hosts", origin: origin) }
+                #expect(file == .blocked("scheme"), "file: for \(origin)")
+                let linkLocal = await hostError { try await client.navigate(tab: "t1", url: "http://169.254.169.254/", origin: origin) }
+                #expect(linkLocal == .blocked("link-local"), "link-local for \(origin)")
+            }
+            var mark = host.mark
+            let person = host.url("/index.html?person")
+            try await client.navigate(tab: "t1", url: person, origin: .person)
+            _ = try await host.event(BrowserHostEventName.url, tab: "t1", after: mark) { $0.data["url"] == person }
+            _ = try await host.event(BrowserHostEventName.loading, tab: "t1", after: mark) { $0.data["loading"] == "false" }
+
+            let pid = try #require(host.hostPID())
+            let windows = Self.windowCount(pid: pid)
+            #expect(windows >= 1, "the tab's shadow window is listed")
+            mark = host.mark
+            _ = try await host.evaluate("t1", "document.getElementById('popup').click()", userGesture: true)
+            let popup = try await host.event(BrowserHostEventName.popup, tab: "t1", after: mark)
+            #expect(popup.data["url"]?.hasSuffix("/popup.html") == true)
+            try await Task.sleep(for: .seconds(1))
+            #expect(Self.windowCount(pid: pid) == windows, "no extra window for the popup")
+
+            mark = host.mark
+            _ = try await host.evaluate("t1", "document.getElementById('download').click()", userGesture: true)
+            let download = try await host.event(BrowserHostEventName.downloadCancelled, tab: "t1", after: mark)
+            #expect(download.data["url"]?.hasSuffix("/download.txt") == true)
+        }
+    }
+
+    // 4 + replay origin
+    @Test func killedHostRelaunchesAndReplaysTabsWithTheirOrigin() async throws {
+        try await withHost { host in
+            let client = host.client
+            try await host.openTestPage("t1")
+            try await host.openTestPage("t2")
+            #expect(try await host.evaluate("t2", "1") as? Int == 1) // cdp: t2 is agent now, on a loopback URL
+            try await client.createTab(id: "t3", url: "", width: 400, height: 300, origin: .agent)
+            #expect(await client.tabs.map(\.origin) == [.person, .agent, .agent])
+            let first = try #require(host.hostPID())
+
+            let mark = host.mark
+            #expect(kill(first, SIGKILL) == 0)
+            #expect(await eventually { await client.status == .restarting })
+            _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.hello))
+            let second = try #require(host.hostPID())
+            #expect(second != first)
+            _ = try await host.event(BrowserHostEventName.title, tab: "t1", after: mark) { $0.data["title"] == Self.title }
+            // The agent tab on loopback is refused on replay (its origin was carried) and dropped; the blank agent tab stays.
+            let dropped = try await host.event(BrowserHostEventName.tabDropped, tab: "t2", after: mark)
+            #expect(dropped.data["reason"] == "blocked")
+            #expect(dropped.data["message"] == "local-network")
+            #expect(await client.tabs.map(\.id) == ["t1", "t3"])
+            #expect(await client.tabs.map(\.origin) == [.person, .agent])
+            let stats = try await client.send(BrowserHostRequest(op: "stats"))
+            #expect(stats.result?["tabs"] == "2", "\(stats)")
+            #expect(try await host.evaluate("t1", "document.title") as? String == Self.title)
+        }
+    }
+
+    // 5
+    @Test func staleHostIsReplacedOnlyWithNoTabLive() async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        // A clone (APFS, cheap) so mtime changes don't touch the shared build.
+        let app = dir.url.appending(path: BrowserHostLocation.appName, directoryHint: .isDirectory)
+        try Self.run("/bin/cp", ["-c", "-R", Self.builtApp.path, app.path])
+        let executable = BrowserHostLocation.executable(in: app)
+        let now = Date()
+        try Self.setModified(executable, now)
+        let current = try #require(BrowserHostLocation.build(of: app))
+        // The production provider: the bundle re-read at each staleness decision (an update under a running daemon).
+        try await withHost(app: app, bundledBuild: BrowserHostLocation.buildProvider(of: app)) { host in
+            let client = host.client
+            try await host.openTestPage("t1")
+            let hello = try await client.send(BrowserHostRequest(op: BrowserHostOp.hello))
+            #expect(hello.result?["build"] == current)
+            #expect(await client.isStale == false)
+            let staleHost = try #require(host.hostPID())
+
+            try Self.setModified(executable, now.addingTimeInterval(3600)) // "updated" bundle
+            let newer = try #require(BrowserHostLocation.build(of: app))
+            #expect(newer != current)
+            #expect(await client.isStale)
+            _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.hello))
+            #expect(host.hostPID() == staleHost, "a tab is live: not replaced")
+
+            try await client.destroyTab(id: "t1")
+            let replaced = try await client.send(BrowserHostRequest(op: BrowserHostOp.hello))
+            #expect(replaced.result?["build"] == newer)
+            #expect(await client.isStale == false)
+            let second = try #require(host.hostPID())
+            #expect(second != staleHost)
+            #expect(kill(staleHost, 0) != 0, "the stale host is gone")
+            _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.hello))
+            #expect(host.hostPID() == second, "the new build is kept: no self-replacement")
+        }
+    }
+
+    // 6
+    @Test func socketIsPrivateOwnedOnceAndRemovedOnStop() async throws {
+        var socketPath = ""
+        try await withHost { host in
+            socketPath = host.socket.path
+            try await host.openTestPage("t1")
+            #expect(Self.mode(host.socket.path) == 0o600)
+            #expect(Self.mode(host.socket.deletingLastPathComponent().path) == 0o700)
+            let fd = try #require(Self.rawConnect(host.socket.path))
+            defer { close(fd) }
+            #expect(Self.closedByPeer(fd, within: .seconds(3)), "a second connection is closed")
+            #expect(try await host.evaluate("t1", "1+1") as? Int == 2, "the owner connection is unaffected")
+
+            await host.client.stop()
+            #expect(!FileManager.default.fileExists(atPath: host.socket.path), "socket removed on stop")
+            #expect(await eventually(timeout: .seconds(5)) { host.pids().isEmpty }, "host + helpers exit within 5 s")
+        }
+        #expect(!socketPath.isEmpty)
+    }
+
+    // 7
+    @Test func ninthTabIsRefusedBeforeTheHost() async throws {
+        try await withHost { host in
+            let client = host.client
+            for index in 1...BrowserHostClient.maxTabs {
+                try await client.createTab(id: "t\(index)", url: "", width: 320, height: 240)
+            }
+            let ninth = await hostError { try await client.createTab(id: "t9", url: "", width: 320, height: 240) }
+            #expect(ninth == .tabLimit)
+            let stats = try await client.send(BrowserHostRequest(op: "stats"))
+            #expect(stats.result?["tabs"] == String(BrowserHostClient.maxTabs))
+            #expect(await client.tabs.count == BrowserHostClient.maxTabs)
+        }
+    }
+
+    // MARK: Harness
+
+    struct NoEvent: Error, CustomStringConvertible {
+        var description: String
+    }
+
+    final class Host: Sendable {
+        let client: BrowserHostClient
+        let socket: URL
+        let port: UInt16
+        /// Command-line substrings that mark this run's processes (`RealBrowserHostTests.scope`).
+        let scope: RealBrowserHostTests.Scope
+        private let log = Mutex<[BrowserHostEvent]>([])
+        private let collector = Mutex<Task<Void, Never>?>(nil)
+
+        init(client: BrowserHostClient, socket: URL, port: UInt16, scope: RealBrowserHostTests.Scope) {
+            self.client = client
+            self.socket = socket
+            self.port = port
+            self.scope = scope
+        }
+
+        func start() async {
+            let stream = await client.events
+            let task = Task {
+                for await event in stream { self.log.withLock { $0.append(event) } }
+            }
+            collector.withLock { $0 = task }
+        }
+
+        var events: [BrowserHostEvent] { log.withLock { $0 } }
+        var mark: Int { log.withLock { $0.count } }
+
+        func url(_ path: String) -> String { "http://127.0.0.1:\(port)\(path)" }
+
+        /// The first event named `name` (for `tab`) after `mark` that passes `matching`, within 15 s.
+        func event(_ name: String, tab: String, after mark: Int, timeout: Duration = .seconds(15),
+                   matching: @Sendable (BrowserHostEvent) -> Bool = { _ in true }) async throws -> BrowserHostEvent {
+            let deadline = ContinuousClock.now + timeout
+            while ContinuousClock.now < deadline {
+                let found = log.withLock { all in
+                    all.dropFirst(mark).first { $0.event == name && $0.tab == tab && matching($0) }
+                }
+                if let found { return found }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            throw NoEvent(description: "no \(name) event for \(tab); saw \(events.dropFirst(mark).map { "\($0.event) \($0.tab ?? "-") \($0.data)" })")
+        }
+
+        /// Creates a person tab on index.html and waits for its title.
+        func openTestPage(_ id: String) async throws {
+            let mark = mark
+            try await client.createTab(id: id, url: url("/index.html"), width: 801, height: 601)
+            _ = try await event(BrowserHostEventName.title, tab: id, after: mark) { $0.data["title"] == RealBrowserHostTests.title }
+        }
+
+        /// `Runtime.evaluate` over cdp: the result's `value` (makes the tab agent).
+        func evaluate(_ tab: String, _ expression: String, userGesture: Bool = false) async throws -> Any? {
+            let call: [String: Any] = ["method": "Runtime.evaluate",
+                                       "params": ["expression": expression, "userGesture": userGesture, "returnByValue": true]]
+            let m = String(decoding: try JSONSerialization.data(withJSONObject: call), as: UTF8.self)
+            let reply = try await client.send(BrowserHostRequest(op: BrowserHostOp.cdp, tab: tab, args: ["m": m]))
+            let raw = try #require(reply.result?["m"])
+            let json = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+            let outer = try #require(json["result"] as? [String: Any], "cdp error: \(raw)")
+            return (outer["result"] as? [String: Any])?["value"]
+        }
+
+        /// The host process (its command line carries our unique socket path).
+        func hostPID() -> pid_t? {
+            let socket = socket.path
+            return RealBrowserHostTests.processes { $0.contains(socket) }.first
+        }
+
+        /// Every process of this run (host + helpers).
+        func pids() -> [pid_t] { RealBrowserHostTests.runPIDs(scope) }
+
+        func stopCollecting() {
+            collector.withLock { $0?.cancel() }
+        }
+    }
+
+    /// Runs `body` against a fresh client on a temp run dir + profile; always stops the client, SIGKILLs leftovers and
+    /// expects no host process afterwards.
+    private func withHost(app: URL = RealBrowserHostTests.builtApp, bundledBuild: @escaping @Sendable () -> String? = { nil },
+                          _ body: (Host) async throws -> Void) async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: BrowserHostLocation.executable(in: app).path),
+                     "build the host: scripts/browser-host/build.sh")
+        // Only this app bundle's processes (a leftover of an earlier run of this worktree); hosts of other runs are fine.
+        let appScope = Self.scope(app: app)
+        #expect(Self.runPIDs(appScope).isEmpty, "a host of \(app.path) is already running")
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let server = try await LoopbackHTTPServer.start(Self.serve)
+        defer { server.stop() }
+        let socket = dir.url.appending(path: "run/browser-host.sock")
+        let launcher = UnixSocketHostLauncher(appURL: app, socketURL: socket,
+                                              profileURL: dir.url.appending(path: "profile", directoryHint: .isDirectory),
+                                              logURL: dir.url.appending(path: "browser-host.log"))
+        let client = BrowserHostClient(launcher: launcher, bundledBuild: bundledBuild, restartDelay: .milliseconds(200))
+        let host = Host(client: client, socket: socket, port: server.port, scope: Self.scope(app: app, socket: socket))
+        await host.start()
+        var thrown: (any Error)?
+        do {
+            try await body(host)
+        } catch {
+            thrown = error
+        }
+        // Detached: a tripped time limit cancels the test task, and the teardown must still run. Kills this run's only.
+        let leftovers = await Task.detached { () -> [pid_t] in
+            await client.stop()
+            _ = await Self.eventually(timeout: .seconds(5)) { host.pids().isEmpty }
+            let left = host.pids()
+            for pid in left { kill(pid, SIGKILL) }
+            return left
+        }.value
+        host.stopCollecting()
+        #expect(leftovers.isEmpty, "browser host processes left after stop(): \(leftovers)")
+        if ProcessInfo.processInfo.environment["PERCOLATOR_REAL_BROWSER_HOST_LOG"] != nil || !leftovers.isEmpty || thrown != nil,
+           let log = try? String(contentsOf: dir.url.appending(path: "browser-host.log"), encoding: .utf8) {
+            print("browser-host.log:\n\(log.suffix(6000))")
+        }
+        if let thrown { throw thrown }
+    }
+
+    /// Serves `helpers/browser-host/tests/page` (query ignored).
+    private static func serve(_ request: LoopbackHTTPServer.Request) -> LoopbackHTTPServer.Reply {
+        var path = String(request.path.prefix { $0 != "?" })
+        if path == "/" { path = "/index.html" }
+        let file = page.appending(path: String(path.dropFirst()))
+        guard !path.contains(".."), let data = try? Data(contentsOf: file) else {
+            return .body(Data("not found".utf8), status: 404)
+        }
+        let type = file.pathExtension == "html" ? "text/html; charset=utf-8" : "text/plain; charset=utf-8"
+        return .body(data, status: 200, headers: ["Content-Type": type])
+    }
+
+    // MARK: Helpers
+
+    private func hostError(_ body: () async throws -> Void) async -> BrowserHostError? {
+        do {
+            try await body()
+            return nil
+        } catch {
+            return error as? BrowserHostError
+        }
+    }
+
+    private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+        await Self.eventually(timeout: .seconds(10), condition)
+    }
+
+    private func eventually(timeout: Duration, _ condition: @Sendable () async -> Bool) async -> Bool {
+        await Self.eventually(timeout: timeout, condition)
+    }
+
+    static func eventually(timeout: Duration, _ condition: @Sendable () async -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return await condition()
+    }
+
+    /// Every host and helper process (any browser host on this Mac).
+    /// This run's host and helper processes only: argv[0] inside the app under test (raw or resolved path; the helpers
+    /// live inside it) or a command line holding the run's unique socket path. Never a host of another run, worktree or
+    /// install, nor a shell that merely names the app in its arguments.
+    struct Scope: Sendable {
+        var apps: [String]
+        var sockets: [String]
+
+        func contains(_ command: String) -> Bool {
+            apps.contains { command.hasPrefix($0) } || sockets.contains { command.contains($0) }
+        }
+    }
+
+    static func scope(app: URL, socket: URL? = nil) -> Scope {
+        let apps = Set([app.path, app.resolvingSymlinksInPath().path]).map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        let sockets = socket.map { Array(Set([$0.path, $0.resolvingSymlinksInPath().path])) } ?? []
+        return Scope(apps: apps, sockets: sockets)
+    }
+
+    static func runPIDs(_ scope: Scope) -> [pid_t] {
+        processes { scope.contains($0) }
+    }
+
+    /// Pids (not ours) whose full command line passes `matching` (`ps`, plain string tests: no regex quoting).
+    static func processes(_ matching: (String) -> Bool) -> [pid_t] {
+        let output = (try? run("/bin/ps", ["-axo", "pid=,command="], allowFailure: true)) ?? ""
+        return output.split(whereSeparator: \.isNewline).compactMap { line in
+            let trimmed = line.drop { $0 == " " }
+            guard let space = trimmed.firstIndex(of: " "), let pid = pid_t(trimmed[..<space]), pid != getpid(),
+                  matching(String(trimmed[space...].drop { $0 == " " })) else { return nil }
+            return pid
+        }
+    }
+
+    @discardableResult
+    static func run(_ tool: String, _ arguments: [String], allowFailure: Bool = false) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        if !allowFailure, process.terminationStatus != 0 {
+            throw CocoaError(.executableLoad, userInfo: [NSLocalizedDescriptionKey: "\(tool) \(arguments) exited \(process.terminationStatus)"])
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func setModified(_ url: URL, _ date: Date) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
+    static func mode(_ path: String) -> mode_t? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        return info.st_mode & 0o777
+    }
+
+    /// All windows the process owns (also off-screen ones).
+    static func windowCount(pid: pid_t) -> Int {
+        let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }.count
+    }
+
+    static func rawConnect(_ path: String) -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            for (index, byte) in bytes.prefix(buffer.count - 1).enumerated() { buffer[index] = byte }
+        }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard result == 0 else {
+            close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    /// The peer closed `fd` (EOF or reset) within `within`.
+    static func closedByPeer(_ fd: Int32, within: Duration) -> Bool {
+        var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let milliseconds = Int32(within.components.seconds * 1000)
+        guard poll(&descriptor, 1, milliseconds) == 1 else { return false }
+        var byte: UInt8 = 0
+        return read(fd, &byte, 1) <= 0
+    }
+}

@@ -1,0 +1,1 @@
+INTERNAL: Added the browser host helper app, its socket protocol and daemon supervisor. (#322)

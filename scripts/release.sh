@@ -212,7 +212,35 @@ app="$work/export/Percolator.app"
 # 4. Verify
 step "Verifying the signature"
 # The menu bar helper (#110) is an app bundle in Helpers: notarization wants it hardened-runtime signed like the rest.
-helpers=("$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/percolator-mcp" "$app/Contents/Helpers/percolator-sim-worker" "$app/Contents/Helpers/xcslot" "$app/Contents/Helpers/Percolator Menu.app")
+# The browser host (#322) is one too, with its framework and four helper apps (Contents/Frameworks), each signed with
+# its own entitlements (scripts/browser-host/sign.sh, install mode): every one must be hardened and free of
+# get-task-allow, and the export's re-signing must have kept exactly what each needs (a helper that lost one crashes).
+# Every helper app found there is checked, so a new one (an Alerts helper) can't ship unchecked.
+browser_host="$app/Contents/Helpers/Percolator Browser Host.app"
+browser_helpers="$browser_host/Contents/Frameworks"
+helper_app() { echo "$browser_helpers/Percolator Browser Host Helper$1.app"; }
+helpers=("$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/percolator-mcp" "$app/Contents/Helpers/percolator-sim-worker" "$app/Contents/Helpers/xcslot" "$app/Contents/Helpers/Percolator Menu.app" "$browser_host" "$browser_helpers/Chromium Embedded Framework.framework")
+for suffix in "" " (GPU)" " (Plugin)" " (Renderer)"; do helpers+=("$(helper_app "$suffix")"); done
+if [[ -d "$browser_helpers" ]]; then
+  while IFS= read -r -d '' found; do
+    known=0
+    for helper in "${helpers[@]}"; do [[ "$helper" == "$found" ]] && known=1; done
+    ((known)) || helpers+=("$found")
+  done < <(find "$browser_helpers" -maxdepth 1 -name '*.app' -print0 | LC_ALL=C sort -z)
+fi
+# Entitlements each must have (+) and must not have (-), as sign.sh's install mode signs them (entitlements/*.plist).
+jit=com.apple.security.cs.allow-jit
+unsigned_memory=com.apple.security.cs.allow-unsigned-executable-memory
+no_library_validation=com.apple.security.cs.disable-library-validation
+required_entitlements() { # required_entitlements <helper>: "+key"/"-key" words
+  case "$1" in
+    "$browser_host") echo "-$no_library_validation" ;;
+    "$(helper_app "")") echo "-$no_library_validation" ;;
+    "$(helper_app " (GPU)")") echo "+$unsigned_memory -$no_library_validation" ;;
+    "$(helper_app " (Plugin)")") echo "+$jit +$unsigned_memory +$no_library_validation" ;;
+    "$(helper_app " (Renderer)")") echo "+$jit -$no_library_validation" ;;
+  esac
+}
 "$CODESIGN" --verify --deep --strict --verbose=2 "$app" || die "codesign --verify failed for Percolator.app"
 for helper in "${helpers[@]}"; do
   name=$(basename "$helper")
@@ -221,10 +249,19 @@ for helper in "${helpers[@]}"; do
   # Captured first: grep -q in a pipe could end codesign with SIGPIPE, which pipefail reports as a failure.
   details=$("$CODESIGN" -d --verbose=2 "$helper" 2>&1) || die "codesign -d failed for $name"
   grep -q 'flags=0x[0-9a-f]*([^)]*runtime' <<< "$details" || die "$name is not signed with the hardened runtime"
+  # No entitlements = empty output, exit 0 (fine: nothing below matches).
   entitlements=$("$CODESIGN" -d --entitlements - --xml "$helper" 2> /dev/null) ||
     die "codesign can't read the entitlements of $name"
   entitlements=$(tr -d ' \t\r\n' <<< "$entitlements") # (not ${…//…}: quadratic on a large string)
   [[ "$entitlements" != *'get-task-allow</key><true/>'* ]] || die "$name has the get-task-allow entitlement"
+  for rule in $(required_entitlements "$helper"); do
+    key=${rule:1}
+    if [[ "$rule" == +* ]]; then
+      [[ "$entitlements" == *"<key>$key</key><true/>"* ]] || die "$name lacks the $key entitlement"
+    else
+      [[ "$entitlements" != *"<key>$key</key><true/>"* ]] || die "$name has the $key entitlement"
+    fi
+  done
 done
 info="$app/Contents/Info.plist"
 plist_value() { "$PLISTBUDDY" -c "Print :$1" "$info" 2> /dev/null || true; }

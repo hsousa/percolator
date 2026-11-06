@@ -17,15 +17,17 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorClient/` DaemonStore, Hosts
   - `packages/PercolatorProtocol/` wire, Noise
   - `packages/PercolatorSlots/` `xcslot` build/test slot queue store, admission
-  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`, `Files/`, `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/` (session dev server discovery), `Notifications/` (host notifications: policy, `HostNotifier`), `Browser/` (`PortTunnel`: remote localhost tunnel), `Simulators/` (simulator service, controls, worker supervision)
+  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`, `Files/`, `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/` (session dev server discovery), `Notifications/` (host notifications: policy, `HostNotifier`), `Browser/` (`PortTunnel`: remote localhost tunnel; browser host supervisor `BrowserHostClient` + `UnixSocketHostLauncher`, host app `helpers/browser-host/`), `Simulators/` (simulator service, controls, worker supervision)
   - `packages/PercolatorCore/Sources/PercolatorMCPKit/` `percolator-mcp` (agent browser + simulator tools MCP server, stdio)
+  - `helpers/browser-host/` CEF browser host (only non-Swift code: Obj-C++/C++20), page policy + NDJSON codec, build/sign/fetch scripts `scripts/browser-host/`, embedded by `apps/mac/Scripts/embed-browser-host.sh`
   - `packages/PercolatorCore/Sources/PercolatorSimWorkerKit/` `percolator-sim-worker` (per-simulator worker: NDJSON loop, op table, capability probe, framebuffer, HID, keyboard, accessibility tree, AX settings helper; Apple frameworks only, no Percolator module; embedded in `Contents/Helpers`)
 
 ## Build & Test
 
 ```bash
-scripts/test.sh 2>&1 | xcsift -f toon -E                      # all packages
+scripts/test.sh 2>&1 | xcsift -f toon -E                      # all packages + browser host C++ tests (no extra args); xcsift doesn't parse the C++ suites' output: check the exit code
 scripts/test.sh PercolatorCore 2>&1 | xcsift -f toon -E           # one package
+scripts/test.sh --host            # browser host C++ tests only (= BrowserHost; scripts/browser-host/test.sh, queued weight 1); plain text, not for xcsift (reports "incomplete"): read the `<suite>: N checks, M failures` lines + exit code
 scripts/test.sh PercolatorCore --filter Config 2>&1 | xcsift -f toon -E
 swift build --package-path packages/PercolatorCore && swift run --package-path packages/PercolatorCore percolatord   # run daemon; also builds percolator-pty-helper (terminals need it next to percolatord)
 scripts/build.sh [--release]      # Mac app
@@ -34,7 +36,7 @@ scripts/test.sh --ui              # UI tests, see policy below
 scripts/release.sh [--version <v>] [--publish]   # sign, notarize, appcast, upload, tag (#114, #264): next YY.N from mac/ tags, needs compiled release-notes/mac/<v>.md (scripts/release-notes/compile.sh mac <v>): docs/releasing.md, apps/mac/AGENTS.md
 ```
 
-Queue: `scripts/test.sh` (per package; `--mac` weight 1, local `--ui` weight 2), `scripts/build.sh`, `scripts/test-vm.sh` run through `scripts/xcslot` (shim: `xcslot` on PATH, else builds `packages/PercolatorSlots`; fails open = runs unqueued) = machine-wide slots shared by all worktrees; `scripts/xcslot status` shows the queue. A queued command may wait: give the Bash call a long timeout or run it in background and wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. `XCSLOT_DISABLE=1` bypasses. `scripts/install-xcslot.sh` installs to `~/.local/bin` (`--shims`: also user-level `xcodebuild`/`swift` queue shims). Details: `packages/PercolatorSlots/AGENTS.md`.
+Queue: `scripts/test.sh` (per package + `test BrowserHost`; `--mac` weight 1, local `--ui` weight 2), `scripts/build.sh`, `scripts/test-vm.sh` run through `scripts/xcslot` (shim: `xcslot` on PATH, else builds `packages/PercolatorSlots`; fails open = runs unqueued) = machine-wide slots shared by all worktrees; `scripts/xcslot status` shows the queue. A queued command may wait: give the Bash call a long timeout or run it in background and wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. `XCSLOT_DISABLE=1` bypasses. `scripts/install-xcslot.sh` installs to `~/.local/bin` (`--shims`: also user-level `xcodebuild`/`swift` queue shims). Details: `packages/PercolatorSlots/AGENTS.md`.
 
 Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome` in PercolatorProtocol); `PERCOLATOR_HOME` overrides. Debug/Release never share state. Pipe app/ui scripts through `xcsift -f toon -E`.
 

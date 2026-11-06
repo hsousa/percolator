@@ -37,11 +37,14 @@ echo "xcodebuild $*" >> "$STUB_LOG"
 exit "${STUB_XCODEBUILD_RC:-0}"
 STUB
 printf '#!/usr/bin/env bash\necho "xcodegen $*" >> "$STUB_LOG"\n' > "$work/bin/xcodegen"
+# Stands in for scripts/browser-host/test.sh (PERCOLATOR_BROWSER_HOST_TEST); exits STUB_HOST_RC.
+printf '#!/usr/bin/env bash\necho "browser-host-test $*" >> "$STUB_LOG"\nexit "${STUB_HOST_RC:-0}"\n' > "$work/bin/browser-host-test"
 chmod +x "$work/bin/"*
 
 run() { # run <env assignments...> <script> [args]; sets $status, log in $work/log, output in $work/out
   : > "$work/log"
-  env -u CI -u PERCOLATOR_UI_IN_VM PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" "$@" > "$work/out" 2>&1
+  env -u CI -u PERCOLATOR_UI_IN_VM PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" \
+    PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
   status=$?
 }
 
@@ -58,9 +61,33 @@ for pkg in PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient Pe
   logged "^xcslot run --weight 1 --label test $pkg -- swift test --package-path $root/packages/$pkg\$"; check "package lane queues $pkg (weight 1, label 'test $pkg')" $?
 done
 
+logged "^xcslot run --weight 1 --label test BrowserHost -- $work/bin/browser-host-test\$" && logged '^browser-host-test $'
+check "all packages: the browser host tests queue too (weight 1, label 'test BrowserHost')" $?
+in_order() { [[ $(grep -n -m1 -e "$1" "$work/log" | cut -d: -f1) -lt $(grep -n -m1 -e "$2" "$work/log" | cut -d: -f1) ]]; }
+in_order 'label test PercolatorUI' 'label test BrowserHost'; check "all packages: the browser host tests run last" $?
+
+run env STUB_HOST_RC=1 "$test_sh"
+check "failing browser host tests make the run exit 1" $((status == 1 ? 0 : 1))
+[[ $(grep -c '^swift ' "$work/log") == 5 ]]; check "failing browser host tests still run every package" $?
+
+run env "$test_sh" BrowserHost
+check "BrowserHost: exits 0" $((status == 0 ? 0 : 1))
+[[ $(grep -c '^xcslot' "$work/log") == 1 ]] && logged 'label test BrowserHost'; check "BrowserHost: queues only the browser host tests" $?
+run env "$test_sh" --host
+[[ $(grep -c '^xcslot' "$work/log") == 1 ]] && logged 'label test BrowserHost'; check "--host: queues only the browser host tests" $?
+run env STUB_HOST_RC=3 "$test_sh" --host
+check "--host: a failure exits nonzero" $((status != 0 ? 0 : 1))
+run env "$test_sh" --host --filter x
+check "--host: extra args are refused" $((status == 2 ? 0 : 1))
+! logged '^xcslot'; check "--host: refused args queue nothing" $?
+run env FAKE_RC75_LABEL="test BrowserHost" "$test_sh"
+check "browser host queue full (75) exits 75" $((status == 75 ? 0 : 1))
+
 run env "$test_sh" PercolatorCore --filter Config
 logged "^xcslot run --weight 1 --label test PercolatorCore -- swift test --package-path $root/packages/PercolatorCore --filter Config\$"; check "one package: extra args reach swift test" $?
 [[ $(grep -c '^xcslot' "$work/log") == 1 ]]; check "one package: queues exactly once" $?
+run env "$test_sh" --filter Config
+! logged 'BrowserHost'; check "all packages with extra args: no browser host tests" $?
 
 run env STUB_FAIL_PKG=PercolatorCore "$test_sh"
 check "a failing package makes the run exit 1" $((status == 1 ? 0 : 1))

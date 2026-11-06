@@ -6,3 +6,4 @@
 xcuserdata/
 packages/*/Package.resolved
 /build/
+helpers/browser-host/out/

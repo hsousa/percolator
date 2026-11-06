@@ -21,14 +21,22 @@ struct SettingsView: View {
                     row("Accounts", "person.2", .accounts, id: "accounts")
                     row("Devices", "iphone.and.arrow.forward", .devices, id: "devices")
                     row("Remote access", "antenna.radiowaves.left.and.right", .remoteAccess, id: "remote-access")
+                    row("Build queue", "hammer", .buildQueue, id: "build-queue")
+                    row("Session naming", "textformat", .sessionNaming, id: "session-naming")
                 }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 240)
+            .toolbar(removing: .sidebarToggle)
         } detail: {
             detail
         }
         // Fits a 1024x768 screen with the Dock (the UI-test VM): window chrome adds ~90 pt to the content height.
-        .frame(minWidth: 560, idealWidth: 760, minHeight: 460, idealHeight: 560)
+        // The window's own size and resizability: `SettingsWindowSizing` (the scene ignores this frame's ideal/max).
+        .frame(
+            minWidth: SettingsWindowSizing.minSize.width, maxWidth: .infinity,
+            minHeight: SettingsWindowSizing.minSize.height, maxHeight: .infinity
+        )
+        .background(SettingsWindowSizing().frame(width: 0, height: 0).accessibilityHidden(true))
     }
 
     private func row(_ title: LocalizedStringKey, _ symbol: String, _ tab: SettingsTab, id: String) -> some View {
@@ -44,6 +52,8 @@ struct SettingsView: View {
         case .accounts: HostPaneContainer { AccountsPane(host: $0).id($0.ref) }
         case .devices: HostPaneContainer { DevicesPane(host: $0).id($0.ref) }
         case .remoteAccess: HostPaneContainer { RemoteAccessPane(host: $0).id($0.ref) }
+        case .buildQueue: HostPaneContainer { BuildQueuePane(host: $0).id($0.ref) }
+        case .sessionNaming: HostPaneContainer { SessionNamingPane(host: $0).id($0.ref) }
         }
     }
 }

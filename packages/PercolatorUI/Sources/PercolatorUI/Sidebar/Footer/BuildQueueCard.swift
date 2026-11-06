@@ -8,13 +8,19 @@ public struct BuildQueueCard: View {
     private let snapshot: SlotSnapshot
     private let onRunNext: (SlotJob) -> Void
     private let onCancel: (SlotJob) -> Void
+    private let onOpenSettings: (() -> Void)?
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(snapshot: SlotSnapshot, onRunNext: @escaping (SlotJob) -> Void, onCancel: @escaping (SlotJob) -> Void) {
+    /// `onOpenSettings` adds a "Slot settings…" link under the expanded list.
+    public init(
+        snapshot: SlotSnapshot, onRunNext: @escaping (SlotJob) -> Void, onCancel: @escaping (SlotJob) -> Void,
+        onOpenSettings: (() -> Void)? = nil
+    ) {
         self.snapshot = snapshot
         self.onRunNext = onRunNext
         self.onCancel = onCancel
+        self.onOpenSettings = onOpenSettings
     }
 
     /// The card shows once there is a pool to meter.
@@ -52,6 +58,14 @@ public struct BuildQueueCard: View {
                 if expanded {
                     SlotQueueList(snapshot: snapshot, onRunNext: onRunNext, onCancel: onCancel)
                         .transition(.opacity)
+                    if let onOpenSettings {
+                        Button(action: onOpenSettings) {
+                            Text("Slot settings…", bundle: #bundle).font(.caption)
+                        }
+                        .buttonStyle(.link)
+                        .accessibilityIdentifier("build-queue-settings")
+                        .transition(.opacity)
+                    }
                 }
             }
             .padding(.horizontal, Spacing.m)

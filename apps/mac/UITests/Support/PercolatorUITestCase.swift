@@ -192,8 +192,45 @@ class PercolatorUITestCase: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "window title is \"\(window.title)\", not \"\(title)\"")
     }
 
-    /// Opens Settings (⌘,) on `tab` (its sidebar row: "General", "Hosts", "Accounts", "Devices", "Remote access",
-    /// id `settings-pane-<tab, lowercased, dashes>`) and waits for `pane`.
+    /// A toggle's state (a switch's value is "1"/"0", a String or an NSNumber depending on the control).
+    func isOn(_ identifier: String) -> Bool { Self.isOn(element(identifier)) }
+
+    static func isOn(_ element: XCUIElement) -> Bool {
+        switch element.value {
+        case let string as String: string == "1"
+        case let number as NSNumber: number.intValue == 1
+        default: false
+        }
+    }
+
+    /// Waits until the toggle `identifier` is `on`.
+    func waitForOn(_ identifier: String, _ on: Bool, timeout: TimeInterval = 10) {
+        let target = element(identifier)
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in Self.isOn(target) == on }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "\(identifier) is not \(on ? "on" : "off")")
+    }
+
+    /// Clicks `identifier`, an element in the sidebar footer's scroll area, scrolling the footer until it is hittable.
+    /// (The scroll loop is a no-op when the target is already hittable and fails loudly via the `isHittable` assertion otherwise.)
+    func clickInFooter(_ identifier: String) {
+        clickScrolling(identifier, in: "sidebar-footer", deltaY: -120)
+    }
+
+    /// Clicks `identifier`, scrolling `container` by `deltaY` per step (negative = down, positive = up) until it is
+    /// hittable; a no-op scroll when it already is, a loud `isHittable` failure when six steps don't reach it.
+    func clickScrolling(_ identifier: String, in container: String, deltaY: CGFloat) {
+        let target = element(identifier)
+        XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(identifier) in \(container)")
+        let scroller = element(container)
+        for _ in 0..<6 where !target.isHittable { scroller.scroll(byDeltaX: 0, deltaY: deltaY) }
+        XCTAssertTrue(target.isHittable, "\(identifier) isn't hittable in \(container)")
+        target.click()
+    }
+
+    /// Opens Settings (⌘,) on `tab` (its sidebar row: "General", "Hosts", "Accounts", "Devices", "Remote access", "Build queue",
+    /// "Session naming", id `settings-pane-<tab, lowercased, dashes>`) and waits for `pane`.
     func openSettings(tab: String, pane: String) {
         app.typeKey(",", modifierFlags: .command)
         let id = "settings-pane-" + tab.lowercased().replacingOccurrences(of: " ", with: "-")

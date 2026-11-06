@@ -46,5 +46,7 @@ struct PercolatorApp: App {
             SettingsView()
                 .environment(model)
         }
+        // Resizable from the content's minimum up; the window itself is set up by `SettingsWindowSizing`.
+        .windowResizability(.contentMinSize)
     }
 }

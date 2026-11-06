@@ -1,0 +1,99 @@
+import Foundation
+import XCTest
+
+/// Settings > Build queue (#285) against the harness daemon: edits go through `host.setSetting`, so the daemon's own
+/// config files change (the test only reads them).
+final class BuildQueueSettingsUITests: PercolatorUITestCase {
+    private func globalConfig() throws -> [String: Any] {
+        let data = try Data(contentsOf: daemon.home.appending(path: "config.json"))
+        return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    }
+
+    private func poolBudget(_ pool: String) -> Int? {
+        guard let data = try? Data(contentsOf: daemon.slotHome.appending(path: "v1/config.json")),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pools = root["pools"] as? [String: Any], let entry = pools[pool] as? [String: Any] else { return nil }
+        return entry["budget"] as? Int
+    }
+
+    private func budgetPicker(_ pool: String = "xcode") -> XCUIElement {
+        app.popUpButtons.matching(identifier: "build-queue-budget-\(pool)").firstMatch
+    }
+
+    private func waitForEnabled(_ element: XCUIElement, _ enabled: Bool, _ message: String) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isEnabled == %@", NSNumber(value: enabled)), object: element
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 20), .completed, message)
+    }
+
+    func testShimsToggleAndBudgetPickerWriteTheHostsConfig() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        guard case let .worktree(path, _, _, _) = seed.sessions[1].workspace else {
+            return XCTFail("the seeded session isn't a worktree")
+        }
+        // The daemon reports a pool (and the pane its budget picker) once a job used it.
+        _ = try daemon.enqueueSlot(worktree: path, label: "build", admitted: true)
+        launchApp()
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        openSettings(tab: "Build queue", pane: "build-queue-pane")
+
+        // Shims are on by default; switching them off writes `xcslot.shims: false` to the host's config.json.
+        let shims = element("build-queue-shims")
+        XCTAssertTrue(shims.waitForExistence(timeout: 10))
+        waitForOn("build-queue-shims", true)
+        XCTAssertTrue(element("build-queue-user-shims").exists)
+        shims.click()
+        _ = try await daemon.poll("xcslot.shims false in config.json", timeout: .seconds(10)) {
+            ((try? self.globalConfig())?["xcslot"] as? [String: Any])?["shims"] as? Bool == false ? true : nil
+        }
+        waitForOn("build-queue-shims", false)
+
+        // The Xcode pool's budget changes in the slot home's config.json.
+        let picker = budgetPicker()
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        picker.click()
+        let item = app.menuItems["7"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no budget option 7")
+        item.click()
+        _ = try await daemon.poll("xcode budget 7 in the slot config", timeout: .seconds(10)) {
+            self.poolBudget("xcode") == 7 ? true : nil
+        }
+    }
+
+    /// A remote host's footer link opens Build queue for that host; when it drops the pane stays, read-only.
+    func testRemoteHostFooterLinkOpensItsPaneAndADroppedHostIsReadOnly() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let remote = try await startRemoteDaemon()
+        let remoteSeed = try await remote.seed(projectName: "remote", sessions: ["remote-main", "remote-feature"])
+        guard case let .worktree(path, _, _, _) = remoteSeed.sessions[1].workspace else {
+            return XCTFail("the remote's session isn't a worktree")
+        }
+        // A running job makes the remote report a pool the footer card can show.
+        _ = try remote.enqueueSlot(worktree: path, project: "remote", label: "build", admitted: true)
+
+        launchApp()
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        try await addAndPairRemote(remote, name: "Studio")
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+
+        let queue = element("footer-queue")
+        XCTAssertTrue(queue.waitForExistence(timeout: 20))
+        if (queue.value as? String) != "Expanded" { queue.click() }
+        clickInFooter("build-queue-settings")
+        XCTAssertTrue(element("build-queue-pane").waitForExistence(timeout: 10))
+        XCTAssertEqual(element("settings-host-picker").value as? String, "Studio")
+        let shims = app.windows["com_apple_SwiftUI_Settings_window"].descendants(matching: .any)["build-queue-shims"]
+        XCTAssertTrue(shims.waitForExistence(timeout: 10))
+        waitForEnabled(shims, true, "a connected host's shims toggle is disabled")
+        let picker = budgetPicker()
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "the remote reports no xcode pool")
+        waitForEnabled(picker, true, "a connected host's budget picker is disabled")
+
+        // Studio drops while its pane shows: the pane stays, its controls refuse edits.
+        remote.kill()
+        waitForEnabled(shims, false, "a reconnecting host's shims toggle still takes edits")
+        waitForEnabled(picker, false, "a reconnecting host's budget picker still takes edits")
+        XCTAssertTrue(element("build-queue-pane").exists)
+    }
+}

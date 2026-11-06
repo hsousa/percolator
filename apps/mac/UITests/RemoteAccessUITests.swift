@@ -26,12 +26,6 @@ final class RemoteAccessUITests: PercolatorUITestCase {
         openSettings(tab: "Remote access", pane: "remote-access-pane")
     }
 
-    /// A toggle's state ("1" on, "0" off).
-    private func isOn(_ identifier: String) -> Bool {
-        let value = element(identifier).value
-        return (value as? String) == "1" || (value as? Bool) == true || (value as? Int) == 1
-    }
-
     private func waitForEnabled(_ identifier: String, _ enabled: Bool, timeout: TimeInterval = 10) {
         let predicate = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "isEnabled == %@", NSNumber(value: enabled)), object: element(identifier)

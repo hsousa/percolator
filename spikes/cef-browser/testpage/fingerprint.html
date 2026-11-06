@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>fingerprint</title>
+<body>fingerprint probe: read window.__fp (resolves window.__fpReady)</body>
+<script>
+(() => {
+  const fp = {};
+  window.__fp = fp;
+  const fnv = (s) => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16).padStart(8, '0');
+  };
+  const safe = (f) => { try { return f(); } catch (e) { return 'error: ' + e.message; } };
+  const n = navigator;
+  fp.webdriver = safe(() => n.webdriver);
+  fp.userAgent = safe(() => n.userAgent);
+  fp.platform = safe(() => n.platform);
+  fp.languages = safe(() => Array.from(n.languages));
+  fp.pluginsLength = safe(() => n.plugins.length);
+  fp.windowChrome = safe(() => ({ present: 'chrome' in window, type: typeof window.chrome,
+    keys: window.chrome ? Object.keys(window.chrome) : [] }));
+  fp.vendor = safe(() => n.vendor);
+  fp.hardwareConcurrency = safe(() => n.hardwareConcurrency);
+  fp.deviceMemory = safe(() => n.deviceMemory);
+  fp.screen = safe(() => ({ width: screen.width, height: screen.height, availWidth: screen.availWidth,
+    availHeight: screen.availHeight, colorDepth: screen.colorDepth }));
+  fp.devicePixelRatio = safe(() => window.devicePixelRatio);
+  fp.maxTouchPoints = safe(() => n.maxTouchPoints);
+  fp.timezone = safe(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  fp.notificationPermission = safe(() => (typeof Notification === 'undefined' ? 'undefined' : Notification.permission));
+  fp.userAgentData = safe(() => n.userAgentData
+    ? { brands: n.userAgentData.brands, mobile: n.userAgentData.mobile, platform: n.userAgentData.platform }
+    : null);
+  fp.webgl = safe(() => {
+    const gl = document.createElement('canvas').getContext('webgl');
+    if (!gl) return null;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return {
+      vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+      renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+      debugInfo: !!ext,
+    };
+  });
+  fp.canvasHash = safe(() => {
+    const c = document.createElement('canvas');
+    c.width = 240; c.height = 60;
+    const x = c.getContext('2d');
+    x.fillStyle = '#f60'; x.fillRect(10, 10, 100, 30);
+    x.fillStyle = '#069'; x.font = '16px Arial'; x.fillText('Percolator fp 1.0 é中', 12, 32);
+    x.strokeStyle = 'rgba(102,204,0,0.7)'; x.beginPath(); x.arc(150, 30, 20, 0, Math.PI * 1.7); x.stroke();
+    return fnv(c.toDataURL());
+  });
+  window.__fpReady = (async () => {
+    try {
+      const p = await navigator.permissions.query({ name: 'notifications' });
+      fp.permissionsNotifications = p.state;
+    } catch (e) { fp.permissionsNotifications = 'error: ' + e.message; }
+    fp.done = true;
+    return fp;
+  })();
+})();
+</script>

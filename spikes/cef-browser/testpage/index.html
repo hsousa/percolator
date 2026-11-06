@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>frame 0</title>
+<style>
+  /* Spike test page: an animating background (frame counter in the title),
+     a CSS-pixel grid for scale checks, text fields, an input event log, and
+     a 3000px in-flow ruler so scrolling visibly moves the page. */
+  :root { font: 14px -apple-system, system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; }
+  body { background: hsl(0 70% 55%); color: #111; }
+  /* Grid: minor line every 10 CSS px, major every 100 CSS px. */
+  #grid {
+    position: fixed; inset: 0; pointer-events: none; z-index: 1;
+    background-image:
+      linear-gradient(to right, rgba(0,0,0,.55) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(0,0,0,.55) 1px, transparent 1px),
+      linear-gradient(to right, rgba(0,0,0,.15) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(0,0,0,.15) 1px, transparent 1px);
+    background-size: 100px 100px, 100px 100px, 10px 10px, 10px 10px;
+  }
+  #ruler {
+    position: fixed; left: 100px; top: 100px; width: 200px; height: 200px; z-index: 1;
+    box-sizing: border-box; border: 2px solid #fff; color: #fff;
+    font: 12px ui-monospace, monospace; padding: 4px; pointer-events: none;
+  }
+  #panel {
+    position: fixed; left: 400px; top: 100px; width: 360px; z-index: 2;
+    background: rgba(255,255,255,.9); border-radius: 6px; padding: 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  input, textarea { font: inherit; padding: 6px 8px; }
+  #hud { font: 12px ui-monospace, monospace; white-space: pre; }
+  /* In-flow content that scrolls with the page (everything above is fixed):
+     alternating 100px bands and a label at every 100px of page offset. */
+  #tall {
+    position: relative; z-index: 0; height: 3000px; pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(255,255,255,.35) 0 100px, rgba(0,0,0,.18) 100px 200px);
+  }
+  .tick {
+    position: absolute; left: 0; right: 0; height: 0; border-top: 3px solid #000;
+    font: 700 40px ui-monospace, monospace; color: #000; pointer-events: none;
+  }
+  .tick span { position: absolute; left: 8px; top: 2px; background: rgba(255,255,255,.8); padding: 0 6px; }
+  .tick span.r { left: auto; right: 8px; }
+</style>
+</head>
+<body>
+<div id="grid"></div>
+<div id="ruler">200 x 200 CSS px<br>(left 100, top 100)</div>
+<div id="panel">
+  <div id="hud">starting</div>
+  <input id="field" placeholder="Type here (dead keys, IME)">
+  <textarea id="area" rows="4" placeholder="Textarea"></textarea>
+</div>
+<div id="tall"></div>
+<script>
+// Host relay: console lines starting with "PCEF:" go to the host log and to
+// the viewer, so runs can read page state without a screen.
+const now = () => performance.timeOrigin + performance.now();
+const say = (kind, data) => console.log('PCEF:' + JSON.stringify({ kind, t: now(), ...data }));
+
+// Input log: every pointer/key/composition/wheel event with isTrusted.
+window.__events = [];
+const record = e => {
+  const ev = { type: e.type, isTrusted: e.isTrusted, t: now() };
+  if ('key' in e) ev.key = e.key;
+  if ('data' in e && e.data != null) ev.data = e.data;
+  if ('clientX' in e) { ev.x = e.clientX; ev.y = e.clientY; }
+  if ('deltaY' in e) { ev.dx = e.deltaX; ev.dy = e.deltaY; ev.mode = e.deltaMode; ev.ctrl = e.ctrlKey; }
+  window.__events.push(ev);
+};
+for (const type of ['pointerdown', 'pointerup', 'pointermove', 'keydown', 'keyup',
+                    'compositionstart', 'compositionupdate', 'compositionend', 'wheel']) {
+  addEventListener(type, record, { capture: true, passive: true });
+}
+
+// Frame counter: rAF-driven; the title carries it ("frame <n>") so the host
+// log shows the page running without a viewer.
+let frames = 0;
+window.__counter = () => frames;
+function tick() {
+  frames++;
+  document.body.style.background = `hsl(${(frames * 2) % 360} 70% 55%)`;
+  if (frames % 30 === 0) document.title = `frame ${frames}`;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// Scroll ruler: a label at every 100px inside #tall (left and right edge).
+const tall = document.getElementById('tall');
+for (let y = 0; y < 3000; y += 100) {
+  const t = document.createElement('div');
+  t.className = 'tick';
+  t.style.top = y + 'px';
+  t.innerHTML = `<span>${y}</span><span class="r">${y}</span>`;
+  tall.appendChild(t);
+}
+
+const hud = document.getElementById('hud');
+let lastFrames = 0;
+setInterval(() => {
+  const fps = frames - lastFrames;
+  lastFrames = frames;
+  hud.textContent = `frame ${frames}  ${fps} fps\n${innerWidth}x${innerHeight} css px  dpr ${devicePixelRatio}\nevents ${window.__events.length}  scrollY ${Math.round(scrollY)}`;
+}, 1000);
+
+// Eval hook: the host runs `__eval("<js>")` and reads the result back from the
+// console relay. `__eval("__events")` returns the input log.
+window.__eval = js => {
+  let v;
+  try { v = (0, eval)(js); } catch (err) { v = { error: String(err) }; }
+  console.log('PCEF:' + JSON.stringify({ kind: 'eval', t: now(), v }));
+  return v;
+};
+
+say('ready', { dpr: devicePixelRatio, w: innerWidth, h: innerHeight, ua: navigator.userAgent });
+addEventListener('resize', () => say('resize', { w: innerWidth, h: innerHeight, dpr: devicePixelRatio }));
+</script>
+</body>
+</html>

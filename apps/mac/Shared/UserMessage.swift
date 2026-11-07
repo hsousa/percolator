@@ -82,6 +82,8 @@ enum UserMessage {
         case .simulatorUnavailable: String(localized: "The iOS Simulator isn't available on that host.")
         case .workerFuse: String(localized: "The simulator worker stopped after crashing twice.")
         case .simulatorNotAttached: String(localized: "The simulator isn't attached here any more. Open it again.")
+        case .browserUnavailable: String(localized: "The browser isn't available on that host.")
+        case .browserTaken: String(localized: "The person took control of this browser tab. Read the page again, then retry.")
         }
     }
 

@@ -223,4 +223,66 @@ import PercolatorClient
         }
         #expect(await rig.f.store.session(rig.other.id)?.browserTabs?.map(\.id) == [otherTab])
     }
+
+    /// #319: a tool sees its own session's tab state, never another session's, and never a `contextID` (welcome, tab
+    /// state, session upsert).
+    @Test(.timeLimit(.minutes(1)))
+    func aToolGetsItsOwnTabStateWithoutTheContextID() async throws {
+        let rig = try await Self.rig()
+        defer { Task { await rig.teardown() } }
+        guard case .browserTab(let mine) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:1/"))),
+              case .browserTab(let theirs) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "http://localhost:2/"))) else {
+            throw SetupFailed()
+        }
+        await rig.f.store.setBrowserLive(mine) { $0.contextID = 5 }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let (client, response) = try await Self.hello(rig, kind: .tool, token: token)
+        defer { Task { await client.close() } }
+        guard case .welcome(let welcome) = response else { Issue.record("expected welcome, got \(response)"); return }
+        #expect(welcome.snapshot.sessions.first?.browserTabs?.first?.contextID == nil)
+        await rig.f.store.setBrowserLive(theirs) { $0.contextID = 6 }
+        await rig.f.store.setBrowserLive(mine) { $0.contextID = 9; $0.loading = true }
+        var events = client.events.makeAsyncIterator()
+        // Bounded: past the deadline the client closes, its events end and the wait returns nil (a clear failure).
+        let state: BrowserTabState? = await withDeadline("the tool's browser.tabState", limit: .seconds(20), { () -> BrowserTabState? in
+            while let sequenced = await events.next() {
+                if case .browserTabState(let state) = sequenced.event { return state }
+            }
+            return nil
+        }, unpark: { await client.close() })
+        let seen = try #require(state, "no browser.tabState reached the tool")
+        #expect(seen.sessionID == rig.mine.id)
+        #expect(seen.tab.id == mine && seen.tab.contextID == nil && seen.tab.loading == true)
+        try await rig.f.store.updateBrowserTab(BrowserUpdateParams(tabID: mine, url: "http://localhost:1/", title: "T"))
+        let upserted: Session? = await withDeadline("the tool's session.upserted", limit: .seconds(20), { () -> Session? in
+            while let sequenced = await events.next() {
+                if case .sessionUpserted(let session) = sequenced.event { return session }
+            }
+            return nil
+        }, unpark: { await client.close() })
+        let session = try #require(upserted, "no session.upserted reached the tool")
+        #expect(session.id == rig.mine.id)
+        #expect(session.browserTabs?.first?.title == "T" && session.browserTabs?.first?.contextID == nil)
+    }
+
+    /// #319: a scoped connection's `.session` answer (its `layout.apply` closing one of its tabs) comes through the real
+    /// read loop without the other tab's `contextID`.
+    @Test(.timeLimit(.minutes(1)))
+    func aToolsSessionAnswerCarriesNoContextID() async throws {
+        let rig = try await Self.rig()
+        defer { Task { await rig.teardown() } }
+        guard case .browserTab(let closing) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:1/"))),
+              case .browserTab(let kept) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:2/"))) else {
+            throw SetupFailed()
+        }
+        await rig.f.store.setBrowserLive(kept) { $0.contextID = 7 }
+        let (client, response) = try await Self.hello(rig, kind: .tool, token: await rig.tokens.mint(scope: try rig.scope(of: rig.mine)))
+        defer { Task { await client.close() } }
+        guard case .welcome = response else { Issue.record("expected welcome, got \(response)"); return }
+        let answer = try await client.request(.layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(closing))])))
+        guard case .session(let session) = answer else { Issue.record("expected a session, got \(answer)"); return }
+        #expect(session.browserTabs?.map(\.id) == [kept])
+        #expect(session.browserTabs?.first?.contextID == nil, "the answer is stripped")
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.first?.contextID == 7, "the store keeps it")
+    }
 }

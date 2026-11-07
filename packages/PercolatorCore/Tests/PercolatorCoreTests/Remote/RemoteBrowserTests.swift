@@ -1,0 +1,123 @@
+import CryptoKit
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+/// A remote connection's `browser.*` requests (#319) are admitted only under the session topic of the session they name
+/// or of the session holding their tab; the gate fails closed.
+@Suite(.serialized, .timeLimit(.minutes(1))) struct RemoteBrowserTests {
+    static let host = HostID(rawValue: "t")
+    static let session = SessionID(host: host, local: "s")
+    static let other = SessionID(host: host, local: "other")
+    static let tab = BrowserTabID(host: host, local: "tab")
+    static let otherTab = BrowserTabID(host: host, local: "other-tab")
+
+    static func requests(session: SessionID, tab: BrowserTabID) -> [Request] {
+        [.browserOpen(BrowserOpenParams(sessionID: session, url: "")),
+         .browserUpdate(BrowserUpdateParams(tabID: tab, url: "https://a.test/"))]
+            + ToolScopeRoutingTests.browserTabSamples(tab)
+    }
+
+    func peer(_ f: RemoteFixture) async throws -> Peer {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (peer, _, _) = try await f.remoteClient(key: key, source: "10.0.0.1")
+        try await peer.hello()
+        return peer
+    }
+
+    private func expectRefused(_ peer: Peer, _ request: Request, code: ProtocolError.Code, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        guard case .failure(let error) = try await peer.request(request) else {
+            Issue.record("\(request.method) passed", sourceLocation: sourceLocation); return
+        }
+        #expect(error.code == code, "\(request.method): \(error.message)", sourceLocation: sourceLocation)
+    }
+
+    private func browserMethods(_ f: RemoteFixture) async -> [String] {
+        await f.handler.methods.filter { $0.hasPrefix("browser.") }
+    }
+
+    @Test func everyBrowserRequestNeedsItsSessionsTopic() async throws {
+        let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session, Self.otherTab: Self.other]))
+        let peer = try await peer(f)
+        let requests = Self.requests(session: Self.session, tab: Self.tab)
+        #expect(requests.count == 10)
+        for request in requests { try await expectRefused(peer, request, code: .notSubscribed) }
+        #expect(try await peer.request(.sub(.session(Self.other))) == .accepted)
+        for request in requests { try await expectRefused(peer, request, code: .notSubscribed) }
+        #expect(await browserMethods(f).isEmpty)
+        #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+        for request in requests { #expect(try await peer.request(request) == .accepted, "\(request.method)") }
+        #expect(await browserMethods(f).count == 10)
+        await f.finish()
+    }
+
+    /// Joined to one session: another session's tab is still refused, under that session's name.
+    @Test func anotherSessionsTabIsRefused() async throws {
+        let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session, Self.otherTab: Self.other]))
+        let peer = try await peer(f)
+        #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+        for request in Self.requests(session: Self.other, tab: Self.otherTab) {
+            try await expectRefused(peer, request, code: .notSubscribed)
+        }
+        #expect(await browserMethods(f).isEmpty)
+        await f.finish()
+    }
+
+    @Test func anUnknownTabIsNotFoundAndNeverReachesTheHandler() async throws {
+        let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session]))
+        let peer = try await peer(f)
+        #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+        let ghost = BrowserTabID(host: Self.host, local: "ghost")
+        for request in [.browserUpdate(BrowserUpdateParams(tabID: ghost, url: "https://a.test/"))] + ToolScopeRoutingTests.browserTabSamples(ghost) {
+            try await expectRefused(peer, request, code: .notFound)
+        }
+        #expect(await browserMethods(f).isEmpty)
+        await f.finish()
+    }
+
+    @Test func withoutAResolverEveryRemoteBrowserRequestIsRefused() async throws {
+        let f = try await RemoteFixture()
+        let peer = try await peer(f)
+        #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+        for request in Self.requests(session: Self.session, tab: Self.tab) {
+            try await expectRefused(peer, request, code: .invalidRequest)
+        }
+        #expect(await browserMethods(f).isEmpty)
+        await f.finish()
+    }
+
+    @Test func aLocalConnectionNeedsNoTopic() async throws {
+        let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session]))
+        let local = try await f.local()
+        for request in Self.requests(session: Self.session, tab: Self.tab) {
+            #expect(try await local.request(request) == .accepted, "\(request.method)")
+        }
+        #expect(await browserMethods(f).count == 10)
+        await f.finish()
+    }
+
+    /// Unsubscribing drops the admission: the next request is refused again.
+    @Test func unsubscribingRevokesTheTopic() async throws {
+        let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session]))
+        let peer = try await peer(f)
+        #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+        #expect(try await peer.request(.browserReload(BrowserTabTarget(tabID: Self.tab))) == .accepted)
+        #expect(try await peer.request(.unsub(.session(Self.session))) == .accepted)
+        for request in Self.requests(session: Self.session, tab: Self.tab) {
+            try await expectRefused(peer, request, code: .notSubscribed)
+        }
+        #expect(await browserMethods(f) == ["browser.reload"])
+        await f.finish()
+    }
+
+    /// Fails closed: a request naming no target is refused for every connection kind (unreachable today: every
+    /// `browser.*` case names one, `ToolScopeRoutingTests.everyBrowserRequestNamesItsTarget`).
+    @Test func aRequestWithoutATargetIsRefusedForEveryKind() async {
+        for kind in [ConnectionKind.local, .remote(source: "10.0.0.1")] {
+            let refusal = await DaemonServer.browserRefusal(.accountList, sessions: FakeSessions(), kind: kind, topics: [])
+            #expect(refusal?.code == .invalidRequest)
+        }
+    }
+}

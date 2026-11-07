@@ -15,6 +15,7 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
         var ok: Bool
         var code: String?
         var message: String?
+        var result: [String: String]?
     }
 
     struct Termination: Sendable, Equatable {
@@ -50,8 +51,9 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
     func setNeverReady(_ never: Bool) { state.withLock { $0.neverReady = never } }
     /// The next `count` launches throw.
     func failNextLaunch(_ count: Int = 1) { state.withLock { $0.failLaunches = count } }
-    func reply(for op: String, ok: Bool, code: String? = nil, message: String? = nil) {
-        state.withLock { $0.overrides[op] = Override(ok: ok, code: code, message: message) }
+    /// Every `op` request answers this way from now on (`result` = the reply's result map, e.g. a scripted `cdp` answer).
+    func reply(for op: String, ok: Bool, code: String? = nil, message: String? = nil, result: [String: String]? = nil) {
+        state.withLock { $0.overrides[op] = Override(ok: ok, code: code, message: message, result: result) }
     }
     /// `tab.create` of tab `id` answers `ok:false` with `code`/`message` (wins over `reply(for:)`).
     func refuseTabCreate(_ id: String, code: String, message: String = "") {
@@ -143,7 +145,8 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
                 return BrowserHostReply(id: request.id, ok: false, code: refusal.code, message: refusal.message)
             }
             if let override = state.overrides[request.op] {
-                return BrowserHostReply(id: request.id, ok: override.ok, code: override.code, message: override.message)
+                return BrowserHostReply(id: request.id, ok: override.ok, code: override.code, message: override.message,
+                                        result: override.result)
             }
             return BrowserHostReply(id: request.id, ok: true, result: [:])
         }

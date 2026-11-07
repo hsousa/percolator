@@ -42,6 +42,51 @@ extension DaemonServer {
         return false
     }
 
+    /// `BrowserTab.contextID` (#319) names a `CALayerHost` context on this Mac: remote and tool connections get the
+    /// event without it.
+    static func withoutBrowserContext(_ event: Event) -> Event {
+        switch event {
+        case .sessionUpserted(let session):
+            return .sessionUpserted(session.withoutBrowserContext)
+        case .browserTabState(var state):
+            state.tab.contextID = nil
+            return .browserTabState(state)
+        default:
+            return event
+        }
+    }
+
+    /// A hub event as this connection gets it: a remote one with `devices` marked for its device, remote and scoped
+    /// (tool) ones without `contextID`.
+    static func asSeen(_ event: Event, remote: Bool, scoped: Bool, deviceID: () -> String?) -> Event {
+        var event = event
+        if remote, case .devicesUpdated(let devices) = event { event = .devicesUpdated(markCurrent(devices, deviceID: deviceID())) }
+        return remote || scoped ? withoutBrowserContext(event) : event
+    }
+
+    /// A request's answer as this connection gets it (same rules as `asSeen(_ event:)`).
+    static func asSeen(_ response: Response, remote: Bool, scoped: Bool, deviceID: () -> String?) -> Response {
+        var response = response
+        if remote, case .devices(let devices) = response { response = .devices(markCurrent(devices, deviceID: deviceID())) }
+        return remote || scoped ? withoutBrowserContext(response) : response
+    }
+
+    /// Same for answers that carry sessions.
+    static func withoutBrowserContext(_ response: Response) -> Response {
+        switch response {
+        case .session(let session):
+            return .session(session.withoutBrowserContext)
+        case .sessionCreated(var created):
+            created.session = created.session.withoutBrowserContext
+            return .sessionCreated(created)
+        case .welcome(var welcome):
+            welcome.snapshot.sessions = welcome.snapshot.sessions.map(\.withoutBrowserContext)
+            return .welcome(welcome)
+        default:
+            return response
+        }
+    }
+
     /// `devices` with `isCurrent` set on the one `deviceID` names and nil on the others (a local connection has no
     /// device: all nil).
     static func markCurrent(_ devices: [Device], deviceID: String?) -> [Device] {

@@ -45,6 +45,12 @@ import Testing
             == "That branch is already checked out in another worktree. (in /w)")
     }
 
+    /// Only an agent's request gets `browserTaken` (#319): the text names the person, never "you".
+    @Test func browserTakenSaysThePersonTookTheTab() {
+        #expect(UserMessage.text(for: ProtocolError(code: .browserTaken, message: ""))
+            == "The person took control of this browser tab. Read the page again, then retry.")
+    }
+
     @Test func providerUnavailableNamesTheReason() {
         #expect(UserMessage.text(for: ProtocolError(code: .providerUnavailable, message: "codex not found"))
             == "That agent isn't available on this Mac. (codex not found)")

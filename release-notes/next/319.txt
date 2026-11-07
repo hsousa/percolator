@@ -1,0 +1,1 @@
+INTERNAL: Added the daemon browser service, live browser tab state and the browser tab requests (protocol 69). (#319)

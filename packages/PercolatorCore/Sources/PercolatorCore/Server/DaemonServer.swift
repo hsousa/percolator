@@ -9,15 +9,18 @@ public protocol ConversationSubscribing: Sendable {
     func subscribe(_ agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
 }
 
-/// Maps an agent or a terminal to the session it belongs to, for the topic gate of remote connections.
+/// Maps an agent, a terminal or a browser tab to the session it belongs to, for the topic gate of remote connections.
 protocol SessionResolving: Sendable {
     func sessionID(forAgent agent: AgentID) async -> SessionID?
     func sessionID(forTerminal terminal: TerminalID) async -> SessionID?
+    /// The session holding a browser tab (#319).
+    func sessionID(forBrowserTab tab: BrowserTabID) async -> SessionID?
 }
 
 extension StateStore: SessionResolving {
     func sessionID(forAgent agent: AgentID) async -> SessionID? { session(containingAgent: agent)?.id }
     func sessionID(forTerminal terminal: TerminalID) async -> SessionID? { session(containingTerminal: terminal)?.id }
+    func sessionID(forBrowserTab tab: BrowserTabID) async -> SessionID? { session(containingBrowserTab: tab)?.id }
 }
 
 /// Listens on the daemon's Unix socket and serves each connection:
@@ -598,6 +601,7 @@ public final class DaemonServer: @unchecked Sendable {
                             welcome.snapshot = scope.filter(welcome.snapshot)
                             response = .welcome(welcome)
                         }
+                        if kind.isRemote || scope != nil { response = Self.withoutBrowserContext(response) }
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
@@ -614,9 +618,7 @@ public final class DaemonServer: @unchecked Sendable {
                                         guard await tokens?.scope(for: token ?? "") == scope else { break }
                                     }
                                     var event = event
-                                    if kind.isRemote, case .devicesUpdated(let devices) = event.event {
-                                        event.event = .devicesUpdated(Self.markCurrent(devices, deviceID: served.deviceID()))
-                                    }
+                                    event.event = Self.asSeen(event.event, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
                                     do {
                                         try await connection.send(Envelope.event(event).frame())
                                     } catch {
@@ -865,12 +867,16 @@ public final class DaemonServer: @unchecked Sendable {
                         continue
                     case _ where request.method.hasPrefix("simulator."):
                         // Handled off the read loop below; refused here when the topic or the screenshot's agent doesn't fit.
-                        // Fails closed: a `simulator.*` request `simulatorSessionID` doesn't name a session for is refused, not ungated.
-                        if request.simulatorSessionID == nil {
-                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "simulator request without a session")), id: id, on: connection)
+                        // Fails closed: a `simulator.*` request `simulatorSessionID` doesn't name a session for is refused
+                        // (`invalidRequest`, by `simulatorRefusal`), not ungated.
+                        if let refusal = await Self.simulatorRefusal(request, attachments: attachments, kind: kind, topics: topics) {
+                            try await send(.failure(refusal), id: id, on: connection)
                             continue
                         }
-                        if let refusal = await Self.simulatorRefusal(request, attachments: attachments, kind: kind, topics: topics) {
+                    case _ where request.method.hasPrefix("browser."):
+                        // Handled off the read loop below. Fails closed (#319): no target, or (remote) the target's session
+                        // topic not held, is refused here, for `browser.open`/`browser.update` too.
+                        if let refusal = await Self.browserRefusal(request, sessions: sessions, kind: kind, topics: topics) {
                             try await send(.failure(refusal), id: id, on: connection)
                             continue
                         }
@@ -969,9 +975,7 @@ public final class DaemonServer: @unchecked Sendable {
                         if let attachmentWork { response = await attachmentWork() } else {
                             response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote, scope: scope)
                         }
-                        if kind.isRemote, case .devices(let devices) = response {
-                            response = .devices(Self.markCurrent(devices, deviceID: served.deviceID()))
-                        }
+                        response = Self.asSeen(response, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
                         _ = try? await send(response, id: id, on: connection)
                     }
                 }

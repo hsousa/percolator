@@ -59,13 +59,15 @@ public struct RequestHandler: RequestHandling {
     let simulatorStreamID: @Sendable (UUID, String, SessionID) async -> UInt32
     /// Nil: `host.setSetting` isn't available (tests that build a bare handler).
     let hostSettings: HostSettingsService?
+    /// Nil: no browser service (tests that build a bare handler): tab requests answer browserUnavailable.
+    let browser: BrowserService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
-        simulators: SimulatorService? = nil, hostSettings: HostSettingsService? = nil,
+        simulators: SimulatorService? = nil, hostSettings: HostSettingsService? = nil, browser: BrowserService? = nil,
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
     ) {
         self.manager = manager
@@ -85,6 +87,7 @@ public struct RequestHandler: RequestHandling {
         self.simulators = simulators
         self.simulatorStreamID = simulatorStreamID
         self.hostSettings = hostSettings
+        self.browser = browser
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -146,8 +149,9 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params):
                 return .session(try await manager.applyLayout(params))
-            case .browserOpen, .browserUpdate:
-                return try await handleBrowser(request)
+            case .browserOpen, .browserUpdate, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
+                .browserInput, .browserZoom, .browserControl:
+                return try await handleBrowser(request, isTool: isTool)
             case .agentPrompt(let params):
                 try await manager.prompt(params)
                 return .accepted
@@ -265,14 +269,13 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// The allowlist of a scoped (`.tool`) connection. Default deny: a request kind not listed here, including any added
-    /// later, is refused. Allowed: `browser.open` in its own session; `layout.apply` on its own session whose ops (at
-    /// least one) all close browser tabs that session holds now; read-only `diff.file`/`files.*` of its own session; the
-    /// agent simulator tools' requests (`allowsSimulator`).
+    /// later, is refused. Allowed: the agent browser tools' requests (`allowsBrowser`); `layout.apply` on its own session
+    /// whose ops (at least one) all close browser tabs that session holds now; read-only `diff.file`/`files.*` of its own
+    /// session; the agent simulator tools' requests (`allowsSimulator`).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
         if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
+        if let target = request.browserTarget { return await allowsBrowser(request, target: target, for: scope) }
         switch request {
-        case .browserOpen(let params):
-            return params.sessionID == scope.sessionID
         case .layoutApply(let params):
             guard params.sessionID == scope.sessionID, !params.ops.isEmpty, let session = await store.session(scope.sessionID) else { return false }
             let tabs = Set((session.browserTabs ?? []).map(\.id))
@@ -286,6 +289,20 @@ public struct RequestHandler: RequestHandling {
             return params.sessionID == scope.sessionID
         case .filesSearch(let params):
             return params.sessionID == scope.sessionID
+        default:
+            return false
+        }
+    }
+
+    /// A scoped connection's `browser.*` (#319): `browser.open` in its session; navigate/back/forward/reload of a tab its
+    /// session holds now (looked up per request). update, geometry, input, zoom and control are the person's: denied.
+    private func allowsBrowser(_ request: Request, target: BrowserTarget, for scope: ToolScope) async -> Bool {
+        switch request {
+        case .browserOpen:
+            return target == .session(scope.sessionID)
+        case .browserNavigate, .browserBack, .browserForward, .browserReload:
+            guard case .tab(let tab) = target else { return false }
+            return await store.session(containingBrowserTab: tab)?.id == scope.sessionID
         default:
             return false
         }
@@ -406,8 +423,28 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// `browser.*` requests (`route` hands over only those). Paired remote devices may send them.
-    private func handleBrowser(_ request: Request) async throws -> Response {
+    /// Browser host tab requests (#319). A tool (scoped) connection is the agent (`allowsBrowser` let only
+    /// navigate/back/forward/reload of its own session's tabs through); every other connection is the person.
+    private func handleBrowserLive(_ request: Request, isTool: Bool) async throws -> Response {
+        guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
+        let origin: BrowserNavigationOrigin = isTool ? .agent : .person
+        switch request {
+        case .browserNavigate(let params): try await browser.navigate(params, origin: origin)
+        case .browserBack(let target): try await browser.back(target, origin: origin)
+        case .browserForward(let target): try await browser.forward(target, origin: origin)
+        case .browserReload(let target): try await browser.reload(target, origin: origin)
+        case .browserGeometry(let params): return .browserViewport(try await browser.geometry(params))
+        case .browserInput(let params): try await browser.input(params)
+        case .browserZoom(let params): try await browser.zoom(params)
+        case .browserControl(let target): try await browser.control(target)
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a browser tab request"))
+        }
+        return .accepted
+    }
+
+    /// `browser.*` requests (`route` hands over only those): open/update here, the live tab requests to
+    /// `handleBrowserLive`. Remote connections reach here only under the tab's session topic (`browserRefusal`).
+    private func handleBrowser(_ request: Request, isTool: Bool) async throws -> Response {
         switch request {
         case .browserOpen(let params):
             return .browserTab(try await manager.openBrowser(params))
@@ -415,7 +452,7 @@ public struct RequestHandler: RequestHandling {
             try await manager.updateBrowser(params)
             return .accepted
         default:
-            return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a browser request"))
+            return try await handleBrowserLive(request, isTool: isTool)
         }
     }
 

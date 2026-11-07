@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 import Testing
 
 @testable import PercolatorCore
@@ -186,5 +187,121 @@ struct BrowserHostInputTests {
             #expect(BrowserHostKeyUnhandled(event: e) == nil, Comment(rawValue: over))
         }
         #expect(BrowserHostKeyUnhandled(event: BrowserHostEvent(event: "title", data: ["code": "6", "chars": "z", "mods": "8"])) == nil)
+    }
+
+    // MARK: args parsing (#319: browser.input carries canonical args)
+
+    @Test func parsingCanonicalArgsGivesTheSameInputBack() throws {
+        let inputs: [BrowserHostInput] = [
+            .key(try .init(down: true, code: 0, chars: "a", charsIgnoring: "a", mods: 8, isRepeat: true)),
+            .key(try .init(down: false, code: 36)),
+            .key(try .init(down: true, code: 0x7A, chars: "\u{F704}", calls: #"[{"op":"insert","s":"a"}]"#)),
+            .mouse(try .init(phase: .down, button: .right, x: 10.5, y: 3, clicks: 2, mods: 1)),
+            .mouse(try .init(phase: .drag, button: .other, x: 0.000001, y: 123456789.25, clicks: 3, mods: 15)),
+            .mouse(try .init(phase: .move, x: 0, y: 0)),
+            .scroll(try .init(x: 1, y: 2, dx: -30, dy: 12.25, precise: true, momentum: .begin, phase: .change, mods: 4)),
+            .scroll(try .init(x: 1, y: 2, momentum: .end, phase: .cancel)),
+            .scroll(try .init(x: 1, y: 2)),
+        ]
+        for input in inputs { #expect(try BrowserHostInput(args: input.args()) == input, "\(input.args())") }
+    }
+
+    /// Explicit defaults and `false` flags parse like omitted ones (only the canonical form is produced by `args()`).
+    @Test func explicitDefaultsParse() throws {
+        let mouse = try BrowserHostInput(args: ["type": "mouse", "phase": "up", "x": "1", "y": "2", "button": "left",
+                                                "clicks": "1", "mods": "0"])
+        #expect(mouse == .mouse(try .init(phase: .up, x: 1, y: 2)))
+        let scroll = try BrowserHostInput(args: ["type": "scroll", "x": "1", "y": "2", "dx": "0", "dy": "0", "precise": "false",
+                                                 "momentum": "none", "phase": "none"])
+        #expect(scroll == .scroll(try .init(x: 1, y: 2)))
+        // Scroll deltas clamp like the payload init.
+        let big = try BrowserHostInput(args: ["type": "scroll", "x": "1", "y": "2", "dx": "-99999", "dy": "99999"])
+        #expect(big == .scroll(try .init(x: 1, y: 2, dx: -10000, dy: 10000)))
+    }
+
+    @Test func hostileArgsAreRefused() {
+        let mouse = ["type": "mouse", "phase": "down", "y": "2"]
+        let refused: [([String: String], BrowserHostInputError)] = [
+            ([:], .malformed("type")),
+            (["type": "touch"], .malformed("type")),
+            (["type": "Mouse", "phase": "down", "x": "1", "y": "2"], .malformed("type")),
+            (["type": "mouse", "phase": "down", "x": "1"], .malformed("y")),
+            (["type": "mouse", "x": "1", "y": "2"], .malformed("phase")),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "extra": "1"], .malformed("extra")),
+            (["type": "mouse", "phase": "hover", "x": "1", "y": "2"], .malformed("phase")),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "button": "middle"], .malformed("button")),
+            (["type": "mouse", "phase": "down", "x": "nan", "y": "2"], .notFinite),
+            (["type": "mouse", "phase": "down", "x": "inf", "y": "2"], .notFinite),
+            (["type": "mouse", "phase": "down", "x": "1e999", "y": "2"], .notFinite),
+            (["type": "mouse", "phase": "down", "x": "-1", "y": "2"], .negativeCoordinate),
+            (["type": "mouse", "phase": "down", "x": String(repeating: "1", count: 65), "y": "2"], .numberTooLong),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "clicks": "4"], .clicksOutOfRange(4)),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "clicks": "0"], .clicksOutOfRange(0)),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "mods": "16"], .modsOutOfRange(16)),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "mods": "x"], .malformed("mods")),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "mods": "300"], .malformed("mods")),
+            (["type": "key", "phase": "down", "code": "60"], .keyCodeNotAllowed(60)),
+            (["type": "key", "phase": "press", "code": "0"], .malformed("phase")),
+            (["type": "key", "phase": "down"], .malformed("code")),
+            (["type": "key", "phase": "down", "code": "65536"], .malformed("code")),
+            (["type": "key", "phase": "down", "code": "0", "repeat": "yes"], .malformed("repeat")),
+            (["type": "key", "phase": "down", "code": "0", "repeat": "TRUE"], .malformed("repeat")),
+            (["type": "key", "phase": "down", "code": "0", "chars": "\u{1B}"], .charsInvalid),
+            (["type": "key", "phase": "down", "code": "0", "chars": String(repeating: "a", count: 17)], .charsTooLong),
+            (["type": "key", "phase": "down", "code": "0", "x": "1"], .malformed("x")),
+            (["type": "scroll", "x": "1", "y": "2", "dx": "0"], .malformed("dy")),
+            (["type": "scroll", "x": "1", "y": "2", "dx": "0", "dy": "nan"], .notFinite),
+            (["type": "scroll", "x": "1", "y": "2", "dx": "0", "dy": "0", "momentum": "cancel"], .malformed("momentum")),
+            (["type": "scroll", "x": "1", "y": "2", "dx": "0", "dy": "0", "phase": "down"], .malformed("phase")),
+            (["type": "scroll", "x": "1", "y": "2", "dx": "0", "dy": "0", "button": "left"], .malformed("button")),
+        ]
+        for (args, error) in refused {
+            #expect(throws: error, "\(args)") { try BrowserHostInput(args: args) }
+        }
+        // Only plain decimal: no sign, exponent, hex, whitespace or empty text (args() never makes one).
+        for bad in ["+1", "1e2", "0x10", " 1", "1 ", "", ".5", "1.", "--1", "1_0", "١"] {
+            var args = mouse
+            args["x"] = bad
+            #expect(throws: BrowserHostInputError.malformed("x"), "\(bad)") { try BrowserHostInput(args: args) }
+        }
+        for bad in ["+1", "-0", "1.0", " 1", "", "0x1", "1e1"] {
+            #expect(throws: BrowserHostInputError.malformed("code"), "\(bad)") {
+                try BrowserHostInput(args: ["type": "key", "phase": "down", "code": bad])
+            }
+            #expect(throws: BrowserHostInputError.malformed("clicks"), "\(bad)") {
+                try BrowserHostInput(args: ["type": "mouse", "phase": "down", "x": "1", "y": "2", "clicks": bad])
+            }
+        }
+        let tooMany = Dictionary(uniqueKeysWithValues: (0..<17).map { ("k\($0)", "v") })
+        #expect(throws: BrowserHostInputError.malformed("too many fields")) { try BrowserHostInput(args: tooMany) }
+        // At the cap, an unknown field is named.
+        var atCap = ["type": "key", "phase": "down", "code": "0"]
+        for i in 0..<13 { atCap["k\(i)"] = "v" }
+        #expect(atCap.count == BrowserHostInput.maxArgs)
+        #expect(throws: BrowserHostInputError.malformed("k0")) { try BrowserHostInput(args: atCap) }
+    }
+
+    /// An unknown field's name is the caller's text and reaches the wire error: echoed cut to 32 bytes, at a character
+    /// boundary.
+    @Test func anUnknownFieldNameIsEchoedShort() {
+        let key = ["type": "key", "phase": "down", "code": "0"]
+        var args = key
+        args[String(repeating: "é", count: 100)] = "v"
+        #expect(throws: BrowserHostInputError.malformed(String(repeating: "é", count: 16) + "…")) { try BrowserHostInput(args: args) }
+        args = key
+        args[String(repeating: "a", count: 31) + "é"] = "v" // 33 bytes: the "é" doesn't fit
+        #expect(throws: BrowserHostInputError.malformed(String(repeating: "a", count: 31) + "…")) { try BrowserHostInput(args: args) }
+        args = key
+        args[String(repeating: "a", count: 32)] = "v"
+        #expect(throws: BrowserHostInputError.malformed(String(repeating: "a", count: 32))) { try BrowserHostInput(args: args) }
+        args = key
+        args[String(repeating: "x", count: 10_000)] = "v"
+        do {
+            _ = try BrowserHostInput(args: args)
+            Issue.record("accepted")
+        } catch {
+            let message = (BrowserService.wireError(error) as? ProtocolError)?.message ?? ""
+            #expect(message.utf8.count < 100, "\(message)")
+        }
     }
 }

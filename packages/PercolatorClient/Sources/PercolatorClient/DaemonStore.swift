@@ -1,3 +1,4 @@
+// swiftlint:disable file_length - the mirror's private session and event state stays in one type
 import Foundation
 import Observation
 import OSLog
@@ -237,6 +238,16 @@ public final class DaemonStore {
 
     private static func byCreation(_ sessions: Dictionary<SessionID, Session>.Values) -> [Session] {
         sessions.sorted { $0.createdAt == $1.createdAt ? $0.id.description < $1.id.description : $0.createdAt < $1.createdAt }
+    }
+
+    /// `browser.tabState` (#319): the tab's full state replaces the mirrored one; a session or tab the mirror doesn't
+    /// hold (yet) is ignored (its next `session.upserted` carries the live state too).
+    private func applyBrowserTabState(_ state: BrowserTabState) {
+        guard var session = sessionStore[state.sessionID], var tabs = session.browserTabs,
+              let index = tabs.firstIndex(where: { $0.id == state.tab.id }) else { return }
+        tabs[index] = state.tab
+        session.browserTabs = tabs
+        setSession(session)
     }
 
     private func setSession(_ session: Session) {
@@ -500,6 +511,7 @@ public final class DaemonStore {
             invitationResult = result
         case .hostAccessUpdated(let access): fullDiskAccess = access.fullDiskAccess
         case .hostSettingsUpdated(let settings): hostSettings = settings
+        case .browserTabState(let state): applyBrowserTabState(state)
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

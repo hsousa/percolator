@@ -19,11 +19,12 @@ public struct ToolScope: Hashable, Sendable {
         Snapshot(projects: [], sessions: snapshot.sessions.filter { $0.id == sessionID })
     }
 
-    /// Whether a hub event reaches a scoped connection: only its own session's upserts. Default deny, so an event kind
-    /// added later stays hidden until allowed here.
+    /// Whether a hub event reaches a scoped connection: its own session's upserts and browser tab states (#319, sent
+    /// without `contextID`). Default deny, so an event kind added later stays hidden until allowed here.
     func admits(_ event: Event) -> Bool {
         switch event {
         case .sessionUpserted(let session): session.id == sessionID
+        case .browserTabState(let state): state.sessionID == sessionID
         default: false
         }
     }

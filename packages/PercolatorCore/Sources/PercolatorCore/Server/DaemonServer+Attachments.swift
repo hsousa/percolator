@@ -59,11 +59,14 @@ extension DaemonServer {
 
     /// Why a `simulator.*` request is refused before it runs, or nil. A remote connection needs the request's session topic
     /// (like `diff.subscribe`); a screenshot's `attachTo` agent must belong to the request's session, for every connection,
-    /// so nothing is captured for an agent of another session.
+    /// so nothing is captured for an agent of another session. Fails closed: one `simulatorSessionID` names no session for
+    /// is `invalidRequest` for every connection.
     static func simulatorRefusal(
         _ request: Request, attachments: AttachmentService?, kind: ConnectionKind, topics: Set<SessionID>
     ) async -> ProtocolError? {
-        guard let session = request.simulatorSessionID else { return nil }
+        guard let session = request.simulatorSessionID else {
+            return ProtocolError(code: .invalidRequest, message: "simulator request without a session")
+        }
         if kind.isRemote, !topics.contains(session) { return notSubscribed(session) }
         guard case .simulatorScreenshot(let params) = request, let agent = params.attachTo else { return nil }
         guard let attachments else { return unavailable }

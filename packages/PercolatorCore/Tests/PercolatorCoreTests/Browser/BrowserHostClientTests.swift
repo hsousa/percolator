@@ -168,6 +168,17 @@ struct BrowserHostClientTests {
         await client.stop()
     }
 
+    /// A scripted reply result reaches the caller (#319: `cdp` answers for `BrowserService` tests).
+    @Test func aScriptedReplyResultReachesTheCaller() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 100, height: 100)
+        fake.reply(for: BrowserHostOp.cdp, ok: true, result: ["r": #"{"value":1}"#])
+        let reply = try await client.send(BrowserHostRequest(op: BrowserHostOp.cdp, tab: "t1", args: ["m": "x"]))
+        #expect(reply.ok && reply.result == ["r": #"{"value":1}"#])
+        await client.stop()
+    }
+
     // 3d
     @Test func replayRefusedByTheHostDropsThatTabAndReportsIt() async throws {
         let fake = FakeBrowserHost()
@@ -244,6 +255,31 @@ struct BrowserHostClientTests {
         _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1"))
         #expect(fake.launchCount == 3)
         #expect(await client.status == .running)
+        await client.stop()
+    }
+
+    /// Each crash publishes a synthesized `host.lost{status}` (no tab): what the dead host reported is stale even when no
+    /// `ready` follows (fused).
+    @Test func eachCrashPublishesHostLost() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        let events = await client.events
+        let lost = Task { () -> [BrowserHostEvent] in
+            var seen: [BrowserHostEvent] = []
+            for await event in events where event.event == BrowserHostEventName.hostLost {
+                seen.append(event)
+                if seen.count == 2 { break }
+            }
+            return seen
+        }
+        try await client.createTab(id: "t1", url: "https://a.example", width: 100, height: 100)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1"))
+        fake.crash()
+        #expect(await eventually { await client.status == .fused })
+        #expect(await lost.value == [BrowserHostEvent(event: BrowserHostEventName.hostLost, data: ["status": "restarting"]),
+                                     BrowserHostEvent(event: BrowserHostEventName.hostLost, data: ["status": "fused"])])
         await client.stop()
     }
 

@@ -29,7 +29,7 @@ import PercolatorProtocol
         #expect(try await store.openBrowser(session: session.id, url: "", region: nil) == tab)
         let update = BrowserUpdateParams(tabID: tab, url: "http://localhost:1/", title: nil)
         try await store.updateBrowser(update)
-        #expect(link.intents == [.browserOpen(BrowserOpenParams(sessionID: session.id, url: "", region: nil)), .browserUpdate(update)])
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [.browserOpen(BrowserOpenParams(sessionID: session.id, url: "", region: nil)), .browserUpdate(update)])
         await store.stop()
     }
 
@@ -42,6 +42,239 @@ import PercolatorProtocol
         await #expect(throws: ProtocolError.self) {
             try await store.openBrowser(session: SessionID(host: Fixtures.host, local: "x"), url: "", region: .side)
         }
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func everyTabHelperSendsItsRequest() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let viewport = BrowserViewport(w: 800, h: 600, scale: 2)
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
+            if case .browserGeometry = request { return .browserViewport(viewport) }
+            return .accepted
+        }
+        let target = BrowserTabTarget(tabID: tab)
+        let geometry = BrowserGeometryParams(tabID: tab, w: 800, h: 600, scale: 2)
+        let input = BrowserInputParams(tabID: tab, args: ["type": "mouse", "phase": "down", "x": "1", "y": "2"])
+        let zoom = BrowserZoomParams(tabID: tab, level: 1)
+        try await store.navigateBrowser(tab, to: "https://b.test/")
+        try await store.browserBack(tab)
+        try await store.browserForward(tab)
+        try await store.browserReload(tab)
+        #expect(try await store.setBrowserGeometry(geometry) == viewport)
+        try await store.sendBrowserInput(input)
+        try await store.zoomBrowser(zoom)
+        try await store.takeBrowserControl(tab)
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [
+            .browserNavigate(BrowserNavigateParams(tabID: tab, url: "https://b.test/")), .browserBack(target), .browserForward(target),
+            .browserReload(target), .browserGeometry(geometry), .browserInput(input), .browserZoom(zoom), .browserControl(target),
+        ])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aWrongAnswerOrARefusalIsThrown() async {
+        let project = Fixtures.project()
+        let tab = BrowserTabID(host: Fixtures.host, local: "b")
+        let (store, _) = await connected(Fixtures.welcome(projects: [project])) { request in
+            if case .browserGeometry = request { return .accepted }
+            return .failure(ProtocolError(code: .browserTaken, message: "taken"))
+        }
+        await #expect(throws: ClientError.unexpectedResponse) {
+            _ = try await store.setBrowserGeometry(BrowserGeometryParams(tabID: tab, w: 1, h: 1))
+        }
+        await #expect(throws: ProtocolError.self) { try await store.browserBack(tab) }
+        await store.stop()
+    }
+
+    // MARK: Session topic (#319: a remote daemon refuses `browser.*` without `sub session:<id>`)
+
+    private static func sessionWithTab() -> (Project, Session, BrowserTabID) {
+        let project = Fixtures.project()
+        var session = Fixtures.session("main", in: project)
+        let tab = BrowserTabID(host: Fixtures.host, local: "b")
+        session.browserTabs = [BrowserTab(id: tab, url: "https://a.test/")]
+        return (project, session, tab)
+    }
+
+    private func remote(_ link: ScriptedLink, joinsTopics: Bool = true) async -> DaemonStore {
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper, joinsTopics: joinsTopics)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        return store
+    }
+
+    /// Every helper, plus the #255 `openBrowser`/`updateBrowser` (`BrowserSync`'s path), holds the topic around its request.
+    @Test(.timeLimit(.minutes(1)))
+    func aRemoteStoreHoldsTheSessionTopicAroundEveryRequest() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let viewport = BrowserViewport(w: 1, h: 1, scale: 1)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { request in
+            switch request {
+            case .browserOpen: .browserTab(tab)
+            case .browserGeometry: .browserViewport(viewport)
+            default: .accepted
+            }
+        })
+        let store = await remote(link)
+        let target = BrowserTabTarget(tabID: tab)
+        let geometry = BrowserGeometryParams(tabID: tab, w: 1, h: 1)
+        let input = BrowserInputParams(tabID: tab, args: ["type": "key"])
+        let zoom = BrowserZoomParams(tabID: tab, level: 0)
+        let update = BrowserUpdateParams(tabID: tab, url: "https://c.test/", title: nil)
+        _ = try await store.openBrowser(session: session.id, url: "", region: nil)
+        try await store.updateBrowser(update)
+        try await store.navigateBrowser(tab, to: "https://b.test/")
+        try await store.browserBack(tab)
+        try await store.browserForward(tab)
+        try await store.browserReload(tab)
+        _ = try await store.setBrowserGeometry(geometry)
+        try await store.sendBrowserInput(input)
+        try await store.zoomBrowser(zoom)
+        try await store.takeBrowserControl(tab)
+        let requests: [Request] = [
+            .browserOpen(BrowserOpenParams(sessionID: session.id, url: "", region: nil)), .browserUpdate(update),
+            .browserNavigate(BrowserNavigateParams(tabID: tab, url: "https://b.test/")), .browserBack(target), .browserForward(target),
+            .browserReload(target), .browserGeometry(geometry), .browserInput(input), .browserZoom(zoom), .browserControl(target),
+        ]
+        #expect(link.intents == requests.flatMap { [.sub(.session(session.id)), $0, .unsub(.session(session.id))] })
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    /// A refused request (thrown `ProtocolError`) and a wrong answer still release the hold.
+    @Test(.timeLimit(.minutes(1)))
+    func theTopicIsReleasedWhenTheRequestThrows() async {
+        let (project, session, tab) = Self.sessionWithTab()
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { request in
+            if case .browserReload = request { return .failure(ProtocolError(code: .browserTaken, message: "taken")) }
+            return .accepted
+        })
+        let store = await remote(link)
+        await #expect(throws: ProtocolError.self) { try await store.browserReload(tab) }
+        await #expect(throws: ClientError.unexpectedResponse) {
+            _ = try await store.setBrowserGeometry(BrowserGeometryParams(tabID: tab, w: 1, h: 1))
+        }
+        let topic = Request.sub(.session(session.id)), untopic = Request.unsub(.session(session.id))
+        #expect(link.intents == [
+            topic, .browserReload(BrowserTabTarget(tabID: tab)), untopic,
+            topic, .browserGeometry(BrowserGeometryParams(tabID: tab, w: 1, h: 1)), untopic,
+        ])
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    /// A transport failure (the link drops mid-request) releases the hold too.
+    @Test(.timeLimit(.minutes(1)))
+    func theTopicIsReleasedWhenTheConnectionDrops() async {
+        let (project, session, tab) = Self.sessionWithTab()
+        let hold = Hold()
+        let link = ScriptedLink(
+            welcome: Fixtures.welcome(projects: [project], sessions: [session]),
+            beforeAnswering: { request in if case .browserReload = request { await hold.arrive() } },
+            throwsAfterDrop: true
+        )
+        let store = await remote(link)
+        let request = Task { try await store.browserReload(tab) }
+        await withDeadline("reload held", {
+            await hold.arrived()
+            #expect(store.topicHolds[session.id] == 1)
+            link.drop()
+            hold.release()
+            await #expect(throws: ClientError.connectionClosed) { try await request.value }
+        }, unpark: { hold.unpark() })
+        #expect(store.topicHolds[session.id] == nil)
+        await store.stop()
+    }
+
+    /// A request whose task is cancelled mid-flight still releases the hold once it returns.
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledRequestReleasesTheTopic() async {
+        let (project, session, tab) = Self.sessionWithTab()
+        let hold = Hold()
+        let link = ScriptedLink(
+            welcome: Fixtures.welcome(projects: [project], sessions: [session]),
+            beforeAnswering: { request in if case .browserReload = request { await hold.arrive() } }
+        )
+        let store = await remote(link)
+        let request = Task { try await store.browserReload(tab) }
+        await withDeadline("reload held", {
+            await hold.arrived()
+            request.cancel()
+            hold.release()
+            _ = await request.result
+        }, unpark: { hold.unpark() })
+        #expect(link.intents == [.sub(.session(session.id)), .browserReload(BrowserTabTarget(tabID: tab)), .unsub(.session(session.id))])
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    /// Two requests in flight on one session share one hold: one `sub`, one `unsub` after the last answer.
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentRequestsShareTheTopic() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let hold = Hold()
+        let link = ScriptedLink(
+            welcome: Fixtures.welcome(projects: [project], sessions: [session]),
+            beforeAnswering: { request in if case .browserReload = request { await hold.arrive() } }
+        )
+        let store = await remote(link)
+        let first = Task { try await store.browserReload(tab) }
+        try await withDeadline("reload held", {
+            await hold.arrived()
+            try await store.browserBack(tab)
+            #expect(store.topicHolds[session.id] == 1)
+            hold.release()
+            try await first.value
+        }, unpark: { hold.unpark() })
+        let target = BrowserTabTarget(tabID: tab)
+        #expect(link.intents == [.sub(.session(session.id)), .browserReload(target), .browserBack(target), .unsub(.session(session.id))])
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    /// A topic something else holds already (a session model) sends no `sub`/`unsub`, and stays held.
+    @Test(.timeLimit(.minutes(1)))
+    func aTopicHeldAlreadyIsNotResent() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]))
+        let store = await remote(link)
+        await store.followSession(session.id)
+        try await store.browserReload(tab)
+        #expect(link.intents == [.sub(.session(session.id)), .browserReload(BrowserTabTarget(tabID: tab))])
+        #expect(store.topicHolds[session.id] == 1)
+        await store.stop()
+    }
+
+    /// This Mac's store (`joinsTopics: false`) sends no topic requests, and keeps no hold after.
+    @Test(.timeLimit(.minutes(1)))
+    func aLocalStoreSendsNoTopic() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]))
+        let store = await remote(link, joinsTopics: false)
+        try await store.browserReload(tab)
+        try await store.updateBrowser(BrowserUpdateParams(tabID: tab, url: "https://c.test/", title: nil))
+        #expect(link.intents == [
+            .browserReload(BrowserTabTarget(tabID: tab)), .browserUpdate(BrowserUpdateParams(tabID: tab, url: "https://c.test/", title: nil)),
+        ])
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    /// A tab the mirror doesn't know (no session to hold): sent plain, the daemon answers.
+    @Test(.timeLimit(.minutes(1)))
+    func anUnknownTabIsSentWithoutATopic() async throws {
+        let (project, session, _) = Self.sessionWithTab()
+        let other = BrowserTabID(host: Fixtures.host, local: "unknown")
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]))
+        let store = await remote(link)
+        let update = BrowserUpdateParams(tabID: other, url: "https://c.test/", title: nil)
+        try await store.updateBrowser(update)
+        try await store.browserReload(other)
+        #expect(link.intents == [.browserUpdate(update), .browserReload(BrowserTabTarget(tabID: other))])
+        #expect(store.topicHolds.isEmpty)
         await store.stop()
     }
 }

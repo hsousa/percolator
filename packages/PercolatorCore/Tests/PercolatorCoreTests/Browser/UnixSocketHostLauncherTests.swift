@@ -286,6 +286,19 @@ struct UnixSocketHostLauncherTests {
         await Self.expectUnavailable { _ = try await launcher.launch() }
     }
 
+    /// The spawn itself fails (executable, but its interpreter is missing): `.unavailable`, and no pid record for the
+    /// next start's reap.
+    @Test func aFailedSpawnLeavesNoPidRecord() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try Data("#!/nonexistent/interpreter\n".utf8).write(to: rig.executable)
+        let launcher = rig.launcher(timeout: .seconds(2))
+        await Self.expectUnavailable { _ = try await launcher.launch() }
+        #expect(FileManager.default.fileExists(atPath: rig.runDirectory.path), "the spawn was attempted")
+        #expect(!FileManager.default.fileExists(atPath: launcher.pidFileURL.path))
+        #expect(rig.text("spawns") == nil, "nothing ran")
+    }
+
     @Test func unavailableWhenTheSocketPathIsTooLong() async throws {
         let rig = try Rig()
         defer { rig.remove() }

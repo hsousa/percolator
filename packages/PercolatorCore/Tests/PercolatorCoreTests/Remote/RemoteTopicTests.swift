@@ -8,8 +8,10 @@ import PercolatorProtocol
 struct FakeSessions: SessionResolving {
     var agents: [AgentID: SessionID] = [:]
     var terminals: [TerminalID: SessionID] = [:]
+    var browserTabs: [BrowserTabID: SessionID] = [:]
     func sessionID(forAgent agent: AgentID) async -> SessionID? { agents[agent] }
     func sessionID(forTerminal terminal: TerminalID) async -> SessionID? { terminals[terminal] }
+    func sessionID(forBrowserTab tab: BrowserTabID) async -> SessionID? { browserTabs[tab] }
 }
 
 /// Attaches any terminal listed in `known`; counts attaches and detaches.

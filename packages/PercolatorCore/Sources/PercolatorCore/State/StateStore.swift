@@ -263,6 +263,10 @@ public actor StateStore {
         sessionsByID.values.first { $0.terminals.contains { $0.id == id } }
     }
 
+    public func session(containingBrowserTab id: BrowserTabID) -> Session? {
+        sessionsByID.values.first { $0.browserTabs?.contains { $0.id == id } == true }
+    }
+
     /// Every session's id, unordered.
     var sessionIDs: [SessionID] { Array(sessionsByID.keys) }
 
@@ -299,10 +303,11 @@ public actor StateStore {
     private func save(_ session: Session) throws {
         guard projectsByID[session.projectID] != nil else { throw StateError.unknownProject(session.projectID) }
         let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != session.id }
-        // `git` is derived (GitStatusService recomputes it): never written to disk.
+        // `git` (GitStatusService recomputes it) and browser tabs' live fields (#319) are derived: never written to disk.
         let sessions = (siblings + [session]).sorted(by: Self.createdFirst).map { stored in
             var stored = stored
             stored.git = nil
+            stored.browserTabs = stored.browserTabs?.map(\.withoutLive)
             return stored
         }
         try write(SessionsFile(version: Self.schemaVersion, sessions: sessions), to: sessionsFile(session.projectID))
@@ -498,7 +503,7 @@ public actor StateStore {
     /// published when nothing changed. Unknown tab `notFound`; archived session `invalidRequest`.
     @discardableResult
     public func updateBrowserTab(_ params: BrowserUpdateParams) throws -> Session {
-        guard let current = sessionsByID.values.first(where: { $0.browserTabs?.contains { $0.id == params.tabID } == true }) else {
+        guard let current = session(containingBrowserTab: params.tabID) else {
             throw ProtocolError(code: .notFound, message: "No such browser tab \(params.tabID)")
         }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
@@ -507,6 +512,32 @@ public actor StateStore {
         try save(updated)
         hub.publish(.sessionUpserted(updated))
         return updated
+    }
+
+    /// Sets a browser tab's live fields in memory (#319) and publishes `browser.tabState` when they changed (returning
+    /// it). Never writes a file. Unknown tab, no change, or anything but a clear on an archived session: nil.
+    @discardableResult
+    func setBrowserLive(_ id: BrowserTabID, _ mutate: @Sendable (inout BrowserLiveState) -> Void) -> BrowserTabState? {
+        guard var session = session(containingBrowserTab: id), var tabs = session.browserTabs,
+              let index = tabs.firstIndex(where: { $0.id == id }) else { return nil }
+        var live = tabs[index].live
+        mutate(&live)
+        guard live != tabs[index].live else { return nil }
+        if session.status == .archived, live != .none { return nil }
+        tabs[index].live = live
+        session.browserTabs = tabs
+        sessionsByID[session.id] = session
+        let state = BrowserTabState(sessionID: session.id, tab: tabs[index])
+        hub.publish(.browserTabState(state))
+        return state
+    }
+
+    /// Every tab of the session back to no live state (#319: its host tabs are gone), one `browser.tabState` per tab
+    /// that had some.
+    func clearBrowserLive(in id: SessionID) {
+        for tab in sessionsByID[id]?.browserTabs ?? [] where tab.live != .none {
+            setBrowserLive(tab.id) { $0 = .none }
+        }
     }
 
     /// `simulator.openTab` (#290): adds the tab (or reuses the session's tab already on `udid`), places and shows it, then

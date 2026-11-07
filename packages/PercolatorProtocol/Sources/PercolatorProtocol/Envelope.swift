@@ -1,3 +1,4 @@
+// swiftlint:disable file_length - the Request/Response/Event wire coding is one exhaustive table per direction
 import Foundation
 
 public enum Request: Sendable, Equatable {
@@ -39,6 +40,17 @@ public enum Request: Sendable, Equatable {
     case browserOpen(BrowserOpenParams)
     /// `browser.update`: a client reports a committed main-frame navigation or the page's title; answered `.accepted`. Added in 46.
     case browserUpdate(BrowserUpdateParams)
+    /// Browser host tab requests (#319), added in 69. Each names its tab; `browser.geometry` answers `.browserViewport`,
+    /// the rest `.accepted`. Gated like `simulator.*` (remote: the tab's session topic).
+    case browserNavigate(BrowserNavigateParams)
+    case browserBack(BrowserTabTarget)
+    case browserForward(BrowserTabTarget)
+    case browserReload(BrowserTabTarget)
+    case browserGeometry(BrowserGeometryParams)
+    case browserInput(BrowserInputParams)
+    case browserZoom(BrowserZoomParams)
+    /// A person takes the tab over from an agent (its next call fails `browserTaken`).
+    case browserControl(BrowserTabTarget)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -186,6 +198,14 @@ public enum Request: Sendable, Equatable {
         case .sessionMarkSeen: "session.markSeen"
         case .browserOpen: "browser.open"
         case .browserUpdate: "browser.update"
+        case .browserNavigate: "browser.navigate"
+        case .browserBack: "browser.back"
+        case .browserForward: "browser.forward"
+        case .browserReload: "browser.reload"
+        case .browserGeometry: "browser.geometry"
+        case .browserInput: "browser.input"
+        case .browserZoom: "browser.zoom"
+        case .browserControl: "browser.control"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -302,6 +322,12 @@ public enum Request: Sendable, Equatable {
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
         case .browserOpen(let params): try container.encode(params, forKey: key)
         case .browserUpdate(let params): try container.encode(params, forKey: key)
+        case .browserNavigate(let params): try container.encode(params, forKey: key)
+        case .browserBack(let target), .browserForward(let target), .browserReload(let target), .browserControl(let target):
+            try container.encode(target, forKey: key)
+        case .browserGeometry(let params): try container.encode(params, forKey: key)
+        case .browserInput(let params): try container.encode(params, forKey: key)
+        case .browserZoom(let params): try container.encode(params, forKey: key)
         case .agentPrompt(let params): try container.encode(params, forKey: key)
         case .agentInterrupt(let params): try container.encode(params, forKey: key)
         case .agentRespond(let params): try container.encode(params, forKey: key)
@@ -374,6 +400,7 @@ public enum Request: Sendable, Equatable {
         }
     }
 
+    // swiftlint:disable:next function_body_length - one arm per request method
     static func decode<K: CodingKey>(method: String, from container: KeyedDecodingContainer<K>, key: K) throws -> Request {
         switch method {
         case "hello": .hello(try container.decode(Hello.self, forKey: key))
@@ -400,6 +427,14 @@ public enum Request: Sendable, Equatable {
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
         case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))
         case "browser.update": .browserUpdate(try container.decode(BrowserUpdateParams.self, forKey: key))
+        case "browser.navigate": .browserNavigate(try container.decode(BrowserNavigateParams.self, forKey: key))
+        case "browser.back": .browserBack(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.forward": .browserForward(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.reload": .browserReload(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.geometry": .browserGeometry(try container.decode(BrowserGeometryParams.self, forKey: key))
+        case "browser.input": .browserInput(try container.decode(BrowserInputParams.self, forKey: key))
+        case "browser.zoom": .browserZoom(try container.decode(BrowserZoomParams.self, forKey: key))
+        case "browser.control": .browserControl(try container.decode(BrowserTabTarget.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
@@ -534,6 +569,8 @@ public enum Response: Sendable, Equatable {
     case simulatorTab(SimulatorTabID)
     /// `simulator.uiTree`'s answer. Added in 68 (#291).
     case simulatorUITree(SimulatorUITree)
+    /// browser.geometry's answer: the viewport the host applied. Added in 69 (#319).
+    case browserViewport(BrowserViewport)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -604,6 +641,7 @@ public enum Response: Sendable, Equatable {
         case .simulatorAttached(let value): try put("simulatorAttached", value)
         case .simulatorTab(let value): try put("simulatorTab", value)
         case .simulatorUITree(let value): try put("simulatorUITree", value)
+        case .browserViewport(let value): try put("browserViewport", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -660,6 +698,7 @@ public enum Response: Sendable, Equatable {
         case "simulatorAttached": .simulatorAttached(try container.decode(SimulatorAttached.self, forKey: key))
         case "simulatorTab": .simulatorTab(try container.decode(SimulatorTabID.self, forKey: key))
         case "simulatorUITree": .simulatorUITree(try container.decode(SimulatorUITree.self, forKey: key))
+        case "browserViewport": .browserViewport(try container.decode(BrowserViewport.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
@@ -731,6 +770,9 @@ public enum Event: Sendable, Equatable {
     /// The host's settings (`Snapshot.hostSettings`), pushed whenever they change (a `host.setSetting`, or a re-resolve on a non-tool hello). Carries
     /// state: the whole new value, which a client applies to its `Snapshot.hostSettings`. Added in 65 (#212).
     case hostSettingsUpdated(HostSettings)
+    /// One browser tab's full state (persisted + live), pushed whenever its live state changes; newest wins per tab.
+    /// `contextID` only to local, non-tool connections. Added in 69 (#319).
+    case browserTabState(BrowserTabState)
 
     public var name: String {
         switch self {
@@ -754,6 +796,7 @@ public enum Event: Sendable, Equatable {
         case .daemonStopping: "daemon.stopping"
         case .hostAccessUpdated: "host.access"
         case .hostSettingsUpdated: "host.settings"
+        case .browserTabState: "browser.tabState"
         }
     }
 
@@ -780,6 +823,7 @@ public enum Event: Sendable, Equatable {
         case .daemonStopping(let notice): try container.encode(notice, forKey: key)
         case .hostAccessUpdated(let access): try container.encode(access, forKey: key)
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
+        case .browserTabState(let state): try container.encode(state, forKey: key)
         }
     }
 
@@ -805,6 +849,7 @@ public enum Event: Sendable, Equatable {
         case "daemon.stopping": .daemonStopping(try container.decode(DaemonStopping.self, forKey: key))
         case "host.access": .hostAccessUpdated(try container.decode(HostAccess.self, forKey: key))
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
+        case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

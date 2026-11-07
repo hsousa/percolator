@@ -24,6 +24,9 @@ public enum BrowserHostInputError: Error, Sendable, Equatable {
     /// `calls` over the host's limits: whole JSON text over `maxCallsBytes`, more than `maxCalls` calls, or a call's
     /// `s` over `maxCallTextUTF16` UTF-16 units.
     case callsTooLong
+    /// A field missing, unknown or not in its form (#319, `init(args:)`); carries its name ("too many fields" over
+    /// `maxArgs`).
+    case malformed(String)
 }
 
 /// One Person-path `input` description for the host (`BrowserHostOp.input`, #341): never raw event bytes, the host builds
@@ -241,6 +244,144 @@ public enum BrowserHostInput: Sendable, Equatable {
         if whole.isEmpty { whole = "0" }
         return (negative ? "-" : "") + whole + (fraction.isEmpty ? "" : "." + fraction)
     }
+}
+
+extension BrowserHostInput {
+    /// Most fields a `browser.input` args map may carry (a key description has 8).
+    public static let maxArgs = 16
+
+    /// The inverse of `args()` (#319: `browser.input` carries canonical args from a viewer). A missing required field, an
+    /// unknown one, a value not in its form (numbers: plain decimal as `args()` writes them; integers: digits only; flags
+    /// `true`/`false`), or anything the payload inits refuse throws; omitted optional fields take `args()`'s defaults.
+    public init(args: [String: String]) throws {
+        guard args.count <= Self.maxArgs else { throw BrowserHostInputError.malformed("too many fields") }
+        var fields = InputFields(remaining: args)
+        switch try fields.take("type") {
+        case "key":
+            let phase = try fields.take("phase")
+            guard phase == "down" || phase == "up" else { throw BrowserHostInputError.malformed("phase") }
+            let code = try fields.integer("code", as: UInt16.self)
+            let chars = fields.optional("chars") ?? ""
+            let charsIgnoring = fields.optional("charsIgnoring") ?? ""
+            let mods = try fields.mods()
+            let isRepeat = try fields.flag("repeat")
+            let calls = fields.optional("calls")
+            try fields.finish()
+            self = .key(try Key(down: phase == "down", code: code, chars: chars, charsIgnoring: charsIgnoring, mods: mods,
+                                isRepeat: isRepeat, calls: calls))
+        case "mouse":
+            guard let phase = MousePhase(rawValue: try fields.take("phase")) else { throw BrowserHostInputError.malformed("phase") }
+            let x = try fields.number("x")
+            let y = try fields.number("y")
+            let button = try fields.value("button", default: MouseButton.left)
+            let clicks = try fields.optionalInteger("clicks", as: Int.self) ?? 1
+            let mods = try fields.mods()
+            try fields.finish()
+            self = .mouse(try Mouse(phase: phase, button: button, x: x, y: y, clicks: clicks, mods: mods))
+        case "scroll":
+            let x = try fields.number("x")
+            let y = try fields.number("y")
+            let dx = try fields.number("dx", allowsNegative: true)
+            let dy = try fields.number("dy", allowsNegative: true)
+            let precise = try fields.flag("precise")
+            let momentum = try fields.value("momentum", default: ScrollMomentum.none)
+            let phase = try fields.value("phase", default: ScrollPhase.none)
+            let mods = try fields.mods()
+            try fields.finish()
+            self = .scroll(try Scroll(x: x, y: y, dx: dx, dy: dy, precise: precise, momentum: momentum, phase: phase, mods: mods))
+        default:
+            throw BrowserHostInputError.malformed("type")
+        }
+    }
+}
+
+/// `BrowserHostInput.init(args:)`'s cursor: every field taken once, leftovers refused.
+private struct InputFields {
+    var remaining: [String: String]
+
+    mutating func take(_ key: String) throws -> String {
+        guard let value = remaining.removeValue(forKey: key) else { throw BrowserHostInputError.malformed(key) }
+        return value
+    }
+
+    mutating func optional(_ key: String) -> String? { remaining.removeValue(forKey: key) }
+
+    mutating func value<T: RawRepresentable<String>>(_ key: String, default fallback: T) throws -> T {
+        guard let raw = optional(key) else { return fallback }
+        guard let value = T(rawValue: raw) else { throw BrowserHostInputError.malformed(key) }
+        return value
+    }
+
+    /// Plain decimal (`-`? digits, optional `.` digits), the form `args()` writes; negatives only where `allowsNegative`
+    /// (coordinates are checked by the payload inits too). Non-finite text (`nan`, `inf`, an overflowing exponent) is
+    /// `.notFinite`, as for a constructed payload.
+    mutating func number(_ key: String, allowsNegative: Bool = false) throws -> Double {
+        let text = try take(key)
+        guard text.utf8.count <= BrowserHostInput.maxArgBytes else { throw BrowserHostInputError.numberTooLong }
+        guard let value = Double(text) else { throw BrowserHostInputError.malformed(key) }
+        guard value.isFinite else { throw BrowserHostInputError.notFinite }
+        if !allowsNegative, value < 0 { throw BrowserHostInputError.negativeCoordinate }
+        guard Self.isPlainDecimal(text) else { throw BrowserHostInputError.malformed(key) }
+        return value
+    }
+
+    mutating func integer<T: FixedWidthInteger>(_ key: String, as type: T.Type) throws -> T {
+        guard let value = Self.digits(try take(key), as: type) else { throw BrowserHostInputError.malformed(key) }
+        return value
+    }
+
+    mutating func optionalInteger<T: FixedWidthInteger>(_ key: String, as type: T.Type) throws -> T? {
+        guard let text = optional(key) else { return nil }
+        guard let value = Self.digits(text, as: type) else { throw BrowserHostInputError.malformed(key) }
+        return value
+    }
+
+    mutating func mods() throws -> UInt8 { try optionalInteger("mods", as: UInt8.self) ?? 0 }
+
+    mutating func flag(_ key: String) throws -> Bool {
+        switch optional(key) {
+        case nil, "false": false
+        case "true": true
+        default: throw BrowserHostInputError.malformed(key)
+        }
+    }
+
+    func finish() throws {
+        if let extra = remaining.keys.sorted().first { throw BrowserHostInputError.malformed(Self.shortName(extra)) }
+    }
+
+    /// Longest name an error echoes (an unknown field's name is the caller's text, and the error reaches the wire).
+    static let maxEchoedNameBytes = 32
+
+    /// `name` cut at a character boundary to at most `maxEchoedNameBytes` UTF-8 bytes, "…" appended when cut.
+    static func shortName(_ name: String) -> String {
+        guard name.utf8.count > maxEchoedNameBytes else { return name }
+        var kept = ""
+        for character in name {
+            guard kept.utf8.count + character.utf8.count <= maxEchoedNameBytes else { break }
+            kept.append(character)
+        }
+        return kept + "…"
+    }
+
+    /// ASCII digits only (no sign, no space), within `T`.
+    private static func digits<T: FixedWidthInteger>(_ text: String, as: T.Type) -> T? {
+        guard !text.isEmpty, text.utf8.count <= BrowserHostInput.maxArgBytes, text.utf8.allSatisfy(isDigit) else { return nil }
+        return T(text)
+    }
+
+    private static func isPlainDecimal(_ text: String) -> Bool {
+        var bytes = Substring(text).utf8[...]
+        if bytes.first == UInt8(ascii: "-") { bytes = bytes.dropFirst() }
+        let whole = bytes.prefix(while: isDigit)
+        guard !whole.isEmpty else { return false }
+        let rest = bytes.dropFirst(whole.count)
+        guard let dot = rest.first else { return true }
+        let fraction = rest.dropFirst()
+        return dot == UInt8(ascii: ".") && !fraction.isEmpty && fraction.allSatisfy(isDigit)
+    }
+
+    private static func isDigit(_ byte: UInt8) -> Bool { byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") }
 }
 
 extension BrowserHostRequest {

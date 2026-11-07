@@ -5,14 +5,74 @@ extension DaemonStore {
     /// `browser.open` (#255): a new tab (`url` empty) or the session's tab already on `url`, in `region` (nil: the
     /// daemon's default, side). Plain request: the tab arrives with the session's event; the answer is its id.
     public func openBrowser(session: SessionID, url: String, region: LayoutRegion?) async throws -> BrowserTabID {
-        guard case .browserTab(let id) = try await send(.browserOpen(BrowserOpenParams(sessionID: session, url: url, region: region))) else {
-            throw ClientError.unexpectedResponse
-        }
+        let response = try await sendBrowser(.browserOpen(BrowserOpenParams(sessionID: session, url: url, region: region)), session: session)
+        guard case .browserTab(let id) = response else { throw ClientError.unexpectedResponse }
         return id
     }
 
     /// `browser.update` (#255): a navigation this client committed, or the page's title (`BrowserSync` decides when).
     public func updateBrowser(_ params: BrowserUpdateParams) async throws {
-        guard case .accepted = try await send(.browserUpdate(params)) else { throw ClientError.unexpectedResponse }
+        try await sendAccepted(.browserUpdate(params), tab: params.tabID)
+    }
+
+    /// Browser host tab requests (#319). Plain requests: state comes back as `browser.tabState` / `session.upserted`.
+    public func navigateBrowser(_ tab: BrowserTabID, to url: String) async throws {
+        try await sendAccepted(.browserNavigate(BrowserNavigateParams(tabID: tab, url: url)), tab: tab)
+    }
+
+    public func browserBack(_ tab: BrowserTabID) async throws {
+        try await sendAccepted(.browserBack(BrowserTabTarget(tabID: tab)), tab: tab)
+    }
+
+    public func browserForward(_ tab: BrowserTabID) async throws {
+        try await sendAccepted(.browserForward(BrowserTabTarget(tabID: tab)), tab: tab)
+    }
+
+    public func browserReload(_ tab: BrowserTabID) async throws {
+        try await sendAccepted(.browserReload(BrowserTabTarget(tabID: tab)), tab: tab)
+    }
+
+    /// The viewport the host applied (it rounds the size).
+    public func setBrowserGeometry(_ params: BrowserGeometryParams) async throws -> BrowserViewport {
+        let response = try await sendBrowser(.browserGeometry(params), session: browserSession(of: params.tabID))
+        guard case .browserViewport(let viewport) = response else { throw ClientError.unexpectedResponse }
+        return viewport
+    }
+
+    public func sendBrowserInput(_ params: BrowserInputParams) async throws {
+        try await sendAccepted(.browserInput(params), tab: params.tabID)
+    }
+
+    public func zoomBrowser(_ params: BrowserZoomParams) async throws {
+        try await sendAccepted(.browserZoom(params), tab: params.tabID)
+    }
+
+    /// The person takes the tab over from an agent (`browserTaken` for its next call).
+    public func takeBrowserControl(_ tab: BrowserTabID) async throws {
+        try await sendAccepted(.browserControl(BrowserTabTarget(tabID: tab)), tab: tab)
+    }
+
+    /// The mirrored session holding `tab` (nil: unknown here; sent without a topic, the daemon answers). Internal for tests.
+    func browserSession(of tab: BrowserTabID) -> SessionID? {
+        sessionsByID.values.first { $0.browserTabs?.contains { $0.id == tab } == true }?.id
+    }
+
+    private func sendAccepted(_ request: Request, tab: BrowserTabID) async throws {
+        guard case .accepted = try await sendBrowser(request, session: browserSession(of: tab)) else { throw ClientError.unexpectedResponse }
+    }
+
+    /// The daemon admits a remote connection's `browser.*` only under the session's topic (#319): held for the request
+    /// (counted: no `sub`/`unsub` while another hold has it; local stores send none), released on every exit.
+    private func sendBrowser(_ request: Request, session: SessionID?) async throws -> Response {
+        guard let session else { return try await send(request) }
+        await followSession(session)
+        do {
+            let response = try await send(request)
+            await unfollowSession(session)
+            return response
+        } catch {
+            await unfollowSession(session)
+            throw error
+        }
     }
 }

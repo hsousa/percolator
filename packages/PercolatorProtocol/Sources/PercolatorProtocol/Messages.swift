@@ -402,6 +402,11 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// before its `simulator.attach`, or after its hold was dropped: detach/shutdown/erase elsewhere). Attaching
         /// again and retrying recovers.
         case simulatorNotAttached
+        /// Added in 69 (#319): no browser host (not installed, launch failed, crashed or stopped), its crash fuse
+        /// tripped, or the host's live-tab limit is reached.
+        case browserUnavailable
+        /// Added in 69 (#319): a person took the tab over since the agent's last call; re-read the page, then retry.
+        case browserTaken
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

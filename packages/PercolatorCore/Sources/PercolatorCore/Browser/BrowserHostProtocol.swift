@@ -125,4 +125,7 @@ public enum BrowserHostEventName {
     /// Synthesized by `BrowserHostClient` (never sent by the host): a tracked tab whose replay `tab.create` the new host
     /// refused is forgotten, `{reason: <reply code>}` (e.g. `blocked`: an agent tab on a loopback URL).
     public static let tabDropped = "tab.dropped"
+    /// Synthesized by `BrowserHostClient` (never sent by the host): the host crashed or failed to launch, `{status:
+    /// restarting|fused}`; no tab id. What it reported (context ids, loading) is gone with it; `ready` follows a relaunch.
+    public static let hostLost = "host.lost"
 }

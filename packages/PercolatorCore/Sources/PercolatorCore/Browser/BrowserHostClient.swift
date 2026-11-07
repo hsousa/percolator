@@ -469,6 +469,7 @@ actor BrowserHostClient {
             state = .restarting
             restartNotBefore = ContinuousClock.now.advanced(by: restartDelay)
         }
+        publish(BrowserHostEvent(event: BrowserHostEventName.hostLost, data: ["status": state == .fused ? "fused" : "restarting"]))
     }
 
     private func armIdleIfEmpty() {

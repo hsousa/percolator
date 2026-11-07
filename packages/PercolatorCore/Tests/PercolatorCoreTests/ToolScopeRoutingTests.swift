@@ -58,6 +58,45 @@ import PercolatorProtocol
         #expect(await rig.f.store.session(rig.other.id)?.browserTabs == nil)
     }
 
+    /// The read loop's `browser.` arm keys on `browserTarget` (#319): every `browser.*` request must name one, and no
+    /// other request may.
+    @Test func everyBrowserRequestNamesItsTarget() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let samples = Self.samples(rig)
+        let browser = samples.filter { $0.method.hasPrefix("browser.") }
+        #expect(browser.count == 10)
+        for request in browser { #expect(request.browserTarget != nil, "\(request.method)") }
+        for request in samples where !request.method.hasPrefix("browser.") { #expect(request.browserTarget == nil, "\(request.method)") }
+    }
+
+    /// #319: a tool may navigate/back/forward/reload a tab its own session holds now; geometry, input, zoom, control
+    /// and update are the person's. No browser service in this rig: allowed ones fail as unavailable, not as denied.
+    @Test func ownTabHistoryRequestsPassTheScopeTheRestAreDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let tab = try await openTab(rig, in: rig.mine)
+        let allowed: Set<String> = ["browser.navigate", "browser.back", "browser.forward", "browser.reload"]
+        for request in Self.browserTabSamples(tab) + [.browserUpdate(BrowserUpdateParams(tabID: tab, url: "http://localhost:1/"))] {
+            let response = await scoped(rig, request)
+            if allowed.contains(request.method) {
+                guard case .failure(let error) = response else { Issue.record("\(request.method): \(response)"); continue }
+                #expect(error.code == .browserUnavailable, "\(request.method)")
+            } else {
+                expectDenied(response, "\(request.method)")
+            }
+        }
+    }
+
+    @Test func anotherSessionsOrAnUnknownTabIsDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let theirs = try await openTab(rig, in: rig.other)
+        for tab in [theirs, BrowserTabID(host: ManagerFixture.host, local: "ghost")] {
+            for request in Self.browserTabSamples(tab) { expectDenied(await scoped(rig, request), "\(request.method)") }
+        }
+    }
+
     @Test func closingItsOwnBrowserTabsIsAllowed() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
@@ -314,7 +353,7 @@ import PercolatorProtocol
             .portOpen(PortOpenParams(port: 80)),
             .portClose(PortCloseParams(streamID: 0x8000_0001)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
-        ] + simulatorSamples(rig.other.id, agent: nil)
+        ] + simulatorSamples(rig.other.id, agent: nil) + browserTabSamples(BrowserTabID(host: host, local: "b"))
     }
 
     /// Every `simulator.*` request kind once, naming `session` (`attachTo` = `agent`).
@@ -350,7 +389,18 @@ import PercolatorProtocol
         "simulator.openTab",
     ]
 
-    static let kindCount = 111
+    static let kindCount = 119
+
+    /// Every `browser.*` tab request once (#319), on `tab`.
+    static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
+        let target = BrowserTabTarget(tabID: tab)
+        return [
+            .browserNavigate(BrowserNavigateParams(tabID: tab, url: "http://localhost:1/")), .browserBack(target), .browserForward(target),
+            .browserReload(target), .browserGeometry(BrowserGeometryParams(tabID: tab, w: 800, h: 600)),
+            .browserInput(BrowserInputParams(tabID: tab, args: ["type": "mouse", "phase": "move", "x": "1", "y": "1"])),
+            .browserZoom(BrowserZoomParams(tabID: tab, level: 1)), .browserControl(target),
+        ]
+    }
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -467,6 +517,14 @@ import PercolatorProtocol
         case .simulatorUITree: 108
         case .simulatorApp: 109
         case .simulatorText: 110
+        case .browserNavigate: 111
+        case .browserBack: 112
+        case .browserForward: 113
+        case .browserReload: 114
+        case .browserGeometry: 115
+        case .browserInput: 116
+        case .browserZoom: 117
+        case .browserControl: 118
         }
     }
 }

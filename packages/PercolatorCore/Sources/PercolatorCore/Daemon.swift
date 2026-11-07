@@ -111,6 +111,8 @@ public final class Daemon: Sendable {
     let simulatorLanes: SimulatorLanes
     /// Internal for tests. Pushed simulator state per session (#290); the drain stops it.
     let simulatorStates: SimulatorStateHub
+    /// Internal for tests. The browser service (#319); the drain stops it.
+    let browser: BrowserService
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
@@ -204,19 +206,11 @@ public final class Daemon: Sendable {
         simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
         frameEncoderFactory: @escaping FrameEncoderFactory = { VideoToolboxEncoder() },
         /// Test seam: the simulator state hub's poll interval (tests that subscribe pass an hour so it never polls).
-        simulatorStatePollInterval: Duration = .seconds(2)
+        simulatorStatePollInterval: Duration = .seconds(2),
+        /// Test seam: the browser host app (`BrowserHostLocation.locate()`; nil = not installed).
+        browserApp: () -> URL? = { BrowserHostLocation.locate() }
     ) async throws {
-        // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
-        let socketPath = paths.socket.path
-        let socketBytes = socketPath.utf8.count
-        guard socketBytes <= PercolatorHome.maxSocketPathBytes else {
-            throw DaemonError.socketPathTooLong(path: socketPath, bytes: socketBytes, limit: PercolatorHome.maxSocketPathBytes)
-        }
-        try paths.createRoot()
-        // Before any state I/O: a second daemon must fail without touching anything.
-        let instanceLock = try SingleInstanceLock(path: paths.lockFile.path)
-        try paths.createDirectories()
-        let hostID = try HostIdentity.loadOrCreate(paths: paths)
+        let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
         try await store.load()
@@ -268,9 +262,6 @@ public final class Daemon: Sendable {
             await diffs.forget(ids)
             await gitStatusService.forget(ids)
         }
-        let accountsBinary: AccountService.BinaryResolver = {
-            accountsProvider.resolveBinary(config: loader.load(repositoryRoot: nil).config, environment: await base())
-        }
         let probers = DaemonProbers(
             accounts: CatalogProber(
                 enabled: catalogProbe, provider: accountsProvider, timeout: catalogProbeTimeout, registry: registry, accounts: accounts,
@@ -284,15 +275,9 @@ public final class Daemon: Sendable {
                 manager: manager, accounts: accounts, store: store, loader: loader, base: base, home: paths.root, registry: registry,
                 providers: providers
             ) : nil
-        let providerLaunches = Self.providerLaunches(providers: providers, except: accountsProvider.id, loader: loader, base: base)
-        let accountService = AccountService(
-            store: accounts, state: store, sessions: manager,
-            logins: AccountLoginService(store: accounts, binary: accountsBinary, environment: base, registry: registry, scratchDirectory: loginScratch),
-            providerLogins: Self.providerLogins(launches: providerLaunches, accounts: accounts, registry: registry),
-            identitySources: Self.identitySources(launches: providerLaunches),
-            binary: accountsBinary, environment: base, hostCache: hostCache,
-            onSignedIn: { id, provider in await probers.afterSignIn(id, provider: provider) }, provider: accountsProvider,
-            systemProviders: providers.ids, readsSystemStatus: systemAccountStatus, registry: registry
+        let accountService = Self.makeAccountService(
+            accounts: accounts, store: store, manager: manager, loader: loader, base: base, registry: registry, loginScratch: loginScratch,
+            hostCache: hostCache, probers: probers, providers: providers, systemAccountStatus: systemAccountStatus
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
         let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
@@ -303,13 +288,16 @@ public final class Daemon: Sendable {
         let files = FileService(store: store, watches: watches, hub: hub)
         let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
             simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory, pollInterval: simulatorStatePollInterval)
+        // Under this daemon's home (never `PercolatorHome.root()`): its reap must never reach another home's host.
+        let browser = BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp())
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
-            fullDiskAccess: fullDiskAccess, simulators: simulators, hostSettings: hostSettings,
+            fullDiskAccess: fullDiskAccess, simulators: simulators, hostSettings: hostSettings, browser: browser,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
         )
         self.hostSettings = hostSettings
+        self.browser = browser
         self.simulators = simulators
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
@@ -346,6 +334,46 @@ public final class Daemon: Sendable {
         self.attachmentStore = attachmentService.store
         self.server = server
         remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote)
+    }
+
+    // swiftlint:disable function_parameter_count - composition root: the init's own parts, split out to keep it short
+    /// Accounts (the accounts provider's binary resolved per call from the global config), its sign-ins and the other
+    /// providers' logins; a sign-in re-probes that account (`probers`).
+    private static func makeAccountService(
+        accounts: AccountStore, store: StateStore, manager: SessionManager, loader: ConfigLoader,
+        base: @escaping @Sendable () async -> [String: String], registry: ProcessGroupRegistry, loginScratch: URL,
+        hostCache: HostCacheStore, probers: DaemonProbers, providers: AgentProviders, systemAccountStatus: Bool
+    ) -> AccountService {
+        let accountsProvider = AgentProviders.accountsProvider
+        let accountsBinary: AccountService.BinaryResolver = {
+            accountsProvider.resolveBinary(config: loader.load(repositoryRoot: nil).config, environment: await base())
+        }
+        let launches = providerLaunches(providers: providers, except: accountsProvider.id, loader: loader, base: base)
+        return AccountService(
+            store: accounts, state: store, sessions: manager,
+            logins: AccountLoginService(store: accounts, binary: accountsBinary, environment: base, registry: registry, scratchDirectory: loginScratch),
+            providerLogins: providerLogins(launches: launches, accounts: accounts, registry: registry),
+            identitySources: identitySources(launches: launches),
+            binary: accountsBinary, environment: base, hostCache: hostCache,
+            onSignedIn: { id, provider in await probers.afterSignIn(id, provider: provider) }, provider: accountsProvider,
+            systemProviders: providers.ids, readsSystemStatus: systemAccountStatus, registry: registry
+        )
+    }
+    // swiftlint:enable function_parameter_count
+
+    /// The socket path checked, the home's root made and its instance lock taken, then its directories and host id.
+    private static func claimHome(_ paths: PercolatorPaths) throws -> (SingleInstanceLock, HostID) {
+        // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
+        let socketPath = paths.socket.path
+        let socketBytes = socketPath.utf8.count
+        guard socketBytes <= PercolatorHome.maxSocketPathBytes else {
+            throw DaemonError.socketPathTooLong(path: socketPath, bytes: socketBytes, limit: PercolatorHome.maxSocketPathBytes)
+        }
+        try paths.createRoot()
+        // Before any state I/O: a second daemon must fail without touching anything.
+        let instanceLock = try SingleInstanceLock(path: paths.lockFile.path)
+        try paths.createDirectories()
+        return (instanceLock, try HostIdentity.loadOrCreate(paths: paths))
     }
 
     /// The simulator service (worker factory: `SimWorkerExecutable.url` nil → `UnavailableWorker`) and its video lanes:
@@ -691,6 +719,8 @@ public final class Daemon: Sendable {
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
             // notifier before this started it is caught by the check below, whose catch stops it again.
             await notifier.start()
+            // Before serving: an orphaned browser host is reaped and host events are followed before the first browser request.
+            await browser.start()
             #if DEBUG
             await startHook.withLock { $0 }?(.beforeServe)
             #endif
@@ -789,6 +819,8 @@ public final class Daemon: Sendable {
         await simulatorStates.stop()
         // Before the server drains: attached simulator workers stop and no new input reaches them.
         await simulators.shutdownAll()
+        // Before the server drains: the browser host and its tabs stop, so no request reaches it.
+        await browser.stop()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()

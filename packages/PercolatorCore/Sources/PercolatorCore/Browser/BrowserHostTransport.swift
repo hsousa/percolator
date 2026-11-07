@@ -96,6 +96,9 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     /// The bundle's current build, re-read per call: pass as `BrowserHostClient(bundledBuild:)`.
     var bundledBuild: @Sendable () -> String? { BrowserHostLocation.buildProvider(of: appURL) }
 
+    /// Where each spawned host is recorded for `BrowserHostReaper` (#319; next to the socket, in the 0700 run dir).
+    var pidFileURL: URL { socketURL.deletingLastPathComponent().appending(path: BrowserHostReaper.fileName) }
+
     /// The host's exit codes (`helpers/browser-host` `kExitUsage` / `kExitLocked`).
     static let exitMisconfigured: Int32 = 64
     static let exitLocked: Int32 = 75
@@ -155,6 +158,8 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
         do {
             process = try ManagedProcess.launch(configuration, maxLineLength: HostLog.maxLineLength)
             close(tokenRead)
+            // Before connecting: a daemon dying mid-launch still leaves the record for the next start's reap.
+            BrowserHostReaper.record(pid: process.pid, to: pidFileURL)
         } catch {
             close(tokenRead)
             throw BrowserHostError.unavailable("launch failed")

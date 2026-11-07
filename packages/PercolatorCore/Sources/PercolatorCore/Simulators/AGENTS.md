@@ -111,7 +111,7 @@ UI-test overrides (#290): `PERCOLATOR_SIMCTL` (executable run instead of `xcrun 
 
 ## Daemon gate
 
-- `Request.simulatorSessionID` (`Server/DaemonServer+Remote.swift`): session named by every `simulator.*` request. Fails closed: the read-loop arm matches on `method.hasPrefix("simulator.")`, and a `simulator.*` request with a nil session is refused `invalidRequest` (never ungated). New `simulator.*` case ⇒ add it to that switch (`ToolScopeRoutingTests.everySimulatorRequestNamesItsSession` enforces).
+- `Request.simulatorSessionID` (`Server/DaemonServer+Remote.swift`): session named by every `simulator.*` request. Fails closed: the read-loop arm matches on `method.hasPrefix("simulator.")`, and `simulatorRefusal` refuses a `simulator.*` request with a nil session `invalidRequest` (never ungated). New `simulator.*` case ⇒ add it to that switch (`ToolScopeRoutingTests.everySimulatorRequestNamesItsSession` enforces).
 - `DaemonServer` → `simulatorRefusal` (`Server/DaemonServer+Attachments.swift`), before `RequestHandler`:
   - remote connection (`kind.isRemote`) without `sub session:<id>` on the connection → `notSubscribed`. Local connections need no topic.
   - screenshot with `attachTo` whose agent isn't in that session → `notFound`.

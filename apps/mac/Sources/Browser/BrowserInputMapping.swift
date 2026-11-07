@@ -1,0 +1,87 @@
+import AppKit
+import PercolatorProtocol
+
+/// Native event fields → browser host input descriptions (#323). The host builds the NSEvent; anything it would refuse
+/// (`BrowserHostInput`'s throwing inits mirror its policy) maps to nil and is not sent.
+enum BrowserInputMapping {
+    static func mods(_ flags: NSEvent.ModifierFlags) -> UInt8 {
+        var mods: UInt8 = 0
+        if flags.contains(.shift) { mods |= 1 }
+        if flags.contains(.control) { mods |= 2 }
+        if flags.contains(.option) { mods |= 4 }
+        if flags.contains(.command) { mods |= 8 }
+        return mods
+    }
+
+    /// A view point (bottom-left origin, the surface isn't flipped) as pane points with a top-left origin, pinned inside
+    /// the pane (a drag past its edge; the host refuses negatives).
+    static func panePoint(_ point: CGPoint, in size: CGSize) -> (x: Double, y: Double) {
+        let x = min(max(Double(point.x), 0), Double(size.width))
+        let y = min(max(Double(size.height - point.y), 0), Double(size.height))
+        return (x, y)
+    }
+
+    static func mouse(
+        _ phase: BrowserHostInput.MousePhase, button: BrowserHostInput.MouseButton, at point: CGPoint, in size: CGSize, clicks: Int,
+        flags: NSEvent.ModifierFlags
+    ) -> BrowserHostInput? {
+        let (x, y) = panePoint(point, in: size)
+        return try? .mouse(.init(phase: phase, button: button, x: x, y: y, clicks: min(max(clicks, 1), 3), mods: mods(flags)))
+    }
+
+    /// `dx`/`dy` = `scrollingDeltaX/Y`, sign kept (the host's convention). No mapped phase or momentum and either a
+    /// may-begin (fingers down, nothing moved) or zero deltas (`.stationary`, an empty wheel event) has no host form: nil
+    /// (it would reach the page as a zero-delta legacy wheel).
+    static func scroll(
+        at point: CGPoint, in size: CGSize, dx: CGFloat, dy: CGFloat, precise: Bool, phase: NSEvent.Phase, momentum: NSEvent.Phase,
+        flags: NSEvent.ModifierFlags
+    ) -> BrowserHostInput? {
+        let mappedPhase = scrollPhase(phase)
+        let mappedMomentum = momentumPhase(momentum)
+        if mappedPhase == .none, mappedMomentum == .none, phase.contains(.mayBegin) || (dx == 0 && dy == 0) { return nil }
+        let (x, y) = panePoint(point, in: size)
+        return try? .scroll(.init(x: x, y: y, dx: Double(dx), dy: Double(dy), precise: precise, momentum: mappedMomentum,
+                                  phase: mappedPhase, mods: mods(flags)))
+    }
+
+    static func scrollPhase(_ phase: NSEvent.Phase) -> BrowserHostInput.ScrollPhase {
+        if phase.contains(.began) { return .begin }
+        if phase.contains(.changed) { return .change }
+        if phase.contains(.ended) { return .end }
+        if phase.contains(.cancelled) { return .cancel }
+        return .none
+    }
+
+    static func momentumPhase(_ phase: NSEvent.Phase) -> BrowserHostInput.ScrollMomentum {
+        if phase.contains(.began) { return .begin }
+        if phase.contains(.changed) { return .change }
+        if phase.contains(.ended) || phase.contains(.cancelled) { return .end }
+        return .none
+    }
+
+    /// A key with the text input calls its `interpretKeyEvents` made (none recorded: no `calls`, Chromium handles the key
+    /// raw). Characters the host refuses (Escape's U+001B, other controls, more than 16 bytes) are dropped: the key code
+    /// carries the key. Modifier-only and other codes the host doesn't take: nil.
+    static func key(
+        down: Bool, code: UInt16, chars: String, charsIgnoring: String, flags: NSEvent.ModifierFlags, isRepeat: Bool,
+        calls: [BrowserTextCall]?
+    ) -> BrowserHostInput? {
+        guard BrowserHostInput.isAllowedKeyCode(code) else { return nil }
+        let recorded = calls.flatMap { $0.isEmpty ? nil : BrowserTextCall.json($0) }
+        let mods = mods(flags)
+        do {
+            return .key(try .init(down: down, code: code, chars: chars, charsIgnoring: charsIgnoring, mods: mods, isRepeat: isRepeat,
+                                  calls: recorded))
+        } catch BrowserHostInputError.charsInvalid, BrowserHostInputError.charsTooLong {
+            return try? .key(.init(down: down, code: code, mods: mods, isRepeat: isRepeat, calls: recorded))
+        } catch {
+            return nil
+        }
+    }
+
+    /// Text input outside a key press (`input{type:text}`).
+    static func text(_ calls: [BrowserTextCall]) -> BrowserHostInput? {
+        guard !calls.isEmpty else { return nil }
+        return try? .text(.init(calls: BrowserTextCall.json(calls)))
+    }
+}

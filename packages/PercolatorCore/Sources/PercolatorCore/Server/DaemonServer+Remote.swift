@@ -36,10 +36,13 @@ extension DaemonServer {
         let deviceID: @Sendable () -> String?
     }
 
-    /// Events only local connections receive: the daemon's stopping notice (a paired device may not stop the daemon).
+    /// Events only local connections receive: the daemon's stopping notice (a paired device may not stop the daemon) and
+    /// `browser.viewer` (#323: cursor/caret/keys of a `CALayerHost` on this Mac).
     static func isLocalOnly(_ event: Event) -> Bool {
-        if case .daemonStopping = event { return true }
-        return false
+        switch event {
+        case .daemonStopping, .browserViewer: true
+        default: false
+        }
     }
 
     /// `BrowserTab.contextID` (#319) names a `CALayerHost` context on this Mac: remote and tool connections get the

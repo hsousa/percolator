@@ -14,6 +14,7 @@ actor BrowserService {
     static let maxSide = 16384
     static let scales = 1.0...4.0
     static let maxZoom = 10.0
+    static let maxScreenCoordinate = 1_000_000.0
 
     private let store: StateStore
     private let hub: EventHub
@@ -23,6 +24,8 @@ actor BrowserService {
     /// Tabs with a host tab, and the session holding each.
     private var hostTabs: [BrowserTabID: SessionID] = [:]
     private var byHostID: [String: BrowserTabID] = [:]
+    /// Tabs whose renderer/host crashed or was lost: their viewer events are stale until a new `ctx` (the layer is live again).
+    private var viewerBlocked: Set<BrowserTabID> = []
     /// First requests creating a tab's host tab: later ones wait for it.
     private var creating: [BrowserTabID: Task<Void, any Error>] = [:]
     /// Host tabs being destroyed: a create of the same id waits for it (else the host could see create before destroy).
@@ -148,6 +151,24 @@ actor BrowserService {
         }
         var args = ["w": String(params.w), "h": String(params.h)]
         if let scale = params.scale { args["scale"] = BrowserHostInput.decimal(scale) }
+        switch (params.x, params.y) {
+        case (nil, nil):
+            break
+        case let (x?, y?):
+            guard x.isFinite, y.isFinite, abs(x) <= Self.maxScreenCoordinate, abs(y) <= Self.maxScreenCoordinate else {
+                throw ProtocolError(code: .invalidRequest, message: "A browser pane's screen origin is within 1000000 points")
+            }
+            args["x"] = BrowserHostInput.decimal(x)
+            args["y"] = BrowserHostInput.decimal(y)
+        default:
+            throw ProtocolError(code: .invalidRequest, message: "A browser pane's screen origin needs both x and y")
+        }
+        if let below = params.below {
+            guard (1...Int(Int32.max)).contains(below) else {
+                throw ProtocolError(code: .invalidRequest, message: "A window number is 1 to \(Int32.max)")
+            }
+            args["below"] = String(below)
+        }
         let request = BrowserHostRequest(op: BrowserHostOp.geometry, tab: params.tabID.local, args: args)
         // A pane's layout (also its first) is no person driving the page: the agent keeps the tab.
         let reply = try await perform(params.tabID, origin: .person, takesOver: false, size: (params.w, params.h)) { client, _ in
@@ -166,7 +187,10 @@ actor BrowserService {
         let input: BrowserHostInput
         do { input = try BrowserHostInput(args: params.args) } catch { throw Self.wireError(error) }
         let request = BrowserHostRequest.input(tab: params.tabID.local, input)
-        try await perform(params.tabID, origin: .person, needsHostTab: true) { client, _ in try await client.send(request) }
+        // Focus follows the viewer's key window (#323), no person driving the page: the agent keeps the tab.
+        try await perform(params.tabID, origin: .person, takesOver: !input.isFocus, needsHostTab: true) { client, _ in
+            try await client.send(request)
+        }
     }
 
     func zoom(_ params: BrowserZoomParams) async throws {
@@ -338,6 +362,7 @@ actor BrowserService {
         if event.event == BrowserHostEventName.ready || event.event == BrowserHostEventName.hostLost {
             // The host is gone (crashed: no `ready` until a relaunch, maybe never when fused) or a new one replaces it:
             // context ids and loading state are the old host's.
+            viewerBlocked.formUnion(hostTabs.keys)
             for id in Array(hostTabs.keys) { await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil } }
             return
         }
@@ -355,6 +380,7 @@ actor BrowserService {
             await store.setBrowserLive(id) { $0.loading = loading; $0.canGoBack = back; $0.canGoForward = forward }
         case BrowserHostEventName.ctx:
             let context = event.data["id"].flatMap(UInt32.init)
+            if context != nil { viewerBlocked.remove(id) }
             // The layer's backing scale (screen change): a known viewport follows it; a bad one is ignored.
             let scale = event.data["scale"].flatMap(Double.init).flatMap { $0.isFinite && Self.scales.contains($0) ? $0 : nil }
             await store.setBrowserLive(id) { live in
@@ -362,10 +388,16 @@ actor BrowserService {
                 if let scale { live.viewport?.scale = scale }
             }
         case BrowserHostEventName.tabCrashed:
+            viewerBlocked.insert(id)
             await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil }
         case BrowserHostEventName.tabDropped:
             // The client forgot it already (replay refused it): the next request makes it again.
             await forget(id, destroy: false)
+        case BrowserHostEventName.cursor, BrowserHostEventName.text, BrowserHostEventName.keyUnhandled:
+            // Viewer-only (#323): published, never stored; `DaemonServer` keeps it from remote and tool connections. A tab
+            // still being made (not in `hostTabs`) has no viewer yet.
+            guard let session = hostTabs[id], !viewerBlocked.contains(id), let kind = BrowserViewerKind(hostEvent: event) else { return }
+            await store.publishNotice(.browserViewer(BrowserViewerEvent(sessionID: session, tabID: id, kind: kind)))
         default:
             break
         }
@@ -419,6 +451,7 @@ actor BrowserService {
     private func forget(_ id: BrowserTabID, destroy: Bool) async {
         guard hostTabs.removeValue(forKey: id) != nil else { return }
         byHostID[id.local] = nil
+        viewerBlocked.remove(id)
         takenOver.remove(id)
         // Values never repeat (`nextTakeover`): dropping the entry can't make an older capture match a later takeover.
         takeovers[id] = nil

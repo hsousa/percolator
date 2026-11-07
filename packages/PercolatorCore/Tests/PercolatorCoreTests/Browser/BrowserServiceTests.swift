@@ -104,6 +104,28 @@ import PercolatorProtocol
         }
     }
 
+    /// Collects the next `count` `browser.viewer` events published on `events` (one iteration; at most 10 s).
+    private func viewers(_ events: AsyncStream<SequencedEvent>, count: Int) async -> [BrowserViewerEvent] {
+        await withTaskGroup(of: [BrowserViewerEvent]?.self) { group in
+            group.addTask {
+                var seen: [BrowserViewerEvent] = []
+                for await sequenced in events {
+                    if case .browserViewer(let viewer) = sequenced.event { seen.append(viewer) }
+                    if seen.count == count { return seen }
+                }
+                return seen
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(10))
+                return nil
+            }
+            var result: [BrowserViewerEvent] = []
+            if let first = await group.next(), let seen = first { result = seen }
+            group.cancelAll()
+            return result
+        }
+    }
+
     // MARK: Lifecycle
 
     @Test func startReapsAnOrphanedHostBeforeAnything() async throws {
@@ -450,6 +472,27 @@ import PercolatorProtocol
 
     // MARK: Control
 
+    /// #323: focus follows the viewer's key window (the agent keeps the tab); text is the person typing (takes it over).
+    @Test func focusLeavesTheAgentInChargeAndTextTakesOver() async throws {
+        try await withRig { rig in
+            try await rig.service.reload(rig.target, origin: .agent)
+            try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: BrowserHostInput.focus(true).args()))
+            #expect(rig.fake.requests(op: BrowserHostOp.input).first?.args == ["type": "focus", "on": "true"])
+            #expect(await rig.tabNow()?.agentActive == true)
+            let text = BrowserHostInput.text(try .init(calls: #"[{"op":"insert","s":"a","r":[-1,0]}]"#))
+            try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: text.args()))
+            #expect(await rig.tabNow()?.agentActive == false)
+            await expectCode(.browserTaken) { try await rig.service.back(rig.target, origin: .agent) }
+            // Malformed text/focus never reach the host.
+            let sent = rig.fake.requests(op: BrowserHostOp.input).count
+            await expectCode(.invalidRequest) {
+                try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: ["type": "focus", "on": "maybe"]))
+            }
+            await expectCode(.invalidRequest) { try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: ["type": "text"])) }
+            #expect(rig.fake.requests(op: BrowserHostOp.input).count == sent)
+        }
+    }
+
     @Test func aPersonTakesOverAndTheAgentsNextCallFailsOnce() async throws {
         try await withRig { rig in
             try await rig.service.reload(rig.target, origin: .agent)
@@ -603,6 +646,130 @@ import PercolatorProtocol
             rig.fake.crash()
             #expect(await rig.until { await rig.client.status == .fused })
             #expect(await rig.eventually { $0?.contextID == nil })
+        }
+    }
+
+    // MARK: Viewer events (#323)
+
+    @Test func cursorTextAndUnhandledKeysArePublishedForTheViewer() async throws {
+        try await withRig { rig in
+            try await rig.service.reload(rig.target, origin: .person)
+            rig.emit(BrowserHostEventName.ctx, ["id": "5"])
+            #expect(await rig.eventually { $0?.contextID == 5 })
+            let events = rig.hub.subscribe()
+            // Ignored: an unknown tab, malformed payloads.
+            rig.fake.emit(BrowserHostEvent(event: BrowserHostEventName.cursor, tab: "ghost", data: ["type": "1"]))
+            rig.emit(BrowserHostEventName.cursor, ["type": "x"])
+            rig.emit(BrowserHostEventName.text, ["sel": "1,0", "marked": "-1,0", "rect": "1,2,3"])
+            rig.emit(BrowserHostEventName.keyUnhandled, ["code": "12", "chars": "q", "mods": "99"])
+            rig.emit(BrowserHostEventName.cursor, ["type": "2"])
+            rig.emit(BrowserHostEventName.text, ["sel": "3,0", "marked": "-1,0", "rect": "10,20,1,18"])
+            rig.emit(BrowserHostEventName.keyUnhandled, ["code": "12", "chars": "q", "mods": "8"])
+            let seen = await viewers(events, count: 3)
+            #expect(seen.map(\.kind) == [
+                .cursor(2),
+                .caret(BrowserCaret(x: 10, y: 20, w: 1, h: 18, sel: BrowserTextRange(location: 3, length: 0))),
+                .keyUnhandled(BrowserHostKeyUnhandled(code: 12, chars: "q", mods: 8)),
+            ])
+            #expect(seen.allSatisfy { $0.sessionID == rig.session.id && $0.tabID == rig.tab })
+            #expect(await rig.tabNow()?.contextID == 5, "viewer events never touch tab state")
+        }
+    }
+
+    /// A forgotten tab's late viewer events are dropped (its host id no longer maps): the next one published is the other tab's.
+    @Test func aClosedTabsViewerEventsAreDropped() async throws {
+        try await withRig { rig in
+            let second = try await rig.store.openBrowserTab(url: "https://b.test/", region: .side, in: rig.session.id,
+                                                            newID: BrowserTabID(host: Self.host, local: "c"))
+            try await rig.service.reload(rig.target, origin: .person)
+            try await rig.service.reload(BrowserTabTarget(tabID: second), origin: .person)
+            try await rig.store.applyLayout(.closeTab(.browser(rig.tab)), to: rig.session.id)
+            #expect(await rig.until { await rig.service.hostTabCount == 1 })
+            let events = rig.hub.subscribe()
+            rig.emit(BrowserHostEventName.cursor, ["type": "1"])
+            rig.fake.emit(BrowserHostEvent(event: BrowserHostEventName.cursor, tab: second.local, data: ["type": "3"]))
+            let seen = await viewers(events, count: 1)
+            #expect(seen.map(\.tabID) == [second] && seen.first?.kind == .cursor(3))
+        }
+    }
+
+    /// A tab whose host-side create is still in flight has no viewer yet: its viewer events are dropped, later ones flow.
+    @Test func viewerEventsDuringAnInFlightCreateAreDropped() async throws {
+        try await withRig { rig in
+            let events = rig.hub.subscribe()
+            rig.fake.hang(BrowserHostOp.tabCreate)
+            let create = Task { try await rig.service.reload(rig.target, origin: .person) }
+            #expect(await rig.until { rig.fake.requests(op: BrowserHostOp.tabCreate).count == 1 })
+            rig.emit(BrowserHostEventName.cursor, ["type": "1"])
+            // Events fold in order: once this `loading` (listed via `byHostID`) is in the store, the cursor was handled
+            // while the create was still in flight.
+            rig.emit(BrowserHostEventName.loading, ["loading": "true", "back": "false", "forward": "false"])
+            #expect(await rig.eventually { $0?.loading == true })
+            rig.answer(BrowserHostOp.tabCreate)
+            try await create.value
+            #expect(await rig.service.hostTabCount == 1)
+            rig.emit(BrowserHostEventName.cursor, ["type": "2"])
+            let seen = await viewers(events, count: 1)
+            #expect(seen.map(\.kind) == [.cursor(2)])
+        }
+    }
+
+    /// After `tab.crashed` (and a lost host) a tab's viewer events are stale until its next `ctx`.
+    @Test func viewerEventsAfterACrashAreDroppedUntilTheLayerIsLiveAgain() async throws {
+        try await withRig { rig in
+            try await rig.service.reload(rig.target, origin: .person)
+            rig.emit(BrowserHostEventName.ctx, ["id": "5"])
+            #expect(await rig.eventually { $0?.contextID == 5 })
+            let events = rig.hub.subscribe()
+            rig.emit(BrowserHostEventName.tabCrashed, ["status": "crashed"])
+            #expect(await rig.eventually { $0?.contextID == nil })
+            rig.emit(BrowserHostEventName.cursor, ["type": "1"])
+            rig.emit(BrowserHostEventName.ctx, ["id": "6"])
+            #expect(await rig.eventually { $0?.contextID == 6 })
+            rig.emit(BrowserHostEventName.cursor, ["type": "2"])
+            let seen = await viewers(events, count: 1)
+            #expect(seen.map(\.kind) == [.cursor(2)], "the cursor sent while crashed never arrived")
+            // A lost host: same.
+            rig.fake.crash()
+            #expect(await rig.until { await rig.client.status == .restarting })
+            try await rig.service.reload(rig.target, origin: .person)
+            func emit(_ name: String, _ data: [String: String]) {
+                rig.fake.emit(BrowserHostEvent(event: name, tab: rig.tab.local, data: data), launch: 2)
+            }
+            emit(BrowserHostEventName.cursor, ["type": "3"])
+            emit(BrowserHostEventName.ctx, ["id": "7"])
+            #expect(await rig.eventually { $0?.contextID == 7 })
+            emit(BrowserHostEventName.cursor, ["type": "4"])
+            let after = await viewers(events, count: 1)
+            #expect(after.map(\.kind) == [.cursor(4)])
+        }
+    }
+
+    @Test func geometryForwardsTheScreenOriginAndWindow() async throws {
+        try await withRig { rig in
+            rig.fake.reply(for: BrowserHostOp.geometry, ok: true, result: ["w": "800", "h": "600", "backing": "2"])
+            _ = try await rig.service.geometry(BrowserGeometryParams(tabID: rig.tab, w: 800, h: 600, scale: 2, x: 120.5, y: -40, below: 77))
+            #expect(rig.fake.requests(op: BrowserHostOp.geometry).first?.args
+                == ["w": "800", "h": "600", "scale": "2", "x": "120.5", "y": "-40", "below": "77"])
+        }
+    }
+
+    @Test func badOriginsAndWindowsAreRefusedBeforeTheHost() async throws {
+        try await withRig { rig in
+            let bad: [BrowserGeometryParams] = [
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, x: 1),
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, y: 1),
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, x: .nan, y: 1),
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, x: .infinity, y: 1),
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, x: 1, y: -1_000_001),
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, below: 0),
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, below: -3),
+                BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, below: Int(Int32.max) + 1),
+            ]
+            for params in bad { await expectCode(.invalidRequest) { _ = try await rig.service.geometry(params) } }
+            #expect(rig.fake.launchCount == 0, "nothing reached the host")
+            _ = try await rig.service.geometry(BrowserGeometryParams(tabID: rig.tab, w: 8, h: 6, x: -1_000_000, y: 1_000_000, below: Int(Int32.max)))
+            #expect(rig.fake.requests(op: BrowserHostOp.geometry).first?.args["below"] == "2147483647")
         }
     }
 

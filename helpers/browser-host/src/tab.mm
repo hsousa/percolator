@@ -949,6 +949,10 @@ bool Tab::OnKeyEvent(CefRefPtr<CefBrowser> b, const CefKeyEvent& event, CefEvent
 void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t status, int code,
                                     const CefString&) {
   if (closing) return;
+  // The daemon drops the tab's context on a crash; the next poll must re-emit ctx even if Chromium kept the id
+  // (measured CEF 156: a new id after crash + reload, so this is defensive).
+  lastCtx = 0;
+  lastBacking = 0;
   const char* s = status == TS_ABNORMAL_TERMINATION ? "abnormal"
                   : status == TS_PROCESS_WAS_KILLED ? "killed"
                   : status == TS_PROCESS_CRASHED    ? "crashed"
@@ -1113,7 +1117,17 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
         case NSEventTypeOtherMouseDown: [target otherMouseDown:e]; break;
         case NSEventTypeOtherMouseUp: [target otherMouseUp:e]; break;
         case NSEventTypeOtherMouseDragged: [target otherMouseDragged:e]; break;
-        default: [web mouseMoved:e]; break;
+        default: {
+          CefMouseEvent me;
+          me.x = static_cast<int>(std::lround(m->x));
+          me.y = static_cast<int>(std::lround(m->y));
+          // CEF's SendMouseMoveEvent (not NSEvent mouseMoved:) is what reaches the renderer; measured: a replayed
+          // [RenderWidgetHostViewCocoa mouseMoved:] never produced a page mousemove or a cursor event.
+          me.modifiers = ((m->mods & 1) ? EVENTFLAG_SHIFT_DOWN : 0) | ((m->mods & 2) ? EVENTFLAG_CONTROL_DOWN : 0) |
+                         ((m->mods & 4) ? EVENTFLAG_ALT_DOWN : 0) | ((m->mods & 8) ? EVENTFLAG_COMMAND_DOWN : 0);
+          browser->GetHost()->SendMouseMoveEvent(me, false);
+          break;
+        }
       }
       return;
     }

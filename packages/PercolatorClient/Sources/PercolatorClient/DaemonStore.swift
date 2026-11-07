@@ -160,6 +160,8 @@ public final class DaemonStore {
     @ObservationIgnored static let logger = Logger(subsystem: "dev.percolator.client", category: "store")
     /// Sessions whose topic callers hold, with how many holds; re-sent on every connect (`DaemonStore+Topics.swift`).
     @ObservationIgnored var topicHolds: [SessionID: Int] = [:]
+    /// `browser.viewer` streams per tab (#323, `DaemonStore+Browser.swift`; internal for that extension). Not observed.
+    @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: AsyncStream<BrowserViewerKind>.Continuation]] = [:]
     /// Each session's topic requests in flight, chained so they reach the daemon in order.
     @ObservationIgnored var topicTails: [SessionID: Task<Void, Never>] = [:]
     /// False for a daemon that gates no stream on a topic (This Mac's): holds are counted, nothing is sent.
@@ -512,6 +514,7 @@ public final class DaemonStore {
         case .hostAccessUpdated(let access): fullDiskAccess = access.fullDiskAccess
         case .hostSettingsUpdated(let settings): hostSettings = settings
         case .browserTabState(let state): applyBrowserTabState(state)
+        case .browserViewer(let event): deliverBrowserViewer(event)
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

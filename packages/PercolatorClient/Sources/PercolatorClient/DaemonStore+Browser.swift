@@ -52,6 +52,30 @@ extension DaemonStore {
         try await sendAccepted(.browserControl(BrowserTabTarget(tabID: tab)), tab: tab)
     }
 
+    /// `browser.viewer` (#323) for `tab`: cursor, caret, unhandled command-keys, newest 64 buffered. Ends when its consumer
+    /// stops iterating (the entry is then dropped). Carries no state: nothing is replayed on reconnect.
+    public func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind> {
+        let (stream, continuation) = AsyncStream.makeStream(of: BrowserViewerKind.self, bufferingPolicy: .bufferingNewest(64))
+        let id = UUID()
+        browserViewerStreams[tab, default: [:]][id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.dropBrowserViewer(tab, id) }
+        }
+        return stream
+    }
+
+    /// Test seam: live viewer streams over every tab.
+    var browserViewerStreamCount: Int { browserViewerStreams.values.reduce(0) { $0 + $1.count } }
+
+    func deliverBrowserViewer(_ event: BrowserViewerEvent) {
+        for continuation in (browserViewerStreams[event.tabID] ?? [:]).values { continuation.yield(event.kind) }
+    }
+
+    private func dropBrowserViewer(_ tab: BrowserTabID, _ id: UUID) {
+        browserViewerStreams[tab]?[id] = nil
+        if browserViewerStreams[tab]?.isEmpty == true { browserViewerStreams[tab] = nil }
+    }
+
     /// The mirrored session holding `tab` (nil: unknown here; sent without a topic, the daemon answers). Internal for tests.
     func browserSession(of tab: BrowserTabID) -> SessionID? {
         sessionsByID.values.first { $0.browserTabs?.contains { $0.id == tab } == true }?.id

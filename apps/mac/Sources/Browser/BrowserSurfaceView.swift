@@ -1,0 +1,426 @@
+import AppKit
+import os
+import PercolatorClient
+import PercolatorProtocol
+import QuartzCore
+import SwiftUI
+
+/// What the surface shows of its model, observed as one value.
+private struct BrowserSurfaceState: Equatable, Sendable {
+    var context: UInt32?
+    var cursor: Int
+    var caret: BrowserCaret?
+}
+
+/// A daemon-owned browser tab on this Mac (#323): Chromium's GPU context hosted through the private `CALayerHost`
+/// (resolved by name; missing = an empty surface, fail closed) in a geometry-flipped container, identity transform, no
+/// scale fix (spike #315). Native input becomes host input descriptions (`BrowserInputMapping`) sent through the shared
+/// `BrowserTabModel`; text input runs here (`interpretKeyEvents`), its calls recorded and replayed host-side. The
+/// host's tab window sits behind this pane (`browser.geometry` with the screen origin and window number).
+final class BrowserSurfaceView: NSView {
+    static let accessibilityID = "browser-host-surface"
+    /// The old layer stays under a new context this long, so a swap never shows a blank.
+    static let swapOverlap: Duration = .milliseconds(250)
+    static let layerHostClassName = "CALayerHost"
+    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "browser-surface")
+
+    let model: BrowserTabModel
+    /// The view became first responder (the window remembers the tab as focused).
+    var onFocus: (@MainActor () -> Void)?
+    private let layerClassName: String
+    private let container = CALayer()
+    private var remote: CALayer?
+    /// Test seam: the context the current layer hosts.
+    private(set) var hostedContext: UInt32?
+    private var watch: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private var tracking: NSTrackingArea?
+    private var text = BrowserTextInputState()
+    private var cursorType = 0
+    private var shownCaret: BrowserCaret?
+    /// Key codes whose ⌘-chord up was sent with its down (`performKeyEquivalent`).
+    private var synthesizedUps: Set<UInt16> = []
+    /// Where a refed key goes (test seam): the app's main menu.
+    var menuKeyEquivalent: @MainActor (NSEvent) -> Bool = { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false }
+
+    /// `layerClassName`: test seam (a missing class leaves the surface empty).
+    init(model: BrowserTabModel, layerClassName: String = BrowserSurfaceView.layerHostClassName) {
+        self.model = model
+        self.layerClassName = layerClassName
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        container.isGeometryFlipped = true
+        container.anchorPoint = .zero
+        container.frame = bounds
+        container.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer?.addSublayer(container)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(String(localized: "Web page"))
+        setAccessibilityIdentifier(Self.accessibilityID)
+        setAccessibilityValue("empty")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Test seam: layers in the container (2 during a swap).
+    var hostedLayerCount: Int { container.sublayers?.count ?? 0 }
+
+    // MARK: Layer
+
+    /// Hosts `context` (nil clears). A new context goes on top; the old layer leaves after `swapOverlap`.
+    func show(context: UInt32?) {
+        switch BrowserLayerPlan.change(from: hostedContext, to: context) {
+        case .none:
+            return
+        case .clear:
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            // Every layer, a swap's outgoing one included: nothing of the old page stays.
+            for layer in container.sublayers ?? [] { layer.removeFromSuperlayer() }
+            CATransaction.commit()
+            remote = nil
+            hostedContext = nil
+        case .show(let id):
+            guard let layerClass = NSClassFromString(layerClassName) as? CALayer.Type else {
+                Self.log.error("CALayerHost is missing: the browser surface stays empty")
+                return
+            }
+            let old = remote
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let hosted = layerClass.init()
+            hosted.setValue(NSNumber(value: id), forKey: "contextId")
+            hosted.anchorPoint = .zero
+            hosted.position = .zero
+            hosted.transform = CATransform3DIdentity
+            container.addSublayer(hosted)
+            CATransaction.commit()
+            remote = hosted
+            hostedContext = id
+            if let old {
+                Task { @MainActor in
+                    try? await Task.sleep(for: Self.swapOverlap)
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    old.removeFromSuperlayer()
+                    CATransaction.commit()
+                }
+            }
+        }
+        setAccessibilityValue(hostedContext == nil ? "empty" : "live")
+    }
+
+    private func apply(_ state: BrowserSurfaceState) {
+        show(context: state.context)
+        if state.cursor != cursorType {
+            cursorType = state.cursor
+            window?.invalidateCursorRects(for: self)
+        }
+        if state.context == nil {
+            shownCaret = nil
+            text.reset()
+        } else if let caret = state.caret, caret != shownCaret {
+            shownCaret = caret
+            text.apply(caret)
+            inputContext?.invalidateCharacterCoordinates()
+        }
+    }
+
+    // MARK: Window, geometry, focus
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // Only the focused pane blurs the page: another window showing the same tab may hold the focus.
+        if newWindow == nil, window?.firstResponder === self, window?.isKeyWindow == true { model.setFocus(false) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        watch?.cancel()
+        watch = nil
+        guard let window else { return }
+        let center = NotificationCenter.default
+        let geometryNames: [Notification.Name] = [
+            NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification,
+            NSWindow.didEndLiveResizeNotification, NSWindow.didChangeBackingPropertiesNotification, NSWindow.didChangeOcclusionStateNotification,
+        ]
+        for name in geometryNames {
+            observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sendGeometry() }
+            })
+        }
+        observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.claimKeyRefeed()
+                self?.sendFocus()
+            }
+        })
+        observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sendFocus() }
+        })
+        claimKeyRefeed()
+        let model = model
+        let states = Observations { @MainActor in BrowserSurfaceState(context: model.contextID, cursor: model.cursor, caret: model.caret) }
+        watch = Task { [weak self] in
+            for await state in states {
+                guard !Task.isCancelled else { return }
+                self?.apply(state)
+            }
+        }
+        sendGeometry()
+        sendFocus()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        syncContainer()
+        sendGeometry()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        sendGeometry()
+    }
+
+    override func layout() {
+        super.layout()
+        syncContainer()
+        sendGeometry()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        sendGeometry()
+    }
+
+    private func syncContainer() {
+        guard container.frame != bounds else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container.frame = bounds
+        CATransaction.commit()
+    }
+
+    /// The tab's ⌘-keys the page didn't use come back to this view (the model has one handler: two windows on one tab
+    /// share it). Taken on attach, on becoming first responder and when this view's window becomes key.
+    private func claimKeyRefeed() {
+        model.onKeyUnhandled = { [weak self] key in self?.refeed(key) }
+    }
+
+    /// Only while shown: a hidden pane (another tab selected), a window ordered out or fully covered (occlusion: sent
+    /// again when it shows, `didChangeOcclusionState`) sends nothing.
+    static func sendsGeometry(windowVisible: Bool, occlusion: NSWindow.OcclusionState, viewHidden: Bool) -> Bool {
+        windowVisible && occlusion.contains(.visible) && !viewHidden
+    }
+
+    private func sendGeometry() {
+        guard let window,
+              Self.sendsGeometry(windowVisible: window.isVisible, occlusion: window.occlusionState, viewHidden: isHiddenOrHasHiddenAncestor)
+        else { return }
+        let rect = window.convertToScreen(convert(bounds, to: nil))
+        guard let params = BrowserSurfaceGeometry.params(tab: model.key.tab, screenRect: rect, backing: window.backingScaleFactor,
+                                                         windowNumber: window.windowNumber) else { return }
+        model.setGeometry(params)
+    }
+
+    /// The page has the keyboard only while this pane is first responder in a key window (the host spoofs key state).
+    private func sendFocus() {
+        model.setFocus(window?.firstResponder === self && window?.isKeyWindow == true)
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        onFocus?()
+        claimKeyRefeed()
+        Task { @MainActor [weak self] in self?.sendFocus() }
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        Task { @MainActor [weak self] in self?.sendFocus() }
+        return true
+    }
+
+    // MARK: Cursor
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: BrowserCursor.cursor(for: cursorType))
+    }
+
+    // MARK: Mouse and scroll
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    private func takeFocus() {
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+    }
+
+    private func mouse(_ event: NSEvent, _ phase: BrowserHostInput.MousePhase, _ button: BrowserHostInput.MouseButton) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let input = BrowserInputMapping.mouse(phase, button: button, at: point, in: bounds.size, clicks: event.clickCount,
+                                                    flags: event.modifierFlags) else { return }
+        model.send(input)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        takeFocus()
+        mouse(event, .down, .left)
+    }
+
+    override func mouseUp(with event: NSEvent) { mouse(event, .up, .left) }
+    override func mouseDragged(with event: NSEvent) { mouse(event, .drag, .left) }
+    override func mouseMoved(with event: NSEvent) { mouse(event, .move, .left) }
+
+    override func rightMouseDown(with event: NSEvent) {
+        takeFocus()
+        mouse(event, .down, .right)
+    }
+
+    override func rightMouseUp(with event: NSEvent) { mouse(event, .up, .right) }
+    override func rightMouseDragged(with event: NSEvent) { mouse(event, .drag, .right) }
+    override func otherMouseDown(with event: NSEvent) { mouse(event, .down, .other) }
+    override func otherMouseUp(with event: NSEvent) { mouse(event, .up, .other) }
+    override func otherMouseDragged(with event: NSEvent) { mouse(event, .drag, .other) }
+
+    override func scrollWheel(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let input = BrowserInputMapping.scroll(
+            at: point, in: bounds.size, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+            phase: event.phase, momentum: event.momentumPhase, flags: event.modifierFlags
+        ) else { return }
+        model.send(input)
+    }
+
+    // MARK: Keys
+
+    override func keyDown(with event: NSEvent) {
+        // A new press of a key whose ⌘-chord up was synthesized: its real up is this press's.
+        synthesizedUps.remove(event.keyCode)
+        text.beginKey()
+        interpretKeyEvents([event])
+        sendKey(event, down: true, calls: text.endKey())
+    }
+
+    override func keyUp(with event: NSEvent) {
+        // The ⌘-chord's up already went right after its down.
+        if synthesizedUps.remove(event.keyCode) != nil { return }
+        sendKey(event, down: false, calls: nil)
+    }
+
+    /// The host takes no modifier-only events.
+    override func flagsChanged(with event: NSEvent) {}
+
+    /// ⌘-keys go to the page first, as in Chrome; the host bounces back those the page didn't use (`key.unhandled` →
+    /// `refeed`). ⌘Q stays the app's; without a page every key equivalent is the app's. AppKit doesn't deliver the keyUp
+    /// of a ⌘-chord to the view, so the up goes right after the down (the page sees a complete press; a real up that
+    /// still arrives is dropped, `synthesizedUps`).
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, event.type == .keyDown, model.contextID != nil else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() != "q" else { return false }
+        let chars = event.characters ?? "", charsIgnoring = event.charactersIgnoringModifiers ?? ""
+        guard let down = BrowserInputMapping.key(
+            down: true, code: event.keyCode, chars: chars, charsIgnoring: charsIgnoring, flags: event.modifierFlags,
+            isRepeat: event.isARepeat, calls: nil
+        ) else { return false }
+        model.send(down)
+        if let up = BrowserInputMapping.key(
+            down: false, code: event.keyCode, chars: chars, charsIgnoring: charsIgnoring, flags: event.modifierFlags, isRepeat: false,
+            calls: nil
+        ) {
+            model.send(up)
+            synthesizedUps.insert(event.keyCode)
+        }
+        return true
+    }
+
+    private func sendKey(_ event: NSEvent, down: Bool, calls: [BrowserTextCall]?) {
+        guard let input = BrowserInputMapping.key(
+            down: down, code: event.keyCode, chars: event.characters ?? "", charsIgnoring: event.charactersIgnoringModifiers ?? "",
+            flags: event.modifierFlags, isRepeat: event.isARepeat, calls: calls
+        ) else { return }
+        model.send(input)
+    }
+
+    /// A ⌘-key the page didn't use: the app's main menu gets it (never this view again, which would send it back to the
+    /// page; so no window-level SwiftUI `.keyboardShortcut` outside menus sees it).
+    private func refeed(_ key: BrowserHostKeyUnhandled) {
+        guard let window, let event = BrowserKeyRefeed.event(key, windowNumber: window.windowNumber) else { return }
+        _ = menuKeyEquivalent(event)
+    }
+
+    override func doCommand(by selector: Selector) {
+        forward(text.command(NSStringFromSelector(selector)))
+    }
+
+    /// Calls made outside a key press (an IME candidate clicked, Press and Hold, dictation) go at once as `text`.
+    fileprivate func forward(_ calls: [BrowserTextCall]?) {
+        guard let calls, let input = BrowserInputMapping.text(calls) else { return }
+        model.send(input)
+    }
+
+    fileprivate var textState: BrowserTextInputState {
+        get { text }
+        set { text = newValue }
+    }
+}
+
+// MARK: NSTextInputClient (records, never performs)
+
+extension BrowserSurfaceView: @preconcurrency NSTextInputClient {
+    /// The text system hands over a mutable string it reuses: copied.
+    private static func plain(_ string: Any) -> String {
+        if let attributed = string as? NSAttributedString { return String(attributed.string) }
+        return String((string as? String) ?? "")
+    }
+
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        forward(textState.insert(Self.plain(string), replacement: replacementRange))
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        forward(textState.setMarked(Self.plain(string), selected: selectedRange, replacement: replacementRange))
+    }
+
+    func unmarkText() { forward(textState.unmark()) }
+    func hasMarkedText() -> Bool { textState.hasMarkedText }
+    func markedRange() -> NSRange { textState.markedRange }
+    func selectedRange() -> NSRange { textState.selectedRange }
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+    func characterIndex(for point: NSPoint) -> Int { NSNotFound }
+
+    /// The host's caret (screen points) so the candidate window sits at it; before the first report, the pane's top-left.
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        let corner = NSRect(x: 0, y: bounds.height - 20, width: 1, height: 20)
+        let fallback = window.map { $0.convertToScreen(convert(corner, to: nil)) } ?? .zero
+        return textState.firstRect(fallback: fallback)
+    }
+}
+
+/// Hands SwiftUI a surface for the shared model (one view per window showing the tab; the last geometry wins).
+struct BrowserSurfaceHost: NSViewRepresentable {
+    let model: BrowserTabModel
+    let onFocus: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> BrowserSurfaceView {
+        let view = BrowserSurfaceView(model: model)
+        view.onFocus = onFocus
+        return view
+    }
+
+    func updateNSView(_ view: BrowserSurfaceView, context: Context) { view.onFocus = onFocus }
+}

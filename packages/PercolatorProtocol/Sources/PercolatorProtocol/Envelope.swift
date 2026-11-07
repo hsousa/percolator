@@ -778,6 +778,9 @@ public enum Event: Sendable, Equatable {
     /// One browser tab's full state (persisted + live), pushed whenever its live state changes; newest wins per tab.
     /// `contextID` only to local, non-tool connections. Added in 69 (#319).
     case browserTabState(BrowserTabState)
+    /// The browser host's cursor, caret or unhandled command-key for one tab's viewer. Carries no state; local, non-tool
+    /// connections only. Added in 71 (#323).
+    case browserViewer(BrowserViewerEvent)
 
     public var name: String {
         switch self {
@@ -802,6 +805,7 @@ public enum Event: Sendable, Equatable {
         case .hostAccessUpdated: "host.access"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
+        case .browserViewer: "browser.viewer"
         }
     }
 
@@ -829,6 +833,7 @@ public enum Event: Sendable, Equatable {
         case .hostAccessUpdated(let access): try container.encode(access, forKey: key)
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         case .browserTabState(let state): try container.encode(state, forKey: key)
+        case .browserViewer(let event): try container.encode(event, forKey: key)
         }
     }
 
@@ -855,6 +860,7 @@ public enum Event: Sendable, Equatable {
         case "host.access": .hostAccessUpdated(try container.decode(HostAccess.self, forKey: key))
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))
+        case "browser.viewer": .browserViewer(try container.decode(BrowserViewerEvent.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

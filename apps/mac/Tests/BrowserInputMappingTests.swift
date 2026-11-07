@@ -1,0 +1,100 @@
+import AppKit
+import PercolatorProtocol
+import Testing
+@testable import Percolator_Dev
+
+/// #323: native event fields → host input descriptions.
+@Suite struct BrowserInputMappingTests {
+    typealias Map = BrowserInputMapping
+    static let pane = CGSize(width: 200, height: 100)
+
+    @Test func modifiersMapToTheHostMask() {
+        #expect(Map.mods([]) == 0)
+        #expect(Map.mods(.shift) == 1 && Map.mods(.control) == 2 && Map.mods(.option) == 4 && Map.mods(.command) == 8)
+        #expect(Map.mods([.shift, .command, .capsLock, .function]) == 9)
+    }
+
+    @Test func pointsAreTopLeftAndPinnedToThePane() {
+        #expect(Map.panePoint(CGPoint(x: 10, y: 90), in: Self.pane) == (10, 10))
+        #expect(Map.panePoint(CGPoint(x: -5, y: 120), in: Self.pane) == (0, 0))
+        #expect(Map.panePoint(CGPoint(x: 250, y: -3), in: Self.pane) == (200, 100))
+    }
+
+    @Test func mouseEvents() throws {
+        #expect(Map.mouse(.down, button: .left, at: CGPoint(x: 10, y: 90), in: Self.pane, clicks: 2, flags: .shift)
+            == .mouse(try .init(phase: .down, x: 10, y: 10, clicks: 2, mods: 1)))
+        #expect(Map.mouse(.move, button: .left, at: CGPoint(x: 1, y: 1), in: Self.pane, clicks: 0, flags: [])
+            == .mouse(try .init(phase: .move, x: 1, y: 99)), "a move's click count 0 becomes 1")
+        #expect(Map.mouse(.up, button: .right, at: .zero, in: Self.pane, clicks: 7, flags: [])
+            == .mouse(try .init(phase: .up, button: .right, x: 0, y: 100, clicks: 3)))
+        #expect(Map.mouse(.drag, button: .other, at: CGPoint(x: -40, y: 300), in: Self.pane, clicks: 1, flags: [])
+            == .mouse(try .init(phase: .drag, button: .other, x: 0, y: 0)), "a drag past the edge pins to it")
+    }
+
+    @Test func scrollPhasesAndMomentum() throws {
+        func scroll(_ phase: NSEvent.Phase, _ momentum: NSEvent.Phase, dy: CGFloat = -30) -> BrowserHostInput? {
+            Map.scroll(at: CGPoint(x: 5, y: 95), in: Self.pane, dx: 0, dy: dy, precise: true, phase: phase, momentum: momentum, flags: [])
+        }
+        #expect(scroll(.began, []) == .scroll(try .init(x: 5, y: 5, dy: -30, precise: true, phase: .begin)))
+        #expect(scroll(.changed, []) == .scroll(try .init(x: 5, y: 5, dy: -30, precise: true, phase: .change)), "sign kept")
+        #expect(scroll(.ended, [], dy: 0) == .scroll(try .init(x: 5, y: 5, precise: true, phase: .end)))
+        #expect(scroll(.cancelled, [], dy: 0) == .scroll(try .init(x: 5, y: 5, precise: true, phase: .cancel)))
+        #expect(scroll([], .began) == .scroll(try .init(x: 5, y: 5, dy: -30, precise: true, momentum: .begin)))
+        #expect(scroll([], .changed) == .scroll(try .init(x: 5, y: 5, dy: -30, precise: true, momentum: .change)))
+        #expect(scroll([], .ended, dy: 0) == .scroll(try .init(x: 5, y: 5, precise: true, momentum: .end)))
+        #expect(scroll(.mayBegin, [], dy: 0) == nil, "fingers down, nothing moved: no host form")
+        #expect(scroll(.stationary, [], dy: 0) == nil, "stationary, nothing moved: no zero-delta legacy wheel")
+        #expect(scroll([], [], dy: 0) == nil, "an empty wheel event")
+        #expect(scroll(.stationary, []) == .scroll(try .init(x: 5, y: 5, dy: -30, precise: true)), "a stationary event that moved still goes")
+        #expect(Map.scroll(at: .zero, in: Self.pane, dx: 1, dy: 2, precise: false, phase: [], momentum: [], flags: .option)
+            == .scroll(try .init(x: 0, y: 100, dx: 1, dy: 2, mods: 4)), "a wheel mouse: lines, no phases")
+        #expect(Map.scroll(at: .zero, in: Self.pane, dx: .nan, dy: 0, precise: true, phase: .changed, momentum: [], flags: []) == nil)
+    }
+
+    @Test func keys() throws {
+        let typed = Map.key(down: true, code: 0, chars: "a", charsIgnoring: "a", flags: [], isRepeat: false,
+                            calls: [.insert("a", replacement: NSRange(location: NSNotFound, length: 0))])
+        #expect(typed?.args() == ["type": "key", "phase": "down", "code": "0", "chars": "a", "charsIgnoring": "a",
+                                  "calls": #"[{"op":"insert","r":[-1,0],"s":"a"}]"#])
+        #expect(Map.key(down: true, code: 0, chars: "a", charsIgnoring: "a", flags: [], isRepeat: false, calls: [])?.args()["calls"] == nil,
+                "no recorded calls: the host lets Chromium handle the key raw")
+        #expect(Map.key(down: true, code: 0x35, chars: "\u{1B}", charsIgnoring: "\u{1B}", flags: [], isRepeat: false, calls: nil)
+            == .key(try .init(down: true, code: 0x35)), "Escape's control char is dropped, the code carries it")
+        #expect(Map.key(down: true, code: 0x7B, chars: "\u{F702}", charsIgnoring: "\u{F702}", flags: .shift, isRepeat: true, calls: nil)
+            == .key(try .init(down: true, code: 0x7B, chars: "\u{F702}", charsIgnoring: "\u{F702}", mods: 1, isRepeat: true)))
+        #expect(Map.key(down: false, code: 12, chars: "q", charsIgnoring: "q", flags: .command, isRepeat: false, calls: nil)
+            == .key(try .init(down: false, code: 12, chars: "q", charsIgnoring: "q", mods: 8)))
+        #expect(Map.key(down: true, code: 0x37, chars: "", charsIgnoring: "", flags: .command, isRepeat: false, calls: nil) == nil,
+                "modifier keys aren't host keys")
+        let tooMany = Array(repeating: BrowserTextCall.unmark, count: BrowserHostInput.maxCalls + 1)
+        #expect(Map.key(down: true, code: 0, chars: "a", charsIgnoring: "a", flags: [], isRepeat: false, calls: tooMany) == nil)
+        let longCall = [BrowserTextCall.insert(String(repeating: "a", count: BrowserHostInput.maxCallTextUTF16 + 1),
+                                               replacement: NSRange(location: NSNotFound, length: 0))]
+        #expect(Map.key(down: true, code: 0, chars: "a", charsIgnoring: "a", flags: [], isRepeat: false, calls: longCall) == nil,
+                "one call's text over 16 Ki UTF-16 units")
+    }
+
+    @Test func charactersTooLongFallBackToTheCode() throws {
+        let long = String(repeating: "é", count: 9) // 18 B > 16 B
+        #expect(Map.key(down: true, code: 0, chars: long, charsIgnoring: "a", flags: .option, isRepeat: false, calls: nil)
+            == .key(try .init(down: true, code: 0, mods: 4)), "chars over 16 B dropped (both), code and mods kept")
+        let calls: [BrowserTextCall] = [.insert(long, replacement: NSRange(location: NSNotFound, length: 0))]
+        let fallback = Map.key(down: true, code: 0, chars: long, charsIgnoring: long, flags: [], isRepeat: false, calls: calls)
+        #expect(fallback?.args()["calls"] == BrowserTextCall.json(calls) && fallback?.args()["chars"] == nil, "the recorded text still goes")
+    }
+
+    @Test func aKeyUpCarriesItsCalls() throws {
+        let calls: [BrowserTextCall] = [.command("insertNewline:")]
+        #expect(Map.key(down: false, code: 0x24, chars: "\r", charsIgnoring: "\r", flags: [], isRepeat: false, calls: calls)?.args()
+            == ["type": "key", "phase": "up", "code": "36", "chars": "\r", "charsIgnoring": "\r", "calls": #"[{"op":"cmd","sel":"insertNewline:"}]"#])
+    }
+
+    @Test func textOutsideAKeyPress() throws {
+        #expect(Map.text([]) == nil)
+        let long = [BrowserTextCall.insert(String(repeating: "a", count: BrowserHostInput.maxCallTextUTF16 + 1),
+                                           replacement: NSRange(location: NSNotFound, length: 0))]
+        #expect(Map.text(long) == nil, "one call's text over 16 Ki UTF-16 units")
+        #expect(Map.text([.insert("é", replacement: NSRange(location: 2, length: 1))])
+            == .text(try .init(calls: #"[{"op":"insert","r":[2,1],"s":"é"}]"#)))
+    }
+}

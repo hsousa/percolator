@@ -265,6 +265,27 @@ import PercolatorClient
         #expect(session.browserTabs?.first?.title == "T" && session.browserTabs?.first?.contextID == nil)
     }
 
+    /// #323: a tool never gets `browser.viewer`, not even for its own session's tab (the marker after it arrives first).
+    @Test(.timeLimit(.minutes(1)))
+    func aToolNeverGetsViewerEvents() async throws {
+        let rig = try await Self.rig()
+        defer { Task { await rig.teardown() } }
+        guard case .browserTab(let mine) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:1/"))) else {
+            throw SetupFailed()
+        }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let (client, response) = try await Self.hello(rig, kind: .tool, token: token)
+        defer { Task { await client.close() } }
+        guard case .welcome = response else { Issue.record("expected welcome, got \(response)"); return }
+        await rig.f.store.publishNotice(.browserViewer(BrowserViewerEvent(sessionID: rig.mine.id, tabID: mine, kind: .cursor(2))))
+        await rig.f.store.setBrowserLive(mine) { $0.loading = true }
+        var events = client.events.makeAsyncIterator()
+        let first: Event? = await withDeadline("the tool's first event", limit: .seconds(20), { () -> Event? in
+            await events.next()?.event
+        }, unpark: { await client.close() })
+        guard case .browserTabState? = first else { Issue.record("expected the marker first, got \(String(describing: first))"); return }
+    }
+
     /// #319: a scoped connection's `.session` answer (its `layout.apply` closing one of its tabs) comes through the real
     /// read loop without the other tab's `contextID`.
     @Test(.timeLimit(.minutes(1)))

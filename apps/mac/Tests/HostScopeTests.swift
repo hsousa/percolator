@@ -105,6 +105,22 @@ import Testing
         #expect(model.local.attachmentUploads.uploads(for: agent) === model.local.attachmentUploads.uploads(for: agent))
     }
 
+    /// #323: one `BrowserTabModel` per tab while shown, none kept warm after the last release.
+    @Test func browserTabModelsAreSharedPerTabAndNotKeptWarm() {
+        let model = AppModel(options: F.options(), hosts: F.hosts())
+        let host = HostID(rawValue: "h")
+        let key = BrowserTabKey(session: SessionID(host: host, local: "s"), tab: BrowserTabID(host: host, local: "b"))
+        let first = model.local.browserTabs.acquire(key)
+        #expect(model.local.browserTabs.acquire(key) === first)
+        model.local.browserTabs.release(key)
+        #expect(model.local.browserTabs.existing(key) === first)
+        model.local.browserTabs.release(key)
+        #expect(model.local.browserTabs.existing(key) == nil, "no warm capacity")
+        let next = model.local.browserTabs.acquire(key)
+        #expect(next !== first)
+        model.local.browserTabs.release(key)
+    }
+
     @Test func nilAndLocalResolveToThisMac() {
         let model = AppModel(options: F.options(), hosts: F.hosts())
         #expect(model.scope(for: nil) === model.local)

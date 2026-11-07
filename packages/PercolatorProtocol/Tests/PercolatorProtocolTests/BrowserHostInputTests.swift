@@ -1,8 +1,7 @@
 import Foundation
-import PercolatorProtocol
 import Testing
 
-@testable import PercolatorCore
+@testable import PercolatorProtocol
 
 @Suite("BrowserHostInput")
 struct BrowserHostInputTests {
@@ -128,12 +127,6 @@ struct BrowserHostInputTests {
         }
     }
 
-    @Test func requestBuilder() throws {
-        let r = BrowserHostRequest.input(id: 7, tab: "t1", .mouse(try .init(phase: .up, x: 1, y: 2)))
-        #expect(r.id == 7 && r.op == "input" && r.tab == "t1")
-        #expect(r.args == ["type": "mouse", "phase": "up", "x": "1", "y": "2"])
-    }
-
     @Test func callsLimits() throws {
         // Whole JSON text: host tab.mm cap kMaxCalls * (kMaxCallText + 64) bytes, under protocol kMaxCallsValue.
         #expect(Input.maxCallsBytes == 64 * ((16 << 10) + 64))
@@ -164,31 +157,6 @@ struct BrowserHostInputTests {
         #expect(throws: Never.self) { try Input.Key(down: true, code: 0, calls: "{}") }
     }
 
-    @Test func keyUnhandledDecodes() throws {
-        let ok = BrowserHostEvent(event: "key.unhandled", tab: "t", data: ["code": "6", "chars": "z", "mods": "8"])
-        #expect(BrowserHostKeyUnhandled(event: ok) == BrowserHostKeyUnhandled(code: 6, chars: "z", mods: 8))
-        let empty = BrowserHostEvent(event: "key.unhandled", data: ["code": "0", "chars": "", "mods": "0"])
-        #expect(BrowserHostKeyUnhandled(event: empty)?.chars == "")
-        for missing in ["code", "chars", "mods"] {
-            var data = ["code": "6", "chars": "z", "mods": "8"]
-            data[missing] = nil
-            #expect(BrowserHostKeyUnhandled(event: BrowserHostEvent(event: "key.unhandled", data: data)) == nil, Comment(rawValue: missing))
-        }
-        for bad in ["x", "", "-1", "1.5", " 1", "65536", "+1"] {
-            let e = BrowserHostEvent(event: "key.unhandled", data: ["code": bad, "chars": "z", "mods": "8"])
-            #expect(BrowserHostKeyUnhandled(event: e) == nil, Comment(rawValue: bad))
-        }
-        let badMods = BrowserHostEvent(event: "key.unhandled", data: ["code": "6", "chars": "z", "mods": "abc"])
-        #expect(BrowserHostKeyUnhandled(event: badMods) == nil)
-        let allMods = BrowserHostEvent(event: "key.unhandled", data: ["code": "6", "chars": "z", "mods": "15"])
-        #expect(BrowserHostKeyUnhandled(event: allMods)?.mods == Input.modsMask)
-        for over in ["16", "256", "1048576"] {
-            let e = BrowserHostEvent(event: "key.unhandled", data: ["code": "6", "chars": "z", "mods": over])
-            #expect(BrowserHostKeyUnhandled(event: e) == nil, Comment(rawValue: over))
-        }
-        #expect(BrowserHostKeyUnhandled(event: BrowserHostEvent(event: "title", data: ["code": "6", "chars": "z", "mods": "8"])) == nil)
-    }
-
     // MARK: args parsing (#319: browser.input carries canonical args)
 
     @Test func parsingCanonicalArgsGivesTheSameInputBack() throws {
@@ -202,6 +170,10 @@ struct BrowserHostInputTests {
             .scroll(try .init(x: 1, y: 2, dx: -30, dy: 12.25, precise: true, momentum: .begin, phase: .change, mods: 4)),
             .scroll(try .init(x: 1, y: 2, momentum: .end, phase: .cancel)),
             .scroll(try .init(x: 1, y: 2)),
+            .text(try .init(calls: #"[{"op":"insert","s":"é","r":[-1,0]}]"#)),
+            .text(try .init(calls: "[]")),
+            .focus(true),
+            .focus(false),
         ]
         for input in inputs { #expect(try BrowserHostInput(args: input.args()) == input, "\(input.args())") }
     }
@@ -294,14 +266,59 @@ struct BrowserHostInputTests {
         args = key
         args[String(repeating: "a", count: 32)] = "v"
         #expect(throws: BrowserHostInputError.malformed(String(repeating: "a", count: 32))) { try BrowserHostInput(args: args) }
-        args = key
-        args[String(repeating: "x", count: 10_000)] = "v"
-        do {
-            _ = try BrowserHostInput(args: args)
-            Issue.record("accepted")
-        } catch {
-            let message = (BrowserService.wireError(error) as? ProtocolError)?.message ?? ""
-            #expect(message.utf8.count < 100, "\(message)")
+    }
+
+    // MARK: text / focus (#323)
+
+    @Test func textAndFocusHaveCanonicalArgs() throws {
+        #expect(try BrowserHostInput.text(.init(calls: "[]")).args() == ["type": "text", "calls": "[]"])
+        #expect(BrowserHostInput.focus(true).args() == ["type": "focus", "on": "true"])
+        #expect(BrowserHostInput.focus(false).args() == ["type": "focus", "on": "false"])
+        #expect(try BrowserHostInput.focus(true).isFocus && !BrowserHostInput.text(.init(calls: "[]")).isFocus)
+    }
+
+    /// `text` calls take the key calls' limits (64 calls, 16 Ki UTF-16 units each, whole text <= maxCallsBytes).
+    @Test func textCallsTakeTheKeyLimits() throws {
+        let unmark = #"{"op":"unmark"}"#
+        let sixtyFive = "[" + Array(repeating: unmark, count: Input.maxCalls + 1).joined(separator: ",") + "]"
+        #expect(throws: BrowserHostInputError.callsTooLong) { try Input.Text(calls: sixtyFive) }
+        let long = String(repeating: "a", count: Input.maxCallTextUTF16 + 1)
+        #expect(throws: BrowserHostInputError.callsTooLong) { try Input.Text(calls: #"[{"op":"insert","s":""# + long + #""}]"#) }
+        let pad = String(repeating: " ", count: Input.maxCallsBytes - 1)
+        #expect(throws: BrowserHostInputError.callsTooLong) { try Input.Text(calls: "[" + pad + "]") }
+        #expect(throws: BrowserHostInputError.callsTooLong) {
+            try BrowserHostInput(args: ["type": "text", "calls": sixtyFive])
         }
+        // Each limit itself is accepted.
+        let sixtyFour = "[" + Array(repeating: unmark, count: Input.maxCalls).joined(separator: ",") + "]"
+        #expect((try? Input.Text(calls: sixtyFour)) != nil)
+        #expect((try? BrowserHostInput(args: ["type": "text", "calls": sixtyFour])) != nil)
+        let atLimit = String(repeating: "a", count: Input.maxCallTextUTF16)
+        #expect((try? Input.Text(calls: #"[{"op":"insert","s":""# + atLimit + #""}]"#)) != nil)
+        let exact = "[" + String(repeating: " ", count: Input.maxCallsBytes - 2) + "]"
+        #expect(exact.utf8.count == Input.maxCallsBytes)
+        #expect((try? Input.Text(calls: exact)) != nil)
+    }
+
+    @Test func hostileTextAndFocusArgsAreRefused() {
+        let refused: [([String: String], BrowserHostInputError)] = [
+            (["type": "text"], .malformed("calls")),
+            (["type": "text", "calls": "[]", "on": "true"], .malformed("on")),
+            (["type": "focus"], .malformed("on")),
+            (["type": "focus", "on": "yes"], .malformed("on")),
+            (["type": "focus", "on": "TRUE"], .malformed("on")),
+            (["type": "focus", "on": "true", "calls": "[]"], .malformed("calls")),
+            (["type": "Focus", "on": "true"], .malformed("type")),
+        ]
+        for (args, error) in refused {
+            #expect(throws: error, "\(args)") { try BrowserHostInput(args: args) }
+        }
+    }
+
+    @Test func keyUnhandledCodes() throws {
+        let key = BrowserHostKeyUnhandled(code: 12, chars: "q", mods: 8)
+        let text = String(decoding: try PercolatorJSON.encoder().encode(key), as: UTF8.self)
+        #expect(text == #"{"chars":"q","code":12,"mods":8}"#)
+        #expect(try PercolatorJSON.decoder().decode(BrowserHostKeyUnhandled.self, from: Data(text.utf8)) == key)
     }
 }

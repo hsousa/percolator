@@ -30,11 +30,22 @@ public enum BrowserHostInputError: Error, Sendable, Equatable {
 }
 
 /// One Person-path `input` description for the host (`BrowserHostOp.input`, #341): never raw event bytes, the host builds
-/// the NSEvent. Construction validates; `args()` is the canonical wire form.
+/// the NSEvent. Construction validates; `args()` is the canonical wire form. Lives in Protocol (#323) so viewers build
+/// typed input and the daemon validates `browser.input` with the same rules.
 public enum BrowserHostInput: Sendable, Equatable {
     case key(Key)
     case mouse(Mouse)
     case scroll(Scroll)
+    /// Recorded NSTextInputClient calls outside a key press (IME candidate picked with the mouse, Press and Hold,
+    /// dictation), host `input{type:text,calls}` (#323).
+    case text(Text)
+    /// The page has the viewer's keyboard focus (pane first responder in a key window), host `input{type:focus,on}`.
+    case focus(Bool)
+
+    public var isFocus: Bool {
+        if case .focus = self { return true }
+        return false
+    }
 
     /// Host limits (`input_policy.h`).
     public static let maxArgBytes = 64
@@ -143,6 +154,16 @@ public enum BrowserHostInput: Sendable, Equatable {
         }
     }
 
+    public struct Text: Sendable, Equatable {
+        /// JSON array text of recorded calls (same limits as a key's `calls`; shape host-side).
+        public let calls: String
+
+        public init(calls: String) throws {
+            try BrowserHostInput.checkCalls(calls)
+            self.calls = calls
+        }
+    }
+
     /// Host `calls` limits: at most 64 calls (tab.mm `kMaxCalls`), each `s` at most 16 KiB UTF-16 units (`kMaxCallText`,
     /// NSString length), whole JSON text at most `kMaxCalls * (kMaxCallText + 64)` bytes (tab.mm "calls too large";
     /// tighter than the protocol's `kMaxCallsValue` = (11 << 20) / 10).
@@ -176,6 +197,10 @@ public enum BrowserHostInput: Sendable, Equatable {
             if s.phase != .none { a["phase"] = s.phase.rawValue }
             if s.mods != 0 { a["mods"] = String(s.mods) }
             return a
+        case .text(let t):
+            return ["type": "text", "calls": t.calls]
+        case .focus(let on):
+            return ["type": "focus", "on": on ? "true" : "false"]
         }
     }
 
@@ -213,7 +238,7 @@ public enum BrowserHostInput: Sendable, Equatable {
     }
 
     /// Plain decimal text of a finite double, shortest round-trip digits (Swift's `description`), exponent expanded.
-    static func decimal(_ value: Double) -> String {
+    public static func decimal(_ value: Double) -> String {
         if value == 0 { return "0" }
         let text = abs(value).description
         let negative = value < 0
@@ -289,6 +314,15 @@ extension BrowserHostInput {
             let mods = try fields.mods()
             try fields.finish()
             self = .scroll(try Scroll(x: x, y: y, dx: dx, dy: dy, precise: precise, momentum: momentum, phase: phase, mods: mods))
+        case "text":
+            let calls = try fields.take("calls")
+            try fields.finish()
+            self = .text(try Text(calls: calls))
+        case "focus":
+            let on = try fields.take("on")
+            guard on == "true" || on == "false" else { throw BrowserHostInputError.malformed("on") }
+            try fields.finish()
+            self = .focus(on == "true")
         default:
             throw BrowserHostInputError.malformed("type")
         }
@@ -384,18 +418,10 @@ private struct InputFields {
     private static func isDigit(_ byte: UInt8) -> Bool { byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") }
 }
 
-extension BrowserHostRequest {
-    /// `input` op for a validated description. `id` is overwritten by the client when sending.
-    public static func input(id: Int = 0, tab: String, _ input: BrowserHostInput) -> BrowserHostRequest {
-        var request = BrowserHostRequest(op: BrowserHostOp.input, tab: tab, args: input.args())
-        request.id = id
-        return request
-    }
-}
-
-/// `key.unhandled` event payload `{code,chars,mods}`: a ⌘-key the page did not use, from the NSEvent's keyCode /
-/// characters / modifierFlags (host emits it only for allowed key codes).
-public struct BrowserHostKeyUnhandled: Sendable, Equatable {
+/// `key.unhandled` payload `{code,chars,mods}`: a ⌘-key the page did not use, from the host NSEvent's keyCode /
+/// characters / modifierFlags (host emits it only for allowed key codes). Also the `browser.viewer` `keyUnhandled`
+/// payload (#323).
+public struct BrowserHostKeyUnhandled: Codable, Hashable, Sendable {
     public let code: UInt16
     public let chars: String
     /// Same mask as the inputs (shift 1, control 2, option 4, command 8; host `ModsFrom`).
@@ -405,18 +431,5 @@ public struct BrowserHostKeyUnhandled: Sendable, Equatable {
         self.code = code
         self.chars = chars
         self.mods = mods
-    }
-
-    /// `nil` = not a `key.unhandled` event, a field missing, or a number that is not plain decimal digits.
-    public init?(event: BrowserHostEvent) {
-        guard event.event == BrowserHostEventName.keyUnhandled,
-              let rawCode = event.data["code"], let rawMods = event.data["mods"], let chars = event.data["chars"],
-              Self.isDigits(rawCode), Self.isDigits(rawMods),
-              let code = UInt16(rawCode), let mods = UInt8(rawMods), mods <= BrowserHostInput.modsMask else { return nil }
-        self.init(code: code, chars: chars, mods: mods)
-    }
-
-    private static func isDigits(_ s: String) -> Bool {
-        !s.isEmpty && s.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
     }
 }

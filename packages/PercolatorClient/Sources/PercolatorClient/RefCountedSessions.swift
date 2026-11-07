@@ -13,6 +13,7 @@ extension AgentSession: FollowingSession {}
 extension FilesSession: FollowingSession {}
 extension PortsSession: FollowingSession {}
 extension SimulatorSession: FollowingSession {}
+extension BrowserTabModel: FollowingSession {}
 
 /// One session object per key, shared by every view showing it (two windows on one session): a connection holds one stream
 /// per key, so separate objects would replace each other's subscription. Reference-counted: the first `acquire` starts the
@@ -151,5 +152,15 @@ extension RefCountedSessions where Key == AgentID, Session == AgentSession {
         self.init(warmCapacity: warmCapacity) { agent in
             AgentSession(agent: agent, source: { store.client }, topic: SessionTopic(store, session: { store.sessionID(forAgent: agent) }))
         }
+    }
+}
+
+public typealias BrowserTabModelRegistry = RefCountedSessions<BrowserTabKey, BrowserTabModel>
+
+extension RefCountedSessions where Key == BrowserTabKey, Session == BrowserTabModel {
+    /// One model per tab over `store` (#323), each holding its session's topic while it runs. No warm capacity: a tab
+    /// shown nowhere stops at once (the host tab stays the daemon's).
+    public convenience init(store: DaemonStore) {
+        self.init { key in BrowserTabModel(key: key, source: store, topic: SessionTopic(store, session: key.session)) }
     }
 }

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Darwin
 import Foundation
+import PercolatorProtocol
 import Synchronization
 import Testing
 
@@ -191,6 +192,41 @@ struct RealBrowserHostTests {
         }
     }
 
+    // 8 (#323): described focus, click, text calls and a move reach the page; the host reports caret and the hover cursor.
+    @Test func describedInputClicksTypesAndReportsTheCaretAndCursor() async throws {
+        try await withHost { host in
+            try await host.openTestPage("t1")
+            let client = host.client
+            _ = try await host.evaluate("t1", "document.body.insertAdjacentHTML('beforeend', '<input id=\"f\" style=\"position:absolute;left:0;top:300px;width:200px\">'); 1")
+            // Ready = the layer is up: ctx arrived and the page's animation frames advance (input before that is lost).
+            _ = try await host.event(BrowserHostEventName.ctx, tab: "t1", after: 0)
+            let frames = try #require(try await host.evaluate("t1", "__counter()") as? Int)
+            try await host.waitUntil("frames advance") { try await host.evaluate("t1", "__counter()") as? Int ?? 0 > frames + 5 }
+            _ = try await client.send(.input(tab: "t1", .focus(true)))
+            // Hover over the link (CEF CT_HAND = 2), then over the input (CT_IBEAM = 3); each step waits after its own mark.
+            var mark = host.mark
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .move, x: 30, y: 172))))
+            _ = try await host.event(BrowserHostEventName.cursor, tab: "t1", after: mark) { $0.data["type"] == "2" }
+            mark = host.mark
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .move, x: 20, y: 310))))
+            _ = try await host.event(BrowserHostEventName.cursor, tab: "t1", after: mark) { $0.data["type"] == "3" }
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .down, x: 10, y: 10))))
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .up, x: 10, y: 10))))
+            #expect(try await host.evaluate("t1", "__clicks()") as? Int == 1)
+            mark = host.mark
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .down, x: 20, y: 310))))
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .up, x: 20, y: 310))))
+            // The renderer takes focus asynchronously: text sent before the field is the focused input client is lost.
+            try await host.waitUntil("input focused") { try await host.evaluate("t1", "document.activeElement.id") as? String == "f" }
+            _ = try await client.send(.input(tab: "t1", .text(try .init(calls: #"[{"op":"insert","s":"hi","r":[-1,0]}]"#))))
+            let typed = try await host.evaluate("t1", "document.getElementById('f').value") as? String
+            #expect(typed == "hi")
+            let text = try await host.event(BrowserHostEventName.text, tab: "t1", after: mark) { $0.data["sel"] == "2,0" }
+            guard case .caret(let caret)? = BrowserViewerKind(hostEvent: text) else { Issue.record("no caret in \(text)"); return }
+            #expect(caret.h > 0)
+        }
+    }
+
     // MARK: Harness
 
     struct NoEvent: Error, CustomStringConvertible {
@@ -238,6 +274,16 @@ struct RealBrowserHostTests {
                 try await Task.sleep(for: .milliseconds(20))
             }
             throw NoEvent(description: "no \(name) event for \(tab); saw \(events.dropFirst(mark).map { "\($0.event) \($0.tab ?? "-") \($0.data)" })")
+        }
+
+        /// Polls `condition` every 50 ms until true, within 15 s.
+        func waitUntil(_ what: String, _ condition: () async throws -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(15)
+            while ContinuousClock.now < deadline {
+                if try await condition() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw NoEvent(description: "timed out waiting for \(what)")
         }
 
         /// Creates a person tab on index.html and waits for its title.

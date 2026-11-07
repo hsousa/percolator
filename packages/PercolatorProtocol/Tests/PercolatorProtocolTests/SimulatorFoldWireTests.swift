@@ -15,8 +15,8 @@ import Testing
         try PercolatorJSON.decoder().decode(T.self, from: PercolatorJSON.encoder().encode(value))
     }
 
-    @Test func theVersionIs70() {
-        #expect(ProtocolVersion.current == 70)
+    @Test func theFoldShipsFromVersion70() {
+        #expect(ProtocolVersion.current >= 70)
     }
 
     @Test(arguments: [0.0, 45.5, 90, 180])

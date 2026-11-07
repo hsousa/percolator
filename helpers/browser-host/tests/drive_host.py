@@ -326,6 +326,21 @@ try:
     time.sleep(0.3)
     r, m = cdp("t1", "Runtime.evaluate", expression="window.__clicks()")
     check(m and m["result"]["result"].get("value") == 1, "described click is a trusted mousedown %s" % m)
+    # Hover: a described move reaches the page as a trusted mousemove (#323; measured: a replayed NSEvent mouseMoved: never did).
+    m_h = mark()
+    r, m = cdp("t1", "Runtime.evaluate", expression="window.__mm = []; document.addEventListener('mousemove', e => e.isTrusted && __mm.push([e.clientX, e.clientY]), true); 1")
+    rm = req("input", "t1", type="mouse", phase="move", x=30, y=172)
+    time.sleep(0.3)
+    r, m = cdp("t1", "Runtime.evaluate", expression="JSON.stringify(window.__mm)")
+    check(rm["ok"] and m and m["result"]["result"].get("value") == "[[30,172]]", "described move is a trusted mousemove %s" % m)
+    e = wait_event(ev("cursor", "t1", type="2"), m_h)
+    check(e is not None, "hover over a link -> cursor hand (2)")
+    # Move mods map to CEF EVENTFLAG_* (shift = 1).
+    r, m = cdp("t1", "Runtime.evaluate", expression="window.__ms = []; document.addEventListener('mousemove', e => e.isTrusted && __ms.push(e.shiftKey), true); 1")
+    rm = req("input", "t1", type="mouse", phase="move", x=32, y=174, mods=1)
+    time.sleep(0.3)
+    r, m = cdp("t1", "Runtime.evaluate", expression="JSON.stringify(window.__ms)")
+    check(rm["ok"] and m and m["result"]["result"].get("value") == "[true]", "shift move -> e.shiftKey %s" % m)
     # Typing: a focused text field gets trusted keydowns + the inserted text (the key's recorded `insert` call).
     r, m = cdp("t1", "Runtime.evaluate", expression="(() => { window.__keys = []; window.__wheel = []; const t = document.createElement('input');"
         " t.id = 'field'; t.style = 'position:absolute;left:0;top:300px'; document.body.append(t);"
@@ -460,6 +475,9 @@ try:
     m9 = mark()
     r = req("reload", "t1")
     check(r["ok"] and wait_event(ev("title", "t1", title="Percolator Browser Host Test"), m9) is not None, "daemon-driven reload recovers the tab")
+    # The daemon clears the tab's context on tab.crashed: the host must re-emit ctx after it even if the id is unchanged.
+    e = wait_event(ev("ctx", "t1"), m8)
+    check(e is not None, "ctx re-emitted after the renderer crash %s" % (e and e["data"]))
 
     wb = windows()
     r = req("tab.destroy", "t1")

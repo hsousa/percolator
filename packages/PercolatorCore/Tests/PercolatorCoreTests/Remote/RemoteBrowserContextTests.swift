@@ -105,6 +105,40 @@ private actor SessionAnswering: RequestHandling {
         await f.finish()
     }
 
+    /// #323: `browser.viewer` is local-only. Published first, then a tab state as a marker: the remote's next event is
+    /// the marker, the local one gets the viewer event first.
+    @Test func aRemoteConnectionNeverGetsViewerEvents() async throws {
+        let f = try await RemoteFixture()
+        let (session, tab) = try await seeded(f)
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        guard case .welcome = try await remote.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
+            Issue.record("no remote welcome"); await f.finish(); return
+        }
+        let local = localPeer(f)
+        guard case .welcome = try await local.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
+            Issue.record("no local welcome"); await f.finish(); return
+        }
+        let viewer = BrowserViewerEvent(sessionID: session.id, tabID: tab, kind: .cursor(2))
+        await f.store.publishNotice(.browserViewer(viewer))
+        await f.store.setBrowserLive(tab) { $0.contextID = 9 }
+        guard case .browserTabState = try await remote.event(includingDevices: false) else {
+            Issue.record("the remote's first event isn't the marker"); await f.finish(); return
+        }
+        guard case .browserViewer(let seen) = try await local.event(includingDevices: false) else {
+            Issue.record("the local connection got no viewer event"); await f.finish(); return
+        }
+        #expect(seen == viewer)
+        await f.finish()
+    }
+
+    @Test func viewerEventsAreLocalOnly() {
+        let viewer = BrowserViewerEvent(sessionID: SessionID(host: Self.host, local: "s"), tabID: BrowserTabID(host: Self.host, local: "b"), kind: .cursor(0))
+        #expect(DaemonServer.isLocalOnly(.browserViewer(viewer)))
+        #expect(!DaemonServer.isLocalOnly(.accountsUpdated([])))
+    }
+
     @Test func answersCarryingASessionAreStrippedForRemote() {
         var session = Session(
             id: SessionID(host: Self.host, local: "s"), projectID: ProjectID(host: Self.host, local: "p"), name: "s", workspace: .root,

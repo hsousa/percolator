@@ -133,6 +133,17 @@ import PercolatorProtocol
         #expect(await rig.f.store.snapshot == before)
     }
 
+    /// #323: the new `browser.input` shapes and the geometry origin stay denied to tools; viewer events never admitted.
+    @Test func textFocusAndOriginGeometryAreDeniedAndViewerEventsNotAdmitted() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let tab = try await openTab(rig, in: rig.mine)
+        expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: ["type": "focus", "on": "true"]))))
+        expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: ["type": "text", "calls": "[]"]))))
+        expectDenied(await scoped(rig, .browserGeometry(BrowserGeometryParams(tabID: tab, w: 8, h: 6, x: 1, y: 2, below: 3))))
+        #expect(!rig.scope.admits(.browserViewer(BrowserViewerEvent(sessionID: rig.mine.id, tabID: tab, kind: .cursor(1)))))
+    }
+
     @Test func readsOfItsOwnSessionPassTheScopeAndOtherSessionsDont() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }

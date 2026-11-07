@@ -217,6 +217,16 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
     private var displayScreenID: UInt32?
     let chooser: (any FrameDisplayChoosing)?
     private var buffer = Data()
+    // The one long-lived damage registration (queue-confined except `latch`/`damageState`): re-made when the display
+    // changes, dropped by `stopDamage`.
+    let latch = DamageLatch()
+    private let damageUUID = NSUUID()
+    private var damageDisplay: AnyObject?
+    private var damageBlock: AnyObject?
+    /// Enabled by the ring pump only (`enableDamage`); also holds the chooser's lit-screen observer: a fold fires the
+    /// latch, so the pump captures the new screen at once instead of at the next heartbeat (the damage registration
+    /// still sits on the old display until that capture moves it).
+    private let damageState = DamageState()
 
     init(udid: String, developerDir: String, chooser: (any FrameDisplayChoosing)? = nil) {
         self.chooser = chooser
@@ -224,12 +234,58 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
         self.developerDir = developerDir
     }
 
+    /// Released while still registered (e.g. a source the pump never ran): unregister on the queue. Nothing queued can
+    /// still reference `self` here (queued work retains it), so reading the queue-confined fields is safe.
+    deinit {
+        let (first, observer) = damageState.stopTakingObserver()
+        if let observer { chooser?.removeLitScreenObserver(observer) }
+        guard first, let display = damageDisplay else { return }
+        nonisolated(unsafe) let registered = display
+        let uuid = damageUUID
+        gate.enqueue { SimDisplayAPI.send(registered, SimDisplayAPI.unregisterDamage, uuid) }
+    }
+
     func nextFrame(timeout: Duration) async throws -> Frame {
         await chooser?.followLitScreen()
         return try await gate.nextFrame(timeout: timeout) { [self] deadline in try capture(deadline: deadline) }
     }
 
+    var damage: (any DamageSignal)? { damageState.isLive ? latch : nil }
+
+    var wantsDamageRegistration: Bool { damageState.shouldRegister }
+
+    func enableDamage() {
+        _ = damageState.enable { chooser?.addLitScreenObserver { [latch] in latch.fire() } }
+    }
+
+    func stopDamage() {
+        let (first, observer) = damageState.stopTakingObserver()
+        if let observer { chooser?.removeLitScreenObserver(observer) }
+        guard first else { return }
+        gate.enqueue { [self] in
+            if let display = damageDisplay { SimDisplayAPI.send(display, SimDisplayAPI.unregisterDamage, damageUUID) }
+            damageDisplay = nil
+            damageBlock = nil
+        }
+    }
+
     // MARK: Queue-confined
+
+    /// Registers the long-lived damage observer on `display` (once per display; a changed display moves it). The block
+    /// only fires the latch. Not registered after `stopDamage`. A move also fires the latch once: the new display's
+    /// picture (or its first redraws, before the registration existed) gets a capture that no damage event announced.
+    private func registerDamage(on display: AnyObject) {
+        guard damageState.shouldRegister, damageDisplay !== display else { return }
+        let moved = damageDisplay != nil
+        if let old = damageDisplay { SimDisplayAPI.send(old, SimDisplayAPI.unregisterDamage, damageUUID) }
+        let fire: @convention(block) () -> Void = { [latch] in latch.fire() }
+        let block = unsafeBitCast(fire, to: AnyObject.self)
+        damageBlock = block
+        SimDisplayAPI.send(display, SimDisplayAPI.registerDamage, damageUUID, block)
+        damageDisplay = display
+        damageState.registered()
+        if moved { latch.fire() }
+    }
 
     private func capture(deadline: DispatchTime) throws -> Frame {
         // A capture queued behind an abandoned one may start after its caller gave up.
@@ -245,6 +301,7 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
         let display = try self.display ?? findDisplay(device, screenID: wanted)
         self.display = display
         displayScreenID = wanted
+        registerDamage(on: display)
         let uuid = NSUUID()
         do {
             return try CallbackCapture.run(
@@ -312,13 +369,19 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
         let (rawBytes, overflow) = IOSurfaceGetHeight(surface).multipliedReportingOverflow(by: IOSurfaceGetWidth(surface) * FramePacker.bytesPerPixel)
         guard !overflow, rawBytes <= FrameOp.maxRawBytes else { throw FrameError.tooLarge }
         // Without kIOSurfaceLockAvoidSync the lock first waits for outstanding GPU writes to the surface.
+        let clock = ContinuousClock()
+        let lockStart = clock.now
         guard IOSurfaceLock(surface, .readOnly, nil) == kIOReturnSuccess else { throw FrameError.unavailable("surface lock failed") }
         defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+        let packStart = clock.now
         let bytes = UnsafeRawBufferPointer(start: IOSurfaceGetBaseAddress(surface), count: IOSurfaceGetAllocSize(surface))
-        return try FramePacker.pack(
+        let frame = try FramePacker.pack(
             width: IOSurfaceGetWidth(surface), height: IOSurfaceGetHeight(surface),
             bytesPerRow: IOSurfaceGetBytesPerRow(surface), bytes: bytes, into: &buffer
         )
+        CaptureTimings.shared.record(lock: RingPumpStats.seconds(packStart - lockStart),
+                                     pack: RingPumpStats.seconds(clock.now - packStart))
+        return frame
     }
 }
 
@@ -326,4 +389,44 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
 enum DisplayChoice {
     static func screenID(chooser: (any FrameDisplayChoosing)?) -> UInt32? { chooser?.litScreenID() }
     static func needsNewDisplay(cached: UInt32?, wanted: UInt32?) -> Bool { cached != wanted }
+}
+
+/// The long-lived damage registration's life: enabled (by the pump) → registered (first capture) → stopped (final).
+/// Read by the pump's task, written on the queue. Also holds the chooser's lit-screen observer token.
+final class DamageState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var enabled = false
+    private var live = false
+    private var stopped = false
+    private var observer: Int?
+
+    var isLive: Bool { lock.withLock { live && !stopped } }
+    /// A capture may register damage: enabled and not stopped (never for a source nobody enabled: the `frame` op's).
+    var shouldRegister: Bool { lock.withLock { enabled && !stopped } }
+    var isStopped: Bool { lock.withLock { stopped } }
+    func registered() { lock.withLock { live = true } }
+
+    /// True the first time, unless already stopped; `observe` runs then (under the lock: a racing `stop` sees its token).
+    func enable(observe: () -> Int? = { nil }) -> Bool {
+        lock.withLock {
+            guard !enabled, !stopped else { return false }
+            enabled = true
+            observer = observe()
+            return true
+        }
+    }
+
+    /// True the first time.
+    func stop() -> Bool { stopTakingObserver().first }
+
+    /// `first` = this call stopped it; `observer` = the token to remove (once).
+    func stopTakingObserver() -> (first: Bool, observer: Int?) {
+        lock.withLock {
+            defer {
+                stopped = true
+                observer = nil
+            }
+            return (!stopped, observer)
+        }
+    }
 }

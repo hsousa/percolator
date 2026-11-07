@@ -19,6 +19,9 @@ final class FrameCaptureQueue: @unchecked Sendable {
 
     var pending: Int { lock.withLock { count } }
 
+    /// Runs `work` on the capture queue (after the captures already queued).
+    func enqueue(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
+
     func nextFrame(timeout: Duration, capture: @escaping @Sendable (DispatchTime) throws -> Frame) async throws -> Frame {
         try Task.checkCancellation()
         guard reserve() else { throw FrameError.busy }

@@ -47,6 +47,9 @@ enum RingOp {
     /// Sampling interval once nothing changed for `idleAfter` (20 Hz); back to `minInterval` at the first change.
     static let idleInterval: Duration = .milliseconds(50)
     static let idleAfter: Duration = .seconds(1)
+    /// Damage-driven pacing: captures start at least this far apart (125/s ceiling). Below the 16.7 ms a 60 Hz guest
+    /// needs, so each guest frame is captured the moment it is drawn; it only bounds the cost of a damage flood.
+    static let damageSpacing: Duration = .milliseconds(8)
     /// While the screen is unchanged: `frameCounter += 1` at most this often.
     static let heartbeatInterval: Duration = .seconds(1)
     static let busyBackoff: Duration = .milliseconds(50)
@@ -66,6 +69,8 @@ struct RingArgumentError: Error {}
 
 /// The pump's clock bookkeeping (pure, times from `RingPacing.now`): when to sample next, when a heartbeat is due.
 struct RingSchedule: Equatable {
+    /// When the latest sample was DUE (its slot on the deadline grid), not when it actually started: wake lateness and
+    /// capture time must not accumulate into the period.
     var lastSample: Duration
     var lastChange: Duration
     var lastBeat: Duration
@@ -80,8 +85,17 @@ struct RingSchedule: Equatable {
         now - lastChange >= RingOp.idleAfter ? RingOp.idleInterval : RingOp.minInterval
     }
 
-    /// How long to wait before the next sample (≤ 0 = sample now).
-    func wait(now: Duration) -> Duration { interval(now: now) - (now - lastSample) }
+    /// Claims the next sample slot: its deadline is the previous deadline + interval (deadline pacing). Returns how
+    /// long to wait for it (≤ 0 = sample now). Behind by more than half an interval (slow capture, backoff, stall):
+    /// the slot moves to `now` and the grid restarts there, so no catch-up burst follows (consecutive samples stay
+    /// ≥ half an interval apart; on average never faster than the cap).
+    mutating func nextWait(now: Duration) -> Duration {
+        let step = interval(now: now)
+        var due = lastSample + step
+        if now - due > step / 2 { due = now }
+        lastSample = due
+        return due - now
+    }
 
     /// A new frame was published.
     mutating func changed(now: Duration) {
@@ -133,6 +147,7 @@ private actor RingController {
         var writer: FrameRingWriter
         var pump: Task<Void, Never>
         var generation: Int
+        var stats: RingStatsBox
     }
 
     private let provider: any FrameSourceProvider
@@ -157,20 +172,39 @@ private actor RingController {
         // Its own source (own `FrameCaptureQueue`), never the `frame` op's: the pump must not take that op's two
         // capture slots.
         let source = try await provider.makeSource(udid: udid, developerDir: developerDir)
+        // The pump consumes damage: opt in before the first capture, which registers it.
+        source.enableDamage()
         var buffer = Data()
-        let first = FrameScaler.fit(try await source.nextFrame(timeout: RingOp.firstFrameTimeout),
-                                    maxLongSide: maxLongSide, buffer: &buffer)
-        try Task.checkCancellation()
-        stop()
-        epoch &+= 1
-        let writer = try factory.make(for: first, epoch: epoch)
-        writer.publish(first, orientationDegrees: writer.orientationDegrees)
+        let writer: FrameRingWriter
+        do {
+            let first = FrameScaler.fit(try await source.nextFrame(timeout: RingOp.firstFrameTimeout),
+                                        maxLongSide: maxLongSide, buffer: &buffer)
+            try Task.checkCancellation()
+            stop()
+            epoch &+= 1
+            writer = try factory.make(for: first, epoch: epoch)
+            writer.publish(first, orientationDegrees: writer.orientationDegrees)
+        } catch {
+            // The first capture registered damage; no pump will own this source.
+            source.stopDamage()
+            throw error
+        }
         generation += 1
+        let stats = RingStatsBox()
+        CaptureTimings.shared.reset()
         let pump = Pump(source: source, maxLongSide: maxLongSide, pacing: factory.pacing, controller: self,
-                        generation: generation)
+                        generation: generation, stats: stats)
         let task = Task.detached { await pump.run(writer: writer, buffer: buffer) }
-        running = Running(udid: udid, maxLongSide: maxLongSide, writer: writer, pump: task, generation: generation)
+        running = Running(udid: udid, maxLongSide: maxLongSide, writer: writer, pump: task, generation: generation,
+                          stats: stats)
         return Self.result(writer)
+    }
+
+    /// The running ring's pump stats (zeroed, `running` false, when no ring runs).
+    func statsResult() -> [String: String] {
+        RingPumpStats().result(running: false, timings: CaptureTimings.Snapshot()).merging(
+            running.map { $0.stats.snapshot.result(running: true, timings: CaptureTimings.shared.snapshot) } ?? [:]
+        ) { _, new in new }
     }
 
     func stop() {
@@ -213,8 +247,46 @@ enum RingStartError: Error {
     case maxLongSideMismatch
 }
 
-/// Copies frames into the ring until cancelled. Samples start ≥ `minInterval` apart (60 fps cap), `idleInterval`
-/// (20 Hz) once nothing changed for `idleAfter`, back to the cap at the first change. A sample equal to the latest
+/// Damage-mode miss accounting (pure). A miss = a capture no damage asked for (the heartbeat's) that found a change
+/// nothing explains; `limit` of them in a row = the display's damage events cannot be trusted: fall back to polling.
+struct DamageMisses: Equatable {
+    static let limit = 3
+    private(set) var count = 0
+
+    /// One compared capture. `woken`: a damage wake (or an owed one) asked for it; `resized`: it made a new ring (fold,
+    /// display move: the damage registration moves with the capture); `explained`: damage arrived meanwhile (pending).
+    /// True = fall back now.
+    mutating func compared(changed: Bool, woken: Bool, resized: Bool, explained: () -> Bool) -> Bool {
+        if woken {
+            count = 0
+            return false
+        }
+        guard changed, !resized else { return false }
+        if explained() {
+            count = 0
+            return false
+        }
+        count += 1
+        return count >= Self.limit
+    }
+}
+
+/// What the pump carries from one iteration to the next.
+private struct PumpState {
+    var writer: FrameRingWriter
+    var buffer: Data
+    var schedule: RingSchedule
+    /// Damage-driven while the source offers it and it proves reliable (`DamageMisses`), else nil = polling.
+    var damage: (any DamageSignal)?
+    var previousStart: Duration?
+    /// A damage wake was consumed but its capture was never compared (it failed, or the resized ring could not be
+    /// made): the next capture skips the damage wait (spacing and back-offs still apply) and counts as woken.
+    var owed = false
+    var misses = DamageMisses()
+}
+
+/// Copies frames into the ring until cancelled. Samples are due on a deadline grid `minInterval` apart (60 fps cap;
+/// wake lateness and capture time are absorbed, a stall re-anchors the grid), `idleInterval` (20 Hz) once nothing changed for `idleAfter`, back to the cap at the first change. A sample equal to the latest
 /// published slot (`matchesLatest`, memcmp) writes nothing: a heartbeat at most every `heartbeatInterval` instead.
 /// `timedOut` = heartbeat (the source already waited 1 s), `busy` = 50 ms back-off, other failures (device gone /
 /// not booted) = 1 s back-off, no heartbeat. Copies: the source packs the surface into its buffer (unavoidable: the
@@ -226,44 +298,140 @@ private struct Pump: Sendable {
     let pacing: RingPacing
     let controller: RingController
     let generation: Int
+    let stats: RingStatsBox
 
     func run(writer initial: FrameRingWriter, buffer initialBuffer: Data) async {
-        var writer = initial
-        var buffer = initialBuffer
-        var schedule = RingSchedule(now: pacing.now())
-        // Cancelled = stopped: the controller closes the ring too (close is idempotent).
-        defer { writer.close() }
+        var state = PumpState(writer: initial, buffer: initialBuffer, schedule: RingSchedule(now: pacing.now()),
+                              damage: source.damage)
+        // Cancelled = stopped: the controller closes the ring too (close is idempotent). The damage registration goes
+        // with the pump.
+        defer {
+            state.writer.close()
+            source.stopDamage()
+        }
         while !Task.isCancelled {
+            var captureStart: Duration?
             do {
-                let wait = schedule.wait(now: pacing.now())
-                if wait > .zero { try await pacing.sleep(wait) }
-                schedule.lastSample = pacing.now()
-                let frame = FrameScaler.fit(try await source.nextFrame(timeout: RingOp.frameTimeout),
-                                            maxLongSide: maxLongSide, buffer: &buffer)
-                if frame.width != writer.width || frame.height != writer.height || frame.bytesPerRow != writer.bytesPerRow {
-                    guard let next = await controller.resized(generation: generation, to: frame) else {
-                        try await pacing.sleep(RingOp.unavailableBackoff)
-                        continue
-                    }
-                    writer = next
+                let woken = try await waitForSample(&state)
+                let start = pacing.now()
+                if let previous = state.previousStart { stats.update { $0.recordPeriod(start - previous) } }
+                state.previousStart = start
+                captureStart = start
+                let raw = try await source.nextFrame(timeout: RingOp.frameTimeout)
+                let captured = pacing.now()
+                stats.update { $0.recordCapture(captured - start); $0.samples += 1 }
+                captureStart = nil
+                let frame = FrameScaler.fit(raw, maxLongSide: maxLongSide, buffer: &state.buffer)
+                if maxLongSide != nil {
+                    let scaled = pacing.now()
+                    stats.update { $0.recordScale(scaled - captured) }
+                }
+                guard let resized = await fitRing(to: frame, &state) else {
+                    try await pacing.sleep(RingOp.unavailableBackoff)
+                    continue
                 }
                 try Task.checkCancellation()
-                if writer.matchesLatest(frame) {
-                    if schedule.heartbeatDue(now: pacing.now()) { writer.heartbeat() }
-                } else {
-                    writer.publish(frame, orientationDegrees: writer.orientationDegrees)
-                    schedule.changed(now: pacing.now())
+                state.owed = false
+                let changed = deliver(frame, &state)
+                if let signal = state.damage,
+                   state.misses.compared(changed: changed, woken: woken, resized: resized, explained: { signal.pendingDamage() }) {
+                    fallBack(&state)
                 }
             } catch FrameError.timedOut {
-                writer.heartbeat()
-                schedule.lastBeat = pacing.now()
+                recordFailure(captureStart) { $0.timeouts += 1; $0.heartbeats += 1 }
+                state.writer.heartbeat()
+                state.schedule.lastBeat = pacing.now()
             } catch FrameError.busy {
+                recordFailure(captureStart) { $0.busy += 1 }
                 try? await pacing.sleep(RingOp.busyBackoff)
             } catch is CancellationError {
                 return
             } catch {
+                recordFailure(captureStart) { $0.errors += 1 }
                 try? await pacing.sleep(RingOp.unavailableBackoff)
             }
+        }
+    }
+
+    /// Waits until the next sample is due; true = damage (or an owed wake) asked for it. Damage mode: the damage wait
+    /// (skipped while a capture is owed; on a static screen it times out when the heartbeat is due), then
+    /// `damageSpacing` since the previous start. Polling: the deadline grid.
+    private func waitForSample(_ state: inout PumpState) async throws -> Bool {
+        guard let signal = state.damage else {
+            let wait = state.schedule.nextWait(now: pacing.now())
+            if wait > .zero {
+                let before = pacing.now()
+                try await pacing.sleep(wait)
+                let overshoot = pacing.now() - before - wait
+                stats.update { $0.recordOvershoot(overshoot) }
+            }
+            return false
+        }
+        if !state.owed {
+            let untilBeat = RingOp.heartbeatInterval - (pacing.now() - state.schedule.lastBeat)
+            let woken = try await signal.next(timeout: max(.milliseconds(1), untilBeat))
+            let events = signal.eventCount
+            stats.update {
+                $0.damageEvents = events
+                if woken { $0.damageWakes += 1 }
+            }
+            if woken { state.owed = true }
+        }
+        if let previousStart = state.previousStart {
+            let rest = RingOp.damageSpacing - (pacing.now() - previousStart)
+            if rest > .zero { try await pacing.sleep(rest) }
+        }
+        return state.owed
+    }
+
+    /// A frame of another size needs a new ring: true = made (the writer switched), false = same size, nil = could not
+    /// be made (the old ring stays; the caller backs off).
+    private func fitRing(to frame: Frame, _ state: inout PumpState) async -> Bool? {
+        let writer = state.writer
+        guard frame.width != writer.width || frame.height != writer.height || frame.bytesPerRow != writer.bytesPerRow
+        else { return false }
+        guard let next = await controller.resized(generation: generation, to: frame) else { return nil }
+        state.writer = next
+        return true
+    }
+
+    /// Publishes a changed frame (true); an unchanged one writes nothing but a due heartbeat (false).
+    private func deliver(_ frame: Frame, _ state: inout PumpState) -> Bool {
+        if state.writer.matchesLatest(frame) {
+            stats.update { $0.unchanged += 1 }
+            if state.schedule.heartbeatDue(now: pacing.now()) {
+                state.writer.heartbeat()
+                stats.update { $0.heartbeats += 1 }
+            }
+            return false
+        }
+        let publishStart = pacing.now()
+        state.writer.publish(frame, orientationDegrees: state.writer.orientationDegrees)
+        let published = pacing.now()
+        stats.update { $0.recordPublish(published - publishStart) }
+        state.schedule.changed(now: published)
+        return true
+    }
+
+    /// `DamageMisses.limit` unexplained changes in a row: this display's damage callbacks cannot be trusted.
+    private func fallBack(_ state: inout PumpState) {
+        log("damage events missed \(DamageMisses.limit) changes in a row: polling")
+        state.damage = nil
+        state.owed = false
+        source.stopDamage()
+        stats.update { $0.damageFallback = 1 }
+        state.schedule = RingSchedule(now: pacing.now())
+    }
+
+    /// A failed `nextFrame` still took time: count it as a completed (failed) sample. `captureStart` nil = the failure
+    /// came from somewhere other than the capture (sleep, backoff): nothing to add.
+    private func recordFailure(_ captureStart: Duration?, _ count: (inout RingPumpStats) -> Void) {
+        guard let captureStart else { return }
+        let elapsed = pacing.now() - captureStart
+        stats.update {
+            $0.recordCapture(elapsed)
+            $0.samples += 1
+            count(&$0)
         }
     }
 }
@@ -275,7 +443,8 @@ private func log(_ message: String) {
 extension WorkerOpTable {
     /// Registers `ringStart {maxLongSide?}` → `{name, width, height, bytesPerRow, slots, orientationDegrees, epoch}`
     /// (idempotent: a running ring is returned as is; a different `maxLongSide` for it is refused) and `ringStop` →
-    /// `{}`. Needs the `framebuffer` capability.
+    /// `{}`, `ringStats` → the pump's counters and timings (`RingPumpStats.result`; zeroed with `running:"false"` when
+    /// no ring runs; no capability needed). `ringStart` needs the `framebuffer` capability.
     public func withRing(_ provider: some FrameSourceProvider, ring: RingFactory = .live) -> WorkerOpTable {
         let controller = RingController(provider: provider, factory: ring)
         let developerDir = self.developerDir
@@ -303,6 +472,9 @@ extension WorkerOpTable {
         .registering("ringStop") { request in
             await controller.stop()
             return .success(request.id, [:])
+        }
+        .registering("ringStats") { request in
+            .success(request.id, await controller.statsResult())
         }
     }
 }

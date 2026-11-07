@@ -52,7 +52,36 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
 
     public var snapshot: Snapshot { lock.withLock { current } }
 
-    public func update(_ change: (inout Snapshot) -> Void) { lock.withLock { change(&current) } }
+    /// Observers of `litScreenID()` changes (the frame sources: a fold must wake the damage-driven ring pump at once).
+    private var litObservers: [Int: @Sendable () -> Void] = [:]
+    private var nextObserver = 0
+
+    public func update(_ change: (inout Snapshot) -> Void) {
+        let notify: [@Sendable () -> Void] = lock.withLock {
+            let before = Self.litScreenID(current)
+            change(&current)
+            return Self.litScreenID(current) == before ? [] : Array(litObservers.values)
+        }
+        for observer in notify { observer() }
+    }
+
+    public func addLitScreenObserver(_ onChange: @escaping @Sendable () -> Void) -> Int? {
+        lock.withLock {
+            nextObserver += 1
+            litObservers[nextObserver] = onChange
+            return nextObserver
+        }
+    }
+
+    public func removeLitScreenObserver(_ token: Int) {
+        _ = lock.withLock { litObservers.removeValue(forKey: token) }
+    }
+
+    var observerCount: Int { lock.withLock { litObservers.count } }
+
+    private static func litScreenID(_ snapshot: Snapshot) -> UInt32? {
+        snapshot.screens.count >= 2 ? snapshot.lit?.id : nil
+    }
 
     public var isFoldable: Bool { snapshot.screens.count >= 2 }
 
@@ -123,8 +152,5 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
         lock.withLock { following = false }
     }
 
-    public func litScreenID() -> UInt32? {
-        let snapshot = snapshot
-        return snapshot.screens.count >= 2 ? snapshot.lit?.id : nil
-    }
+    public func litScreenID() -> UInt32? { Self.litScreenID(snapshot) }
 }

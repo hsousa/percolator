@@ -19,8 +19,13 @@ public protocol FrameDisplayChoosing: Sendable {
     /// Re-reads which screen is lit (throttled by the implementation). The frame source calls it before each capture,
     /// so a fold made OUTSIDE Percolator (Device Hub, another client) is followed without any fold op of ours.
     func followLitScreen() async
+    /// Calls `onChange` (any thread, outside locks) whenever `litScreenID()` changes. nil = never changes.
+    func addLitScreenObserver(_ onChange: @escaping @Sendable () -> Void) -> Int?
+    func removeLitScreenObserver(_ token: Int)
 }
 
 extension FrameDisplayChoosing {
     public func followLitScreen() async {}
+    public func addLitScreenObserver(_ onChange: @escaping @Sendable () -> Void) -> Int? { nil }
+    public func removeLitScreenObserver(_ token: Int) {}
 }

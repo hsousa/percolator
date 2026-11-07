@@ -418,6 +418,8 @@ import Testing
         // fold: the worker's whole worst case (foldable look, eased sweep, a stalled send, settle).
         #expect(timeouts.duration(for: "fold") > FoldOp.worstCase)
         #expect(timeouts.duration(for: "foldStatus") == timeouts.standard)
+        // ringStats: a counter read, the standard budget.
+        #expect(timeouts.duration(for: "ringStats") == timeouts.standard)
     }
 
     @Test func frameTimeoutsAreClampedBelowTheClientBudget() {

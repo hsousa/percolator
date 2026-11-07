@@ -97,8 +97,8 @@ private final class LastValue: Sendable {
             #expect(await waitUntil { shows(layer, byte: byte) })
             if let id = identity(layer) { seen.insert(id) }
         }
-        #expect(seen.count <= 2)
-        #expect(seen.count == 2, "double buffered")
+        #expect(seen.count <= RingRenderer.surfaceCount)
+        #expect(seen.count == RingRenderer.surfaceCount, "all reused surfaces cycle")
     }
 
     @Test func anEpochChangeReportsTheRingReplacedOnce() async throws {
@@ -205,6 +205,257 @@ private final class LastValue: Sendable {
         ring.publish(byte: 2)
         try await Task.sleep(for: .milliseconds(150))
         #expect(identity(layer) == shown)
+    }
+
+    // MARK: Adaptive timer (#347)
+
+    @Test func twoAdvancesInTheWindowEnterOversamplingAndItEndsWhenTheFramesStop() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer, activeWindow: .seconds(1))
+        defer { renderer.stop() }
+        renderer.start()
+        #expect(!renderer.isOversampling)
+        // Keep publishing until the timer has seen two advances in one window (a loaded machine can stretch gaps).
+        var byte: UInt8 = 0
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !renderer.isOversampling, ContinuousClock.now < deadline {
+            byte &+= 1
+            ring.publish(byte: byte)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(renderer.isOversampling)
+        #expect(await waitUntil { renderer.stats.activeTicks > 0 })
+        #expect(await waitUntil(timeout: .seconds(20)) { !renderer.isOversampling })
+        let settled = renderer.stats.activeTicks
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(renderer.stats.activeTicks == settled, "idle again: no more active ticks")
+    }
+
+    @Test func aLoneHeartbeatFrameNeverOversamples() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        // The first tick opens the ring and sees its counter: only after that is a publish an advance.
+        #expect(await waitUntil { renderer.stats.ticks > 0 })
+        for byte in UInt8(1)...2 {
+            ring.publish(byte: byte)
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(!renderer.isOversampling)
+        }
+        #expect(renderer.stats.activeTicks == 0)
+    }
+
+    /// Opening a ring that already has frames is a first sight, not an advance: one later publish (a static guest's
+    /// heartbeat landing right after the open) must not enter the 500 Hz burst.
+    @Test func openingAPublishedRingAndOneLaterAdvanceNeverOversamples() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        ring.publish(byte: 1)
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        #expect(await waitUntil { renderer.stats.ringFrames == 1 })
+        ring.publish(byte: 2)
+        #expect(await waitUntil { renderer.stats.ringFrames == 2 })
+        #expect(!renderer.isOversampling)
+        #expect(renderer.stats.activeTicks == 0)
+    }
+
+    @Test func anIdleRingTicksNoFasterThanTheIdleInterval() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        #expect(await waitUntil { renderer.stats.ticks > 0 })
+        ring.publish(byte: 1)
+        try await Task.sleep(for: .milliseconds(100))
+        let before = renderer.stats
+        let started = ContinuousClock.now
+        try await Task.sleep(for: .milliseconds(500))
+        let delta = renderer.stats.delta(since: before)
+        // Measured, not assumed: a loaded machine stretches the sleep. Idle cadence is 60/s (<= 40 in a clean 0.5 s).
+        let elapsed = Double((ContinuousClock.now - started).components.seconds)
+            + Double((ContinuousClock.now - started).components.attoseconds) * 1e-18
+        #expect(Double(delta.ticks) <= elapsed * 66 + 2, "ticks \(delta.ticks) in \(elapsed) s")
+        #expect(delta.activeTicks == 0)
+    }
+
+    @Test func aBurstOfFramesStillPresentsTheLatest() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        // Wait for the ring to be opened and a first frame shown, so the burst's count does not depend on tick timing.
+        ring.publish(byte: 1)
+        #expect(await waitUntil { shows(layer, byte: 1) })
+        for byte in UInt8(2)...20 {
+            ring.publish(byte: byte)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        for byte in UInt8(21)...30 { ring.publish(byte: byte) }
+        #expect(await waitUntil { shows(layer, byte: 30) })
+        #expect(renderer.stats.ringFrames == 30)
+    }
+
+    // MARK: Stats (#347)
+
+    @Test func statsCountCopiesRingFramesAndPresentsForPublishedFrames() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        for byte in UInt8(1)...5 {
+            ring.publish(byte: byte)
+            #expect(await waitUntil { shows(layer, byte: byte) })
+        }
+        let stats = renderer.stats
+        #expect(stats.copies == 5)
+        #expect(stats.ringFrames == 5)
+        #expect(stats.presents == 5)
+        #expect(stats.droppedPresents == 0)
+        #expect(stats.tornOrEmpty == 0)
+        #expect(stats.ticks >= 5)
+        #expect(stats.copySecondsTotal > 0)
+        #expect(stats.copySecondsMax > 0)
+        #expect(stats.copySecondsMax <= stats.copySecondsTotal)
+        #expect(stats.presentLatencySecondsTotal > 0)
+        #expect(stats.presentLatencySecondsMax > 0)
+        #expect(stats.presentLatencySecondsMax <= stats.presentLatencySecondsTotal)
+    }
+
+    @Test func framesSkippedBetweenTicksStillCountAsRingFrames() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        ring.publish(byte: 1)
+        #expect(await waitUntil { shows(layer, byte: 1) })
+        // Four publishes with no await in between: no tick can run on this thread's behalf, but the timer queue can
+        // observe any prefix; whatever it sees, the counter delta keeps the total.
+        for byte in UInt8(2)...5 { ring.publish(byte: byte) }
+        #expect(await waitUntil { shows(layer, byte: 5) })
+        let stats = renderer.stats
+        #expect(stats.ringFrames == 5)
+        #expect(stats.copies >= 2)
+        #expect(stats.copies <= 5)
+    }
+
+    @Test func aTornRingCountsTornOrEmptyUntilAStableFrameLands() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        ring.setSeq(1, slot: 0)
+        #expect(await waitUntil { renderer.stats.tornOrEmpty >= 2 })
+        var stats = renderer.stats
+        #expect(stats.copies == 0)
+        #expect(stats.presents == 0)
+        #expect(layer.contents == nil)
+        ring.publish(byte: 8)
+        #expect(await waitUntil { shows(layer, byte: 8) })
+        stats = renderer.stats
+        #expect(stats.copies == 1)
+        #expect(stats.presents == 1)
+    }
+
+    @Test func aBackSurfaceStillInUseCountsInUseSkips() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        ring.publish(byte: 1)
+        #expect(await waitUntil { shows(layer, byte: 1) })
+        let first = try #require(surface(layer))
+        // Surfaces cycle: after one full round the next back surface is `first`.
+        let round = UInt8(RingRenderer.surfaceCount)
+        for byte in UInt8(2)...round {
+            ring.publish(byte: byte)
+            #expect(await waitUntil { shows(layer, byte: byte) })
+        }
+        #expect(renderer.stats.inUseSkips == 0)
+        // Core Animation still holds `first`.
+        first.incrementUseCount()
+        defer { first.decrementUseCount() }
+        ring.publish(byte: round + 1)
+        #expect(await waitUntil { shows(layer, byte: round + 1) })
+        #expect(renderer.stats.inUseSkips == RingRenderer.maxInUseSkips, "waits the bounded number of ticks, then writes")
+        #expect(renderer.stats.copies == Int(round) + 1)
+    }
+
+    @Test func theSnapshotSurvivesStopAndRebindAndKeepsCounting() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        renderer.start()
+        ring.publish(byte: 1)
+        #expect(await waitUntil { shows(layer, byte: 1) })
+        renderer.rebind(ringName: TestRing.makeName())
+        renderer.stop()
+        renderer.stop()
+        let stopped = renderer.stats
+        #expect(stopped.copies == 1)
+        #expect(stopped.ticks >= 1)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(renderer.stats == stopped, "no timer, nothing moves; counters are not reset by stop")
+        let idle = renderer.stats.delta(since: stopped)
+        #expect(idle.ticks == 0 && idle.copies == 0 && idle.presents == 0 && idle.copySecondsTotal == 0)
+        renderer.start()
+        #expect(await waitUntil { renderer.stats.ticks > stopped.ticks })
+        #expect(renderer.stats.copies == 1)
+    }
+
+    @Test func deltaSubtractsCountersAndKeepsTheCumulativeMaxima() {
+        let earlier = RingRenderer.Stats(ticks: 10, ringFrames: 8, copies: 7, copySecondsTotal: 0.5, copySecondsMax: 0.2)
+        let later = RingRenderer.Stats(ticks: 25, ringFrames: 20, copies: 18, tornOrEmpty: 2, presents: 17,
+                                       copySecondsTotal: 1.5, copySecondsMax: 0.3, presentLatencySecondsMax: 0.1,
+                                       tickLatenessSecondsMax: 0.05)
+        let delta = later.delta(since: earlier)
+        #expect(delta.ticks == 15)
+        #expect(delta.ringFrames == 12)
+        #expect(delta.copies == 11)
+        #expect(delta.tornOrEmpty == 2)
+        #expect(delta.presents == 17)
+        #expect(delta.copySecondsTotal == 1.0)
+        #expect(delta.copySecondsMax == 0.3)
+        #expect(delta.presentLatencySecondsMax == 0.1)
+        #expect(delta.tickLatenessSecondsMax == 0.05)
+    }
+
+    /// The main queue cannot run while this test blocks it, so the copy's present is still queued when `rebind` bumps
+    /// the generation: the block then drops itself.
+    @Test func aPresentQueuedBeforeARebindCountsAsDropped() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        ring.publish(byte: 1)
+        blockUntilCopied(renderer)
+        #expect(renderer.stats.copies == 1)
+        renderer.rebind(ringName: TestRing.makeName())
+        #expect(await waitUntil { renderer.stats.droppedPresents == 1 })
+        #expect(renderer.stats.presents == 0)
+        #expect(layer.contents == nil)
     }
 
     // MARK: Replaced-ring guard and vanished rings
@@ -396,6 +647,12 @@ private final class LastValue: Sendable {
         try await Task.sleep(for: .milliseconds(150))
         #expect(lost.count == 0, "stale decision dropped")
     }
+}
+
+/// Spins the calling thread (the main queue stays blocked) until the renderer has copied a frame, at most 5 s.
+private func blockUntilCopied(_ renderer: RingRenderer) {
+    let deadline = ContinuousClock.now + .seconds(15)
+    while renderer.stats.copies == 0, ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.002) }
 }
 
 private final class Instants: Sendable {

@@ -524,3 +524,682 @@ struct RingOpsTests {
         #expect(names.names.isEmpty)
     }
 }
+
+/// Virtual-time source: each call costs `cost` of virtual time (`clock.sleep`), then `script(call)` decides the outcome
+/// (call 0 = `ringStart`'s first frame, which only costs time too); nil parks the source until cancelled.
+private final class CostedSource: FrameSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private let clock: VirtualClock
+    private let cost: Duration
+    private let script: @Sendable (Int) -> Step?
+    private var calls = 0
+    private var isParked = false
+
+    init(clock: VirtualClock, cost: Duration, script: @escaping @Sendable (Int) -> Step?) {
+        self.clock = clock
+        self.cost = cost
+        self.script = script
+    }
+
+    var parked: Bool { lock.withLock { isParked } }
+
+    func nextFrame(timeout: Duration) async throws -> Frame {
+        let call: Int = lock.withLock {
+            defer { calls += 1 }
+            return calls
+        }
+        guard let step = script(call) else {
+            lock.withLock { isParked = true }
+            try await Task.sleep(for: .seconds(3600))
+            throw CancellationError()
+        }
+        try await clock.sleep(cost)
+        switch step {
+        case .frame(let frame): return frame
+        case .fail(let error): throw error
+        }
+    }
+}
+
+/// Virtual-time source that records when each `nextFrame` call started (call 0 = `ringStart`'s first frame); each call
+/// costs `cost(call)` of virtual time; `frame(call, now)` nil parks the source until cancelled.
+private final class TimedSource: FrameSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private let clock: VirtualClock
+    private let cost: @Sendable (Int) -> Duration
+    private let frame: @Sendable (Int, Duration) -> Frame?
+    private var started: [Duration] = []
+    private var isParked = false
+
+    init(clock: VirtualClock, cost: @escaping @Sendable (Int) -> Duration, frame: @escaping @Sendable (Int, Duration) -> Frame?) {
+        self.clock = clock
+        self.cost = cost
+        self.frame = frame
+    }
+
+    /// Every call costs `cost`.
+    convenience init(clock: VirtualClock, fixedCost cost: Duration, frame: @escaping @Sendable (Int, Duration) -> Frame?) {
+        self.init(clock: clock, cost: { _ in cost }, frame: frame)
+    }
+
+    var parked: Bool { lock.withLock { isParked } }
+    /// Start times of the pump's samples (without `ringStart`'s first frame).
+    var starts: [Duration] { lock.withLock { Array(started.dropFirst()) } }
+
+    func nextFrame(timeout: Duration) async throws -> Frame {
+        let now = clock.now
+        let call: Int = lock.withLock {
+            started.append(now)
+            return started.count - 1
+        }
+        guard let result = frame(call, now) else {
+            lock.withLock { isParked = true }
+            try await Task.sleep(for: .seconds(3600))
+            throw CancellationError()
+        }
+        try await clock.sleep(cost(call))
+        return result
+    }
+}
+
+/// Pacing whose sleeps wake `late` after the requested time (the live `Task.sleep` overshoot).
+private func latePacing(_ clock: VirtualClock, late: Duration) -> RingPacing {
+    RingPacing(now: { clock.now }, sleep: { try await clock.sleep($0 + late) })
+}
+
+private func gaps(_ starts: [Duration]) -> [Duration] { zip(starts.dropFirst(), starts).map { $0 - $1 } }
+
+extension RingOpsTests {
+    /// #347: the sleep overshoot (~2.3 ms) and the capture (~2 ms) used to add to every period (~21 ms = 47/s).
+    @Test func lateWakesAndCapturesDoNotStretchThePeriod() async throws {
+        let names = RecordingNames()
+        var factory = names.factory
+        factory.pacing = latePacing(names.clock, late: .microseconds(2_300))
+        let clock = names.clock
+        let source = TimedSource(clock: clock, fixedCost: .milliseconds(2)) { call, now in
+            now < .seconds(1) ? changing(call) : nil
+        }
+        let ops = WorkerOpTable(developerDir: "/Dev", loader: { nil }).withRing(RingProvider(source: source), ring: factory)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        let starts = source.starts.filter { $0 < .seconds(1) }
+        #expect(starts.count >= 59)
+        #expect(starts.count <= 60)
+        // Every period is exactly the cap interval: never faster, never stretched.
+        for gap in gaps(starts) { #expect(gap >= RingOp.minInterval - .microseconds(10)) }
+        for gap in gaps(starts) { #expect(gap <= RingOp.minInterval + .microseconds(10)) }
+        _ = await stop(ops)
+    }
+
+    @Test func aSlowCaptureIsFollowedByNoBurst() async throws {
+        let names = RecordingNames()
+        var factory = names.factory
+        factory.pacing = latePacing(names.clock, late: .microseconds(2_300))
+        let clock = names.clock
+        let source = TimedSource(clock: clock, cost: { $0 == 20 ? .milliseconds(100) : .milliseconds(2) }, frame: { call, now in
+            now < .milliseconds(1_500) ? changing(call) : nil
+        })
+        let ops = WorkerOpTable(developerDir: "/Dev", loader: { nil }).withRing(RingProvider(source: source), ring: factory)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        let starts = source.starts
+        let all = gaps(starts)
+        #expect(all.count > 60)
+        // The slow sample (pump sample 20) is followed by a pause of a whole interval, never a catch-up burst.
+        #expect(all.allSatisfy { $0 * 2 >= RingOp.minInterval })
+        #expect(all[20] >= RingOp.minInterval)
+        // And pacing is back to the cap afterwards.
+        #expect(all.suffix(40).allSatisfy { $0 >= RingOp.minInterval - .microseconds(10) })
+        // No more than 60 samples in any second.
+        for (index, begin) in starts.enumerated() {
+            #expect(starts[index...].prefix { $0 < begin + .seconds(1) }.count <= 61)
+        }
+        _ = await stop(ops)
+    }
+
+    @Test func idleSamplingStaysAtTheIdleIntervalWithLateWakes() async throws {
+        let names = RecordingNames()
+        var factory = names.factory
+        factory.pacing = latePacing(names.clock, late: .microseconds(2_300))
+        let clock = names.clock
+        let source = TimedSource(clock: clock, fixedCost: .milliseconds(2)) { _, now in
+            now < .seconds(3) ? frame(fill: 1) : nil
+        }
+        let ops = WorkerOpTable(developerDir: "/Dev", loader: { nil }).withRing(RingProvider(source: source), ring: factory)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        let late = gaps(source.starts.filter { $0 > .milliseconds(1_200) })
+        #expect(late.count > 20)
+        for gap in late {
+            #expect(gap >= RingOp.idleInterval - .microseconds(10))
+            #expect(gap <= RingOp.idleInterval + .microseconds(10))
+        }
+        _ = await stop(ops)
+    }
+}
+
+/// Virtual-time damage signal: damage arrives at the given absolute times; `next` advances the clock to the first
+/// arrival (or the timeout) and consumes every arrival up to then (coalescing).
+private final class FakeDamage: DamageSignal, @unchecked Sendable {
+    private let lock = NSLock()
+    private let clock: VirtualClock
+    private let arrivals: [Duration]
+    private var consumed = 0
+
+    init(clock: VirtualClock, arrivals: [Duration]) {
+        self.clock = clock
+        self.arrivals = arrivals
+    }
+
+    func next(timeout: Duration) async throws -> Bool {
+        let now = clock.now
+        let deadline = now + timeout
+        let upcoming = lock.withLock { consumed < arrivals.count ? arrivals[consumed] : nil }
+        guard let arrival = upcoming, arrival <= deadline else {
+            try await clock.sleep(timeout)
+            return false
+        }
+        if arrival > now { try await clock.sleep(arrival - now) }
+        let at = clock.now
+        lock.withLock { while consumed < arrivals.count, arrivals[consumed] <= at { consumed += 1 } }
+        return true
+    }
+
+    func pendingDamage() -> Bool {
+        let now = clock.now
+        return lock.withLock { consumed < arrivals.count && arrivals[consumed] <= now }
+    }
+
+    /// Arrivals up to now (raw events, before coalescing).
+    var eventCount: Int {
+        let now = clock.now
+        return arrivals.prefix { $0 <= now }.count
+    }
+}
+
+/// Virtual-time source with damage: `script(call, now)` decides each `nextFrame` (call 0 = `ringStart`'s first frame;
+/// nil parks it until cancelled), every call (failures too) costs `cost`. Records the pump's sample starts.
+private final class StepDamageSource: FrameSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private let clock: VirtualClock
+    private let cost: Duration
+    private let script: @Sendable (Int, Duration) -> Step?
+    let signal: FakeDamage
+    private var started: [Duration] = []
+    private var isParked = false
+    private var stops = 0
+
+    init(clock: VirtualClock, arrivals: [Duration], cost: Duration = .milliseconds(2),
+         script: @escaping @Sendable (Int, Duration) -> Step?) {
+        self.clock = clock
+        self.cost = cost
+        self.script = script
+        signal = FakeDamage(clock: clock, arrivals: arrivals)
+    }
+
+    var parked: Bool { lock.withLock { isParked } }
+    var starts: [Duration] { lock.withLock { Array(started.dropFirst()) } }
+    var stopCount: Int { lock.withLock { stops } }
+    var damage: (any DamageSignal)? { signal }
+    func stopDamage() { lock.withLock { stops += 1 } }
+    private var enables = 0
+    private var enabledAtFirstCall: Bool?
+    var enableCount: Int { lock.withLock { enables } }
+    /// Whether `enableDamage` came before `ringStart`'s first capture (the one that registers on the live source).
+    var enabledBeforeFirstFrame: Bool? { lock.withLock { enabledAtFirstCall } }
+    func enableDamage() { lock.withLock { enables += 1 } }
+
+    func nextFrame(timeout: Duration) async throws -> Frame {
+        let now = clock.now
+        let call: Int = lock.withLock {
+            if started.isEmpty { enabledAtFirstCall = enables > 0 }
+            started.append(now)
+            return started.count - 1
+        }
+        guard let step = script(call, now) else {
+            lock.withLock { isParked = true }
+            try await Task.sleep(for: .seconds(3600))
+            throw CancellationError()
+        }
+        try await clock.sleep(cost)
+        switch step {
+        case .frame(let frame): return frame
+        case .fail(let error): throw error
+        }
+    }
+}
+
+/// A `TimedSource` that offers damage events (nil = a display without them).
+private final class DamagedSource: FrameSource, @unchecked Sendable {
+    let inner: TimedSource
+    let signal: (any DamageSignal)?
+    private let lock = NSLock()
+    private var stops = 0
+
+    init(_ inner: TimedSource, signal: (any DamageSignal)?) {
+        self.inner = inner
+        self.signal = signal
+    }
+
+    var stopCount: Int { lock.withLock { stops } }
+    var damage: (any DamageSignal)? { signal }
+    func stopDamage() { lock.withLock { stops += 1 } }
+    func nextFrame(timeout: Duration) async throws -> Frame { try await inner.nextFrame(timeout: timeout) }
+}
+
+private func ms(_ value: Double) -> Duration { .nanoseconds(Int(value * 1_000_000)) }
+
+/// Within a microsecond (`Duration` components of a negative value are not a plain sign).
+private func near(_ a: Duration, _ b: Duration) -> Bool { abs(RingPumpStats.seconds(a - b)) < 1e-6 }
+
+extension RingOpsTests {
+    private func damaged(
+        _ names: RecordingNames, arrivals: [Duration], cost: Duration = .milliseconds(2),
+        frame: @escaping @Sendable (Int, Duration) -> Frame?
+    ) -> (WorkerOpTable, DamagedSource) {
+        let inner = TimedSource(clock: names.clock, cost: { _ in cost }, frame: frame)
+        let source = DamagedSource(inner, signal: FakeDamage(clock: names.clock, arrivals: arrivals))
+        return (table(RingProvider(source: source), names), source)
+    }
+
+    /// #347: polling a 60 Hz surface with a free phase skips and duplicates guest frames; damage wakes capture each one.
+    @Test func aDamageEventWakesACaptureAtOnce() async throws {
+        let names = RecordingNames()
+        let arrivals = (0..<30).map { ms(100 + 16.667 * Double($0)) }
+        let (ops, source) = damaged(names, arrivals: arrivals) { call, now in
+            now < .seconds(1) ? changing(call) : nil
+        }
+        _ = await start(ops)
+        #expect(try await eventually { source.inner.parked })
+        let starts = source.inner.starts.filter { $0 < .seconds(1) }
+        // One capture per damage, started when the damage arrived (the wake is not stretched by any polling grid).
+        #expect(starts.count == arrivals.count)
+        for (start, arrival) in zip(starts, arrivals) { #expect(near(start, arrival)) }
+        let result = try #require(await stats(ops).result)
+        #expect(result["damageWakes"] == "30")
+        _ = await stop(ops)
+    }
+
+    @Test func damageDuringACaptureYieldsOneExtraCaptureAfterTheSpacing() async throws {
+        let names = RecordingNames()
+        // 100: wakes; 101 and 102 land during its 2 ms capture and coalesce.
+        let (ops, source) = damaged(names, arrivals: [ms(100), ms(101), ms(102)]) { call, now in
+            now < .milliseconds(500) ? changing(call) : nil
+        }
+        _ = await start(ops)
+        #expect(try await eventually { source.inner.parked })
+        let starts = source.inner.starts.filter { $0 < .milliseconds(500) }
+        #expect(starts.count == 2)
+        #expect(near(starts[0], ms(100)))
+        // The extra capture waits out RingOp.damageSpacing after the first started.
+        #expect(near(starts[1] - starts[0], RingOp.damageSpacing))
+        #expect(RingOp.damageSpacing == .milliseconds(8))
+        // Three raw events, two wakes.
+        let result = try #require(await stats(ops).result)
+        #expect(result["damageEvents"] == "3")
+        #expect(result["damageWakes"] == "2")
+        _ = await stop(ops)
+    }
+
+    @Test func aFloodOfDamageIsBoundedBySpacing() async throws {
+        let names = RecordingNames()
+        let (ops, source) = damaged(names, arrivals: (0..<2_000).map { ms(100 + Double($0) * 0.5) }) { call, now in
+            now < .seconds(1) ? changing(call) : nil
+        }
+        _ = await start(ops)
+        #expect(try await eventually { source.inner.parked })
+        let gap = gaps(source.inner.starts.filter { $0 < .seconds(1) })
+        #expect(!gap.isEmpty)
+        #expect(gap.allSatisfy { $0 >= RingOp.damageSpacing - .microseconds(10) })
+        _ = await stop(ops)
+    }
+
+    @Test func withoutDamageOnlyTheHeartbeatSamples() async throws {
+        let names = RecordingNames()
+        let (ops, source) = damaged(names, arrivals: []) { _, now in now < .milliseconds(3_500) ? frame(fill: 1) : nil }
+        _ = await start(ops)
+        #expect(try await eventually { source.inner.parked })
+        let starts = source.inner.starts.filter { $0 < .milliseconds(3_500) }
+        // No polling while static: one capture per heartbeat second.
+        #expect(starts.count == 3)
+        let result = try #require(await stats(ops).result)
+        #expect(result["heartbeats"] == "3")
+        #expect(result["damageWakes"] == "0")
+        #expect(result["damageFallback"] == "0")
+        _ = await stop(ops)
+    }
+
+    @Test func framesChangingWithoutDamageFallBackToPolling() async throws {
+        let names = RecordingNames()
+        // The display claims damage events but none arrive while every frame differs.
+        let (ops, source) = damaged(names, arrivals: []) { call, now in now < .seconds(4) ? changing(call) : nil }
+        _ = await start(ops)
+        #expect(try await eventually { source.inner.parked })
+        let starts = source.inner.starts.filter { $0 < .seconds(4) }
+        // The heartbeat captures at ~1, 2, 3 s each find an unexplained change; the third (`DamageMisses.limit`) falls
+        // back -> polling at the cap from then on.
+        #expect(DamageMisses.limit == 3)
+        #expect(starts.first == .seconds(1) + .milliseconds(2))
+        let beats = gaps(Array(starts.prefix(3)))
+        #expect(beats.allSatisfy { $0 >= .seconds(1) && $0 < .seconds(1) + .milliseconds(10) })
+        #expect(starts.count >= 3 + 55)
+        #expect(gaps(Array(starts.dropFirst(3))).allSatisfy { $0 >= RingOp.minInterval - .microseconds(10) })
+        let result = try #require(await stats(ops).result)
+        #expect(result["damageFallback"] == "1")
+        _ = await stop(ops)
+    }
+
+    @Test func aSourceWithoutDamagePollsAsBefore() async throws {
+        let names = RecordingNames()
+        let inner = TimedSource(clock: names.clock, fixedCost: .milliseconds(2)) { call, now in
+            now < .milliseconds(500) ? changing(call) : nil
+        }
+        let source = DamagedSource(inner, signal: nil)
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { inner.parked })
+        let starts = inner.starts.filter { $0 < .milliseconds(500) }
+        #expect(starts.count >= 28)
+        #expect(try #require(await stats(ops).result)["damageWakes"] == "0")
+        _ = await stop(ops)
+    }
+
+    @Test func stoppingTheRingDropsTheDamageRegistration() async throws {
+        let names = RecordingNames()
+        let (ops, source) = damaged(names, arrivals: [ms(100)]) { call, now in now < .milliseconds(200) ? changing(call) : nil }
+        _ = await start(ops)
+        #expect(try await eventually { source.inner.parked })
+        #expect(source.stopCount == 0)
+        _ = await stop(ops)
+        #expect(try await eventually { source.stopCount == 1 })
+    }
+}
+
+private func fallback(_ ops: WorkerOpTable) async throws -> String? {
+    try #require(await stats(ops).result)["damageFallback"]
+}
+
+/// Review findings I1-I4 on the damage-driven pump.
+extension RingOpsTests {
+    /// I1: damage that arrives while the heartbeat's capture runs explains the change it finds: no miss.
+    @Test func damageDuringAHeartbeatCaptureExplainsItsChange() async throws {
+        let names = RecordingNames()
+        // The heartbeat capture starts at ~1.002 s and takes 2 ms; the guest redraws at 1.003 s.
+        let source = StepDamageSource(clock: names.clock, arrivals: [ms(1_003)]) { call, now in
+            guard now < .milliseconds(3_500) else { return nil }
+            return .frame(call == 0 ? frame(fill: 1) : frame(fill: 7))
+        }
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        #expect(try await fallback(ops) == "0")
+        // The pending damage still wakes one more capture right after (the redraw may postdate the capture).
+        let starts = source.starts
+        #expect(starts.count >= 2)
+        #expect(near(starts[1] - starts[0], RingOp.damageSpacing))
+        _ = await stop(ops)
+    }
+
+    @Test func fewerThanTheMissLimitOfUnexplainedChangesKeepDamage() async throws {
+        let names = RecordingNames()
+        // Heartbeat captures at ~1 s and ~2 s both find a change no damage announced.
+        let source = StepDamageSource(clock: names.clock, arrivals: []) { call, now in
+            now < .milliseconds(2_500) ? .frame(changing(call)) : nil
+        }
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        // Two captures plus the parked third.
+        #expect(source.starts.count == 3)
+        #expect(try await fallback(ops) == "0")
+        #expect(source.stopCount == 0)
+        _ = await stop(ops)
+    }
+
+    @Test func aWokenCaptureResetsTheMissCount() async throws {
+        let names = RecordingNames()
+        // Misses at ~1 s and ~2 s, a damage wake at 2.5 s, then misses at ~3.5 s and ~4.5 s: never 3 in a row.
+        let source = StepDamageSource(clock: names.clock, arrivals: [ms(2_500)]) { call, now in
+            now < .milliseconds(5_000) ? .frame(changing(call)) : nil
+        }
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        #expect(source.starts.count == 6)
+        #expect(try await fallback(ops) == "0")
+        _ = await stop(ops)
+    }
+
+    /// I2: a damage wake whose capture fails is owed: the next capture follows the back-off, not the heartbeat, and
+    /// its change is not a miss.
+    @Test(arguments: [FrameError.busy, .timedOut, .unavailable("gone")])
+    func aWakeWhoseCaptureFailsIsCapturedNext(_ failure: FrameError) async throws {
+        let names = RecordingNames()
+        let source = StepDamageSource(clock: names.clock, arrivals: [ms(100)]) { call, now in
+            switch call {
+            case 0: return .frame(frame(fill: 1))
+            case 1: return .fail(failure)
+            default: return now < .milliseconds(3_500) ? .frame(frame(fill: 9)) : nil
+            }
+        }
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        let starts = source.starts
+        #expect(starts.count >= 2)
+        #expect(near(starts[0], ms(100)))
+        let backoff: Duration = switch failure {
+        case .busy: RingOp.busyBackoff
+        case .timedOut: .zero
+        default: RingOp.unavailableBackoff
+        }
+        // Retried right after the back-off (the 2 ms capture + the back-off; spacing is already over).
+        #expect(near(starts[1], ms(102) + backoff + (backoff == .zero ? RingOp.damageSpacing - .milliseconds(2) : .zero)))
+        #expect(try await fallback(ops) == "0")
+        _ = await stop(ops)
+    }
+
+    /// I3: a resize publish (fold to the other screen, display move) is never a damage miss.
+    @Test func aResizedFrameIsNotADamageMiss() async throws {
+        let names = RecordingNames()
+        // Misses at ~1 s and ~2 s, then the heartbeat capture at ~3 s returns the other screen's size.
+        let source = StepDamageSource(clock: names.clock, arrivals: []) { call, now in
+            guard now < .milliseconds(3_500) else { return nil }
+            return .frame(call == 3 ? frame(width: 2, height: 2, fill: 5) : changing(call))
+        }
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        #expect(names.names.count == 2)
+        #expect(source.starts.count == 4)
+        #expect(try await fallback(ops) == "0")
+        _ = await stop(ops)
+    }
+
+    /// I4: a `ringStart` that fails after the source was made drops its damage registration.
+    @Test func aFailedFirstFrameDropsTheDamageRegistration() async throws {
+        let names = RecordingNames()
+        let source = StepDamageSource(clock: names.clock, arrivals: []) { _, _ in .fail(.timedOut) }
+        let ops = table(RingProvider(source: source), names)
+        #expect(await start(ops, id: 3) == .failure(3, "frame timed out"))
+        #expect(source.stopCount == 1)
+    }
+
+    @Test func aRingThatCannotBeMadeDropsTheDamageRegistration() async throws {
+        let taken = testRingName()
+        let blocker = try FrameRingWriter(name: taken, width: 1, height: 1, bytesPerRow: 4, orientationDegrees: 0,
+                                          epoch: 1, registry: RingRegistry())
+        defer { blocker.close() }
+        let names = RecordingNames(scripted: [taken])
+        let source = StepDamageSource(clock: names.clock, arrivals: []) { _, _ in .frame(frame()) }
+        let ops = table(RingProvider(source: source), names)
+        #expect(await !start(ops).ok)
+        #expect(source.stopCount == 1)
+    }
+
+    /// The pump's source opts in to damage before its first capture (the `frame` op's source never does).
+    @Test func ringStartEnablesDamageBeforeTheFirstCapture() async throws {
+        let names = RecordingNames()
+        let source = StepDamageSource(clock: names.clock, arrivals: []) { call, _ in call == 0 ? .frame(frame()) : nil }
+        let ops = table(RingProvider(source: source), names)
+        #expect(await start(ops).ok)
+        #expect(source.enableCount == 1)
+        #expect(source.enabledBeforeFirstFrame == true)
+        _ = await stop(ops)
+    }
+
+    @Test func aStoppedDamageStateNeverGoesLive() {
+        let state = DamageState()
+        #expect(state.stop())
+        state.registered()
+        #expect(!state.isLive)
+        #expect(state.isStopped)
+        #expect(!state.stop())
+    }
+
+    @Test func ringStatsStartFreshOnANewRing() async throws {
+        let names = RecordingNames()
+        let clock = names.clock
+        let made = MadeSources()
+        let ops = table(RingProvider(sources: {
+            made.add(CostedSource(clock: clock, cost: .milliseconds(1)) { call in call < 3 ? .frame(changing(call)) : nil })
+        }), names)
+        _ = await start(ops)
+        #expect(try await eventually { made.count == 1 && made.lastParked })
+        #expect(try #require(await stats(ops).result)["published"] == "2")
+        // Another device replaces the ring: its pump starts from zero (not 2 + 2).
+        _ = await start(ops, udid: otherUDID)
+        #expect(try await eventually { made.count == 2 && made.lastParked })
+        let fresh = try #require(await stats(ops).result)
+        #expect(fresh["running"] == "true")
+        #expect(fresh["published"] == "2")
+        #expect(fresh["samples"] == "2")
+        _ = await stop(ops)
+    }
+}
+
+private final class MadeSources: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sources: [CostedSource] = []
+    var count: Int { lock.withLock { sources.count } }
+    var lastParked: Bool { lock.withLock { sources.last?.parked ?? false } }
+    func add(_ source: CostedSource) -> any FrameSource {
+        lock.withLock { sources.append(source) }
+        return source
+    }
+}
+
+private func stats(_ ops: WorkerOpTable, id: Int = 50) async -> WorkerReply {
+    await ops.handle(WorkerRequest(id: id, op: "ringStats", udid: udid))
+}
+
+private func seconds(_ reply: WorkerReply, _ key: String) -> Double {
+    reply.result?[key].flatMap(Double.init) ?? -1
+}
+
+extension RingOpsTests {
+    @Test func ringStatsCountsPublishedUnchangedHeartbeatsAndFailures() async throws {
+        let names = RecordingNames()
+        let cost = Duration.milliseconds(10)
+        let source = CostedSource(clock: names.clock, cost: cost) { call in
+            switch call {
+            case 0: return .frame(frame(fill: 9))
+            case 1: return .frame(frame(fill: 3))
+            case 2: return .frame(frame(fill: 4))
+            case 3: return .frame(frame(fill: 4))
+            case 4: return .fail(.timedOut)
+            case 5: return .fail(.busy)
+            case 6: return .fail(.unavailable("gone"))
+            default: return nil
+            }
+        }
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        let reply = await stats(ops)
+        #expect(reply.ok)
+        let result = try #require(reply.result)
+        #expect(result["running"] == "true")
+        #expect(result["samples"] == "6")
+        #expect(result["published"] == "2")
+        #expect(result["unchanged"] == "1")
+        // The unchanged sample came right after a publish: no heartbeat due. The timeout is one.
+        #expect(result["heartbeats"] == "1")
+        #expect(result["timeouts"] == "1")
+        #expect(result["busy"] == "1")
+        #expect(result["errors"] == "1")
+        // Every completed sample cost 10 ms of virtual time, failures included.
+        #expect(abs(seconds(reply, "captureSecondsTotal") - 0.06) < 1e-6)
+        #expect(abs(seconds(reply, "captureSecondsMax") - 0.01) < 1e-6)
+        #expect(result["packCount"] != nil)
+        _ = await stop(ops)
+    }
+
+    @Test func ringStatsMeasuresSleepOvershootAndSamplePeriod() async throws {
+        let names = RecordingNames()
+        var factory = names.factory
+        // Every pacing sleep wakes 2 ms late.
+        let clock = names.clock
+        factory.pacing = RingPacing(now: { clock.now }, sleep: { try await clock.sleep($0 + .milliseconds(2)) })
+        let source = CostedSource(clock: clock, cost: .milliseconds(10)) { call in
+            call < 5 ? .frame(changing(call)) : nil
+        }
+        let ops = WorkerOpTable(developerDir: "/Dev", loader: { nil }).withRing(RingProvider(source: source), ring: factory)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        let reply = await stats(ops)
+        let result = try #require(reply.result)
+        #expect(result["samples"] == "4")
+        #expect(result["published"] == "4")
+        // A pacing sleep precedes every sample start, the parked fifth included.
+        #expect(result["sleepOvershootCount"] == "5")
+        #expect(abs(seconds(reply, "sleepOvershootSecondsMax") - 0.002) < 1e-6)
+        #expect(abs(seconds(reply, "sleepOvershootSecondsTotal") - 0.010) < 1e-6)
+        // Deadline pacing absorbs the overshoot and the 10 ms capture: starts are 1/60 s (rounded up) apart.
+        #expect(result["samplePeriodCount"] == "4")
+        let period = 0.016666667
+        #expect(abs(seconds(reply, "samplePeriodSecondsMax") - period) < 1e-6)
+        #expect(abs(seconds(reply, "samplePeriodSecondsTotal") - 4 * period) < 1e-5)
+        // Publishing takes no virtual time.
+        #expect(seconds(reply, "publishSecondsTotal") == 0)
+        _ = await stop(ops)
+    }
+
+    @Test func ringStatsWithNoRingIsZeroed() async {
+        let ops = table(RingProvider(source: ScriptedSource([])), RecordingNames())
+        let reply = await stats(ops, id: 7)
+        #expect(reply.id == 7)
+        #expect(reply.ok)
+        #expect(reply.result?["running"] == "false")
+        #expect(reply.result?["samples"] == "0")
+        #expect(reply.result?["published"] == "0")
+        #expect(seconds(reply, "captureSecondsMax") == 0)
+    }
+
+    @Test func ringStatsReplyFormatsDurationsAsSixDecimals() {
+        var value = RingPumpStats()
+        value.recordCapture(.milliseconds(1500))
+        value.recordPublish(.microseconds(250))
+        let result = value.result(running: true, timings: CaptureTimings.Snapshot(lockTotal: 0.5, lockMax: 0.25, packTotal: 1, packMax: 0.5, count: 3))
+        #expect(result["captureSecondsTotal"] == "1.500000")
+        #expect(result["publishSecondsMax"] == "0.000250")
+        #expect(result["published"] == "1")
+        #expect(result["lockSecondsMax"] == "0.250000")
+        #expect(result["packCount"] == "3")
+    }
+
+    @Test func ringStatsStartOverWithANewRingAndStopZeroesThem() async throws {
+        let names = RecordingNames()
+        let source = CostedSource(clock: names.clock, cost: .milliseconds(1)) { call in
+            call < 3 ? .frame(changing(call)) : nil
+        }
+        let ops = table(RingProvider(source: source), names)
+        _ = await start(ops)
+        #expect(try await eventually { source.parked })
+        #expect(try #require(await stats(ops).result)["published"] == "2")
+        _ = await stop(ops)
+        let after = try #require(await stats(ops).result)
+        #expect(after["running"] == "false")
+        #expect(after["published"] == "0")
+    }
+}

@@ -2,14 +2,28 @@
 # tests/page on 127.0.0.1, speaks the NDJSON protocol over the socket and prints PASS/FAIL per check, then
 # "FAILURES: none" or the list (exit 1). Leaves no process behind (SIGKILLs leftovers of this run only: command line
 # holds this app's path or our socket path).
-#   python3 -I helpers/browser-host/tests/drive_host.py "<app>" helpers/browser-host/tests/page <pbhtool>
-# pbhtool: swiftc -O helpers/browser-host/tests/pbhtool.swift -o <dir>/pbhtool (counts windows by pid, builds CGEvent
-# click bytes). Covers: ready, ctx/title/loading/url, one window per tab, policy (agent/person, file:, link-local,
-# page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist,
-# agent origin), JS dialogs, popups, downloads, input replay, geometry, zoom, screencast, event rate limits
+#   python3 -I helpers/browser-host/tests/drive_host.py "<absolute app path>" helpers/browser-host/tests/page <pbhtool>
+# pbhtool: swiftc -O helpers/browser-host/tests/pbhtool.swift -o <dir>/pbhtool (counts windows by pid, prints `input`
+# description args for click/key/scroll). Covers: ready, ctx/title/loading/url, one window per tab, policy (agent/person, file:, link-local,
+# page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, agent Network.enable refused + no Network.* cdp events,
+# agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
+# type=event, modifier key code, NaN, unknown arg -> invalidRequest + stats input_refused), geometry, zoom, screencast, event rate limits
 # (dialog drop + events.dropped, title coalescing), malformed line with id, tab limit, renderer crash, leak check
-# (stats devtools/screencasts back to 0), SIGTERM teardown.
-import base64, functools, http.server, json, os, queue, signal, socket, stat, subprocess, sys, tempfile, threading, time
+# (stats devtools/screencasts back to 0), SIGTERM teardown. Auth (#341): token on fd 3 (`--token-fd 3`, never argv/env),
+# `auth` first (reply consumed), probe connect+close not counted, wrong token closed silently (stats auth_failures 1),
+# no --token-fd -> exit 64, second host on the same socket -> exit 75. CDP policy/bounds (#341): evaluate
+# `location='file:…'` never loads (measured: no nav.blocked, Chromium stops it in the renderer), dispatchDragEvent with files and dispatchKeyEvent `commands:["paste"]` refused,
+# 100 KiB evaluate with a lone surrogate refused (measured: invalidRequest from the JSON parse), audit line (no script text, no
+# payload), 30 rapid evaluates -> exactly 20 run / 10 limited (measured, deterministic: pipelined faster than the refill),
+# stats cdp_audited/cdp_rate_limited/input_refused, nav/tab.create url > 8 KiB -> blocked malformed, non-cdp line
+# > 2 MiB -> invalidRequest with the connection kept.
+import base64, functools, http.server, json, os, queue, secrets, signal, socket, stat, subprocess, sys, tempfile, threading, time
+
+# The startup token travels on fd 3 (as the daemon does): a pipe made first, so its read end is the lowest free fd.
+TOKEN = secrets.token_hex(32)
+tok_r, tok_w = os.pipe()
+if tok_r != 3: raise SystemExit("fd 3 is busy (got %d): run with only stdio open" % tok_r)
+os.write(tok_w, (TOKEN + "\n").encode()); os.close(tok_w)
 
 APP, PAGE, TOOL = sys.argv[1], sys.argv[2], sys.argv[3]
 EXE = os.path.join(APP, "Contents/MacOS/Percolator Browser Host")
@@ -56,8 +70,9 @@ def pids(pat=""):
     return found
 
 t0 = time.time()
-p = subprocess.Popen([EXE, "--socket", sock, "--profile", prof], stdout=out, stderr=err,
-                     env={"HOME": os.environ["HOME"]}, cwd="/")
+p = subprocess.Popen([EXE, "--socket", sock, "--profile", prof, "--token-fd", "3"], stdout=out, stderr=err,
+                     env={"HOME": os.environ["HOME"]}, cwd="/", pass_fds=(3,))
+os.close(tok_r)
 replies, events = {}, queue.Queue()
 allev = []
 cv = threading.Condition()
@@ -115,8 +130,31 @@ try:
         if p.poll() is not None: raise SystemExit("host exited early %s" % p.returncode)
         if time.time() - t0 > 15: raise SystemExit("no socket")
         time.sleep(0.02)
+    # Liveness probe (the launcher's): connect + close, not an auth failure.
+    pr = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); pr.connect(sock); pr.close()
+    # A wrong token: closed, nothing answered.
+    bad = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); bad.connect(sock); bad.settimeout(10)
+    bad.sendall((json.dumps({"id": 1, "op": "auth", "args": {"token": secrets.token_hex(32)}}) + "\n").encode())
+    try: got = bad.recv(4096)
+    except Exception as e: got = repr(e).encode()
+    check(got == b"", "wrong token closed silently %r" % got); bad.close()
+    # A second host on the same socket while this one runs: the lock refuses it (exit 75).
+    r2, w2 = os.pipe(); os.write(w2, (secrets.token_hex(32) + "\n").encode()); os.close(w2)
+    second = subprocess.run([EXE, "--socket", sock, "--profile", prof, "--token-fd", str(r2)], pass_fds=(r2,),
+                            capture_output=True, env={"HOME": os.environ["HOME"]}, cwd="/", timeout=30)
+    os.close(r2)
+    check(second.returncode == 75, "second host on the same socket exits 75 (%s)" % second.returncode)
+    notok = subprocess.run([EXE, "--socket", sock + ".x", "--profile", prof], capture_output=True,
+                           env={"HOME": os.environ["HOME"]}, cwd="/", timeout=30)
+    check(notok.returncode == 64, "no --token-fd exits 64 (%s)" % notok.returncode)
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(sock)
     threading.Thread(target=reader, args=(s,), daemon=True).start()
+    a = req("auth", token=TOKEN)
+    check(a is not None and a.get("ok") is True and set(a) == {"id", "ok"}, "auth ok %s" % a)
+    a2 = req("auth", token=TOKEN)
+    check(a2 and not a2["ok"] and a2["code"] == "invalidRequest", "second auth -> invalidRequest %s" % a2)
+    st0 = req("stats")
+    check(st0 and st0["result"].get("auth_failures") == "1", "stats auth_failures 1 (probe not counted) %s" % st0)
     check(wait_event(ev("ready"), timeout=15) is not None, "ready (%.2fs)" % (time.time() - t0))
     w0 = windows(); print("windows before tabs:", w0)
 
@@ -167,6 +205,73 @@ try:
     r = replies.get(bad)
     check(r and not r["ok"] and r["code"] == "invalidRequest", "malformed line with id -> invalidRequest %s" % r)
 
+    # CDP policy (#341): script-initiated file: navigation, drag files, clipboard commands, script size, audit, rate.
+    st_a = req("stats")["result"]
+    mf = mark()
+    r, m = cdp("t1", "Runtime.evaluate", expression="location='file:///etc/hosts'; 1")
+    e = wait_event(ev("nav.blocked", "t1"), mf, timeout=3)
+    r2, m2 = cdp("t1", "Runtime.evaluate", expression="location.href")
+    href = m2 and m2.get("result", {}).get("result", {}).get("value")
+    with cv: file_url = any(x["event"] == "url" and x.get("tab") == "t1" and x["data"]["url"].startswith("file:") for x in allev[mf:])
+    # Measured (CEF 156): Chromium refuses a web page's navigation to file: in the renderer ("Not allowed to load local
+    # resource") before OnBeforeBrowse, so no nav.blocked arrives; either way the page must stay where it was.
+    check((e is None or e["data"]["reason"] == "scheme") and not file_url and href and href.startswith("http://"),
+          "evaluate location=file: never loads (nav.blocked %s, href %s)" % (e and e["data"], href))
+    print("MEASURED evaluate location=file: nav.blocked event:", e is not None)
+    r, m = cdp("t1", "Input.dispatchDragEvent", type="drop", x=1, y=1,
+               data={"items": [], "files": ["/etc/passwd"], "dragOperationsMask": 1})
+    check(m and m.get("error", {}).get("code") == -32601, "Input.dispatchDragEvent with files refused %s" % m)
+    r, m = cdp("t1", "Input.dispatchKeyEvent", type="keyDown", key="v", commands=["paste"])
+    check(m and m.get("error", {}).get("code") in (-32601, -32602) and "paste" in m["error"].get("message", ""),
+          "Input.dispatchKeyEvent commands:[paste] refused %s" % m)
+    # json.dumps keeps the lone surrogate as the escape \ud800 (not encodable in UTF-8).
+    r, m = cdp("t1", "Runtime.evaluate", expression="'" + "a" * (100 << 10) + "\ud800'")
+    check((m and m.get("error", {}).get("code") == -32602) or (r and not r["ok"] and r["code"] == "invalidRequest"),
+          "100 KiB evaluate with a lone surrogate refused %s" % (m and str(m)[:120] or r))
+    print("MEASURED lone-surrogate evaluate reply:", m and str(m)[:120] or r)
+    r, m = cdp("t1", "Runtime.evaluate", expression="'" + "a" * (100 << 10) + "'")
+    check(m and m.get("error", {}).get("code") == -32602, "100 KiB evaluate refused (-32602) %s" % (m and str(m)[:120]))
+    log = open(errp).read()
+    check("cdp.audit tab=t1 method=Runtime.evaluate" in log and "location='file" not in log
+          and "aaaaaaaaaaaaaaaa" not in log, "audit line logged, script text never logged")
+    # Raw nav / tab.create url over 8 KiB -> blocked malformed (before ClassifyUrl).
+    long_url = ORIGIN + "/index.html?" + "a" * 9000
+    r = req("nav", "t1", url=long_url)
+    check(r and not r["ok"] and r["code"] == "blocked" and r["message"] == "malformed", "nav url > 8 KiB -> blocked malformed %s" % r)
+    r = req("tab.create", id="tL", url=long_url)
+    check(r and not r["ok"] and r["code"] == "blocked" and r["message"] == "malformed", "tab.create url > 8 KiB -> blocked malformed %s" % r)
+    # Oversize non-cdp line (> 2 MiB): invalidRequest, the connection survives.
+    nid[0] += 1; big = nid[0]
+    s.sendall((json.dumps({"id": big, "op": "nav", "tab": "t1", "args": {"url": "x" * (2 << 20)}}) + "\n").encode())
+    with cv: cv.wait_for(lambda: big in replies, 10)
+    r = replies.get(big)
+    check(r and not r["ok"] and r["code"] == "invalidRequest", "non-cdp line > 2 MiB -> invalidRequest %s" % r)
+    r = req("hello")
+    check(r and r["ok"], "connection survives the oversize line %s" % r)
+    # Rate limit: 30 pipelined evaluates on a fresh tab (20 burst, 10/s) -> some -32000 "rate limited".
+    mr = mark()
+    r = req("tab.create", id="tR", url=ORIGIN + "/index.html")
+    wait_event(ev("loading", "tR", loading="false"), mr)
+    ids = []
+    for _ in range(30):
+        nid[0] += 1; ids.append(nid[0])
+        m = {"id": nid[0], "op": "cdp", "tab": "tR", "args": {"m": json.dumps({"method": "Runtime.evaluate", "params": {"expression": "1"}})}}
+        s.sendall((json.dumps(m) + "\n").encode())
+    with cv: cv.wait_for(lambda: all(i in replies for i in ids), 15)
+    codes = [json.loads(replies[i]["result"]["m"]).get("error", {}).get("code") if i in replies and replies[i]["ok"] else "missing" for i in ids]
+    limited = codes.count(-32000)
+    # 30 lines are written in one burst, far inside the 100 ms it takes to refill a token (10/s): 20 burst + at most a
+    # token or two refilled while the host works through the pipeline. Measured 20 ran / 10 limited; allow +-2 for a
+    # slow host rather than flake.
+    check(18 <= codes.count(None) <= 22 and limited == 30 - codes.count(None), "30 rapid evaluates: %d rate limited, %d ran %s" % (limited, codes.count(None), codes))
+    req("tab.destroy", "tR")
+    st_b = req("stats")["result"]
+    # Audited in this window: location (1) + href (1) + lone surrogate (0: parse error, not audited) + 100 KiB (1) = 3,
+    # plus the 30 rate-limit calls; the paste/drag calls are not audited methods. Measured, exact.
+    d_aud = int(st_b["cdp_audited"]) - int(st_a["cdp_audited"])
+    check(d_aud == 33 and int(st_b["cdp_rate_limited"]) - int(st_a["cdp_rate_limited"]) == limited
+          and "input_refused" in st_b, "stats cdp_audited/cdp_rate_limited/input_refused %s" % st_b)
+
     # Event rate limits: 50 alerts -> 5 dialog events + events.dropped{reason:rate}; 200 titles coalesce to the last.
     md = mark()
     r, m = cdp("t1", "Runtime.evaluate", expression="for (let i = 0; i < 50; i++) alert(i); 'done'")
@@ -212,15 +317,59 @@ try:
     m7 = mark()
     req("nav", "t1", url=ORIGIN + "/index.html?input")
     wait_event(ev("loading", "t1", loading="false"), m7); time.sleep(0.3)
-    down, up = subprocess.run([TOOL, "click"], capture_output=True, text=True).stdout.split()
-    r1 = req("input", "t1", type="event", d=down, x=50, y=50)
-    r2 = req("input", "t1", type="event", d=up, x=50, y=50)
-    check(r1["ok"] and r2["ok"], "input replies ok %s %s" % (r1, r2))
+    def tool(*a): return [json.loads(l) for l in subprocess.run([TOOL, *map(str, a)], capture_output=True, text=True).stdout.splitlines()]
+    st_i = req("stats")["result"]
+    down, up = tool("click", 50, 50)
+    r1 = req("input", "t1", **down)
+    r2 = req("input", "t1", **up)
+    check(r1["ok"] and r2["ok"], "mouse input replies ok %s %s" % (r1, r2))
     time.sleep(0.3)
     r, m = cdp("t1", "Runtime.evaluate", expression="window.__clicks()")
-    check(m and m["result"]["result"].get("value") == 1, "replayed click is a trusted mousedown %s" % m)
-    r = req("input", "t1", type="event", d="AAAA", x=1, y=1)
-    check(not r["ok"], "garbage input refused %s" % r)
+    check(m and m["result"]["result"].get("value") == 1, "described click is a trusted mousedown %s" % m)
+    # Typing: a focused text field gets trusted keydowns + the inserted text (the key's recorded `insert` call).
+    r, m = cdp("t1", "Runtime.evaluate", expression="(() => { window.__keys = []; window.__wheel = []; const t = document.createElement('input');"
+        " t.id = 'field'; t.style = 'position:absolute;left:0;top:300px'; document.body.append(t);"
+        " addEventListener('keydown', e => e.isTrusted && __keys.push(e.key));"
+        " addEventListener('wheel', e => e.isTrusted && __wheel.push([e.clientX, e.clientY, e.deltaY]), {passive: true});"
+        " t.focus(); return 1; })()")
+    req("input", "t1", type="focus", on="true")
+    keys_ok = all(req("input", "t1", **k)["ok"] for k in tool("key", "hi"))
+    time.sleep(0.3)
+    r, m = cdp("t1", "Runtime.evaluate", expression="JSON.stringify([__keys, document.getElementById('field').value])")
+    got = m and m["result"]["result"].get("value")
+    check(keys_ok and got == json.dumps([["h", "i"], "hi"], separators=(",", ":")), "described keys reach the page (trusted keydown + text) %s" % got)
+    # An unused command key goes back to the viewer as a description.
+    mk = mark()
+    req("input", "t1", type="key", phase="down", code=0x28, chars="k", charsIgnoring="k", mods=8)
+    req("input", "t1", type="key", phase="up", code=0x28, chars="k", charsIgnoring="k", mods=8)
+    e = wait_event(ev("key.unhandled", "t1"), mk, timeout=3)
+    check(e is not None and e["data"] == {"code": "40", "chars": "k", "mods": "8"}, "unused cmd-K -> key.unhandled{code,chars,mods} %s" % (e and e["data"]))
+    # Window moved off the screen origin first: the scroll event must carry the tab window (pane x,y), not screen space.
+    req("geometry", "t1", w=801, h=601, x=200, y=150)
+    (sc,) = tool("scroll", 60, 70, -30)
+    r = req("input", "t1", **sc)
+    time.sleep(0.3)
+    req("input", "t1", type="scroll", x=60, y=70, dx=0, dy=0, precise="true", phase="end")  # close the gesture
+    req("geometry", "t1", w=801, h=601, x=0, y=0)
+    r2, m = cdp("t1", "Runtime.evaluate", expression="JSON.stringify(__wheel)")
+    wheel = json.loads(m["result"]["result"]["value"]) if m else []
+    print("MEASURED scroll wheel events:", wheel)
+    check(r["ok"] and len(wheel) >= 1 and wheel[0][0] == 60 and wheel[0][1] == 70 and wheel[0][2] > 0,
+          "described precise scroll reaches the page at pane x,y (trusted wheel, down) %s %s" % (r, wheel))
+    refusals = [("type=event (raw bytes gone)", dict(type="event", d="AAAA", x=1, y=1)),
+                ("type absent", dict(phase="down", x=1, y=1)),
+                ("type=magnify", dict(type="magnify", x=1, y=1)),
+                ("type=flagsChanged", dict(type="flagsChanged", code=0x38)),
+                ("modifier key code 0x36", dict(type="key", phase="down", code=0x36)),
+                ("mouse x NaN", dict(type="mouse", phase="down", x="NaN", y=1)),
+                ("mouse unknown arg", dict(type="mouse", phase="down", x=1, y=1, d="AAAA")),
+                ("scroll dy Infinity", dict(type="scroll", x=1, y=1, dy="Infinity"))]
+    for what, a in refusals:
+        r = req("input", "t1", **a)
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "input %s -> invalidRequest %s" % (what, r))
+    st_j = req("stats")["result"]
+    check(int(st_j["input_refused"]) - int(st_i["input_refused"]) == len(refusals),
+          "stats input_refused counts each refusal (%s -> %s)" % (st_i["input_refused"], st_j["input_refused"]))
 
     r = req("geometry", "t1", w=801, h=601, scale=1)
     check(r["ok"] and r["result"]["w"] == "800" and r["result"]["h"] == "600", "geometry scale 1: even pixels %s" % r)
@@ -255,12 +404,20 @@ try:
     check(e is not None and all(any(h.startswith("/hit/%s-person" % k) for h in hits) for k in ("fetch", "img", "ws")),
           "person-origin page: fetch/img/WebSocket to loopback load")
     check(not any("/hit-person" in h for h in hits), "no link-local request left the host")
+    # Network.* stays agent-refused, and Network.* DevTools events are never forwarded as cdp{m} (IsDroppedDevToolsEvent).
+    r, m = cdp("tP", "Network.enable")
+    check(m and "error" in m, "agent Network.enable refused %s" % m)
     r, m = cdp("tP", "Runtime.evaluate", expression="probe('agent')", awaitPromise=True)
     print("agent probe:", m and m.get("result", {}).get("result", {}).get("value"), [h for h in hits if "agent" in h])
     check(m and not any(h.startswith("/hit/fetch-agent") or h.startswith("/hit/img-agent") for h in hits),
           "agent origin (after cdp): fetch/img to loopback blocked")
-    # KNOWN GAP (CEF 156): WebSocket handshakes never reach CefResourceRequestHandler, so ws:// to loopback is not
-    # blocked for agent origin. Printed, not a failure; flip to a check once covered (helpers/browser-host/AGENTS.md).
+    netev = [e for e in allev[mp:] if e["event"] == "cdp" and e.get("tab") == "tP" and json.loads(e["data"]["m"]).get("method", "").startswith("Network.")]
+    check(not netev, "no Network.* cdp events forwarded after agent cdp + network-producing probe (%d)" % len(netev))
+    # KNOWN GAP (CEF 156, measured #341): WebSocket handshakes never reach CefResourceRequestHandler, and host-internal
+    # Network.setBlockedURLs does not stop them either: {"urls":[ws/wss local patterns]}, {"urls":["*"]} (that one did
+    # block the agent fetch) and {"urlPatterns":[{"urlPattern":"ws://*:*/*","block":true}]}, each with and without
+    # Network.enable, all replied ok and the ws:// handshake still reached this server. Printed, not a failure; flip to
+    # a check once covered (helpers/browser-host/AGENTS.md).
     print("KNOWN GAP agent WebSocket to loopback reached the server:", any(h.startswith("/hit/ws-agent") for h in hits))
     log = open(errp).read()
     check("resource load blocked (link-local" in log, "link-local subresource blocked (log)")

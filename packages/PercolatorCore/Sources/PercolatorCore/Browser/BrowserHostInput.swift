@@ -1,0 +1,281 @@
+import Foundation
+
+/// Why a `BrowserHostInput` description was refused. Mirrors the host's `input_policy.{h,cc}` (#341) for key codes, chars,
+/// mods, clicks and numbers, plus the host's `calls` size limits (protocol `kMaxCallsValue`, tab.mm `kMaxCalls` /
+/// `kMaxCallText`). Not mirrored: the `calls` JSON shape (non-array → host `invalidRequest`) and per-call fields (bad
+/// `op`/`sel` are dropped host-side). Where the host silently drops (> 64 calls, a call text over 16 KiB) this refuses.
+public enum BrowserHostInputError: Error, Sendable, Equatable {
+    /// Not in the host's key-code table (modifier keys 0x36-0x3F, Fn, 0x34, 0x7F, > 0x7F, ...).
+    case keyCodeNotAllowed(UInt16)
+    /// `chars` / `charsIgnoring` over 16 UTF-8 bytes.
+    case charsTooLong
+    /// C0 control (except CR, TAB), C1 control, or U+F700...U+F8FF with a non-function key code.
+    case charsInvalid
+    /// Modifier mask over 15 (shift 1, control 2, option 4, command 8).
+    case modsOutOfRange(UInt8)
+    /// Click count outside 1...3.
+    case clicksOutOfRange(Int)
+    /// NaN or infinity.
+    case notFinite
+    /// Negative x or y (the host would clamp to 0; the daemon never sends one).
+    case negativeCoordinate
+    /// Decimal text over the host's 64-byte argument limit.
+    case numberTooLong
+    /// `calls` over the host's limits: whole JSON text over `maxCallsBytes`, more than `maxCalls` calls, or a call's
+    /// `s` over `maxCallTextUTF16` UTF-16 units.
+    case callsTooLong
+}
+
+/// One Person-path `input` description for the host (`BrowserHostOp.input`, #341): never raw event bytes, the host builds
+/// the NSEvent. Construction validates; `args()` is the canonical wire form.
+public enum BrowserHostInput: Sendable, Equatable {
+    case key(Key)
+    case mouse(Mouse)
+    case scroll(Scroll)
+
+    /// Host limits (`input_policy.h`).
+    public static let maxArgBytes = 64
+    public static let maxCharsBytes = 16
+    public static let modsMask: UInt8 = 15
+    public static let maxScrollDelta = 10000.0
+
+    /// Virtual key codes the host accepts: ANSI block 0x00...0x32, delete 0x33, escape 0x35, keypad 0x41...0x5C and the
+    /// function/navigation keys below. Mirror of `IsAllowedKeyCode` / `kFunctionKeys`.
+    public static let functionKeyCodes: Set<UInt16> = [
+        0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F,
+        0x73, 0x74, 0x75, 0x77, 0x79, 0x7B, 0x7C, 0x7D, 0x7E,
+    ]
+
+    public static func isAllowedKeyCode(_ code: UInt16) -> Bool {
+        code <= 0x32 || code == 0x33 || code == 0x35 || (0x41...0x5C).contains(code) || functionKeyCodes.contains(code)
+    }
+
+    public struct Key: Sendable, Equatable {
+        public let down: Bool
+        public let code: UInt16
+        public let chars: String
+        public let charsIgnoring: String
+        public let mods: UInt8
+        public let isRepeat: Bool
+        /// Recorded NSTextInputClient calls, JSON array text (size limits checked here, shape host-side).
+        public let calls: String?
+
+        public init(down: Bool, code: UInt16, chars: String = "", charsIgnoring: String = "", mods: UInt8 = 0,
+                    isRepeat: Bool = false, calls: String? = nil) throws {
+            guard BrowserHostInput.isAllowedKeyCode(code) else { throw BrowserHostInputError.keyCodeNotAllowed(code) }
+            let function = BrowserHostInput.functionKeyCodes.contains(code)
+            try BrowserHostInput.checkChars(chars, functionKey: function)
+            try BrowserHostInput.checkChars(charsIgnoring, functionKey: function)
+            try BrowserHostInput.checkMods(mods)
+            if let calls { try BrowserHostInput.checkCalls(calls) }
+            self.down = down
+            self.code = code
+            self.chars = chars
+            self.charsIgnoring = charsIgnoring
+            self.mods = mods
+            self.isRepeat = isRepeat
+            self.calls = calls
+        }
+    }
+
+    public enum MousePhase: String, Sendable, Equatable { case down, up, move, drag }
+    public enum MouseButton: String, Sendable, Equatable { case left, right, other }
+
+    public struct Mouse: Sendable, Equatable {
+        public let phase: MousePhase
+        public let button: MouseButton
+        /// Pane points, top-left origin (the host clamps to the tab size).
+        public let x: Double
+        public let y: Double
+        public let clicks: Int
+        public let mods: UInt8
+
+        public init(phase: MousePhase, button: MouseButton = .left, x: Double, y: Double, clicks: Int = 1,
+                    mods: UInt8 = 0) throws {
+            try BrowserHostInput.checkCoordinate(x)
+            try BrowserHostInput.checkCoordinate(y)
+            guard (1...3).contains(clicks) else { throw BrowserHostInputError.clicksOutOfRange(clicks) }
+            try BrowserHostInput.checkMods(mods)
+            self.phase = phase
+            self.button = button
+            self.x = x
+            self.y = y
+            self.clicks = clicks
+            self.mods = mods
+        }
+    }
+
+    public enum ScrollMomentum: String, Sendable, Equatable { case none, begin, change, end }
+    public enum ScrollPhase: String, Sendable, Equatable { case none, begin, change, end, cancel }
+
+    public struct Scroll: Sendable, Equatable {
+        /// Pane points, top-left origin.
+        public let x: Double
+        public let y: Double
+        /// `NSEvent.scrollingDeltaX/Y`, sign included: natural-scrolling content-follows-finger convention, so a
+        /// `scrollingDeltaY` of -30 (content moves up, page scrolls down) arrives in the page as DOM `deltaY` +30. Do not
+        /// flip the sign. Clamped to +-10000.
+        public let dx: Double
+        public let dy: Double
+        public let precise: Bool
+        public let momentum: ScrollMomentum
+        public let phase: ScrollPhase
+        public let mods: UInt8
+
+        public init(x: Double, y: Double, dx: Double = 0, dy: Double = 0, precise: Bool = false,
+                    momentum: ScrollMomentum = .none, phase: ScrollPhase = .none, mods: UInt8 = 0) throws {
+            try BrowserHostInput.checkCoordinate(x)
+            try BrowserHostInput.checkCoordinate(y)
+            guard dx.isFinite, dy.isFinite else { throw BrowserHostInputError.notFinite }
+            try BrowserHostInput.checkMods(mods)
+            let limit = BrowserHostInput.maxScrollDelta
+            self.x = x
+            self.y = y
+            self.dx = min(max(dx, -limit), limit)
+            self.dy = min(max(dy, -limit), limit)
+            self.precise = precise
+            self.momentum = momentum
+            self.phase = phase
+            self.mods = mods
+        }
+    }
+
+    /// Host `calls` limits: at most 64 calls (tab.mm `kMaxCalls`), each `s` at most 16 KiB UTF-16 units (`kMaxCallText`,
+    /// NSString length), whole JSON text at most `kMaxCalls * (kMaxCallText + 64)` bytes (tab.mm "calls too large";
+    /// tighter than the protocol's `kMaxCallsValue` = (11 << 20) / 10).
+    public static let maxCalls = 64
+    public static let maxCallTextUTF16 = 16 << 10
+    public static let maxCallsBytes = maxCalls * (maxCallTextUTF16 + 64)
+
+    /// Canonical wire args, `type` included. Optional fields are omitted at their default; numbers are plain decimal
+    /// (no exponent, no leading zeros, shortest round-trip, `-0` -> `0`).
+    public func args() -> [String: String] {
+        switch self {
+        case .key(let k):
+            var a: [String: String] = ["type": "key", "phase": k.down ? "down" : "up", "code": String(k.code)]
+            if !k.chars.isEmpty { a["chars"] = k.chars }
+            if !k.charsIgnoring.isEmpty { a["charsIgnoring"] = k.charsIgnoring }
+            if k.mods != 0 { a["mods"] = String(k.mods) }
+            if k.isRepeat { a["repeat"] = "true" }
+            if let calls = k.calls { a["calls"] = calls }
+            return a
+        case .mouse(let m):
+            var a: [String: String] = ["type": "mouse", "phase": m.phase.rawValue, "x": Self.decimal(m.x), "y": Self.decimal(m.y)]
+            if m.button != .left { a["button"] = m.button.rawValue }
+            if m.clicks != 1 { a["clicks"] = String(m.clicks) }
+            if m.mods != 0 { a["mods"] = String(m.mods) }
+            return a
+        case .scroll(let s):
+            var a: [String: String] = ["type": "scroll", "x": Self.decimal(s.x), "y": Self.decimal(s.y),
+                                        "dx": Self.decimal(s.dx), "dy": Self.decimal(s.dy)]
+            if s.precise { a["precise"] = "true" }
+            if s.momentum != .none { a["momentum"] = s.momentum.rawValue }
+            if s.phase != .none { a["phase"] = s.phase.rawValue }
+            if s.mods != 0 { a["mods"] = String(s.mods) }
+            return a
+        }
+    }
+
+    // MARK: validation
+
+    static func checkChars(_ s: String, functionKey: Bool) throws {
+        guard s.utf8.count <= maxCharsBytes else { throw BrowserHostInputError.charsTooLong }
+        for scalar in s.unicodeScalars {
+            let v = scalar.value
+            if v < 0x20 && v != 0x0D && v != 0x09 { throw BrowserHostInputError.charsInvalid }
+            if (0x80...0x9F).contains(v) { throw BrowserHostInputError.charsInvalid }
+            if (0xF700...0xF8FF).contains(v) && !functionKey { throw BrowserHostInputError.charsInvalid }
+        }
+    }
+
+    static func checkCalls(_ calls: String) throws {
+        guard calls.utf8.count <= maxCallsBytes else { throw BrowserHostInputError.callsTooLong }
+        guard let array = try? JSONSerialization.jsonObject(with: Data(calls.utf8)) as? [Any] else { return }
+        guard array.count <= maxCalls else { throw BrowserHostInputError.callsTooLong }
+        for case let call as [String: Any] in array {
+            if let text = call["s"] as? String, text.utf16.count > maxCallTextUTF16 {
+                throw BrowserHostInputError.callsTooLong
+            }
+        }
+    }
+
+    static func checkMods(_ mods: UInt8) throws {
+        guard mods <= modsMask else { throw BrowserHostInputError.modsOutOfRange(mods) }
+    }
+
+    static func checkCoordinate(_ v: Double) throws {
+        guard v.isFinite else { throw BrowserHostInputError.notFinite }
+        guard v >= 0 else { throw BrowserHostInputError.negativeCoordinate }
+        guard decimal(v).utf8.count <= maxArgBytes else { throw BrowserHostInputError.numberTooLong }
+    }
+
+    /// Plain decimal text of a finite double, shortest round-trip digits (Swift's `description`), exponent expanded.
+    static func decimal(_ value: Double) -> String {
+        if value == 0 { return "0" }
+        let text = abs(value).description
+        let negative = value < 0
+        var mantissa = text
+        var exponent = 0
+        if let e = text.firstIndex(where: { $0 == "e" || $0 == "E" }) {
+            mantissa = String(text[..<e])
+            exponent = Int(text[text.index(after: e)...].replacingOccurrences(of: "+", with: "")) ?? 0
+        }
+        var intPart = mantissa
+        var frac = ""
+        if let dot = mantissa.firstIndex(of: ".") {
+            intPart = String(mantissa[..<dot])
+            frac = String(mantissa[mantissa.index(after: dot)...])
+        }
+        var digits = intPart + frac
+        var pointAt = intPart.count + exponent
+        if pointAt < 0 {
+            digits = String(repeating: "0", count: -pointAt) + digits
+            pointAt = 0
+        } else if pointAt > digits.count {
+            digits += String(repeating: "0", count: pointAt - digits.count)
+        }
+        var whole = String(digits.prefix(pointAt))
+        var fraction = String(digits.dropFirst(pointAt))
+        while whole.hasPrefix("0") { whole.removeFirst() }
+        while fraction.hasSuffix("0") { fraction.removeLast() }
+        if whole.isEmpty { whole = "0" }
+        return (negative ? "-" : "") + whole + (fraction.isEmpty ? "" : "." + fraction)
+    }
+}
+
+extension BrowserHostRequest {
+    /// `input` op for a validated description. `id` is overwritten by the client when sending.
+    public static func input(id: Int = 0, tab: String, _ input: BrowserHostInput) -> BrowserHostRequest {
+        var request = BrowserHostRequest(op: BrowserHostOp.input, tab: tab, args: input.args())
+        request.id = id
+        return request
+    }
+}
+
+/// `key.unhandled` event payload `{code,chars,mods}`: a ⌘-key the page did not use, from the NSEvent's keyCode /
+/// characters / modifierFlags (host emits it only for allowed key codes).
+public struct BrowserHostKeyUnhandled: Sendable, Equatable {
+    public let code: UInt16
+    public let chars: String
+    /// Same mask as the inputs (shift 1, control 2, option 4, command 8; host `ModsFrom`).
+    public let mods: UInt8
+
+    public init(code: UInt16, chars: String, mods: UInt8) {
+        self.code = code
+        self.chars = chars
+        self.mods = mods
+    }
+
+    /// `nil` = not a `key.unhandled` event, a field missing, or a number that is not plain decimal digits.
+    public init?(event: BrowserHostEvent) {
+        guard event.event == BrowserHostEventName.keyUnhandled,
+              let rawCode = event.data["code"], let rawMods = event.data["mods"], let chars = event.data["chars"],
+              Self.isDigits(rawCode), Self.isDigits(rawMods),
+              let code = UInt16(rawCode), let mods = UInt8(rawMods), mods <= BrowserHostInput.modsMask else { return nil }
+        self.init(code: code, chars: chars, mods: mods)
+    }
+
+    private static func isDigits(_ s: String) -> Bool {
+        !s.isEmpty && s.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
+    }
+}

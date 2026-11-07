@@ -134,7 +134,7 @@ bool PageClient::OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, 
   // a nav request, classified again).
   std::string url = Str(target_url);
   Verdict v = ClassifyUrl(url, origin());
-  StringMap data{{"url", url}, {"gesture", user_gesture ? "true" : "false"}};
+  StringMap data{{"url", ClipEventUrl(url)}, {"gesture", user_gesture ? "true" : "false"}};
   if (v != Verdict::Allow) data["blocked"] = VerdictReason(v);
   Log("tab %s: popup cancelled (%s%s)", tab_id_.c_str(), v == Verdict::Allow ? "reported" : "blocked: ",
       v == Verdict::Allow ? "" : VerdictReason(v));
@@ -186,7 +186,7 @@ void PageClient::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, Termin
 void PageClient::ReportDialog(const char* kind, const std::string& message, const std::string& url,
                               const char* action) {
   Log("tab %s: js %s answered (%s)", tab_id_.c_str(), kind, action);
-  sink_->Emit("dialog", tab_id_, {{"type", kind}, {"message", Clip(message, 1024)}, {"url", url}, {"action", action}});
+  sink_->Emit("dialog", tab_id_, {{"type", kind}, {"message", Clip(message, 1024)}, {"url", ClipEventUrl(url)}, {"action", action}});
 }
 
 // alert/confirm/prompt/beforeunload: never a native dialog (a window of this background app on the person's screen,
@@ -214,7 +214,7 @@ bool PageClient::OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser, const CefSt
 
 bool PageClient::CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const CefString&) {
   Log("tab %s: download cancelled", tab_id_.c_str());
-  sink_->Emit("download.cancelled", tab_id_, {{"url", Str(url)}});
+  sink_->Emit("download.cancelled", tab_id_, {{"url", ClipEventUrl(Str(url))}});
   return false;
 }
 

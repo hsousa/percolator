@@ -1,6 +1,7 @@
 #include "protocol.h"
 
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string_view>
 
@@ -286,6 +287,21 @@ void AppendObject(std::string& out, const std::map<std::string, std::string>& ma
   out.push_back('}');
 }
 
+// Size limits that depend on the op (known only after the whole line is read).
+bool WithinLimits(const Request& request, size_t lineSize) {
+  const bool cdp = request.op == "cdp";
+  if (!cdp && lineSize > kMaxNonCdpLine) return false;
+  if (request.args.size() > kMaxArgKeys) return false;
+  for (const auto& [key, value] : request.args) {
+    if (key.size() > kMaxArgKeyLength) return false;
+    size_t limit = kMaxArgValue;
+    if (key == "calls") limit = kMaxCallsValue;
+    if (cdp && key == "m") limit = kMaxLine;
+    if (value.size() > limit) return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 bool ParseRequest(const std::string& line, Request* out) {
@@ -326,8 +342,20 @@ bool ParseRequest(const std::string& line, Request* out) {
     if (!reader.Consume('}')) return false;
   }
   if (!reader.AtEnd() || !haveId || !haveOp || request.op.empty()) return false;
+  if (!WithinLimits(request, s.size())) return false;
   *out = std::move(request);
   return true;
+}
+
+std::optional<std::string> ParseAuth(const std::string& line) {
+  Request request;
+  if (!ParseRequest(line, &request) || request.op != "auth" || request.args.size() != 1) return std::nullopt;
+  auto it = request.args.find("token");
+  if (it == request.args.end() || it->second.size() != 64) return std::nullopt;
+  for (char c : it->second) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return std::nullopt;
+  }
+  return std::move(it->second);
 }
 
 bool PeekRequestId(const std::string& line, int64_t* id) {

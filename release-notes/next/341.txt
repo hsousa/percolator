@@ -1,0 +1,1 @@
+INTERNAL: Authenticated the browser host socket and hardened its CDP and input policy. (#341)

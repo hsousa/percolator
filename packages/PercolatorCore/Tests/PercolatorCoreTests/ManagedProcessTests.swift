@@ -41,6 +41,103 @@ import Testing
         return lines
     }
 
+    func launchInheriting(_ script: String, _ fds: [Int32: Int32]) throws -> ManagedProcess {
+        try ManagedProcess.launch(ProcessConfiguration(
+            executable: Self.shell, arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin"],
+            currentDirectory: URL(fileURLWithPath: "/"), inheritedFDs: fds))
+    }
+
+    func makePipe() -> (read: Int32, write: Int32) {
+        var fds: [Int32] = [-1, -1]
+        #expect(pipe(&fds) == 0)
+        _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+        return (fds[0], fds[1])
+    }
+
+    func send(_ text: String, to fd: Int32) {
+        _ = Array(text.utf8).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inheritedFDReachesChild() async throws {
+        let p = makePipe()
+        defer { close(p.read) }
+        let process = try launchInheriting("read line <&3; echo got:$line", [3: p.read])
+        send("hello\n", to: p.write)
+        #expect(await collect(process) == ["got:hello"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unlistedFDIsNotInherited() async throws {
+        let p = makePipe()
+        defer { close(p.read); close(p.write) }
+        // The unlisted write end keeps its number in the parent; the child must not have it.
+        let process = try launchInheriting("if (echo x >&\(p.write)) 2>/dev/null; then echo leaked; else echo closed; fi; test -e /dev/fd/3 && echo listed", [3: p.read])
+        #expect(await collect(process) == ["closed", "listed"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func sourceEqualToTargetIsInherited() async throws {
+        let p = makePipe()
+        let high = fcntl(p.read, F_DUPFD_CLOEXEC, 50)
+        close(p.read)
+        defer { close(high) }
+        let process = try launchInheriting("read line <&\(high); echo got:$line", [high: high])
+        send("same\n", to: p.write)
+        #expect(await collect(process) == ["got:same"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func twoMappingsAtOnce() async throws {
+        let a = makePipe(), b = makePipe()
+        defer { close(a.read); close(b.read) }
+        let process = try launchInheriting("read x <&3; read y <&7; echo $x$y", [3: a.read, 7: b.read])
+        send("A\n", to: a.write)
+        send("B\n", to: b.write)
+        #expect(await collect(process) == ["AB"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stdioSourceMapsToHigherTarget() async throws {
+        // Source 2 (the test runner's stderr) delivered at fd 3; stdio dup2s must not disturb it.
+        let process = try launchInheriting("test -e /dev/fd/3 && echo ok", [3: 2])
+        #expect(await collect(process) == ["ok"])
+    }
+
+    @Test
+    func invalidMappingsThrow() throws {
+        let p = makePipe()
+        defer { close(p.read); close(p.write) }
+        for target: Int32 in [0, 1, 2] {
+            #expect(throws: ManagedProcessError.spawnFailed(errno: EINVAL)) { try launchInheriting("true", [target: p.read]) }
+        }
+        #expect(throws: ManagedProcessError.spawnFailed(errno: EBADF)) { try launchInheriting("true", [3: 987_654]) }
+        #expect(throws: ManagedProcessError.spawnFailed(errno: EINVAL)) { try launchInheriting("true", [p.read: p.write, p.write: p.read]) }
+    }
+
+    /// The daemon-with-closed-stdio case without closing the test runner's stdio: a stdio end that sits on an inherited
+    /// target, or on fd 0-2, is moved above every target (same pipe, CLOEXEC); the others are kept as they are.
+    @Test
+    func stdioEndsOnInheritedTargetsOrStdioAreRelocated() throws {
+        let a = makePipe(), b = makePipe()
+        defer { [a.read, a.write, b.read, b.write].forEach { close($0) } }
+        func inode(_ fd: Int32) -> ino_t {
+            var info = stat()
+            #expect(fstat(fd, &info) == 0)
+            return info.st_ino
+        }
+        let target = a.read
+        let (ends, copies) = try ManagedProcess.relocate(stdioEnds: [a.read, b.write, STDERR_FILENO], awayFrom: [target: b.read])
+        defer { copies.forEach { close($0) } }
+        #expect(copies.count == 2 && ends[1] == b.write)
+        #expect(ends[0] > target && ends[0] != b.read && inode(ends[0]) == inode(a.read))
+        #expect(ends[2] > target && inode(ends[2]) == inode(STDERR_FILENO))
+        for copy in copies { #expect(fcntl(copy, F_GETFD) & FD_CLOEXEC != 0) }
+        #expect(try ManagedProcess.relocate(stdioEnds: [a.write, b.write, b.read], awayFrom: [:]).copies.isEmpty)
+    }
+
     @Test
     func writeWithDeadlineThrowsWhenPipeStaysFull() async throws {
         let process = try launch("sleep 600")

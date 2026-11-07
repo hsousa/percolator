@@ -88,6 +88,8 @@ public enum BrowserHostCodec {
 }
 
 public enum BrowserHostOp {
+    /// First line on a new connection (`args.token`), sent and answered inside `UnixSocketHostLauncher.launch()`.
+    public static let auth = "auth"
     public static let hello = "hello"
     public static let tabCreate = "tab.create"
     public static let tabDestroy = "tab.destroy"

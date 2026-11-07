@@ -21,16 +21,23 @@ struct UnixSocketHostLauncherTests {
         var out: URL { temp.url.appending(path: "out") }
         var log: URL { temp.url.appending(path: "logs/browser-host.log") }
 
-        init(body: String = "exec sleep 30") throws {
+        /// `prelude` runs before the pid is written (a run that exits there is never "started" for `bindOnceStarted`).
+        /// The token the launcher passed on fd 3 lands in `$OUT/token` (empty without fd 3), never exported.
+        init(prelude: String = "", body: String = "exec sleep 30") throws {
             temp = try TempDir()
             try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             let script = """
             #!/bin/sh
             OUT='\(out.path)'
-            echo $$ > "$OUT/pid"
             echo "$@" > "$OUT/args"
             env > "$OUT/env"
+            echo x >> "$OUT/spawns"
+            TOKEN=
+            { IFS= read -r TOKEN <&3; } 2>/dev/null
+            printf '%s' "$TOKEN" > "$OUT/token"
+            \(prelude)
+            echo $$ > "$OUT/pid"
             pwd > "$OUT/cwd"
             echo started
             \(body)
@@ -85,34 +92,87 @@ struct UnixSocketHostLauncherTests {
         let peer: TestPeer
     }
 
-    /// Launches `rig`'s host, binds and accepts, runs `body`, then ALWAYS terminates the host, closes both ends and
-    /// removes the rig (also when `body` or a `#require` throws), so no fake host outlives a failing test.
+    /// How the test's end answers the launcher's `auth` line (always checked: op `auth`, the fd-3 token, an int id).
+    enum AuthAnswer: Sendable {
+        /// `{"id":N,"ok":true}` followed (same write) by `extra`.
+        case accept(extra: Data = Data())
+        /// Closes the connection without a word (the host's failed auth).
+        case close
+        /// This line instead of the ok reply; the connection stays open.
+        case reply(String)
+        /// Nothing at all; the connection stays open.
+        case silent
+    }
+
+    struct BadAuthLine: Error, CustomStringConvertible {
+        var description: String
+    }
+
+    /// Reads and checks the launcher's first line on `peer`, then answers it per `answer`.
+    static func answerAuth(_ peer: TestPeer, rig: Rig, _ answer: AuthAnswer) async throws {
+        let line = try #require(await peer.readLine(), "no auth line")
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], Comment(rawValue: line))
+        let token = rig.text("token") ?? ""
+        guard json["op"] as? String == BrowserHostOp.auth, let id = json["id"] as? Int,
+              (json["args"] as? [String: String]) == ["token": token], token.count == 64 else {
+            throw BadAuthLine(description: "\(line) (fd-3 token \(token))")
+        }
+        switch answer {
+        case let .accept(extra): peer.send(Data("{\"id\":\(id),\"ok\":true}\n".utf8) + extra)
+        case .close: peer.close()
+        case let .reply(reply): peer.send(Data((reply + "\n").utf8))
+        case .silent: break
+        }
+    }
+
+    /// The test's end of one launch: binds once the script started, accepts, answers `auth`.
+    static func serve(_ rig: Rig, after delay: Duration = .zero, auth: AuthAnswer = .accept()) -> Task<(TestListener, TestPeer), any Error> {
+        Task {
+            let listener = try await rig.bindOnceStarted(after: delay)
+            guard let peer = await listener.accept() else {
+                listener.close()
+                throw Rig.NotStarted()
+            }
+            do {
+                try await answerAuth(peer, rig: rig, auth)
+            } catch {
+                peer.close()
+                listener.close()
+                throw error
+            }
+            return (listener, peer)
+        }
+    }
+
+    /// Launches `rig`'s host, binds, accepts and authenticates, runs `body`, then ALWAYS terminates the host, closes both
+    /// ends and removes the rig (unless `removeRig` is false; also when `body` or a `#require` throws), so no fake host
+    /// outlives a failing test.
     static func withHost(
-        _ rig: Rig, launcher: UnixSocketHostLauncher? = nil, bindAfter delay: Duration = .zero, _ body: (Host) async throws -> Void
+        _ rig: Rig, launcher: UnixSocketHostLauncher? = nil, bindAfter delay: Duration = .zero, auth: AuthAnswer = .accept(),
+        removeRig: Bool = true, _ body: (Host) async throws -> Void
     ) async throws {
-        let listening = Task { try await rig.bindOnceStarted(after: delay) }
+        let serving = serve(rig, after: delay, auth: auth)
         var connection: (any BrowserHostConnection)?
-        var peer: TestPeer?
         do {
             let launched = try await (launcher ?? rig.launcher()).launch()
             connection = launched
-            let listener = try await listening.value
-            let accepted = try #require(await listener.accept())
-            peer = accepted
-            try await body(Host(connection: try #require(launched as? UnixSocketHostConnection), listener: listener, peer: accepted))
+            let (listener, peer) = try await serving.value
+            try await body(Host(connection: try #require(launched as? UnixSocketHostConnection), listener: listener, peer: peer))
         } catch {
-            await cleanUp(rig, listening, connection, peer)
+            await cleanUp(rig, serving, connection, removeRig: removeRig)
             throw error
         }
-        await cleanUp(rig, listening, connection, peer)
+        await cleanUp(rig, serving, connection, removeRig: removeRig)
     }
 
-    private static func cleanUp(_ rig: Rig, _ listening: Task<TestListener, any Error>, _ connection: (any BrowserHostConnection)?, _ peer: TestPeer?) async {
-        listening.cancel()
+    private static func cleanUp(_ rig: Rig, _ serving: Task<(TestListener, TestPeer), any Error>, _ connection: (any BrowserHostConnection)?, removeRig: Bool) async {
+        serving.cancel()
         await connection?.terminate(killAfter: .seconds(2))
-        peer?.close()
-        (try? await listening.value)?.close()
-        rig.remove()
+        if let (listener, peer) = try? await serving.value {
+            peer.close()
+            listener.close()
+        }
+        if removeRig { rig.remove() }
     }
 
     static func alive(_ pid: pid_t) -> Bool {
@@ -173,7 +233,7 @@ struct UnixSocketHostLauncherTests {
         let rig = try Rig(body: "echo to-stderr >&2\nexec sleep 30")
         try await Self.withHost(rig, bindAfter: .milliseconds(300)) { host in
             let pid = try #require(await rig.pid())
-            #expect(rig.text("args") == "--socket \(rig.socket.path) --profile \(rig.profile.path)")
+            #expect(rig.text("args") == "--socket \(rig.socket.path) --profile \(rig.profile.path) --token-fd 3")
             #expect(rig.text("cwd") == "/")
             let env = rig.text("env") ?? ""
             #expect(env.contains("HOME=\(FileManager.default.homeDirectoryForCurrentUser.path)"))
@@ -284,6 +344,308 @@ struct UnixSocketHostLauncherTests {
         await Self.expectUnavailable { _ = try await rig.launcher(timeout: .seconds(1)).launch() }
         #expect(try String(contentsOf: rig.socket, encoding: .utf8) == "keep")
         #expect(rig.text("pid") == nil)
+    }
+
+    @Test func refusesASymlinkAtTheSocketPath() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try FileManager.default.createDirectory(at: rig.runDirectory, withIntermediateDirectories: true)
+        #expect(chmod(rig.runDirectory.path, 0o700) == 0)
+        let real = rig.temp.url.appending(path: "real.sock")
+        let listener = try TestListener.bind(real.path)
+        defer { listener.close() }
+        try FileManager.default.createSymbolicLink(at: rig.socket, withDestinationURL: real)
+        await Self.expectUnavailable { _ = try await rig.launcher(timeout: .seconds(1)).launch() }
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: rig.socket.path)) == real.path)
+        #expect(rig.text("spawns") == nil)
+    }
+
+    @Test func aSocketThatRefusesTheProbeWithEACCESIsRefusedAndKept() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try FileManager.default.createDirectory(at: rig.runDirectory, withIntermediateDirectories: true)
+        #expect(chmod(rig.runDirectory.path, 0o700) == 0)
+        let listener = try TestListener.bind(rig.socket.path)
+        defer { listener.close() }
+        #expect(chmod(rig.socket.path, 0o000) == 0) // connect needs write permission on the socket file
+        let started = ContinuousClock.now
+        await #expect(throws: BrowserHostError.unavailable("cannot probe \(rig.socket.path)")) {
+            _ = try await rig.launcher(timeout: .seconds(5)).launch()
+        }
+        #expect(ContinuousClock.now - started < .seconds(5), "refused at once, not retried")
+        var info = stat()
+        #expect(lstat(rig.socket.path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK)
+        #expect(rig.text("spawns") == nil)
+    }
+
+    // MARK: - Live host, instance lock, exit codes
+
+    /// The host's instance lock (`<socket>.lock`, flock for life), as a real host holds it.
+    final class InstanceLock: Sendable {
+        let fd: Int32
+
+        init(socket: URL) throws {
+            fd = open(socket.path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw TestListener.BindFailed(errno: errno) }
+        }
+
+        func release() { close(fd) }
+    }
+
+    /// Without the lock only `connect` tells: a backlog the probes can't fill. With it, a backlog of 1 that unaccepted
+    /// probes fill at once (connect then answers ECONNREFUSED like a stale socket: the lock keeps it live).
+    @Test(arguments: [false, true])
+    func aLiveSocketIsLeftAloneAndNoHostIsSpawned(holdsLock: Bool) async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try FileManager.default.createDirectory(at: rig.runDirectory, withIntermediateDirectories: true)
+        #expect(chmod(rig.runDirectory.path, 0o700) == 0)
+        let live = try TestListener.bind(rig.socket.path, backlog: holdsLock ? 1 : 128)
+        defer { live.close() }
+        let lock = holdsLock ? try InstanceLock(socket: rig.socket) : nil
+        defer { lock?.release() }
+        let started = ContinuousClock.now
+        await #expect(throws: BrowserHostError.unavailable("host already running")) {
+            _ = try await rig.launcher(timeout: .milliseconds(500)).launch()
+        }
+        #expect(ContinuousClock.now - started >= .milliseconds(500), "retried until connectTimeout")
+        #expect(rig.text("spawns") == nil)
+        var info = stat()
+        #expect(lstat(rig.socket.path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK)
+        // The listener is still bound to that file: probes reached it (connect + close, no byte).
+        let probe = try #require(await live.accept())
+        #expect(await probe.readLine(within: .seconds(1)) == nil)
+        probe.close()
+    }
+
+    @Test(arguments: [true, false])
+    func aQuittingHostIsWaitedOutThenReplaced(unlinks: Bool) async throws {
+        let rig = try Rig()
+        try FileManager.default.createDirectory(at: rig.runDirectory, withIntermediateDirectories: true)
+        #expect(chmod(rig.runDirectory.path, 0o700) == 0)
+        let quitting = try TestListener.bind(rig.socket.path, backlog: 1)
+        let lock = try InstanceLock(socket: rig.socket)
+        let quit = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            let spawnedWhileLive = rig.text("spawns") != nil
+            if unlinks { quitting.close() } else { quitting.closeKeepingFile() } // the real host unlinks; a crash leaves it
+            lock.release()
+            return spawnedWhileLive
+        }
+        try await Self.withHost(rig, launcher: rig.launcher(timeout: .seconds(10))) { host in
+            try await host.connection.write(Data("after\n".utf8))
+            #expect(await host.peer.readLine() == "after")
+        }
+        #expect(await quit.value == false, "no spawn while the old host listened")
+        quitting.close()
+    }
+
+    @Test func aKilledHostIsRelaunchedAtOnce() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let launcher = rig.launcher(timeout: .seconds(10))
+        try await Self.withHost(rig, launcher: launcher, removeRig: false) { first in
+            let pid = try #require(await rig.pid())
+            #expect(kill(pid, SIGKILL) == 0)
+            #expect(await Self.gone(pid))
+            // The kernel closes a killed host's listener; its socket file stays behind.
+            first.listener.closeKeepingFile()
+            for name in ["pid", "token"] { try? FileManager.default.removeItem(at: rig.out.appending(path: name)) }
+            let started = ContinuousClock.now
+            try await Self.withHost(rig, launcher: launcher, removeRig: false) { second in
+                #expect(ContinuousClock.now - started < .seconds(10))
+                #expect(try #require(await rig.pid()) != pid)
+                try await second.connection.write(Data("again\n".utf8))
+                #expect(await second.peer.readLine() == "again")
+            }
+        }
+    }
+
+    @Test func aSpawnThatLosesTheInstanceLockIsRetriedUntilItGetsIt() async throws {
+        // The first run exits 75 (another host holds the lock), the second gets it.
+        let rig = try Rig(prelude: "if [ ! -e \"$OUT/locked-once\" ]; then touch \"$OUT/locked-once\"; exit 75; fi")
+        try await Self.withHost(rig, launcher: rig.launcher(timeout: .seconds(10))) { host in
+            #expect(rig.text("spawns")?.split(separator: "\n").count == 2)
+            try await host.connection.write(Data("locked\n".utf8))
+            #expect(await host.peer.readLine() == "locked")
+        }
+    }
+
+    @Test func aLockAlwaysHeldEndsAsAlreadyRunning() async throws {
+        let rig = try Rig(prelude: "exit 75")
+        defer { rig.remove() }
+        await #expect(throws: BrowserHostError.unavailable("host already running")) {
+            // Long enough for 2 spawns under a full-package run (one took > 600 ms there: measured).
+            _ = try await rig.launcher(timeout: .seconds(4)).launch()
+        }
+        #expect((rig.text("spawns")?.split(separator: "\n").count ?? 0) >= 2, "respawned while the lock was held")
+    }
+
+    @Test func exit64IsMisconfiguredAtOnce() async throws {
+        let rig = try Rig(prelude: "exit 64")
+        defer { rig.remove() }
+        let started = ContinuousClock.now
+        await #expect(throws: BrowserHostError.unavailable("host misconfigured")) {
+            _ = try await rig.launcher(timeout: .seconds(30)).launch()
+        }
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        #expect(rig.text("spawns")?.split(separator: "\n").count == 1)
+    }
+
+    // MARK: - Token and auth
+
+    @Test func theTokenArrivesOnFD3OnlyAndDiffersPerLaunch() async throws {
+        var tokens: [String] = []
+        for _ in 0 ..< 2 {
+            let rig = try Rig()
+            try await Self.withHost(rig) { _ in
+                let token = try #require(rig.text("token"))
+                #expect(token.count == 64 && token.allSatisfy { "0123456789abcdef".contains($0) })
+                let args = rig.text("args") ?? ""
+                let env = rig.text("env") ?? ""
+                #expect(args.hasSuffix("--token-fd 3"))
+                #expect(!args.isEmpty && !args.contains(token))
+                #expect(!env.isEmpty && !env.contains(token))
+                tokens.append(token)
+            }
+        }
+        #expect(tokens.count == 2 && tokens[0] != tokens[1])
+    }
+
+    @Test func theTokenPipeReadEndSitsAt16OrAboveAndHoldsJustTheTokenLine() throws {
+        let token = try HostToken.make()
+        let fd = try HostToken.pipe(token)
+        defer { close(fd) }
+        #expect(fd >= HostToken.minimumReadFD)
+        #expect(fcntl(fd, F_GETFD) & FD_CLOEXEC != 0)
+        var buffer = [UInt8](repeating: 0, count: 256)
+        var data = Data()
+        while true {
+            let count = read(fd, &buffer, buffer.count)
+            guard count > 0 else { break } // EOF: the write end is already closed
+            data.append(contentsOf: buffer[0 ..< count])
+        }
+        #expect(String(decoding: data, as: UTF8.self) == token + "\n")
+    }
+
+    @Test func aTokenPipeWriteFailureFailsAndClosesBothEnds() throws {
+        let ends = Mutex<[(fd: Int32, device: dev_t, inode: ino_t)]>([])
+        #expect(throws: BrowserHostError.unavailable("token handoff failed")) {
+            _ = try HostToken.pipe(String(repeating: "a", count: 64)) { _, read, write in
+                for fd in [read, write] {
+                    var info = stat()
+                    _ = fstat(fd, &info)
+                    ends.withLock { $0.append((fd, info.st_dev, info.st_ino)) }
+                }
+                return false
+            }
+        }
+        // Closed: the descriptor is gone or now names something else (a parallel test may reuse the number).
+        for end in ends.withLock({ $0 }) {
+            var info = stat()
+            #expect(fstat(end.fd, &info) != 0 || info.st_ino != end.inode || info.st_dev != end.device)
+        }
+        #expect(ends.withLock { $0.count } == 2)
+    }
+
+    @Test func aRandomSourceFailureFailsTheToken() {
+        #expect(throws: BrowserHostError.unavailable("token generation failed")) {
+            _ = try HostToken.make { _ in errSecAllocate }
+        }
+    }
+
+    @Test func bytesAfterTheAuthReplyAreDelivered() async throws {
+        let rig = try Rig()
+        let extra = Data("{\"event\":\"ready\",\"data\":{}}\n{\"part".utf8)
+        try await Self.withHost(rig, auth: .accept(extra: extra)) { host in
+            host.peer.send(Data("ial\":1}\n".utf8))
+            let lines = await firstElements(2, of: host.connection.incoming)
+            #expect(lines?.map { String(decoding: $0, as: UTF8.self) } == ["{\"event\":\"ready\",\"data\":{}}", "{\"partial\":1}"])
+        }
+    }
+
+    enum Rejection: String, CaseIterable, Sendable {
+        case closed, refused, wrongID, notAReply, silent
+    }
+
+    @Test(arguments: Rejection.allCases)
+    func aRejectedAuthFailsTheLaunchAndLeavesNothing(_ rejection: Rejection) async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let answer: AuthAnswer = switch rejection {
+        case .closed: .close
+        case .refused: .reply("{\"id\":1,\"ok\":false,\"code\":\"invalidRequest\"}")
+        case .wrongID: .reply("{\"id\":2,\"ok\":true}")
+        case .notAReply: .reply("{\"event\":\"ready\",\"data\":{}}")
+        case .silent: .silent
+        }
+        let serving = Self.serve(rig, auth: answer)
+        // One deadline covers spawn, connect and auth: a short one can expire before the script even starts under a
+        // full-package run (spawns > 1 s measured), the launch then ends "connect timed out" and the host is killed before
+        // it writes its pid. Only `silent` needs the deadline to pass; every other answer must fail long before it.
+        let timeout: Duration = rejection == .silent ? .seconds(5) : .seconds(30)
+        let started = ContinuousClock.now
+        await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) {
+            _ = try await rig.launcher(timeout: timeout).launch()
+        }
+        if rejection != .silent { #expect(ContinuousClock.now - started < TestTiming.prompt, "rejected at once, not at the deadline") }
+        let (listener, peer) = try await serving.value
+        defer {
+            peer.close()
+            listener.close()
+        }
+        let pid = try #require(await rig.pid())
+        #expect(await Self.gone(pid), "the host is terminated")
+        if rejection != .closed {
+            // The launcher closed its end (no leaked descriptor): the test's end reads EOF, not a timeout.
+            let reading = ContinuousClock.now
+            #expect(await peer.readLine(within: .seconds(5)) == nil)
+            #expect(ContinuousClock.now - reading < .seconds(4))
+        }
+    }
+
+    /// `HostAuth` on a socketpair: the launcher's end non-blocking like a connected host socket.
+    static func authPair() throws -> (fd: Int32, peer: TestPeer) {
+        var fds: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        var on: Int32 = 1
+        for fd in fds { _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) }
+        _ = fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK)
+        return (fds[0], TestPeer(fd: fds[1]))
+    }
+
+    @Test func authSendsOneLineAndReturnsWhatFollowsASplitReply() async throws {
+        let (fd, peer) = try Self.authPair()
+        defer { close(fd); peer.close() }
+        let token = String(repeating: "ab", count: 32)
+        let authenticating = Task { try await HostAuth.authenticate(fd, token: token, deadline: .now + TestTiming.prompt) }
+        let line = try #require(await peer.readLine())
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        #expect(json["op"] as? String == "auth" && json["id"] as? Int == 1)
+        #expect(json["args"] as? [String: String] == ["token": token])
+        peer.send(Data("{\"id\":1,".utf8))
+        try await Task.sleep(for: .milliseconds(50))
+        peer.send(Data("\"ok\":true}\n{\"event\":\"ready\"".utf8))
+        #expect(try await authenticating.value == Data("{\"event\":\"ready\"".utf8))
+    }
+
+    @Test(arguments: ["silent", "eof", "oversize"])
+    func authFailsWithoutAnOKReply(_ kind: String) async throws {
+        let (fd, peer) = try Self.authPair()
+        defer { close(fd); peer.close() }
+        let started = ContinuousClock.now
+        let deadline = started + .milliseconds(kind == "silent" ? 300 : 30_000)
+        let authenticating = Task { try await HostAuth.authenticate(fd, token: String(repeating: "0", count: 64), deadline: deadline) }
+        _ = try #require(await peer.readLine())
+        switch kind {
+        case "eof": shutdown(peer.fd, SHUT_WR)
+        case "oversize": peer.send(Data(repeating: 0x61, count: HostAuth.maxReplyLine + 1))
+        default: break
+        }
+        await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) { _ = try await authenticating.value }
+        if kind == "silent" { #expect(ContinuousClock.now - started >= .milliseconds(300)) } else {
+            #expect(ContinuousClock.now - started < TestTiming.prompt)
+        }
     }
 
     // MARK: - Log
@@ -582,6 +944,7 @@ private final class Flag: Sendable {
 final class TestListener: Sendable {
     let fd: Int32
     let path: String
+    private let closed = Mutex(false)
 
     private init(fd: Int32, path: String) {
         self.fd = fd
@@ -592,7 +955,7 @@ final class TestListener: Sendable {
         var errno: Int32
     }
 
-    static func bind(_ path: String) throws -> TestListener {
+    static func bind(_ path: String, backlog: Int32 = 8) throws -> TestListener {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw BindFailed(errno: errno) }
         var address = sockaddr_un()
@@ -605,7 +968,7 @@ final class TestListener: Sendable {
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard bound == 0, listen(fd, 8) == 0 else {
+        guard bound == 0, listen(fd, backlog) == 0 else {
             let code = errno
             Darwin.close(fd)
             throw BindFailed(errno: code)
@@ -643,13 +1006,23 @@ final class TestListener: Sendable {
         }
     }
 
+    /// Idempotent (a test may close early; `withHost` closes again).
     func close() {
-        Darwin.close(fd)
+        guard closeOnce() else { return }
         unlink(path)
     }
 
     func closeKeepingFile() {
-        Darwin.close(fd)
+        _ = closeOnce()
+    }
+
+    private func closeOnce() -> Bool {
+        closed.withLock { closed in
+            guard !closed else { return false }
+            closed = true
+            Darwin.close(fd)
+            return true
+        }
     }
 }
 
@@ -657,6 +1030,7 @@ final class TestListener: Sendable {
 final class TestPeer: Sendable {
     let fd: Int32
     private let pending = Mutex(Data())
+    private let closed = Mutex(false)
 
     init(fd: Int32) {
         self.fd = fd
@@ -715,7 +1089,12 @@ final class TestPeer: Sendable {
         }
     }
 
+    /// Idempotent.
     func close() {
-        Darwin.close(fd)
+        closed.withLock { closed in
+            guard !closed else { return }
+            closed = true
+            Darwin.close(fd)
+        }
     }
 }

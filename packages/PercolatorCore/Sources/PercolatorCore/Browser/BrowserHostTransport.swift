@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import PercolatorProtocol
+import Security
 import Synchronization
 
 /// One running browser host (#322): NDJSON lines both ways.
@@ -95,6 +96,12 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     /// The bundle's current build, re-read per call: pass as `BrowserHostClient(bundledBuild:)`.
     var bundledBuild: @Sendable () -> String? { BrowserHostLocation.buildProvider(of: appURL) }
 
+    /// The host's exit codes (`helpers/browser-host` `kExitUsage` / `kExitLocked`).
+    static let exitMisconfigured: Int32 = 64
+    static let exitLocked: Int32 = 75
+    /// The host's descriptor for the token pipe (`--token-fd`).
+    static let tokenFD: Int32 = 3
+
     func launch() async throws -> any BrowserHostConnection {
         let path = socketURL.path
         guard path.utf8.count <= PercolatorHome.maxSocketPathBytes else {
@@ -103,37 +110,202 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
         let executable = BrowserHostLocation.executable(in: appURL)
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw BrowserHostError.unavailable("not installed") }
         try HostSocketFiles.prepareDirectory(socketURL.deletingLastPathComponent())
-        try HostSocketFiles.removeStaleSocket(path)
         try HostSocketFiles.prepareDirectory(profileURL)
+        // One deadline for the whole launch: probe retries, spawn retries (exit 75), connect and auth.
+        let deadline = ContinuousClock.now + connectTimeout
+        /// Another host was seen (live socket or exit 75): running out of time then means "already running".
+        var contended = false
+        while true {
+            // A live host (e.g. one still quitting, which holds lock + socket for up to 5 s) or a spawn that lost the
+            // instance lock: retry until the deadline.
+            if try HostSocketFiles.probeSocket(path) == .live {
+                try await Self.pause(until: deadline)
+                contended = true
+                continue
+            }
+            do {
+                switch try await attempt(executable: executable, path: path, deadline: deadline) {
+                case let .connected(connection): return connection
+                case .locked:
+                    contended = true
+                    try await Self.pause(until: deadline)
+                }
+            } catch BrowserHostError.unavailable("connect timed out") where contended {
+                throw BrowserHostError.unavailable("host already running")
+            }
+        }
+    }
+
+    private enum Attempt {
+        case connected(UnixSocketHostConnection)
+        /// The host exited 75: another host holds the instance lock.
+        case locked
+    }
+
+    /// One spawn: token pipe, process, connect, auth. Leaves no process or descriptor behind when it throws.
+    private func attempt(executable: URL, path: String, deadline: ContinuousClock.Instant) async throws -> Attempt {
+        let token = try HostToken.make()
+        let tokenRead = try HostToken.pipe(token)
         let configuration = ProcessConfiguration(
-            executable: executable, arguments: ["--socket", path, "--profile", profileURL.path],
-            environment: ["HOME": FileManager.default.homeDirectoryForCurrentUser.path], currentDirectory: URL(fileURLWithPath: "/"))
+            executable: executable,
+            arguments: ["--socket", path, "--profile", profileURL.path, "--token-fd", String(Self.tokenFD)],
+            environment: ["HOME": FileManager.default.homeDirectoryForCurrentUser.path], currentDirectory: URL(fileURLWithPath: "/"),
+            inheritedFDs: [Self.tokenFD: tokenRead])
         let process: ManagedProcess
         do {
             process = try ManagedProcess.launch(configuration, maxLineLength: HostLog.maxLineLength)
+            close(tokenRead)
         } catch {
+            close(tokenRead)
             throw BrowserHostError.unavailable("launch failed")
         }
         let logDrained = HostLog.drain(process, to: logURL, maxBytes: logLimit)
         do {
-            let fd = try await connect(path, process: process)
-            return UnixSocketHostConnection(fd: fd, process: process, stuckWriteLimit: stuckWriteLimit, logDrained: logDrained)
+            guard let fd = try await connect(path, process: process, deadline: deadline) else {
+                await process.terminate(grace: .zero) // exited already: reaps stragglers of its group
+                return .locked
+            }
+            let pending: Data
+            do {
+                pending = try await HostAuth.authenticate(fd, token: token, deadline: deadline)
+            } catch {
+                close(fd)
+                throw error
+            }
+            return .connected(UnixSocketHostConnection(fd: fd, process: process, stuckWriteLimit: stuckWriteLimit,
+                                                       logDrained: logDrained, pending: pending))
         } catch {
             await process.terminate(grace: Self.failedLaunchGrace)
             throw error
         }
     }
 
-    /// Polls every `pollInterval` until the host listens, it exits, or `connectTimeout` passes. Cancellable.
-    private func connect(_ path: String, process: ManagedProcess) async throws -> Int32 {
-        let deadline = ContinuousClock.now + connectTimeout
+    /// Polls every `pollInterval` until the host listens (its fd), it exits (nil for exit 75, else throws), or the deadline
+    /// passes. Cancellable.
+    private func connect(_ path: String, process: ManagedProcess, deadline: ContinuousClock.Instant) async throws -> Int32? {
         while true {
             if let fd = try HostSocketFiles.connect(path) { return fd }
-            if process.termination != nil { throw BrowserHostError.unavailable("host exited before listening") }
+            switch process.termination {
+            case .exited(Self.exitLocked): return nil
+            case .exited(Self.exitMisconfigured): throw BrowserHostError.unavailable("host misconfigured")
+            case .some: throw BrowserHostError.unavailable("host exited before listening")
+            case nil: break
+            }
             let left = deadline - .now
             if left <= .zero { throw BrowserHostError.unavailable("connect timed out") }
             try await Task.sleep(for: min(Self.pollInterval, left))
         }
+    }
+
+    /// Waits one poll interval before the next probe/spawn, or throws "host already running" past the deadline.
+    private static func pause(until deadline: ContinuousClock.Instant) async throws {
+        let left = deadline - .now
+        if left <= .zero { throw BrowserHostError.unavailable("host already running") }
+        try await Task.sleep(for: min(pollInterval, left))
+    }
+}
+
+/// The per-launch secret (#341): 32 random bytes as 64 lowercase hex, handed to the host on a pipe (never argv/env/logs).
+enum HostToken {
+    static let byteCount = 32
+
+    /// `random` = test seam (`SecRandomCopyBytes`); its failure fails the launch.
+    static func make(random: (inout [UInt8]) -> Int32 = { SecRandomCopyBytes(kSecRandomDefault, $0.count, &$0) }) throws -> String {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        guard random(&bytes) == errSecSuccess else { throw BrowserHostError.unavailable("token generation failed") }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Minimum descriptor for the read end: never stdio or the child's target fd 3, so `inheritedFDs` can't collide.
+    static let minimumReadFD: Int32 = 16
+
+    /// A pipe holding `token` + "\n" with its write end already closed: the read end (CLOEXEC, ≥ `minimumReadFD`),
+    /// owned by the caller. `write` = test seam (gets the bytes and both ends); its failure fails the launch, both ends closed.
+    static func pipe(_ token: String, write: (_ bytes: [UInt8], _ read: Int32, _ write: Int32) -> Bool = { bytes, _, fd in writeAll(fd, bytes) }) throws -> Int32 {
+        // Both ends CLOEXEC and the read end moved up under the spawn gate: no concurrent spawn inherits either.
+        let ends: (read: Int32, write: Int32)? = SpawnGate.withLock {
+            var fds: [Int32] = [-1, -1]
+            guard Darwin.pipe(&fds) == 0 else { return nil }
+            let read = fcntl(fds[0], F_DUPFD_CLOEXEC, minimumReadFD)
+            close(fds[0])
+            guard read >= 0, fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0 else {
+                if read >= 0 { close(read) }
+                close(fds[1])
+                return nil
+            }
+            return (read, fds[1])
+        }
+        guard let ends else { throw BrowserHostError.unavailable("token handoff failed") }
+        // 65 bytes into an empty pipe whose read end we hold: never blocks, never SIGPIPE.
+        let written = write(Array((token + "\n").utf8), ends.read, ends.write)
+        close(ends.write)
+        guard written else {
+            close(ends.read)
+            throw BrowserHostError.unavailable("token handoff failed")
+        }
+        return ends.read
+    }
+
+    private static func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
+        var offset = 0
+        while offset < bytes.count {
+            let written = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + offset, $0.count - offset) }
+            if written < 0, errno == EINTR { continue }
+            guard written > 0 else { return false }
+            offset += written
+        }
+        return true
+    }
+}
+
+/// The launcher's side of the host handshake (#341): the first line is `auth`, its reply is consumed here.
+enum HostAuth {
+    static let requestID = 1
+    /// A reply line longer than this (no newline yet) is not an auth reply.
+    static let maxReplyLine = 4096
+
+    /// Sends `auth{token}` on the connected non-blocking `fd` and waits (≤ `deadline`) for `{"id":1,"ok":true}`; returns
+    /// the bytes the host sent after that reply (e.g. `ready`). Anything else, EOF or the deadline =
+    /// `.unavailable("host rejected authentication")`. The caller closes `fd` when it throws. Cancellable.
+    static func authenticate(_ fd: Int32, token: String, deadline: ContinuousClock.Instant) async throws -> Data {
+        let rejected = BrowserHostError.unavailable("host rejected authentication")
+        var request = BrowserHostRequest(op: BrowserHostOp.auth, args: ["token": token])
+        request.id = requestID
+        let line = try BrowserHostCodec.encode(request)
+        var offset = 0
+        while offset < line.count {
+            let written = line.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + offset, $0.count - offset) }
+            if written > 0 {
+                offset += written
+                continue
+            }
+            guard written < 0, errno == EAGAIN || errno == EINTR else { throw rejected }
+            try await wait(until: deadline, or: rejected)
+        }
+        var received = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            if let newline = received.firstIndex(of: 0x0A) {
+                guard case let .reply(reply)? = BrowserHostCodec.decode(received[..<newline]), reply.id == requestID, reply.ok else {
+                    throw rejected
+                }
+                return Data(received[received.index(after: newline)...])
+            }
+            guard received.count <= maxReplyLine else { throw rejected }
+            let count = read(fd, &chunk, chunk.count)
+            if count > 0 {
+                received.append(contentsOf: chunk[0 ..< count])
+                continue
+            }
+            guard count < 0, errno == EAGAIN || errno == EINTR else { throw rejected } // EOF or error
+            try await wait(until: deadline, or: rejected)
+        }
+    }
+
+    private static func wait(until deadline: ContinuousClock.Instant, or error: BrowserHostError) async throws {
+        let left = deadline - .now
+        if left <= .zero { throw error }
+        try await Task.sleep(for: min(.milliseconds(5), left))
     }
 }
 
@@ -166,22 +338,62 @@ enum HostSocketFiles {
         }
     }
 
-    /// Removes a leftover socket file at `path` when it is a socket owned by us; anything else there is refused.
-    static func removeStaleSocket(_ path: String) throws {
+    enum SocketState: Equatable {
+        /// Nothing at the path (a stale socket of ours was removed).
+        case free
+        /// A host still listens there: left untouched.
+        case live
+    }
+
+    /// The socket path before a spawn: absent → free; our socket nobody listens on (non-blocking `connect` →
+    /// `ECONNREFUSED`) → unlinked, free; a listener → live (probe closed at once, file untouched; the host counts a
+    /// connect + close with no byte as a probe, not a failed auth); anything else there (not a socket, not ours, a link,
+    /// `EACCES` or other connect error) → refused.
+    static func probeSocket(_ path: String) throws -> SocketState {
         var info = stat()
         guard lstat(path, &info) == 0 else {
-            if errno == ENOENT { return }
+            if errno == ENOENT { return .free }
             throw BrowserHostError.unavailable("cannot inspect \(path)")
         }
         guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else {
             throw BrowserHostError.unavailable("\(path) is not our socket")
         }
-        guard unlink(path) == 0 || errno == ENOENT else { throw BrowserHostError.unavailable("cannot remove \(path)") }
+        guard let fd = makeSocket() else { throw BrowserHostError.unavailable("cannot probe \(path)") }
+        defer { close(fd) }
+        switch connect(fd, path) {
+        case 0: return .live
+        case EINPROGRESS: return .live // something accepted the connection attempt
+        case ENOENT: return .free // removed meanwhile
+        case ECONNREFUSED:
+            // Also what a live listener with a full backlog answers (measured: unaccepted probes fill it): a host holding
+            // its instance lock is live whatever connect said.
+            if try instanceLockHeld(path) { return .live }
+            guard unlink(path) == 0 || errno == ENOENT else { throw BrowserHostError.unavailable("cannot remove \(path)") }
+            return .free
+        default: throw BrowserHostError.unavailable("cannot probe \(path)")
+        }
     }
 
-    /// One non-blocking connect attempt: the connected descriptor (non-blocking, CLOEXEC, no SIGPIPE), or nil when
-    /// nothing listens yet. Throws when the listener belongs to another user (the host also checks us: `LOCAL_PEERCRED`).
-    static func connect(_ path: String) throws -> Int32? {
+    /// The host's `<socket>.lock` is flock-held (a host holds it for life; the file is never unlinked). Missing = not held;
+    /// a link or other open error = refused. Tested with a shared non-blocking lock, released at once.
+    static func instanceLockHeld(_ socketPath: String) throws -> Bool {
+        let path = socketPath + ".lock"
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == ENOENT { return false }
+            throw BrowserHostError.unavailable("cannot probe \(path)")
+        }
+        defer { close(fd) }
+        if flock(fd, LOCK_SH | LOCK_NB) == 0 {
+            _ = flock(fd, LOCK_UN)
+            return false
+        }
+        guard errno == EWOULDBLOCK else { throw BrowserHostError.unavailable("cannot probe \(path)") }
+        return true
+    }
+
+    /// A non-blocking AF_UNIX socket (CLOEXEC, no SIGPIPE, 1 MiB buffers), or nil.
+    private static func makeSocket() -> Int32? {
         // CLOEXEC under the spawn gate: a descriptor leaked into a concurrent child would keep the host's peer open.
         let fd: Int32 = SpawnGate.withLock {
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -196,6 +408,11 @@ enum HostSocketFiles {
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, optionLength)
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, optionLength)
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        return fd
+    }
+
+    /// `connect(2)` to `path`: 0 or its errno.
+    private static func connect(_ fd: Int32, _ path: String) -> Int32 {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
@@ -204,8 +421,16 @@ enum HostSocketFiles {
         let result = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
+        return result == 0 ? 0 : errno
+    }
+
+    /// One non-blocking connect attempt: the connected descriptor (non-blocking, CLOEXEC, no SIGPIPE), or nil when
+    /// nothing listens yet. Throws when the listener belongs to another user (the host also checks us: `LOCAL_PEERCRED`).
+    static func connect(_ path: String) throws -> Int32? {
+        guard let fd = makeSocket() else { return nil }
+        let result = connect(fd, path)
         if result != 0 {
-            guard errno == EINPROGRESS, connected(fd) else {
+            guard result == EINPROGRESS, connected(fd) else {
                 close(fd)
                 return nil
             }
@@ -291,10 +516,11 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     static let defaultStuckWriteLimit: Duration = .seconds(10)
     let stuckWriteLimit: Duration
 
+    /// `pending` = bytes already read from `fd` (after the auth reply), split before anything read later.
     /// `onReaderExit` (test seam) runs on the reader thread once it has closed the descriptor.
     init(
         fd: Int32, process: ManagedProcess, stuckWriteLimit: Duration = defaultStuckWriteLimit, logDrained: Task<Void, Never>? = nil,
-        onReaderExit: (@Sendable () -> Void)? = nil
+        pending: Data = Data(), onReaderExit: (@Sendable () -> Void)? = nil
     ) {
         let socket = HostSocket(fd: fd)
         // Backpressure: the reader thread stops reading once a line's worth is waiting unread.
@@ -311,7 +537,7 @@ final class UnixSocketHostConnection: BrowserHostConnection {
             return nil
         }, onCancel: { buffer.cancel() })
         Thread.detachNewThread {
-            socket.readLines(into: buffer)
+            socket.readLines(into: buffer, pending: pending)
             onReaderExit?()
         }
         let group = process.group
@@ -418,14 +644,24 @@ private final class HostSocket: Sendable {
         }
     }
 
-    /// Reader thread: blocks in `poll` for the connection's life.
-    func readLines(into buffer: OutputBuffer) {
+    /// Reader thread: `pending` first, then blocks in `poll` for the connection's life.
+    func readLines(into buffer: OutputBuffer, pending: Data = Data()) {
         let maxLine = BrowserHostCodec.maxLine
         var splitter = LineSplitter(maxLineLength: maxLine)
         var chunk = [UInt8](repeating: 0, count: 256 * 1024)
         /// Bytes since the last newline: an endless line ends the stream without waiting for its newline.
         var open = 0
-        reading: while true {
+        /// False once the stream must end (oversize line).
+        func consume(_ bytes: Data) -> Bool {
+            for output in splitter.append(bytes) {
+                guard case .line = output else { return false }
+                buffer.push(output)
+            }
+            if let newline = bytes.lastIndex(of: 0x0A) { open = bytes.endIndex - newline - 1 } else { open += bytes.count }
+            return open <= maxLine
+        }
+        var reading = pending.isEmpty || consume(pending)
+        while reading {
             var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             if poll(&poller, 1, -1) < 0 {
                 if errno == EINTR { continue }
@@ -437,13 +673,7 @@ private final class HostSocket: Sendable {
                 break
             }
             guard count > 0 else { break }
-            let bytes = Data(chunk[0 ..< count])
-            for output in splitter.append(bytes) {
-                guard case .line = output else { break reading }
-                buffer.push(output)
-            }
-            if let newline = bytes.lastIndex(of: 0x0A) { open = bytes.endIndex - newline - 1 } else { open += count }
-            if open > maxLine { break }
+            reading = consume(Data(chunk[0 ..< count]))
         }
         state.withLock { state in
             if !state.shutDown { _ = Darwin.shutdown(state.fd, SHUT_RDWR) }

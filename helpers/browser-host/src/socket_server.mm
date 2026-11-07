@@ -1,5 +1,7 @@
 #include "socket_server.h"
 
+#include "args.h"
+
 #import <Foundation/Foundation.h>
 
 #include <errno.h>
@@ -11,7 +13,9 @@
 #include <unistd.h>
 
 #include <cstring>
+#include <map>
 #include <memory>
+#include <vector>
 
 #include "log.h"
 
@@ -36,6 +40,13 @@ void Attach(const std::shared_ptr<FdCloser>& closer, dispatch_source_t src) {
 
 std::string Errno(const char* what) { return std::string(what) + ": " + strerror(errno); }
 
+bool PeerIsOurUser(int fd) {
+  xucred cred{};
+  socklen_t len = sizeof cred;
+  return getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &cred, &len) == 0 && cred.cr_version == XUCRED_VERSION &&
+         cred.cr_uid == geteuid();
+}
+
 void SetCloexecNoSigpipe(int fd) {
   fcntl(fd, F_SETFD, FD_CLOEXEC);
   int on = 1;
@@ -45,8 +56,26 @@ void SetCloexecNoSigpipe(int fd) {
 }  // namespace
 
 struct SocketServer::State : std::enable_shared_from_this<SocketServer::State> {
-  explicit State(const SocketLimits& l) : limits(l), budget(l.output) {}
+  State(std::string t, PeerVerifier* v, double timeout, const SocketLimits& l)
+      : token(std::move(t)), verifier(v), pre_auth_timeout(timeout), limits(l), budget(l.output) {}
 
+  // An accepted connection that has not authenticated yet (server queue only).
+  struct Pending {
+    int fd = -1;
+    std::shared_ptr<FdCloser> closer;
+    dispatch_source_t read_src;
+    std::string inbuf;
+  };
+
+  const std::string token;
+  PeerVerifier* const verifier;
+  const double pre_auth_timeout;
+  std::function<bool(int)> same_user;  // test seam; empty = LOCAL_PEERCRED
+  std::map<uint64_t, Pending> pending;
+  uint64_t next_serial = 1;
+  uint64_t owner_serial = 0;
+  uint64_t auth_failures = 0;
+  bool gave_up = false;  // kMaxAuthFailures reached: every connection refused
   SocketLimits limits;
   OutputBudget budget;
   dispatch_queue_t queue;
@@ -75,15 +104,22 @@ struct SocketServer::State : std::enable_shared_from_this<SocketServer::State> {
   size_t Queued() const { return outbuf.size() - out_off; }
   void Accept();
   void BackOffAccept();
+  void ReadConn(uint64_t serial);
+  void ReadPending(uint64_t serial);
+  void ClosePending(uint64_t serial);
+  void ClosePendingAll();
+  void AuthFailed(const char* why);
+  void Promote(uint64_t serial, int64_t id, size_t line_end);
   void Read();
+  void ProcessLines();
   void Flush();
   void Enqueue(const std::string& line, bool event);
   void DropOwner(const char* why, bool report);
 };
 
-SocketServer::SocketServer() : SocketServer(SocketLimits{}) {}
-
-SocketServer::SocketServer(const SocketLimits& limits) : state_(std::make_shared<State>(limits)) {
+SocketServer::SocketServer(std::string token, PeerVerifier* verifier, double pre_auth_timeout,
+                           const SocketLimits& limits)
+    : state_(std::make_shared<State>(std::move(token), verifier, pre_auth_timeout, limits)) {
   state_->queue = dispatch_queue_create("dev.percolator.browser-host.socket", DISPATCH_QUEUE_SERIAL);
 }
 
@@ -91,21 +127,8 @@ SocketServer::~SocketServer() { Close(); }
 
 bool SocketServer::Bind(const std::string& path, std::string* error) {
   State* s = state_.get();
-  size_t slash = path.rfind('/');
-  if (path.empty() || path[0] != '/' || slash == std::string::npos) {
-    *error = "socket path must be absolute: " + path;
-    return false;
-  }
-  std::string dir = slash == 0 ? "/" : path.substr(0, slash);
+  if (!SocketDirIsOurs(path, error)) return false;
   struct stat st{};
-  if (lstat(dir.c_str(), &st) != 0) {
-    *error = Errno(("run dir " + dir).c_str());
-    return false;
-  }
-  if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0777) != 0700) {
-    *error = "run dir " + dir + " must be a directory owned by us with mode 0700 (not a link)";
-    return false;
-  }
   sockaddr_un addr{};
   addr.sun_family = AF_UNIX;
   if (path.size() >= sizeof addr.sun_path) {
@@ -141,7 +164,8 @@ bool SocketServer::Bind(const std::string& path, std::string* error) {
   s->ino = st.st_ino;
   s->bound = true;
   s->path = path;
-  if (listen(fd, 1) != 0) {
+  // Room for every pending connection plus the daemon's: squatters filling the backlog must not refuse it.
+  if (listen(fd, static_cast<int>(kMaxPending) + 1) != 0) {
     *error = Errno("listen");
     Close();
     close(fd);
@@ -162,6 +186,13 @@ void SocketServer::Start(Callbacks callbacks) {
     Attach(closer, s->accept_src);
     dispatch_source_set_event_handler(s->accept_src, ^{ s->Accept(); });
     dispatch_resume(s->accept_src);
+  });
+}
+
+void SocketServer::SetSameUserCheckForTesting(std::function<bool(int fd)> check) {
+  State* s = state_.get();
+  dispatch_sync(s->queue, ^{
+    s->same_user = check;
   });
 }
 
@@ -196,32 +227,135 @@ void SocketServer::State::Accept() {
       return;  // EAGAIN: drained
     }
     SetCloexecNoSigpipe(c);
-    if (closed || owner_fd >= 0 || had_owner) {
-      Log("socket: refused a connection (%s)", had_owner && owner_fd < 0 ? "owner already left" : "owner attached");
+    if (closed || owner_fd >= 0 || had_owner || gave_up) {
+      Log("socket: refused a connection (%s)", gave_up                    ? "too many failed authentications"
+                                               : had_owner && owner_fd < 0 ? "owner already left"
+                                                                           : "owner attached");
       close(c);
       continue;
     }
-    xucred cred{};
-    socklen_t len = sizeof cred;
-    if (getsockopt(c, SOL_LOCAL, LOCAL_PEERCRED, &cred, &len) != 0 || cred.cr_version != XUCRED_VERSION ||
-        cred.cr_uid != geteuid()) {
-      Log("socket: refused a peer that is not our user");
+    if (pending.size() >= kMaxPending) {
+      Log("socket: refused a connection (%zu unauthenticated connections pending)", pending.size());
       close(c);
+      continue;
+    }
+    if (!(same_user ? same_user(c) : PeerIsOurUser(c))) {
+      close(c);
+      AuthFailed("peer is not our user");
+      continue;
+    }
+    if (verifier && !verifier->Accept(c)) {
+      close(c);
+      AuthFailed("peer code signature rejected");
       continue;
     }
     fcntl(c, F_SETFL, fcntl(c, F_GETFL) | O_NONBLOCK);
-    owner_fd = c;
-    had_owner = true;
-    owner_closer = std::make_shared<FdCloser>(FdCloser{c});
-    read_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, static_cast<uintptr_t>(c), 0, queue);
-    Attach(owner_closer, read_src);
+    uint64_t serial = next_serial++;
+    Pending& p = pending[serial];
+    p.fd = c;
+    p.closer = std::make_shared<FdCloser>(FdCloser{c});
+    p.read_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, static_cast<uintptr_t>(c), 0, queue);
+    Attach(p.closer, p.read_src);
     State* me = this;
-    dispatch_source_set_event_handler(read_src, ^{ me->Read(); });
-    dispatch_resume(read_src);
-    Log("socket: owner connected");
-    std::function<void()> cb = callbacks.on_owner_connected;
-    if (cb) dispatch_async(dispatch_get_main_queue(), ^{ cb(); });
+    // One handler for the connection's life: it is a pending one until Promote makes it the owner.
+    dispatch_source_set_event_handler(p.read_src, ^{ me->ReadConn(serial); });
+    dispatch_resume(p.read_src);
+    std::weak_ptr<State> weak = weak_from_this();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(pre_auth_timeout * NSEC_PER_SEC)), queue, ^{
+      std::shared_ptr<State> strong = weak.lock();
+      if (!strong || !strong->pending.count(serial)) return;
+      strong->ClosePending(serial);
+      strong->AuthFailed("no auth in time");
+    });
   }
+}
+
+void SocketServer::State::ReadConn(uint64_t serial) {
+  if (serial == owner_serial) {
+    Read();
+  } else {
+    ReadPending(serial);
+  }
+}
+
+void SocketServer::State::ClosePending(uint64_t serial) {
+  auto it = pending.find(serial);
+  if (it == pending.end()) return;
+  shutdown(it->second.fd, SHUT_RDWR);  // the peer sees EOF at once; the fd closes in the cancel handler
+  dispatch_source_cancel(it->second.read_src);
+  pending.erase(it);
+}
+
+void SocketServer::State::ClosePendingAll() {
+  std::vector<uint64_t> serials;
+  for (const auto& [serial, p] : pending) serials.push_back(serial);
+  for (uint64_t serial : serials) ClosePending(serial);
+}
+
+// Silent: nothing is ever answered before authentication (no information for the peer). The token is never logged.
+void SocketServer::State::AuthFailed(const char* why) {
+  auth_failures++;
+  Log("socket: authentication failed (%s; %llu so far)", why, static_cast<unsigned long long>(auth_failures));
+  if (gave_up || auth_failures < static_cast<uint64_t>(kMaxAuthFailures)) return;
+  gave_up = true;
+  ClosePendingAll();
+  std::function<void()> cb = callbacks.on_auth_exhausted;
+  if (cb) dispatch_async(dispatch_get_main_queue(), ^{ cb(); });
+}
+
+void SocketServer::State::ReadPending(uint64_t serial) {
+  auto it = pending.find(serial);
+  if (it == pending.end()) return;
+  Pending& p = it->second;
+  char buf[4096];
+  ssize_t n = read(p.fd, buf, sizeof buf);
+  if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+  if (n <= 0) {
+    // Connect + close with no byte = the launcher's liveness probe: not a failure.
+    bool probe = p.inbuf.empty();
+    ClosePending(serial);
+    if (!probe) AuthFailed("closed before authenticating");
+    return;
+  }
+  p.inbuf.append(buf, static_cast<size_t>(n));
+  size_t nl = p.inbuf.find('\n');
+  if (nl == std::string::npos ? p.inbuf.size() > kMaxPreAuthLine : nl > kMaxPreAuthLine) {
+    ClosePending(serial);
+    AuthFailed("pre-auth line over the limit");
+    return;
+  }
+  if (nl == std::string::npos) return;
+  std::string line = p.inbuf.substr(0, nl + 1);
+  std::optional<std::string> got = ParseAuth(line);
+  Request req;
+  if (!got || got->size() != token.size() || token.empty() ||
+      timingsafe_bcmp(got->data(), token.data(), token.size()) != 0 || !ParseRequest(line, &req)) {
+    ClosePending(serial);
+    AuthFailed("first line is not a valid auth");
+    return;
+  }
+  Promote(serial, req.id, nl + 1);
+}
+
+// First valid auth: the owner for life. Reply first, then on_owner_connected, then whatever followed the auth line.
+void SocketServer::State::Promote(uint64_t serial, int64_t id, size_t line_end) {
+  auto it = pending.find(serial);
+  Pending p = std::move(it->second);
+  pending.erase(it);
+  ClosePendingAll();
+  owner_fd = p.fd;
+  owner_serial = serial;
+  had_owner = true;
+  owner_closer = p.closer;
+  read_src = p.read_src;
+  inbuf = p.inbuf.substr(line_end);
+  scanned = 0;
+  Log("socket: owner authenticated");
+  Enqueue(FormatReply(id, true, "", "", {}), false);
+  if (owner_fd < 0) return;
+  std::function<void()> cb = callbacks.on_owner_connected;
+  if (cb) dispatch_async(dispatch_get_main_queue(), ^{ cb(); });
+  ProcessLines();
 }
 
 void SocketServer::State::Read() {
@@ -234,6 +368,10 @@ void SocketServer::State::Read() {
     return;
   }
   inbuf.append(buf, static_cast<size_t>(n));
+  ProcessLines();
+}
+
+void SocketServer::State::ProcessLines() {
   size_t start = 0;
   for (size_t i = scanned; i < inbuf.size(); i++) {
     if (inbuf[i] != '\n') continue;
@@ -243,7 +381,12 @@ void SocketServer::State::Read() {
     }
     auto req = std::make_shared<Request>();
     std::string line = inbuf.substr(start, i - start + 1);
-    if (ParseRequest(line, req.get())) {
+    bool parsed = ParseRequest(line, req.get());
+    if (parsed && req->op == "auth") {  // no re-auth
+      Log("socket: auth on an authenticated connection refused");
+      Enqueue(FormatReply(req->id, false, "invalidRequest", "already authenticated", {}), false);
+      if (owner_fd < 0) return;
+    } else if (parsed) {
       std::function<void(const Request&)> cb = callbacks.on_request;
       if (cb) dispatch_async(dispatch_get_main_queue(), ^{ cb(*req); });
     } else if (int64_t id = 0; PeekRequestId(line, &id)) {
@@ -287,14 +430,14 @@ void SocketServer::State::Flush() {
     outbuf.erase(0, out_off);
     out_off = 0;
   }
-  bool pending = out_off < outbuf.size();
-  if (pending && !write_src) {
+  bool unsent = out_off < outbuf.size();
+  if (unsent && !write_src) {
     write_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_WRITE, static_cast<uintptr_t>(owner_fd), 0, queue);
     Attach(owner_closer, write_src);
     State* me = this;
     dispatch_source_set_event_handler(write_src, ^{ me->Flush(); });
     dispatch_resume(write_src);
-  } else if (!pending && write_src) {
+  } else if (!unsent && write_src) {
     dispatch_source_cancel(write_src);
     write_src = nil;
   }
@@ -356,6 +499,8 @@ SocketServer::Stats SocketServer::GetStats() {
   dispatch_sync(s->queue, ^{
     st.events_shed = s->budget.total_dropped();
     st.accept_errors = s->accept_errors;
+    st.auth_failures = s->auth_failures;
+    st.pending = s->pending.size();
     st.queued = s->Queued();
     st.owner = s->owner_fd >= 0;
   });
@@ -376,6 +521,7 @@ void SocketServer::Close() {
       s->Flush();
     }
     s->DropOwner("host closing", false);
+    s->ClosePendingAll();
     if (s->accept_src) {
       dispatch_source_cancel(s->accept_src);  // closes listen_fd
       // A suspended source never runs its cancel handler: resume it so the descriptor closes.

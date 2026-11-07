@@ -10,45 +10,89 @@
 //   tab.destroy
 //   nav{url[,origin]}  back/forward/reload[{origin}]
 //   geometry{w,h[,scale][,x,y][,below]}  integral points, even device pixels; reply {w,h,backing}
-//   input{type:event,d,x,y[,calls]} | input{type:text,calls} | input{type:focus,on}
+//   input{type:key|mouse|scroll,…} (input_policy.h descriptions; key also [calls]) | input{type:text,calls} |
+//   input{type:focus,on}
 //   zoom{level}  (Chromium zoom level, 0 = 100 %, |level| <= 10)
 //   screencast{on[,quality][,maxw,maxh][,bitrate][,label]} | screencast{keyframe:"true"} | screencast{} (stats)
 //   cdp{m}  m = {"method":…[,"params":{…}]} -> reply {m: {"result":…} | {"error":…}}
 // Events: ctx, title{title}, url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
-//   key.unhandled{d}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code} (+ PageClient's popup,
+//   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code} (+ PageClient's popup,
 //   dialog, download.cancelled).
 // Ops naming a tab whose browser does not exist yet (CreateBrowser is asynchronous) wait for it, in order.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "args.h"
 #include "cdp_policy.h"
 #include "include/cef_browser.h"
+#include "input_policy.h"
 #import "cast.h"
 #include "host_app.h"
 #include "log.h"
+#include "nav_policy.h"
 #include "page_rules.h"
 #include "policy.h"
+#include "rate_limiter.h"
 #import "shadow_window.h"
 #include "tab_manager.h"
+
+#pragma mark - Scroll event window
+
+// `+[NSEvent eventWithCGEvent:]` of a host-built scroll CGEvent has no window (measured: the CG window fields don't
+// resolve it) and a screen-space location, so Chromium drops it once the tab window is off the screen origin. This
+// stand-in answers window/location from the tab window and forwards the rest (phase, momentumPhase, precise deltas).
+// Scroll only: no other event type is wrapped.
+@interface PBHScrollEvent : NSProxy
+@property(strong) NSEvent* target;
+@property(weak) NSWindow* win;
+@property NSPoint loc;
+@end
+@implementation PBHScrollEvent
+- (NSMethodSignature*)methodSignatureForSelector:(SEL)sel {
+  // NSProxy raises on a nil signature, outside any @try: fall back to NSObject's (-description) so an unknown selector
+  // is forwarded (and fails inside the caller's @try) instead.
+  NSMethodSignature* sig = [_target methodSignatureForSelector:sel];
+  return sig ?: [NSObject instanceMethodSignatureForSelector:@selector(description)];
+}
+- (void)forwardInvocation:(NSInvocation*)inv {
+  [inv invokeWithTarget:_target];
+}
+- (NSPoint)locationInWindow {
+  return _loc;
+}
+- (NSWindow*)window {
+  return _win;
+}
+- (NSInteger)windowNumber {
+  return _win.windowNumber;
+}
+- (BOOL)isKindOfClass:(Class)c {
+  return [_target isKindOfClass:c];
+}
+@end
 
 namespace pbh {
 namespace {
 
-constexpr double kDefaultW = 1000, kDefaultH = 700;
-constexpr double kMaxSide = 16384;  // points
-constexpr double kMaxZoom = 10;
-// Input limits (spike): base64 CGEvent bytes, recorded text calls, one call's text.
-constexpr NSUInteger kMaxEventB64 = 16 << 10;
+// Monotonic seconds for the per-tab cdp RateLimiter (seam: the limiter itself is tested with a fake clock).
+double SteadySeconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+double (*gNowSeconds)() = SteadySeconds;
+// Runtime.evaluate / callFunctionOn per tab (spec #341 §2): 20 burst, 10/s.
+constexpr double kEvalBurst = 20, kEvalPerSecond = 10;
+// Input limits (spike): recorded text calls, one call's text.
 constexpr NSUInteger kMaxCalls = 64;
 constexpr NSUInteger kMaxCallText = 16 << 10;
 // DevTools: method/session id length; page events bigger than this aren't forwarded (a call's own reply always is).
@@ -130,10 +174,104 @@ NSView* FindView(NSView* v, NSString* name) {
   return nil;
 }
 
-NSString* CGBase64(NSEvent* e) {
-  if (!e.CGEvent) return nil;
-  NSData* d = CFBridgingRelease(CGEventCreateData(kCFAllocatorDefault, e.CGEvent));
-  return [d base64EncodedStringWithOptions:0];
+#pragma mark - Input descriptions -> events
+
+// input_policy.h mods bitmask: shift=1, control=2, option=4, command=8.
+NSEventModifierFlags Flags(unsigned mods) {
+  NSEventModifierFlags f = 0;
+  if (mods & 1) f |= NSEventModifierFlagShift;
+  if (mods & 2) f |= NSEventModifierFlagControl;
+  if (mods & 4) f |= NSEventModifierFlagOption;
+  if (mods & 8) f |= NSEventModifierFlagCommand;
+  return f;
+}
+
+unsigned ModsFrom(NSEventModifierFlags f) {
+  return ((f & NSEventModifierFlagShift) ? 1u : 0u) | ((f & NSEventModifierFlagControl) ? 2u : 0u) |
+         ((f & NSEventModifierFlagOption) ? 4u : 0u) | ((f & NSEventModifierFlagCommand) ? 8u : 0u);
+}
+
+// kVK_ANSI_Keypad*: Decimal 41, Multiply 43, Plus 45, Clear 47, Divide 4B, Enter 4C, Minus 4E, Equals 51, 0-7 52-59,
+// 8 5B, 9 5C. Not the codes in between (volume 48-4A, F18-F20 4F/50/5A).
+bool IsKeypadKeyCode(uint16_t c) {
+  return c == 0x41 || c == 0x43 || c == 0x45 || c == 0x47 || c == 0x4B || c == 0x4C || c == 0x4E || (c >= 0x51 && c <= 0x59) ||
+         c == 0x5B || c == 0x5C;
+}
+
+// AppKit also flags function/navigation keys (Function) and keypad + arrow keys (NumericPad) itself.
+NSEventModifierFlags KeyFlags(unsigned mods, uint16_t code) {
+  NSEventModifierFlags f = Flags(mods);
+  if (IsFunctionKeyCode(code)) f |= NSEventModifierFlagFunction;
+  if (IsKeypadKeyCode(code) || (code >= 0x7B && code <= 0x7E)) f |= NSEventModifierFlagNumericPad;
+  return f;
+}
+
+NSEventType MouseType(MousePhase p, MouseButton b) {
+  switch (p) {
+    case MousePhase::Down:
+      return b == MouseButton::Left ? NSEventTypeLeftMouseDown
+             : b == MouseButton::Right ? NSEventTypeRightMouseDown : NSEventTypeOtherMouseDown;
+    case MousePhase::Up:
+      return b == MouseButton::Left ? NSEventTypeLeftMouseUp
+             : b == MouseButton::Right ? NSEventTypeRightMouseUp : NSEventTypeOtherMouseUp;
+    case MousePhase::Drag:
+      return b == MouseButton::Left ? NSEventTypeLeftMouseDragged
+             : b == MouseButton::Right ? NSEventTypeRightMouseDragged : NSEventTypeOtherMouseDragged;
+    case MousePhase::Move: break;
+  }
+  return NSEventTypeMouseMoved;
+}
+
+// AppKit has no public scroll-wheel NSEvent constructor: build the CGEvent here from the description (never bytes from
+// the socket), let AppKit wrap it, then give it the tab window (PBHScrollEvent). dx/dy = NSEvent scrollingDeltaX/Y
+// (lines, or points when precise).
+NSEvent* ScrollEvent(const ScrollDesc& d, NSWindow* win, NSPoint loc) {
+  CGScrollEventUnit unit = d.precise ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine;
+  CGEventRef cg = CGEventCreateScrollWheelEvent2(nullptr, unit, 2, static_cast<int32_t>(std::lround(d.dy)),
+                                                 static_cast<int32_t>(std::lround(d.dx)), 0);
+  if (!cg) return nil;
+  CGEventSetIntegerValueField(cg, kCGScrollWheelEventIsContinuous, d.precise ? 1 : 0);
+  CGEventSetDoubleValueField(cg, kCGScrollWheelEventFixedPtDeltaAxis1, d.dy);
+  CGEventSetDoubleValueField(cg, kCGScrollWheelEventFixedPtDeltaAxis2, d.dx);
+  if (d.precise) {
+    CGEventSetIntegerValueField(cg, kCGScrollWheelEventPointDeltaAxis1, std::lround(d.dy));
+    CGEventSetIntegerValueField(cg, kCGScrollWheelEventPointDeltaAxis2, std::lround(d.dx));
+  }
+  int64_t phase = 0;
+  switch (d.phase) {
+    case ScrollPhase::None: phase = 0; break;
+    case ScrollPhase::Begin: phase = kCGScrollPhaseBegan; break;
+    case ScrollPhase::Change: phase = kCGScrollPhaseChanged; break;
+    case ScrollPhase::End: phase = kCGScrollPhaseEnded; break;
+    case ScrollPhase::Cancel: phase = kCGScrollPhaseCancelled; break;
+  }
+  int64_t momentum = 0;
+  switch (d.momentum) {
+    case ScrollMomentum::None: momentum = kCGMomentumScrollPhaseNone; break;
+    case ScrollMomentum::Begin: momentum = kCGMomentumScrollPhaseBegin; break;
+    case ScrollMomentum::Change: momentum = kCGMomentumScrollPhaseContinue; break;
+    case ScrollMomentum::End: momentum = kCGMomentumScrollPhaseEnd; break;
+  }
+  CGEventSetIntegerValueField(cg, kCGScrollWheelEventScrollPhase, phase);
+  CGEventSetIntegerValueField(cg, kCGScrollWheelEventMomentumPhase, momentum);
+  CGEventFlags flags = 0;
+  if (d.mods & 1) flags |= kCGEventFlagMaskShift;
+  if (d.mods & 2) flags |= kCGEventFlagMaskControl;
+  if (d.mods & 4) flags |= kCGEventFlagMaskAlternate;
+  if (d.mods & 8) flags |= kCGEventFlagMaskCommand;
+  CGEventSetFlags(cg, flags);
+  // Global display coordinates (top-left of the primary screen) of the pane point.
+  NSPoint screen = [win convertPointToScreen:loc];
+  CGFloat top = NSScreen.screens.firstObject ? NSMaxY(NSScreen.screens.firstObject.frame) : 0;
+  CGEventSetLocation(cg, CGPointMake(screen.x, top - screen.y));
+  NSEvent* e = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  if (!e) return nil;
+  PBHScrollEvent* p = [PBHScrollEvent alloc];
+  p.target = e;
+  p.win = win;
+  p.loc = loc;
+  return (NSEvent*)p;
 }
 
 NSNumber* JNum(id v) { return [v isKindOfClass:NSNumber.class] ? v : nil; }
@@ -144,37 +282,6 @@ void PushTextState(NSView<NSTextInputClient>* web);
 
 }  // namespace
 }  // namespace pbh
-
-#pragma mark - Event proxy
-
-// AppKit has no public constructor for scroll or gesture NSEvents, and one decoded from CGEvent bytes has no window
-// and a screen-space location. This stand-in answers those from the tab window and forwards everything else (phase,
-// momentumPhase, precise deltas, magnification, CGEvent) untouched.
-@interface PBHEventProxy : NSProxy
-@property(strong) NSEvent* target;
-@property(weak) NSWindow* win;
-@property NSPoint loc;
-@end
-@implementation PBHEventProxy
-- (NSMethodSignature*)methodSignatureForSelector:(SEL)sel {
-  return [_target methodSignatureForSelector:sel];
-}
-- (void)forwardInvocation:(NSInvocation*)inv {
-  [inv invokeWithTarget:_target];
-}
-- (NSPoint)locationInWindow {
-  return _loc;
-}
-- (NSWindow*)window {
-  return _win;
-}
-- (NSInteger)windowNumber {
-  return _win.windowNumber;
-}
-- (BOOL)isKindOfClass:(Class)c {
-  return [_target isKindOfClass:c];
-}
-@end
 
 #pragma mark - Text input replay
 
@@ -299,6 +406,7 @@ struct Tab final : PageObserver {
   __weak NSView* mouseTarget = nil;  // hit view of the last mouse down
   PBHDevTools* devtools = nil;
   PBHScreencast* cast = nil;
+  RateLimiter evalLimiter{kEvalBurst, kEvalPerSecond};  // Runtime.evaluate / callFunctionOn (CdpGate)
 
   // PageObserver
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override;
@@ -371,8 +479,9 @@ class TabManagerImpl final : public TabManager {
     if (req.op == "geometry") return Geometry(t, a, std::move(reply));
     if (req.op == "input") {
       OpReply r = OpReply::Ok();
-      if (!t->browser) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
-      t->Replay(a, &r);
+      if (t->browser) t->Replay(a, &r);
+      else r = OpReply::Error(kCodeInvalidRequest, "tab has no page yet");
+      if (!r.ok && r.code == kCodeInvalidRequest) input_refused_++;
       return reply(r);
     }
     if (req.op == "zoom") return Zoom(t, a, std::move(reply));
@@ -400,7 +509,10 @@ class TabManagerImpl final : public TabManager {
             {"closing", std::to_string(closing_.size())},
             {"devtools", std::to_string(static_cast<long>(PBHDevTools.liveCount))},
             {"screencasts", std::to_string(static_cast<long>(PBHScreencast.liveCount))},
-            {"resources_blocked", std::to_string(blocked)}};
+            {"resources_blocked", std::to_string(blocked)},
+            {"cdp_audited", std::to_string(cdp_audited_)},
+            {"cdp_rate_limited", std::to_string(cdp_rate_limited_)},
+            {"input_refused", std::to_string(input_refused_)}};
   }
 
   // OnBeforeClose: the browser is gone; the Tab is freed on the next turn (its PageClient is still in a callback).
@@ -449,20 +561,18 @@ class TabManagerImpl final : public TabManager {
     std::string id = Arg(a, "id") ? *Arg(a, "id") : req.tab;
     if (id.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "tab.create needs an id"));
     if (tabs_.count(id)) return reply(OpReply::Error(kCodeTabExists, "tab " + id + " already exists"));
-    if (tabs_.size() + closing_.size() >= kMaxTabs) {  // closing tabs still hold a browser
+    if (TabLimitReached(tabs_.size(), closing_.size())) {  // closing tabs still hold a browser
       return reply(OpReply::Error(kCodeTabLimit, "at most " + std::to_string(kMaxTabs) + " tabs"));
     }
     Origin origin;
     if (!OriginArg(a, Origin::Person, &origin)) return reply(OpReply::Error(kCodeInvalidRequest, "bad origin"));
-    double w = kDefaultW, h = kDefaultH;
-    bool hw, hh;
-    if (!NumArg(a, "w", &w, &hw) || !NumArg(a, "h", &h, &hh) || !(w >= 1 && w <= kMaxSide && h >= 1 && h <= kMaxSide)) {
-      return reply(OpReply::Error(kCodeInvalidRequest, "w/h must be 1...16384"));
-    }
+    std::optional<TabSize> size = CreateSizeArgs(a);
+    if (!size) return reply(OpReply::Error(kCodeInvalidRequest, "w/h must be 1...16384"));
+    double w = size->w, h = size->h;
     std::string url = Arg(a, "url") ? *Arg(a, "url") : "";
     if (url.empty()) {
       url = "about:blank";  // the host's own blank page: not a navigation anyone asked for
-    } else if (Verdict v = ClassifyUrl(url, origin); v != Verdict::Allow) {
+    } else if (Verdict v = CheckNavigation(url, origin, NavEntry::Nav); v != Verdict::Allow) {
       Log("tab %s: create refused (%s)", id.c_str(), VerdictReason(v));
       return reply(OpReply::Error(kCodeBlocked, VerdictReason(v)));
     }
@@ -513,7 +623,7 @@ class TabManagerImpl final : public TabManager {
     Origin origin;
     if (!url || url->empty()) return reply(OpReply::Error(kCodeInvalidRequest, "nav needs a url"));
     if (!OriginArg(a, Origin::Person, &origin)) return reply(OpReply::Error(kCodeInvalidRequest, "bad origin"));
-    if (Verdict v = ClassifyUrl(*url, origin); v != Verdict::Allow) {
+    if (Verdict v = CheckNavigation(*url, origin, NavEntry::Nav); v != Verdict::Allow) {
       Log("tab %s: nav refused (%s, origin %s)", t->id.c_str(), VerdictReason(v),
           origin == Origin::Agent ? "agent" : "person");
       return reply(OpReply::Error(kCodeBlocked, VerdictReason(v)));
@@ -539,21 +649,17 @@ class TabManagerImpl final : public TabManager {
   }
 
   void Geometry(Tab* t, const StringMap& a, ReplyFn reply) {
-    double w = 0, h = 0, scale = t->window.backingScaleFactor ?: 2, x = 0, y = 0, below = 0;
-    bool hw, hh, hs, hx, hy, hb;
-    if (!NumArg(a, "w", &w, &hw) || !NumArg(a, "h", &h, &hh) || !NumArg(a, "scale", &scale, &hs) ||
-        !NumArg(a, "x", &x, &hx) || !NumArg(a, "y", &y, &hy) || !NumArg(a, "below", &below, &hb) || !hw || !hh ||
-        !(w >= 1 && w <= kMaxSide && h >= 1 && h <= kMaxSide) || !(scale >= 1 && scale <= 4) || hx != hy ||
-        std::fabs(x) > 1e6 || std::fabs(y) > 1e6) {
-      return reply(OpReply::Error(kCodeInvalidRequest, "geometry needs w,h (1...16384) [scale 1...4] [x,y]"));
-    }
-    w = EvenPoints(w, scale);
-    h = EvenPoints(h, scale);
+    std::optional<GeometryArgs> g = GeometryArgsFrom(a, t->window.backingScaleFactor ?: 2);
+    if (!g) return reply(OpReply::Error(kCodeInvalidRequest, "geometry needs w,h (1...16384) [scale 1...4] [x,y]"));
+    double w = EvenPoints(g->w, g->scale);
+    double h = EvenPoints(g->h, g->scale);
     NSRect f = t->window.frame;
     // Screen origin optional (bottom-left, points).
-    NSPoint o = hx ? NSMakePoint(std::round(x), std::round(y)) : f.origin;
+    NSPoint o = g->has_origin ? NSMakePoint(std::round(g->x), std::round(g->y)) : f.origin;
     [t->window setFrame:NSMakeRect(o.x, o.y, w, h) display:NO];
-    if (hb && below > 0) [t->window orderWindow:NSWindowBelow relativeTo:static_cast<NSInteger>(below)];
+    if (g->has_below && g->below > 0) {
+      [t->window orderWindow:NSWindowBelow relativeTo:static_cast<NSInteger>(g->below)];
+    }
     if (t->browser) t->browser->GetHost()->WasResized();
     t->PollLayer();
     [t->cast resize:t->Pixels()];
@@ -561,11 +667,9 @@ class TabManagerImpl final : public TabManager {
   }
 
   void Zoom(Tab* t, const StringMap& a, ReplyFn reply) {
-    double level = 0;
-    bool has;
-    if (!NumArg(a, "level", &level, &has) || !has || std::fabs(level) > kMaxZoom) {
-      return reply(OpReply::Error(kCodeInvalidRequest, "zoom needs level (-10...10)"));
-    }
+    std::optional<double> zoom = ZoomArg(a);
+    if (!zoom) return reply(OpReply::Error(kCodeInvalidRequest, "zoom needs level (-10...10)"));
+    double level = *zoom;
     if (!t->CanQueue()) return reply(OpReply::Error(kCodeBusy, "too many ops before the page exists"));
     t->WhenReady(nullptr, [t, level] { t->browser->GetHost()->SetZoomLevel(level); });
     reply(OpReply::Ok());
@@ -590,20 +694,13 @@ class TabManagerImpl final : public TabManager {
       return;
     }
     if (*on != "true") return reply(OpReply::Error(kCodeInvalidRequest, "on must be true or false"));
-    double mw = 4096, mh = 4096, quality = 85, bitrate = t->cast.bitrate;
-    bool p1, p2, p3, p4;
-    if (!NumArg(a, "maxw", &mw, &p1) || !NumArg(a, "maxh", &mh, &p2) || !NumArg(a, "quality", &quality, &p3) ||
-        !NumArg(a, "bitrate", &bitrate, &p4) || !(mw >= 1 && mh >= 1 && mw <= 4096 && mh <= 4096) ||
-        !(quality >= 1 && quality <= 100) || !(bitrate >= 100000 && bitrate <= 100000000)) {
+    // The H.264 encoder takes at most a 4K frame's area (4096x2304): CastArgsFrom scales a larger budget into it, so
+    // the screencast never sends more pixels than get encoded.
+    std::optional<CastArgs> ca = CastArgsFrom(a, t->cast.bitrate);
+    if (!ca) {
       return reply(OpReply::Error(kCodeInvalidRequest, "maxw/maxh 1...4096, quality 1...100, bitrate 1e5...1e8"));
     }
-    // The H.264 encoder takes at most a 4K frame's area (4096x2304): a larger budget is scaled into it (aspect kept,
-    // even), so the screencast never sends more pixels than get encoded.
-    if (mw * mh > 4096.0 * 2304.0) {
-      double k = std::sqrt(4096.0 * 2304.0 / (mw * mh));
-      mw = std::max(2.0, static_cast<double>(static_cast<int>(mw * k) & ~1));
-      mh = std::max(2.0, static_cast<double>(static_cast<int>(mh * k) & ~1));
-    }
+    double mw = ca->maxw, mh = ca->maxh, quality = ca->quality, bitrate = ca->bitrate;
     if (!t->cast.casting) {
       NSString* label = Arg(a, "label") ? NS(*Arg(a, "label")) : NS(t->id);
       t->cast.label = label.length <= 64 ? label : [label substringToIndex:64];
@@ -615,7 +712,9 @@ class TabManagerImpl final : public TabManager {
   }
 
   // cdp_policy.h CdpRefusal on the parsed call; refusals get {"error":{code,message}} like a DevTools error.
-  static NSDictionary* CdpRefusalFor(NSString* method, NSDictionary* params, BOOL hasSession, Origin origin) {
+  // The parsed call for cdp_policy.h; *script = the evaluate/callFunctionOn script bytes (for the audit hash; an
+  // unencodable string is converted lossily, its policy length is the UTF-8 upper bound).
+  static CdpCall CdpCallFor(NSString* method, NSDictionary* params, BOOL hasSession, std::string* script_bytes) {
     CdpCall call;
     call.method = Std(method);
     call.has_session = hasSession;
@@ -636,9 +735,29 @@ class TabManagerImpl final : public TabManager {
         call.commands.push_back(Std(name));
       }
     }
-    std::optional<CdpError> err = CdpRefusal(call, origin);
-    if (!err) return nil;
-    return @{@"code" : @(err->code), @"message" : NS(err->message)};
+    if (id data = params[@"data"]) {
+      call.has_data = true;
+      NSDictionary* dict = [data isKindOfClass:NSDictionary.class] ? data : nil;
+      call.data_is_object = dict != nil;
+      if (id files = dict[@"files"]) {
+        NSArray* list = JArr(files);
+        call.files_state = !list ? CdpCall::FilesState::WrongType
+                                 : (list.count == 0 ? CdpCall::FilesState::EmptyArray : CdpCall::FilesState::NonEmpty);
+      }
+    }
+    // Runtime.evaluate `expression` / callFunctionOn `functionDeclaration`: only the length is policy here.
+    NSString* scriptKey = call.method == "Runtime.callFunctionOn" ? @"functionDeclaration" : @"expression";
+    if (NSString* script = JStr(params[scriptKey])) {
+      call.has_script = true;
+      NSUInteger bytes = [script lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+      // Defence in depth: the JSON parser currently rejects lone surrogates first. If one ever arrives, 0 bytes for a
+      // non-empty string = not encodable: count the UTF-8 upper bound, never let it pass the cap.
+      if (bytes == 0 && script.length > 0) bytes = script.length * 3;
+      call.script_len = bytes;
+      NSData* d = [script dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+      script_bytes->assign(static_cast<const char*>(d.bytes), d.length);
+    }
+    return call;
   }
 
   static void CdpReplyJson(const ReplyFn& reply, NSDictionary* error) {
@@ -659,14 +778,27 @@ class TabManagerImpl final : public TabManager {
         (m[@"sessionId"] && (!session || session.length > kMaxCDPMethod))) {
       return reply(OpReply::Error(kCodeInvalidRequest, "malformed cdp call"));
     }
-    if (NSDictionary* err = CdpRefusalFor(method, params, m[@"sessionId"] != nil, t->client->origin())) {
-      Log("tab %s: cdp %s refused (%s)", t->id.c_str(), method.UTF8String, Std(err[@"message"]).c_str());
-      return CdpReplyJson(reply, err);
+    // Policy, then the per-tab evaluate rate limit (CdpGate), once per call: a queued call is not checked again.
+    std::string script;
+    CdpCall call = CdpCallFor(method, params, m[@"sessionId"] != nil, &script);
+    std::optional<CdpError> err = CdpGate(call, t->client->origin(), t->evalLimiter, gNowSeconds());
+    if (IsAuditedCdpMethod(call.method)) {
+      cdp_audited_++;
+      Log("%s", AuditLine(t->id, call.method, script, err).c_str());  // hash only, never the script
     }
+    if (err) {
+      if (err->code == -32000) cdp_rate_limited_++;  // the only -32000 CdpGate returns
+      Log("tab %s: cdp %s refused (%s)", t->id.c_str(), call.method.c_str(), err->message.c_str());
+      return CdpReplyJson(reply, @{@"code" : @(err->code), @"message" : NS(err->message)});
+    }
+    Send(t, method, params, session, std::move(reply));
+  }
+
+  void Send(Tab* t, NSString* method, id params, NSString* session, ReplyFn reply) {
     if (!t->devtools) {
+      if (t->browser) return CdpReplyJson(reply, @{@"code" : @(-32000), @"message" : @"no DevTools channel"});
       if (!t->CanQueue()) return reply(OpReply::Error(kCodeBusy, "too many ops before the page exists"));
-      std::string copy = *raw;
-      t->WhenReady(reply, [this, t, copy, reply] { Cdp(t, {{"m", copy}}, reply); });
+      t->WhenReady(reply, [this, t, method, params, session, reply] { Send(t, method, params, session, reply); });
       return;
     }
     if (t->devtools.pendingCount >= kPBHMaxPendingCalls) {
@@ -685,6 +817,7 @@ class TabManagerImpl final : public TabManager {
   }
 
   EventSink* sink_;
+  uint64_t cdp_audited_ = 0, cdp_rate_limited_ = 0, input_refused_ = 0;  // stats
   std::map<std::string, std::unique_ptr<Tab>> tabs_;
   std::map<Tab*, std::unique_ptr<Tab>> closing_;  // destroyed, waiting for OnBeforeClose
   NSTimer* poller_ = nil;
@@ -748,11 +881,11 @@ void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
 }
 
 void Tab::OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) {
-  if (!closing) Emit("title", {{"title", Str(title)}});
+  if (!closing) Emit("title", {{"title", ClipEventTitle(Str(title))}});
 }
 
 void Tab::OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) {
-  if (!closing && frame && frame->IsMain()) Emit("url", {{"url", Str(url)}});
+  if (!closing && frame && frame->IsMain()) Emit("url", {{"url", ClipEventUrl(Str(url))}});
 }
 
 void Tab::OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) {
@@ -768,6 +901,9 @@ bool Tab::OnCursorChange(CefRefPtr<CefBrowser>, cef_cursor_type_t type) {
   return true;
 }
 
+// Input scope: `input` (Replay) is the daemon Person path only; the agent never sends it (agent text goes through cdp,
+// where the no-paste rule applies). So the in-host ⌘C/V/X/A/Z handling below is intentional: it is the person's own
+// keyboard. The no-paste rule applies to agent cdp only.
 // ⌘-keys the page didn't consume. Editing commands run here (no menu in this background app can target them); the rest
 // goes back to the viewer (`key.unhandled`) so its own menus still work while the page is focused.
 bool Tab::OnKeyEvent(CefRefPtr<CefBrowser> b, const CefKeyEvent& event, CefEventHandle os) {
@@ -801,7 +937,11 @@ bool Tab::OnKeyEvent(CefRefPtr<CefBrowser> b, const CefKeyEvent& event, CefEvent
     Log("tab %s: key command %s", id.c_str(), done);
     return true;
   }
-  if (NSString* d = CGBase64(ns)) Emit("key.unhandled", {{"d", Std(d)}});
+  if (ShouldEmitKeyUnhandled(ns.keyCode)) {
+    Emit("key.unhandled", {{"code", std::to_string(ns.keyCode)},
+                           {"chars", Std(ns.characters ?: @"")},
+                           {"mods", std::to_string(ModsFrom(ns.modifierFlags))}});
+  }
   return true;
 }
 
@@ -818,7 +958,7 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
 }
 
 void Tab::OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& url, Verdict v, bool redirect) {
-  if (!closing) Emit("nav.blocked", {{"url", url}, {"reason", VerdictReason(v)}, {"redirect", redirect ? "true" : "false"}});
+  if (!closing) Emit("nav.blocked", {{"url", ClipEventUrl(url)},{"reason", VerdictReason(v)}, {"redirect", redirect ? "true" : "false"}});
 }
 
 void Tab::PollLayer() {
@@ -849,36 +989,44 @@ void Tab::StartDevTools() {
       [c frame:[NSData dataWithBytes:params length:size]];
       return;
     }
+    if (IsDroppedDevToolsEvent(Std(method))) return;  // Network.*: never to the owner
     if (!tab->cdpEvents || tab->closing || size > kMaxCDPEvent) return;
     tab->Emit("cdp", {{"m", "{\"method\":" + JsonString(Std(method)) + ",\"params\":" + Raw(params, size) + "}"}});
   };
   Log("tab %s: devtools attached (in-process, no debugging port)", id.c_str());
 }
 
-// Rebuilds an NSEvent from the viewer's CGEvent bytes and delivers it to Chromium's view the way NSWindow would,
-// without going through NSWindow or NSApp sendEvent: (that would try to activate this app on a click).
+// Builds an NSEvent from a validated description (input_policy.h) and delivers it to Chromium's view the way NSWindow
+// would, without going through NSWindow or NSApp sendEvent: (that would try to activate this app on a click).
 void Tab::Replay(const StringMap& a, OpReply* r) {
   NSView* web = WebView();
   if (!web) {
     *r = OpReply::Error(kCodeInvalidRequest, "no web view");
     return;
   }
-  std::string type = Arg(a, "type") ? *Arg(a, "type") : "event";
-  NSArray* calls = nil;
-  if (const std::string* c = Arg(a, "calls")) {
+  const std::string* tp = Arg(a, "type");
+  std::string type = tp ? *tp : "";
+  // Parsed only for key/text: a refused type never pays the JSON parse.
+  auto parseCalls = [&](NSArray** out) -> bool {
+    *out = nil;
+    const std::string* c = Arg(a, "calls");
+    if (!c) return true;
     if (c->size() > kMaxCalls * (kMaxCallText + 64)) {
       *r = OpReply::Error(kCodeInvalidRequest, "calls too large");
-      return;
+      return false;
     }
-    calls = JArr([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:c->data() length:c->size()]
-                                                 options:0
-                                                   error:nil]);
-    if (!calls) {
+    *out = JArr([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:c->data() length:c->size()]
+                                                options:0
+                                                  error:nil]);
+    if (!*out) {
       *r = OpReply::Error(kCodeInvalidRequest, "calls must be a JSON array");
-      return;
+      return false;
     }
-  }
+    return true;
+  };
+  NSArray* calls = nil;
   if (type == "text") {
+    if (!parseCalls(&calls)) return;
     // Text input outside a key press (IME candidate picked with the mouse, Press-and-Hold accent menu, dictation).
     if (window.firstResponder != web) [window makeFirstResponder:web];
     ApplyCalls((NSView<NSTextInputClient>*)web, calls);
@@ -900,131 +1048,92 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
     browser->GetHost()->SetFocus(f);
     return;
   }
-  if (type != "event") {
-    *r = OpReply::Error(kCodeInvalidRequest, "type must be event, text or focus");
-    return;
-  }
-  const std::string* b64 = Arg(a, "d");
-  double x = 0, y = 0;
-  bool hx, hy;
-  if (!b64 || b64->size() > kMaxEventB64 || !NumArg(a, "x", &x, &hx) || !NumArg(a, "y", &y, &hy)) {
-    *r = OpReply::Error(kCodeInvalidRequest, "event needs d (base64 CGEvent, <= 16 KiB) and numeric x,y");
-    return;
-  }
-  NSData* d = [[NSData alloc] initWithBase64EncodedString:NS(*b64) options:0];
-  CGEventRef cg = d ? CGEventCreateFromData(kCFAllocatorDefault, (__bridge CFDataRef)d) : nullptr;
-  NSEvent* src = cg ? [NSEvent eventWithCGEvent:cg] : nil;
-  if (cg) CFRelease(cg);
-  if (!src) {
-    *r = OpReply::Error(kCodeInvalidRequest, "d is not a CGEvent");
-    return;
-  }
   // Pane-local points with a top-left origin; the web view fills the window's content view.
   PBHShadowWindow* win = window;
-  NSRect bounds = win.contentView.bounds;
-  NSPoint loc = NSMakePoint(x, bounds.size.height - y);
+  NSSize size = win.contentView.bounds.size;
   NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
   NSInteger wn = win.windowNumber;
   @try {
-    switch (src.type) {
-      case NSEventTypeKeyDown:
-      case NSEventTypeKeyUp:
-      case NSEventTypeFlagsChanged: {
-        NSEvent* e;
-        if (src.type == NSEventTypeFlagsChanged) {
-          e = [NSEvent keyEventWithType:src.type location:NSZeroPoint modifierFlags:src.modifierFlags timestamp:ts
-                           windowNumber:wn context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO
-                                keyCode:src.keyCode];
-          [web flagsChanged:e];
-          break;
-        }
-        // keyDown/keyUp only from here: characters and ARepeat raise on any other type.
-        e = [NSEvent keyEventWithType:src.type location:NSZeroPoint modifierFlags:src.modifierFlags timestamp:ts
-                         windowNumber:wn context:nil characters:src.characters ?: @""
-          charactersIgnoringModifiers:src.charactersIgnoringModifiers ?: @"" isARepeat:src.ARepeat
-                              keyCode:src.keyCode];
-        if (!e) break;
+    if (type == "key") {
+      if (!parseCalls(&calls)) return;
+      std::optional<KeyDesc> k = ParseKey(a);
+      if (!k) {
+        *r = OpReply::Error(kCodeInvalidRequest, "invalid key description");
+        return;
+      }
+      NSEvent* e = [NSEvent keyEventWithType:k->down ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint
+                               modifierFlags:KeyFlags(k->mods, k->code) timestamp:ts windowNumber:wn context:nil
+                                  characters:NS(k->chars) charactersIgnoringModifiers:NS(k->charsIgnoring)
+                                   isARepeat:k->repeat keyCode:k->code];
+      if (!e) {
+        *r = OpReply::Error(kCodeInvalidRequest, "key event not built");
+        return;
+      }
+      if (win.firstResponder != web) [win makeFirstResponder:web];
+      if (!k->down) {
+        [web keyUp:e];
+      } else if (k->mods & 8) {
+        if (![web performKeyEquivalent:e]) [web keyDown:e];
+      } else {
+        gPendingCalls = calls.count <= kMaxCalls ? calls : nil;
+        [web keyDown:e];
+        gPendingCalls = nil;
+        PushTextState((NSView<NSTextInputClient>*)web);
+      }
+      return;
+    }
+    if (type == "mouse") {
+      std::optional<MouseDesc> m = ParseMouse(a, size.width, size.height);
+      if (!m) {
+        *r = OpReply::Error(kCodeInvalidRequest, "invalid mouse description");
+        return;
+      }
+      NSPoint loc = NSMakePoint(m->x, size.height - m->y);
+      NSEventType et = MouseType(m->phase, m->button);
+      BOOL move = m->phase == MousePhase::Move;
+      static NSInteger eventNumber;
+      NSEvent* e = [NSEvent mouseEventWithType:et location:loc modifierFlags:Flags(m->mods) timestamp:ts windowNumber:wn
+                                       context:nil eventNumber:move ? 0 : ++eventNumber
+                                    clickCount:move ? 0 : m->clicks
+                                      pressure:m->phase == MousePhase::Down || m->phase == MousePhase::Drag ? 1 : 0];
+      NSView* target = web;
+      if (m->phase == MousePhase::Down) {
+        NSView* hit = [win.contentView hitTest:loc];
+        mouseTarget = hit ?: web;
         if (win.firstResponder != web) [win makeFirstResponder:web];
-        if (src.type == NSEventTypeKeyUp) {
-          [web keyUp:e];
-        } else if (src.modifierFlags & NSEventModifierFlagCommand) {
-          if (![web performKeyEquivalent:e]) [web keyDown:e];
-        } else {
-          gPendingCalls = calls.count <= kMaxCalls ? calls : nil;
-          [web keyDown:e];
-          gPendingCalls = nil;
-          PushTextState((NSView<NSTextInputClient>*)web);
-        }
-        break;
       }
-      case NSEventTypeLeftMouseDown:
-      case NSEventTypeLeftMouseUp:
-      case NSEventTypeLeftMouseDragged:
-      case NSEventTypeRightMouseDown:
-      case NSEventTypeRightMouseUp:
-      case NSEventTypeRightMouseDragged:
-      case NSEventTypeOtherMouseDown:
-      case NSEventTypeOtherMouseUp:
-      case NSEventTypeOtherMouseDragged:
-      case NSEventTypeMouseMoved:
-      case NSEventTypeMouseEntered:
-      case NSEventTypeMouseExited: {
-        NSEventType et = src.type;
-        // eventNumber, clickCount and pressure throw on tracking events (entered/exited): only button events carry
-        // them.
-        BOOL tracking = et == NSEventTypeMouseEntered || et == NSEventTypeMouseExited;
-        BOOL button = !tracking && et != NSEventTypeMouseMoved;
-        if (tracking) et = NSEventTypeMouseMoved;
-        NSEvent* e = [NSEvent mouseEventWithType:et location:loc modifierFlags:src.modifierFlags timestamp:ts
-                                    windowNumber:wn context:nil eventNumber:button ? src.eventNumber : 0
-                                      clickCount:button ? src.clickCount : 0 pressure:button ? src.pressure : 0];
-        NSView* target = web;
-        BOOL down = et == NSEventTypeLeftMouseDown || et == NSEventTypeRightMouseDown || et == NSEventTypeOtherMouseDown;
-        if (down) {
-          NSView* hit = [win.contentView hitTest:loc];
-          mouseTarget = hit ?: web;
-          if (win.firstResponder != web) [win makeFirstResponder:web];
-        }
-        if (et != NSEventTypeMouseMoved && mouseTarget) target = mouseTarget;
-        switch (et) {
-          case NSEventTypeLeftMouseDown: [target mouseDown:e]; break;
-          case NSEventTypeLeftMouseUp: [target mouseUp:e]; break;
-          case NSEventTypeLeftMouseDragged: [target mouseDragged:e]; break;
-          case NSEventTypeRightMouseDown: [target rightMouseDown:e]; break;
-          case NSEventTypeRightMouseUp: [target rightMouseUp:e]; break;
-          case NSEventTypeRightMouseDragged: [target rightMouseDragged:e]; break;
-          case NSEventTypeOtherMouseDown: [target otherMouseDown:e]; break;
-          case NSEventTypeOtherMouseUp: [target otherMouseUp:e]; break;
-          case NSEventTypeOtherMouseDragged: [target otherMouseDragged:e]; break;
-          default: [web mouseMoved:e]; break;
-        }
-        break;
+      if (!move && mouseTarget) target = mouseTarget;
+      switch (et) {
+        case NSEventTypeLeftMouseDown: [target mouseDown:e]; break;
+        case NSEventTypeLeftMouseUp: [target mouseUp:e]; break;
+        case NSEventTypeLeftMouseDragged: [target mouseDragged:e]; break;
+        case NSEventTypeRightMouseDown: [target rightMouseDown:e]; break;
+        case NSEventTypeRightMouseUp: [target rightMouseUp:e]; break;
+        case NSEventTypeRightMouseDragged: [target rightMouseDragged:e]; break;
+        case NSEventTypeOtherMouseDown: [target otherMouseDown:e]; break;
+        case NSEventTypeOtherMouseUp: [target otherMouseUp:e]; break;
+        case NSEventTypeOtherMouseDragged: [target otherMouseDragged:e]; break;
+        default: [web mouseMoved:e]; break;
       }
-      case NSEventTypeScrollWheel:
-      case NSEventTypeMagnify:
-      case NSEventTypeSmartMagnify:
-      case NSEventTypeRotate: {
-        PBHEventProxy* p = [PBHEventProxy alloc];
-        p.target = src;
-        p.win = win;
-        p.loc = loc;
-        NSEvent* e = (NSEvent*)p;
-        if (src.type == NSEventTypeScrollWheel) [web scrollWheel:e];
-        else if (src.type == NSEventTypeMagnify) [web magnifyWithEvent:e];
-        else if (src.type == NSEventTypeSmartMagnify) [web smartMagnifyWithEvent:e];
-        else [web rotateWithEvent:e];
-        break;
+      return;
+    }
+    if (type == "scroll") {
+      std::optional<ScrollDesc> sd = ParseScroll(a, size.width, size.height);
+      NSEvent* e = sd ? ScrollEvent(*sd, win, NSMakePoint(sd->x, size.height - sd->y)) : nil;
+      if (!e) {
+        *r = OpReply::Error(kCodeInvalidRequest, "invalid scroll description");
+        return;
       }
-      default:
-        *r = OpReply::Error(kCodeInvalidRequest, "event type " + std::to_string(static_cast<long>(src.type)) +
-                                                     " not replayed");
-        break;
+      [web scrollWheel:e];
+      return;
     }
   } @catch (NSException* e) {
     // Belt and braces: nothing the owner sends may take the host down.
     Log("tab %s: input dropped, %s: %s", id.c_str(), e.name.UTF8String, e.reason.UTF8String ?: "");
     *r = OpReply::Error(kCodeInvalidRequest, "event not replayed");
+    return;
   }
+  *r = OpReply::Error(kCodeInvalidRequest, "type must be key, mouse, scroll, text or focus");
 }
 
 // Tells the viewer where the selection, composition and caret are, so its text input system can answer IME queries

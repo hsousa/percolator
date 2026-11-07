@@ -16,6 +16,12 @@ double EvenPoints(double v, double scale);
 // At most `max` bytes, cut on a UTF-8 boundary, "…" appended when cut.
 std::string Clip(const std::string& s, size_t max);
 
+// Host-emitted event fields (page-controlled text): url-like fields (url, popup.url, download.cancelled.url,
+// nav.blocked.url, dialog.url) at kMaxUrlLength, title at kMaxEventTitle; both via Clip (UTF-8 safe, "…" appended).
+inline constexpr size_t kMaxEventTitle = 4096;
+inline std::string ClipEventUrl(const std::string& s) { return Clip(s, kMaxUrlLength); }
+inline std::string ClipEventTitle(const std::string& s) { return Clip(s, kMaxEventTitle); }
+
 // Scheme (text before the first ':', case-insensitive) is http or https.
 bool IsHttpScheme(const std::string& url);
 

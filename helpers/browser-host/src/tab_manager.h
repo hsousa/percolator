@@ -69,6 +69,7 @@ class TabManager {
 // Host-side cap (the daemon enforces its own, lower, limit): tab.create past it (live + still closing tabs) ->
 // kCodeTabLimit.
 inline constexpr size_t kMaxTabs = 16;
+inline bool TabLimitReached(size_t live, size_t closing) { return live + closing >= kMaxTabs; }
 
 // tab.mm. `sink` must outlive the manager. Main thread; one per process.
 std::unique_ptr<TabManager> MakeTabManager(EventSink* sink);

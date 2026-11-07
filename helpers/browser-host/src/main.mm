@@ -1,9 +1,12 @@
 // Percolator Browser Host (#322): CEF (windowed Alloy runtime) in a background-only app owned by the daemon.
-//   Percolator Browser Host --socket <path> --profile <dir>
-// Binds <path> itself (parent dir must be ours, 0700; socket 0600), accepts one owner connection (the daemon), speaks
-// NDJSON (protocol.h), emits `ready{version,build}` once the CEF context is initialised and the listener is bound.
-// Quits on SIGTERM/SIGINT, when the owner disconnects, or when no owner connects within kOwnerWait: closes every
-// browser, flushes cookies, leaves the message loop, unlinks the socket (only if still ours). Prints nothing on stdout.
+//   Percolator Browser Host --socket <path> --profile <dir> --token-fd <n>
+// Startup (#341): args (exit 64) -> token from fd <n>, then closed (exit 64) -> `<path>.lock` flock (exit 75: another
+// host) -> profile -> bind <path> (parent dir must be ours, 0700; socket 0600) -> CefInitialize. The owner (the daemon)
+// is the first connection that authenticates (socket_server.h: uid, code signature, token); speaks NDJSON
+// (protocol.h), emits `ready{version,build}` once the CEF context is initialised and the owner authenticated.
+// Quits on SIGTERM/SIGINT, when the owner disconnects, after 3 failed authentications, or when no owner authenticates
+// within kOwnerWait: closes every browser, flushes cookies, leaves the message loop, unlinks the socket (only if still
+// ours). The lock file stays. Prints nothing on stdout.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
@@ -19,6 +22,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,6 +36,7 @@
 #include "event_limiter.h"
 #include "host_app.h"
 #include "log.h"
+#include "peer_verify.h"
 #include "protocol.h"
 #include "socket_server.h"
 #include "tab_manager.h"
@@ -94,7 +99,8 @@ double Now() { return static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW
 // Main (CEF UI) thread only, except Emit/Reply (thread-safe: the limiter is locked, the server queues).
 class Host final : public pbh::EventSink {
  public:
-  Host() : version_(CEF_VERSION), build_(BuildId()), tabs_(pbh::MakeTabManager(this)) {}
+  Host(std::string token, pbh::PeerVerifier* verifier)
+      : server_(std::move(token), verifier), version_(CEF_VERSION), build_(BuildId()), tabs_(pbh::MakeTabManager(this)) {}
 
   pbh::SocketServer& server() { return server_; }
 
@@ -193,6 +199,7 @@ class Host final : public pbh::EventSink {
     m["browsers"] = std::to_string(pbh::BrowserRegistry::Live());
     m["events_shed"] = std::to_string(s.events_shed);
     m["accept_errors"] = std::to_string(s.accept_errors);
+    m["auth_failures"] = std::to_string(s.auth_failures);
     std::lock_guard<std::mutex> lock(limiter_mutex_);
     m["events_rate_dropped"] = std::to_string(limiter_.dropped_total());
     return m;
@@ -299,8 +306,31 @@ std::string RealPath(const std::string& path) {
 int main(int argc, char* argv[]) {
   pbh::HostArgs args;
   if (!pbh::ParseArgs(argc, argv, &args)) {
-    Log("usage: Percolator Browser Host --socket <path> --profile <absolute dir>");
-    return 2;
+    Log("usage: Percolator Browser Host --socket <path> --profile <absolute dir> --token-fd <n>");
+    return pbh::kExitUsage;
+  }
+  // Before anything else starts a process: CEF helpers must never see the descriptor (ReadToken closes it).
+  std::optional<std::string> token = pbh::ReadToken(args.token_fd);
+  if (!token) {
+    Log("no valid startup token on fd %d", args.token_fd);
+    return pbh::kExitUsage;
+  }
+  std::string dir_error;
+  if (!pbh::SocketDirIsOurs(args.socket, &dir_error)) {  // before the lock file is created beside the socket
+    Log("%s", dir_error.c_str());
+    return pbh::kExitUsage;
+  }
+  int lock_fd = -1;  // held (never closed, never unlinked) for the process lifetime
+  std::string lock_error;
+  switch (pbh::LockInstance(args.socket, &lock_fd, &lock_error)) {
+    case pbh::LockResult::Locked:
+      break;
+    case pbh::LockResult::Held:
+      Log("%s", lock_error.c_str());
+      return pbh::kExitLocked;
+    case pbh::LockResult::Error:
+      Log("%s", lock_error.c_str());
+      return 1;
   }
   signal(SIGPIPE, SIG_IGN);
   if (!pbh::PrepareProfile(args.profile)) return 1;
@@ -320,7 +350,9 @@ int main(int argc, char* argv[]) {
     NSApp.activationPolicy = NSApplicationActivationPolicyProhibited;
     Log("start (activation policy %ld, 2 = prohibited)", static_cast<long>(NSApp.activationPolicy));
 
-    gHost = new Host;
+    // Process lifetime, like gHost. nullptr = host without Team ID (signature step skipped, logged once).
+    pbh::PeerVerifier* verifier = pbh::MakeCodeSignatureVerifier().release();
+    gHost = new Host(std::move(*token), verifier);
     std::string error;
     if (!gHost->server().Bind(args.socket, &error)) {  // before CEF threads exist (umask)
       Log("socket: %s", error.c_str());
@@ -386,6 +418,7 @@ int main(int argc, char* argv[]) {
         .on_owner_connected = [] { gHost->OnOwnerConnected(); },
         .on_request = [](const pbh::Request& r) { gHost->OnRequest(r); },
         .on_owner_lost = [](const char* why) { gHost->Quit(why); },
+        .on_auth_exhausted = [] { gHost->Quit("too many failed authentications"); },
     });
     gHost->ArmOwnerWait();
 

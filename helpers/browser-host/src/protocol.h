@@ -7,12 +7,25 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 
 namespace pbh {
 
 // Longest line (without its newline), same as BrowserHostCodec.maxLine.
 inline constexpr size_t kMaxLine = size_t{32} << 20;
+
+// Longest line of any op but `cdp` (the `calls` budget plus headroom). ParseRequest refuses longer ones once it knows
+// the op; the host answers invalidRequest (PeekRequestId) and keeps the connection.
+inline constexpr size_t kMaxNonCdpLine = size_t{2} << 20;
+// Longest line before authentication; enforced by the socket layer (a longer line closes the connection).
+inline constexpr size_t kMaxPreAuthLine = 512;
+// `args` bounds, enforced by ParseRequest: keys, key bytes, value bytes (decoded). Exceptions: key `calls` up to
+// kMaxCallsValue, and for op `cdp` key `m` up to the line cap.
+inline constexpr size_t kMaxArgKeys = 32;
+inline constexpr size_t kMaxArgKeyLength = 64;
+inline constexpr size_t kMaxArgValue = size_t{64} << 10;
+inline constexpr size_t kMaxCallsValue = (size_t{11} << 20) / 10;  // 1.1 MiB
 
 struct Request {
   int64_t id = 0;  // Swift Int (64-bit)
@@ -26,10 +39,18 @@ struct Request {
 // inside the line, trailing data. On false, *out is unspecified.
 bool ParseRequest(const std::string& line, Request* out);
 
+// Also refuses (after the op is known): a non-`cdp` line over kMaxNonCdpLine, more than kMaxArgKeys args, a key over
+// kMaxArgKeyLength bytes, a value over kMaxArgValue bytes (`calls` over kMaxCallsValue; `m` of a `cdp` op is only
+// bounded by kMaxLine).
+//
 // For a line ParseRequest refused: the integer `id` of a top-level object, read up to the first error (keys before
 // the id must be well-formed; a duplicate key stops the scan; a second "id" or a non-integer id = none). true + *id
 // when found, so the host can answer `invalidRequest` instead of leaving the request unanswered.
 bool PeekRequestId(const std::string& line, int64_t* id);
+
+// The first line of a connection: op `auth` with exactly one arg `token` of 64 lowercase hex digits (the same rules as
+// ParseRequest). Returns the token, else nullopt.
+std::optional<std::string> ParseAuth(const std::string& line);
 
 // One JSON object, no trailing newline (caller appends "\n"). Empty code/message/result are omitted. Strings are
 // escaped (", \, control chars, DEL, U+2028/9) and invalid UTF-8 is replaced by U+FFFD, so the output never holds a

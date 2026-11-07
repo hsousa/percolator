@@ -8,6 +8,10 @@ struct ProcessConfiguration: Equatable, Sendable {
     /// The child's entire environment; nothing is inherited from the daemon.
     var environment: [String: String]
     var currentDirectory: URL
+    /// Extra descriptors the child inherits: child fd -> parent fd. Targets must be >= 3 (stdio is `ManagedProcess`'s);
+    /// sources must be open. The parent keeps ownership of its sources (the caller closes them). Everything not listed
+    /// is closed in the child (`POSIX_SPAWN_CLOEXEC_DEFAULT`).
+    var inheritedFDs: [Int32: Int32] = [:]
 }
 
 enum ProcessOutput: Equatable, Sendable {
@@ -294,16 +298,60 @@ final class ManagedProcess: Sendable {
         }
     }
 
+    /// Rejects mappings the file actions can't carry out faithfully: stdio targets, closed sources, or a source that
+    /// another mapping's earlier dup2 would overwrite.
+    private static func validate(inheritedFDs: [Int32: Int32]) throws {
+        let targets = Set(inheritedFDs.keys)
+        for (target, source) in inheritedFDs {
+            guard target > STDERR_FILENO else { throw ManagedProcessError.spawnFailed(errno: EINVAL) }
+            guard source >= 0, fcntl(source, F_GETFD) != -1 else { throw ManagedProcessError.spawnFailed(errno: EBADF) }
+            if source != target, targets.contains(source) { throw ManagedProcessError.spawnFailed(errno: EINVAL) }
+        }
+    }
+
+    /// A stdio pipe end sitting on an inherited target or on fd 0-2 (possible when the daemon's own stdio is closed)
+    /// would be overwritten by an earlier dup2 (or keep CLOEXEC on a dup2 onto itself); such ends are duplicated
+    /// (CLOEXEC) above every target. Returns the ends to dup2 onto stdio and the copies the caller closes after the
+    /// spawn (closed here on failure).
+    static func relocate(stdioEnds: [Int32], awayFrom inherited: [Int32: Int32]) throws -> (ends: [Int32], copies: [Int32]) {
+        var ends = stdioEnds
+        var copies: [Int32] = []
+        let floor = max(inherited.keys.max() ?? 0, STDERR_FILENO) + 1
+        do {
+            for index in ends.indices where ends[index] <= STDERR_FILENO || inherited[ends[index]] != nil {
+                let copy = try Spawn.checkSystem(fcntl(ends[index], F_DUPFD_CLOEXEC, floor))
+                copies.append(copy)
+                ends[index] = copy
+            }
+        } catch {
+            copies.forEach { close($0) }
+            throw error
+        }
+        return (ends, copies)
+    }
+
     private static func spawn(_ configuration: ProcessConfiguration, pipes: Pipes) throws -> pid_t {
-        try Spawn.spawn(
+        let inherited = configuration.inheritedFDs
+        try validate(inheritedFDs: inherited)
+        let (stdioEnds, moved) = try relocate(stdioEnds: pipes.childEnds, awayFrom: inherited)
+        defer { moved.forEach { close($0) } }
+        return try Spawn.spawn(
             path: configuration.executable.path,
             arguments: [configuration.executable.path] + configuration.arguments,
             environment: configuration.environment,
             flags: POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT,
             configureActions: { actions in
-                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, pipes.inRead, STDIN_FILENO))
-                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, pipes.outWrite, STDOUT_FILENO))
-                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, pipes.errWrite, STDERR_FILENO))
+                for (target, source) in inherited.sorted(by: { $0.key < $1.key }) {
+                    // dup2 onto itself is a no-op that would leave CLOEXEC set; addinherit_np clears it.
+                    if source == target {
+                        try Spawn.check(posix_spawn_file_actions_addinherit_np(&actions, target))
+                    } else {
+                        try Spawn.check(posix_spawn_file_actions_adddup2(&actions, source, target))
+                    }
+                }
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, stdioEnds[0], STDIN_FILENO))
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, stdioEnds[1], STDOUT_FILENO))
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, stdioEnds[2], STDERR_FILENO))
                 try Spawn.check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
             },
             configureAttributes: { attributes in

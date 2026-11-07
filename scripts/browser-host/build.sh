@@ -96,7 +96,7 @@ plist() { # name executable bundle-id background-key
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 frameworks=(-framework AppKit -framework QuartzCore -framework CoreGraphics -framework VideoToolbox -framework CoreMedia
-            -framework CoreVideo -framework ImageIO)
+            -framework CoreVideo -framework ImageIO -framework Security)
 clang++ -arch arm64 -mmacosx-version-min=$min -o "$app/Contents/MacOS/$name" "${host_objs[@]}" "$wrapper" \
   "${frameworks[@]}" -Wl,-ObjC
 # Background only: never activated, never frontmost (main.mm).

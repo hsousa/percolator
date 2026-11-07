@@ -184,7 +184,7 @@ void TestEscapesAndUnicode() {
 
 void TestLineCap() {
   const size_t cap = 32u << 20;
-  std::string head = "{\"id\":1,\"op\":\"x\",\"args\":{\"a\":\"";
+  std::string head = "{\"id\":1,\"op\":\"cdp\",\"args\":{\"m\":\"";
   std::string tail = "\"}}";
   std::string fits = head + std::string(cap - head.size() - tail.size(), 'a') + tail;
   CHECK(fits.size() == cap);
@@ -194,6 +194,98 @@ void TestLineCap() {
   CHECK(over.size() == cap + 1);
   CHECK(!Parses(over));
   CHECK(!Parses(over + "\n"));
+}
+
+std::string Line(const std::string& op, const std::string& argsObject) {
+  return "{\"id\":1,\"op\":\"" + op + "\",\"args\":" + argsObject + "}";
+}
+
+void TestArgLimits() {
+  CHECK(pbh::kMaxNonCdpLine == (size_t{2} << 20));
+  CHECK(pbh::kMaxPreAuthLine == 512);
+  // key count
+  std::string many = "{";
+  for (int i = 0; i < 32; i++) many += std::string(i ? "," : "") + "\"k" + std::to_string(i) + "\":\"v\"";
+  CHECK(Parses(Line("x", many + "}")));
+  CHECK(!Parses(Line("x", many + ",\"k32\":\"v\"}")));
+  // key length
+  CHECK(Parses(Line("x", "{\"" + std::string(64, 'k') + "\":\"v\"}")));
+  CHECK(!Parses(Line("x", "{\"" + std::string(65, 'k') + "\":\"v\"}")));
+  // value length
+  CHECK(Parses(Line("x", "{\"a\":\"" + std::string(65536, 'v') + "\"}")));
+  CHECK(!Parses(Line("x", "{\"a\":\"" + std::string(65537, 'v') + "\"}")));
+  // The limit counts decoded bytes: 65536 escaped bytes are fine, 65537 are not.
+  std::string escaped;
+  for (int i = 0; i < 65536; i++) escaped += "\\n";
+  CHECK(Parses(Line("x", "{\"a\":\"" + escaped + "\"}")));
+  CHECK(!Parses(Line("x", "{\"a\":\"" + escaped + "\\n\"}")));
+  // calls up to 1.1 MiB, only under that key
+  CHECK(Parses(Line("input", "{\"calls\":\"" + std::string(1u << 20, 'c') + "\"}")));
+  CHECK(Parses(Line("input", "{\"calls\":\"" + std::string(1153433, 'c') + "\"}")));
+  CHECK(!Parses(Line("input", "{\"calls\":\"" + std::string(1153434, 'c') + "\"}")));
+  CHECK(!Parses(Line("input", "{\"chars\":\"" + std::string(1u << 20, 'c') + "\"}")));
+  // cdp `m` up to the line cap; other cdp args stay at 64 KiB
+  CHECK(Parses(Line("cdp", "{\"m\":\"" + std::string(3u << 20, 'm') + "\"}")));
+  CHECK(!Parses(Line("cdp", "{\"x\":\"" + std::string(65537, 'm') + "\"}")));
+  CHECK(!Parses(Line("tab.create", "{\"m\":\"" + std::string(65537, 'm') + "\"}")));
+  // A violation still lets PeekRequestId answer invalidRequest.
+  int64_t id = 0;
+  std::string bad = Line("x", "{\"a\":\"" + std::string(65537, 'v') + "\"}");
+  CHECK(!Parses(bad) && pbh::PeekRequestId(bad, &id) && id == 1);
+  // duplicate keys are still rejected
+  CHECK(!Parses(Line("x", "{\"a\":\"1\",\"a\":\"2\"}")));
+}
+
+void TestNonCdpLineCap() {
+  const size_t cap = 2u << 20;
+  std::string head = "{\"id\":1,\"op\":\"input\",\"args\":{\"calls\":\"";
+  std::string tail = "\"},\"pad\":\"";
+  std::string end = "\"}";
+  // 1.1 MiB calls + padding in an unknown field to hit the line size exactly.
+  std::string base = head + std::string(1000000, 'c') + tail;
+  std::string fits = base + std::string(cap - base.size() - end.size(), 'p') + end;
+  CHECK(fits.size() == cap);
+  CHECK(Parses(fits));
+  CHECK(Parses(fits + "\n"));
+  std::string over = base + std::string(cap - base.size() - end.size() + 1, 'p') + end;
+  CHECK(over.size() == cap + 1);
+  CHECK(!Parses(over));
+  int64_t id = 0;
+  CHECK(pbh::PeekRequestId(over, &id) && id == 1);
+  // The same size is fine for cdp (line cap applies per op).
+  std::string cdp = "{\"id\":1,\"op\":\"cdp\",\"args\":{\"m\":\"" + std::string(cap, 'm') + "\"}}";
+  CHECK(cdp.size() > cap && Parses(cdp));
+}
+
+std::string Token(char c = 'a', size_t n = 64) { return std::string(n, c); }
+std::string AuthLine(const std::string& token) {
+  return "{\"id\":1,\"op\":\"auth\",\"args\":{\"token\":\"" + token + "\"}}";
+}
+
+void TestParseAuth() {
+  std::string good = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  auto t = pbh::ParseAuth(AuthLine(good));
+  CHECK(t && *t == good);
+  CHECK(pbh::ParseAuth(AuthLine(good) + "\n").has_value());
+  CHECK(pbh::ParseAuth(AuthLine(good) + "\r\n").has_value());
+  CHECK(!pbh::ParseAuth(AuthLine(Token('A'))));            // uppercase hex
+  CHECK(!pbh::ParseAuth(AuthLine(Token('a', 63))));
+  CHECK(!pbh::ParseAuth(AuthLine(Token('a', 65))));
+  CHECK(!pbh::ParseAuth(AuthLine(Token('g'))));             // non-hex
+  CHECK(!pbh::ParseAuth(AuthLine("")));
+  CHECK(!pbh::ParseAuth(AuthLine(good.substr(0, 63) + "G")));
+  CHECK(!pbh::ParseAuth("{\"id\":1,\"op\":\"auth\",\"args\":{}}"));
+  CHECK(!pbh::ParseAuth("{\"id\":1,\"op\":\"auth\"}"));
+  CHECK(!pbh::ParseAuth("{\"id\":1,\"op\":\"auth\",\"args\":{\"tok\":\"" + good + "\"}}"));
+  CHECK(!pbh::ParseAuth("{\"id\":1,\"op\":\"auth\",\"args\":{\"token\":\"" + good + "\",\"x\":\"y\"}}"));
+  CHECK(!pbh::ParseAuth("{\"id\":1,\"op\":\"hello\",\"args\":{\"token\":\"" + good + "\"}}"));
+  CHECK(!pbh::ParseAuth("{\"id\":1,\"op\":\"Auth\",\"args\":{\"token\":\"" + good + "\"}}"));
+  CHECK(!pbh::ParseAuth(""));
+  CHECK(!pbh::ParseAuth("not json"));
+  CHECK(!pbh::ParseAuth(AuthLine(good) + "x"));
+  CHECK(!pbh::ParseAuth("{\"id\":1,\"op\":\"auth\",\"args\":{\"token\":\"" + good + "\",\"token\":\"" + good + "\"}}"));
+  // A token containing a NUL (as \u0000) is not 64 hex digits.
+  CHECK(!pbh::ParseAuth(AuthLine(good.substr(0, 63) + "\\u0000")));
 }
 
 void TestFormat() {
@@ -300,6 +392,9 @@ int main() {
   TestRejectedRequests();
   TestEscapesAndUnicode();
   TestLineCap();
+  TestArgLimits();
+  TestNonCdpLineCap();
+  TestParseAuth();
   TestFormat();
   return pbh_test::TestExit("protocol_tests");
 }

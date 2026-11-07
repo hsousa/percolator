@@ -4,6 +4,7 @@
 #include <cctype>
 #include <string_view>
 
+#include "nav_policy.h"
 #include "page_rules.h"
 
 namespace pbh {
@@ -46,6 +47,15 @@ bool EqualFold(std::string_view a, std::string_view b) {
 
 bool StartsWith(const std::string& s, std::string_view p) { return s.compare(0, p.size(), p) == 0; }
 
+// One token of the audit line: bytes <= 0x20 and DEL become '_'.
+std::string Field(std::string_view v) {
+  std::string out(v);
+  for (char& c : out) {
+    if (static_cast<unsigned char>(c) <= 0x20 || c == 0x7f) c = '_';
+  }
+  return out;
+}
+
 CdpError NotAllowed(std::string message) { return {-32601, std::move(message)}; }
 CdpError BadParams(std::string message) { return {-32602, std::move(message)}; }
 
@@ -78,9 +88,19 @@ std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin) {
   if (m == "Page.navigate") {
     if (!call.has_url) return BadParams("url required");
     if (!IsHttpScheme(call.url)) return BadParams("url scheme not allowed (http, https)");
-    if (Verdict v = ClassifyUrl(call.url, origin); v != Verdict::Allow) {
+    if (Verdict v = CheckNavigation(call.url, origin, NavEntry::Cdp); v != Verdict::Allow) {
       return BadParams(std::string("url blocked: ") + VerdictReason(v));
     }
+  }
+  if (m == "Input.dispatchDragEvent") {
+    if (!call.has_data || !call.data_is_object) return NotAllowed("drag data must be an object");
+    if (call.files_state == CdpCall::FilesState::NonEmpty || call.files_state == CdpCall::FilesState::WrongType) {
+      return NotAllowed("dragging files not allowed");
+    }
+  }
+  if ((m == "Runtime.evaluate" || m == "Runtime.callFunctionOn") && call.has_script &&
+      call.script_len > kMaxCdpScript) {
+    return BadParams("script too large");
   }
   if (StartsWith(m, "Input.") && call.has_commands) {
     if (!call.commands_ok) return BadParams("commands must be an array of strings");
@@ -90,5 +110,38 @@ std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin) {
   }
   return std::nullopt;
 }
+
+uint64_t Fnv1a(std::string_view bytes) {
+  uint64_t h = 0xcbf29ce484222325ull;
+  for (char c : bytes) {
+    h ^= static_cast<uint8_t>(c);
+    h *= 0x100000001b3ull;
+  }
+  return h;
+}
+
+std::string AuditLine(std::string_view tab, std::string_view method, std::string_view script,
+                      const std::optional<CdpError>& refusal) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string hex(16, '0');
+  uint64_t h = Fnv1a(script);
+  for (int i = 15; i >= 0; i--, h >>= 4) hex[static_cast<size_t>(i)] = kHex[h & 0xf];
+  std::string verdict = "ok";
+  if (refusal) verdict = "refused:" + Field(refusal->message);
+  return "cdp.audit tab=" + Field(tab) + " method=" + Field(method) + " len=" + std::to_string(script.size()) +
+         " fnv1a=" + hex + " verdict=" + verdict;
+}
+
+bool IsAuditedCdpMethod(std::string_view method) {
+  return method == "Runtime.evaluate" || method == "Runtime.callFunctionOn";
+}
+
+std::optional<CdpError> CdpGate(const CdpCall& call, Origin origin, RateLimiter& limiter, double now) {
+  if (std::optional<CdpError> err = CdpRefusal(call, origin)) return err;
+  if (IsAuditedCdpMethod(call.method) && !limiter.Allow(now)) return CdpError{-32000, "rate limited"};
+  return std::nullopt;
+}
+
+bool IsDroppedDevToolsEvent(std::string_view method) { return method.substr(0, 8) == "Network."; }
 
 }  // namespace pbh

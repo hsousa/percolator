@@ -159,6 +159,14 @@ struct RealBrowserHostTests {
             let fd = try #require(Self.rawConnect(host.socket.path))
             defer { close(fd) }
             #expect(Self.closedByPeer(fd, within: .seconds(3)), "a second connection is closed")
+            // A second launcher on the live socket (#341): leaves it alone, spawns nothing, ends "already running".
+            let other = try TempDir()
+            defer { other.remove() }
+            let second = UnixSocketHostLauncher(appURL: Self.builtApp, socketURL: host.socket,
+                                                profileURL: other.url.appending(path: "profile", directoryHint: .isDirectory),
+                                                connectTimeout: .milliseconds(500))
+            await #expect(throws: BrowserHostError.unavailable("host already running")) { _ = try await second.launch() }
+            #expect(Self.mode(host.socket.path) == 0o600, "the live socket is kept")
             #expect(try await host.evaluate("t1", "1+1") as? Int == 2, "the owner connection is unaffected")
 
             await host.client.stop()

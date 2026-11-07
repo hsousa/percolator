@@ -23,6 +23,7 @@ public protocol ToolContext: Sendable {
     func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws
     func simulatorText(udid: String, text: String, keys: [String]) async throws
     func simulatorButton(udid: String, name: SimulatorButton) async throws
+    func simulatorFold(udid: String, angle: Double) async throws
     func simulatorUITree(udid: String) async throws -> SimulatorUITree
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws

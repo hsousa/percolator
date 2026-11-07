@@ -7,7 +7,9 @@ import SwiftUI
 /// The simulator tab's floating glass bar: the device button (opens the picker) on the left, icon-only device buttons on
 /// the right. Every icon-only button carries `.help` and an accessibility label; each is disabled unless its
 /// `SimulatorToolbarState` flag is on. `layout` (`SimulatorToolbarLayout`, from the surface's width) picks wide or
-/// compact: compact shows the device glyph + a truncated name and folds Home/Lock/Rotate into `simulator-overflow`.
+/// compact: compact shows the device glyph + a truncated name and folds Home/Lock/Rotate (and Pose on a foldable, as a
+/// submenu of the three poses) into `simulator-overflow`. Wide: Pose (`SimulatorPoseButton`) sits between Rotate and
+/// Screenshot, only on a foldable.
 struct SimulatorToolbar: View {
     let label: SimulatorDeviceLabel
     let state: SimulatorToolbarState
@@ -51,6 +53,7 @@ struct SimulatorToolbar: View {
                         icon("rotate.right", Text("Rotate", bundle: #bundle), id: "simulator-rotate", enabled: state.rotate) {
                             actions.rotate()
                         }
+                        if state.foldable { SimulatorPoseButton(state: state, fold: actions.fold) }
                     }
                     icon("camera", Text("Screenshot", bundle: #bundle), id: "simulator-screenshot", enabled: state.screenshot,
                          help: Text("Screenshot (Option-click to save to a file)", bundle: #bundle)) {
@@ -69,7 +72,7 @@ struct SimulatorToolbar: View {
         }
     }
 
-    /// Compact: Home, Lock and Rotate as menu items (same ids, titles, disabled states).
+    /// Compact: Home, Lock and Rotate as menu items (same ids, titles, disabled states), then the Pose submenu on a foldable.
     private var overflowMenu: some View {
         Menu {
             Button { actions.press(.home) } label: { Label { Text("Home", bundle: #bundle) } icon: { Image(systemName: "house") } }
@@ -83,6 +86,7 @@ struct SimulatorToolbar: View {
             }
             .disabled(!state.rotate)
             .accessibilityIdentifier("simulator-rotate")
+            if state.foldable { SimulatorPoseMenu(state: state, fold: actions.fold) }
         } label: {
             Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 28).contentShape(.rect)
         }

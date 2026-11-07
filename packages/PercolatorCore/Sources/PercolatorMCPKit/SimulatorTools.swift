@@ -8,7 +8,7 @@ import PercolatorProtocol
 /// one booted simulator (none or several → an error naming `simulator_list`).
 public enum SimulatorTools {
     public static let all: [ToolDefinition] = [
-        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app,
+        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold,
     ]
 
     static let maxTextLength = 1000
@@ -231,7 +231,8 @@ public enum SimulatorTools {
         description: """
             Read the accessibility elements on a booted simulator's screen as text: a header with the screen size, then one \
             element per line, `role "label" value="…" tap=(x,y) frame=(x,y,w,h)`, all fractions 0-1 of the screen (origin \
-            top left). Pass tap=(x,y) to simulator_tap. Cheaper than a screenshot for finding what to tap.
+            top left). Pass tap=(x,y) to simulator_tap. Cheaper than a screenshot for finding what to tap. On a foldable \
+            (iPhone Duo) it reads the cover screen's display; with the inner screen lit use simulator_screenshot instead.
             """,
         inputSchema: schema(["udid": udidProperty])
     ) { arguments, context in
@@ -313,6 +314,38 @@ public enum SimulatorTools {
         case .openURL: "Opened"
         }
         return ToolResult(text: "\(verb) \(value) on \(udid).")
+    }
+
+    static let fold = ToolDefinition(
+        name: "simulator_fold",
+        description: """
+            Fold or unfold a foldable simulator (iPhone Duo): pose open (180°, inner screen), half (90°) or closed (0°, cover \
+            screen), or any hinge angle 0-180. Pass exactly one of pose or angle. Taps and screenshots follow the lit screen: \
+            take a simulator_screenshot afterwards. simulator_ui_tree keeps reading the cover screen's display, so it does \
+            not describe the inner screen. Returns a confirmation line. A simulator with one screen answers that it can't \
+            be folded.
+            """,
+        inputSchema: schema([
+            "pose": .object(["type": .string("string"), "enum": .array(SimulatorFoldPose.allCases.map { .string($0.rawValue) }),
+                             "description": .string("open (180°), half (90°) or closed (0°).")]),
+            "angle": .object(["type": .string("number"), "minimum": .number(0), "maximum": .number(180),
+                              "description": .string("Hinge angle in degrees, 0 (closed) to 180 (open).")]),
+            "udid": udidProperty,
+        ])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["pose", "angle", "udid"])
+        let pose = try args.optionalChoice("pose", of: SimulatorFoldPose.self)
+        let angle = try args.number("angle", in: 0...180)
+        let target: Double
+        switch (pose, angle) {
+        case (let pose?, nil): target = pose.angle
+        case (nil, let angle?): target = angle
+        default: throw ToolError("pass exactly one of pose or angle")
+        }
+        let udid = try await resolve(args, context)
+        try await context.simulatorFold(udid: udid, angle: target)
+        let degrees = SimulatorFormat.degrees(target)
+        return ToolResult(text: "Folded \(udid) to \(degrees)°" + (pose.map { " (\($0.rawValue))." } ?? "."))
     }
 
     // MARK: device resolution
@@ -432,6 +465,24 @@ struct Arguments {
         return number
     }
 
+    /// An optional finite number in `range`; `-0` comes back as `0` (never "-0°" or a signed angle downstream).
+    func number(_ name: String, in range: ClosedRange<Double>) throws -> Double? {
+        guard let value = values[name] else { return nil }
+        guard let number = value.doubleValue, number.isFinite, range.contains(number) else {
+            let low = SimulatorFormat.degrees(range.lowerBound)
+            let high = SimulatorFormat.degrees(range.upperBound)
+            throw ToolError("\(name) must be a number from \(low) to \(high)")
+        }
+        return number + 0
+    }
+
+    /// An optional string naming one of `Choice`'s cases (case-sensitive).
+    func optionalChoice<Choice: RawRepresentable & CaseIterable>(_ name: String, of type: Choice.Type) throws -> Choice?
+        where Choice.RawValue == String {
+        guard values[name] != nil else { return nil }
+        return try choice(name, of: type)
+    }
+
     /// An optional whole number in `range`.
     func integer(_ name: String, in range: ClosedRange<Int>) throws -> Int? {
         guard let value = values[name] else { return nil }
@@ -449,5 +500,18 @@ struct Arguments {
             throw ToolError("\(name) must be one of: \(names)")
         }
         return choice
+    }
+}
+
+/// The named hinge poses of `simulator_fold`.
+enum SimulatorFoldPose: String, CaseIterable {
+    case open, half, closed
+
+    var angle: Double {
+        switch self {
+        case .open: 180
+        case .half: 90
+        case .closed: 0
+        }
     }
 }

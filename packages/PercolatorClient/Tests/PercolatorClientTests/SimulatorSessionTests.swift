@@ -403,6 +403,35 @@ import PercolatorProtocol
         await session.stop()
     }
 
+    @Test func foldSendsTheAngleAndThrowsRefusals() async throws {
+        let source = FakeSimulatorSource()
+        let (events, feed) = AsyncStream.makeStream(of: SimulatorState.self)
+        source.enqueueFollow(.stream(events))
+        let session = make(source)
+        session.start()
+        feed.yield(Self.state(.booted))
+        await waitUntil { session.attachment != nil }
+        try await session.fold(angle: 90)
+        #expect(source.requests.contains(.simulatorFold(SimulatorFoldParams(sessionID: Self.session, udid: Self.udid, angle: 90))))
+        source.answer("simulator.fold", with: .failure(ProtocolError(code: .simulatorUnavailable, message: "This simulator can't be folded")))
+        await #expect(throws: ProtocolError.self) { try await session.fold(angle: 0) }
+        source.answer("simulator.fold", with: .simulators([]))
+        await #expect(throws: ClientError.unexpectedResponse) { try await session.fold(angle: 180) }
+        await session.stop()
+    }
+
+    @Test func foldWithoutADeviceOrConnectionThrows() async {
+        let source = FakeSimulatorSource()
+        source.enqueueFollow(.stream(AsyncStream { _ in }))
+        let session = make(source, udid: nil)
+        session.start()
+        await #expect(throws: ClientError.unexpectedResponse) { try await session.fold(angle: 90) }
+        #expect(!source.methods.contains("simulator.fold"))
+        await session.stop()
+        let closed = SimulatorSession(key: SimulatorKey(session: Self.session, udid: Self.udid), source: { nil }, sleep: Self.quick)
+        await #expect(throws: ClientError.connectionClosed) { try await closed.fold(angle: 45) }
+    }
+
     @Test func actionsThrowTheDaemonsRefusalCodes() async {
         let source = FakeSimulatorSource()
         source.enqueueFollow(.stream(AsyncStream { _ in }))

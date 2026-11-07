@@ -401,8 +401,9 @@ import Testing
         let timeouts = SimWorkerTimeouts()
         // axSet/axGet on a cold cache: helper compile, then `simctl spawn`.
         #expect(timeouts.axSettings > AXSettingsHelper.compileTimeout + AXSettingsHelper.spawnTimeout)
-        // hello: `xcode-select -p`, then three `xcrun --show-sdk-*` probes.
-        #expect(timeouts.hello > DeveloperDirectory.timeout + SDKIdentity.queryTimeout * 3)
+        // hello: one shared `xcode-select -p`, the AX helper's three `xcrun --show-sdk-*` probes, one bounded fold look.
+        #expect(WorkerHello.worstCase == DeveloperDirectory.timeout + SDKIdentity.queryTimeout * 3 + FoldOp.lookLimit)
+        #expect(timeouts.hello > WorkerHello.worstCase)
         // frame: the worker answers "frame timed out" before the client gives up on it.
         #expect(Duration.milliseconds(SimWorkerTimeouts.maxFrameTimeoutMs) < timeouts.duration(for: "frame"))
         // text: the worker's own deadline for the longest accepted op (every character and key a stroke).
@@ -414,6 +415,9 @@ import Testing
         // uiTree: the whole walk, then one last request's wait.
         #expect(timeouts.duration(for: "uiTree") > .seconds(AXTreeReader.walkBudget) + .seconds(2))
         #expect(timeouts.duration(for: "uiTree") >= .seconds(15))
+        // fold: the worker's whole worst case (foldable look, eased sweep, a stalled send, settle).
+        #expect(timeouts.duration(for: "fold") > FoldOp.worstCase)
+        #expect(timeouts.duration(for: "foldStatus") == timeouts.standard)
     }
 
     @Test func frameTimeoutsAreClampedBelowTheClientBudget() {

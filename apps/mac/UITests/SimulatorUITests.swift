@@ -135,6 +135,84 @@ final class SimulatorUITests: PercolatorUITestCase {
         waitUntilGone("simulator-surface")
     }
 
+    /// A foldable device offers Pose, a single-screen one does not. In the narrow side region (compact toolbar) Pose is a
+    /// submenu of `simulator-overflow`: Closed reaches the fake worker, which records the last angle. In Main (wide) the
+    /// Pose popover's buttons only send: the readout (`simulator-pose-readout`) moves only when the daemon reports the new
+    /// hinge (Half Open = 90°, a value no earlier step showed), then Open. Picking the single-screen device drops Pose.
+    /// The fake worker has no framebuffer, so the screen swap itself is covered by the worker's own tests.
+    func testAFoldableSimulatorOffersPoseAndFolds() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectHome(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5))
+        element("add-simulator").click()
+        XCTAssertTrue(element("simulator-surface").waitForExistence(timeout: 10))
+        element("simulator-device-button").click()
+        XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
+        element("simulator-picker-device-\(FakeSimulator.duo)").click()
+
+        // Side region = compact: Pose > Closed from the overflow menu. Submenu items (Toggles) read `menuAction:`, not
+        // their ids (apps/mac AGENTS.md, Sort menu): take them by title.
+        let overflow = element("simulator-overflow")
+        XCTAssertTrue(overflow.waitForEnabled(timeout: 10), "the side region shows the compact toolbar")
+        overflow.click()
+        let poseByID = element("simulator-pose")
+        let poseItem = poseByID.waitForExistence(timeout: 5) ? poseByID : app.menuItems["Pose"]
+        XCTAssertTrue(poseItem.waitForEnabled(timeout: 10), "Pose in the overflow menu is disabled")
+        poseItem.hover()
+        let closedItem = app.menuItems["Closed"]
+        if !closedItem.waitForExistence(timeout: 3) { poseItem.click() }
+        XCTAssertTrue(closedItem.waitForExistence(timeout: 5), "the Pose submenu lists Closed")
+        closedItem.click()
+        _ = try await daemon.poll("the fake worker received the compact fold", timeout: .seconds(10)) {
+            (try? self.daemon.fakeSimulatorValue(FakeSimulator.duo, "fold")) == "0.000" ? true : nil
+        }
+
+        // Move to Main (wide toolbar): the Pose button.
+        let home = seed.home.id
+        let tab = try await daemon.poll("the tab record names the Duo", timeout: .seconds(10)) {
+            try await self.daemon.sessions().first { $0.id == home }?.simulatorTabs?.first { $0.udid == FakeSimulator.duo }
+        }
+        element("tab-simulator:\(tab.id)").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        let moveByID = element("tab-move-main")
+        let moveToMain = moveByID.waitForExistence(timeout: 5) ? moveByID : app.menuItems["Move to Main"]
+        XCTAssertTrue(moveToMain.waitForExistence(timeout: 5))
+        moveToMain.click()
+        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "wide toolbar")
+        let pose = element("simulator-pose")
+        XCTAssertTrue(pose.waitForEnabled(timeout: 10), "the Duo offers Pose")
+        pose.click()
+        XCTAssertTrue(element("simulator-pose-closed").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("simulator-pose-open").exists && element("simulator-pose-slider").exists)
+        let readout = element("simulator-pose-readout")
+        XCTAssertTrue(readout.waitForExistence(timeout: 5))
+
+        element("simulator-pose-half").click()
+        _ = try await daemon.poll("the fake worker received Half Open", timeout: .seconds(10)) {
+            (try? self.daemon.fakeSimulatorValue(FakeSimulator.duo, "fold")) == "90.000" ? true : nil
+        }
+        XCTAssertTrue(readout.waitForText(equalTo: "90°", timeout: 10),
+                      "the readout follows the reported hinge: \(String(describing: readout.value))")
+
+        element("simulator-pose-open").click()
+        _ = try await daemon.poll("the fake worker received Open", timeout: .seconds(10)) {
+            (try? self.daemon.fakeSimulatorValue(FakeSimulator.duo, "fold")) == "180.000" ? true : nil
+        }
+        XCTAssertTrue(readout.waitForText(equalTo: "180°", timeout: 10), "readout: \(String(describing: readout.value))")
+        XCTAssertFalse(app.sheets.buttons["OK"].exists, "a fold showed an error alert")
+
+        // The single-screen device has no Pose.
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("simulator-pose-readout", timeout: 5)
+        element("simulator-device-button").click()
+        XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
+        element("simulator-picker-device-\(FakeSimulator.booted)").click()
+        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "the single-screen device attached")
+        waitUntilGone("simulator-pose", timeout: 10)
+    }
+
     private func assertInside(_ inner: CGRect, _ outer: CGRect, _ message: String,
                               file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(inner.minX >= outer.minX - 0.5 && inner.maxX <= outer.maxX + 0.5, "\(message): \(inner) in \(outer)",

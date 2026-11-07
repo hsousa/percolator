@@ -12,6 +12,8 @@ public struct SimulatorSurfaceActions {
     public var erase: @MainActor () -> Void
     public var press: @MainActor (SimulatorButton) -> Void
     public var rotate: @MainActor () -> Void
+    /// Hinge angle in degrees (0...180) of a foldable device.
+    public var fold: @MainActor (Double) -> Void
     public var screenshot: @MainActor (_ optionDown: Bool) -> Void
     public var control: @MainActor (SimulatorSetting, String) -> Void
     public var recover: @MainActor () -> Void
@@ -35,12 +37,13 @@ public struct SimulatorSurfaceActions {
         retryDecode: @escaping @MainActor () -> Void,
         toastAttach: @escaping @MainActor () -> Void,
         toastSave: @escaping @MainActor () -> Void,
-        toastReveal: @escaping @MainActor () -> Void
+        toastReveal: @escaping @MainActor () -> Void,
+        fold: @escaping @MainActor (Double) -> Void
     ) {
         self.pick = pick; self.shutDown = shutDown; self.erase = erase; self.press = press; self.rotate = rotate
         self.screenshot = screenshot; self.control = control; self.recover = recover
         self.retryAccessibility = retryAccessibility; self.retryDecode = retryDecode
-        self.toastAttach = toastAttach; self.toastSave = toastSave; self.toastReveal = toastReveal
+        self.toastAttach = toastAttach; self.toastSave = toastSave; self.toastReveal = toastReveal; self.fold = fold
     }
 }
 
@@ -324,7 +327,8 @@ public struct SimulatorSurface: View {
                         SimulatorToolbar(label: model.label, state: model.toolbar,
                                          layout: .make(width: SimulatorToolbarLayout.toolbarWidth(
                                             paneWidth: Double(proxy.size.width), docked: placement == .docked,
-                                            dockedWidth: Double(ContentWidth.simulatorControlsDocked))),
+                                            dockedWidth: Double(ContentWidth.simulatorControlsDocked)),
+                                            foldable: model.toolbar.foldable),
                                          sections: model.sections,
                                          current: session.key.udid, controlsShown: $controlsShown, actions: actions,
                                          onConfirmErase: { confirmErase = true })

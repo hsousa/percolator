@@ -5,19 +5,22 @@ import Foundation
 /// Xcode simulator at all. Both are `#!/bin/zsh -f` (no user startup files, builtins only but `base64`).
 ///
 /// simctl state lives in `<home>/fake-sim/<udid>.<key>` (`state` Booted/Shutdown, `appearance`, `content_size`,
-/// `increase_contrast`, `erased` marker): `list devices -j` lists the two devices below on "iOS 27.0", `boot`/`shutdown`
-/// write the state, `erase` touches `<udid>.erased`, `ui <udid> <key> [value]` reads (defaults light / large /
-/// disabled) or writes, `location …` succeeds, `io … screenshot … <file>` writes a 1×1 PNG to the last argument,
-/// anything else exits 1 "unsupported".
+/// `increase_contrast`, `erased` marker, the worker's `fold`): `list devices -j` lists the three devices below on
+/// "iOS 27.0", `boot`/`shutdown` write the state, `erase` touches `<udid>.erased`, `ui <udid> <key> [value]` reads
+/// (defaults light / large / disabled) or writes, `location …` succeeds, `io … screenshot … <file>` writes a 1×1 PNG to
+/// the last argument, anything else exits 1 "unsupported".
 ///
-/// The worker answers `hello` with `hid,rotation` (no `framebuffer`: the daemon asks no ring, the tab shows "No picture";
-/// no `axSettings`: the controls show the reason below), `button` ok, `rotate` landscapeRight/90, `ringStart`
-/// ok:false, `ringStop` ok, everything else ok:false "unknown op".
+/// The worker (argument 1 = udid) answers `hello` with `hid,rotation` (plus `fold` for the Duo; no `framebuffer`: the
+/// daemon asks no ring, the tab shows "No picture"; no `axSettings`: the controls show the reason below), `button` ok,
+/// `rotate` landscapeRight/90, `fold` records the last angle in `<home>/fake-sim/<udid>.fold` and echoes it, `foldStatus`
+/// echoes the current angle (180 at start), `ringStart` ok:false, `ringStop` ok, everything else ok:false "unknown op".
 enum FakeSimulator {
     /// "iPhone 17 Pro", Booted.
     static let booted = "6F1D2B3A-0000-4000-8000-0000000000B1"
     /// "iPad Air", Shutdown.
     static let off = "6F1D2B3A-0000-4000-8000-0000000000B2"
+    /// "iPhone Duo", Booted: the worker advertises fold for it.
+    static let duo = "6F1D2B3A-0000-4000-8000-0000000000B3"
     /// The worker's `reason.axSettings` (the controls' Accessibility section shows it).
     static let axReason = "Needs Xcode and the iOS Simulator SDK (UI test)"
 
@@ -33,7 +36,7 @@ enum FakeSimulator {
         let simctl = home.appending(path: "fake-simctl")
         let worker = home.appending(path: "fake-sim-worker")
         try simctlScript(state: state.path).write(to: simctl, atomically: true, encoding: .utf8)
-        try workerScript.write(to: worker, atomically: true, encoding: .utf8)
+        try workerScript(state: state.path).write(to: worker, atomically: true, encoding: .utf8)
         for url in [simctl, worker] {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
@@ -52,6 +55,8 @@ enum FakeSimulator {
             device '\(booted)' 'iPhone 17 Pro' Booted
             print -rn -- ','
             device '\(off)' 'iPad Air' Shutdown
+            print -rn -- ','
+            device '\(duo)' 'iPhone Duo' Booted
             print -r -- ']}}'
             ;;
           boot) print -r -- Booted > "$dir/$2.state" ;;
@@ -77,18 +82,30 @@ enum FakeSimulator {
         """
     }
 
-    private static let workerScript = """
-    #!/bin/zsh -f
-    while IFS= read -r line; do
-      id=${${line#*\\"id\\":}%%[,\\}]*}
-      op=${${line#*\\"op\\":\\"}%%\\"*}
-      case "$op" in
-        hello) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"capabilities\\":\\"hid,rotation\\",\\"reason.axSettings\\":\\"\(axReason)\\"}}" ;;
-        button|ringStop) print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
-        rotate) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"orientation\\":\\"landscapeRight\\",\\"degrees\\":\\"90\\"}}" ;;
-        ringStart) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"framebuffer unavailable: fake\\"}" ;;
-        *) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"unknown op\\"}" ;;
-      esac
-    done
-    """
+    private static func workerScript(state: String) -> String {
+        """
+        #!/bin/zsh -f
+        dir='\(state)'
+        udid="$1"
+        angle=180.000
+        caps="hid,rotation"
+        [[ "$udid" == '\(duo)' ]] && caps="hid,rotation,fold"
+        while IFS= read -r line; do
+          id=${${line#*\\"id\\":}%%[,\\}]*}
+          op=${${line#*\\"op\\":\\"}%%\\"*}
+          case "$op" in
+            hello) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"capabilities\\":\\"$caps\\",\\"reason.axSettings\\":\\"\(axReason)\\"}}" ;;
+            fold)
+              angle=${${line#*\\"angle\\":\\"}%%\\"*}
+              print -r -- "$angle" > "$dir/$udid.fold"
+              print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"angle\\":\\"$angle\\",\\"screen\\":\\"inner\\",\\"degrees\\":\\"0\\"}}" ;;
+            foldStatus) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"angle\\":\\"$angle\\",\\"screen\\":\\"inner\\",\\"degrees\\":\\"0\\"}}" ;;
+            button|ringStop) print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
+            rotate) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"orientation\\":\\"landscapeRight\\",\\"degrees\\":\\"90\\"}}" ;;
+            ringStart) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"framebuffer unavailable: fake\\"}" ;;
+            *) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"unknown op\\"}" ;;
+          esac
+        done
+        """
+    }
 }

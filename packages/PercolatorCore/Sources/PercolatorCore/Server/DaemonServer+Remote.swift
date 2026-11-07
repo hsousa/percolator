@@ -321,6 +321,7 @@ extension Request {
         case .simulatorUITree(let params): params.sessionID
         case .simulatorApp(let params): params.sessionID
         case .simulatorText(let params): params.sessionID
+        case .simulatorFold(let params): params.sessionID
         case .simulatorSetTabDevice(let params): params.sessionID
         default: nil
         }

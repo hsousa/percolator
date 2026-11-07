@@ -55,6 +55,7 @@ actor FakeToolContext: ToolContext {
         case list, open(String), close(String), screenshot(String), touch(String, [SimulatorTouch]), text(String, String, [String])
         case button(String, SimulatorButton), uiTree(String), control(String, SimulatorSetting, String)
         case app(String, SimulatorAppAction, String)
+        case fold(String, Double)
     }
 
     var devices: [SimulatorDevice] = []
@@ -66,6 +67,9 @@ actor FakeToolContext: ToolContext {
     var touchFailure: any Error = ToolError("touch failed")
     private var touchCount = 0
 
+    /// Thrown once by the next recorded call (after it is recorded).
+    private var nextFailure: (any Error)?
+    func failNextSimulatorCall(_ error: any Error) { nextFailure = error }
     func setDevices(_ devices: [SimulatorDevice]) { self.devices = devices }
     func setTree(_ tree: SimulatorUITree) { self.tree = tree }
     func setPNG(_ png: Data) { self.png = png }
@@ -78,6 +82,10 @@ actor FakeToolContext: ToolContext {
 
     private func record(_ call: SimulatorCall) throws {
         simulatorCalls.append(call)
+        if let once = nextFailure {
+            nextFailure = nil
+            throw once
+        }
         if let failure { throw failure }
     }
 
@@ -127,6 +135,8 @@ actor FakeToolContext: ToolContext {
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws {
         try record(.app(udid, action, value))
     }
+
+    func simulatorFold(udid: String, angle: Double) async throws { try record(.fold(udid, angle)) }
 }
 
 /// An `MCPServer` running over in-memory lines: `send` a line, `next()` reads the next line it wrote.

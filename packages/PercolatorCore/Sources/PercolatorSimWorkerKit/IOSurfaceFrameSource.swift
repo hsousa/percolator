@@ -18,6 +18,10 @@ enum SimDisplayAPI {
     static let descriptor = sel_registerName("descriptor")
     static let state = sel_registerName("state")
     static let displayClass = sel_registerName("displayClass")
+    /// On the descriptor (protocol `SimScreen`): `screenProperties` (`SimScreenProperties`: `screenID` I, `uiOrientation` I).
+    static let screenProperties = sel_registerName("screenProperties")
+    static let screenID = sel_registerName("screenID")
+    static let uiOrientation = sel_registerName("uiOrientation")
     static let framebufferSurface = sel_registerName("framebufferSurface")
     static let registerSurfaces = sel_registerName("registerCallbackWithUUID:ioSurfacesChangeCallback:")
     static let unregisterSurfaces = sel_registerName("unregisterIOSurfacesChangeCallbackWithUUID:")
@@ -57,6 +61,39 @@ enum SimDisplayAPI {
         return method_getTypeEncoding(stateMethod).map { String(cString: $0).hasPrefix("Q") } == true
     }
 
+    /// Every display port that is a framebuffer-renderable display: its descriptor and its state.
+    static func renderableDisplays(_ device: AnyObject) -> [(descriptor: AnyObject, state: AnyObject)] {
+        guard let io = object(device, SimDisplayAPI.io), let ports = object(io, ioPorts) as? NSArray else { return [] }
+        return ports.compactMap { port in
+            guard let descriptor = object(port as AnyObject, SimDisplayAPI.descriptor),
+                  conforms(descriptor, surfaceRenderable), conforms(descriptor, renderable),
+                  let state = object(descriptor, SimDisplayAPI.state), conforms(state, descriptorState) else { return nil }
+            return (descriptor, state)
+        }
+    }
+
+    /// The descriptor's `screenProperties` (a `ROCKImmutableProxy` of `SimScreenProperties`, no KVC: scalars through
+    /// a cast `objc_msgSend`). `SimScreenProperties.screenID`/`uiOrientation` are `I` (unsigned int).
+    private static func screenProperty(_ descriptor: AnyObject, _ selector: Selector) -> Int? {
+        // Remote proxies: `responds(to:)` is unreliable, the protocol declarations are checked by `resolvesScreens`.
+        guard let msgSend,
+              let properties = unsafeBitCast(msgSend, to: ObjectFn.self)(descriptor, screenProperties)?.takeUnretainedValue()
+        else { return nil }
+        return Int(unsafeBitCast(msgSend, to: UInt32Fn.self)(properties, selector))
+    }
+
+    /// The display's screen id (`screenProperties.screenID`: Duo cover 1, inner 3), nil when unreadable.
+    static func screenID(of descriptor: AnyObject) -> Int? { screenProperty(descriptor, screenID) }
+
+    /// The display content's UIKit interface orientation (`screenProperties.uiOrientation`), nil when unreadable.
+    static func uiOrientation(of descriptor: AnyObject) -> Int? { screenProperty(descriptor, uiOrientation) }
+
+    /// The fold selectors resolve (CoreSimulator present is checked by `resolves`).
+    static func resolvesScreens() -> Bool {
+        resolves() && declares("SimScreen", [screenProperties]) && declares("SimScreenProperties", [screenID, uiOrientation])
+            && returnType("SimScreenProperties", screenID) == "I" && returnType("SimScreenProperties", uiOrientation) == "I"
+    }
+
     struct LookupError: Error { let why: String }
 
     /// The `SimDevice` for `udid` in the default device set (blocking XPC: call off the cooperative pool).
@@ -89,6 +126,7 @@ enum SimDisplayAPI {
     private typealias ObjectFn = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
     private typealias ObjectArgErrorFn = @convention(c) (AnyObject, Selector, AnyObject, UnsafeMutableRawPointer?) -> Unmanaged<AnyObject>?
     private typealias ObjectErrorFn = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer?) -> Unmanaged<AnyObject>?
+    private typealias UInt32Fn = @convention(c) (AnyObject, Selector) -> UInt32
     private typealias UInt16Fn = @convention(c) (AnyObject, Selector) -> UInt16
     private typealias UInt64Fn = @convention(c) (AnyObject, Selector) -> UInt64
     private typealias VoidArgFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
@@ -141,7 +179,10 @@ enum SimDisplayAPI {
 
 /// The live provider: probe = CoreSimulator loaded and `SimDisplayAPI.resolves()`.
 public struct IOSurfaceFrameSourceProvider: FrameSourceProvider {
-    public init() {}
+    /// Follows the lit screen of a foldable; nil = always the main-class display.
+    public let chooser: (any FrameDisplayChoosing)?
+
+    public init(chooser: (any FrameDisplayChoosing)? = nil) { self.chooser = chooser }
 
     public func isAvailable(_ frameworks: LoadedFrameworks?) -> Bool {
         guard frameworks?.coreSimulator != nil else { return false }
@@ -151,7 +192,7 @@ public struct IOSurfaceFrameSourceProvider: FrameSourceProvider {
     public func makeSource(udid: String, developerDir: String) async throws -> any FrameSource {
         guard UUID(uuidString: udid) != nil else { throw FrameError.unavailable("invalid udid") }
         guard !developerDir.isEmpty else { throw FrameError.unavailable("no developer directory") }
-        return IOSurfaceFrameSource(udid: udid, developerDir: developerDir)
+        return IOSurfaceFrameSource(udid: udid, developerDir: developerDir, chooser: chooser)
     }
 }
 
@@ -173,15 +214,19 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
     // Queue-confined.
     private var device: AnyObject?
     private var display: AnyObject?
+    private var displayScreenID: UInt32?
+    let chooser: (any FrameDisplayChoosing)?
     private var buffer = Data()
 
-    init(udid: String, developerDir: String) {
+    init(udid: String, developerDir: String, chooser: (any FrameDisplayChoosing)? = nil) {
+        self.chooser = chooser
         self.udid = udid
         self.developerDir = developerDir
     }
 
     func nextFrame(timeout: Duration) async throws -> Frame {
-        try await gate.nextFrame(timeout: timeout) { [self] deadline in try capture(deadline: deadline) }
+        await chooser?.followLitScreen()
+        return try await gate.nextFrame(timeout: timeout) { [self] deadline in try capture(deadline: deadline) }
     }
 
     // MARK: Queue-confined
@@ -195,8 +240,11 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
             self.display = nil
             throw FrameError.unavailable("device not booted")
         }
-        let display = try self.display ?? findMainDisplay(device)
+        let wanted = DisplayChoice.screenID(chooser: chooser)
+        if DisplayChoice.needsNewDisplay(cached: displayScreenID, wanted: wanted) { self.display = nil }
+        let display = try self.display ?? findDisplay(device, screenID: wanted)
         self.display = display
+        displayScreenID = wanted
         let uuid = NSUUID()
         do {
             return try CallbackCapture.run(
@@ -227,6 +275,15 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
         } catch {
             throw FrameError.unavailable(error.why)
         }
+    }
+
+    private func findDisplay(_ device: AnyObject, screenID: UInt32?) throws -> AnyObject {
+        guard let screenID else { return try findMainDisplay(device) }
+        for entry in SimDisplayAPI.renderableDisplays(device)
+        where SimDisplayAPI.screenID(of: entry.descriptor) == Int(screenID) {
+            return entry.descriptor
+        }
+        throw FrameError.unavailable("device has no screen \(screenID)")
     }
 
     private func findMainDisplay(_ device: AnyObject) throws -> AnyObject {
@@ -263,4 +320,10 @@ final class IOSurfaceFrameSource: FrameSource, @unchecked Sendable {
             bytesPerRow: IOSurfaceGetBytesPerRow(surface), bytes: bytes, into: &buffer
         )
     }
+}
+
+/// Which display the frame source captures (pure, so the choice is testable without a device).
+enum DisplayChoice {
+    static func screenID(chooser: (any FrameDisplayChoosing)?) -> UInt32? { chooser?.litScreenID() }
+    static func needsNewDisplay(cached: UInt32?, wanted: UInt32?) -> Bool { cached != wanted }
 }

@@ -184,6 +184,12 @@ public final class SimulatorSession {
     public func erase() async throws { try await accept(.simulatorErase(params)) }
     public func rotate() async throws { try await accept(.simulatorRotate(params)) }
 
+    /// `simulator.fold`: the hinge angle in degrees (0...180) of a foldable device; the daemon validates.
+    public func fold(angle: Double) async throws {
+        let params = try params
+        try await accept(.simulatorFold(SimulatorFoldParams(sessionID: params.sessionID, udid: params.udid, angle: angle)))
+    }
+
     public func press(_ button: SimulatorButton) async throws {
         let params = try params
         try await accept(.simulatorButton(SimulatorButtonParams(sessionID: params.sessionID, udid: params.udid, button: button)))

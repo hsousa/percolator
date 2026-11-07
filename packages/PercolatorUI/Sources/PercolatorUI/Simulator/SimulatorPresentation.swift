@@ -55,37 +55,127 @@ public struct SimulatorPickerSections: Equatable, Sendable {
 /// The tab toolbar's enabled buttons.
 public struct SimulatorToolbarState: Equatable, Sendable {
     public var home, lock, rotate, screenshot, controls: Bool
+    /// The device has two screens (`SimulatorDeviceState.foldable == true`): the Pose button exists.
+    public var foldable: Bool
+    /// The Pose button is enabled: the worker runs and advertises `fold`.
+    public var pose: Bool
+    /// The hinge the daemon reports (nil = unknown).
+    public var hinge: Double?
 
-    public init(home: Bool, lock: Bool, rotate: Bool, screenshot: Bool, controls: Bool) {
+    public init(home: Bool, lock: Bool, rotate: Bool, screenshot: Bool, controls: Bool,
+                foldable: Bool = false, pose: Bool = false, hinge: Double? = nil) {
         self.home = home; self.lock = lock; self.rotate = rotate; self.screenshot = screenshot; self.controls = controls
+        self.foldable = foldable; self.pose = pose; self.hinge = hinge
     }
 
-    /// Booted + attached + worker running: home/lock need "hid", rotate needs "rotation". Screenshot (simctl) and controls
-    /// need booted only. A fused worker disables home/lock/rotate (toolbar stays; Recover shows over the picture).
+    /// Booted + attached + worker running: home/lock need "hid", rotate needs "rotation", pose needs "fold" on a foldable.
+    /// Screenshot (simctl) and controls need booted only. A fused worker disables home/lock/rotate/pose (toolbar stays;
+    /// Recover shows over the picture); Pose stays visible on a foldable whatever the worker does.
     public static func make(device: SimulatorDevice?, state: SimulatorDeviceState?, attached: Bool) -> SimulatorToolbarState {
         let booted = device?.state == .booted
         let worker = booted && attached && state?.status == .running
         let capabilities = Set(worker ? state?.capabilities ?? [] : [])
+        let foldable = state?.foldable == true
         return SimulatorToolbarState(
             home: capabilities.contains("hid"), lock: capabilities.contains("hid"), rotate: capabilities.contains("rotation"),
-            screenshot: booted, controls: booted)
+            screenshot: booted, controls: booted,
+            foldable: foldable, pose: foldable && capabilities.contains("fold"), hinge: foldable ? state?.hinge : nil)
     }
 }
 
-/// How the toolbar fits its width. `wide`: device button with name + runtime, all five icon buttons. `compact`: the
-/// device button shows only its glyph and a truncated name (full name in the tooltip and a11y label), Home/Lock/Rotate
-/// fold into a `…` menu; Screenshot and Controls always stay. Compact needs ~160 pt, so nothing passes a pane edge at
-/// any width down to ~200 pt (the side region is ~229 pt on a 1024 pt window).
+/// The poses the Pose popover offers (Closed 0, Half Open 90, Open 180) and the slider's helpers.
+public enum SimulatorPose: CaseIterable, Sendable, Equatable {
+    case closed, half, open
+
+    public var angle: Double {
+        switch self {
+        case .closed: 0
+        case .half: 90
+        case .open: 180
+        }
+    }
+
+    public var identifier: String {
+        switch self {
+        case .closed: "simulator-pose-closed"
+        case .half: "simulator-pose-half"
+        case .open: "simulator-pose-open"
+        }
+    }
+
+    /// The pose the hinge sits on (within 1 degree), else nil.
+    public static func nearest(hinge: Double?) -> SimulatorPose? {
+        guard let hinge, hinge.isFinite else { return nil }
+        return allCases.first { abs($0.angle - hinge) <= 1 }
+    }
+
+    /// A slider value kept in 0...180; NaN falls back to open; `-0` becomes `0` (`+ 0`).
+    public static func clamp(_ angle: Double) -> Double {
+        guard !angle.isNaN else { return 180 }
+        return min(180, max(0, angle)) + 0
+    }
+
+    /// Whole degrees ("90°"); nil or non-finite → "–".
+    public static func readout(_ hinge: Double?) -> String {
+        guard let hinge, hinge.isFinite else { return "–" }
+        return "\(Int(clamp(hinge).rounded()))°"
+    }
+}
+
+/// The Pose slider's one local value: the angle of a gesture not yet sent (a drag until release, keyboard/VoiceOver steps
+/// until their debounce fires). Shown while pending; otherwise the slider shows the daemon's hinge, so a refused fold
+/// (hinge unchanged) puts it back where the device is. One `commit` per gesture sends one fold.
+public struct SimulatorPoseSlider: Equatable, Sendable {
+    public private(set) var pending: Double?
+    public private(set) var dragging = false
+
+    public init() {}
+
+    /// The angle the slider and readout show: the pending value, else `clamp(hinge ?? 180)` (NaN → 180).
+    public func displayed(hinge: Double?) -> Double {
+        SimulatorPose.clamp(pending ?? hinge ?? 180)
+    }
+
+    /// A drag started (`onEditingChanged(true)`): its changes wait for the release.
+    public mutating func begin() { dragging = true }
+
+    /// The slider's value changed. True when no drag holds it (a keyboard or accessibility step): the caller debounces
+    /// and then commits.
+    public mutating func change(_ angle: Double) -> Bool {
+        pending = SimulatorPose.clamp(angle)
+        return !dragging
+    }
+
+    /// The gesture ended (release or debounce): the angle to send once (nil when nothing changed); the slider follows the
+    /// hinge again.
+    public mutating func commit() -> Double? {
+        defer { pending = nil; dragging = false }
+        return pending
+    }
+
+    /// Drops any pending value without sending (a pose button was chosen).
+    public mutating func reset() { self = SimulatorPoseSlider() }
+}
+
+/// How the toolbar fits its width. `wide`: device button with name + runtime, all five icon buttons, plus Pose on a
+/// foldable. `compact`: the device button shows only its glyph and a truncated name (full name in the tooltip and a11y
+/// label), Home/Lock/Rotate (and Pose's three poses as a submenu) fold into a `…` menu; Screenshot and Controls always
+/// stay. Compact needs ~160 pt, so nothing passes a pane edge at any width down to ~200 pt (the side region is ~229 pt on
+/// a 1024 pt window).
 public enum SimulatorToolbarLayout: Equatable, Sendable {
     case wide, compact
 
-    /// The toolbar width (pane width less a docked panel) from which the wide layout fits: device button ~140 + five
-    /// icons ~168 + gaps and padding (~332), with room for a longer device name.
+    /// The toolbar width (pane width less a docked panel) from which the wide layout fits a single-screen device: device
+    /// button ~140 + five icons ~168 + gaps and padding (~332), with room for a longer device name.
     public static let wideMinWidth: Double = 360
 
-    /// Non-finite or narrower than `wideMinWidth` → compact.
-    public static func make(width: Double) -> SimulatorToolbarLayout {
-        width.isFinite && width >= wideMinWidth ? .wide : .compact
+    /// The same for a foldable (Pose adds a sixth icon: ~366).
+    public static let foldableWideMinWidth: Double = 400
+
+    /// Non-finite or narrower than the threshold for the device (`foldableWideMinWidth` when `foldable`, else
+    /// `wideMinWidth`) → compact.
+    public static func make(width: Double, foldable: Bool) -> SimulatorToolbarLayout {
+        width.isFinite && width >= (foldable ? foldableWideMinWidth : wideMinWidth) ? .wide : .compact
     }
 
     /// The width the toolbar gets in a pane `paneWidth` wide: a docked panel (and its divider) takes its share.

@@ -43,6 +43,16 @@ public struct SimulatorButtonParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `simulator.fold`'s params: the hinge angle in degrees (0 closed ... 180 open) of a foldable device. Added in 69 (#293).
+public struct SimulatorFoldParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var angle: Double
+    public init(sessionID: SessionID, udid: String, angle: Double) {
+        self.sessionID = sessionID; self.udid = udid; self.angle = angle
+    }
+}
+
 /// An attached device's worker state. Tolerant: an unknown string decodes as `.stopped`. Added in 67 (#290).
 public enum SimulatorWorkerStatus: String, Codable, Hashable, Sendable, CaseIterable {
     case running, restarting, fused, stopped
@@ -103,17 +113,24 @@ public struct SimulatorDeviceState: Codable, Hashable, Sendable, Identifiable {
     public var settings: SimulatorSettingValues
     /// The worker hello's `reason.axSettings`: why accessibility settings can't be read or changed.
     public var axReason: String?
+    /// True for a device with two screens (iPhone Duo); nil = not foldable (or an older daemon). Added in 69 (#293).
+    public var foldable: Bool?
+    /// The hinge angle in degrees (0...180) the daemon last applied or read; nil = unknown / not foldable. Added in 69.
+    public var hinge: Double?
     public var id: String { udid }
 
     public init(
         udid: String, status: SimulatorWorkerStatus, capabilities: [String] = [], orientationDegrees: Int = 0,
-        settings: SimulatorSettingValues = .init(), axReason: String? = nil
+        settings: SimulatorSettingValues = .init(), axReason: String? = nil, foldable: Bool? = nil, hinge: Double? = nil
     ) {
         self.udid = udid; self.status = status; self.capabilities = capabilities
         self.orientationDegrees = orientationDegrees; self.settings = settings; self.axReason = axReason
+        self.foldable = foldable; self.hinge = hinge
     }
 
-    private enum CodingKeys: String, CodingKey { case udid, status, capabilities, orientationDegrees, settings, axReason }
+    private enum CodingKeys: String, CodingKey {
+        case udid, status, capabilities, orientationDegrees, settings, axReason, foldable, hinge
+    }
 
     /// Tolerant: `udid` and `status` are required; the rest default when missing (a malformed `settings` too).
     public init(from decoder: any Decoder) throws {
@@ -124,6 +141,8 @@ public struct SimulatorDeviceState: Codable, Hashable, Sendable, Identifiable {
         orientationDegrees = try container.decodeIfPresent(Int.self, forKey: .orientationDegrees) ?? 0
         settings = ((try? container.decodeIfPresent(SimulatorSettingValues.self, forKey: .settings)) ?? nil) ?? .init()
         axReason = try container.decodeIfPresent(String.self, forKey: .axReason)
+        foldable = (try? container.decodeIfPresent(Bool.self, forKey: .foldable)) ?? nil
+        hinge = (try? container.decodeIfPresent(Double.self, forKey: .hinge)) ?? nil
     }
 }
 

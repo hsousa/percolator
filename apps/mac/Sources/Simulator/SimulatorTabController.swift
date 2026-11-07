@@ -11,6 +11,7 @@ protocol SimulatorDeviceControl: AnyObject {
     func shutdown() async throws
     func erase() async throws
     func rotate() async throws
+    func fold(angle: Double) async throws
     func press(_ button: SimulatorButton) async throws
     func set(_ setting: SimulatorSetting, value: String) async throws
     func screenshot(attachTo agent: AgentID?) async throws -> SimulatorScreenshot
@@ -132,7 +133,8 @@ final class SimulatorTabController {
             retryDecode: { [weak self] in self?.stream?.retry() },
             toastAttach: { [weak self] in self?.attachToMessage() },
             toastSave: { [weak self] in self?.saveWithPanel() },
-            toastReveal: { [weak self] in self?.reveal() }
+            toastReveal: { [weak self] in self?.reveal() },
+            fold: { [weak self] angle in self?.run { try await $0.fold(angle: angle) } }
         )
     }
 

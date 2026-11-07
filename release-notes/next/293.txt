@@ -1,0 +1,1 @@
+INTERNAL: Foldable simulator poses: hinge control, lit-screen picture and taps, cover pose. (#293)

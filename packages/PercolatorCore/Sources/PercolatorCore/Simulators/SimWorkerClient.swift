@@ -7,7 +7,8 @@ import PercolatorProtocol
 struct SimWorkerTimeouts: Sendable, Equatable {
     /// touch/button/rotate/orientationSet/frame and anything unlisted.
     var standard: Duration = .seconds(30)
-    /// `xcode-select -p` (10 s) + three `xcrun --show-sdk-*` probes (10 s each) + dlopen.
+    /// Kit `WorkerHello.worstCase` 50 s: one `xcode-select -p` (10 s) + the AX helper's three `xcrun --show-sdk-*` probes
+    /// (10 s each) + one bounded fold look (10 s); plus dlopen and the frameworks' own first calls.
     var hello: Duration = .seconds(90)
     /// axSet/axGet/axStatus on a cold cache: helper compile (120 s) + `simctl spawn` (30 s).
     var axSettings: Duration = .seconds(180)
@@ -15,6 +16,8 @@ struct SimWorkerTimeouts: Sendable, Equatable {
     var uiTree: Duration = .seconds(30)
     /// `text`: the worker's deadline 5 s + 25 ms × strokes (1000 characters + 100 keys = 32.5 s).
     var text: Duration = .seconds(45)
+    /// `fold` (`FoldOp.worstCase` 41 s: foldable look 10 s, eased sweep 10 s, one stalled send 5 s, settle 6 s + a look 10 s).
+    var fold: Duration = .seconds(60)
 
     /// `frame {timeoutMs}` is clamped to this, below `standard`, so the worker answers "frame timed out" first.
     static let maxFrameTimeoutMs = 25_000
@@ -25,6 +28,7 @@ struct SimWorkerTimeouts: Sendable, Equatable {
         case "axSet", "axGet", "axStatus": axSettings
         case "uiTree": uiTree
         case "text": text
+        case "fold": fold
         default: standard
         }
     }

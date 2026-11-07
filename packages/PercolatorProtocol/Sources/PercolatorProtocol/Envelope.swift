@@ -158,6 +158,8 @@ public enum Request: Sendable, Equatable {
     case simulatorUITree(SimulatorDeviceParams)
     case simulatorApp(SimulatorAppParams)
     case simulatorText(SimulatorTextParams)
+    /// `simulator.fold`: set a foldable device's hinge angle (0...180); answers `.accepted`. Added in 69 (#293).
+    case simulatorFold(SimulatorFoldParams)
     case simulatorSetTabDevice(SimulatorTabDeviceParams)
     /// `port.close`: end a port stream; answered `.accepted`. Added in 56 (#259).
     case portClose(PortCloseParams)
@@ -285,6 +287,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorUITree: "simulator.uiTree"
         case .simulatorApp: "simulator.app"
         case .simulatorText: "simulator.text"
+        case .simulatorFold: "simulator.fold"
         case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
@@ -392,6 +395,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorUITree(let params): try container.encode(params, forKey: key)
         case .simulatorApp(let params): try container.encode(params, forKey: key)
         case .simulatorText(let params): try container.encode(params, forKey: key)
+        case .simulatorFold(let params): try container.encode(params, forKey: key)
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .portClose(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
@@ -514,6 +518,7 @@ public enum Request: Sendable, Equatable {
         case "simulator.uiTree": .simulatorUITree(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.app": .simulatorApp(try container.decode(SimulatorAppParams.self, forKey: key))
         case "simulator.text": .simulatorText(try container.decode(SimulatorTextParams.self, forKey: key))
+        case "simulator.fold": .simulatorFold(try container.decode(SimulatorFoldParams.self, forKey: key))
         case "simulator.setTabDevice": .simulatorSetTabDevice(try container.decode(SimulatorTabDeviceParams.self, forKey: key))
         case "port.close": .portClose(try container.decode(PortCloseParams.self, forKey: key))
         case "slots.subscribe": .slotsSubscribe

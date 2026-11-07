@@ -173,7 +173,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 19)
+        #expect(simulatorSamples.count == 20)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -379,6 +379,7 @@ import PercolatorProtocol
             .simulatorUITree(device),
             .simulatorApp(SimulatorAppParams(sessionID: session, udid: "UDID", action: .launch, value: "com.apple.Preferences")),
             .simulatorText(SimulatorTextParams(sessionID: session, udid: "UDID", text: "hi")),
+            .simulatorFold(SimulatorFoldParams(sessionID: session, udid: "UDID", angle: 90)),
         ]
     }
 
@@ -386,10 +387,10 @@ import PercolatorProtocol
     static let allowedSimulatorMethods: Set<String> = [
         "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.input",
         "simulator.button", "simulator.control", "simulator.screenshot", "simulator.uiTree", "simulator.app", "simulator.text",
-        "simulator.openTab",
+        "simulator.fold", "simulator.openTab",
     ]
 
-    static let kindCount = 119
+    static let kindCount = 120
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -525,6 +526,7 @@ import PercolatorProtocol
         case .browserInput: 116
         case .browserZoom: 117
         case .browserControl: 118
+        case .simulatorFold: 119
         }
     }
 }

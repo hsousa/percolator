@@ -169,7 +169,7 @@ public final class RingRenderer: @unchecked Sendable {
                 }
             }
             guard header.frameCounter != lastCounter else { return nil }
-            guard let back = backSurface(width: header.width, height: header.height, bytesPerRow: header.bytesPerRow) else {
+            guard let back = backSurface(width: header.width, height: header.height) else {
                 return nil
             }
             back.lock(options: [], seed: nil)
@@ -250,9 +250,9 @@ public final class RingRenderer: @unchecked Sendable {
 
     /// The surface not on screen, (re)made at the ring's size; nil while Core Animation still holds it (bounded) or
     /// when it can't be made. Called under `lock`.
-    private func backSurface(width: Int, height: Int, bytesPerRow: Int) -> IOSurface? {
+    private func backSurface(width: Int, height: Int) -> IOSurface? {
         if surfaces.first.map({ $0.width != width || $0.height != height }) ?? true {
-            let made = (0..<2).compactMap { _ in Self.makeSurface(width: width, height: height, bytesPerRow: bytesPerRow) }
+            let made = (0..<2).compactMap { _ in Self.makeSurface(width: width, height: height) }
             guard made.count == 2 else { return nil }
             surfaces = made
             front = 1
@@ -265,12 +265,14 @@ public final class RingRenderer: @unchecked Sendable {
         return back
     }
 
-    private static func makeSurface(width: Int, height: Int, bytesPerRow: Int) -> IOSurface? {
+    /// No explicit `bytesPerRow`: IOSurface picks a GPU-aligned stride. The ring's tight rows (1206 px = 4824 bytes) are
+    /// not 16-aligned, Metal refuses such an IOSurface texture and Core Animation then draws nothing; the copy goes row
+    /// by row into the surface's own stride.
+    private static func makeSurface(width: Int, height: Int) -> IOSurface? {
         IOSurface(properties: [
             .width: width,
             .height: height,
             .bytesPerElement: 4,
-            .bytesPerRow: bytesPerRow,
             .pixelFormat: kCVPixelFormatType_32BGRA,
         ])
     }

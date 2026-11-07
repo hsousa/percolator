@@ -68,7 +68,7 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
 
     static let inert = SimulatorSurfaceActions(
         pick: { _ in }, shutDown: {}, erase: {}, press: { _ in }, rotate: {}, screenshot: { _ in }, control: { _, _ in },
-        recover: {}, retryAccessibility: {}, retryDecode: {}, toastAttach: {}, toastSave: {}, toastReveal: {})
+        recover: {}, retryAccessibility: {}, retryDecode: {}, toastAttach: {}, toastSave: {}, toastReveal: {}, fold: { _ in })
 
     // MARK: Pure: overlay content
 
@@ -172,6 +172,19 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         #expect(live.values.appearance == "dark")
         #expect(live.controls.sections.contains(.accessibilityUnavailable(reason: SimulatorControlsModel.defaultAXReason)))
         #expect(model(deviceState: nil).values == SimulatorSettingValues())
+    }
+
+    @Test func theModelPassesTheFoldableHingeIntoTheToolbar() {
+        let duo = model(deviceState: SimulatorDeviceState(udid: Self.udid, status: .running, capabilities: ["hid", "fold"],
+                                                         foldable: true, hinge: 42))
+        #expect(duo.toolbar.foldable && duo.toolbar.pose && duo.toolbar.hinge == 42)
+        let unknown = model(deviceState: SimulatorDeviceState(udid: Self.udid, status: .running, capabilities: ["fold"], foldable: true))
+        #expect(unknown.toolbar.foldable && unknown.toolbar.hinge == nil)
+        let single = model()
+        #expect(!single.toolbar.foldable && !single.toolbar.pose && single.toolbar.hinge == nil)
+        // A hinge on a non-foldable state never reaches the toolbar.
+        let stray = model(deviceState: SimulatorDeviceState(udid: Self.udid, status: .running, capabilities: ["fold"], hinge: 90))
+        #expect(stray.toolbar.hinge == nil && !stray.toolbar.pose)
     }
 
     @Test func dimmingFollowsBlockingOverlaysAndTheSheet() {
@@ -400,11 +413,12 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 2000)).width
     }
 
-    private func toolbar(_ layout: SimulatorToolbarLayout, title: String) -> some View {
+    private func toolbar(_ layout: SimulatorToolbarLayout, title: String, foldable: Bool = false) -> some View {
         let devices = [Self.device(.booted)]
         return SimulatorToolbar(
             label: .init(title: title, subtitle: "iOS 27.0"),
-            state: .init(home: true, lock: true, rotate: true, screenshot: true, controls: true), layout: layout,
+            state: .init(home: true, lock: true, rotate: true, screenshot: true, controls: true,
+                         foldable: foldable, pose: foldable, hinge: foldable ? 90 : nil), layout: layout,
             sections: .make(devices: devices, current: Self.udid), current: Self.udid, controlsShown: .constant(false),
             actions: Self.inert, onConfirmErase: {})
     }
@@ -414,13 +428,27 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
     @Test(arguments: [CGFloat(184), 213, 252])
     func theCompactToolbarFitsNarrowPanes(_ width: CGFloat) {
         for title in ["iPhone 17 Pro", "iPad Pro 13-inch (M5) with a very long name"] {
-            #expect(settledWidth(toolbar(.compact, title: title), offered: width) <= width)
+            for foldable in [false, true] {
+                #expect(settledWidth(toolbar(.compact, title: title, foldable: foldable), offered: width) <= width)
+            }
         }
+    }
+
+    /// Compact folds Pose into the overflow menu: a foldable compact toolbar is no wider than a single-screen one.
+    @Test func theCompactToolbarHasNoStandalonePoseButton() {
+        let plain = settledWidth(toolbar(.compact, title: "iPhone Duo"), offered: 184)
+        #expect(settledWidth(toolbar(.compact, title: "iPhone Duo", foldable: true), offered: 184) == plain)
+        // Wide: Pose adds a button (offered too little, each settles on its minimum).
+        let wide = settledWidth(toolbar(.wide, title: "iPhone Duo"), offered: 100)
+        #expect(settledWidth(toolbar(.wide, title: "iPhone Duo", foldable: true), offered: 100) > wide)
     }
 
     @Test func theWideToolbarFitsFromItsThreshold() {
         let width = CGFloat(SimulatorToolbarLayout.wideMinWidth) - 16
         #expect(settledWidth(toolbar(.wide, title: "iPhone 17 Pro"), offered: width) <= width)
+        let foldableWidth = CGFloat(SimulatorToolbarLayout.foldableWideMinWidth) - 16
+        #expect(settledWidth(toolbar(.wide, title: "iPhone Duo", foldable: true), offered: foldableWidth) <= foldableWidth,
+                "Pose fits from the foldable threshold")
         // The old failure: wide in the side region needs more than it gets.
         #expect(settledWidth(toolbar(.wide, title: "iPhone 17 Pro"), offered: 213) > 213)
     }
@@ -442,6 +470,19 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
             hosting.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
             hosting.layoutSubtreeIfNeeded()
         }
+    }
+
+    /// The Pose popover keeps its fixed 280 pt width for an unknown hinge, each pose and out-of-range/NaN ones (the three
+    /// localized pose buttons, slider and readout fit it), lays out with a positive height, and rendering sends no fold.
+    @Test(arguments: [nil as Double?, 0, 90, 180, 500, .nan])
+    func thePosePopoverKeepsItsWidthAndSendsNothingOnRender(hinge: Double?) {
+        var folds: [Double] = []
+        let popover = SimulatorPosePopover(hinge: hinge, fold: { folds.append($0) })
+        let size = NSHostingController(rootView: popover).sizeThatFits(in: CGSize(width: 2000, height: 2000))
+        #expect(size.width == 280, "\(size)")
+        #expect(size.height > 0)
+        #expect(settledWidth(popover, offered: 100) == size.width, "the pose row fits inside the fixed width")
+        #expect(folds.isEmpty)
     }
 
     @Test(arguments: [SimulatorScreenshotToastModel.Attach.idle, .attaching, .attached, .failed("No agent")])

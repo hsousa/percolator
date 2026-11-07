@@ -282,6 +282,8 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
         #expect(degrees == ["90", "180", "270", "0"])
         let reply = await ops.handle(request(9, "rotate", ["direction": "right"]))
         #expect(reply.result?["orientation"] == "landscapeRight")
+        // Single screen: the picture is the device rotation.
+        #expect(reply.result?["deviceDegrees"] == "90")
         #expect(await ops.handle(touch(10, "down", "0.600000", "0.594000")).ok)
         guard case let .touch(_, x, y, _) = provider.transport.events.last else {
             Issue.record("no touch")
@@ -327,7 +329,7 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
         let ops = table(provider)
         #expect(await ops.handle(WorkerRequest(id: 1, op: "hello")).result?["orientation"] == "portrait")
         let set = await ops.handle(request(2, "orientationSet", ["value": "landscapeLeft"]))
-        #expect(set.result == ["orientation": "landscapeLeft", "degrees": "270"])
+        #expect(set.result == ["orientation": "landscapeLeft", "degrees": "270", "deviceDegrees": "270"])
         #expect(await ops.handle(WorkerRequest(id: 3, op: "hello")).result?["orientation"] == "landscapeLeft")
         // Re-applying the same value still sends it (the daemon re-applies after a worker restart).
         #expect(await ops.handle(request(4, "orientationSet", ["value": "landscapeLeft"])).ok)

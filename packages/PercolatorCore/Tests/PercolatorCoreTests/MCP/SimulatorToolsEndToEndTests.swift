@@ -238,6 +238,9 @@ import Testing
             #expect(text?.args["keys"] == "return")
             #expect(await harness.callTool(id: 3, "simulator_button", arguments: #"{"button": "home"}"#).isError == false)
             #expect(await worker.requests.contains { $0.op == "button" && $0.args["name"] == "home" })
+            let folded = await harness.callTool(id: 5, "simulator_fold", arguments: #"{"angle": 90}"#)
+            #expect(folded.isError == true && folded.text == "This simulator can't be folded", "\(folded.text ?? "")")
+            #expect(await worker.requests.contains { $0.op == "fold" } == false)
             let launched = await harness.callTool(id: 4, "simulator_app", arguments: #"{"action": "launch", "value": "com.example.App"}"#)
             // The fake simctl routes no `launch`: its failure is the daemon's refusal, passed on.
             #expect(launched.isError == true)

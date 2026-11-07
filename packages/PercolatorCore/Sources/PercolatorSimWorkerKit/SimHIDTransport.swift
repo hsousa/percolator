@@ -191,6 +191,7 @@ struct XPCBridge: @unchecked Sendable {
         case .flag(let flag): return xpc_bool_create(flag)
         case .unsigned(let number): return xpc_uint64_create(number)
         case .real(let number): return xpc_double_create(number)
+        case .bytes(let data): return data.withUnsafeBytes { xpc_data_create($0.baseAddress ?? UnsafeRawPointer(bitPattern: 1)!, data.count) }
         case .map(let entries):
             let dictionary = xpc_dictionary_create(nil, nil, 0)
             for (key, entry) in entries { xpc_dictionary_set_value(dictionary, key, object(entry)) }
@@ -199,7 +200,7 @@ struct XPCBridge: @unchecked Sendable {
     }
 }
 
-/// One XPC connection to a guest dtuhidd feature (digitizer or keyboard). dtuhidd never replies, so `transmit` proves
+/// One XPC connection to a guest dtuhidd feature (digitizer, keyboard, vendor-defined hinge). dtuhidd never replies, so `transmit` proves
 /// only local transmission: a barrier (libxpc handed everything before it to the connection) plus no error event so far.
 final class GuestHIDLink: @unchecked Sendable {
     static let barrierWait: DispatchTimeInterval = .seconds(2)

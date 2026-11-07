@@ -44,6 +44,11 @@ public enum FrameworkLoader {
 public enum DeveloperDirectory {
     public static let timeout: Duration = .seconds(10)
 
+    /// `resolve()` once per process, shared by the op table, the helpers' runners and the fold screens (each resolving
+    /// on its own would run its own `xcode-select` inside `hello`, up to `timeout` each).
+    public static let shared: @Sendable () -> String = { once.value }
+    private static let once = Lazy<String>(resolve)
+
     public static func resolve() -> String {
         let runner = ProcessCommandRunner(developerDir: { "" })
         guard let result = try? runner.runBlocking("/usr/bin/xcode-select", ["-p"], timeout: timeout),

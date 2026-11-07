@@ -15,17 +15,28 @@ import Testing
         (200, .compact), (229, .compact), (268, .compact), (359.9, .compact), (360, .wide), (764, .wide),
     ])
     func toolbarLayoutFollowsTheWidth(_ width: Double, _ expected: SimulatorToolbarLayout) {
-        #expect(SimulatorToolbarLayout.make(width: width) == expected)
+        #expect(SimulatorToolbarLayout.make(width: width, foldable: false) == expected)
+    }
+
+    /// A foldable's toolbar carries Pose too, so it goes wide later (400); a single-screen one keeps 360.
+    @Test(arguments: [
+        (Double.nan, SimulatorToolbarLayout.compact), (.infinity, .compact), (229, .compact), (360, .compact),
+        (399.9, .compact), (400, .wide), (764, .wide),
+    ])
+    func aFoldableToolbarGoesWideFromItsOwnThreshold(_ width: Double, _ expected: SimulatorToolbarLayout) {
+        #expect(SimulatorToolbarLayout.make(width: width, foldable: true) == expected)
     }
 
     @Test func aDockedPanelTakesItsShareOfTheToolbarWidth() {
         #expect(SimulatorToolbarLayout.toolbarWidth(paneWidth: 764, docked: false, dockedWidth: 300) == 764)
         #expect(SimulatorToolbarLayout.toolbarWidth(paneWidth: 764, docked: true, dockedWidth: 300) == 463)
-        // Docked starts at 640: its picture column (339) is still compact until the pane is 661 wide.
-        #expect(SimulatorToolbarLayout.make(width: SimulatorToolbarLayout.toolbarWidth(paneWidth: 640, docked: true, dockedWidth: 300))
-                == .compact)
-        #expect(SimulatorToolbarLayout.make(width: SimulatorToolbarLayout.toolbarWidth(paneWidth: 661, docked: true, dockedWidth: 300))
-                == .wide)
+        // Docked starts at 640: its picture column (339) is still compact until the pane is 661 wide (701 on a foldable).
+        func layout(_ pane: Double, foldable: Bool) -> SimulatorToolbarLayout {
+            .make(width: SimulatorToolbarLayout.toolbarWidth(paneWidth: pane, docked: true, dockedWidth: 300), foldable: foldable)
+        }
+        #expect(layout(640, foldable: false) == .compact && layout(660, foldable: false) == .compact)
+        #expect(layout(661, foldable: false) == .wide)
+        #expect(layout(700, foldable: true) == .compact && layout(701, foldable: true) == .wide)
     }
 
     @Test func pickerGroupsBootedFirstAndGatesShutDownAndErase() {
@@ -231,5 +242,109 @@ import Testing
         let orphan = TabPresentation(surface: .simulator(tab), session: gone)
         #expect(orphan.title == "Simulator")
         #expect(orphan.symbol == "iphone")
+    }
+
+    // MARK: Pose (#293)
+
+    @Test func theToolbarHidesPoseUnlessTheDeviceIsFoldable() {
+        let device = Self.device("A", .booted)
+        for foldable in [nil, false] as [Bool?] {
+            let state = SimulatorDeviceState(udid: "A", status: .running, capabilities: ["hid", "rotation", "fold"], foldable: foldable)
+            #expect(SimulatorToolbarState.make(device: device, state: state, attached: true).foldable == false)
+        }
+        let old = SimulatorDeviceState(udid: "A", status: .running, capabilities: ["hid", "rotation"])
+        #expect(SimulatorToolbarState.make(device: device, state: old, attached: true).foldable == false)
+    }
+
+    @Test func poseNeedsTheFoldCapabilityARunningWorkerAndAnAttachment() {
+        let device = Self.device("A", .booted)
+        let duo = SimulatorDeviceState(udid: "A", status: .running, capabilities: ["fold", "hid"], foldable: true, hinge: 90)
+        let live = SimulatorToolbarState.make(device: device, state: duo, attached: true)
+        #expect(live.foldable && live.pose && live.hinge == 90)
+        #expect(!SimulatorToolbarState.make(device: device, state: duo, attached: false).pose)
+        var fused = duo; fused.status = .fused
+        #expect(SimulatorToolbarState.make(device: device, state: fused, attached: true).foldable)
+        #expect(!SimulatorToolbarState.make(device: device, state: fused, attached: true).pose)
+        var noCapability = duo; noCapability.capabilities = ["hid"]
+        #expect(!SimulatorToolbarState.make(device: device, state: noCapability, attached: true).pose)
+        #expect(!SimulatorToolbarState.make(device: Self.device("A", .shutdown), state: duo, attached: true).pose)
+    }
+
+    @Test func aSingleScreenToolbarStateIsUnchanged() {
+        let state = SimulatorDeviceState(udid: "A", status: .running, capabilities: ["hid", "rotation"])
+        let toolbar = SimulatorToolbarState.make(device: Self.device("A", .booted), state: state, attached: true)
+        #expect(toolbar == SimulatorToolbarState(home: true, lock: true, rotate: true, screenshot: true, controls: true))
+    }
+
+    @Test func posesHaveTheirAnglesAndIdentifiers() {
+        #expect(SimulatorPose.allCases.map(\.angle) == [0, 90, 180])
+        #expect(SimulatorPose.allCases.map(\.identifier) == ["simulator-pose-closed", "simulator-pose-half", "simulator-pose-open"])
+    }
+
+    @Test(arguments: [(nil as Double?, nil as SimulatorPose?), (0.5, .closed), (89, .half), (91, .half), (179.5, .open), (45, nil), (.nan, nil)])
+    func theNearestPoseIsWithinOneDegree(hinge: Double?, expected: SimulatorPose?) {
+        #expect(SimulatorPose.nearest(hinge: hinge) == expected)
+    }
+
+    @Test func clampKeepsTheSliderInRange() {
+        #expect(SimulatorPose.clamp(-5) == 0 && SimulatorPose.clamp(500) == 180 && SimulatorPose.clamp(.nan) == 180)
+        #expect(SimulatorPose.clamp(.infinity) == 180 && SimulatorPose.clamp(-.infinity) == 0 && SimulatorPose.clamp(42) == 42)
+        #expect(SimulatorPose.clamp(-0.0).sign == .plus)
+    }
+
+    @Test func theReadoutRoundsToWholeDegrees() {
+        #expect(SimulatorPose.readout(90.4) == "90°" && SimulatorPose.readout(nil) == "–")
+    }
+
+    @Test func theSliderShowsTheHingeWithoutAGesture() {
+        let slider = SimulatorPoseSlider()
+        #expect(slider.displayed(hinge: 42) == 42)
+        #expect(slider.displayed(hinge: nil) == 180, "unknown hinge reads open")
+        #expect(slider.displayed(hinge: .nan) == 180)
+        #expect(slider.displayed(hinge: 500) == 180 && slider.displayed(hinge: -3) == 0)
+    }
+
+    @Test func aDragShowsItsValueAndSendsOnceOnRelease() {
+        var slider = SimulatorPoseSlider()
+        slider.begin()
+        let first = slider.change(30), second = slider.change(20)
+        #expect(!first && !second, "a drag never schedules a send")
+        #expect(slider.displayed(hinge: 180) == 20, "the drag's value wins over the hinge")
+        let sent = slider.commit(), again = slider.commit()
+        #expect(sent == 20)
+        #expect(again == nil, "one send per gesture")
+        #expect(slider.displayed(hinge: 180) == 180)
+    }
+
+    @Test func aRefusedFoldLeavesTheHingeSoTheSliderReturnsToIt() {
+        var slider = SimulatorPoseSlider()
+        slider.begin()
+        _ = slider.change(0)
+        let sent = slider.commit()
+        #expect(sent == 0)
+        // The daemon refused: the hinge stays 180, and so does the display.
+        #expect(slider.displayed(hinge: 180) == 180)
+        #expect(SimulatorPose.readout(slider.displayed(hinge: 180)) == "180°")
+    }
+
+    @Test func aKeyboardStepAsksForADebouncedSend() {
+        var slider = SimulatorPoseSlider()
+        let first = slider.change(179), second = slider.change(178)
+        #expect(first && second, "no drag: the caller debounces")
+        #expect(slider.displayed(hinge: 180) == 178, "steps build on the pending value")
+        let sent = slider.commit()
+        #expect(sent == 178)
+        #expect(slider.displayed(hinge: 90) == 90)
+    }
+
+    @Test func aReleaseWithoutAChangeSendsNothingAndResetDrops() {
+        var slider = SimulatorPoseSlider()
+        slider.begin()
+        let sent = slider.commit()
+        #expect(sent == nil)
+        _ = slider.change(.nan)
+        #expect(slider.pending == 180, "NaN clamps")
+        slider.reset()
+        #expect(slider == SimulatorPoseSlider())
     }
 }

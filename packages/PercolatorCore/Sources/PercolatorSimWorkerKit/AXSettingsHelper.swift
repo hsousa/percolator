@@ -36,6 +36,51 @@ public struct SDKIdentity: Sendable, Equatable {
     }
 }
 
+/// The SDK identity: resolved once and cached on success (concurrent callers share one resolution); a failure is kept
+/// (`state.error`) and retried by the next `resolve()`.
+public final class SDKResolver: @unchecked Sendable {
+    private let runner: any CommandRunning
+    private let lock = NSLock()
+    private var resolved: SDKIdentity?
+    private var running: Task<SDKIdentity, any Error>?
+    private var failure: String?
+
+    public init(runner: any CommandRunning) { self.runner = runner }
+
+    /// The cached identity and the last failure since it (nil, nil = never tried).
+    var state: (sdk: SDKIdentity?, error: String?) { lock.withLock { (resolved, failure) } }
+
+    public func resolve() async throws -> SDKIdentity {
+        let task: Task<SDKIdentity, any Error> = lock.withLock {
+            if let resolved { return Task { resolved } }
+            if let running { return running }
+            let created = Task {
+                do {
+                    let identity = try await SDKIdentity.resolve(runner: self.runner)
+                    self.finish(.success(identity))
+                    return identity
+                } catch {
+                    self.finish(.failure(error))
+                    throw error
+                }
+            }
+            running = created
+            return created
+        }
+        return try await task.value
+    }
+
+    private func finish(_ result: Result<SDKIdentity, any Error>) {
+        lock.withLock {
+            running = nil
+            switch result {
+            case .success(let identity): resolved = identity; failure = nil
+            case .failure(let error): failure = "\(error)"
+            }
+        }
+    }
+}
+
 public struct AXSettingsError: Error, Equatable, CustomStringConvertible {
     public var description: String
     public init(_ description: String) { self.description = description }
@@ -86,15 +131,14 @@ public final class AXSettingsHelper: @unchecked Sendable {
     private let lock = NSLock()
     private var inFlight: [String: Build] = [:]
     private var failures: [String: (error: AXSettingsError, at: ContinuousClock.Instant)] = [:]
-    private var sdk: SDKIdentity?
-    private var sdkTask: Task<SDKIdentity, any Error>?
-    private var sdkError: String?
+    private let sdkResolver: SDKResolver
     private var background: Task<Void, Never>?
 
     public init(
         runner: any CommandRunning, cacheDirectory: URL, source: String = AXSettingsSource.text,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
+        self.sdkResolver = SDKResolver(runner: runner)
         self.runner = runner
         self.cacheDirectory = cacheDirectory
         self.source = source
@@ -107,7 +151,7 @@ public final class AXSettingsHelper: @unchecked Sendable {
 
     /// Production wiring: real runner, per-user cache dir `~/Library/Caches/Percolator/sim-ax-settings`.
     public static func live(
-        developerDir: @escaping @Sendable () -> String = DeveloperDirectory.resolve,
+        developerDir: @escaping @Sendable () -> String = DeveloperDirectory.shared,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> AXSettingsHelper {
         AXSettingsHelper(runner: ProcessCommandRunner(developerDir: developerDir), cacheDirectory: liveCacheDirectory(environment))
@@ -129,7 +173,8 @@ public final class AXSettingsHelper: @unchecked Sendable {
     }
 
     private func reasonLocked() -> String? {
-        guard let sdk else { return sdkError ?? "iphonesimulator SDK not resolved" }
+        let resolution = sdkResolver.state
+        guard let sdk = resolution.sdk else { return resolution.error ?? "iphonesimulator SDK not resolved" }
         if let failure = activeFailure(key: cacheKey(for: sdk)) { return failure.description }
         return nil
     }
@@ -157,35 +202,7 @@ public final class AXSettingsHelper: @unchecked Sendable {
 
     /// The SDK identity: resolved once and cached on success (concurrent callers share one resolution); failures are
     /// not cached, the next call tries again.
-    public func resolveSDK() async throws -> SDKIdentity {
-        let task: Task<SDKIdentity, any Error> = lock.withLock {
-            if let sdk { return Task { sdk } }
-            if let existing = sdkTask { return existing }
-            let created = Task {
-                do {
-                    let resolved = try await SDKIdentity.resolve(runner: self.runner)
-                    self.finishSDK(.success(resolved))
-                    return resolved
-                } catch {
-                    self.finishSDK(.failure(error))
-                    throw error
-                }
-            }
-            sdkTask = created
-            return created
-        }
-        return try await task.value
-    }
-
-    private func finishSDK(_ result: Result<SDKIdentity, any Error>) {
-        lock.withLock {
-            sdkTask = nil
-            switch result {
-            case .success(let resolved): sdk = resolved; sdkError = nil
-            case .failure(let error): sdkError = "\(error)"
-            }
-        }
-    }
+    public func resolveSDK() async throws -> SDKIdentity { try await sdkResolver.resolve() }
 
     /// Caller holds `lock`. Expired entries are dropped.
     private func activeFailure(key: String) -> AXSettingsError? {
@@ -329,7 +346,7 @@ public final class AXSettingsHelper: @unchecked Sendable {
 
     public func set(udid: String, key: String, value: String) async throws -> [String: String] {
         let key = try Self.validated(key: key, value: value)
-        let result = try await spawn(udid: udid, ["set", key.rawValue, value])
+        let result = try await run(udid: udid, ["set", key.rawValue, value])
         guard result[key.rawValue] == value else {
             throw AXSettingsError("setting did not apply: \(key.rawValue) is \(result[key.rawValue] ?? "unreported"), expected \(value)")
         }
@@ -338,11 +355,11 @@ public final class AXSettingsHelper: @unchecked Sendable {
 
     public func get(udid: String, key: String) async throws -> [String: String] {
         let key = try Self.validated(key: key, value: nil)
-        return try await spawn(udid: udid, ["get", key.rawValue])
+        return try await run(udid: udid, ["get", key.rawValue])
     }
 
     public func status(udid: String) async throws -> [String: String] {
-        try await spawn(udid: udid, ["status"])
+        try await run(udid: udid, ["status"])
     }
 
     static func validated(key rawKey: String, value: String?) throws -> AXSettingsKey {
@@ -358,13 +375,14 @@ public final class AXSettingsHelper: @unchecked Sendable {
         UUID(uuidString: text) != nil && text.count == 36
     }
 
-    private func spawn(udid: String, _ command: [String]) async throws -> [String: String] {
+    /// `xcrun simctl spawn <udid> <helper> <command…>` (helper built first); stdout `key=value` lines.
+    func run(udid: String, _ command: [String], timeout: Duration = AXSettingsHelper.spawnTimeout) async throws -> [String: String] {
         guard Self.isUDID(udid) else { throw AXSettingsError("invalid simulator udid") }
         let sdk = try await resolveSDK()
         let helper = try await ensureBuilt(sdk: sdk)
         let result: CommandResult
         do {
-            result = try await runner.run(Self.xcrun, ["simctl", "spawn", udid, helper.path] + command, timeout: Self.spawnTimeout)
+            result = try await runner.run(Self.xcrun, ["simctl", "spawn", udid, helper.path] + command, timeout: timeout)
         } catch {
             throw AXSettingsError("accessibility helper failed: \(error)")
         }

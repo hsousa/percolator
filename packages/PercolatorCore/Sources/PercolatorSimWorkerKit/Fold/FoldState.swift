@@ -1,0 +1,130 @@
+import Foundation
+
+/// What the worker knows about a foldable's screens. One per `WorkerOpTable` (shared by the frame source, the HID
+/// controller, the accessibility op and the fold ops). Everything stays inert (main-class display, tracked rotation,
+/// target 0) until a look finds two screens.
+public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
+    public struct Snapshot: Sendable, Equatable {
+        public var screens: [FoldScreen] = []
+        public var lit: FoldScreen?
+        /// The lit screen's own content orientation.
+        public var orientation: DeviceOrientation?
+        public var hinge: Double?
+        /// The guest's own device orientation for the cover (`GuestPose`): the closed cover's content never turns, this does.
+        public var coverPose: DeviceOrientation?
+        public init() {}
+    }
+
+    private let lock = NSLock()
+    private var current = Snapshot()
+    private var rotateHook: (@Sendable () async -> Void)?
+    private var followHook: (@Sendable () async -> Void)?
+    private var orientationHook: (@Sendable (String, DeviceOrientation) async throws -> Void)?
+    private var lastFollow: ContinuousClock.Instant?
+    private var following = false
+    private var poseHoldUntil: ContinuousClock.Instant?
+
+    /// How long after our own rotate a pose read that started earlier is ignored (the guest logs the new pose within
+    /// milliseconds; a read already running would still return the old one).
+    public static let poseHold: Duration = .milliseconds(1500)
+
+    /// Our own rotate turned the lit cover to `pose`: the next reply and touch use it at once, without waiting for the
+    /// guest log. Reads that started before the hold ends cannot overwrite it.
+    public func coverRotated(to pose: DeviceOrientation, now: ContinuousClock.Instant = .now) {
+        lock.withLock {
+            current.coverPose = pose
+            poseHoldUntil = now + Self.poseHold
+        }
+    }
+
+    /// Stores the cover pose a log read found; ignored when the read started inside a rotate's hold.
+    func applyPoseRead(_ pose: DeviceOrientation?, startedAt start: ContinuousClock.Instant) {
+        lock.withLock {
+            if let poseHoldUntil, start < poseHoldUntil { return }
+            current.coverPose = pose
+        }
+    }
+
+    /// Minimum time between two `followLitScreen` looks (each samples the screens' pixels).
+    public static let followInterval: Duration = .milliseconds(500)
+
+    public init() {}
+
+    public var snapshot: Snapshot { lock.withLock { current } }
+
+    public func update(_ change: (inout Snapshot) -> Void) { lock.withLock { change(&current) } }
+
+    public var isFoldable: Bool { snapshot.screens.count >= 2 }
+
+    /// What the picture shows: the lit screen's own orientation (it follows a rotate: the guest app adapts), the tracked
+    /// device rotation until a screen has been read.
+    static func shown(screen: DeviceOrientation?, tracked: DeviceOrientation) -> DeviceOrientation { screen ?? tracked }
+
+    /// What a touch needs, from ONE snapshot: a foldable's lit-screen orientation when known (else the tracked
+    /// rotation) and the digitizer target.
+    public func touchContext(tracked: DeviceOrientation) -> (orientation: DeviceOrientation, target: UInt64) {
+        let snapshot = snapshot
+        guard snapshot.screens.count >= 2 else { return (tracked, 0) }
+        return (Self.shown(snapshot, tracked: tracked), TouchTarget.value(for: snapshot.lit))
+    }
+
+    /// The closed cover shows the guest's own pose for it when known (its content never turns); every other case is
+    /// `shown(screen:tracked:)`.
+    static func shown(_ snapshot: Snapshot, tracked: DeviceOrientation) -> DeviceOrientation {
+        if snapshot.lit?.isMain == true, let pose = snapshot.coverPose { return pose }
+        return shown(screen: snapshot.orientation, tracked: tracked)
+    }
+
+    /// What a rotate turns from: the cover's real pose when known (the tracked rotation goes stale when the hinge or
+    /// Device Hub move it), else the tracked rotation.
+    public func rotationBase(tracked: DeviceOrientation) -> DeviceOrientation {
+        let snapshot = snapshot
+        guard snapshot.screens.count >= 2, snapshot.lit?.isMain == true, let pose = snapshot.coverPose else { return tracked }
+        return pose
+    }
+
+    /// What the picture shows on a foldable (`shown`), else the tracked rotation.
+    public func effectiveOrientation(tracked: DeviceOrientation) -> DeviceOrientation {
+        touchContext(tracked: tracked).orientation
+    }
+
+    public var touchTarget: UInt64 { touchContext(tracked: .portrait).target }
+
+    /// Re-reads the lit screen's orientation after a rotate (set by `withFold`).
+    public var afterRotate: (@Sendable () async -> Void)? {
+        get { lock.withLock { rotateHook } }
+        set { lock.withLock { rotateHook = newValue } }
+    }
+
+    /// How a foldable is rotated (set by `withFold`: the guest vendor event, not the Purple port). nil = Purple.
+    public var orientationSender: (@Sendable (String, DeviceOrientation) async throws -> Void)? {
+        get { lock.withLock { orientationHook } }
+        set { lock.withLock { orientationHook = newValue } }
+    }
+
+    /// The look `followLitScreen` runs (set by `withFold`: the tracker's refresh).
+    public var follower: (@Sendable () async -> Void)? {
+        get { lock.withLock { followHook } }
+        set { lock.withLock { followHook = newValue } }
+    }
+
+    /// One look at most every `followInterval`, one at a time; only on a foldable (a look found two screens).
+    public func followLitScreen() async {
+        let now = ContinuousClock.now
+        let hook: (@Sendable () async -> Void)? = lock.withLock {
+            guard current.screens.count >= 2, !following, let followHook else { return nil }
+            if let lastFollow, now - lastFollow < Self.followInterval { return nil }
+            following = true
+            lastFollow = now
+            return followHook
+        }
+        guard let hook else { return }
+        await hook()
+        lock.withLock { following = false }
+    }
+
+    public func litScreenID() -> UInt32? {
+        let snapshot = snapshot
+        return snapshot.screens.count >= 2 ? snapshot.lit?.id : nil
+    }
+}

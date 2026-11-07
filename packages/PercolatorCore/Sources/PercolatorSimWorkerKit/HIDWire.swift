@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 
 // Pure wire builders for the live HID transport: no libxpc, no mach calls, testable byte for byte.
 // Field names, message kinds and codes: idb `FBSimulatorDTUHIDTransport` + its wire models (MIT, Meta Platforms).
@@ -11,6 +12,7 @@ enum XPCValue: Equatable, Sendable {
     case flag(Bool)
     case unsigned(UInt64)
     case real(Double)
+    case bytes(Data)
     case map([String: XPCValue])
 }
 
@@ -34,6 +36,8 @@ enum DigitizerWire {
         switch event {
         case let .touch(phase, x, y, _):
             [touch(phase, x: x, y: y)]
+        case let .screenTouch(phase, x, y, target):
+            [touch(phase, x: x, y: y, target: target)]
         case .button(let button):
             [press(button, down: true), press(button, down: false)]
         case .orientation, .keys:
@@ -43,14 +47,14 @@ enum DigitizerWire {
 
     /// `x`, `y`: normalised 0…1 in the PORTRAIT frame. The digitizer knows only began (0), moved (1) and ended (2):
     /// `cancel` is sent as ended.
-    static func touch(_ phase: TouchPhase, x: Double, y: Double) -> XPCValue {
+    static func touch(_ phase: TouchPhase, x: Double, y: Double, target: UInt64 = 0) -> XPCValue {
         let stage: UInt64 = switch phase {
         case .down: 0
         case .move: 1
         case .up, .cancel: 2
         }
         let point = XPCValue.map(["x": .real(x), "y": .real(y)])
-        return envelope(featureIdentifier, "IndigoDigitizerEvent", ["eventType": .unsigned(stage), "target": .unsigned(0), "edge": .unsigned(0),
+        return envelope(featureIdentifier, "IndigoDigitizerEvent", ["eventType": .unsigned(stage), "target": .unsigned(target), "edge": .unsigned(0),
                                                  "pointOne": point])
     }
 

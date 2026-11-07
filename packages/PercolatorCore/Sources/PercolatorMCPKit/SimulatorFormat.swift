@@ -84,6 +84,13 @@ enum SimulatorFormat {
         String(format: "%.3f", value.isFinite ? value : 0)
     }
 
+    /// A short number for degrees: whole values without decimals (`180`), else up to 3 decimals trimmed (`42.5`).
+    static func degrees(_ value: Double) -> String {
+        var text = number(value)
+        while text.contains("."), text.hasSuffix("0") || text.hasSuffix(".") { text.removeLast() }
+        return text
+    }
+
     private static func clamped(_ value: Double) -> Double {
         value.isFinite ? min(max(value, 0), 1) : 0
     }

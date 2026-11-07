@@ -15,6 +15,7 @@ import PercolatorProtocol
     static let simulatorToolNames = [
         "simulator_list", "simulator_open", "simulator_close", "simulator_screenshot", "simulator_tap", "simulator_swipe",
         "simulator_type", "simulator_button", "simulator_ui_tree", "simulator_settings", "simulator_app",
+        "simulator_fold",
     ]
 
     private static func context(_ devices: [SimulatorDevice] = [booted, off]) async -> FakeToolContext {
@@ -26,12 +27,12 @@ import PercolatorProtocol
     // MARK: tools/list
 
     @Test(.timeLimit(.minutes(1)))
-    func toolsListHasTheBrowserAndElevenSimulatorToolsWithUniqueNames() async throws {
+    func toolsListHasTheBrowserAndTwelveSimulatorToolsWithUniqueNames() async throws {
         let harness = MCPHarness(context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         let names = tools.compactMap { $0["name"]?.stringValue }
         #expect(names == ["browser_open", "browser_list", "browser_close"] + Self.simulatorToolNames)
-        #expect(Set(names).count == 14)
+        #expect(Set(names).count == 15)
         for tool in tools {
             let name = tool["name"]?.stringValue ?? "?"
             #expect((tool["description"]?.stringValue ?? "").count > 40, "\(name)")
@@ -49,6 +50,8 @@ import PercolatorProtocol
         #expect(try tool("simulator_button")["inputSchema"]?["properties"]?["button"]?["enum"] == .array([.string("home"), .string("lock")]))
         #expect(try tool("simulator_app")["inputSchema"]?["properties"]?["action"]?["enum"]
             == .array([.string("launch"), .string("terminate"), .string("openURL")]))
+        #expect(try tool("simulator_fold")["inputSchema"]?["properties"]?["pose"]?["enum"]
+            == .array([.string("open"), .string("half"), .string("closed")]))
         #expect(try tool("simulator_tap")["inputSchema"]?["required"] == .array([.string("x"), .string("y")]))
         #expect(try tool("simulator_tap")["inputSchema"]?["properties"]?["x"]?["maximum"] == .number(1))
         #expect(try tool("simulator_swipe")["inputSchema"]?["properties"]?["durationMs"]?["maximum"] == .number(5000))
@@ -64,6 +67,88 @@ import PercolatorProtocol
         #expect(ToolRegistry.simulator().tools.map(\.name) == Self.simulatorToolNames)
         #expect(ToolRegistry.all().tools.count == ToolRegistry.browser().tools.count + ToolRegistry.simulator().tools.count)
         #expect(MCPLaunch.registry.tools.map(\.name) == ToolRegistry.all().tools.map(\.name))
+    }
+
+    // MARK: fold
+
+    @Test(.timeLimit(.minutes(1)))
+    func foldByPoseAndByAngleReachTheContext() async {
+        let context = await Self.context()
+        let harness = MCPHarness(context: context)
+        let open = await harness.callTool(id: 1, "simulator_fold", arguments: #"{"pose": "open"}"#)
+        #expect(open.isError == false && open.text == "Folded AAAA-1 to 180° (open).")
+        let half = await harness.callTool(id: 2, "simulator_fold", arguments: #"{"pose": "half", "udid": "AAAA-1"}"#)
+        #expect(half.text == "Folded AAAA-1 to 90° (half).")
+        let angle = await harness.callTool(id: 3, "simulator_fold", arguments: #"{"angle": 42.5}"#)
+        #expect(angle.text == "Folded AAAA-1 to 42.5°.")
+        #expect(await context.deviceCalls == [.fold("AAAA-1", 180), .fold("AAAA-1", 90), .fold("AAAA-1", 42.5)])
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        "{}", #"{"pose": "open", "angle": 90}"#, #"{"pose": "tent"}"#, #"{"pose": "Open"}"#, #"{"pose": 1}"#,
+        #"{"angle": -1}"#, #"{"angle": 181}"#, #"{"angle": "90"}"#, #"{"angle": true}"#, #"{"angle": [90]}"#, #"{"angle": null}"#,
+        #"{"angle": 90, "extra": 1}"#, #"{"angle": 90, "udid": "a b"}"#, #"{"angle": 90, "udid": ""}"#, #"{"pose": "open", "udid": 5}"#,
+    ])
+    func badFoldArgumentsAreToolErrorsAndNeverReachTheDaemon(arguments: String) async {
+        let context = await Self.context()
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_fold", arguments: arguments)
+        #expect(result.isError == true, "\(arguments)")
+        #expect(await context.simulatorCalls.isEmpty, "\(arguments)")
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func foldNeedsExactlyOneOfPoseOrAngle() async {
+        let harness = MCPHarness(context: await Self.context())
+        let both = await harness.callTool(id: 1, "simulator_fold", arguments: #"{"pose": "open", "angle": 90}"#)
+        let neither = await harness.callTool(id: 2, "simulator_fold")
+        #expect(both.text == "pass exactly one of pose or angle")
+        #expect(neither.text == "pass exactly one of pose or angle")
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [(0.0, "0"), (180.0, "180")])
+    func foldAngleBoundsAreAccepted(angle: Double, text: String) async {
+        let context = await Self.context()
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_fold", arguments: "{\"angle\": \(text)}")
+        #expect(result.text == "Folded AAAA-1 to \(text)°.")
+        #expect(await context.deviceCalls == [.fold("AAAA-1", angle)])
+        await harness.finish()
+    }
+
+    /// `-0` would print "-0°" and reach the worker as "-0.000" (refused: no sign): it is sent as `0`.
+    @Test(.timeLimit(.minutes(1)), arguments: ["-0", "-0.0"])
+    func aNegativeZeroAngleIsSentAsZero(json: String) async {
+        let context = await Self.context()
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_fold", arguments: "{\"angle\": \(json)}")
+        #expect(result.text == "Folded AAAA-1 to 0°.")
+        let calls = await context.deviceCalls
+        if case .fold(_, let sent)? = calls.first { #expect(sent.sign == .plus) } else { Issue.record("no fold sent") }
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFoldRefusalIsTheToolsErrorText() async {
+        let context = await Self.context()
+        await context.failNextSimulatorCall(ToolError("This simulator can't be folded"))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_fold", arguments: #"{"pose": "closed", "udid": "AAAA-1"}"#)
+        #expect(result.isError == true && result.text == "This simulator can't be folded")
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func foldWithSeveralBootedSimulatorsListsThemAndSendsNothing() async {
+        let context = await Self.context([Self.booted, Self.alsoBooted])
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_fold", arguments: #"{"pose": "open"}"#)
+        #expect(result.isError == true && result.text?.contains("2 simulators are booted") == true)
+        #expect(await context.deviceCalls.isEmpty)
+        await harness.finish()
     }
 
     // MARK: list and device resolution

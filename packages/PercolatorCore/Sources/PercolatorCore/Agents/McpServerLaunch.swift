@@ -27,7 +27,8 @@ struct McpServerLaunch: Sendable, Hashable {
         app or opens a URL, `simulator_ui_tree` lists the on-screen elements with tap coordinates (cheaper than \
         `simulator_screenshot`), `simulator_tap`, `simulator_swipe`, `simulator_type` and `simulator_button` act on the \
         screen (coordinates are fractions 0-1 of the screen, origin top left), `simulator_settings` changes appearance, \
-        text size, accessibility or location, and `simulator_close` shuts the device down.
+        text size, accessibility or location, `simulator_fold` folds a foldable (iPhone Duo), and `simulator_close` shuts \
+        the device down.
         """
     /// What an agent launch is told: browser, then simulator.
     static let toolsHint = browserHint + "\n\n" + simulatorHint

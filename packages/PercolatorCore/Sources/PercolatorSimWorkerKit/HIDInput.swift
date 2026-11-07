@@ -51,6 +51,8 @@ public enum HIDButton: String, Sendable { case home, lock }
 /// the keyboard feature (never leaves a key held).
 public enum HIDEvent: Equatable, Sendable {
     case touch(TouchPhase, x: Double, y: Double, pointer: Int)
+    /// A touch on a non-main screen (`TouchTarget`): coordinates normalised 0-1 in that screen's PORTRAIT frame.
+    case screenTouch(TouchPhase, x: Double, y: Double, target: UInt64)
     case button(HIDButton)
     case orientation(DeviceOrientation)
     case keys([KeyStroke])

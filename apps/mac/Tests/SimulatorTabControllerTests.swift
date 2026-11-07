@@ -37,6 +37,7 @@ private actor Gate {
     func shutdown() async throws { try record("shutdown") }
     func erase() async throws { try record("erase") }
     func rotate() async throws { try record("rotate") }
+    func fold(angle: Double) async throws { try record("fold \(angle)") }
     func press(_ button: SimulatorButton) async throws { try record("press \(button.rawValue)") }
     func set(_ setting: SimulatorSetting, value: String) async throws { try record("set \(setting.rawValue) \(value)") }
     func recover() async throws { try record("recover") }
@@ -196,6 +197,34 @@ private actor Gate {
         actions.shutDown()
         #expect(await HostScopeFixtures.eventually { box.value.reports.count == 1 })
         tab.hide()
+    }
+
+    @Test func foldForwardsTheAngle() async {
+        let device = FakeDevice()
+        let tab = controller(device: device)
+        tab.show(udid: "A")
+        tab.actions.fold(90)
+        #expect(await HostScopeFixtures.eventually { device.calls.contains("fold 90.0") })
+        tab.hide()
+    }
+
+    @Test func foldRefusalReachesTheAlert() async {
+        let box = Box()
+        let device = FakeDevice()
+        let tab = controller(box: box, device: device)
+        tab.show(udid: "A")
+        device.failure = ProtocolError(code: .simulatorUnavailable, message: "This simulator can't be folded")
+        tab.actions.fold(0)
+        #expect(await HostScopeFixtures.eventually { box.value.reports.count == 1 })
+        #expect(box.value.reports.first?.contains("folded") == true)
+        tab.hide()
+    }
+
+    @Test func foldWithoutALeaseDoesNothing() {
+        let device = FakeDevice()
+        let tab = controller(device: device)
+        tab.actions.fold(90)
+        #expect(device.calls.isEmpty)
     }
 
     @Test func pickSelectsOrBootsThenSelects() async {

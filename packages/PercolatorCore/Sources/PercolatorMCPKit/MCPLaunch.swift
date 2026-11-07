@@ -45,6 +45,7 @@ struct UnavailableContext: ToolContext {
     }
     func simulatorText(udid: String, text: String, keys: [String]) async throws { throw ToolError(message) }
     func simulatorButton(udid: String, name: SimulatorButton) async throws { throw ToolError(message) }
+    func simulatorFold(udid: String, angle: Double) async throws { throw ToolError(message) }
     func simulatorUITree(udid: String) async throws -> SimulatorUITree { throw ToolError(message) }
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws { throw ToolError(message) }
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws { throw ToolError(message) }

@@ -172,7 +172,7 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot, .simulatorRecover, .simulatorButton, .simulatorRotate, .simulatorErase,
-                .simulatorUITree, .simulatorApp, .simulatorText:
+                .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
@@ -309,14 +309,15 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// A scoped connection's `simulator.*` (#291): list, boot, shutdown, attach, detach, input, button, control,
-    /// screenshot, uiTree, app, text, openTab, each naming the scope's session. A screenshot's `attachTo` agent must be in
-    /// that session too (tool connections skip the read loop's `simulatorRefusal`). Subscribe/unsubscribe (server
+    /// screenshot, uiTree, app, text, fold, openTab, each naming the scope's session. A screenshot's `attachTo` agent must
+    /// be in that session too (tool connections skip the read loop's `simulatorRefusal`). Subscribe/unsubscribe (server
     /// streams), recover, rotate, erase, setTabDevice stay denied.
     private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
         guard request.simulatorSessionID == scope.sessionID else { return false }
         switch request {
         case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorInput, .simulatorButton,
-             .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorOpenTab:
+             .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold,
+             .simulatorOpenTab:
             return true
         case .simulatorScreenshot(let params):
             guard let agent = params.attachTo else { return true }
@@ -361,6 +362,7 @@ public struct RequestHandler: RequestHandling {
         case .simulatorUITree(let params):
             return .simulatorUITree(try await simulators.uiTree(params, connection: connection ?? SimulatorService.noConnection))
         case .simulatorText(let params): try await simulators.text(params, connection: connection ?? SimulatorService.noConnection)
+        case .simulatorFold(let params): try await simulators.fold(params, connection: connection ?? SimulatorService.noConnection)
         case .simulatorApp(let params): try await simulators.app(params)
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator request"))
         }

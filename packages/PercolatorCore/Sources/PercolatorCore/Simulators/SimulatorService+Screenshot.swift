@@ -1,0 +1,86 @@
+import Foundation
+import PercolatorProtocol
+
+extension SimulatorService {
+    private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+    /// `simctl io <udid> screenshot --type=png --display=<display> <file>`: Xcode 27's simctl ignores the documented `-`
+    /// (stdout) target and writes a file named `-` into its cwd, so the PNG goes to a file in a private 0700 temp dir that
+    /// is read back and removed. A display is always named: foldables (iPhone Duo) have two and simctl refuses to pick one
+    /// ("Cannot choose between 2 displays"). `primary` (the main screen; a foldable's cover, 1398x2034), or `primary-1`
+    /// (the inner 2007x2853) while the attached foldable's worker last reported the inner screen lit.
+    func screenshot(_ params: SimulatorScreenshotParams) async throws -> SimulatorScreenshot {
+        try validator(params.udid)
+        let display = folds[params.udid]?.screenshotDisplay ?? "primary"
+        let directory = try await Self.makePrivateDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = directory.appending(path: "screenshot.png")
+        let arguments = ["io", params.udid, "screenshot", "--type=png", "--display=\(display)", target.path]
+        do { _ = try await simctl.run(arguments) } catch is CancellationError {
+            throw CancellationError()
+        } catch SimctlError.outputTooLarge {
+            throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
+        } catch {
+            throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
+        }
+        let png = try await Self.readCapture(target)
+        guard png.starts(with: Self.pngSignature) else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "The simulator didn't return a PNG image")
+        }
+        var info: AttachmentInfo?
+        if let agent = params.attachTo {
+            info = try await attachments.ingest(data: png, name: "Simulator \(Self.stamp(Date())).png", mimeType: "image/png",
+                                                agent: agent)
+        }
+        return SimulatorScreenshot(png: try await Self.inlineCopy(of: png), attachmentID: info?.id, attachment: info)
+    }
+
+    /// Largest capture file read back (simctl's stdout cap was 16 MiB; a foldable's inner display PNG is well under this).
+    static let maxCaptureBytes = 64 << 20
+
+    /// A fresh `percolator-sim-shot-<uuid>` directory in the temp dir, mode 0700 (created with it: never world-readable).
+    @concurrent private static func makePrivateDirectory() async throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-sim-shot-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
+        }
+        return directory
+    }
+
+    /// The capture file's bytes; empty when simctl left none (refused as not a PNG). Over `maxCaptureBytes` → too large.
+    @concurrent private static func readCapture(_ file: URL) async throws -> Data {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
+        defer { try? handle.close() }
+        let data = (try? handle.read(upToCount: maxCaptureBytes + 1)) ?? nil
+        guard let data else { return Data() }
+        guard data.count <= maxCaptureBytes else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
+        }
+        return data
+    }
+
+    /// The PNG sent back in the response: `png` itself up to `AttachmentLimits.maxReadBytes`, else a smaller PNG re-encoded
+    /// by `ImageNormalizer` (so base64-in-JSON stays under the 16 MiB frame limit). The attachment keeps full resolution.
+    @concurrent private static func inlineCopy(of png: Data) async throws -> Data {
+        let cap = Int(AttachmentLimits.maxReadBytes)
+        if png.count <= cap { return png }
+        let file = FileManager.default.temporaryDirectory.appending(path: "sim-shot-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (try? png.write(to: file)) != nil,
+              let encoded = ImageNormalizer.encode(file, limits: .init(maxEncodedBytes: cap, maxLongEdge: 4096, allowJPEG: false)),
+              encoded.mediaType == "image/png", encoded.data.count <= cap else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "The screenshot was too large to return")
+        }
+        return encoded.data
+    }
+
+    /// `yyyy-MM-dd 'at' HH.mm.ss` in the local time zone.
+    private static func stamp(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(format: "%04d-%02d-%02d at %02d.%02d.%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0,
+                      c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
+    }
+}

@@ -47,6 +47,26 @@ private final class LastValue: Sendable {
         #expect(shown.pixelFormat == kCVPixelFormatType_32BGRA)
     }
 
+    /// A ring row of 1206 px = 4824 bytes is not 16-aligned: Metal refuses an IOSurface texture with such rows, so Core
+    /// Animation drew nothing (blank picture). The surface must carry an aligned stride; the rows are still copied whole.
+    @Test func theSurfaceHasAGpuAlignedStrideWhateverTheRingsRowWidth() async throws {
+        let ring = try TestRing(width: 1206, height: 5)
+        defer { ring.close() }
+        let layer = CALayer()
+        let renderer = RingRenderer(ringName: ring.name, layer: layer)
+        defer { renderer.stop() }
+        renderer.start()
+        ring.publish(byte: 0x5A)
+        #expect(await waitUntil { shows(layer, byte: 0x5A) })
+        let shown = try #require(surface(layer))
+        #expect(shown.bytesPerRow % 16 == 0, "bytesPerRow \(shown.bytesPerRow)")
+        #expect(shown.bytesPerRow >= 1206 * 4)
+        shown.lock(options: .readOnly, seed: nil)
+        defer { shown.unlock(options: .readOnly, seed: nil) }
+        let lastPixel = (shown.height - 1) * shown.bytesPerRow + (shown.width - 1) * 4
+        #expect(shown.baseAddress.load(fromByteOffset: lastPixel, as: UInt8.self) == 0x5A)
+    }
+
     @Test func anUnchangedCounterKeepsTheContentsAndANewFrameReplacesThem() async throws {
         let ring = try TestRing()
         defer { ring.close() }

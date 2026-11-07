@@ -27,7 +27,7 @@ public struct HIDDeadlines: Sendable, Equatable {
 
     public func timeout(for event: HIDEvent) -> Duration {
         switch event {
-        case .touch: touch
+        case .touch, .screenTouch: touch
         case .button: button
         case .orientation: rotate
         case .keys(let strokes): text + keystroke * strokes.count
@@ -46,20 +46,31 @@ public struct HIDDeadlines: Sendable, Equatable {
 /// Abandonment: a timed-out or cancelled event is dropped if the transport has not started it, except an `up`/`cancel`
 /// owed for a delivered `down` (always sent). A `down` that did not succeed is followed at once by a best-effort `up`
 /// sent only if that `down` was in fact delivered; a `down` while a touch is still held lifts the held one first.
+/// A delivered `down` and where it went: move/up/cancel reuse its point's screen (`target`) and `orientation`.
+struct HeldTouch {
+    let ticket: HIDTicket
+    let x: Double
+    let y: Double
+    let target: UInt64
+    let orientation: DeviceOrientation
+}
+
 actor HIDController {
     private let provider: any HIDTransportProvider
     private let developerDir: LazyString
     private let deadlines: HIDDeadlines
     private let tracked: OrientationCell
+    private let fold: FoldState
     private var cached: (udid: String, transport: any HIDTransport)?
     /// The last `down` (portrait point) no `up` has followed yet.
-    private var held: (ticket: HIDTicket, x: Double, y: Double)?
+    private var held: HeldTouch?
     private var turnTaken = false
     private var line: [CheckedContinuation<Void, Never>] = []
 
     init(provider: any HIDTransportProvider, developerDir: LazyString, deadlines: HIDDeadlines,
-         tracked: OrientationCell = OrientationCell()) {
+         tracked: OrientationCell = OrientationCell(), fold: FoldState = FoldState()) {
         self.tracked = tracked
+        self.fold = fold
         self.provider = provider
         self.developerDir = developerDir
         self.deadlines = deadlines
@@ -73,8 +84,16 @@ actor HIDController {
     func touch(udid: String, phase: TouchPhase, x: Double, y: Double) async throws {
         try await inTurn {
             let transport = try await transport(udid: udid)
-            let point = CoordinateMapper.map(x: x, y: y, orientation: tracked.value, screenSize: CGSize(width: 1, height: 1))
-            let event = HIDEvent.touch(phase, x: point.x, y: point.y, pointer: 0)
+            // Mapped at this op's turn: a foldable uses the lit screen's own orientation and targets that screen.
+            // A held touch keeps the screen and orientation it went down with: move/up/cancel must reach the same screen
+            // even when the lit screen changed since.
+            let (orientation, target): (DeviceOrientation, UInt64) = if let held, phase != .down {
+                (held.orientation, held.target)
+            } else {
+                fold.touchContext(tracked: tracked.value)
+            }
+            let point = CoordinateMapper.map(x: x, y: y, orientation: orientation, screenSize: CGSize(width: 1, height: 1))
+            let event = Self.touchEvent(phase, x: point.x, y: point.y, target: target)
             switch phase {
             case .down:
                 if let held { lift(held, on: transport) }
@@ -83,10 +102,10 @@ actor HIDController {
                 do {
                     try await deliver(event, ticket, on: transport)
                 } catch {
-                    lift((ticket, point.x, point.y), on: transport)
+                    lift(HeldTouch(ticket: ticket, x: point.x, y: point.y, target: target, orientation: orientation), on: transport)
                     throw error
                 }
-                held = (ticket, point.x, point.y)
+                held = HeldTouch(ticket: ticket, x: point.x, y: point.y, target: target, orientation: orientation)
             case .move:
                 try await deliver(event, HIDTicket(.droppable), on: transport)
             case .up, .cancel:
@@ -112,7 +131,7 @@ actor HIDController {
 
     /// The target is computed at this op's turn, from what the previous ops left.
     func rotate(udid: String, _ direction: RotationDirection) async throws -> DeviceOrientation {
-        try await inTurn { try await apply(tracked.value.rotated(direction), udid: udid) }
+        try await inTurn { try await apply(fold.rotationBase(tracked: tracked.value).rotated(direction), udid: udid) }
     }
 
     /// Absolute: sends `value` even when it equals the tracked one (re-apply after a worker restart).
@@ -121,14 +140,29 @@ actor HIDController {
     }
 
     private func apply(_ target: DeviceOrientation, udid: String) async throws -> DeviceOrientation {
+        // A foldable's guest takes its rotation as a vendor event (the Purple message does not make its apps adapt).
+        if fold.isFoldable, let send = fold.orientationSender {
+            do { try await send(udid, target) } catch let error as CancellationError { throw error } catch {
+                throw HIDError.sendFailed("\(error)")
+            }
+            tracked.value = target
+            // The lit cover's content may never turn, so its picture follows the pose we just asked for.
+            if fold.snapshot.lit?.isMain == true { fold.coverRotated(to: target) }
+            return target
+        }
         try await deliver(.orientation(target), HIDTicket(.droppable), on: transport(udid: udid))
         tracked.value = target
         return target
     }
 
     /// Fire-and-forget `up` at the held point, sent only if its `down` was delivered (queued right behind it).
-    private func lift(_ touch: (ticket: HIDTicket, x: Double, y: Double), on transport: any HIDTransport) {
-        transport.submit(.touch(.up, x: touch.x, y: touch.y, pointer: 0), ticket: HIDTicket(.ifDelivered(touch.ticket))) { _ in }
+    private func lift(_ touch: HeldTouch, on transport: any HIDTransport) {
+        transport.submit(Self.touchEvent(.up, x: touch.x, y: touch.y, target: touch.target),
+                         ticket: HIDTicket(.ifDelivered(touch.ticket))) { _ in }
+    }
+
+    static func touchEvent(_ phase: TouchPhase, x: Double, y: Double, target: UInt64) -> HIDEvent {
+        target == 0 ? .touch(phase, x: x, y: y, pointer: 0) : .screenTouch(phase, x: x, y: y, target: target)
     }
 
     /// Hands `event` to the transport (synchronously, inside this op's turn) and waits for the first of its outcome,
@@ -199,7 +233,8 @@ extension WorkerOpTable {
     /// `hello`'s `orientation` key (the tracked value) and `reason.keyboard` when that probe fails.
     public func withHID(_ provider: some HIDTransportProvider, deadlines: HIDDeadlines = .standard) -> WorkerOpTable {
         let controller = HIDController(provider: provider, developerDir: developerDir, deadlines: deadlines,
-                                       tracked: orientation)
+                                       tracked: orientation, fold: fold)
+        let fold = self.fold
         let loader = self.loader
         let hid: @Sendable () -> Bool = { provider.isHIDAvailable(loader()) }
         let rotation: @Sendable () -> Bool = { provider.isRotationAvailable(loader()) }
@@ -224,14 +259,16 @@ extension WorkerOpTable {
             await Self.hidReply(request.id) {
                 let direction = try HIDOpArgs.direction(request.args)
                 guard rotation() else { return .failure(request.id, "rotation unavailable") }
-                return Self.orientationReply(request.id, try await controller.rotate(udid: request.udid, direction))
+                let turned = try await controller.rotate(udid: request.udid, direction)
+                if fold.isFoldable { await fold.afterRotate?() }
+                return Self.orientationReply(request.id, turned, fold: fold)
             }
         }
         .registering("orientationSet") { request in
             await Self.hidReply(request.id) {
                 let value = try HIDOpArgs.orientation(request.args)
                 guard rotation() else { return .failure(request.id, "rotation unavailable") }
-                return Self.orientationReply(request.id, try await controller.setOrientation(udid: request.udid, value))
+                return Self.orientationReply(request.id, try await controller.setOrientation(udid: request.udid, value), fold: fold)
             }
         }
         .registering("text") { request in
@@ -252,8 +289,12 @@ extension WorkerOpTable {
         })
     }
 
-    private static func orientationReply(_ id: Int, _ orientation: DeviceOrientation) -> WorkerReply {
-        .success(id, ["orientation": orientation.rawValue, "degrees": String(orientation.degrees)])
+    /// `orientation`/`degrees` = what the picture shows (a foldable's lit screen); `deviceDegrees` = the tracked device
+    /// rotation (the daemon re-applies only this one to a new worker: never a lit screen's own turn).
+    private static func orientationReply(_ id: Int, _ orientation: DeviceOrientation, fold: FoldState) -> WorkerReply {
+        let shown = fold.effectiveOrientation(tracked: orientation)
+        return .success(id, ["orientation": shown.rawValue, "degrees": String(shown.degrees),
+                             "deviceDegrees": String(orientation.degrees)])
     }
 
     private static func hidReply(_ id: Int, _ body: () async throws -> WorkerReply) async -> WorkerReply {

@@ -276,6 +276,14 @@ public actor DaemonSession: ToolContext {
         }
     }
 
+    public func simulatorFold(udid: String, angle: Double) async throws {
+        try await serially {
+            _ = try await sendHeld(udid, resend: false, what: "the fold") {
+                .simulatorFold(SimulatorFoldParams(sessionID: $0, udid: udid, angle: angle))
+            }
+        }
+    }
+
     public func simulatorUITree(udid: String) async throws -> SimulatorUITree {
         let response = try await sendHeld(udid, resend: true, what: "simulator_ui_tree") { .simulatorUITree(SimulatorDeviceParams(sessionID: $0, udid: udid)) }
         guard case .simulatorUITree(let tree) = response else { throw Self.unexpected(response) }

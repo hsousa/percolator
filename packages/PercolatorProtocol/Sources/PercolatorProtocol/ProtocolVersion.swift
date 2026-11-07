@@ -66,6 +66,7 @@
 /// 67: Surface.simulator + SimulatorTab/Session.simulatorTabs, simulator.subscribe/unsubscribe (simulator envelope: SimulatorState, SimulatorDeviceState, SimulatorWorkerStatus, SimulatorSettingValues), simulator.recover/button/rotate/erase/openTab/setTabDevice, the simulatorTab result, SimulatorScreenshot.attachment (#290)
 /// 68: simulator.uiTree/app/text, the simulatorUITree result, SimulatorUITree/SimulatorUIElement/SimulatorAppAction/SimulatorAppParams/SimulatorTextParams (#291)
 /// 69: BrowserTab live fields (loading/canGoBack/canGoForward/contextID/viewport/agentActive), BrowserViewport, browser.navigate/back/forward/reload/geometry/input/zoom/control (BrowserTabTarget/BrowserNavigateParams/BrowserGeometryParams/BrowserInputParams/BrowserZoomParams), the browserViewport result, the browser.tabState event (BrowserTabState), browserUnavailable/browserTaken (#319)
+/// 70: simulator.fold (SimulatorFoldParams), SimulatorDeviceState.foldable/hinge (#293)
 public enum ProtocolVersion {
-    public static let current = 69
+    public static let current = 70
 }

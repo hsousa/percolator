@@ -17,11 +17,12 @@ extension WorkerOpTable {
     /// `reason.accessibility` when it fails. Frames follow the orientation tracked by `withHID` (shared cell).
     public func withAccessibility(_ provider: some AccessibilityProvider) -> WorkerOpTable {
         let loader = self.loader, developerDir = self.developerDir, orientation = self.orientation
+        let fold = self.fold
         return registering("uiTree") { request in
             guard provider.isAccessibilityAvailable(loader()) else { return .failure(request.id, "accessibility unavailable") }
             do throws(UITreeError) {
                 let tree = try await provider.frontmostTree(udid: request.udid, developerDir: developerDir.value,
-                                                            orientation: orientation.value)
+                                                            orientation: fold.effectiveOrientation(tracked: orientation.value))
                 return .success(request.id, tree.result)
             } catch {
                 return .failure(request.id, error.description)

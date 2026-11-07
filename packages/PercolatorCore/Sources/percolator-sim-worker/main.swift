@@ -11,12 +11,19 @@ signal(SIGPIPE, SIG_IGN)
 // Before anything dlopens CoreSimulator: replies go to a private dup of stdout, fd 1 now reaches stderr (frameworks print).
 let replies = ReplyChannel.standardOutputForReplies()
 
-let ops = WorkerOpTable(resolver: DeveloperDirectory.resolve)
-    .withAXSettings(AXSettingsHelper.live())
-    .withFramebuffer(IOSurfaceFrameSourceProvider())
-    .withRing(IOSurfaceFrameSourceProvider())
+let udid = CommandLine.arguments.dropFirst().first ?? ""
+// One fold state: the frame sources capture its lit screen, HID targets it, the fold ops keep it current.
+let fold = FoldState()
+// One `xcode-select` for the whole worker (hello's budget counts it once: `WorkerHello.worstCase`).
+let developerDir = DeveloperDirectory.shared
+let ops = WorkerOpTable(resolver: developerDir, fold: fold)
+    .withAXSettings(AXSettingsHelper.live(developerDir: developerDir))
+    .withFramebuffer(IOSurfaceFrameSourceProvider(chooser: fold))
+    .withRing(IOSurfaceFrameSourceProvider(chooser: fold))
     .withHID(SimHIDTransportProvider())
     .withAccessibility(AXTranslatorProvider())
+    .withFold(IOSurfaceFoldScreens(udid: udid, developerDir: developerDir), hinge: GuestHingeSender(developerDir: developerDir),
+           poses: GuestLogPoseReader(udid: udid, runner: ProcessCommandRunner(developerDir: developerDir)))
 // Children (helper clang, simctl spawn) lead their own process groups, so the daemon's SIGTERM never reaches them:
 // kill them on the way out (SIGTERM or EOF), else a mid-compile clang outlives the worker. Frame rings are unlinked too.
 let termination = WorkerExit.killChildrenOnTermination()

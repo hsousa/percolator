@@ -14,7 +14,7 @@ public struct CapabilityProbe: Sendable {
 
 public enum Capabilities {
     /// Every name a worker may advertise.
-    public static let names: Set<String> = ["framebuffer", "rotation", "accessibility", "axSettings", "hid", "keyboard"]
+    public static let names: Set<String> = ["framebuffer", "rotation", "accessibility", "axSettings", "hid", "keyboard", "fold"]
 
     /// The names whose probe passes. `loader` runs once; a nil result (frameworks missing) is passed to every probe.
     public static func probe(

@@ -25,13 +25,13 @@ actor SimulatorService {
     static let maxEventsPerBatch = 64
     /// The worker is single-touch (`touch` refuses pointer ≠ 0, "multi-touch not supported"): refuse early here.
     static let maxPointer = 0
-    private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
     let provider: SimulatorProvider
     private let controls: SimulatorControlService
-    private let simctl: any SimctlRunning
+    /// Read by the screenshot extension (`SimulatorService+Screenshot.swift`).
+    let simctl: any SimctlRunning
     private let workerFactory: @Sendable (String) -> any SimWorking
-    private let attachments: any SimulatorAttaching
+    let attachments: any SimulatorAttaching
     private let registry = WorkerRegistry()
     let validator: SimulatorIDValidator
     private var workerCapabilities: [String: Set<String>] = [:]
@@ -43,9 +43,17 @@ actor SimulatorService {
     /// sessions' tabs on one connection hold the device separately; the connection's lane and input end only when it
     /// holds the device under no session.
     private var holders: [String: Set<HoldKey>] = [:]
-    /// Last orientation (degrees) a rotate reported per udid: survives detach (the device keeps it), re-applied to every
-    /// NEW worker (which assumes portrait); dropped by erase.
+    /// The device rotation (degrees) a rotate turned each udid to (reply `deviceDegrees`, else `degrees`): survives detach
+    /// (the device keeps it), re-applied to every NEW worker (which assumes portrait); dropped by erase. Never a
+    /// foldable's lit-screen picture turn (`folds`): replaying that would rotate the real device.
     private var orientations: [String: Int] = [:]
+    /// Per attached foldable (hinge, lit screen, picture turn): seeded from the worker's `foldStatus` at attach (and after
+    /// a boot or a refused fold), updated by `fold`/`rotate`, dropped with the worker (`teardown`).
+    private(set) var folds: [String: SimulatorFoldRecord] = [:]
+    /// Capability re-reads started when an attached device booted (`rederiveCapabilities`), by udid.
+    private var capabilityRefreshes: [String: Task<Void, Never>] = [:]
+    /// The last boot state the device list showed per attached udid (a non-booted → booted change re-reads capabilities).
+    private var listedStates: [String: SimulatorBootState] = [:]
     /// Last applied input `seq` per (connection, session, udid): each client tab numbers its own batches from 1, so one
     /// counter never swallows another's. Dropped with the udid (attach/detach/shutdown) or the connection (`connectionEnded`).
     private var lastInputSeq: [InputKey: UInt64] = [:]
@@ -155,6 +163,7 @@ actor SimulatorService {
             let task = Task { () -> [String: SimulatorBootState]? in
                 let devices = try? await provider.devices()
                 let result = devices.map { Dictionary($0.map { ($0.udid, $0.state) }, uniquingKeysWith: { first, _ in first }) }
+                if let devices { noteListed(devices.map { ($0.udid, $0.state) }) }
                 bootStates = (result, ContinuousClock.now)
                 bootList = nil
                 return result
@@ -166,11 +175,51 @@ actor SimulatorService {
         return states[udid] == .booted
     }
 
-    func list() async throws -> [SimulatorDevice] { try await provider.devices() }
+    func list() async throws -> [SimulatorDevice] {
+        let devices = try await provider.devices()
+        noteListed(devices.map { ($0.udid, $0.state) })
+        return devices
+    }
+
+    /// Boots, then re-reads an attached worker's capabilities (in the background: `rederiveCapabilities`).
     func boot(_ params: SimulatorDeviceParams) async throws {
         try await provider.boot(udid: params.udid)
+        rederiveCapabilities(udid: params.udid)
         await changed()
     }
+
+    /// An attached device the list shows booted after it showed it otherwise (booted from Xcode/simctl, or by `boot`):
+    /// its capabilities are re-read. First sight of a udid only records its state.
+    private func noteListed(_ states: [(udid: String, state: SimulatorBootState)]) {
+        for (udid, state) in states where registry.worker(for: udid) != nil {
+            let previous = listedStates.updateValue(state, forKey: udid)
+            if state == .booted, let previous, previous != .booted { rederiveCapabilities(udid: udid) }
+        }
+    }
+
+    /// A hello answered before the device booted saw no screens (no `fold`, no framebuffer): the cached hello is dropped
+    /// and asked again in the background (a hello may take its whole budget; a boot answer never waits on it), a newly
+    /// foldable worker is seeded (`foldSeed`), then the change is reported. One re-read per udid at a time (a running
+    /// one is joined, never cancelled: a cancelled send would leave the serial worker busy); dropped by `teardown`.
+    private func rederiveCapabilities(udid: String) {
+        guard capabilityRefreshes[udid] == nil, let worker = registry.worker(for: udid), let token = workerTokens[udid] else {
+            return
+        }
+        capabilityRefreshes[udid] = Task {
+            await worker.invalidateCapabilities()
+            let fresh = await capabilities(udid: udid)
+            guard workerTokens[udid] == token else { return }
+            if folds[udid] == nil, let seed = await foldSeed(worker, capabilities: fresh), workerTokens[udid] == token {
+                folds[udid] = seed
+            }
+            guard workerTokens[udid] == token else { return }
+            capabilityRefreshes[udid] = nil
+            await changed()
+        }
+    }
+
+    /// Waits for `udid`'s running capability re-read, if any (test seam).
+    func awaitCapabilityRefresh(udid: String) async { await capabilityRefreshes[udid]?.value }
 
     /// Detaches first (worker stopped, input state cleared) so a failing `simctl shutdown` still leaves nothing attached.
     func shutdown(_ params: SimulatorDeviceParams) async throws {
@@ -274,10 +323,12 @@ actor SimulatorService {
             guard let worker = registry.worker(for: udid) else { continue }
             let status = await worker.status
             let reasons = await worker.helloReasons()
+            let capabilities = workerCapabilities[udid] ?? []
             states.append(SimulatorDeviceState(
                 udid: udid, status: SimulatorWorkerStatus(rawValue: status.rawValue) ?? .stopped,
-                capabilities: (workerCapabilities[udid] ?? []).sorted(), orientationDegrees: orientation(udid: udid),
-                settings: shownSettings(udid: udid), axReason: reasons["axSettings"]))
+                capabilities: capabilities.sorted(), orientationDegrees: orientation(udid: udid),
+                settings: shownSettings(udid: udid), axReason: reasons["axSettings"],
+                foldable: capabilities.contains("fold") ? true : nil, hinge: folds[udid]?.hinge))
         }
         return states
     }
@@ -531,6 +582,7 @@ actor SimulatorService {
         // A new worker assumes portrait: re-apply the device's recorded orientation before registering it, so no caller
         // reaches it still in portrait (best effort).
         await reapplyOrientation(udid: udid, worker: worker)
+        let seed = await foldSeed(worker, capabilities: capabilities)
         guard !closed, attaching[udid]?.token == token else {
             await worker.stop()
             throw closed ? Self.shuttingDown
@@ -539,8 +591,23 @@ actor SimulatorService {
         registry.insert(worker, for: udid)
         workerTokens[udid] = token
         workerCapabilities[udid] = capabilities
+        folds[udid] = seed
         clearInputSeq(udid: udid)
     }
+
+    /// A foldable's hinge, lit screen and picture turn, read from its worker (`foldStatus`; best effort: a failure or an
+    /// invalid hinge leaves all unknown). Only the picture follows the lit screen; the device rotation stays recorded apart.
+    private func foldSeed(_ worker: any SimWorking, capabilities: Set<String>) async -> SimulatorFoldRecord? {
+        guard capabilities.contains("fold"),
+              let reply = try? await worker.send(SimWorkerRequest(op: "foldStatus", args: [:])), reply.ok,
+              SimulatorFoldRecord.hinge(reply.result?["angle"]) != nil else { return nil }
+        var record = SimulatorFoldRecord()
+        record.apply(reply.result)
+        return record
+    }
+
+    /// The settle time asked of the worker's `fold` (`ms`).
+    private static let foldMilliseconds = "600"
 
     /// `orientationSet` to the recorded orientation (none for portrait/unknown); errors ignored.
     private func reapplyOrientation(udid: String, worker: any SimWorking) async {
@@ -567,27 +634,71 @@ actor SimulatorService {
         await changed()
     }
 
-    /// `simulator.rotate`: worker `rotate {direction: right}`; records the reply's `degrees` (re-applied to a new worker).
-    /// A reply without `degrees` keeps the known orientation; a worker detached or replaced across the await records
-    /// nothing (its successor was oriented from what was recorded then).
+    /// `simulator.rotate`: worker `rotate {direction: right}`; records the device rotation (reply `deviceDegrees`, else
+    /// `degrees`; re-applied to a new worker) and, on a foldable, the picture turn (`degrees`). A reply without `degrees`
+    /// keeps the known orientation; a worker detached or replaced across the await records nothing (its successor was
+    /// oriented from what was recorded then).
     func rotate(_ params: SimulatorDeviceParams, connection: UUID?) async throws -> Int {
         let token = workerTokens[params.udid]
         let reply = try await workerOp(params.udid, connection: connection,
                                        SimWorkerRequest(op: "rotate", args: ["direction": "right"]))
         guard let degrees = reply.result?["degrees"].flatMap({ Int($0) }) else {
             await changed()
-            return orientations[params.udid] ?? 0
+            return orientation(udid: params.udid)
         }
         guard token != nil, workerTokens[params.udid] == token else {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while rotating")
         }
-        orientations[params.udid] = degrees
+        orientations[params.udid] = reply.result?["deviceDegrees"].flatMap { Int($0) } ?? degrees
+        if workerCapabilities[params.udid]?.contains("fold") == true { folds[params.udid, default: .init()].pictureDegrees = degrees }
         await changed()
         return degrees
     }
 
-    /// The last orientation a rotate reported for `udid` (clockwise degrees from portrait), 0 when none.
-    func orientation(udid: String) -> Int { orientations[udid] ?? 0 }
+    /// The turn clients show for `udid` (clockwise degrees from portrait): a foldable's lit-screen picture turn when known,
+    /// else the device rotation; 0 when none.
+    func orientation(udid: String) -> Int { folds[udid]?.pictureDegrees ?? orientations[udid] ?? 0 }
+
+    /// The recorded device rotation (what a new worker is turned to), 0 when none (test seam).
+    func deviceOrientation(udid: String) -> Int { orientations[udid] ?? 0 }
+
+    /// `simulator.fold`: worker `fold {angle, ms}` on a foldable device. The angle must be finite in 0...180 (`invalidRequest`,
+    /// checked before anything else); the device must be attached (and held by the caller) and have the `fold` capability.
+    /// Records the reply's `angle` (the worker's settled value), `screen` and `degrees` (the lit screen's picture turn);
+    /// a worker detached or replaced across the await records nothing. A refusal (the helper may have stopped mid-ease)
+    /// re-reads `foldStatus` before it is thrown, so the recorded hinge is the worker's.
+    func fold(_ params: SimulatorFoldParams, connection: UUID?) async throws {
+        guard SimulatorFoldRecord.validHinge(params.angle) else {
+            throw ProtocolError(code: .invalidRequest, message: "Invalid hinge angle")
+        }
+        let worker = try heldWorker(params.udid, connection: connection, refusal: "Attach the simulator first")
+        guard workerCapabilities[params.udid]?.contains("fold") == true else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "This simulator can't be folded")
+        }
+        let token = workerTokens[params.udid]
+        let reply = try await worker.send(SimWorkerRequest(
+            op: "fold", args: ["angle": SimulatorFoldRecord.argument(params.angle), "ms": Self.foldMilliseconds]))
+        guard token != nil, workerTokens[params.udid] == token else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while folding")
+        }
+        guard reply.ok else {
+            let seed = await foldSeed(worker, capabilities: ["fold"])
+            if let seed, workerTokens[params.udid] == token { folds[params.udid] = seed }
+            await changed()
+            throw ProtocolError(code: .simulatorUnavailable, message: reply.message ?? "The simulator refused fold")
+        }
+        var record = folds[params.udid] ?? SimulatorFoldRecord()
+        record.hinge = SimulatorFoldRecord.normalized(params.angle)
+        record.apply(reply.result)
+        folds[params.udid] = record
+        await changed()
+    }
+
+    /// The hinge recorded for `udid` (nil: not foldable, unknown, or not attached).
+    func hinge(udid: String) -> Double? { folds[udid]?.hinge }
+
+    /// Whether `udid`'s inner screen is recorded lit (nil: unknown or not foldable).
+    func innerLit(udid: String) -> Bool? { folds[udid]?.innerLit }
 
     /// The attached worker's ok reply. Unattached, a held device asked by a connection without a hold, or ok:false →
     /// `simulatorUnavailable` (the worker's message); a thrown worker error (e.g. `workerFuse`) passes through.
@@ -689,6 +800,9 @@ actor SimulatorService {
         clearInputSeq(udid: udid)
         inputTail[udid] = nil
         workerCapabilities[udid] = nil
+        folds[udid] = nil
+        listedStates[udid] = nil
+        capabilityRefreshes.removeValue(forKey: udid)?.cancel()
         guard let worker = registry.remove(udid) else {
             if let ring { shm_unlink(ring.name) }
             return
@@ -794,85 +908,6 @@ actor SimulatorService {
         }
     }
 
-    /// `simctl io <udid> screenshot --type=png --display=primary <file>`: Xcode 27's simctl ignores the documented `-`
-    /// (stdout) target and writes a file named `-` into its cwd, so the PNG goes to a file in a private 0700 temp dir that
-    /// is read back and removed. `--display=primary` names the main screen: foldables (iPhone Duo) have two displays and
-    /// simctl refuses to pick one ("Cannot choose between 2 displays"); there it captures `primary` (the cover screen,
-    /// 1398x2034), never the inner `primary-1`.
-    func screenshot(_ params: SimulatorScreenshotParams) async throws -> SimulatorScreenshot {
-        try validator(params.udid)
-        let directory = try await Self.makePrivateDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let target = directory.appending(path: "screenshot.png")
-        let arguments = ["io", params.udid, "screenshot", "--type=png", "--display=primary", target.path]
-        do { _ = try await simctl.run(arguments) } catch is CancellationError {
-            throw CancellationError()
-        } catch SimctlError.outputTooLarge {
-            throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
-        } catch {
-            throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
-        }
-        let png = try await Self.readCapture(target)
-        guard png.starts(with: Self.pngSignature) else {
-            throw ProtocolError(code: .simulatorUnavailable, message: "The simulator didn't return a PNG image")
-        }
-        var info: AttachmentInfo?
-        if let agent = params.attachTo {
-            info = try await attachments.ingest(data: png, name: "Simulator \(Self.stamp(Date())).png", mimeType: "image/png",
-                                                agent: agent)
-        }
-        return SimulatorScreenshot(png: try await Self.inlineCopy(of: png), attachmentID: info?.id, attachment: info)
-    }
-
-    /// Largest capture file read back (simctl's stdout cap was 16 MiB; a foldable's inner display PNG is well under this).
-    static let maxCaptureBytes = 64 << 20
-
-    /// A fresh `percolator-sim-shot-<uuid>` directory in the temp dir, mode 0700 (created with it: never world-readable).
-    @concurrent private static func makePrivateDirectory() async throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-sim-shot-\(UUID().uuidString)")
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
-        } catch {
-            throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
-        }
-        return directory
-    }
-
-    /// The capture file's bytes; empty when simctl left none (refused as not a PNG). Over `maxCaptureBytes` → too large.
-    @concurrent private static func readCapture(_ file: URL) async throws -> Data {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
-        defer { try? handle.close() }
-        let data = (try? handle.read(upToCount: maxCaptureBytes + 1)) ?? nil
-        guard let data else { return Data() }
-        guard data.count <= maxCaptureBytes else {
-            throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
-        }
-        return data
-    }
-
-    /// The PNG sent back in the response: `png` itself up to `AttachmentLimits.maxReadBytes`, else a smaller PNG re-encoded
-    /// by `ImageNormalizer` (so base64-in-JSON stays under the 16 MiB frame limit). The attachment keeps full resolution.
-    @concurrent private static func inlineCopy(of png: Data) async throws -> Data {
-        let cap = Int(AttachmentLimits.maxReadBytes)
-        if png.count <= cap { return png }
-        let file = FileManager.default.temporaryDirectory.appending(path: "sim-shot-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        guard (try? png.write(to: file)) != nil,
-              let encoded = ImageNormalizer.encode(file, limits: .init(maxEncodedBytes: cap, maxLongEdge: 4096, allowJPEG: false)),
-              encoded.mediaType == "image/png", encoded.data.count <= cap else {
-            throw ProtocolError(code: .simulatorUnavailable, message: "The screenshot was too large to return")
-        }
-        return encoded.data
-    }
-
-    /// `yyyy-MM-dd 'at' HH.mm.ss` in the local time zone.
-    private static func stamp(_ date: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        return String(format: "%04d-%02d-%02d at %02d.%02d.%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0,
-                      c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
-    }
-
     /// Closes the service: later `attach` calls throw.
     func shutdownAll() async {
         closed = true
@@ -886,6 +921,10 @@ actor SimulatorService {
         lastInputSeq.removeAll()
         inputTail.removeAll()
         workerCapabilities.removeAll()
+        folds.removeAll()
+        listedStates.removeAll()
+        for refresh in capabilityRefreshes.values { refresh.cancel() }
+        capabilityRefreshes.removeAll()
         for udid in Set(settings.keys).union(locations.keys).union(axReads.keys).union(axRechecks.keys) {
             forgetSettings(udid: udid)
         }

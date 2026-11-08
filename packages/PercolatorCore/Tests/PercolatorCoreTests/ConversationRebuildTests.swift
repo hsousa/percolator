@@ -104,6 +104,30 @@ import PercolatorProtocol
         #expect(AgentSupervisor.rebuildConversation(RebuiltHistory(records: [], info: nil, contextUsage: nil, hasTurnResults: false), turns: turns).items.isEmpty)
     }
 
+    @Test func aTaskNotificationRebuildsAsANoticeBetweenTurnsNotAPrompt() {
+        let xml = #"<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/tasks/b1.output</output-file>\n<status>completed</status>\n<summary>Tests finished</summary>\n</task-notification>"#
+        let notification = #"{"type":"user","uuid":"n1","timestamp":"\#(Self.stamp(Self.t0 + 4))","origin":{"kind":"task-notification","producer":"session-task","runId":"r1"},"message":{"role":"user","content":"\#(xml)"}}"#
+        let history = ClaudeTranscripts.history(from: Self.transcript([
+            Self.user("run the tests in background", at: Self.t0 + 1),
+            Self.assistant("Started", id: "msg_1", at: Self.t0 + 2),
+            notification,
+            Self.assistant("Tests passed", id: "msg_2", at: Self.t0 + 5),
+        ]))
+        let turns = [TurnLog.Entry(at: Self.t0 + 3, result: Self.result("first")), TurnLog.Entry(at: Self.t0 + 6, result: Self.result("second"))]
+        let conversation = AgentSupervisor.rebuildConversation(history, turns: turns)
+        #expect(Self.userTexts(conversation) == ["run the tests in background"])
+        let kinds = conversation.items.map { item -> String in
+            switch item {
+            case let .user(message): "user:\(message.text)"
+            case .assistant: "assistant"
+            case let .notice(notice): "notice:\(notice.text)"
+            case .turnResult: "result"
+            default: "other"
+            }
+        }
+        #expect(kinds == ["user:run the tests in background", "assistant", "result", "notice:Background task completed: Tests finished", "assistant", "result"])
+    }
+
     /// Two FakeClaude turns (results at t0+3 and t0+6), then the transcript Claude would have written for them
     /// (prompts at t0+1 and t0+4, replies at t0+2 and t0+5). Returns the live conversation, taken before the agent stops.
     static func twoLiveTurns(in f: ManagerFixture, clock: StepClock) async throws -> (session: Session, agent: AgentID, live: Conversation) {

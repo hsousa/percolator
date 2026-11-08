@@ -295,8 +295,18 @@ struct ClaudeAdapter {
 
     private func user(_ json: JSONValue, parent: String?, sentAt: Date?) -> [AgentEvent] {
         let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
+        let taskNotification = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin
+        var noticeCount = 0
+        // Claude Code's own injection in a rebuilt transcript: a notice (the first takes the line's id), never a prompt.
+        func injected(_ text: String) -> AgentEvent? {
+            guard mode == .transcript, !Self.isLocalCommandOutput(text),
+                  let notice = Self.injectedNotice(text, taskNotification: taskNotification) else { return nil }
+            defer { noticeCount += 1 }
+            return .notice(AgentNotice(id: noticeCount == 0 ? id : "\(id)-\(noticeCount)", level: .info, text: notice, sentAt: sentAt))
+        }
         switch json["message"]?["content"] {
         case .string(let text):
+            if let notice = injected(text) { return [notice] }
             guard let text = userText(text) else { return [] }
             return [.userMessage(UserMessage(id: id, text: text, parentToolUseID: parent, sentAt: sentAt))]
         case .array(let blocks):
@@ -307,7 +317,11 @@ struct ClaudeAdapter {
             for block in blocks {
                 switch block["type"]?.stringValue {
                 case "text":
-                    if let text = userText(block["text"]?.stringValue ?? "") { texts.append(text) }
+                    if let notice = injected(block["text"]?.stringValue ?? "") {
+                        events.append(notice)
+                    } else if let text = userText(block["text"]?.stringValue ?? "") {
+                        texts.append(text)
+                    }
                     previousText = block["text"]?.stringValue ?? ""
                 case "image":
                     // Rebuilt transcripts only: the hash finds the agent's stored attachment and the token the text before it
@@ -356,6 +370,42 @@ struct ClaudeAdapter {
     static func isLocalCommandOutput(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return localCommandTags.contains { trimmed.hasPrefix("<\($0)>") && trimmed.hasSuffix("</\($0)>") }
+    }
+
+    /// A transcript user line's `origin.kind` when Claude Code wrote it to deliver a background task's notification.
+    static let taskNotificationOrigin = "task-notification"
+
+    /// Tags Claude Code wraps context it injects as user text in; a text that is one whole such element isn't a prompt.
+    static let injectedTags = ["task-notification", "system-reminder"]
+
+    /// The notice text a transcript user text shows instead of a prompt row, or nil when it is a prompt: any text of a
+    /// `task-notification`-origin line, or a text that is nothing but one `injectedTags` element. A prompt merely
+    /// mentioning a tag stays a prompt. Shared with `ClaudeTranscriptFork.isRealPrompt`.
+    static func injectedNotice(_ text: String, taskNotification: Bool) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tag = injectedTags.first { tag in
+            // Exactly one element: its first closing tag is the text's end.
+            trimmed.hasPrefix("<\(tag)>") && trimmed.range(of: "</\(tag)>").map { $0.upperBound == trimmed.endIndex } == true
+        }
+        guard taskNotification || tag == "task-notification" else { return tag == nil ? nil : "Injected context" }
+        let status = element("status", in: trimmed)
+        let summary = element("summary", in: trimmed)
+        let text = switch (status, summary) {
+        case let (status?, summary?): "Background task \(status): \(summary)"
+        case let (status?, nil): "Background task \(status)"
+        case let (nil, summary?): "Background task: \(summary)"
+        case (nil, nil): "Background task notification"
+        }
+        return ProviderText.capped(text)
+    }
+
+    /// The trimmed text of the first `<name>…</name>` in `text`; nil when absent or blank.
+    private static func element(_ name: String, in text: String) -> String? {
+        guard let open = text.range(of: "<\(name)>"), let close = text.range(of: "</\(name)>", range: open.upperBound..<text.endIndex) else {
+            return nil
+        }
+        let value = text[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     /// `text` trimmed when it is a bare one-line `/name args` (no `<local-command-…>` wrapper), else nil.

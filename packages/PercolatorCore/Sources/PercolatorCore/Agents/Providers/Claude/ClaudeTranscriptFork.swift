@@ -73,7 +73,7 @@ enum ClaudeTranscriptFork {
 
     /// A line the transcript `ClaudeAdapter` shows as a top-level prompt row, by its rules: a non-sidechain, non-meta
     /// user line whose content is a string, or an array with a text block anywhere (a `[tool_result, text]` line too),
-    /// that isn't local-command output; or a non-sidechain `system`/`local_command` line holding a bare `/name args`
+    /// that isn't local-command output or injected context (`ClaudeAdapter.injectedNotice`); or a non-sidechain `system`/`local_command` line holding a bare `/name args`
     /// (an unavailable slash command). The UI marks the reply before such a row as a fork point, so the cut must agree.
     static func isRealPrompt(_ object: [String: Any]) -> Bool {
         guard object["isSidechain"] as? Bool != true else { return false }
@@ -83,11 +83,13 @@ enum ClaudeTranscriptFork {
         }
         guard object["type"] as? String == "user", object["isMeta"] as? Bool != true,
               let message = object["message"] as? [String: Any] else { return false }
-        if let text = message["content"] as? String { return !ClaudeAdapter.isLocalCommandOutput(text) }
-        guard let blocks = message["content"] as? [[String: Any]] else { return false }
-        return blocks.contains { block in
-            block["type"] as? String == "text" && !ClaudeAdapter.isLocalCommandOutput(block["text"] as? String ?? "")
+        let taskNotification = (object["origin"] as? [String: Any])?["kind"] as? String == ClaudeAdapter.taskNotificationOrigin
+        func isPrompt(_ text: String) -> Bool {
+            !ClaudeAdapter.isLocalCommandOutput(text) && ClaudeAdapter.injectedNotice(text, taskNotification: taskNotification) == nil
         }
+        if let text = message["content"] as? String { return isPrompt(text) }
+        guard let blocks = message["content"] as? [[String: Any]] else { return false }
+        return blocks.contains { block in block["type"] as? String == "text" && isPrompt(block["text"] as? String ?? "") }
     }
 
     /// `lines` without the `queue-operation` enqueues no kept `dequeue`/`remove` answers (paired in order, oldest

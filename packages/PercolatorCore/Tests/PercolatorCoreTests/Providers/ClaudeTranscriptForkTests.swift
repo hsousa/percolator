@@ -108,6 +108,16 @@ import Testing
             #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"x"},{"type":"text","text":"<local-command-stderr>e</local-command-stderr>"}]}}"#,
             #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
             #"{"type":"user","message":{"role":"user","content":[]}}"#,
+            #"{"type":"user","origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":"<task-notification>\n<status>completed</status>\n<summary>s</summary>\n</task-notification>"}}"#,
+            #"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"done"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"<task-notification>\n<status>completed</status>\n</task-notification>"}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<task-notification><status>failed</status></task-notification>"}]}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"x"},{"type":"text","text":"<task-notification></task-notification>"}]}}"#,
+            #"{"type":"user","message":{"role":"user","content":"Why does <task-notification> show?"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>x</system-reminder>"}]}}"#,
+            #"{"type":"user","message":{"role":"user","content":"<system-reminder>a</system-reminder> words <system-reminder>b</system-reminder>"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"<my-note>x</my-note>"}}"#,
             #"{"type":"user","isSidechain":true,"message":{"role":"user","content":"sub"}}"#,
             #"{"type":"user","isMeta":true,"message":{"role":"user","content":"caveat"}}"#,
             #"{"type":"system","subtype":"local_command","content":"/plugin install x"}"#,
@@ -124,6 +134,20 @@ import Testing
             }
             let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
             #expect(ClaudeTranscriptFork.isRealPrompt(object) == shown, "\(line)")
+        }
+    }
+
+    @Test func aTaskNotificationLineIsNotAForkPoint() throws {
+        let notifications = [
+            #"{"type":"user","sessionId":"x","origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":"<task-notification>\n<status>completed</status>\n<summary>s</summary>\n</task-notification>"}}"#,
+            #"{"type":"user","sessionId":"x","message":{"role":"user","content":"<task-notification>\n<status>completed</status>\n</task-notification>"}}"#,
+            #"{"type":"user","sessionId":"x","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}"#,
+        ]
+        for notification in notifications {
+            var lines = try Self.fixtureLines()
+            lines.insert(Data(notification.utf8), at: 14)
+            // The cut stays at the prompt that followed, now one line later.
+            #expect(ClaudeTranscriptFork.cut(lines, messageID: Self.middleReply, turnOpen: false) == .keep(15), "\(notification)")
         }
     }
 

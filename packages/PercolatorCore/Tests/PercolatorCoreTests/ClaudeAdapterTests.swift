@@ -734,4 +734,102 @@ import PercolatorProtocol
         #expect(capped.count < ClaudeAdapter.maxPayloadStringLength + 100)
         #expect(capped.hasSuffix("[truncated \(text.count - ClaudeAdapter.maxPayloadStringLength) characters]"))
     }
+
+    // MARK: Task notifications and injected context (transcript user lines Claude Code wrote itself)
+
+    static let notificationXML = #"<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/tasks/b1.output</output-file>\n<status>completed</status>\n<summary>Background command \"npm test\" completed (exit code 0)</summary>\n</task-notification>"#
+    static let notificationText = #"Background task completed: Background command "npm test" completed (exit code 0)"#
+
+    private func notificationLine(_ content: String, origin: String? = #"{"kind":"task-notification","producer":"session-task","runId":"r1"}"#) -> Data {
+        let originField = origin.map { #","origin":\#($0)"# } ?? ""
+        return Data((#"{"type":"user","uuid":"n1","timestamp":"2026-10-24T20:54:59.953Z","isMeta":false"# + originField
+            + #","message":{"role":"user","content":\#(content)}}"#).utf8)
+    }
+
+    @Test func aTranscriptTaskNotificationLineIsANoticeNotAPrompt() throws {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-10-24T20:54:59.953Z"))
+        #expect(adapter.decode(notificationLine("\"\(Self.notificationXML)\""))
+            == [.event(.notice(AgentNotice(id: "n1", level: .info, text: Self.notificationText, sentAt: stamp)))])
+    }
+
+    @Test func aTaskNotificationInATextBlockIsANotice() {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let outputs = adapter.decode(notificationLine(#"[{"type":"text","text":"\#(Self.notificationXML)"}]"#))
+        #expect(texts(outputs).isEmpty)
+        #expect(notices(outputs).map(\.text) == [Self.notificationText])
+        #expect(notices(outputs).map(\.id) == ["n1"])
+    }
+
+    @Test(arguments: [nil, #"{"kind":"task-notification"}"#])
+    func aTaskNotificationWithoutTheFullOriginIsStillANotice(_ origin: String?) {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let outputs = adapter.decode(notificationLine("\"\(Self.notificationXML)\"", origin: origin))
+        #expect(texts(outputs).isEmpty)
+        #expect(notices(outputs).map(\.text) == [Self.notificationText])
+    }
+
+    @Test func aTaskNotificationWithoutSummaryOrStatusSaysWhatItHas() {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let noSummary = #""<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n</task-notification>""#
+        #expect(notices(adapter.decode(notificationLine(noSummary))).map(\.text) == ["Background task failed"])
+        let bare = #""<task-notification>\n<task-id>b1</task-id>\n</task-notification>""#
+        #expect(notices(adapter.decode(notificationLine(bare))).map(\.text) == ["Background task notification"])
+        // The origin alone marks the line, whatever its text.
+        #expect(notices(adapter.decode(notificationLine(#""done""#))).map(\.text) == ["Background task notification"])
+        #expect(notices(adapter.decode(notificationLine(#""<task-notification>\n<status>  </status>\n</task-notification>""#))).map(\.text)
+            == ["Background task notification"])
+    }
+
+    @Test func aPromptMentioningTheTagStaysAPrompt() {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        for prompt in [
+            "Why does <task-notification> show up?",
+            "<task-notification>\\n<status>completed</status>\\n</task-notification> shows as a bubble",
+            "see: <task-notification><status>completed</status></task-notification>",
+            "<system-reminder>a</system-reminder> real words <system-reminder>b</system-reminder>",
+            "<system-reminder>quoted</system-reminder> then my question",
+        ] {
+            let outputs = adapter.decode(notificationLine("\"\(prompt)\"", origin: nil))
+            #expect(texts(outputs).count == 1, "\(prompt)")
+            #expect(notices(outputs).isEmpty, "\(prompt)")
+        }
+    }
+
+    @Test func liveUserLinesWithTheMarkupAreUnchanged() {
+        var adapter = ClaudeAdapter(mode: .stream)
+        #expect(texts(adapter.decode(notificationLine("\"\(Self.notificationXML)\"", origin: nil))).count == 1)
+        #expect(notices(adapter.decode(notificationLine("\"\(Self.notificationXML)\""))).isEmpty)
+        #expect(notices(adapter.decode(userLine(#""<system-reminder>x</system-reminder>""#))).isEmpty)
+    }
+
+    @Test func aNotificationAfterAToolResultKeepsItsPlace() {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let content = #"[{"type":"tool_result","tool_use_id":"t1","content":"ok"},{"type":"text","text":"\#(Self.notificationXML)"}]"#
+        let kinds = events(adapter.decode(notificationLine(content, origin: nil))).map { event -> String in
+            switch event {
+            case let .toolResult(result): "result:\(result.toolUseID)"
+            case let .notice(notice): "notice:\(notice.text)"
+            case let .userMessage(message): "user:\(message.text)"
+            default: "other"
+            }
+        }
+        #expect(kinds == ["result:t1", "notice:\(Self.notificationText)"])
+    }
+
+    @Test func anInjectedSystemReminderIsAGenericNotice() {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        for content in [
+            #""<system-reminder>\nThe user opened a file.\n</system-reminder>""#,
+            #""  <system-reminder>x</system-reminder>\n""#,
+            #"[{"type":"text","text":"<system-reminder>x</system-reminder>"}]"#,
+        ] {
+            let outputs = adapter.decode(userLine(content))
+            #expect(texts(outputs).isEmpty, "\(content)")
+            #expect(notices(outputs).map(\.text) == ["Injected context"], "\(content)")
+            #expect(notices(outputs).map(\.level) == [.info], "\(content)")
+        }
+        // An unknown tag is not on the list: it stays the prompt it might be.
+        #expect(texts(adapter.decode(userLine(#""<my-note>x</my-note>""#))) == ["<my-note>x</my-note>"])
+    }
 }

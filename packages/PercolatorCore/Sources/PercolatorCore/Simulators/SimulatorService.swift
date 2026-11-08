@@ -2,22 +2,9 @@ import Darwin
 import Foundation
 import os
 import PercolatorProtocol
-import Synchronization
 
 protocol SimulatorAttaching: Sendable {
     func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentInfo
-}
-
-/// The attached workers by udid. A lock-protected map so `SimulatorControlService` (its own actor) can look a worker up
-/// synchronously without hopping through `SimulatorService`; the single source of truth for what is attached.
-private final class WorkerRegistry: Sendable {
-    private let lock = NSLock()
-    nonisolated(unsafe) private var map: [String: any SimWorking] = [:]
-    func worker(for udid: String) -> (any SimWorking)? { lock.withLock { map[udid] } }
-    func insert(_ worker: any SimWorking, for udid: String) { lock.withLock { map[udid] = worker } }
-    func remove(_ udid: String) -> (any SimWorking)? { lock.withLock { map.removeValue(forKey: udid) } }
-    func removeAll() -> [any SimWorking] { lock.withLock { defer { map.removeAll() }; return Array(map.values) } }
-    var udids: [String] { lock.withLock { Array(map.keys) } }
 }
 
 /// Simulator host surface: list/boot/shutdown, attach (worker lifecycle), ordered touch input, screenshots, controls.
@@ -123,11 +110,37 @@ actor SimulatorService {
     static let ringStopBudget: Duration = .seconds(2)
     private let ringStopBudgetValue: Duration
 
+    /// How long a released device's worker stays warm (alive, ring stopped) for a quick re-attach (#352).
+    static let warmGrace: Duration = .seconds(45)
+    private let warmGraceValue: Duration
+    private let graceClock: any Clock<Duration>
+    /// Warm devices (#352): `settle` = the ring stop after the lanes let go (awaited by a re-attach before its own
+    /// `ringStart`), `grace` = the timer that tears down once `warmGrace` passes. The entry itself is the token: a
+    /// re-attach or teardown removes it, so a timer firing later finds another token (or none) and does nothing.
+    private struct WarmEntry {
+        let token: Int
+        let settle: Task<Void, Never>
+        var grace: Task<Void, Never>?
+    }
+    private var warm: [String: WarmEntry] = [:]
+    /// Warm devices being attached again: the ring stop every attach awaits before using the worker (`wake`).
+    private var waking: [String: Task<Void, Never>] = [:]
+    private var nextWarmToken = 0
+
+    /// Whether `udid`'s worker is warm (test seam).
+    func isWarm(udid: String) -> Bool { warm[udid] != nil }
+
+    /// `udid`'s running grace timer (test seam).
+    func warmGraceTask(udid: String) -> Task<Void, Never>? { warm[udid]?.grace }
+
     init(simctl: any SimctlRunning, workerFactory: @escaping @Sendable (String) -> any SimWorking,
          attachments: any SimulatorAttaching, validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
          ringStopBudget: Duration = SimulatorService.ringStopBudget, bootStateMaxAge: Duration = .seconds(1),
          axReadBudget: Duration = SimulatorReadback.axBudget, axRecheckDelay: Duration = .milliseconds(1500),
-         axPendingTTL: Duration = .seconds(10), axReadClock: any Clock<Duration> = ContinuousClock()) {
+         axPendingTTL: Duration = .seconds(10), axReadClock: any Clock<Duration> = ContinuousClock(),
+         warmGrace: Duration = SimulatorService.warmGrace, graceClock: any Clock<Duration> = ContinuousClock()) {
+        self.warmGraceValue = warmGrace
+        self.graceClock = graceClock
         self.ringStopBudgetValue = ringStopBudget
         self.axReadBudget = axReadBudget
         self.axReadClock = axReadClock
@@ -250,9 +263,25 @@ actor SimulatorService {
         // A new hold is a new client tab whose input numbering restarts at 1 (a tab reopened after its release, while
         // other holders kept the worker); a re-attach of an existing hold keeps counting.
         if isNew { lastInputSeq[InputKey(connection: holder, session: params.sessionID, udid: udid)] = nil }
+        // #352 measurement: entry → ringStart reply, by how the worker was found.
+        let started = ContinuousClock.now
+        let path = warm[udid] != nil || waking[udid] != nil ? "warm" : registry.worker(for: udid) == nil ? "cold" : "attached"
+        let signpostID = Self.signposter.makeSignpostID()
+        var interval: OSSignpostIntervalState? = Self.signposter.beginInterval("attach", id: signpostID, "\(path, privacy: .public)")
         do {
             try await attach(params)
             let ring = startsRing ? try await refreshRing(udid: udid) : nil
+            interval.take().map { Self.signposter.endInterval("attach", $0) }
+            let elapsed = started.duration(to: .now)
+            let milliseconds = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+            if startsRing {
+                Self.logger.info("""
+                    attach \(udid, privacy: .public) \(path, privacy: .public): ring in \
+                    \(milliseconds, format: .fixed(precision: 1), privacy: .public) ms
+                    """)
+            } else {
+                Self.logger.info("attach \(udid, privacy: .public) \(path, privacy: .public): ring none")
+            }
             try await requireHold(hold, udid: udid)
             // AX only on the first read for this worker (extra holders re-read simctl only).
             await refreshSettings(udid: udid, readAX: settings[udid] == nil)
@@ -261,10 +290,11 @@ actor SimulatorService {
             return SimulatorAttached(udid: udid, streamID: streamID, width: ring?.width ?? 0, height: ring?.height ?? 0,
                                      orientationDegrees: ring?.orientationDegrees ?? 0, ringName: wantsRing ? ring?.name : nil)
         } catch {
+            interval.take().map { Self.signposter.endInterval("attach", $0) }
             if isNew {
                 dropHold(hold, udid: udid)
                 // E.g. cancelled in `ringStart` after the worker registered: no hold left would ever detach it.
-                if holders[udid] == nil, registry.worker(for: udid) != nil { await teardown(udid) }
+                if holders[udid] == nil, registry.contains(udid) { await teardown(udid) }
             }
             throw error
         }
@@ -277,7 +307,7 @@ actor SimulatorService {
         throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while attaching")
     }
 
-    /// `simulator.detach`: drops `holder`'s hold for `params.sessionID`; the last hold on the udid tears it down. No
+    /// `simulator.detach`: drops `holder`'s hold for `params.sessionID`; the last hold on the udid sends it warm (`retire`). No
     /// such hold: no-op. Otherwise `onRelease` runs with `connectionReleased`: false while the connection still holds
     /// the udid under another session (its stream drops only that session; lane and input stay), true for its last
     /// hold (its video stream for the udid ends; its input is refused).
@@ -286,7 +316,7 @@ actor SimulatorService {
         guard holders[params.udid]?.contains(hold) == true else { return }
         dropHold(hold, udid: params.udid)
         if holders[params.udid] == nil {
-            await teardown(params.udid)
+            await retire(params.udid)
         } else {
             await onRelease?(ReleasedHold(connection: holder, udid: params.udid, session: params.sessionID,
                                           connectionReleased: !isHeld(params.udid, by: holder)))
@@ -347,7 +377,8 @@ actor SimulatorService {
     /// Re-reads `udid`'s settings: simctl getters always; the worker's `axStatus` only when `readAX` and the cached
     /// capabilities have `axSettings`. Attached only; a result is dropped when the worker was detached or replaced
     /// across the read, or a newer read already applied (per-udid generation). AX: one `axStatus` outstanding per udid
-    /// (joined, never duplicated), waited at most `axReadBudget` and never cancelled (a cancelled send would leave the
+    /// (joined, never duplicated), waited at most `axReadBudget` and cancelled only by teardown, never by the budget or
+    /// on entering warm (a cancelled send would leave the
     /// worker busy with no pending request in front of the next one, which then times out as a wedge); it lands in
     /// `axReadLanded`, which pushes a change when nobody was still waiting for it.
     func refreshSettings(udid: String, readAX: Bool = true) async {
@@ -383,27 +414,6 @@ actor SimulatorService {
         }
         guard await Self.finishes(task, within: axReadBudget, clock: axReadClock) == false else { return }
         if axReads[udid]?.task == task { axReads[udid]?.late = true }
-    }
-
-    /// Whether `task` completes within `budget` on `clock`; never cancels it. The budget timer is cancelled as soon as
-    /// the task finishes first (no sleeper left behind per read).
-    static func finishes(_ task: Task<Void, Never>, within budget: Duration, clock: any Clock<Duration>) async -> Bool {
-        let resume = Mutex<CheckedContinuation<Bool, Never>?>(nil)
-        let timer = Mutex<Task<Void, Never>?>(nil)
-        return await withCheckedContinuation { continuation in
-            resume.withLock { $0 = continuation }
-            timer.withLock {
-                $0 = Task {
-                    guard (try? await clock.sleep(for: budget)) != nil else { return }
-                    resume.withLock { $0.take() }?.resume(returning: false)
-                }
-            }
-            Task {
-                await task.value
-                timer.withLock { $0 }?.cancel()
-                resume.withLock { $0.take() }?.resume(returning: true)
-            }
-        }
     }
 
     /// An `axStatus` reply (nil = failed: AX fields unknown). Applied only for the worker that was asked; pending
@@ -473,8 +483,9 @@ actor SimulatorService {
         return try? await refreshRing(udid: udid)
     }
 
-    /// Runs in every `detach` (also via `shutdown`) and for every attached udid in `shutdownAll`, after the udid's ring
-    /// and worker token are forgotten (`ring(udid:)` nil during the hook) and before the worker stops: the video lanes
+    /// Runs in every `teardown` (`detach`, `shutdown`, `erase`, warm expiry), on entering warm (`retire`, before its
+    /// `ringStop`) and for every attached udid in `shutdownAll`, after the udid's ring is forgotten (`ring(udid:)` nil
+    /// during the hook; `teardown` also drops the worker token) and before the worker or its ring stops: the video lanes
     /// stop that udid's streams (`Daemon` wires `SimulatorLanes.detach`).
     func setOnDetach(_ hook: @escaping @Sendable (String) async -> Void) { onDetach = hook }
 
@@ -496,7 +507,7 @@ actor SimulatorService {
         } catch { reply = nil }
         // Detached (or shut down, or detached and re-attached) across the await: that path already stopped this
         // worker and forgot its ring; drop what it made.
-        guard workerTokens[udid] == token else {
+        guard workerTokens[udid] == token, registry.worker(for: udid) != nil else {
             if let name = reply.flatMap(Self.ringInfo)?.name { shm_unlink(name) }
             throw detachedWhileAttaching
         }
@@ -523,32 +534,13 @@ actor SimulatorService {
         if await worker.status != .running { shm_unlink(old.name) }
     }
 
-    /// nil unless `reply` is ok with a name and positive width/height (orientation 0 and epoch 0 when absent).
-    private static func ringInfo(_ reply: SimWorkerReply) -> RingInfo? {
-        guard reply.ok, let result = reply.result, let name = result["name"], !name.isEmpty,
-              let width = result["width"].flatMap({ Int($0) }), width > 0,
-              let height = result["height"].flatMap({ Int($0) }), height > 0 else { return nil }
-        return RingInfo(name: name, width: width, height: height,
-                        orientationDegrees: result["orientationDegrees"].flatMap { Int($0) } ?? 0,
-                        epoch: result["epoch"].flatMap { UInt32($0) } ?? 0)
-    }
-
     /// Why an attach whose worker went away across an await fails: service closed, else detached.
     private var detachedWhileAttaching: ProtocolError {
         closed ? Self.shuttingDown : ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while attaching")
     }
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
-
-    /// `ringStop`, bounded by `ringStopBudget` (the send is cancelled past it).
-    private static func stopRing(_ worker: any SimWorking, budget: Duration) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { _ = try? await worker.send(SimWorkerRequest(op: "ringStop", args: [:])) }
-            group.addTask { try? await Task.sleep(for: budget) }
-            await group.next()
-            group.cancelAll()
-        }
-    }
+    private static let signposter = OSSignposter(subsystem: "dev.percolator.daemon", category: "simulators")
 
     /// Worker + hello only, no ring (the payload-less form; `attach(_:wantsRing:streamID:)` adds the ring).
     func attach(_ params: SimulatorDeviceParams) async throws {
@@ -556,6 +548,7 @@ actor SimulatorService {
         try validator(udid)
         // After `shutdownAll` nothing would stop a new worker.
         if closed { throw Self.shuttingDown }
+        await wake(udid)
         guard registry.worker(for: udid) == nil else { return }
         // An attach already in its hello: join it (one worker, one child) and share its outcome.
         if let inFlight = attaching[udid] {
@@ -761,16 +754,6 @@ actor SimulatorService {
         await changed()
     }
 
-    /// Worker `orientationSet` value for recorded degrees; nil for portrait (a new worker starts there).
-    private static func orientationName(degrees: Int) -> String? {
-        switch degrees {
-        case 90: "landscapeRight"
-        case 180: "portraitUpsideDown"
-        case 270: "landscapeLeft"
-        default: nil
-        }
-    }
-
     /// Forced `teardown` plus a change report: clears every hold on the udid. (`shutdown`, `erase` and a last-hold
     /// `release` call `teardown` themselves; `shutdownAll` has its own path.)
     func detach(_ params: SimulatorDeviceParams) async throws {
@@ -788,8 +771,78 @@ actor SimulatorService {
         axRechecks.removeValue(forKey: udid)?.cancel()
     }
 
+    /// The last hold on `udid` went (`release`, `connectionEnded`): the worker goes warm for `warmGrace` instead of
+    /// stopping (zero grace, a closed service or no registered worker → `teardown` now). Warm = not attached for clients
+    /// (`worker(for:)` nil: no input, actions, states, ring refresh), lanes detached (`onDetach`, first: else the lane
+    /// watchdog's remap would `ringStart` again), ring stopped + unlinked, AX recheck cancelled (an outstanding AX read
+    /// lands), input state cleared; worker, its token, capabilities, folds and settings kept. Then the grace timer runs
+    /// `teardown`.
+    private func retire(_ udid: String) async {
+        guard warmGraceValue > .zero, !closed, warm[udid] == nil, let worker = registry.worker(for: udid) else {
+            await teardown(udid)
+            return
+        }
+        nextWarmToken += 1
+        let token = nextWarmToken
+        registry.setWarm(udid, true)
+        let ring = rings.removeValue(forKey: udid)
+        // Any ringStart still in flight is now older than the applied one: its reply records nothing.
+        if let requests = ringRequests[udid] { ringRequests[udid] = (requests.sent, requests.sent) }
+        // The outstanding `axStatus` is left to land (token kept): cancelling it would leave the serial worker busy with
+        // nothing pending in front of the next request (a wedge signal), and AX unread for a warm re-attach.
+        axRechecks.removeValue(forKey: udid)?.cancel()
+        clearInputSeq(udid: udid)
+        inputTail[udid] = nil
+        let onDetach = onDetach, budget = ringStopBudgetValue
+        let settle = Task {
+            await onDetach?(udid)
+            guard let ring else { return }
+            await Self.stopRing(worker, budget: budget)
+            shm_unlink(ring.name)
+        }
+        warm[udid] = WarmEntry(token: token, settle: settle)
+        await settle.value
+        guard warm[udid]?.token == token else { return }
+        let grace = warmGraceValue, clock = graceClock
+        warm[udid]?.grace = Task { [weak self] in
+            guard (try? await clock.sleep(for: grace)) != nil else { return }
+            await self?.warmExpired(udid: udid, token: token)
+        }
+    }
+
+    private func warmExpired(udid: String, token: Int) async {
+        guard warm[udid]?.token == token else { return }
+        await teardown(udid)
+    }
+
+    /// A warm `udid` attached again: the timer is cancelled, then (once the ring stop finished, so no `ringStart` reaches
+    /// the worker before its `ringStop`) the worker is attached once more. Concurrent attaches all wait for that same
+    /// settle (`waking`) before the registered-worker check; the registry stays marked warm until it completes. Loops
+    /// when the device went warm again meanwhile.
+    private func wake(_ udid: String) async {
+        while true {
+            if let entry = warm.removeValue(forKey: udid) {
+                entry.grace?.cancel()
+                waking[udid] = entry.settle
+            }
+            guard let settle = waking[udid] else { return }
+            await settle.value
+            if waking[udid] == settle {
+                waking[udid] = nil
+                registry.setWarm(udid, false)
+            }
+        }
+    }
+
+    /// Cancels `udid`'s warm timer and any wake (the caller tears the worker down).
+    private func forgetWarm(_ udid: String) {
+        warm.removeValue(forKey: udid)?.grace?.cancel()
+        waking[udid] = nil
+    }
+
     /// `detach` without the change report (callers report once for their whole call).
     private func teardown(_ udid: String) async {
+        forgetWarm(udid)
         holders[udid] = nil
         attaching[udid] = nil
         // Forgotten before the hook's await: a lane opened meanwhile finds no ring, an in-flight ringStart is dropped.
@@ -847,7 +900,7 @@ actor SimulatorService {
             holders[udid] = holders[udid]?.filter { $0.connection != connection }
             if holders[udid]?.isEmpty == true { holders[udid] = nil }
             guard holders[udid] == nil else { continue }
-            await teardown(udid)
+            await retire(udid)
             detached = true
         }
         if detached { await changed() }
@@ -897,20 +950,12 @@ actor SimulatorService {
         pendingBatches[udid] = left > 0 ? left : nil
     }
 
-    private static func validate(_ events: [SimulatorTouch]) throws {
-        guard events.count <= maxEventsPerBatch else {
-            throw ProtocolError(code: .invalidRequest, message: "Too many touch events in one batch")
-        }
-        for event in events {
-            guard (0...1).contains(event.x), (0...1).contains(event.y), (0...maxPointer).contains(event.pointer) else {
-                throw ProtocolError(code: .invalidRequest, message: "Invalid touch event")
-            }
-        }
-    }
-
     /// Closes the service: later `attach` calls throw.
     func shutdownAll() async {
         closed = true
+        for entry in warm.values { entry.grace?.cancel() }
+        warm.removeAll()
+        waking.removeAll()
         attaching.removeAll()
         holders.removeAll()
         // Forgotten before the hooks' awaits (as in `detach`).

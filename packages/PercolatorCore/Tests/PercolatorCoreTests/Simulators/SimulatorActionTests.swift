@@ -99,7 +99,8 @@ import Testing
         let made = Mutex(0)
         let service = SimulatorService(simctl: FakeSimctl(responses: []),
                                        workerFactory: { _ in made.withLock { $0 += 1; return $0 == 1 ? first : second } },
-                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose,
+                                       warmGrace: .zero)
         let holder = UUID()
         _ = try await service.attach(device, holder: holder, wantsRing: false)
         _ = try await service.rotate(device, connection: nil)

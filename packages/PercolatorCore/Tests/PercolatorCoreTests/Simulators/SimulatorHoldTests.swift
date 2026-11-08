@@ -15,9 +15,10 @@ import Testing
         var all: [StubWorker] { made.withLock { $0 } }
     }
 
+    /// Zero warm grace: these tests pin the release semantics with an immediate stop (warm: `SimulatorWarmGraceTests`).
     private func make(_ workers: WorkerBox) -> SimulatorService {
         SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in workers.next() }, attachments: RecordingAttacher(),
-                         validator: SimulatorProvider.validateLoose)
+                         validator: SimulatorProvider.validateLoose, warmGrace: .zero)
     }
 
     @Test func twoClientsOnOneDeviceShareOneWorkerAndTheFirstLeavingKeepsIt() async throws {
@@ -237,7 +238,8 @@ import Testing
     /// Service wired to the rig's lanes like `Daemon.makeSimulators`.
     private func make(_ worker: StubWorker, rig: SimulatorLanesTests.Rig) async -> SimulatorService {
         let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in worker },
-                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose,
+                                       warmGrace: .zero)
         let lanes = rig.lanes
         await service.setOnDetach { udid in await lanes.detach(udid: udid) }
         await service.setOnRelease { released in await lanes.release(released) }

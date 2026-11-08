@@ -13,9 +13,10 @@ import Testing
 
     private func device(_ udid: String = "A1") -> SimulatorDeviceParams { SimulatorDeviceParams(sessionID: session, udid: udid) }
 
-    private func make(_ worker: any SimWorking, ringStopBudget: Duration = .seconds(2)) -> SimulatorService {
+    private func make(_ worker: any SimWorking, ringStopBudget: Duration = .seconds(2),
+                      warmGrace: Duration = SimulatorService.warmGrace) -> SimulatorService {
         SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in worker }, attachments: RecordingAttacher(),
-                         validator: SimulatorProvider.validateLoose, ringStopBudget: ringStopBudget)
+                         validator: SimulatorProvider.validateLoose, ringStopBudget: ringStopBudget, warmGrace: warmGrace)
     }
 
     private func expectUnavailable(_ message: String, sourceLocation: SourceLocation = #_sourceLocation,
@@ -233,7 +234,8 @@ import Testing
         let ring = try ring()
         defer { ring.close() }
         let worker = await framebufferWorker(ring)
-        let service = make(worker)
+        // Zero grace: the release stops the worker at once (warm grace: `SimulatorWarmGraceTests`).
+        let service = make(worker, warmGrace: .zero)
         let tool = UUID()
         _ = try await service.attach(device(), holder: tool, wantsRing: false, startsRing: false, streamID: stream)
         try await service.release(device(), holder: tool)
@@ -720,7 +722,8 @@ final class DetachLog: @unchecked Sendable {
         defer { f.temp.remove() }
         let worker = StubWorker()
         let simulators = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in worker },
-                                          attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+                                          attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose,
+                                          warmGrace: .zero)
         let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals,
                                      hostID: ManagerFixture.host, gate: .test, simulators: simulators)
         let params = SimulatorDeviceParams(sessionID: SessionID(host: ManagerFixture.host, local: "s"), udid: "A1")

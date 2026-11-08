@@ -104,7 +104,11 @@ import Testing
         #expect(try await rig.client.request(.simulatorInput(input)) == .accepted)
         #expect(await worker.requests.count == 1)
         #expect(try await rig.client.request(.simulatorDetach(device)) == .accepted)
-        #expect(await worker.stopped)
+        // The daemon keeps the released worker warm (#352): alive, but no longer attached for input.
+        #expect(await worker.stopped == false)
+        let next = SimulatorInputParams(sessionID: rig.session, udid: "B2", seq: 2, events: [touch])
+        guard case .failure(let warm) = try await rig.client.request(.simulatorInput(next)) else { Issue.record("expected failure"); return }
+        #expect(warm.code == .simulatorNotAttached)
         }
     }
 
@@ -245,8 +249,12 @@ import Testing
             #expect(await worker.stopped == false)
             await tool.close()
             let deadline = ContinuousClock.now + .seconds(10)
-            while await !worker.stopped, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-            #expect(await worker.stopped)
+            // The tool's connection ending released its last hold: the worker goes warm (#352), detached for clients.
+            while await !rig.daemon.simulators.isWarm(udid: "B2"), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(await rig.daemon.simulators.isWarm(udid: "B2"))
+            #expect(await worker.stopped == false)
             #expect(await rig.daemon.simulators.isAttached("B2") == false)
         }
     }

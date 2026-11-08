@@ -61,9 +61,10 @@ private final class ParkingSimctl: SimctlRunning, Sendable {
     static let udid = "6F1D2B3A-0000-4000-8000-000000000001"
     static let device = SimulatorDeviceParams(sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), udid: udid)
 
+    /// Zero warm grace: a release forgets the read-back at once (a warm worker keeps it: `SimulatorWarmGraceTests`).
     private func service(_ simctl: RoutingSimctl, _ worker: StubWorker) -> SimulatorService {
         SimulatorService(simctl: simctl, workerFactory: { _ in worker }, attachments: RecordingAttacher(),
-                         validator: SimulatorProvider.validateLoose)
+                         validator: SimulatorProvider.validateLoose, warmGrace: .zero)
     }
 
     @Test func simctlAndTheAXHelperFillTheValues() async {

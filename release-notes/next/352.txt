@@ -1,0 +1,1 @@
+INTERNAL: Simulator worker stays warm for 45 s after leaving the tab, so switching back skips the worker restart. (#352)

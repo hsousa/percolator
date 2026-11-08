@@ -327,6 +327,14 @@ final class BrowserSurfaceView: NSView {
         model.send(input)
     }
 
+    override func magnify(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let input = BrowserInputMapping.magnify(
+            at: point, in: bounds.size, magnification: event.magnification, phase: event.phase, flags: event.modifierFlags
+        ) else { return }
+        model.send(input)
+    }
+
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {

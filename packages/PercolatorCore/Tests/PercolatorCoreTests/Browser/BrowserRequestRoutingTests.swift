@@ -158,6 +158,8 @@ import PercolatorProtocol
     @Test func invalidRequestsAreRefusedBeforeTheHost() async throws {
         try await withRig { rig in
             expectFailure(.invalidRequest, await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, args: ["type": "mouse"]))))
+            expectFailure(.invalidRequest, await rig.person(.browserInput(BrowserInputParams(
+                tabID: rig.tab, args: ["type": "magnify", "phase": "change", "x": "1", "y": "2", "magnification": "11.0"]))))
             expectFailure(.invalidRequest, await rig.person(.browserGeometry(BrowserGeometryParams(tabID: rig.tab, w: 0, h: 10))))
             expectFailure(.invalidRequest, await rig.person(.browserZoom(BrowserZoomParams(tabID: rig.tab, level: 11))))
             expectFailure(.invalidRequest, await rig.person(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "file:///etc/passwd"))))

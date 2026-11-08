@@ -217,6 +217,45 @@ private final class TestWindow: NSWindow {
         await model.stop()
     }
 
+    /// A trackpad magnify event (CG gesture type 29, subtype magnify; CG gesture phase field: began 1, changed 2, ended 4, cancelled 8).
+    private func magnifyEvent(_ amount: Double, phaseBits: Int64, at point: CGPoint) throws -> NSEvent {
+        let cg = try #require(CGEvent(source: nil))
+        cg.type = try #require(CGEventType(rawValue: 29))
+        cg.setIntegerValueField(try #require(CGEventField(rawValue: 110)), value: 8)
+        cg.setIntegerValueField(try #require(CGEventField(rawValue: 132)), value: phaseBits)
+        cg.setDoubleValueField(try #require(CGEventField(rawValue: 113)), value: amount)
+        cg.location = point
+        return try #require(NSEvent(cgEvent: cg))
+    }
+
+    @Test func magnifyGoesToTheModelWithATopLeftPanePoint() async throws {
+        let (source, model) = model(context: 2)
+        model.start()
+        let view = BrowserSurfaceView(model: model)
+        let window = window(view)
+        try await waitUntil { view.hostedContext == 2 }
+        let event = try magnifyEvent(0.25, phaseBits: 2, at: CGPoint(x: 20, y: 20))
+        #expect(event.type == .magnify && event.magnification == 0.25 && event.phase == .changed)
+        view.magnify(with: event)
+        try await waitUntil { source.inputs.contains { $0["type"] == "magnify" } }
+        let sent = source.inputs.filter { $0["type"] == "magnify" }
+        #expect(sent.count == 1 && sent.first?["phase"] == "change" && sent.first?["magnification"] == "0.25", "\(sent)")
+        window.contentView = nil
+        await model.stop()
+    }
+
+    @Test func magnifyWithoutAContextSendsNothing() async throws {
+        let (source, model) = model(context: nil)
+        model.start()
+        let view = BrowserSurfaceView(model: model)
+        let window = window(view)
+        view.magnify(with: try magnifyEvent(0.25, phaseBits: 2, at: CGPoint(x: 20, y: 20)))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!source.inputs.contains { $0["type"] == "magnify" })
+        window.contentView = nil
+        await model.stop()
+    }
+
     @Test func keysAndModifierOnlyEvents() async throws {
         let (source, model) = model(context: 2)
         model.start()

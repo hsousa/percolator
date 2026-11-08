@@ -27,6 +27,8 @@ public enum BrowserHostInputError: Error, Sendable, Equatable {
     /// A field missing, unknown or not in its form (#319, `init(args:)`); carries its name ("too many fields" over
     /// `maxArgs`).
     case malformed(String)
+    /// `magnification` outside `BrowserHostInput.minMagnification...maxMagnification`.
+    case magnificationOutOfRange
 }
 
 /// One Person-path `input` description for the host (`BrowserHostOp.input`, #341): never raw event bytes, the host builds
@@ -36,6 +38,8 @@ public enum BrowserHostInput: Sendable, Equatable {
     case key(Key)
     case mouse(Mouse)
     case scroll(Scroll)
+    /// Trackpad pinch (`NSEvent.magnification`), host `input{type:magnify,...}` (#345).
+    case magnify(Magnify)
     /// Recorded NSTextInputClient calls outside a key press (IME candidate picked with the mouse, Press and Hold,
     /// dictation), host `input{type:text,calls}` (#323).
     case text(Text)
@@ -52,6 +56,10 @@ public enum BrowserHostInput: Sendable, Equatable {
     public static let maxCharsBytes = 16
     public static let modsMask: UInt8 = 15
     public static let maxScrollDelta = 10000.0
+    /// Allowed `magnification` per pinch event, `minMagnification...maxMagnification` (a real trackpad event is
+    /// ~0.01...0.3 in magnitude). Chromium applies factor 1 + m, so m <= -1 would be a zero/negative zoom factor.
+    public static let minMagnification = -0.99
+    public static let maxMagnification = 10.0
 
     /// Virtual key codes the host accepts: ANSI block 0x00...0x32, delete 0x33, escape 0x35, keypad 0x41...0x5C and the
     /// function/navigation keys below. Mirror of `IsAllowedKeyCode` / `kFunctionKeys`.
@@ -154,6 +162,33 @@ public enum BrowserHostInput: Sendable, Equatable {
         }
     }
 
+    public enum MagnifyPhase: String, Sendable, Equatable { case begin, change, end, cancel }
+
+    public struct Magnify: Sendable, Equatable {
+        public let x: Double
+        public let y: Double
+        public let magnification: Double
+        public let phase: MagnifyPhase
+        public let mods: UInt8
+
+        /// `magnification` is `NSEvent.magnification` (relative change, 0.1 = 10% bigger, negative shrinks). Outside
+        /// `minMagnification...maxMagnification` is refused, not clamped (no real event is that large).
+        public init(x: Double, y: Double, magnification: Double, phase: MagnifyPhase, mods: UInt8 = 0) throws {
+            try BrowserHostInput.checkCoordinate(x)
+            try BrowserHostInput.checkCoordinate(y)
+            guard magnification.isFinite else { throw BrowserHostInputError.notFinite }
+            guard (BrowserHostInput.minMagnification...BrowserHostInput.maxMagnification).contains(magnification) else {
+                throw BrowserHostInputError.magnificationOutOfRange
+            }
+            try BrowserHostInput.checkMods(mods)
+            self.x = x
+            self.y = y
+            self.magnification = magnification
+            self.phase = phase
+            self.mods = mods
+        }
+    }
+
     public struct Text: Sendable, Equatable {
         /// JSON array text of recorded calls (same limits as a key's `calls`; shape host-side).
         public let calls: String
@@ -196,6 +231,11 @@ public enum BrowserHostInput: Sendable, Equatable {
             if s.momentum != .none { a["momentum"] = s.momentum.rawValue }
             if s.phase != .none { a["phase"] = s.phase.rawValue }
             if s.mods != 0 { a["mods"] = String(s.mods) }
+            return a
+        case .magnify(let m):
+            var a: [String: String] = ["type": "magnify", "phase": m.phase.rawValue, "x": Self.decimal(m.x),
+                                        "y": Self.decimal(m.y), "magnification": Self.decimal(m.magnification)]
+            if m.mods != 0 { a["mods"] = String(m.mods) }
             return a
         case .text(let t):
             return ["type": "text", "calls": t.calls]
@@ -314,6 +354,14 @@ extension BrowserHostInput {
             let mods = try fields.mods()
             try fields.finish()
             self = .scroll(try Scroll(x: x, y: y, dx: dx, dy: dy, precise: precise, momentum: momentum, phase: phase, mods: mods))
+        case "magnify":
+            guard let phase = MagnifyPhase(rawValue: try fields.take("phase")) else { throw BrowserHostInputError.malformed("phase") }
+            let x = try fields.number("x")
+            let y = try fields.number("y")
+            let magnification = try fields.number("magnification", allowsNegative: true)
+            let mods = try fields.mods()
+            try fields.finish()
+            self = .magnify(try Magnify(x: x, y: y, magnification: magnification, phase: phase, mods: mods))
         case "text":
             let calls = try fields.take("calls")
             try fields.finish()

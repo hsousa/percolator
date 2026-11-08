@@ -44,6 +44,29 @@ enum BrowserInputMapping {
                                   phase: mappedPhase, mods: mods(flags)))
     }
 
+    /// `NSEvent.magnification` (relative change, signed). A phase `NSEvent.Phase` has no host form for (may-begin,
+    /// stationary, none) or a `change` that is zero/non-finite has nothing to apply: nil; a zero begin/end/cancel is kept
+    /// (it brackets the gesture). Outside `minMagnification...maxMagnification` is clamped (the host refuses, never a sent
+    /// event).
+    static func magnify(
+        at point: CGPoint, in size: CGSize, magnification: CGFloat, phase: NSEvent.Phase, flags: NSEvent.ModifierFlags
+    ) -> BrowserHostInput? {
+        guard let mapped = magnifyPhase(phase) else { return nil }
+        let amount = Double(magnification)
+        guard amount.isFinite, mapped != .change || amount != 0 else { return nil }
+        let clamped = min(max(amount, BrowserHostInput.minMagnification), BrowserHostInput.maxMagnification)
+        let (x, y) = panePoint(point, in: size)
+        return try? .magnify(.init(x: x, y: y, magnification: clamped, phase: mapped, mods: mods(flags)))
+    }
+
+    private static func magnifyPhase(_ phase: NSEvent.Phase) -> BrowserHostInput.MagnifyPhase? {
+        if phase.contains(.began) { return .begin }
+        if phase.contains(.changed) { return .change }
+        if phase.contains(.ended) { return .end }
+        if phase.contains(.cancelled) { return .cancel }
+        return nil
+    }
+
     static func scrollPhase(_ phase: NSEvent.Phase) -> BrowserHostInput.ScrollPhase {
         if phase.contains(.began) { return .begin }
         if phase.contains(.changed) { return .change }

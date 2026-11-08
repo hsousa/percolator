@@ -1,5 +1,5 @@
-// Pure validation of the host's `input` descriptions (key / mouse / scroll) (#341). tab.mm only converts the result to
-// NSEvents. Any violation (unknown arg, bad number, out-of-table key code, oversized value) -> nullopt.
+// Pure validation of the host's `input` descriptions (key / mouse / scroll / magnify) (#341, #345). tab.mm only
+// converts the result to NSEvents. Any violation (unknown arg, bad number, out-of-table key code, oversized value) -> nullopt.
 #pragma once
 
 #include <cstdint>
@@ -13,6 +13,10 @@ namespace pbh {
 constexpr size_t kMaxInputArg = 64;    // every input arg, bytes
 constexpr size_t kMaxInputChars = 16;  // chars / charsIgnoring, bytes
 constexpr double kMaxScrollDelta = 10000;
+// Per magnify event, = Swift BrowserHostInput.minMagnification/maxMagnification. Chromium applies factor 1+m, so m <= -1
+// would be a zero/negative zoom factor.
+constexpr double kMinMagnification = -0.99;
+constexpr double kMaxMagnification = 10;
 
 // Modifier bitmask: shift=1, control=2, option=4, command=8.
 constexpr unsigned kModsMask = 15;
@@ -47,6 +51,14 @@ struct ScrollDesc {
   unsigned mods = 0;
 };
 
+enum class MagnifyPhase { Begin, Change, End, Cancel };
+
+struct MagnifyDesc {
+  double x = 0, y = 0, magnification = 0;
+  MagnifyPhase phase = MagnifyPhase::Change;
+  unsigned mods = 0;
+};
+
 // The virtual key codes the host accepts (no modifier keys 0x36-0x3F, no Fn, nothing unlisted).
 bool IsAllowedKeyCode(uint16_t code);
 // Codes whose AppKit characters live in U+F700-F8FF (function, arrow, navigation keys).
@@ -60,5 +72,10 @@ std::optional<KeyDesc> ParseKey(const ArgMap& args);
 std::optional<MouseDesc> ParseMouse(const ArgMap& args, double w, double h);
 // args: type, x, y, [dx, dy (clamped +-10000), precise, momentum, phase, mods]. x/y clamp like the mouse.
 std::optional<ScrollDesc> ParseScroll(const ArgMap& args, double w, double h);
+// args: type, phase=begin|change|end|cancel, x, y, magnification, [mods] (#345 trackpad pinch). All but mods required;
+// x/y clamp like the mouse; magnification = NSEvent.magnification (relative, signed), plain decimal only (`-`? digits
+// without a leading zero, optional `.digits`; no exponent/sign `+`/inf/nan), kMinMagnification <= m <= kMaxMagnification
+// else refused (never clamped). Unknown field -> nullopt.
+std::optional<MagnifyDesc> ParseMagnify(const ArgMap& args, double w, double h);
 
 }  // namespace pbh

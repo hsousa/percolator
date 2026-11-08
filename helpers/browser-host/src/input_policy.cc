@@ -92,6 +92,20 @@ bool OptDelta(const ArgMap& args, const char* key, double* out) {
   return true;
 }
 
+// `-`? then `0` or a digit run without a leading zero, then optional `.` + >= 1 digit (no exponent, `+`, inf/nan).
+bool PlainDecimal(const std::string& v) {
+  size_t i = v.size() > 0 && v[0] == '-' ? 1 : 0;
+  auto digit = [&](size_t k) { return k < v.size() && v[k] >= '0' && v[k] <= '9'; };
+  if (!digit(i)) return false;
+  if (v[i] == '0' && digit(i + 1)) return false;
+  while (digit(i)) ++i;
+  if (i == v.size()) return true;
+  if (v[i] != '.' || !digit(i + 1)) return false;
+  ++i;
+  while (digit(i)) ++i;
+  return i == v.size();
+}
+
 bool ValidBounds(double w, double h) { return std::isfinite(w) && std::isfinite(h) && w >= 0 && h >= 0; }
 
 }  // namespace
@@ -177,6 +191,30 @@ std::optional<ScrollDesc> ParseScroll(const ArgMap& args, double w, double h) {
     else return std::nullopt;
   }
   return s;
+}
+
+std::optional<MagnifyDesc> ParseMagnify(const ArgMap& args, double w, double h) {
+  if (!ValidBounds(w, h)) return std::nullopt;
+  if (!Within(args, {"type", "phase", "x", "y", "magnification", "mods"})) return std::nullopt;
+  MagnifyDesc g;
+  const std::string* phase = Get(args, "phase");
+  if (!phase) return std::nullopt;
+  if (*phase == "begin") g.phase = MagnifyPhase::Begin;
+  else if (*phase == "change") g.phase = MagnifyPhase::Change;
+  else if (*phase == "end") g.phase = MagnifyPhase::End;
+  else if (*phase == "cancel") g.phase = MagnifyPhase::Cancel;
+  else return std::nullopt;
+  if (!CoordArg(args, "x", w, &g.x) || !CoordArg(args, "y", h, &g.y)) return std::nullopt;
+  const std::string* mag = Get(args, "magnification");
+  if (!mag || !PlainDecimal(*mag)) return std::nullopt;
+  double m = 0;
+  bool present = false;
+  if (!NumArg(args, "magnification", &m, &present) || !present || !(m >= kMinMagnification && m <= kMaxMagnification)) {
+    return std::nullopt;
+  }
+  g.magnification = m == 0 ? 0.0 : m;  // "-0" -> +0
+  if (!ModsArg(args, &g.mods)) return std::nullopt;
+  return g;
 }
 
 }  // namespace pbh

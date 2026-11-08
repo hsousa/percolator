@@ -129,6 +129,19 @@ extension WireSurfaceTests {
             "BrowserMenuKind": ["context", "select"],
             "BrowserFileMode": ["open", "multiple", "folder", "save"],
         ],
+        73: [
+            "SimulatorSetting": [
+                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
+                "colorFilter", "liquidGlass", "locationSet", "locationClear",
+            ],
+            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
+            "SimulatorTouch.Phase": ["down", "move", "up"],
+            "SimulatorButton": ["home", "lock"],
+            "SimulatorAppAction": ["launch", "terminate", "openURL"],
+            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
+            "BrowserMenuKind": ["context", "select"],
+            "BrowserFileMode": ["open", "multiple", "folder", "save"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {

@@ -140,6 +140,8 @@ import PercolatorProtocol
         let tab = try await openTab(rig, in: rig.mine)
         expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: ["type": "focus", "on": "true"]))))
         expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: ["type": "text", "calls": "[]"]))))
+        let magnify = BrowserHostInput.magnify(try .init(x: 1, y: 2, magnification: 0.1, phase: .change)).args()
+        expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: magnify))))
         expectDenied(await scoped(rig, .browserGeometry(BrowserGeometryParams(tabID: tab, w: 8, h: 6, x: 1, y: 2, below: 3))))
         #expect(!rig.scope.admits(.browserViewer(BrowserViewerEvent(sessionID: rig.mine.id, tabID: tab, kind: .cursor(1)))))
     }

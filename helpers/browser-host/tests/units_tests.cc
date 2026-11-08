@@ -939,6 +939,57 @@ void TestInputPolicy() {
   CHECK(!scroll({{"x", "1"}, {"y", "1"}, {"precise", "1"}}) && !scroll({{"x", "1"}, {"y", "1"}, {"mods", "99"}}));
   CHECK(!scroll({{"x", "1"}}) && !scroll({{"x", "1"}, {"y", "1"}, {"calls", "[]"}}));
   CHECK(!scroll({{"x", "1"}, {"y", "1"}, {"dx", std::string(65, '1')}}));
+
+  // Magnify (#345): phase + x + y + magnification required, mods optional; -0.99 <= magnification <= 10 (Chromium
+  // applies 1+m: m <= -1 = zero/negative zoom factor) refused past, never clamped; magnification plain decimal only (Swift `BrowserHostInput.decimal`).
+  auto magnify = [](ArgMap a, double w = 800, double h = 600) {
+    a.emplace("type", "magnify");
+    return pbh::ParseMagnify(a, w, h);
+  };
+  auto g = magnify({{"phase", "change"}, {"x", "5"}, {"y", "6"}, {"magnification", "-0.5"}, {"mods", "2"}});
+  CHECK(g && g->x == 5 && g->y == 6 && g->magnification == -0.5 && g->mods == 2 &&
+        g->phase == pbh::MagnifyPhase::Change);
+  g = magnify({{"phase", "begin"}, {"x", "10.5"}, {"y", "3"}, {"magnification", "0.01"}});
+  CHECK(g && g->x == 10.5 && g->y == 3 && g->magnification == 0.01 && g->mods == 0 &&
+        g->phase == pbh::MagnifyPhase::Begin);
+  CHECK(magnify({{"phase", "end"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}})->phase == pbh::MagnifyPhase::End);
+  CHECK(magnify({{"phase", "cancel"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}})->phase ==
+        pbh::MagnifyPhase::Cancel);
+  g = magnify({{"phase", "change"}, {"x", "-5"}, {"y", "9999"}, {"magnification", "0.1"}});
+  CHECK(g && g->x == 0 && g->y == 600);
+  g = magnify({{"phase", "change"}, {"x", "800.5"}, {"y", "1e9"}, {"magnification", "0.1"}});
+  CHECK(g && g->x == 800 && g->y == 600);
+  for (const char* ok : {"10", "10.0", "0", "-0", "0.05", "1.25", "9.9999", "-0.99", "-0.5", "-0.9899"}) {
+    CHECK_CTX(magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", ok}}), ok);
+  }
+  CHECK(pbh::kMinMagnification == -0.99 && pbh::kMaxMagnification == 10);
+  g = magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "-0"}});
+  CHECK(g && g->magnification == 0 && !std::signbit(g->magnification));
+  for (const char* bad : {"10.0001", "-10.0001", "-10", "-1", "-1.0", "-0.9901", "-0.991", "-5", "11", "100", "NaN", "nan", "Infinity", "inf", "-Infinity", "1e400",
+                          "1e-1", "1E0", "05", "00.5", "-05", "+0.5", ".5", "5.", "-", "", "1_0", "0x1", " 1", "1 ",
+                          "1..2", "--1", "abc"}) {
+    CHECK_CTX(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", bad}}), bad);
+  }
+  for (const char* bad : {"NaN", "Infinity", "1e400", "", "1_0"}) {
+    CHECK_CTX(!magnify({{"phase", "change"}, {"x", bad}, {"y", "1"}, {"magnification", "0"}}), bad);
+    CHECK_CTX(!magnify({{"phase", "change"}, {"x", "1"}, {"y", bad}, {"magnification", "0"}}), bad);
+  }
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", std::string(65, '1')}}));
+  CHECK(!magnify({{"phase", "changed"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}}));
+  CHECK(!magnify({{"phase", "none"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}}));
+  CHECK(!magnify({{"phase", ""}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}}));
+  CHECK(!magnify({{"x", "1"}, {"y", "1"}, {"magnification", "0"}}));  // no phase
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}}));     // no magnification
+  CHECK(!magnify({{"phase", "change"}, {"y", "1"}, {"magnification", "0"}}));
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"magnification", "0"}}));
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "16"}}));
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "-1"}}));
+  CHECK(magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "15"}})->mods == 15);
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"calls", "[]"}}));
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"bogus", "1"}}));
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"dx", "1"}}));
+  CHECK(!pbh::ParseMagnify({{"type", "magnify"}, {"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}},
+                           NAN, 6));
 }
 
 class FakeSwitchTarget : public pbh::SwitchTarget {

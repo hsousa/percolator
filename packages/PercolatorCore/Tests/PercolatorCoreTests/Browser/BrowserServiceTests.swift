@@ -493,6 +493,28 @@ import PercolatorProtocol
         }
     }
 
+    /// #345: a pinch is forwarded to the host as its canonical args and takes the tab over like other person input; a
+    /// malformed one is refused with `invalidRequest` and sends nothing.
+    @Test func magnifyReachesTheHostAndMalformedMagnifyDoesNot() async throws {
+        try await withRig { rig in
+            try await rig.service.reload(rig.target, origin: .person)
+            let pinch = BrowserHostInput.magnify(try .init(x: 10.5, y: 4, magnification: -0.25, phase: .change, mods: 8))
+            try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: pinch.args()))
+            #expect(rig.fake.requests(op: BrowserHostOp.input).last?.args == pinch.args())
+            let sent = rig.fake.requests(op: BrowserHostOp.input).count
+            let ok = ["type": "magnify", "phase": "change", "x": "1", "y": "2", "magnification": "0.1"]
+            let bad: [[String: String]] = [
+                ok.merging(["magnification": "nan"]) { $1 }, ok.merging(["magnification": "11.0"]) { $1 },
+                ok.merging(["magnification": "-1"]) { $1 }, ok.merging(["phase": "none"]) { $1 }, ok.merging(["extra": "1"]) { $1 },
+                ok.filter { $0.key != "magnification" }, ok.merging(["x": "-1"]) { $1 },
+            ]
+            for args in bad {
+                await expectCode(.invalidRequest) { try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: args)) }
+            }
+            #expect(rig.fake.requests(op: BrowserHostOp.input).count == sent)
+        }
+    }
+
     @Test func aPersonTakesOverAndTheAgentsNextCallFailsOnce() async throws {
         try await withRig { rig in
             try await rig.service.reload(rig.target, origin: .agent)

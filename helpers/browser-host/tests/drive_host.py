@@ -3,11 +3,12 @@
 # "FAILURES: none" or the list (exit 1). Leaves no process behind (SIGKILLs leftovers of this run only: command line
 # holds this app's path or our socket path).
 #   python3 -I helpers/browser-host/tests/drive_host.py "<absolute app path>" helpers/browser-host/tests/page <pbhtool>
+# Needs Pillow (PIL) in this interpreter's site-packages: python3 -I ignores the user site (exit 2 without it).
 # pbhtool: swiftc -O helpers/browser-host/tests/pbhtool.swift -o <dir>/pbhtool (counts windows by pid, prints `input`
 # description args for click/key/scroll). Covers: ready, ctx/title/loading/url, one window per tab, policy (agent/person, file:, link-local,
 # page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, agent Network.enable refused + no Network.* cdp events,
 # agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
-# type=event, modifier key code, NaN, unknown arg -> invalidRequest + stats input_refused), geometry, zoom, screencast, event rate limits
+# rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, modifier key code, NaN, unknown arg -> invalidRequest + stats input_refused), geometry, zoom, screencast, event rate limits
 # (dialog drop + events.dropped, title coalescing), malformed line with id, tab limit, renderer crash, leak check
 # (stats devtools/screencasts back to 0), SIGTERM teardown.
 # Native UI (#344, host run with --native-timeout 3, page tests/page/native.html): select hook engaged (stats
@@ -30,7 +31,12 @@
 # payload), 30 rapid evaluates -> exactly 20 run / 10 limited (measured, deterministic: pipelined faster than the refill),
 # stats cdp_audited/cdp_rate_limited/input_refused, nav/tab.create url > 8 KiB -> blocked malformed, non-cdp line
 # > 2 MiB -> invalidRequest with the connection kept.
-import base64, functools, http.server, json, os, queue, secrets, signal, socket, stat, subprocess, sys, tempfile, threading, time
+import base64, functools, http.server, io, json, math, os, queue, secrets, signal, socket, stat, subprocess, sys, tempfile, threading, time
+try:
+    from PIL import Image
+except ImportError:
+    print("drive_host.py needs Pillow in this interpreter's site-packages (python3 -I ignores the user site)", file=sys.stderr)
+    raise SystemExit(2)
 
 # The startup token travels on fd 3 (as the daemon does): a pipe made first, so its read end is the lowest free fd.
 TOKEN = secrets.token_hex(32)
@@ -106,11 +112,13 @@ def reader(s):
                 cv.notify_all()
 
 nid = [0]
+send_lock = threading.Lock()
 def req(op, tab=None, timeout=15, **args):
-    nid[0] += 1; i = nid[0]
-    m = {"id": i, "op": op, "args": {k: str(v) for k, v in args.items()}}
+    m = {"op": op, "args": {k: str(v) for k, v in args.items()}}
     if tab: m["tab"] = tab
-    s.sendall((json.dumps(m) + "\n").encode())
+    with send_lock:
+        nid[0] += 1; i = nid[0]; m["id"] = i
+        s.sendall((json.dumps(m) + "\n").encode())
     with cv:
         cv.wait_for(lambda: i in replies, timeout)
         return replies.get(i)
@@ -385,9 +393,44 @@ try:
     print("MEASURED scroll wheel events:", wheel)
     check(r["ok"] and len(wheel) >= 1 and wheel[0][0] == 60 and wheel[0][1] == 70 and wheel[0][2] > 0,
           "described precise scroll reaches the page at pane x,y (trusted wheel, down) %s %s" % (r, wheel))
+    # Rubber band (#345): a fling into the page end bounces only if the scroll events carry a timestamp (CGEvent
+    # timestamp 0 = no velocity = amplitude 0). Frames are captured from a second thread while a phased gesture
+    # starting 300 px above the bottom is followed by momentum events totalling ~2400 px past the end; the stripes
+    # shift (overscroll gutter at the bottom, device px) in at least one frame.
+    m_rb = mark()
+    req("tab.create", id="rb", url=ORIGIN + "/tall.html", w=400, h=600)
+    check(wait_event(ev("loading", "rb", loading="false"), m_rb, timeout=15) is not None, "tall page loaded")
+    req("input", "rb", type="focus", on="true")
+    def rb_js(expr):
+        r, m = cdp("rb", "Runtime.evaluate", expression=expr, returnByValue=True)
+        return m and m.get("result", {}).get("result", {}).get("value")
+    def rb_scroll(**a): return req("input", "rb", type="scroll", x=200, y=300, dx=0, precise="true", **a)
+    rb_js("scrollTo(0, document.documentElement.scrollHeight), 1"); time.sleep(0.8)
+    rb_js("scrollTo(0, document.documentElement.scrollHeight - innerHeight - 300), 1"); time.sleep(0.5)
+    shots, rb_stop = [], threading.Event()
+    def rb_shooter():
+        while not rb_stop.is_set():
+            r, m = cdp("rb", "Page.captureScreenshot", format="png")
+            if m and "result" in m: shots.append(m["result"]["data"])
+            time.sleep(0.03)
+    rb_th = threading.Thread(target=rb_shooter); rb_th.start()
+    rb_scroll(phase="begin", dy=-10)
+    for i in range(5): rb_scroll(phase="change", dy=-30); time.sleep(0.016)
+    rb_scroll(phase="end", dy=0)
+    for i in range(40): rb_scroll(momentum="begin" if i == 0 else "change", dy=-(80 - 2 * i)); time.sleep(0.016)
+    rb_scroll(momentum="end", dy=0)
+    time.sleep(1.0); rb_stop.set(); rb_th.join()
+    gutters = []
+    for data in shots:
+        im = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
+        ys = [y for y in range(im.size[1]) if im.getpixel((20, y)) != (255, 255, 255)]
+        gutters.append(im.size[1] - 1 - max(ys) if ys else im.size[1])
+    print("MEASURED rubber-band gutters (device px):", gutters)
+    check(len(gutters) >= 5 and max(gutters) > 0, "fling past the page end bounces: stripes shift in >= 1 frame (%d frames, max %s)" % (len(gutters), max(gutters, default=None)))
+    req("tab.destroy", "rb")
     refusals = [("type=event (raw bytes gone)", dict(type="event", d="AAAA", x=1, y=1)),
                 ("type absent", dict(phase="down", x=1, y=1)),
-                ("type=magnify", dict(type="magnify", x=1, y=1)),
+                ("type=magnify missing phase/magnification", dict(type="magnify", x=1, y=1)),
                 ("type=flagsChanged", dict(type="flagsChanged", code=0x38)),
                 ("modifier key code 0x36", dict(type="key", phase="down", code=0x36)),
                 ("mouse x NaN", dict(type="mouse", phase="down", x="NaN", y=1)),
@@ -399,6 +442,131 @@ try:
     st_j = req("stats")["result"]
     check(int(st_j["input_refused"]) - int(st_i["input_refused"]) == len(refusals),
           "stats input_refused counts each refusal (%s -> %s)" % (st_i["input_refused"], st_j["input_refused"]))
+
+    # Trackpad pinch (#345): described magnify -> host-built NSEventTypeMagnify -> magnifyWithEvent: zooms the visual
+    # viewport (pinch-zoom, not page zoom). A spaced gesture (begin, 10 x 0.05 changes 16 ms apart, end) at the page
+    # centre raises visualViewport.scale; malformed magnify is refused with the scale unchanged; a cancelled gesture
+    # leaves the host working (scroll after it still lands).
+    m_pz = mark()
+    req("tab.create", id="pz", url=ORIGIN + "/tall.html", w=400, h=600)
+    check(wait_event(ev("loading", "pz", loading="false"), m_pz, timeout=15) is not None, "pinch page loaded")
+    req("input", "pz", type="focus", on="true")
+    def pz_js(expr):
+        r, m = cdp("pz", "Runtime.evaluate", expression=expr, returnByValue=True)
+        return m and m.get("result", {}).get("result", {}).get("value")
+    def pz_mag(phase, mag, **a): return req("input", "pz", type="magnify", phase=phase, x=200, y=300, magnification=mag, **a)
+    def pz_scale(): return pz_js("visualViewport.scale")
+    def pz_gesture(steps, mag, gap):
+        rs = [pz_mag("begin", 0)]
+        for i in range(steps):
+            rs.append(pz_mag("change", mag))
+            if gap: time.sleep(gap)
+        rs.append(pz_mag("end", 0)); time.sleep(0.6)
+        return rs
+    sc0 = pz_scale()
+    rs = pz_gesture(10, 0.05, 0.016)
+    sc1 = pz_scale()
+    print("MEASURED pinch: scale %s -> %s after a spaced 10 x 0.05 gesture" % (sc0, sc1))
+    check(all(r and r["ok"] for r in rs), "magnify begin/change/end accepted (read-back guard passed) %s" % [r for r in rs if not (r and r["ok"])][:2])
+    check(sc0 == 1 and isinstance(sc1, (int, float)) and sc1 > 1.05, "spaced pinch raises visualViewport.scale above 1.05 (%s -> %s)" % (sc0, sc1))
+    for what, a in [("bad phase", dict(phase="began", magnification="0.1")), ("magnification 11", dict(phase="change", magnification="11")),
+                    ("magnification -1 (zero factor)", dict(phase="change", magnification="-1")),
+                    ("magnification -10", dict(phase="change", magnification="-10")),
+                    ("magnification NaN", dict(phase="change", magnification="NaN")), ("magnification exponent", dict(phase="change", magnification="1e-1")),
+                    ("no magnification", dict(phase="change")), ("no phase", dict(magnification="0.1")),
+                    ("unknown arg", dict(phase="change", magnification="0.1", dx="1"))]:
+        r = req("input", "pz", type="magnify", x=200, y=300, **a)
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "magnify %s -> invalidRequest %s" % (what, r))
+    time.sleep(0.3); sc2 = pz_scale()
+    check(sc2 == sc1, "refused magnify leaves the scale unchanged (%s -> %s)" % (sc1, sc2))
+    # The host only delivers an event that reads back with the asked type, phase and magnification (float32 field):
+    # values that are not exact in float32 must still pass that guard.
+    rs = [pz_mag("begin", 0), pz_mag("change", "0.0123456789"), pz_mag("change", "-0.0333333333"), pz_mag("end", 0)]
+    check(all(r and r["ok"] for r in rs), "magnify with non-float32-exact values passes the read-back guard %s" % rs)
+    rs = [pz_mag("begin", 0), pz_mag("change", 0.05), pz_mag("cancel", 0)]
+    check(all(r and r["ok"] for r in rs), "magnify begin/change/cancel accepted %s" % rs)
+    time.sleep(0.4)
+    pz_js("addEventListener('wheel', () => { window.__wheels = (window.__wheels || 0) + 1 }), 1")
+    r = req("input", "pz", type="scroll", x=200, y=300, dx=0, dy=-40, precise="true", phase="begin")
+    req("input", "pz", type="scroll", x=200, y=300, dx=0, dy=0, precise="true", phase="end")
+    time.sleep(0.4)
+    check(r and r["ok"] and (pz_js("window.__wheels || 0") or 0) >= 1 and req("hello")["ok"],
+          "after a cancelled pinch the host lives and a scroll still lands (wheels %s)" % pz_js("window.__wheels || 0"))
+    # Informational: shrink back (clamped at the minimum scale 1), then the same 10 changes with no spacing.
+    pz_gesture(5, -0.5, 0.016); sc3 = pz_scale()
+    pz_gesture(10, 0.05, 0); sc4 = pz_scale()
+    print("MEASURED pinch: shrink back -> %s; unspaced 10 x 0.05 burst -> %s" % (sc3, sc4))
+    req("tab.destroy", "pz")
+    # Pinch anchor (#345): the zoom must anchor at the pointer's x as well as y. No viewer is attached, so the tab window
+    # sits parked off the screen origin (`ParkedFrame`), which is the case that broke: a bare magnify NSEvent (no
+    # PBHWindowedEvent) has its screen-space locationInWindow read as window space and anchors at the far right edge.
+    # Pinch at 0.7*W then 0.1*W (y mid) on fresh tabs; scroll is 0 so the anchor in page coords = pane x and
+    # visualViewport.pageLeft ~= ax*(1-1/s). Right check: +-0.05*W around that; it guards the regression on its own (old
+    # far-right anchor = W*(1-1/s), 0.3*W*(1-1/s) ~ 0.13*W away at the measured s 1.77; measured 122 vs 121.9). Left
+    # check: 0 <= pageLeft <= expected + 0.05*W (measured 0, not 17.4: Chromium lands at the left edge there), the old
+    # anchor (~0.44*W) fails it too.
+    for frac in (0.7, 0.1):
+        m_pa = mark()
+        req("tab.create", id="pa", url=ORIGIN + "/tall.html", w=400, h=600)
+        check(wait_event(ev("loading", "pa", loading="false"), m_pa, timeout=15) is not None, "anchor page loaded (%s)" % frac)
+        req("input", "pa", type="focus", on="true")
+        time.sleep(0.3)
+        def pa_js(expr):
+            r, m = cdp("pa", "Runtime.evaluate", expression=expr, returnByValue=True)
+            return m and m.get("result", {}).get("result", {}).get("value")
+        W = pa_js("document.documentElement.clientWidth") or 400
+        ax = frac * W
+        def pa_mag(phase, mag): return req("input", "pa", type="magnify", phase=phase, x=ax, y=300, magnification=mag)
+        pa_mag("begin", 0)
+        for _ in range(10):
+            pa_mag("change", 0.1); time.sleep(0.016)
+        pa_mag("end", 0); time.sleep(0.6)
+        s_, pl, vw = pa_js("visualViewport.scale"), pa_js("visualViewport.pageLeft"), pa_js("visualViewport.width")
+        print("MEASURED pinch anchor at %.0f%% (x=%s of %s): scale %s pageLeft %s visual width %s" % (frac * 100, ax, W, s_, pl, vw))
+        zoomed = isinstance(s_, (int, float)) and s_ > 1.05 and isinstance(pl, (int, float))
+        check(zoomed, "anchor pinch zoomed (%s, %s)" % (s_, pl))
+        if zoomed:
+            want = ax * (1 - 1 / s_)
+            if frac > 0.5:
+                check(abs(pl - want) <= 0.05 * W, "pinch at 70%% of the width anchors at the pointer x: pageLeft %.1f ~ %.1f (+-%.0f)"
+                      % (pl, want, 0.05 * W))
+            else:
+                check(0 <= pl <= want + 0.05 * W, "pinch at 10%% of the width anchors near the left edge: 0 <= pageLeft %.1f <= %.1f"
+                      % (pl, want + 0.05 * W))
+        req("tab.destroy", "pa")
+    # Hostile phase sequences (#345): the host replays whatever phase order the owner sends; Chromium must survive each.
+    # After every sequence: hello ok, no tab.crashed for the tab, a scroll still reaches the page, and
+    # visualViewport.scale is a finite number >= 1 (Chromium's minimum).
+    m_hp = mark()
+    req("tab.create", id="hp", url=ORIGIN + "/tall.html", w=400, h=600)
+    check(wait_event(ev("loading", "hp", loading="false"), m_hp, timeout=15) is not None, "hostile pinch page loaded")
+    req("input", "hp", type="focus", on="true")
+    def hp_js(expr):
+        r, m = cdp("hp", "Runtime.evaluate", expression=expr, returnByValue=True)
+        return m and m.get("result", {}).get("result", {}).get("value")
+    hp_js("addEventListener('wheel', () => { window.__wheels = (window.__wheels || 0) + 1 }), 1")
+    def hp_mag(phase, mag): return req("input", "hp", type="magnify", phase=phase, x=200, y=300, magnification=mag)
+    sequences = [("change without begin", [("change", 0.1)]),
+                 ("end without begin", [("end", 0)]),
+                 ("begin twice", [("begin", 0), ("begin", 0), ("change", 0.1), ("end", 0)]),
+                 ("20 x +10 then end", [("begin", 0)] + [("change", 10)] * 20 + [("end", 0)]),
+                 ("20 x -0.99 then end", [("begin", 0)] + [("change", -0.99)] * 20 + [("end", 0)]),
+                 ("cancel without begin", [("cancel", 0)])]
+    for what, seq in sequences:
+        rs = [hp_mag(ph, mg) for ph, mg in seq]
+        time.sleep(0.5)
+        before = hp_js("window.__wheels || 0") or 0
+        req("input", "hp", type="scroll", x=200, y=300, dx=0, dy=-40, precise="true", phase="begin")
+        req("input", "hp", type="scroll", x=200, y=300, dx=0, dy=0, precise="true", phase="end")
+        time.sleep(0.4)
+        after = hp_js("window.__wheels || 0") or 0
+        sc = hp_js("visualViewport.scale")
+        crashed = wait_event(ev("tab.crashed", "hp"), m_hp, timeout=0) is not None
+        ok = (all(r and r["ok"] for r in rs) and req("hello")["ok"] and not crashed and after > before
+              and isinstance(sc, (int, float)) and math.isfinite(sc) and sc >= 1)
+        check(ok, "magnify %s: accepted, hello ok, no tab.crashed, scroll lands, scale finite >= 1 (%s, wheels %s -> %s, scale %s)"
+              % (what, [r for r in rs if not (r and r["ok"])][:2], before, after, sc))
+    req("tab.destroy", "hp")
 
     r = req("geometry", "t1", w=801, h=601, scale=1)
     check(r["ok"] and r["result"]["w"] == "800" and r["result"]["h"] == "600", "geometry scale 1: even pixels %s" % r)

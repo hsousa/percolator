@@ -51,6 +51,36 @@ import Testing
         #expect(Map.scroll(at: .zero, in: Self.pane, dx: .nan, dy: 0, precise: true, phase: .changed, momentum: [], flags: []) == nil)
     }
 
+    @Test func magnifyPhasesModsAndPanePoint() throws {
+        func magnify(_ phase: NSEvent.Phase, _ amount: CGFloat = 0.25, flags: NSEvent.ModifierFlags = []) -> BrowserHostInput? {
+            Map.magnify(at: CGPoint(x: 5, y: 95), in: Self.pane, magnification: amount, phase: phase, flags: flags)
+        }
+        #expect(magnify(.began) == .magnify(try .init(x: 5, y: 5, magnification: 0.25, phase: .begin)))
+        #expect(magnify(.changed, -0.5) == .magnify(try .init(x: 5, y: 5, magnification: -0.5, phase: .change)), "sign kept")
+        #expect(magnify(.ended, 0.1) == .magnify(try .init(x: 5, y: 5, magnification: 0.1, phase: .end)))
+        #expect(magnify(.cancelled, 0.1) == .magnify(try .init(x: 5, y: 5, magnification: 0.1, phase: .cancel)))
+        #expect(magnify(.changed, flags: [.command, .shift]) == .magnify(try .init(x: 5, y: 5, magnification: 0.25, phase: .change, mods: 9)))
+        #expect(Map.magnify(at: CGPoint(x: 40, y: 20), in: CGSize(width: 300, height: 80), magnification: 1, phase: .changed, flags: [])
+            == .magnify(try .init(x: 40, y: 60, magnification: 1, phase: .change)), "top-left point in a non-origin pane size")
+        #expect(magnify(.mayBegin) == nil && magnify(.stationary) == nil && magnify([]) == nil, "no mapped phase")
+    }
+
+    @Test func magnifyZeroNonFiniteAndClamp() throws {
+        func magnify(_ phase: NSEvent.Phase, _ amount: CGFloat) -> BrowserHostInput? {
+            Map.magnify(at: CGPoint(x: 5, y: 95), in: Self.pane, magnification: amount, phase: phase, flags: [])
+        }
+        #expect(magnify(.changed, 0) == nil, "nothing to apply")
+        #expect(magnify(.began, 0) == .magnify(try .init(x: 5, y: 5, magnification: 0, phase: .begin)), "brackets the gesture")
+        #expect(magnify(.ended, 0) == .magnify(try .init(x: 5, y: 5, magnification: 0, phase: .end)))
+        #expect(magnify(.cancelled, 0) == .magnify(try .init(x: 5, y: 5, magnification: 0, phase: .cancel)))
+        let upper = BrowserHostInput.maxMagnification, lower = BrowserHostInput.minMagnification
+        #expect(magnify(.changed, 50) == .magnify(try .init(x: 5, y: 5, magnification: upper, phase: .change)))
+        #expect(magnify(.changed, -50) == .magnify(try .init(x: 5, y: 5, magnification: lower, phase: .change)), "clamped to -0.99")
+        #expect(magnify(.changed, -1) == .magnify(try .init(x: 5, y: 5, magnification: lower, phase: .change)), "-1 = zero factor: clamped")
+        #expect(magnify(.changed, -0.99) == .magnify(try .init(x: 5, y: 5, magnification: -0.99, phase: .change)))
+        #expect(magnify(.changed, .nan) == nil && magnify(.changed, .infinity) == nil && magnify(.began, -.infinity) == nil)
+    }
+
     @Test func keys() throws {
         let typed = Map.key(down: true, code: 0, chars: "a", charsIgnoring: "a", flags: [], isRepeat: false,
                             calls: [.insert("a", replacement: NSRange(location: NSNotFound, length: 0))])

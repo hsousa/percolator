@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Input probe (#345)</title>
+<style>
+  body { font: 14px -apple-system, sans-serif; margin: 12px; }
+  textarea, input[contenteditable], #ce { width: 95%; font-size: 18px; margin: 4px 0; display: block; }
+  #ce { border: 1px solid #888; min-height: 2em; padding: 4px; }
+  #log { white-space: pre; font: 11px ui-monospace, monospace; height: 38vh; overflow: auto; border: 1px solid #ccc; padding: 4px; }
+  #hover, #zone { padding: 10px; border: 1px dashed #888; margin: 6px 0; }
+  #zone { height: 120px; overflow: auto; overscroll-behavior: auto; }
+  button { margin-right: 6px; }
+</style>
+<h3>Input probe</h3>
+<input id="in" placeholder="input: dead keys / IME / emoji" autofocus style="width:95%;font-size:18px">
+<textarea id="ta" rows="2" placeholder="textarea"></textarea>
+<div id="ce" contenteditable placeholder="contenteditable"></div>
+<div id="hover" title="Hover tooltip: if you read this, native tooltips work">Hover here for a tooltip (title attr)</div>
+<div id="zone"><div style="height:600px">Scroll zone: rubber-band at the ends, two-finger swipe back/forward, pinch (ctrl-wheel) are logged</div></div>
+<div>
+  <button id="copy">Copy log</button>
+  <button id="clear">Clear</button>
+  <span id="ua"></span>
+</div>
+<div id="log"></div>
+<div id="tall" style="display:none;height:150vh;border-top:1px dashed #888">tall page: scroll the PAGE past the top and bottom (root scroller rubber-band)</div>
+<script>
+  const log = document.getElementById('log');
+  const rows = [];
+  // ?c=chrome or ?c=host names the log file (logs/<c>.log); default from the UA.
+  const client = new URLSearchParams(location.search).get('c') || 'unknown';
+  const t0 = performance.now();
+  function add(line) {
+    rows.push(line);
+    log.textContent += line + '\n';
+    log.scrollTop = log.scrollHeight;
+    fetch('/log?c=' + encodeURIComponent(client), { method: 'POST', body: line, keepalive: true }).catch(() => {});
+  }
+  const j = (s) => JSON.stringify(s);
+  if (new URLSearchParams(location.search).has('tall')) document.getElementById('tall').style.display = 'block';
+  document.getElementById('ua').textContent = navigator.userAgent.replace(/.*(Chrome\/[\d.]+).*/, '$1');
+  for (const id of ['in', 'ta', 'ce']) {
+    const el = document.getElementById(id);
+    for (const type of ['keydown', 'keyup']) {
+      el.addEventListener(type, (e) => add(`${id} ${type} key=${j(e.key)} code=${e.code} keyCode=${e.keyCode} composing=${e.isComposing} repeat=${e.repeat} mods=${['ctrl','alt','shift','meta'].filter(m => e[m + 'Key']).join('+') || '-'} trusted=${e.isTrusted}`));
+    }
+    for (const type of ['compositionstart', 'compositionupdate', 'compositionend']) {
+      el.addEventListener(type, (e) => add(`${id} ${type} data=${j(e.data)} trusted=${e.isTrusted}`));
+    }
+    for (const type of ['beforeinput', 'input']) {
+      el.addEventListener(type, (e) => add(`${id} ${type} inputType=${e.inputType} data=${j(e.data)} composing=${e.isComposing} trusted=${e.isTrusted}`));
+    }
+    el.addEventListener('focus', () => add(`${id} focus`));
+  }
+  addEventListener('wheel', (e) => { if (e.target.closest('#zone')) return; const n = performance.now(); if (n - wheelAt < 150 && !e.ctrlKey) return; wheelAt = n; add(`page-wheel dy=${e.deltaY.toFixed(1)} scrollY=${Math.round(scrollY)}`); }, { passive: true });
+  let wheelAt = 0;
+  const zone = document.getElementById('zone');
+  zone.addEventListener('wheel', (e) => {
+    const now = performance.now();
+    if (now - wheelAt < 150 && !e.ctrlKey) return; // throttle plain wheel to keep the log readable
+    wheelAt = now;
+    add(`wheel dx=${e.deltaX.toFixed(1)} dy=${e.deltaY.toFixed(1)} ctrl=${e.ctrlKey} mode=${e.deltaMode} trusted=${e.isTrusted}`);
+  }, { passive: true });
+  document.getElementById('hover').addEventListener('mouseenter', () => add('hover mouseenter'));
+  document.getElementById('hover').addEventListener('mouseleave', () => add('hover mouseleave'));
+  addEventListener('popstate', () => add('popstate'));
+  addEventListener('pageshow', () => add(`pageshow t=${Math.round(performance.now() - t0)}`));
+  document.getElementById('copy').onclick = () => navigator.clipboard?.writeText(rows.join('\n')).catch(() => {});
+  document.getElementById('clear').onclick = () => { rows.length = 0; log.textContent = ''; };
+</script>

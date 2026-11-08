@@ -11,7 +11,8 @@ struct BrowserHostInputTests {
     // host parser with the same field values. Rows mirror: key `code 36 chars "\r" mods 9 repeat true`; key U+F700 with
     // code 123 / 126, F1 (122) U+F704; chars 16 'a'; tab/DEL chars on codes 48/51; mouse `x 10.5 y 20 right clicks 2
     // mods 4`; mouse 0,0 defaults; scroll `5,6 dx -3.5 dy 40 precise momentum change phase cancel mods 2`; scroll
-    // 1e9 / -1e9 -> +-10000. Keep both in sync.
+    // 1e9 / -1e9 -> +-10000; magnify `change 5,6 magnification -0.5 mods 2`, `begin 10.5,3 0.01`, end/cancel 0, +10,
+    // -0.99 (host refuses 10.0001 and -0.9901, `ParseMagnify`). Keep both in sync.
     @Test func hostRowsMatch() throws {
         let rows: [(String, Input, [String: String])] = try [
             ("key return", .key(.init(down: true, code: 36, chars: "\r", mods: 9, isRepeat: true)),
@@ -50,6 +51,18 @@ struct BrowserHostInputTests {
              ["type": "scroll", "x": "5", "y": "6", "dx": "10000", "dy": "-10000"]),
             ("scroll begin/end", .scroll(.init(x: 1, y: 1, momentum: .end, phase: .begin)),
              ["type": "scroll", "x": "1", "y": "1", "dx": "0", "dy": "0", "momentum": "end", "phase": "begin"]),
+            ("magnify full", .magnify(.init(x: 5, y: 6, magnification: -0.5, phase: .change, mods: 2)),
+             ["type": "magnify", "phase": "change", "x": "5", "y": "6", "magnification": "-0.5", "mods": "2"]),
+            ("magnify begin", .magnify(.init(x: 10.5, y: 3, magnification: 0.01, phase: .begin)),
+             ["type": "magnify", "phase": "begin", "x": "10.5", "y": "3", "magnification": "0.01"]),
+            ("magnify end", .magnify(.init(x: 1, y: 1, magnification: 0, phase: .end)),
+             ["type": "magnify", "phase": "end", "x": "1", "y": "1", "magnification": "0"]),
+            ("magnify cancel -0", .magnify(.init(x: 1, y: 1, magnification: -0.0, phase: .cancel)),
+             ["type": "magnify", "phase": "cancel", "x": "1", "y": "1", "magnification": "0"]),
+            ("magnify +10", .magnify(.init(x: 1, y: 1, magnification: 10, phase: .change)),
+             ["type": "magnify", "phase": "change", "x": "1", "y": "1", "magnification": "10"]),
+            ("magnify -0.99", .magnify(.init(x: 1, y: 1, magnification: -0.99, phase: .change)),
+             ["type": "magnify", "phase": "change", "x": "1", "y": "1", "magnification": "-0.99"]),
         ]
         for (name, input, expected) in rows {
             #expect(input.args() == expected, Comment(rawValue: name))

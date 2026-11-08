@@ -54,18 +54,18 @@
 #import "window_guard.h"
 #include "tab_manager.h"
 
-#pragma mark - Scroll event window
+#pragma mark - Windowed event
 
-// `+[NSEvent eventWithCGEvent:]` of a host-built scroll CGEvent has no window (measured: the CG window fields don't
+// `+[NSEvent eventWithCGEvent:]` of a host-built scroll/magnify CGEvent has no window (measured: the CG window fields don't
 // resolve it) and a screen-space location, so Chromium drops it once the tab window is off the screen origin. This
 // stand-in answers window/location from the tab window and forwards the rest (phase, momentumPhase, precise deltas).
-// Scroll only: no other event type is wrapped.
-@interface PBHScrollEvent : NSProxy
+// Scroll and magnify only: no other event type is wrapped.
+@interface PBHWindowedEvent : NSProxy
 @property(strong) NSEvent* target;
 @property(weak) NSWindow* win;
 @property NSPoint loc;
 @end
-@implementation PBHScrollEvent
+@implementation PBHWindowedEvent
 - (NSMethodSignature*)methodSignatureForSelector:(SEL)sel {
   // NSProxy raises on a nil signature, outside any @try: fall back to NSObject's (-description) so an unknown selector
   // is forwarded (and fails inside the caller's @try) instead.
@@ -229,14 +229,25 @@ NSEventType MouseType(MousePhase p, MouseButton b) {
   return NSEventTypeMouseMoved;
 }
 
+CGEventFlags CgFlags(unsigned mods) {
+  CGEventFlags flags = 0;
+  if (mods & 1) flags |= kCGEventFlagMaskShift;
+  if (mods & 2) flags |= kCGEventFlagMaskControl;
+  if (mods & 4) flags |= kCGEventFlagMaskAlternate;
+  if (mods & 8) flags |= kCGEventFlagMaskCommand;
+  return flags;
+}
+
 // AppKit has no public scroll-wheel NSEvent constructor: build the CGEvent here from the description (never bytes from
-// the socket), let AppKit wrap it, then give it the tab window (PBHScrollEvent). dx/dy = NSEvent scrollingDeltaX/Y
+// the socket), let AppKit wrap it, then give it the tab window (PBHWindowedEvent). dx/dy = NSEvent scrollingDeltaX/Y
 // (lines, or points when precise).
 NSEvent* ScrollEvent(const ScrollDesc& d, NSWindow* win, NSPoint loc) {
   CGScrollEventUnit unit = d.precise ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine;
   CGEventRef cg = CGEventCreateScrollWheelEvent2(nullptr, unit, 2, static_cast<int32_t>(std::lround(d.dy)),
                                                  static_cast<int32_t>(std::lround(d.dx)), 0);
   if (!cg) return nil;
+  // CGEventCreateScrollWheelEvent2 leaves the timestamp 0: no velocity for Chromium = no fling bounce (ns on CLOCK_UPTIME_RAW).
+  CGEventSetTimestamp(cg, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
   CGEventSetIntegerValueField(cg, kCGScrollWheelEventIsContinuous, d.precise ? 1 : 0);
   CGEventSetDoubleValueField(cg, kCGScrollWheelEventFixedPtDeltaAxis1, d.dy);
   CGEventSetDoubleValueField(cg, kCGScrollWheelEventFixedPtDeltaAxis2, d.dx);
@@ -261,12 +272,7 @@ NSEvent* ScrollEvent(const ScrollDesc& d, NSWindow* win, NSPoint loc) {
   }
   CGEventSetIntegerValueField(cg, kCGScrollWheelEventScrollPhase, phase);
   CGEventSetIntegerValueField(cg, kCGScrollWheelEventMomentumPhase, momentum);
-  CGEventFlags flags = 0;
-  if (d.mods & 1) flags |= kCGEventFlagMaskShift;
-  if (d.mods & 2) flags |= kCGEventFlagMaskControl;
-  if (d.mods & 4) flags |= kCGEventFlagMaskAlternate;
-  if (d.mods & 8) flags |= kCGEventFlagMaskCommand;
-  CGEventSetFlags(cg, flags);
+  CGEventSetFlags(cg, CgFlags(d.mods));
   // Global display coordinates (top-left of the primary screen) of the pane point.
   NSPoint screen = [win convertPointToScreen:loc];
   CGFloat top = NSScreen.screens.firstObject ? NSMaxY(NSScreen.screens.firstObject.frame) : 0;
@@ -274,11 +280,58 @@ NSEvent* ScrollEvent(const ScrollDesc& d, NSWindow* win, NSPoint loc) {
   NSEvent* e = [NSEvent eventWithCGEvent:cg];
   CFRelease(cg);
   if (!e) return nil;
-  PBHScrollEvent* p = [PBHScrollEvent alloc];
+  PBHWindowedEvent* p = [PBHWindowedEvent alloc];
   p.target = e;
   p.win = win;
   p.loc = loc;
   return (NSEvent*)p;
+}
+
+// Trackpad pinch (#345). AppKit has no magnify NSEvent constructor either: a gesture CGEvent from the description
+// (never bytes from the socket) with undocumented fields (spike, spec 2026-11-08 trackpad input): CGS type 29
+// (NSEventTypeGesture), 110 = gesture subtype (8 = magnify), 132 = gesture phase as CGGesturePhase (began 1, changed 2,
+// ended 4, cancelled 8; AppKit maps them to NSEventPhase 1/4/8/16), 113 = magnification (double). Timestamp as for scroll
+// (0 = no timing for Chromium). Caller checks type, phase and magnification on the wrapped event (forwarded to the real
+// one): nil or any mismatch = not replayed. Wrapped in PBHWindowedEvent like scroll: bare, magnifyWithEvent: reads the screen-space
+// locationInWindow as window space and the zoom anchors at the wrong x once the tab window is off the screen origin.
+NSEvent* MagnifyEvent(const MagnifyDesc& d, NSWindow* win, NSPoint loc) {
+  CGEventRef cg = CGEventCreate(nullptr);
+  if (!cg) return nil;
+  CGEventSetType(cg, static_cast<CGEventType>(29));
+  CGEventSetTimestamp(cg, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+  int64_t phase = 0;
+  switch (d.phase) {
+    case MagnifyPhase::Begin: phase = 1; break;
+    case MagnifyPhase::Change: phase = 2; break;
+    case MagnifyPhase::End: phase = 4; break;
+    case MagnifyPhase::Cancel: phase = 8; break;
+  }
+  CGEventSetIntegerValueField(cg, static_cast<CGEventField>(110), 8);
+  CGEventSetIntegerValueField(cg, static_cast<CGEventField>(132), phase);
+  CGEventSetDoubleValueField(cg, static_cast<CGEventField>(113), d.magnification);
+  CGEventSetFlags(cg, CgFlags(d.mods));
+  NSPoint screen = [win convertPointToScreen:loc];
+  CGFloat top = NSScreen.screens.firstObject ? NSMaxY(NSScreen.screens.firstObject.frame) : 0;
+  CGEventSetLocation(cg, CGPointMake(screen.x, top - screen.y));
+  NSEvent* e = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  if (!e) return nil;
+  PBHWindowedEvent* p = [PBHWindowedEvent alloc];
+  p.target = e;
+  p.win = win;
+  p.loc = loc;
+  return (NSEvent*)p;
+}
+
+// NSEventPhase the built magnify event must read back (field 132 mapping check).
+NSEventPhase ExpectedPhase(MagnifyPhase p) {
+  switch (p) {
+    case MagnifyPhase::Begin: return NSEventPhaseBegan;
+    case MagnifyPhase::Change: return NSEventPhaseChanged;
+    case MagnifyPhase::End: return NSEventPhaseEnded;
+    case MagnifyPhase::Cancel: return NSEventPhaseCancelled;
+  }
+  return NSEventPhaseNone;
 }
 
 NSNumber* JNum(id v) { return [v isKindOfClass:NSNumber.class] ? v : nil; }
@@ -1501,13 +1554,34 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
       [web scrollWheel:e];
       return;
     }
+    if (type == "magnify") {
+      std::optional<MagnifyDesc> md = ParseMagnify(a, size.width, size.height);
+      if (!md) {
+        *r = OpReply::Error(kCodeInvalidRequest, "invalid magnify description");
+        return;
+      }
+      NSEvent* e = MagnifyEvent(*md, win, NSMakePoint(md->x, size.height - md->y));
+      // Private CGEvent fields: the built event must read back as a magnify with the phase and magnification asked for,
+      // else it is not delivered. AppKit reads field 113 as a float32 (measured: 0.05 -> 0.05000000074505806, exact
+      // for (double)(float)m over 20k random values in range), so the expected value is m rounded to float.
+      const double want = static_cast<double>(static_cast<float>(md->magnification));
+      if (!e || e.type != NSEventTypeMagnify || e.phase != ExpectedPhase(md->phase) ||
+          static_cast<double>(e.magnification) != want) {
+        Log("tab %s: magnify not replayed (type %ld, magnification %g)", id.c_str(),
+            e ? static_cast<long>(e.type) : -1L, e ? static_cast<double>(e.magnification) : 0.0);
+        *r = OpReply::Error(kCodeInvalidRequest, "event not replayed");
+        return;
+      }
+      [web magnifyWithEvent:e];
+      return;
+    }
   } @catch (NSException* e) {
     // Belt and braces: nothing the owner sends may take the host down.
     Log("tab %s: input dropped, %s: %s", id.c_str(), e.name.UTF8String, e.reason.UTF8String ?: "");
     *r = OpReply::Error(kCodeInvalidRequest, "event not replayed");
     return;
   }
-  *r = OpReply::Error(kCodeInvalidRequest, "type must be key, mouse, scroll, text or focus");
+  *r = OpReply::Error(kCodeInvalidRequest, "type must be key, mouse, scroll, magnify, text or focus");
 }
 
 // Tells the viewer where the selection, composition and caret are, so its text input system can answer IME queries

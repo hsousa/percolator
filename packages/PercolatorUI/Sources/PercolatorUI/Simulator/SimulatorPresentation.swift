@@ -55,9 +55,9 @@ public struct SimulatorPickerSections: Equatable, Sendable {
 /// The tab toolbar's enabled buttons.
 public struct SimulatorToolbarState: Equatable, Sendable {
     public var home, lock, rotate, screenshot, controls: Bool
-    /// The device has two screens (`SimulatorDeviceState.foldable == true`): the Pose button exists.
+    /// The device has two screens (`SimulatorDeviceState.foldable == true`): the bottom bar shows the poses and hinge.
     public var foldable: Bool
-    /// The Pose button is enabled: the worker runs and advertises `fold`.
+    /// The pose buttons and hinge are enabled: the worker runs and advertises `fold`.
     public var pose: Bool
     /// The hinge the daemon reports (nil = unknown).
     public var hinge: Double?
@@ -70,7 +70,7 @@ public struct SimulatorToolbarState: Equatable, Sendable {
 
     /// Booted + attached + worker running: home/lock need "hid", rotate needs "rotation", pose needs "fold" on a foldable.
     /// Screenshot (simctl) and controls need booted only. A fused worker disables home/lock/rotate/pose (toolbar stays;
-    /// Recover shows over the picture); Pose stays visible on a foldable whatever the worker does.
+    /// Recover shows over the picture); the poses stay visible on a foldable whatever the worker does.
     public static func make(device: SimulatorDevice?, state: SimulatorDeviceState?, attached: Bool) -> SimulatorToolbarState {
         let booted = device?.state == .booted
         let worker = booted && attached && state?.status == .running
@@ -83,7 +83,7 @@ public struct SimulatorToolbarState: Equatable, Sendable {
     }
 }
 
-/// The poses the Pose popover offers (Closed 0, Half Open 90, Open 180) and the slider's helpers.
+/// The poses the bottom bar offers (Closed 0, Half Open 90, Open 180) and the slider's helpers.
 public enum SimulatorPose: CaseIterable, Sendable, Equatable {
     case closed, half, open
 
@@ -107,6 +107,15 @@ public enum SimulatorPose: CaseIterable, Sendable, Equatable {
     public static func nearest(hinge: Double?) -> SimulatorPose? {
         guard let hinge, hinge.isFinite else { return nil }
         return allCases.first { abs($0.angle - hinge) <= 1 }
+    }
+
+    /// The pose's SF Symbol (portrait, split, plain landscape rectangle).
+    public var systemImage: String {
+        switch self {
+        case .closed: "rectangle.portrait"
+        case .half: "rectangle.split.2x1"
+        case .open: "rectangle"
+        }
     }
 
     /// A slider value kept in 0...180; NaN falls back to open; `-0` becomes `0` (`+ 0`).
@@ -157,30 +166,39 @@ public struct SimulatorPoseSlider: Equatable, Sendable {
     public mutating func reset() { self = SimulatorPoseSlider() }
 }
 
-/// How the toolbar fits its width. `wide`: device button with name + runtime, all five icon buttons, plus Pose on a
-/// foldable. `compact`: the device button shows only its glyph and a truncated name (full name in the tooltip and a11y
-/// label), Home/Lock/Rotate (and Pose's three poses as a submenu) fold into a `…` menu; Screenshot and Controls always
-/// stay. Compact needs ~160 pt, so nothing passes a pane edge at any width down to ~200 pt (the side region is ~229 pt on
-/// a 1024 pt window).
+/// How the top bar (device button, Screenshot, Controls) fits its width. `wide`: the device button shows name + runtime.
+/// `compact`: only its glyph and a truncated name (full name in the tooltip and a11y label). Compact needs ~160 pt, so
+/// nothing passes a pane edge at any width down to ~200 pt (the side region is ~229 pt on a 1024 pt window).
 public enum SimulatorToolbarLayout: Equatable, Sendable {
     case wide, compact
 
-    /// The toolbar width (pane width less a docked panel) from which the wide layout fits a single-screen device: device
-    /// button ~140 + five icons ~168 + gaps and padding (~332), with room for a longer device name.
+    /// The toolbar width (pane width less a docked panel) from which the wide layout fits, for every device.
     public static let wideMinWidth: Double = 360
 
-    /// The same for a foldable (Pose adds a sixth icon: ~366).
-    public static let foldableWideMinWidth: Double = 400
-
-    /// Non-finite or narrower than the threshold for the device (`foldableWideMinWidth` when `foldable`, else
-    /// `wideMinWidth`) → compact.
-    public static func make(width: Double, foldable: Bool) -> SimulatorToolbarLayout {
-        width.isFinite && width >= (foldable ? foldableWideMinWidth : wideMinWidth) ? .wide : .compact
+    /// Non-finite or narrower than `wideMinWidth` → compact.
+    public static func make(width: Double) -> SimulatorToolbarLayout {
+        width.isFinite && width >= wideMinWidth ? .wide : .compact
     }
 
     /// The width the toolbar gets in a pane `paneWidth` wide: a docked panel (and its divider) takes its share.
     public static func toolbarWidth(paneWidth: Double, docked: Bool, dockedWidth: Double) -> Double {
         docked ? paneWidth - dockedWidth - 1 : paneWidth
+    }
+}
+
+/// How the bottom bar (Home, Lock, Rotate, poses + hinge) fits its width. `wide`: labels and the inline hinge slider,
+/// only on a foldable. `compact`: icons only; the hinge sits in a popover (none on a single-screen device).
+public enum SimulatorBottomBarLayout: Equatable, Sendable {
+    case wide, compact
+
+    /// The width from which a foldable's bottom bar fits labels plus the inline slider. The bar is `.fixedSize()` (never
+    /// truncates or wraps), so this threshold is sized for the English pose titles; longer localized titles can make the
+    /// wide bar overrun a pane just above it.
+    public static let foldableWideMinWidth: Double = 600
+
+    /// Wide only for a foldable at a finite width of at least `foldableWideMinWidth`; everything else compact.
+    public static func make(width: Double, foldable: Bool) -> SimulatorBottomBarLayout {
+        foldable && width.isFinite && width >= foldableWideMinWidth ? .wide : .compact
     }
 }
 

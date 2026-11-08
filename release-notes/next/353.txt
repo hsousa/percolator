@@ -1,0 +1,1 @@
+INTERNAL: Simulator toolbar split into a top bar and a bottom bar with one button per foldable pose and an inline hinge slider. (#353)

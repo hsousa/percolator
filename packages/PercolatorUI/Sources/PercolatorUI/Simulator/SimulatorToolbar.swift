@@ -4,12 +4,10 @@ import AppKit
 import PercolatorProtocol
 import SwiftUI
 
-/// The simulator tab's floating glass bar: the device button (opens the picker) on the left, icon-only device buttons on
-/// the right. Every icon-only button carries `.help` and an accessibility label; each is disabled unless its
-/// `SimulatorToolbarState` flag is on. `layout` (`SimulatorToolbarLayout`, from the surface's width) picks wide or
-/// compact: compact shows the device glyph + a truncated name and folds Home/Lock/Rotate (and Pose on a foldable, as a
-/// submenu of the three poses) into `simulator-overflow`. Wide: Pose (`SimulatorPoseButton`) sits between Rotate and
-/// Screenshot, only on a foldable.
+/// The simulator tab's top glass bar (app-level): the device button (opens the picker) on the left, Screenshot and
+/// Controls (`SimulatorIconButton`s, each disabled unless its `SimulatorToolbarState` flag is on) on the right. Device
+/// buttons (Home/Lock/Rotate, poses) live in `SimulatorBottomBar`. `layout` (`SimulatorToolbarLayout`, from the surface's
+/// width): compact shows the device glyph + a truncated name, wide adds the runtime line.
 struct SimulatorToolbar: View {
     let label: SimulatorDeviceLabel
     let state: SimulatorToolbarState
@@ -45,21 +43,13 @@ struct SimulatorToolbar: View {
                 deviceButton
                 Spacer(minLength: compact ? Spacing.s : Spacing.m)
                 HStack(spacing: Spacing.xs) {
-                    if compact {
-                        overflowMenu
-                    } else {
-                        icon("house", Text("Home", bundle: #bundle), id: "simulator-home", enabled: state.home) { actions.press(.home) }
-                        icon("lock", Text("Lock", bundle: #bundle), id: "simulator-lock", enabled: state.lock) { actions.press(.lock) }
-                        icon("rotate.right", Text("Rotate", bundle: #bundle), id: "simulator-rotate", enabled: state.rotate) {
-                            actions.rotate()
-                        }
-                        if state.foldable { SimulatorPoseButton(state: state, fold: actions.fold) }
-                    }
-                    icon("camera", Text("Screenshot", bundle: #bundle), id: "simulator-screenshot", enabled: state.screenshot,
-                         help: Text("Screenshot (Option-click to save to a file)", bundle: #bundle)) {
+                    SimulatorIconButton(systemImage: "camera", title: Text("Screenshot", bundle: #bundle), id: "simulator-screenshot",
+                                        enabled: state.screenshot,
+                                        help: Text("Screenshot (Option-click to save to a file)", bundle: #bundle)) {
                         actions.screenshot(Self.optionDown())
                     }
-                    icon("slider.horizontal.3", Text("Controls", bundle: #bundle), id: "simulator-controls", enabled: state.controls) {
+                    SimulatorIconButton(systemImage: "slider.horizontal.3", title: Text("Controls", bundle: #bundle),
+                                        id: "simulator-controls", enabled: state.controls) {
                         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controlsShown.toggle() }
                     }
                     .accessibilityValue(controlsShown ? Text(verbatim: "shown") : Text(verbatim: "hidden"))
@@ -70,33 +60,6 @@ struct SimulatorToolbar: View {
                 .fixedSize()
             }
         }
-    }
-
-    /// Compact: Home, Lock and Rotate as menu items (same ids, titles, disabled states), then the Pose submenu on a foldable.
-    private var overflowMenu: some View {
-        Menu {
-            Button { actions.press(.home) } label: { Label { Text("Home", bundle: #bundle) } icon: { Image(systemName: "house") } }
-                .disabled(!state.home)
-                .accessibilityIdentifier("simulator-home")
-            Button { actions.press(.lock) } label: { Label { Text("Lock", bundle: #bundle) } icon: { Image(systemName: "lock") } }
-                .disabled(!state.lock)
-                .accessibilityIdentifier("simulator-lock")
-            Button { actions.rotate() } label: {
-                Label { Text("Rotate", bundle: #bundle) } icon: { Image(systemName: "rotate.right") }
-            }
-            .disabled(!state.rotate)
-            .accessibilityIdentifier("simulator-rotate")
-            if state.foldable { SimulatorPoseMenu(state: state, fold: actions.fold) }
-        } label: {
-            Image(systemName: "ellipsis").font(.body).frame(width: 28, height: 28).contentShape(.rect)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.borderless)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(Text("More", bundle: #bundle))
-        .accessibilityLabel(Text("More", bundle: #bundle))
-        .accessibilityIdentifier("simulator-overflow")
     }
 
     private var deviceButton: some View {
@@ -129,19 +92,6 @@ struct SimulatorToolbar: View {
         .onChange(of: showsPicker) { _, shown in
             if erase.popoverChanged(shown: shown) { onConfirmErase() }
         }
-    }
-
-    private func icon(
-        _ systemImage: String, _ title: Text, id: String, enabled: Bool, help: Text? = nil, action: @escaping @MainActor () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage).font(.body).frame(width: 28, height: 28).contentShape(.rect)
-        }
-        .buttonStyle(.borderless)
-        .disabled(!enabled)
-        .help(help ?? title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier(id)
     }
 
     /// "Device: <title>, <subtitle>" (subtitle only when there is one).

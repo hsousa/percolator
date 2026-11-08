@@ -8,7 +8,8 @@ final class SimulatorUITests: PercolatorUITestCase {
 
     /// Add > Simulator opens a tab with no device in the side region (~229 pt on the VM's 1024 pt window); picking the
     /// booted device persists it in the daemon's tab record. In that narrow pane the compact toolbar stays inside the
-    /// window: Home/Lock/Rotate sit in `simulator-overflow`, a screenshot's toast takes a click on its close button, and
+    /// window: the top bar holds the device button, Screenshot and Controls, Home/Lock/Rotate are direct buttons in the bottom
+    /// bar (`simulator-bottom-bar`), a screenshot's toast takes a click on its close button, and
     /// Controls opens as a sheet with the read-back appearance; a change round-trips through the fake simctl and the
     /// Accessibility section shows the worker's missing-helper reason. Moving the tab to Main re-attaches the device and
     /// shows the wide toolbar. Shut Down then Erase asks first (Cancel erases nothing; Erase again then Erase in the alert
@@ -43,22 +44,23 @@ final class SimulatorUITests: PercolatorUITestCase {
         let window = app.windows.firstMatch.frame
         XCTAssertLessThan(surface.frame.width, 300, "the tab is expected in the narrow side region: \(surface.frame)")
         assertInside(surface.frame, window, "the surface runs past the window")
-        for id in ["simulator-device-button", "simulator-overflow", "simulator-screenshot", "simulator-controls"] {
+        for id in ["simulator-device-button", "simulator-screenshot", "simulator-controls", "simulator-bottom-bar"] {
             XCTAssertTrue(element(id).waitForExistence(timeout: 5), "\(id) missing from the compact toolbar")
             assertInside(element(id).frame, surface.frame, "\(id) runs past the pane")
         }
 
-        // Compact toolbar: Home and Rotate from the overflow menu (enabled by the attached hid/rotation worker).
-        for (item, title) in [("simulator-home", "Home"), ("simulator-rotate", "Rotate")] {
-            let overflow = element("simulator-overflow")
-            XCTAssertTrue(overflow.waitForEnabled(timeout: 10))
-            overflow.click()
-            let byID = element(item)
-            let menuItem = byID.waitForExistence(timeout: 5) ? byID : app.menuItems[title]
-            XCTAssertTrue(menuItem.waitForEnabled(timeout: 10), "\(title) in the overflow menu is disabled")
-            menuItem.click()
-            waitUntilGone(item, timeout: 5)
+        // Bottom bar: Home, Lock and Rotate are direct buttons inside it (enabled by the attached hid/rotation worker).
+        let bottomBar = element("simulator-bottom-bar")
+        for item in ["simulator-home", "simulator-lock", "simulator-rotate"] {
+            let button = element(item)
+            XCTAssertTrue(button.waitForEnabled(timeout: 10), "\(item) in the bottom bar is disabled")
+            assertInside(button.frame, bottomBar.frame, "\(item) runs past the bottom bar")
+            assertInside(button.frame, surface.frame, "\(item) runs past the pane")
         }
+        for item in ["simulator-home", "simulator-rotate"] {
+            element(item).click()
+        }
+        XCTAssertFalse(element("simulator-pose-hinge").exists, "a single-screen device has no hinge")
         XCTAssertFalse(app.sheets.buttons["OK"].exists, "a toolbar action showed an error alert")
 
         // Screenshot: the toast takes clicks inside the narrow pane.
@@ -94,7 +96,7 @@ final class SimulatorUITests: PercolatorUITestCase {
         waitUntilGone("simulator-controls-panel")
 
         // Move to Main: the move makes a new view, so the device detaches and attaches again; the wider pane shows the
-        // wide toolbar (Home in the bar, no overflow menu).
+        // wide toolbar.
         element("tab-simulator:\(tab.id)").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
         let moveByID = element("tab-move-main")
         let moveToMain = moveByID.waitForExistence(timeout: 5) ? moveByID : app.menuItems["Move to Main"]
@@ -105,7 +107,6 @@ final class SimulatorUITests: PercolatorUITestCase {
         }
         XCTAssertTrue(element("simulator-no-picture").waitForExistence(timeout: 10), "the moved tab shows the device again")
         XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "the moved tab attached again (wide toolbar)")
-        XCTAssertFalse(element("simulator-overflow").exists, "the wide toolbar has no overflow menu")
         assertInside(surface.frame, window, "the moved surface runs past the window")
 
         // Shut Down, then Erase: the alert opens only once the popover closed; Cancel erases nothing.
@@ -153,8 +154,7 @@ final class SimulatorUITests: PercolatorUITestCase {
         element("simulator-device-button").click()
         XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
         element("simulator-picker-device-\(FakeSimulator.booted)").click()
-        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10) || element("simulator-overflow").waitForEnabled(timeout: 10),
-                      "the device attached")
+        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "the device attached")
         XCTAssertFalse(element("simulator-no-picture").exists, "the fake worker advertises a framebuffer")
         XCTAssertFalse(element("simulator-keyboard-focus").exists, "nothing is focused before a click")
 
@@ -186,10 +186,12 @@ final class SimulatorUITests: PercolatorUITestCase {
         }
     }
 
-    /// A foldable device offers Pose, a single-screen one does not. In the narrow side region (compact toolbar) Pose is a
-    /// submenu of `simulator-overflow`: Closed reaches the fake worker, which records the last angle. In Main (wide) the
-    /// Pose popover's buttons only send: the readout (`simulator-pose-readout`) moves only when the daemon reports the new
-    /// hinge (Half Open = 90°, a value no earlier step showed), then Open. Picking the single-screen device drops Pose.
+    /// A foldable device offers the poses in the bottom bar, a single-screen one does not. In the narrow side region
+    /// (compact bar) `simulator-pose-closed|half|open` are direct buttons: Closed reaches the fake worker, which records
+    /// the last angle; the slider and readout sit behind the `simulator-pose-hinge` popover. In Main (a pane of at least
+    /// 600 pt, the controls panel closed) the slider and readout are inline and there is no hinge button: the pose buttons
+    /// only send, the readout (`simulator-pose-readout`) moves only when the daemon reports the new hinge (Half Open =
+    /// 90°, a value no earlier step showed), then Open. Picking the single-screen device drops the poses.
     /// The fake worker has no framebuffer, so the screen swap itself is covered by the worker's own tests.
     func testAFoldableSimulatorOffersPoseAndFolds() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
@@ -204,24 +206,23 @@ final class SimulatorUITests: PercolatorUITestCase {
         XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
         element("simulator-picker-device-\(FakeSimulator.duo)").click()
 
-        // Side region = compact: Pose > Closed from the overflow menu. Submenu items (Toggles) read `menuAction:`, not
-        // their ids (apps/mac AGENTS.md, Sort menu): take them by title.
-        let overflow = element("simulator-overflow")
-        XCTAssertTrue(overflow.waitForEnabled(timeout: 10), "the side region shows the compact toolbar")
-        overflow.click()
-        let poseByID = element("simulator-pose")
-        let poseItem = poseByID.waitForExistence(timeout: 5) ? poseByID : app.menuItems["Pose"]
-        XCTAssertTrue(poseItem.waitForEnabled(timeout: 10), "Pose in the overflow menu is disabled")
-        poseItem.hover()
-        let closedItem = app.menuItems["Closed"]
-        if !closedItem.waitForExistence(timeout: 3) { poseItem.click() }
-        XCTAssertTrue(closedItem.waitForExistence(timeout: 5), "the Pose submenu lists Closed")
-        closedItem.click()
+        // Side region = compact bar: Closed is a direct button; slider and readout only behind the hinge popover.
+        let closed = element("simulator-pose-closed")
+        XCTAssertTrue(closed.waitForEnabled(timeout: 10), "the side region shows the compact bar with the poses")
+        XCTAssertFalse(element("simulator-pose-slider").exists, "the compact bar has no inline slider")
+        closed.click()
         _ = try await daemon.poll("the fake worker received the compact fold", timeout: .seconds(10)) {
             (try? self.daemon.fakeSimulatorValue(FakeSimulator.duo, "fold")) == "0.000" ? true : nil
         }
+        let hingeButton = element("simulator-pose-hinge")
+        XCTAssertTrue(hingeButton.waitForEnabled(timeout: 5), "the compact bar opens the hinge in a popover")
+        hingeButton.click()
+        XCTAssertTrue(element("simulator-pose-slider").waitForExistence(timeout: 5), "the popover holds the slider")
+        XCTAssertTrue(element("simulator-pose-readout").waitForText(equalTo: "0°", timeout: 10), "readout follows the Closed fold")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("simulator-pose-slider", timeout: 5)
 
-        // Move to Main (wide toolbar): the Pose button.
+        // Move to Main (wide bar): the slider and readout inline, no hinge button.
         let home = seed.home.id
         let tab = try await daemon.poll("the tab record names the Duo", timeout: .seconds(10)) {
             try await self.daemon.sessions().first { $0.id == home }?.simulatorTabs?.first { $0.udid == FakeSimulator.duo }
@@ -231,12 +232,12 @@ final class SimulatorUITests: PercolatorUITestCase {
         let moveToMain = moveByID.waitForExistence(timeout: 5) ? moveByID : app.menuItems["Move to Main"]
         XCTAssertTrue(moveToMain.waitForExistence(timeout: 5))
         moveToMain.click()
-        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "wide toolbar")
-        let pose = element("simulator-pose")
-        XCTAssertTrue(pose.waitForEnabled(timeout: 10), "the Duo offers Pose")
-        pose.click()
-        XCTAssertTrue(element("simulator-pose-closed").waitForExistence(timeout: 5))
-        XCTAssertTrue(element("simulator-pose-open").exists && element("simulator-pose-slider").exists)
+        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "wide bar")
+        let surface = element("simulator-surface")
+        XCTAssertGreaterThanOrEqual(surface.frame.width, 600, "Main is expected to be wide enough for the inline hinge: \(surface.frame)")
+        XCTAssertTrue(element("simulator-pose-closed").waitForEnabled(timeout: 10), "the Duo offers the poses")
+        XCTAssertTrue(element("simulator-pose-open").exists && element("simulator-pose-slider").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("simulator-pose-hinge").exists, "the wide bar has the hinge inline")
         let readout = element("simulator-pose-readout")
         XCTAssertTrue(readout.waitForExistence(timeout: 5))
 
@@ -254,14 +255,13 @@ final class SimulatorUITests: PercolatorUITestCase {
         XCTAssertTrue(readout.waitForText(equalTo: "180°", timeout: 10), "readout: \(String(describing: readout.value))")
         XCTAssertFalse(app.sheets.buttons["OK"].exists, "a fold showed an error alert")
 
-        // The single-screen device has no Pose.
-        app.typeKey(.escape, modifierFlags: [])
-        waitUntilGone("simulator-pose-readout", timeout: 5)
+        // The single-screen device has no poses.
         element("simulator-device-button").click()
         XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
         element("simulator-picker-device-\(FakeSimulator.booted)").click()
         XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "the single-screen device attached")
-        waitUntilGone("simulator-pose", timeout: 10)
+        waitUntilGone("simulator-pose-closed", timeout: 10)
+        waitUntilGone("simulator-pose-readout", timeout: 5)
     }
 
     private func assertInside(_ inner: CGRect, _ outer: CGRect, _ message: String,

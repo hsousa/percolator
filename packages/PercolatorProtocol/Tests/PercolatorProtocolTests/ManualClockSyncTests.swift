@@ -1,8 +1,8 @@
 import Foundation
 import Testing
 
-/// `ManualClock` lives as two copies because SwiftPM can't share files between test targets (AGENTS.md "Time-based tests").
-/// They must stay byte-identical; a missing copy fails.
+/// `ManualClock` lives as three copies because SwiftPM can't share files between test targets (AGENTS.md "Time-based
+/// tests"). They must stay byte-identical; a missing copy fails.
 @Suite(.timeLimit(.minutes(1))) struct ManualClockSyncTests {
     private static let packages: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // PercolatorProtocolTests
@@ -12,15 +12,17 @@ import Testing
 
     static let core = "PercolatorCore/Tests/PercolatorCoreTests/Support/ManualClock.swift"
     static let client = "PercolatorClient/Tests/PercolatorClientTests/Support/ManualClock.swift"
+    static let ui = "PercolatorUI/Tests/PercolatorUITests/Support/ManualClock.swift"
 
-    @Test func copiesAreIdentical() throws {
+    @Test(arguments: [client, ui])
+    func copiesAreIdentical(copy: String) throws {
         let corePath = Self.packages.appendingPathComponent(Self.core)
-        let clientPath = Self.packages.appendingPathComponent(Self.client)
+        let copyPath = Self.packages.appendingPathComponent(copy)
         let coreData = try #require(FileManager.default.contents(atPath: corePath.path), "missing \(Self.core)")
-        let clientData = try #require(FileManager.default.contents(atPath: clientPath.path), "missing \(Self.client)")
+        let copyData = try #require(FileManager.default.contents(atPath: copyPath.path), "missing \(copy)")
         #expect(
-            coreData == clientData,
-            "ManualClock copies diverged: edit one, then `cp packages/\(Self.core) packages/\(Self.client)` (or the reverse) so they match"
+            coreData == copyData,
+            "ManualClock copies diverged: edit one, then `cp packages/\(Self.core) packages/\(copy)` (or the reverse) so they match"
         )
     }
 }

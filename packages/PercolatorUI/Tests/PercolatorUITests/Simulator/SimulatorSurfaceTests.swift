@@ -438,23 +438,168 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         }
     }
 
-    /// Compact folds Pose into the overflow menu: a foldable compact toolbar is no wider than a single-screen one.
-    @Test func theCompactToolbarHasNoStandalonePoseButton() {
-        let plain = settledWidth(toolbar(.compact, title: "iPhone Duo"), offered: 184)
-        #expect(settledWidth(toolbar(.compact, title: "iPhone Duo", foldable: true), offered: 184) == plain)
-        // Wide: Pose adds a button (offered too little, each settles on its minimum).
-        let wide = settledWidth(toolbar(.wide, title: "iPhone Duo"), offered: 100)
-        #expect(settledWidth(toolbar(.wide, title: "iPhone Duo", foldable: true), offered: 100) > wide)
+    /// The top bar holds only the device button, Screenshot and Controls: a foldable adds nothing to it at either layout.
+    @Test func theTopBarHasNoDeviceStateButtons() {
+        for layout in [SimulatorToolbarLayout.compact, .wide] {
+            let plain = settledWidth(toolbar(layout, title: "iPhone Duo"), offered: 100)
+            #expect(settledWidth(toolbar(layout, title: "iPhone Duo", foldable: true), offered: 100) == plain)
+        }
+    }
+
+    // MARK: Bottom bar (#353)
+
+    private static let allOn = SimulatorToolbarState(home: true, lock: true, rotate: true, screenshot: true, controls: true)
+    private static let duoOn = SimulatorToolbarState(home: true, lock: true, rotate: true, screenshot: true, controls: true,
+                                                     foldable: true, pose: true, hinge: 90)
+
+    private func bottomBar(_ state: SimulatorToolbarState, _ layout: SimulatorBottomBarLayout) -> some View {
+        SimulatorBottomBar(state: state, layout: layout, actions: Self.inert)
+    }
+
+    /// Down to a 200 pt pane (bar padding 8 each side) the compact bottom bar fits, the foldable's seven icons included.
+    @Test(arguments: [CGFloat(184), 213, 252])
+    func theCompactBottomBarFitsNarrowPanes(_ width: CGFloat) {
+        for state in [Self.allOn, Self.duoOn] {
+            #expect(settledWidth(bottomBar(state, .compact), offered: width) <= width, "foldable \(state.foldable)")
+        }
+    }
+
+    /// The wide foldable bar (labels + inline slider) fits from its threshold less the bar's padding.
+    @Test func theWideFoldableBottomBarFitsFromItsThreshold() {
+        let width = CGFloat(SimulatorBottomBarLayout.foldableWideMinWidth) - 16
+        let settled = settledWidth(bottomBar(Self.duoOn, .wide), offered: width)
+        #expect(settled <= width && settled > 0)
+        // Wide carries more than compact (labels, the slider and readout).
+        #expect(settled > settledWidth(bottomBar(Self.duoOn, .compact), offered: width))
+    }
+
+    @Test func theBottomBarLaysOutEveryHingeWithoutFolding() {
+        var folds: [Double] = []
+        var actions = Self.inert
+        actions.fold = { folds.append($0) }
+        for hinge in [nil as Double?, 0, 90, 180, 500, .nan] {
+            var state = Self.duoOn
+            state.hinge = hinge
+            for layout in [SimulatorBottomBarLayout.compact, .wide] {
+                let hosting = NSHostingView(rootView: SimulatorBottomBar(state: state, layout: layout, actions: actions))
+                hosting.frame = CGRect(x: 0, y: 0, width: 700, height: 80)
+                hosting.layoutSubtreeIfNeeded()
+                #expect(hosting.fittingSize.height > 0)
+            }
+        }
+        #expect(folds.isEmpty)
+    }
+
+    @Test func theBottomBarModelFollowsTheToolbarState() {
+        let off = SimulatorToolbarState(home: false, lock: false, rotate: false, screenshot: true, controls: true,
+                                        foldable: true, pose: false, hinge: 0)
+        let model = SimulatorBottomBarModel.make(state: off, layout: .compact)
+        #expect(model.controls.map(\.control) == [.home, .lock, .rotate])
+        #expect(model.controls.allSatisfy { !$0.enabled })
+        #expect(model.poses.map(\.pose) == SimulatorPose.allCases)
+        #expect(model.poses.allSatisfy { !$0.enabled })
+        #expect(model.poses.map(\.active) == [true, false, false], "the hinge's pose stays highlighted while disabled")
+        #expect(model.hinge == .popover(enabled: false))
+        #expect(!model.labeled)
+
+        var mixed = Self.duoOn
+        mixed.lock = false
+        mixed.hinge = 180
+        let on = SimulatorBottomBarModel.make(state: mixed, layout: .wide)
+        #expect(on.controls.map(\.enabled) == [true, false, true])
+        #expect(on.poses.allSatisfy { $0.enabled })
+        #expect(on.poses.map(\.active) == [false, false, true])
+        #expect(on.hinge == .inline(enabled: true))
+        #expect(on.labeled)
+
+        // A hinge between poses highlights none; a single-screen device has no poses and no hinge.
+        mixed.hinge = 45
+        #expect(SimulatorBottomBarModel.make(state: mixed, layout: .wide).poses.allSatisfy { !$0.active })
+        let single = SimulatorBottomBarModel.make(state: Self.allOn, layout: .wide)
+        #expect(single.poses.isEmpty && single.hinge == nil && !single.labeled)
+        #expect(single.controls.allSatisfy { $0.enabled })
+    }
+
+    @Test func bottomBarButtonsKeepTheirIdsAndSymbols() {
+        #expect(SimulatorBottomBarModel.Control.allCases.map(\.identifier) == ["simulator-home", "simulator-lock", "simulator-rotate"])
+        for control in SimulatorBottomBarModel.Control.allCases {
+            #expect(NSImage(systemSymbolName: control.systemImage, accessibilityDescription: nil) != nil)
+        }
+        #expect(SimulatorBottomBarModel.hingeIdentifier == "simulator-pose-hinge")
+        #expect(NSImage(systemSymbolName: SimulatorBottomBarModel.hingeSystemImage, accessibilityDescription: nil) != nil)
+    }
+
+    /// The compact hinge popover stays open only while poses are enabled and the bar is compact.
+    @Test func theHingePopoverClosesWhenPoseTurnsOff() {
+        #expect(SimulatorBottomBarModel.keepsHingePopover(pose: true, layout: .compact))
+        #expect(!SimulatorBottomBarModel.keepsHingePopover(pose: false, layout: .compact))
+        #expect(!SimulatorBottomBarModel.keepsHingePopover(pose: true, layout: .wide))
+        #expect(!SimulatorBottomBarModel.keepsHingePopover(pose: false, layout: .wide))
+    }
+
+    // MARK: Hinge model
+
+    @Test func aPoseButtonSendsItsFoldOnceAndDropsThePendingSliderValue() {
+        var folds: [Double] = []
+        let hinge = SimulatorHingeModel(clock: ManualClock())
+        hinge.beginDrag()
+        hinge.change(42) { folds.append($0) }
+        #expect(hinge.displayed(hinge: 180) == 42, "a drag shows its value")
+        hinge.pick(.half) { folds.append($0) }
+        #expect(folds == [90])
+        #expect(hinge.displayed(hinge: 180) == 180, "back to the reported hinge")
+        // The drag's release after the pick sends nothing more.
+        hinge.endDrag { folds.append($0) }
+        hinge.flush { folds.append($0) }
+        #expect(folds == [90])
+    }
+
+    @Test func aDragSendsOnceOnRelease() {
+        var folds: [Double] = []
+        let hinge = SimulatorHingeModel(clock: ManualClock())
+        hinge.beginDrag()
+        hinge.change(30) { folds.append($0) }
+        hinge.change(60) { folds.append($0) }
+        #expect(folds.isEmpty)
+        hinge.endDrag { folds.append($0) }
+        #expect(folds == [60])
+        hinge.flush { folds.append($0) }
+        #expect(folds == [60])
+        #expect(hinge.displayed(hinge: 10) == 10)
+    }
+
+    /// A keyboard step waits for its debounce; closing the popover (flush) sends it at once, exactly once.
+    @Test func aPendingStepIsSentOnFlushOnce() {
+        var folds: [Double] = []
+        let hinge = SimulatorHingeModel(clock: ManualClock())
+        hinge.change(100) { folds.append($0) }
+        #expect(folds.isEmpty && hinge.hasPendingCommit)
+        hinge.flush { folds.append($0) }
+        #expect(folds == [100])
+        #expect(!hinge.hasPendingCommit)
+        hinge.flush { folds.append($0) }
+        #expect(folds == [100])
+    }
+
+    // MARK: Picture insets / toast
+
+    @Test func thePictureIsPaddedByBothBarsAndTheToastSitsAboveTheBottomBar() {
+        let insets = SimulatorSurfaceModel.pictureInsets(toolbarHeight: 44, bottomBarHeight: 52)
+        #expect(insets.top == 44 && insets.bottom == 52)
+        let bad = SimulatorSurfaceModel.pictureInsets(toolbarHeight: .nan, bottomBarHeight: -3)
+        #expect(bad.top == 0 && bad.bottom == 0)
+        #expect(SimulatorSurfaceModel.pictureInsets(toolbarHeight: .infinity, bottomBarHeight: 10).top == 0)
+        // The bar's measured height already holds its own top padding: the toast sits right on it, never below Spacing.m.
+        #expect(SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: 52) == 52)
+        #expect(SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: 0) == Spacing.m)
+        #expect(SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: .nan) == Spacing.m)
     }
 
     @Test func theWideToolbarFitsFromItsThreshold() {
         let width = CGFloat(SimulatorToolbarLayout.wideMinWidth) - 16
         #expect(settledWidth(toolbar(.wide, title: "iPhone 17 Pro"), offered: width) <= width)
-        let foldableWidth = CGFloat(SimulatorToolbarLayout.foldableWideMinWidth) - 16
-        #expect(settledWidth(toolbar(.wide, title: "iPhone Duo", foldable: true), offered: foldableWidth) <= foldableWidth,
-                "Pose fits from the foldable threshold")
-        // The old failure: wide in the side region needs more than it gets.
-        #expect(settledWidth(toolbar(.wide, title: "iPhone 17 Pro"), offered: 213) > 213)
+        #expect(settledWidth(toolbar(.wide, title: "iPad Pro 13-inch (M5) with a very long name"), offered: width) <= width,
+                "a long name truncates")
     }
 
     /// The controls sheet in a ~229 pt side region: the panel gets the pane less the sheet's padding (8 each side).
@@ -476,16 +621,17 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         }
     }
 
-    /// The Pose popover keeps its fixed 280 pt width for an unknown hinge, each pose and out-of-range/NaN ones (the three
-    /// localized pose buttons, slider and readout fit it), lays out with a positive height, and rendering sends no fold.
+    /// The hinge control keeps its fixed width for an unknown hinge, each pose and out-of-range/NaN ones (slider and readout
+    /// fit it), lays out with a positive height, and rendering sends no fold.
     @Test(arguments: [nil as Double?, 0, 90, 180, 500, .nan])
-    func thePosePopoverKeepsItsWidthAndSendsNothingOnRender(hinge: Double?) {
+    func theHingeControlKeepsItsWidthAndSendsNothingOnRender(hinge: Double?) {
         var folds: [Double] = []
-        let popover = SimulatorPosePopover(hinge: hinge, fold: { folds.append($0) })
-        let size = NSHostingController(rootView: popover).sizeThatFits(in: CGSize(width: 2000, height: 2000))
-        #expect(size.width == 280, "\(size)")
+        let control = SimulatorHingeControl(model: SimulatorHingeModel(clock: ManualClock()), hinge: hinge, enabled: true,
+                                            fold: { folds.append($0) })
+        let size = NSHostingController(rootView: control).sizeThatFits(in: CGSize(width: 2000, height: 2000))
+        #expect(size.width == SimulatorHingeControl.width, "\(size)")
         #expect(size.height > 0)
-        #expect(settledWidth(popover, offered: 100) == size.width, "the pose row fits inside the fixed width")
+        #expect(settledWidth(control, offered: 100) == size.width)
         #expect(folds.isEmpty)
     }
 

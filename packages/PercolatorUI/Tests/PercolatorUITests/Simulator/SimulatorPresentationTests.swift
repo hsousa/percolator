@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
@@ -12,31 +13,42 @@ import Testing
 
     @Test(arguments: [
         (Double.nan, SimulatorToolbarLayout.compact), (0, .compact), (-1, .compact), (.infinity, .compact),
-        (200, .compact), (229, .compact), (268, .compact), (359.9, .compact), (360, .wide), (764, .wide),
+        (-Double.infinity, .compact), (200, .compact), (229, .compact), (268, .compact), (359.9, .compact),
+        (360, .wide), (764, .wide),
     ])
     func toolbarLayoutFollowsTheWidth(_ width: Double, _ expected: SimulatorToolbarLayout) {
-        #expect(SimulatorToolbarLayout.make(width: width, foldable: false) == expected)
+        #expect(SimulatorToolbarLayout.make(width: width) == expected)
     }
 
-    /// A foldable's toolbar carries Pose too, so it goes wide later (400); a single-screen one keeps 360.
     @Test(arguments: [
-        (Double.nan, SimulatorToolbarLayout.compact), (.infinity, .compact), (229, .compact), (360, .compact),
-        (399.9, .compact), (400, .wide), (764, .wide),
+        (Double.nan, true, SimulatorBottomBarLayout.compact), (.infinity, true, .compact), (-Double.infinity, true, .compact),
+        (0, true, .compact), (-1, true, .compact), (229, true, .compact), (400, true, .compact),
+        (599.9, true, .compact), (600, true, .wide), (764, true, .wide),
+        (Double.nan, false, .compact), (.infinity, false, .compact), (0, false, .compact), (-1, false, .compact),
+        (360, false, .compact), (599.9, false, .compact), (600, false, .compact), (764, false, .compact),
+        (10_000, false, .compact),
     ])
-    func aFoldableToolbarGoesWideFromItsOwnThreshold(_ width: Double, _ expected: SimulatorToolbarLayout) {
-        #expect(SimulatorToolbarLayout.make(width: width, foldable: true) == expected)
+    func theBottomBarGoesWideOnlyOnAWideFoldable(_ width: Double, _ foldable: Bool, _ expected: SimulatorBottomBarLayout) {
+        #expect(SimulatorBottomBarLayout.make(width: width, foldable: foldable) == expected)
+    }
+
+    @Test func thePoseSymbolsExistAndAreDistinct() {
+        let names = SimulatorPose.allCases.map(\.systemImage)
+        #expect(Set(names).count == SimulatorPose.allCases.count)
+        for name in names {
+            #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)")
+        }
     }
 
     @Test func aDockedPanelTakesItsShareOfTheToolbarWidth() {
         #expect(SimulatorToolbarLayout.toolbarWidth(paneWidth: 764, docked: false, dockedWidth: 300) == 764)
         #expect(SimulatorToolbarLayout.toolbarWidth(paneWidth: 764, docked: true, dockedWidth: 300) == 463)
-        // Docked starts at 640: its picture column (339) is still compact until the pane is 661 wide (701 on a foldable).
-        func layout(_ pane: Double, foldable: Bool) -> SimulatorToolbarLayout {
-            .make(width: SimulatorToolbarLayout.toolbarWidth(paneWidth: pane, docked: true, dockedWidth: 300), foldable: foldable)
+        // Docked starts at 640: its picture column (339) is still compact until the pane is 661 wide.
+        func layout(_ pane: Double) -> SimulatorToolbarLayout {
+            .make(width: SimulatorToolbarLayout.toolbarWidth(paneWidth: pane, docked: true, dockedWidth: 300))
         }
-        #expect(layout(640, foldable: false) == .compact && layout(660, foldable: false) == .compact)
-        #expect(layout(661, foldable: false) == .wide)
-        #expect(layout(700, foldable: true) == .compact && layout(701, foldable: true) == .wide)
+        #expect(layout(640) == .compact && layout(660) == .compact)
+        #expect(layout(661) == .wide)
     }
 
     @Test func pickerGroupsBootedFirstAndGatesShutDownAndErase() {

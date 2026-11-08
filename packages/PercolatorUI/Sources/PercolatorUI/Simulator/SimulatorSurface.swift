@@ -102,6 +102,20 @@ struct SimulatorSurfaceModel: Equatable {
     /// The ONE orientation for the picture and the touch layer (clockwise; 0 before any state).
     static func pictureDegrees(_ deviceState: SimulatorDeviceState?) -> Int { deviceState?.orientationDegrees ?? 0 }
 
+    /// The picture sits between the measured top and bottom bars (their heights include their padding); a non-finite or
+    /// negative measurement counts as 0.
+    static func pictureInsets(toolbarHeight: CGFloat, bottomBarHeight: CGFloat) -> EdgeInsets {
+        EdgeInsets(top: measured(toolbarHeight), leading: 0, bottom: measured(bottomBarHeight), trailing: 0)
+    }
+
+    /// The screenshot toast's bottom padding: right above the bottom bar (whose height holds its own top padding), never
+    /// less than `Spacing.m` from the pane edge.
+    static func toastBottomInset(bottomBarHeight: CGFloat) -> CGFloat {
+        max(Spacing.m, measured(bottomBarHeight))
+    }
+
+    private static func measured(_ height: CGFloat) -> CGFloat { height.isFinite ? max(0, height) : 0 }
+
     /// The touch layer's picture size (the attach answer's unrotated width/height; a lane's decoder may be downscaled but
     /// keeps the aspect): only over a shown picture (ring or lane) with nothing covering it, else nil (no layer).
     static func inputPixelSize(overlay: SimulatorOverlay, mode: SimulatorStream.Mode, attachment: SimulatorAttached?) -> CGSize? {
@@ -274,8 +288,9 @@ struct SimulatorOverlayView: View {
 }
 
 #if os(macOS)
-/// The simulator tab (#290): the picture (This Mac's ring or a remote lane), what covers it, the floating toolbar, the
-/// controls panel (docked when wide, a sheet when narrow) and the screenshot toast.
+/// The simulator tab (#290): the picture (This Mac's ring or a remote lane), what covers it, the floating top bar and
+/// bottom bar (#353, the picture padded by both), the controls panel (docked when wide, a sheet when narrow) and the
+/// screenshot toast (above the bottom bar).
 public struct SimulatorSurface: View {
     private let session: SimulatorSession
     private let stream: SimulatorStream
@@ -288,6 +303,7 @@ public struct SimulatorSurface: View {
     /// The picture has keyboard focus (#348): host keys go to the device.
     @State private var keyboardFocused = false
     @State private var toolbarHeight: CGFloat = 0
+    @State private var bottomBarHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
@@ -318,20 +334,26 @@ public struct SimulatorSurface: View {
         GeometryReader { proxy in
             let placement = SimulatorSurfaceModel.controlsPlacement(
                 shown: controlsShown, enabled: model.toolbar.controls, width: Double(proxy.size.width))
+            let barWidth = SimulatorToolbarLayout.toolbarWidth(
+                paneWidth: Double(proxy.size.width), docked: placement == .docked,
+                dockedWidth: Double(ContentWidth.simulatorControlsDocked))
             HStack(spacing: 0) {
                 ZStack(alignment: .top) {
                     picture
                         .overlay { inputLayer(model.overlay) }
                         .overlay { if keyboardFocused { SimulatorKeyboardFocusBorder() } }
                         .opacity(SimulatorSurfaceModel.dimmed(model.overlay, sheetOpen: placement == .sheet) ? 0.4 : 1)
-                        .padding(.top, toolbarHeight)
+                        .padding(SimulatorSurfaceModel.pictureInsets(toolbarHeight: toolbarHeight, bottomBarHeight: bottomBarHeight))
                         .overlay { if let content = model.content { SimulatorOverlayView(content: content, actions: actions) } }
+                    // Before the top bar's column, so an open controls sheet draws over it.
+                    SimulatorBottomBar(state: model.toolbar,
+                                       layout: .make(width: barWidth, foldable: model.toolbar.foldable), actions: actions)
+                        .padding(Spacing.m)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
+                        .frame(maxHeight: .infinity, alignment: .bottom)
                     VStack(spacing: 0) {
                         SimulatorToolbar(label: model.label, state: model.toolbar,
-                                         layout: .make(width: SimulatorToolbarLayout.toolbarWidth(
-                                            paneWidth: Double(proxy.size.width), docked: placement == .docked,
-                                            dockedWidth: Double(ContentWidth.simulatorControlsDocked)),
-                                            foldable: model.toolbar.foldable),
+                                         layout: .make(width: barWidth),
                                          sections: model.sections,
                                          current: session.key.udid, controlsShown: $controlsShown, actions: actions,
                                          onConfirmErase: { confirmErase = true })
@@ -358,7 +380,8 @@ public struct SimulatorSurface: View {
                             toast: shown, canReveal: SimulatorScreenshotFlow.canReveal(isLocalHost: isLocalHost, saved: shown.savedURL),
                             actions: actions, onDismiss: { toast.dismiss() })
                             .frame(maxHeight: .infinity, alignment: .bottom)
-                            .padding(Spacing.m)
+                            .padding([.horizontal, .top], Spacing.m)
+                            .padding(.bottom, SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: bottomBarHeight))
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }

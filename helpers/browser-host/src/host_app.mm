@@ -5,6 +5,8 @@
 
 #include "include/cef_command_line.h"
 #include "include/wrapper/cef_helpers.h"
+#include "activity_counter.h"
+#include "launch_switches.h"
 #include "log.h"
 
 namespace pbh {
@@ -14,33 +16,25 @@ namespace pbh {
 HostApp::HostApp(std::function<void()> on_context_initialized)
     : on_context_initialized_(std::move(on_context_initialized)) {}
 
+namespace {
+class CefSwitchTarget : public SwitchTarget {
+ public:
+  explicit CefSwitchTarget(CefRefPtr<CefCommandLine> cl) : cl_(std::move(cl)) {}
+  bool Has(const std::string& name) const override { return cl_->HasSwitch(name); }
+  std::string Value(const std::string& name) const override { return cl_->GetSwitchValue(name).ToString(); }
+  void Append(const std::string& name) override { cl_->AppendSwitch(name); }
+  void AppendValue(const std::string& name, const std::string& value) override {
+    cl_->AppendSwitchWithValue(name, value);
+  }
+
+ private:
+  CefRefPtr<CefCommandLine> cl_;
+};
+}  // namespace
+
 void HostApp::OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> cl) {
-  // The tab windows are transparent and usually covered: never let Chromium treat them as hidden (also keeps pages
-  // running while the screen is locked).
-  cl->AppendSwitch("disable-backgrounding-occluded-windows");
-  cl->AppendSwitch("disable-renderer-backgrounding");
-  cl->AppendSwitch("disable-background-timer-throttling");
-  // No Keychain prompt for the cookie encryption key.
-  cl->AppendSwitch("use-mock-keychain");
-  // No web notifications (the macOS notification prompt is stopped in main.mm, before CEF starts).
-  cl->AppendSwitch("disable-notifications");
-  // No local-network traffic (macOS asks "find devices on local networks?" for the first packet, spike #315):
-  // Chromium's own DNS client sends UDP to the LAN resolver; background networking and Cast/DIAL discovery
-  // (multicast) too. Without AsyncDns lookups go through getaddrinfo (mDNSResponder).
-  cl->AppendSwitch("disable-background-networking");
-  cl->AppendSwitch("disable-component-update");
-  // No internet traffic at startup either (#322 net log, CEF 156): network time (clients2.google.com/time),
-  // AI Mode eligibility (www.google.com/async/folae), and one component update check that survives
-  // --disable-component-update (update.googleapis.com + edgedl.me.gvt1.com download, appid
-  // ceofaddefefcbblgcgnibnonglccbfja): its update URL points at port 0, which Chromium refuses before opening a
-  // socket (ERR_UNSAFE_PORT).
-  std::string off =
-      "AsyncDns,MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider,OptimizationHints,"
-      "NetworkTimeServiceQuerying,AimEnabled,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,"
-      "AimEligibilityComponentExtension";
-  std::string prev = cl->GetSwitchValue("disable-features").ToString();
-  cl->AppendSwitchWithValue("disable-features", prev.empty() ? off : prev + "," + off);
-  if (!cl->HasSwitch("component-updater")) cl->AppendSwitchWithValue("component-updater", "url-source=http://127.0.0.1:0/");
+  CefSwitchTarget target(cl);
+  ApplyLaunchSwitches(target);
 }
 
 void HostApp::OnContextInitialized() {
@@ -51,30 +45,31 @@ void HostApp::OnContextInitialized() {
 #pragma mark - BrowserRegistry
 
 namespace {
-int gLive = 0;
 id<NSObject> gActivity;
 std::function<void()> gOnEmpty;
+// App Nap would throttle a background-only app's pages to a crawl (spike: 60 fps locked only with this held).
+ActivityCounter gCounter(
+    [] {
+      gActivity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+                                                               reason:@"live browser tabs"];
+    },
+    [] {
+      if (gActivity) [NSProcessInfo.processInfo endActivity:gActivity];
+      gActivity = nil;
+    });
 }  // namespace
 
 namespace BrowserRegistry {
 
-void Added() {
-  if (gLive++ == 0) {
-    // App Nap would throttle a background-only app's pages to a crawl (spike: 60 fps locked only with this held).
-    gActivity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
-                                                             reason:@"live browser tabs"];
-  }
-}
+void Added() { gCounter.Added(); }
 
 void Removed() {
-  if (gLive <= 0) return;
-  if (--gLive > 0) return;
-  if (gActivity) [NSProcessInfo.processInfo endActivity:gActivity];
-  gActivity = nil;
-  if (gOnEmpty) gOnEmpty();
+  if (gCounter.Removed() && gOnEmpty) gOnEmpty();
 }
 
-int Live() { return gLive; }
+int Live() { return gCounter.Live(); }
+
+bool ActivityHeld() { return gCounter.Held(); }
 
 void SetOnEmpty(std::function<void()> fn) { gOnEmpty = std::move(fn); }
 

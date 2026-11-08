@@ -1,0 +1,1 @@
+INTERNAL: Added opt-in real-host checks for browser launch-time prompts, network traffic and focus. (#339)

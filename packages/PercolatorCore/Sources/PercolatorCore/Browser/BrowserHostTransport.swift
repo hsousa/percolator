@@ -65,6 +65,8 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     /// Test seams: `HostLog.maxBytes`, `UnixSocketHostConnection.defaultStuckWriteLimit`.
     let logLimit: off_t
     let stuckWriteLimit: Duration
+    /// Appended after the fixed arguments (launch-time checks, #339). Never `--socket`/`--profile`/`--token-fd`.
+    let extraHostArguments: [String]
 
     static let pollInterval: Duration = .milliseconds(50)
     /// SIGTERM → SIGKILL grace when a launch fails after the process started.
@@ -72,7 +74,8 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
 
     init(
         appURL: URL, socketURL: URL, profileURL: URL, connectTimeout: Duration = .seconds(15), logURL: URL? = nil,
-        logLimit: off_t = HostLog.maxBytes, stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit
+        logLimit: off_t = HostLog.maxBytes, stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit,
+        extraHostArguments: [String] = []
     ) {
         self.appURL = appURL
         self.socketURL = socketURL
@@ -81,6 +84,7 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
         self.logURL = logURL
         self.logLimit = logLimit
         self.stuckWriteLimit = stuckWriteLimit
+        self.extraHostArguments = extraHostArguments
     }
 
     /// The daemon's launcher: socket `<home>/run/browser-host.sock`, profile `<home>/browser-profile`, log
@@ -90,7 +94,39 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
         UnixSocketHostLauncher(appURL: appURL,
                                socketURL: home.appending(path: "run").appending(path: "browser-host.sock"),
                                profileURL: home.appending(path: "browser-profile", directoryHint: .isDirectory),
-                               logURL: home.appending(path: "logs").appending(path: "browser-host.log"))
+                               logURL: home.appending(path: "logs").appending(path: "browser-host.log"),
+                               extraHostArguments: debugExtraArguments(environment: ProcessInfo.processInfo.environment))
+    }
+
+    /// Debug builds only: the whitespace-split `PERCOLATOR_BROWSER_HOST_EXTRA_ARGS` (empty pieces dropped); release always `[]`.
+    static func debugExtraArguments(environment: [String: String]) -> [String] {
+        #if DEBUG
+        (environment["PERCOLATOR_BROWSER_HOST_EXTRA_ARGS"] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+        #else
+        []
+        #endif
+    }
+
+    /// `extraHostArguments` minus anything that would set `--socket`, `--profile` or `--token-fd` again (the host's
+    /// `ParseArgs` keeps the LAST occurrence) or open DevTools outside the host's page policy (`--remote-debugging-port`,
+    /// `--remote-debugging-pipe`, `--remote-allow-origins`): `--flag=v` forms, and the bare flag together with the next
+    /// argument (its value, if any).
+    static func sanitizedExtras(_ extras: [String]) -> [String] {
+        let reserved = ["--socket", "--profile", "--token-fd", "--remote-debugging-port", "--remote-debugging-pipe",
+                        "--remote-allow-origins"]
+        var result: [String] = []
+        var index = 0
+        while index < extras.count {
+            let argument = extras[index]
+            index += 1
+            if reserved.contains(where: { argument.hasPrefix($0 + "=") }) { continue }
+            if reserved.contains(argument) {
+                index += 1  // the host takes the next argument as its value
+                continue
+            }
+            result.append(argument)
+        }
+        return result
     }
 
     /// The bundle's current build, re-read per call: pass as `BrowserHostClient(bundledBuild:)`.
@@ -151,7 +187,8 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
         let tokenRead = try HostToken.pipe(token)
         let configuration = ProcessConfiguration(
             executable: executable,
-            arguments: ["--socket", path, "--profile", profileURL.path, "--token-fd", String(Self.tokenFD)],
+            arguments: ["--socket", path, "--profile", profileURL.path, "--token-fd", String(Self.tokenFD)]
+                + Self.sanitizedExtras(extraHostArguments),
             environment: ["HOME": FileManager.default.homeDirectoryForCurrentUser.path], currentDirectory: URL(fileURLWithPath: "/"),
             inheritedFDs: [Self.tokenFD: tokenRead])
         let process: ManagedProcess

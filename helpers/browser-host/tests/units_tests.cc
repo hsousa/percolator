@@ -1,7 +1,7 @@
 // Tests for the host's small pure units: args.h (incl. ReadToken, LockInstance, tab op ranges: create w/h, geometry,
 // zoom, screencast), tab_manager.h TabLimitReached (17th tab), peer_verify.h (Team ID), page_rules.h, cdp_policy.h (incl.
 // CdpGate: refusal before rate limit, -32000), event_limiter.h, output_budget.h, nav_policy.h, rate_limiter.h,
-// input_policy.h.
+// input_policy.h, activity_counter.h.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -11,15 +11,18 @@
 
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "../src/activity_counter.h"
 #include "../src/args.h"
 #include "../src/peer_verify.h"
 #include "../src/cdp_policy.h"
 #include "../src/event_limiter.h"
 #include "../src/input_policy.h"
+#include "../src/launch_switches.h"
 #include "../src/nav_policy.h"
 #include "../src/output_budget.h"
 #include "../src/page_rules.h"
@@ -916,6 +919,105 @@ void TestInputPolicy() {
   CHECK(!scroll({{"x", "1"}, {"y", "1"}, {"dx", std::string(65, '1')}}));
 }
 
+class FakeSwitchTarget : public pbh::SwitchTarget {
+ public:
+  bool Has(const std::string& n) const override { return m.count(n) != 0; }
+  std::string Value(const std::string& n) const override {
+    auto it = m.find(n);
+    return it == m.end() ? std::string() : it->second;
+  }
+  void Append(const std::string& n) override { m[n]; }
+  void AppendValue(const std::string& n, const std::string& v) override { m[n] = v; }
+  std::map<std::string, std::string> m;
+};
+
+bool HasToken(const std::string& list, const std::string& token) {
+  size_t pos = 0;
+  while (pos <= list.size()) {
+    size_t end = list.find(',', pos);
+    if (end == std::string::npos) end = list.size();
+    if (list.substr(pos, end - pos) == token) return true;
+    pos = end + 1;
+  }
+  return false;
+}
+
+void TestLaunchSwitches() {
+  FakeSwitchTarget t;
+  pbh::ApplyLaunchSwitches(t);
+  for (const auto& rule : pbh::RequiredFlagSwitches()) {
+    CHECK_CTX(t.Has(rule.name), (std::string("missing --") + rule.name + " (" + rule.purpose + ")").c_str());
+  }
+  const std::vector<std::string> expected = {
+      "disable-backgrounding-occluded-windows", "disable-renderer-backgrounding", "disable-background-timer-throttling",
+      "use-mock-keychain", "disable-notifications", "disable-background-networking", "disable-component-update"};
+  for (const auto& name : expected) {
+    bool found = false;
+    std::string purpose;
+    for (const auto& rule : pbh::RequiredFlagSwitches()) {
+      if (name == rule.name) {
+        found = true;
+        purpose = rule.purpose;
+      }
+    }
+    CHECK_CTX(found, ("switch --" + name + " is no longer applied (" + purpose + ")").c_str());
+  }
+  CHECK(pbh::RequiredFlagSwitches().size() == expected.size());
+  const std::string features = t.Value("disable-features");
+  const std::vector<std::string> required = {"AsyncDns", "MediaRouter", "DialMediaRouteProvider", "CastMediaRouteProvider",
+                                             "OptimizationHints", "NetworkTimeServiceQuerying", "AimEnabled",
+                                             "AimServerEligibilityEnabled", "AimServerRequestOnStartupEnabled",
+                                             "AimEligibilityComponentExtension"};
+  for (const auto& f : required) {
+    CHECK_CTX(HasToken(features, f), ("disable-features lacks " + f).c_str());
+  }
+  CHECK(t.Value("component-updater") == pbh::kComponentUpdaterValue);
+
+  // An existing value is kept first and every feature is appended, with no stray comma.
+  FakeSwitchTarget prev;
+  prev.m["disable-features"] = "Foo";
+  prev.m["component-updater"] = "x";
+  pbh::ApplyLaunchSwitches(prev);
+  const std::string merged = prev.Value("disable-features");
+  CHECK_CTX(merged.rfind("Foo,", 0) == 0, ("Foo must stay first: " + merged).c_str());
+  CHECK_CTX(!merged.empty() && merged.back() != ',', ("trailing comma: " + merged).c_str());
+  CHECK_CTX(merged.find(",,") == std::string::npos, ("empty token: " + merged).c_str());
+  for (const auto& f : required) {
+    CHECK_CTX(HasToken(merged, f), ("merged disable-features lacks " + f + ": " + merged).c_str());
+  }
+  CHECK(prev.Value("component-updater") == "x");
+
+  // An empty existing value gives exactly the plain list.
+  FakeSwitchTarget empty;
+  empty.m["disable-features"] = "";
+  pbh::ApplyLaunchSwitches(empty);
+  std::string plain;
+  for (const auto& f : pbh::DisabledFeatures()) plain += (plain.empty() ? "" : ",") + f;
+  CHECK_CTX(empty.Value("disable-features") == plain, ("empty existing: " + empty.Value("disable-features")).c_str());
+
+  pbh::ApplyLaunchSwitches(t);
+  for (const auto& rule : pbh::RequiredFlagSwitches()) CHECK_CTX(t.Has(rule.name), (std::string("lost --") + rule.name).c_str());
+}
+
+void TestActivityCounter() {
+  int begins = 0;
+  int ends = 0;
+  pbh::ActivityCounter c([&] { ++begins; }, [&] { ++ends; });
+  const char* held = "App Nap activity must be held while a browser is live";
+  CHECK_CTX(!c.Held() && c.Live() == 0, "no activity before any browser");
+  CHECK_CTX(!c.Removed() && ends == 0 && c.Live() == 0, "Removed at 0 is ignored: no end, no underflow");
+  c.Added();
+  CHECK_CTX(begins == 1 && c.Held() && c.Live() == 1, held);
+  c.Added();
+  CHECK_CTX(begins == 1 && c.Live() == 2 && c.Held(), "begin only on the 0 to 1 transition");
+  CHECK_CTX(!c.Removed() && ends == 0 && c.Live() == 1 && c.Held(), "no end while a browser is still live");
+  CHECK_CTX(c.Removed() && ends == 1 && c.Live() == 0 && !c.Held(), "end once on the 1 to 0 transition, and Removed reports it");
+  CHECK_CTX(!c.Removed() && ends == 1 && c.Live() == 0, "extra Removed after release does nothing");
+  c.Added();
+  CHECK_CTX(begins == 2 && c.Held(), "re-add after release begins the activity again");
+  CHECK_CTX(c.Removed() && ends == 2, "second release ends it again");
+}
+
 }  // namespace
 
 int main() {
@@ -939,5 +1041,7 @@ int main() {
   TestInputPolicy();
   TestEventLimiter();
   TestOutputBudget();
+  TestLaunchSwitches();
+  TestActivityCounter();
   return pbh_test::TestExit("units");
 }

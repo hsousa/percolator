@@ -154,7 +154,8 @@ try:
     a2 = req("auth", token=TOKEN)
     check(a2 and not a2["ok"] and a2["code"] == "invalidRequest", "second auth -> invalidRequest %s" % a2)
     st0 = req("stats")
-    check(st0 and st0["result"].get("auth_failures") == "1", "stats auth_failures 1 (probe not counted) %s" % st0)
+    check(bool(st0) and st0.get("result", {}).get("auth_failures") == "1", "stats auth_failures 1 (probe not counted) %s" % st0)
+    check(bool(st0) and st0.get("result", {}).get("activity_held") == "0", "stats activity_held 0 before any tab %s" % st0)
     check(wait_event(ev("ready"), timeout=15) is not None, "ready (%.2fs)" % (time.time() - t0))
     w0 = windows(); print("windows before tabs:", w0)
 
@@ -493,12 +494,14 @@ try:
     r, m = cdp("t1", "Runtime.evaluate", expression="1")
     req("screencast", "t1", on="true", maxw=640, maxh=400); time.sleep(0.5); req("screencast", "t1", on="false")
     st = req("stats")["result"]; print("stats with tabs:", st)
+    check(st.get("activity_held") == "1", "stats activity_held 1 while a tab lives %s" % st)
     check(int(st["devtools"]) == int(st["tabs"]) and int(st["screencasts"]) == int(st["tabs"]), "one devtools + screencast per live tab %s" % st)
     for tid in ("t1", "t2"): req("tab.destroy", tid)
     time.sleep(1.5)
     st = req("stats")["result"]; print("stats after destroy:", st)
     check(st["tabs"] == "0" and st["closing"] == "0" and st["browsers"] == "0" and st["devtools"] == "0" and st["screencasts"] == "0",
           "all tabs destroyed: no browser, devtools or screencast left %s" % st)
+    check(st.get("activity_held") == "0", "activity released with the last tab %s" % st)
     r = req("tab.create", id="t1", url=ORIGIN + "/index.html")
     time.sleep(1)
 

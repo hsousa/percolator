@@ -320,9 +320,10 @@ struct RealBrowserHostTests {
     }
 
     /// Runs `body` against a fresh client on a temp run dir + profile; always stops the client, SIGKILLs leftovers and
-    /// expects no host process afterwards.
-    private func withHost(app: URL = RealBrowserHostTests.builtApp, bundledBuild: @escaping @Sendable () -> String? = { nil },
-                          _ body: (Host) async throws -> Void) async throws {
+    /// expects no host process afterwards. `extraArgs` go to the host (`UnixSocketHostLauncher(extraHostArguments:)`);
+    /// `logURL` = where the host log goes (default: inside the run dir, removed on return; the stderr tail lands at exit).
+    func withHost(app: URL = RealBrowserHostTests.builtApp, bundledBuild: @escaping @Sendable () -> String? = { nil },
+                  extraArgs: [String] = [], logURL: URL? = nil, _ body: (Host) async throws -> Void) async throws {
         try #require(FileManager.default.isExecutableFile(atPath: BrowserHostLocation.executable(in: app).path),
                      "build the host: scripts/browser-host/build.sh")
         // Only this app bundle's processes (a leftover of an earlier run of this worktree); hosts of other runs are fine.
@@ -333,9 +334,10 @@ struct RealBrowserHostTests {
         let server = try await LoopbackHTTPServer.start(Self.serve)
         defer { server.stop() }
         let socket = dir.url.appending(path: "run/browser-host.sock")
+        let hostLog = logURL ?? dir.url.appending(path: "browser-host.log")
         let launcher = UnixSocketHostLauncher(appURL: app, socketURL: socket,
                                               profileURL: dir.url.appending(path: "profile", directoryHint: .isDirectory),
-                                              logURL: dir.url.appending(path: "browser-host.log"))
+                                              logURL: hostLog, extraHostArguments: extraArgs)
         let client = BrowserHostClient(launcher: launcher, bundledBuild: bundledBuild, restartDelay: .milliseconds(200))
         let host = Host(client: client, socket: socket, port: server.port, scope: Self.scope(app: app, socket: socket))
         await host.start()
@@ -356,14 +358,14 @@ struct RealBrowserHostTests {
         host.stopCollecting()
         #expect(leftovers.isEmpty, "browser host processes left after stop(): \(leftovers)")
         if ProcessInfo.processInfo.environment["PERCOLATOR_REAL_BROWSER_HOST_LOG"] != nil || !leftovers.isEmpty || thrown != nil,
-           let log = try? String(contentsOf: dir.url.appending(path: "browser-host.log"), encoding: .utf8) {
+           let log = try? String(contentsOf: hostLog, encoding: .utf8) {
             print("browser-host.log:\n\(log.suffix(6000))")
         }
         if let thrown { throw thrown }
     }
 
     /// Serves `helpers/browser-host/tests/page` (query ignored).
-    private static func serve(_ request: LoopbackHTTPServer.Request) -> LoopbackHTTPServer.Reply {
+    static func serve(_ request: LoopbackHTTPServer.Request) -> LoopbackHTTPServer.Reply {
         var path = String(request.path.prefix { $0 != "?" })
         if path == "/" { path = "/index.html" }
         let file = page.appending(path: String(path.dropFirst()))

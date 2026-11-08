@@ -1,8 +1,8 @@
 // CEF browser-process app and the per-tab client base (#322). UI thread only unless noted.
 // - HostApp: command-line switches (no LAN traffic, no notifications, mock keychain, never treated as hidden) and
 //   the context-initialised hook.
-// - BrowserRegistry: live browser count; holds one App Nap-off activity while any browser lives; the shell's quit
-//   waits for it to reach zero.
+// - BrowserRegistry: live browser count (ActivityCounter); holds one App Nap-off activity while any browser lives;
+//   the shell's quit waits for it to reach zero.
 // - PageClient: one per tab (tab.mm creates it with the tab's id). Owns everything a page may ask the host for:
 //   navigation policy (pbh::ClassifyUrl on Chromium's canonical URL in OnBeforeBrowse incl. redirects, and
 //   OnBeforePopup; subresources/WebSockets in OnBeforeResourceLoad, page_rules.h SubresourceVerdict), popups (always cancelled -> `popup` event), JS dialogs (answered here -> `dialog` event),
@@ -40,6 +40,8 @@ namespace BrowserRegistry {
 void Added();
 void Removed();
 int Live();
+// True while the App Nap-off activity is held (any live browser).
+bool ActivityHeld();
 // Called (UI thread) each time the count drops to zero.
 void SetOnEmpty(std::function<void()> fn);
 }  // namespace BrowserRegistry

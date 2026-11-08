@@ -197,6 +197,7 @@ class Host final : public pbh::EventSink {
     pbh::StringMap m = tabs_->Stats();
     pbh::SocketServer::Stats s = server_.GetStats();
     m["browsers"] = std::to_string(pbh::BrowserRegistry::Live());
+    m["activity_held"] = pbh::BrowserRegistry::ActivityHeld() ? "1" : "0";
     m["events_shed"] = std::to_string(s.events_shed);
     m["accept_errors"] = std::to_string(s.accept_errors);
     m["auth_failures"] = std::to_string(s.auth_failures);

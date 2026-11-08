@@ -47,8 +47,8 @@ struct UnixSocketHostLauncherTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         }
 
-        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit) -> UnixSocketHostLauncher {
-            UnixSocketHostLauncher(appURL: app, socketURL: socket, profileURL: profile, connectTimeout: timeout, logURL: log, stuckWriteLimit: stuckWriteLimit)
+        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = []) -> UnixSocketHostLauncher {
+            UnixSocketHostLauncher(appURL: app, socketURL: socket, profileURL: profile, connectTimeout: timeout, logURL: log, stuckWriteLimit: stuckWriteLimit, extraHostArguments: extraHostArguments)
         }
 
         /// The fake host started directly (no launcher), as the launcher would.
@@ -259,6 +259,46 @@ struct UnixSocketHostLauncherTests {
             #expect(log.contains("[browser host \(pid) ended: "))
             #expect(log.contains("[stderr tail]\nto-stderr"))
         }
+    }
+
+    @Test func extraHostArgumentsFollowTheFixedOnesInOrder() async throws {
+        let rig = try Rig()
+        let extras = ["--log-net-log=/x/net.json", "--net-log-capture-mode=Everything"]
+        try await Self.withHost(rig, launcher: rig.launcher(extraHostArguments: extras)) { _ in
+            #expect(rig.text("args") == "--socket \(rig.socket.path) --profile \(rig.profile.path) --token-fd 3 \(extras.joined(separator: " "))")
+        }
+    }
+
+    /// The host's `ParseArgs` keeps the LAST occurrence of --socket/--profile/--token-fd, so the launcher drops extras that repeat them.
+    @Test func extraHostArgumentsCannotReplaceTheFixedOnes() async throws {
+        let rig = try Rig()
+        let extras = ["--socket", "/evil.sock", "--profile=/evil", "--token-fd=9", "--keep=1", "--socketx", "--token-fd", "7"]
+        try await Self.withHost(rig, launcher: rig.launcher(extraHostArguments: extras)) { _ in
+            #expect(rig.text("args") == "--socket \(rig.socket.path) --profile \(rig.profile.path) --token-fd 3 --keep=1 --socketx")
+        }
+    }
+
+    @Test(arguments: ["--socket", "--profile", "--token-fd", "--remote-debugging-port", "--remote-debugging-pipe", "--remote-allow-origins"])
+    func sanitizerEdgeCases(flag: String) {
+        let clean = UnixSocketHostLauncher.sanitizedExtras
+        #expect(clean(["--a", "\(flag)=v", "--b"]) == ["--a", "--b"])
+        #expect(clean(["--a", flag, "v", "--b"]) == ["--a", "--b"])
+        #expect(clean(["--a", flag]) == ["--a"])
+        #expect(clean(["--a", flag, "--keep", "--b"]) == ["--a", "--b"])
+        #expect(clean(["\(flag)x", "\(flag)x=1", "--c=\(flag)"]) == ["\(flag)x", "\(flag)x=1", "--c=\(flag)"])
+        #expect(clean([]).isEmpty)
+    }
+
+    @Test func debugExtraArgumentsSplitOnWhitespaceAndDropEmpties() {
+        let key = "PERCOLATOR_BROWSER_HOST_EXTRA_ARGS"
+        #if DEBUG
+        #expect(UnixSocketHostLauncher.debugExtraArguments(environment: [key: " --a=1\t--b  --c \n"]) == ["--a=1", "--b", "--c"])
+        #else
+        #expect(UnixSocketHostLauncher.debugExtraArguments(environment: [key: "--a=1 --b"]).isEmpty)
+        #endif
+        #expect(UnixSocketHostLauncher.debugExtraArguments(environment: [:]).isEmpty)
+        #expect(UnixSocketHostLauncher.debugExtraArguments(environment: [key: ""]).isEmpty)
+        #expect(UnixSocketHostLauncher.debugExtraArguments(environment: [key: " \t\n "]).isEmpty)
     }
 
     @Test func timesOutUnavailableWhenNothingListensAndLeavesNoProcess() async throws {

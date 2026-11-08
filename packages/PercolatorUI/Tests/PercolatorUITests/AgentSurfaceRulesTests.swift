@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct AgentSurfaceRulesTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSurfaceRulesTests {
     @Test func aLiveAgentWithNoItemsShowsTheEmptyState() {
         #expect(AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: false, mode: .rendered))
     }
@@ -73,7 +73,7 @@ import Testing
         #expect(AgentSurfaceRules.newSessionPrompt(in: conversation) == "and the tests")
     }
 
-    @Test func theBannerNamesTheProviderAndTheReason() {
+    @MainActor @Test func theBannerNamesTheProviderAndTheReason() {
         #expect(ProviderUnavailableBanner.message(for: Self.block) == "Codex isn't available: codex not found")
     }
 }

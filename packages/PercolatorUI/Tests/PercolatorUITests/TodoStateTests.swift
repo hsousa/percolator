@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TodoStateTests {
+@Suite(.timeLimit(.minutes(1))) struct TodoStateTests {
     static func todoWrite(_ id: String, parent: String? = nil, _ items: [(String, String)]) -> ConversationItem {
         let todos = JSONValue.array(items.map { .object(["content": .string($0.0), "activeForm": .string($0.0), "status": .string($0.1)]) })
         return .assistant(AssistantMessage(id: id, parentToolUseID: parent, blocks: [.toolUse(ToolUse(id: id, name: "TodoWrite", input: .object(["todos": todos])))]))

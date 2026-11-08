@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorCore
 
-@Suite struct PlainTextTests {
+@Suite(.timeLimit(.minutes(1))) struct PlainTextTests {
     @Test func stripsMarkdownMarkers() {
         #expect(PlainText.excerpt("## Title\n**bold** _it_ `code`", limit: 100) == "Title bold it code")
     }

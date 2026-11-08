@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorCore
 
 /// The System accounts (#231): the person's own login, listed per provider, read-only.
-@Suite struct SystemAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct SystemAccountTests {
     private static let codex: ProviderID = "codex"
     private static let signedIn = #"{"loggedIn":true,"email":"me@x.com","orgName":"Org","subscriptionType":"max"}"#
 
@@ -157,7 +157,7 @@ import Testing
     }
 }
 
-@Suite struct SystemAccountStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct SystemAccountStoreTests {
     private func account(_ id: String, _ label: String) -> Account {
         Account(id: id, label: label, createdAt: Date(timeIntervalSince1970: 0))
     }

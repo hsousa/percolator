@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorClient
 @testable import PercolatorCore
 
-@Suite struct TaskIntegrationTests {
+@Suite(.timeLimit(.minutes(1))) struct TaskIntegrationTests {
     @Test(.timeLimit(.minutes(1)))
     func aClientReadsACommandsOutputAndStopsItThroughClaudesControlRequest() async throws {
         let setup = try AgentDaemon()

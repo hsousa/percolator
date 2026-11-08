@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct AgentEnvelopeTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentEnvelopeTests {
     static let agent = AgentID(host: HostID(rawValue: "studio"), local: "a1")
 
     func roundTrip(_ envelope: Envelope) throws -> Envelope {

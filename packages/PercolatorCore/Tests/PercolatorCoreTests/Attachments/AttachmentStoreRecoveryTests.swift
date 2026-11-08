@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Index loss, write failures, multi-project sweeps and the index cache (`AttachmentStoreTests` has the basics).
-@Suite struct AttachmentStoreRecoveryTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentStoreRecoveryTests {
     typealias Rig = AttachmentStoreTests.Rig
     static let host = AttachmentStoreTests.host
 

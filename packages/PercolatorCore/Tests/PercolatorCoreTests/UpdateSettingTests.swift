@@ -30,7 +30,7 @@ extension ManagerFixture {
 }
 
 /// `project.updateSetting`: the UI's action table on both files, the non-git User layer, and every refusal (#248).
-@Suite struct UpdateSettingTests {
+@Suite(.timeLimit(.minutes(1))) struct UpdateSettingTests {
     static let tint = ProjectSettingKey.tint
 
     // MARK: Action table

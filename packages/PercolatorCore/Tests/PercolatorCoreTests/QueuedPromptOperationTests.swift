@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// The `queueOperations` paths of the prompt queue (#148): a prompt that arrives while `deliver` or Send now holds the
 /// session's guard waits for it instead of being refused, and with no queue work holding it the guard still refuses.
-@Suite struct QueuedPromptOperationTests {
+@Suite(.timeLimit(.minutes(1))) struct QueuedPromptOperationTests {
     private static let held = [
         "#await", FakeLine.initialize(), "#waitfile r1", FakeLine.text("one"), FakeLine.result("one"),
         "#await", FakeLine.text("two", messageID: "msg_2"), FakeLine.result("two"),

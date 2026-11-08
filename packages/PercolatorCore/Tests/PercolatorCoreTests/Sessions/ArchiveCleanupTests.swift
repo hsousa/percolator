@@ -42,7 +42,7 @@ final class HangingCleaner: WorktreeArtifactCleaning {
     }
 }
 
-@Suite struct ArchiveCleanupTests {
+@Suite(.timeLimit(.minutes(1))) struct ArchiveCleanupTests {
     private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
         for _ in 0..<200 {
             if condition() { return true }

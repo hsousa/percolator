@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct SimulatorStateWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorStateWireTests {
     static let host = HostID(rawValue: "h")
     static let session = SessionID(host: host, local: "s")
     static let tab = SimulatorTabID(host: host, local: "t1")

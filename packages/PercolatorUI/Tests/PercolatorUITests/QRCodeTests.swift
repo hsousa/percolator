@@ -2,7 +2,7 @@ import CoreGraphics
 import Testing
 @testable import PercolatorUI
 
-@Suite struct QRCodeTests {
+@Suite(.timeLimit(.minutes(1))) struct QRCodeTests {
     static let link = "percolator://pair?v=1&k=" + String(repeating: "AbCd-_", count: 30) + "&u=ws%3A%2F%2F192.168.1.20%3A7420"
 
     private func pixels(_ image: CGImage) -> [UInt8] {

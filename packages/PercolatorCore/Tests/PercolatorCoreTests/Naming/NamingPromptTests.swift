@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct NamingPromptTests {
+@Suite(.timeLimit(.minutes(1))) struct NamingPromptTests {
     @Test func systemIsTheSpecSentence() {
         #expect(NamingPrompt.system == #"You name coding sessions. Reply with only a JSON object {"title": ..., "branch": ...}. No tools, no explanation."#)
     }

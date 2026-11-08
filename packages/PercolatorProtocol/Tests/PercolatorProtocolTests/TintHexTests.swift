@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct TintHexTests {
+@Suite(.timeLimit(.minutes(1))) struct TintHexTests {
     /// One built-in default shared by the daemon (`ResolvedConfig`) and clients (`ProjectTint.shown`): normalized crimson.
     @Test func theBuiltInDefaultIsNormalizedCrimson() {
         #expect(TintHex.builtInDefault == "#B3122E")

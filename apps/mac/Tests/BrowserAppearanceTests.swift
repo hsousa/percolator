@@ -6,7 +6,7 @@ import WebKit
 @testable import Percolator_Dev
 
 /// #263: a browser tab's light/dark override.
-@MainActor @Suite struct BrowserAppearanceTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserAppearanceTests {
     static let tab = BrowserTabID(host: HostID(rawValue: "h"), local: "b")
 
     static func page() -> BrowserPage {

@@ -9,7 +9,7 @@ import Testing
 
 /// The diff surface laid out off screen: the file list stays a sidebar and the selected file's diff fills the rest.
 @MainActor
-@Suite(.serialized) struct DiffLayoutTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct DiffLayoutTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
     static let longLine = String(repeating: "\"setup\": { \"key\": \"value\" }, ", count: 12)
 

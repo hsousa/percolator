@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStorePairingTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStorePairingTests {
     nonisolated static let info = PairingInfo(id: "p1", code: "123456", deviceName: "iPhone", expiresAt: Date(timeIntervalSince1970: 120))
     nonisolated static let device = Device(id: "d-00000001", name: "iPhone", publicKey: "AAAA", addedAt: Date(timeIntervalSince1970: 0))
 

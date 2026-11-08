@@ -6,7 +6,7 @@ import PercolatorProtocol
 
 /// A conversation rebuilt from Claude's transcript shows the turn results recorded in the agent's `TurnLog` (Claude never
 /// writes its `result` line to the transcript).
-@Suite struct ConversationRebuildTests {
+@Suite(.timeLimit(.minutes(1))) struct ConversationRebuildTests {
     static let conversationID = "00000000-0000-4000-8000-0000000000bb"
     static let t0 = ManagerFixture.now
 

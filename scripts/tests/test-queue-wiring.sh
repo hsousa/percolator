@@ -11,7 +11,9 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 mkdir -p "$work/bin"
 
-# FAKE_RC75_LABEL: the label that gets "queue full" (exit 75) instead of running.
+# FAKE_RC75_LABEL: the label that gets "queue full" (exit 75) instead of running. FAKE_RC124_LABEL: the label that
+# "hangs" (exit 124) after writing a hang report into $XCSLOT_HOME/v1/hangs (FAKE_REPORT = its unfinished-tests lines,
+# "none" = no report). Every call logs `limit <label> <XCSLOT_MAX_RUN or unset>`.
 cat > "$work/bin/xcslot" << 'STUB'
 #!/usr/bin/env bash
 echo "xcslot $*" >> "$STUB_LOG"
@@ -21,7 +23,17 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   [[ "${args[i]}" == --label ]] && label=${args[i + 1]}
   if [[ "${args[i]}" == -- ]]; then cmd=("${args[@]:i+1}"); break; fi
 done
+echo "limit $label ${XCSLOT_MAX_RUN-unset}" >> "$STUB_LOG"
 [[ -n "${FAKE_RC75_LABEL:-}" && "$label" == "$FAKE_RC75_LABEL" ]] && exit 75
+if [[ -n "${FAKE_RC124_LABEL:-}" && "$label" == "$FAKE_RC124_LABEL" ]]; then
+  if [[ "${FAKE_REPORT:-}" != none ]]; then
+    mkdir -p "$XCSLOT_HOME/v1/hangs"
+    report="$XCSLOT_HOME/v1/hangs/xcode-7-$$-$(date +%Y%m%d-%H%M%S).txt"
+    printf 'xcslot hang report\nlabel: %s\n\n== tests started, not finished (most recent first) ==\n%b\n== suites started, not finished (most recent first) ==\n  Suite\n' "$label" \
+      "${FAKE_REPORT:-  stuck()\\n  -[M.C testHang]\\n}" > "$report"
+  fi
+  exit 124
+fi
 exec "${cmd[@]}"
 STUB
 # swift fails for the package named in STUB_FAIL_PKG; xcodebuild exits STUB_XCODEBUILD_RC.
@@ -39,11 +51,27 @@ STUB
 printf '#!/usr/bin/env bash\necho "xcodegen $*" >> "$STUB_LOG"\n' > "$work/bin/xcodegen"
 # Stands in for scripts/browser-host/test.sh (PERCOLATOR_BROWSER_HOST_TEST); exits STUB_HOST_RC.
 printf '#!/usr/bin/env bash\necho "browser-host-test $*" >> "$STUB_LOG"\nexit "${STUB_HOST_RC:-0}"\n' > "$work/bin/browser-host-test"
+# tart for the VM --ui lane (scripts/test-vm.sh): image present, boots at once, the guest run passes one test.
+cat > "$work/bin/tart" << 'STUB'
+#!/usr/bin/env bash
+echo "tart $*" >> "$STUB_LOG"
+case "$1" in
+  list) echo "local  percolator-golden  140 GB 85 GB 1 minute ago stopped" ;;
+  run) exec sleep 30 ;;
+  exec) shift; [[ "$1" == -i ]] && { cat > /dev/null; shift; }; [[ "$2" == bash ]] && echo "Executed 1 tests, with 0 failures" ;;
+esac
+exit 0
+STUB
 chmod +x "$work/bin/"*
 
 run() { # run <env assignments...> <script> [args]; sets $status, log in $work/log, output in $work/out
   : > "$work/log"
-  env -u CI -u PERCOLATOR_UI_IN_VM PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" \
+  env -u CI -u PERCOLATOR_UI_IN_VM -u XCSLOT_MAX_RUN -u PERCOLATOR_TEST_MAX_RUN -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCORE \
+    -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORSLOTS -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORUI -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORPROTOCOL \
+    -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCLIENT -u PERCOLATOR_TEST_MAX_RUN_BROWSERHOST -u PERCOLATOR_TEST_MAX_RUN_MAC \
+    -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
+    -u PERCOLATOR_VM_QUEUED PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
+    TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
     PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
   status=$?
 }
@@ -106,6 +134,105 @@ check "--mac: the exit status passes through" $((status == 7 ? 0 : 1))
 
 run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 "$test_sh" --ui
 logged '^xcslot run --weight 2 --label test --ui -- xcodebuild test'; check "local --ui: weight 2, label 'test --ui'" $?
+
+# Run cap per lane: PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN > lane default > unset (xcslot's own).
+run env "$test_sh"
+[[ $(grep -c '^limit .* unset$' "$work/log") == 6 ]]; check "caps unset: no XCSLOT_MAX_RUN for any lane" $?
+run env XCSLOT_MAX_RUN=7m "$test_sh" PercolatorCore
+logged '^limit test PercolatorCore 7m$'; check "caps unset: an inherited XCSLOT_MAX_RUN passes through" $?
+run env PERCOLATOR_TEST_MAX_RUN=20m "$test_sh"
+[[ $(grep -c '^limit .* 20m$' "$work/log") == 6 ]]; check "global cap applies to every package and the browser host" $?
+run env PERCOLATOR_TEST_MAX_RUN=20m PERCOLATOR_TEST_MAX_RUN_PERCOLATORCORE=90m PERCOLATOR_TEST_MAX_RUN_BROWSERHOST=2h "$test_sh"
+logged '^limit test PercolatorCore 90m$' && logged '^limit test PercolatorSlots 20m$' && logged '^limit test BrowserHost 2h$'
+check "per-package cap wins over the global one, others keep the global" $?
+run env PERCOLATOR_TEST_MAX_RUN_PERCOLATORSLOTS=0 "$test_sh" PercolatorSlots
+logged '^limit test PercolatorSlots 0$'; check "cap 0 (off) passes through" $?
+run env XCSLOT_MAX_RUN=7m PERCOLATOR_TEST_MAX_RUN=45s "$test_sh" PercolatorSlots
+logged '^limit test PercolatorSlots 45s$'; check "cap overrides an inherited XCSLOT_MAX_RUN" $?
+run env PERCOLATOR_TEST_MAX_RUN_BROWSERHOST=5m "$test_sh" --host
+logged '^limit test BrowserHost 5m$'; check "--host: per-lane cap" $?
+run env "$test_sh" --mac
+logged '^limit test --mac unset$'; check "--mac: no cap by default" $?
+run env PERCOLATOR_TEST_MAX_RUN=1h PERCOLATOR_TEST_MAX_RUN_MAC=2h "$test_sh" --mac
+logged '^limit test --mac 2h$'; check "--mac: PERCOLATOR_TEST_MAX_RUN_MAC wins" $?
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 "$test_sh" --ui
+logged '^limit test --ui 3h$'; check "local --ui: lane default 3h" $?
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 PERCOLATOR_TEST_MAX_RUN=1h "$test_sh" --ui
+logged '^limit test --ui 1h$'; check "local --ui: global cap over the lane default" $?
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 PERCOLATOR_TEST_MAX_RUN=1h PERCOLATOR_TEST_MAX_RUN_UI=4h "$test_sh" --ui
+logged '^limit test --ui 4h$'; check "local --ui: PERCOLATOR_TEST_MAX_RUN_UI wins" $?
+# VM --ui lane: the UI cap goes to test-vm.sh's inner xcode ticket; the outer vm ticket = XCSLOT_MAX_WAIT (1 h) +
+# inner + 5 min.
+run env PERCOLATOR_UI=vm "$test_sh" --ui
+check "vm --ui: exits 0" $((status == 0 ? 0 : 1))
+logged '^xcslot run --pool vm --weight 1 --label ui vm -- env XCSLOT_MAX_RUN=3h ' && logged '^limit ui vm 14700s$' && logged '^limit ui vm 3h$'
+check "vm --ui: default caps outer 4h5m, inner 3h" $?
+run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN=2h PERCOLATOR_TEST_MAX_RUN_UI=1h "$test_sh" --ui
+logged '^limit ui vm 7500s$' && logged '^limit ui vm 1h$'; check "vm --ui: PERCOLATOR_TEST_MAX_RUN_UI sets the inner cap, the outer follows" $?
+run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN=2h XCSLOT_MAX_WAIT=60 "$test_sh" --ui
+logged '^limit ui vm 7560s$' && logged '^limit ui vm 2h$'; check "vm --ui: global cap; the outer cap follows XCSLOT_MAX_WAIT" $?
+run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN_UI=0 "$test_sh" --ui
+logged '^limit ui vm 0s$' && logged '^limit ui vm 0$'; check "vm --ui: cap 0 turns both tickets' caps off" $?
+run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN_UI=3x "$test_sh" --ui
+check "vm --ui: invalid cap exits 2" $((status == 2 ? 0 : 1))
+! logged '^xcslot' && ! logged '^tart clone' && grep -q "PERCOLATOR_TEST_MAX_RUN_UI='3x' is not a duration" "$work/out"
+check "vm --ui: invalid cap queues and clones nothing" $?
+run env PERCOLATOR_TEST_MAX_RUN_PERCOLATORUI=abc "$test_sh"
+check "invalid per-package cap exits 2" $((status == 2 ? 0 : 1))
+! logged '^xcslot' && grep -q "PERCOLATOR_TEST_MAX_RUN_PERCOLATORUI='abc' is not a duration" "$work/out"
+check "invalid cap queues nothing and names the variable" $?
+run env PERCOLATOR_TEST_MAX_RUN=10x "$test_sh" PercolatorCore
+check "invalid global cap exits 2" $((status == 2 ? 0 : 1))
+run env PERCOLATOR_TEST_MAX_RUN=10x PERCOLATOR_TEST_MAX_RUN_PERCOLATORCORE=5m "$test_sh" PercolatorCore
+check "a valid per-package cap shadows an invalid global one" $((status == 0 ? 0 : 1))
+run env PERCOLATOR_TEST_MAX_RUN_MAC=-1 "$test_sh" --mac
+check "--mac: invalid cap exits 2" $((status == 2 ? 0 : 1))
+
+# Exit 124 (hung, killed): the run's hang report and its unfinished tests are named; the other lanes still run.
+mkdir -p "$work/home/v1/hangs"
+stale="$work/home/v1/hangs/xcode-1-1-20000101-000000.txt"
+printf '== tests started, not finished (most recent first) ==\n  stale()\n\n' > "$stale"
+run env FAKE_RC124_LABEL="test PercolatorSlots" "$test_sh"
+check "hung package (124) exits 124" $((status == 124 ? 0 : 1))
+logged 'label test PercolatorCore' && logged 'label test BrowserHost'; check "hung package does not stop the others" $?
+grep -q "^test.sh: test PercolatorSlots hung (xcslot exit 124); hang report: $work/home/v1/hangs/xcode-7-" "$work/out"
+check "124 names this run's hang report" $?
+grep -qx 'test.sh: tests started, not finished: stuck(), -\[M.C testHang\]' "$work/out" && ! grep -q 'stale' "$work/out"
+check "124 lists the unfinished tests, not an older report's" $?
+run env FAKE_RC124_LABEL="test PercolatorSlots" STUB_FAIL_PKG=PercolatorCore "$test_sh"
+check "124 wins over a failing package" $((status == 124 ? 0 : 1))
+rm -f "$work/home/v1/hangs/"xcode-7-*
+run env FAKE_RC124_LABEL="test PercolatorCore" FAKE_REPORT='  (none seen)\n' "$test_sh" PercolatorCore
+grep -q 'hang report: ' "$work/out" && ! grep -q 'tests started, not finished' "$work/out"
+check "124 with no unfinished tests: pointer only" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
+run env FAKE_RC124_LABEL="test PercolatorCore" FAKE_REPORT=none "$test_sh" PercolatorCore
+check "124 without a report still exits 124" $((status == 124 ? 0 : 1))
+grep -q "test.sh: test PercolatorCore hung (xcslot exit 124); no hang report in $work/home/v1/hangs" "$work/out"
+check "124 without a report says so (the stale one is not ours)" $?
+run env FAKE_RC124_LABEL="test BrowserHost" "$test_sh" --host
+check "--host: 124 passes through" $((status == 124 ? 0 : 1))
+grep -q 'test BrowserHost hung (xcslot exit 124); hang report: ' "$work/out"; check "--host: 124 names the report" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
+run env FAKE_RC124_LABEL="test --mac" "$test_sh" --mac
+check "--mac: 124 passes through" $((status == 124 ? 0 : 1))
+grep -q 'test --mac hung (xcslot exit 124); hang report: ' "$work/out"; check "--mac: 124 names the report" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
+run env PERCOLATOR_UI=vm FAKE_RC124_LABEL="ui vm" "$test_sh" --ui
+check "vm --ui: 124 passes through" $((status == 124 ? 0 : 1))
+grep -q "^test.sh: ui vm hung (xcslot exit 124); hang report: $work/home/v1/hangs/xcode-7-" "$work/out" \
+  && grep -qx 'test.sh: tests started, not finished: stuck(), -\[M.C testHang\]' "$work/out"
+check "vm --ui: 124 names the report and its unfinished tests" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
+# Another lane's report, newer than this run's (a concurrent run): not ours.
+other="$work/home/v1/hangs/xcode-9-9-29991231-235959.txt"
+printf 'xcslot hang report\nlabel: test PercolatorCore\n\n== tests started, not finished (most recent first) ==\n  other()\n\n' > "$other"
+run env FAKE_RC124_LABEL="test PercolatorSlots" "$test_sh" PercolatorSlots
+grep -q "hang report: $work/home/v1/hangs/xcode-7-" "$work/out" && ! grep -q 'other()' "$work/out"
+check "124 ignores another lane's newer report" $?
+rm -f "$other" "$work/home/v1/hangs/"xcode-7-*
+run env FAKE_RC124_LABEL="test PercolatorCore" FAKE_REPORT='  (unknown: output not captured)\n  (stuck)\n' "$test_sh" PercolatorCore
+grep -qx 'test.sh: tests started, not finished: (stuck)' "$work/out"; check "124: placeholders dropped, a name starting with '(' kept" $?
 
 run env "$build_sh"
 logged '^xcslot run --weight 1 --label build -- xcodebuild build'; check "build.sh: weight 1, label 'build'" $?

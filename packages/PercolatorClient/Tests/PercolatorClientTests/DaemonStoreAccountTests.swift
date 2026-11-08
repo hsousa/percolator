@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreAccountTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreAccountTests {
     static func account(_ id: AccountID, _ label: String? = nil, needsReauth: Bool = false) -> Account {
         Account(id: id, label: label ?? id.capitalized, needsReauth: needsReauth, createdAt: Date(timeIntervalSince1970: 0))
     }

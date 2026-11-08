@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@Suite struct IconPickerModelTests {
+@Suite(.timeLimit(.minutes(1))) struct IconPickerModelTests {
     @Test func initialTabFollowsValue() {
         #expect(IconPickerModel(display: .symbol("star")).tab == .symbol)
         #expect(IconPickerModel(display: .image("icon.png")).tab == .image)
@@ -40,7 +40,7 @@ import Testing
 }
 
 @MainActor
-@Suite struct IconPickerFlowTests {
+@Suite(.timeLimit(.minutes(1))) struct IconPickerFlowTests {
     struct Boom: Error {}
 
     @Test func successDismissesAndClearsError() async {
@@ -89,7 +89,7 @@ import Testing
 
 /// The Search tab (#133 amendment): candidate search state, pick routing per kind and scope.
 @MainActor
-@Suite struct IconPickerSearchTests {
+@Suite(.timeLimit(.minutes(1))) struct IconPickerSearchTests {
     struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
 
     @MainActor final class FakeStore: IconPickerStore {

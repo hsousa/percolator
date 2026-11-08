@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct LinkPreviewWireTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkPreviewWireTests {
     @Test func requestRoundTrips() throws {
         let request = Request.linkPreview(LinkPreviewParams(url: "https://github.com/a/b/issues/1"))
         #expect(request.method == "link.preview")

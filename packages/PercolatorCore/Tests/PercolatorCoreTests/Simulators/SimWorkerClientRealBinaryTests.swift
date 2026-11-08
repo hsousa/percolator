@@ -5,7 +5,7 @@ import Testing
 
 /// The real `percolator-sim-worker`, built next to the test bundle by `swift test`, behind the real supervisor. No
 /// simulator needed: `hello` and shutdown never touch one.
-struct SimWorkerClientRealBinaryTests {
+@Suite(.timeLimit(.minutes(1))) struct SimWorkerClientRealBinaryTests {
     @Test(.timeLimit(.minutes(1)))
     func helloAnswersThenStopIsClean() async throws {
         guard let executable = BundledExecutable.locate("percolator-sim-worker") else {

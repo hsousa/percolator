@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorCore
 
-@Suite struct CodexVersionTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexVersionTests {
     @Test func parsesTheRecordedVersionLine() {
         #expect(CodexVersion.parse("codex-cli 0.165.0") == CodexVersion(0, 165, 0))
         #expect(CodexVersion.parse("codex-cli 0.165.0\n") == CodexVersion(0, 165, 0))

@@ -102,7 +102,7 @@ private final class Counter: Sendable {
     var value: Int { total.withLock { $0 } }
 }
 
-@Suite struct PTYProcessTests {
+@Suite(.timeLimit(.minutes(1))) struct PTYProcessTests {
     private struct Harness {
         let dir: TempDir
         let shell: FakeShell
@@ -416,7 +416,7 @@ private final class Counter: Sendable {
 }
 
 /// Serialised so descriptor numbers aren't reused by tests in this suite between a close and the check.
-@Suite(.serialized) struct PTYSpawnHardeningTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct PTYSpawnHardeningTests {
     private static func configuration(directory: URL, executable: URL = URL(fileURLWithPath: "/bin/sh")) -> PTYConfiguration {
         PTYConfiguration(executable: executable, arguments: ["-c", "true"], environment: [:], currentDirectory: directory, size: PTYSize(cols: 80, rows: 24))
     }

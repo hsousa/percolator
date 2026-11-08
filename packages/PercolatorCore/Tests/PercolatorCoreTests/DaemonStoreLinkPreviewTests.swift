@@ -11,7 +11,7 @@ private struct StubPreviewProvider: LinkPreviewProvider {
     }
 }
 
-@MainActor @Suite(.serialized) struct DaemonStoreLinkPreviewTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct DaemonStoreLinkPreviewTests {
     @Test(.timeLimit(.minutes(1)))
     func linkPreviewRoundTripsThroughARealDaemonAndSurfacesPreviewUnavailable() async throws {
         let temp = try TempDir()

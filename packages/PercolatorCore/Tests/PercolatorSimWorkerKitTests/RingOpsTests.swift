@@ -197,7 +197,7 @@ private func isUnlinked(_ name: String) -> Bool {
     }
 }
 
-struct RingOpsTests {
+@Suite(.timeLimit(.minutes(1))) struct RingOpsTests {
     private func table(_ provider: RingProvider, _ names: RecordingNames) -> WorkerOpTable {
         WorkerOpTable(developerDir: "/Dev", loader: { nil }).withRing(provider, ring: names.factory)
     }

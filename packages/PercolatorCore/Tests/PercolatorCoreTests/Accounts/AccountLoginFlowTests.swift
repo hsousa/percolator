@@ -47,7 +47,7 @@ final class GatedRunner: CommandRunning {
     }
 }
 
-@Suite struct AccountLoginFlowTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountLoginFlowTests {
     private static let signedIn = #"{"loggedIn": true, "email": "grace@example.com"}"#
     private static let sentinel: AccountID = "sentinel"
 

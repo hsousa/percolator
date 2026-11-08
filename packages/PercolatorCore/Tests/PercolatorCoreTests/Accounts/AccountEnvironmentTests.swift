@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct AccountEnvironmentTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountEnvironmentTests {
     @Test func overlayIsEmptyForNilAndDefault() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         let s = f.store(); try await s.load()

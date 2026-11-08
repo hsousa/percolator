@@ -6,7 +6,7 @@ import PercolatorProtocol
 /// Agent terminals get their program from the provider (`AgentSupervisor.terminalCommand` → `AgentProvider.terminalProgram`),
 /// and `TerminalSupervisor` drops that program's `strippedVariables` from the shell's environment at each of its three
 /// launch sites: the hand-off, a restart and a restore. The shell environment here carries Claude's nesting markers.
-@Suite struct AgentTerminalEnvironmentTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentTerminalEnvironmentTests {
     static let nestedMarker = "nested-claudecode-marker"
     static let entrypointMarker = "nested-entrypoint-marker"
     static let agentMark = "agent-env-applied"

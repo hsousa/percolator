@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TranscriptBuilderTests {
+@Suite(.timeLimit(.minutes(1))) struct TranscriptBuilderTests {
     static func assistant(_ id: String, parent: String? = nil, _ blocks: [ContentBlock]) -> ConversationItem {
         .assistant(AssistantMessage(id: id, parentToolUseID: parent, blocks: blocks))
     }

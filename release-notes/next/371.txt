@@ -1,0 +1,1 @@
+INTERNAL: Test hard caps, hang reports naming the stuck test, and per-suite time limits. (#371)

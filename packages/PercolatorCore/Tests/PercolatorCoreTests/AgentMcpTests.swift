@@ -7,7 +7,7 @@ import Testing
 
 /// The percolator MCP server given to agent launches (#258): one token per launch, revoked when the launch ends, the
 /// session is archived or the daemon stops; and an agent's `browser_open` reaching its session end to end.
-@Suite struct AgentMcpTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentMcpTests {
     struct Rig {
         let f: ManagerFixture
         let tokens: ToolTokenRegistry

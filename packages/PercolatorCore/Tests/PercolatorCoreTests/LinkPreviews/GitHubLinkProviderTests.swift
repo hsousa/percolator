@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct GitHubTargetTests {
+@Suite(.timeLimit(.minutes(1))) struct GitHubTargetTests {
     @Test(arguments: [
         ("https://github.com/acme/widgets", GitHubTarget.repo(owner: "acme", repo: "widgets")),
         ("https://github.com/acme/widgets/", .repo(owner: "acme", repo: "widgets")),
@@ -44,7 +44,7 @@ import Testing
     }
 }
 
-@Suite struct GitHubLinkProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct GitHubLinkProviderTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
     static let env = ["PATH": "/nonexistent", "HOME": "/h"]
 

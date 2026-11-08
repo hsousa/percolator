@@ -5,7 +5,7 @@ import Testing
 
 /// A session's, a project's and the host's accounts follow the provider (#221): a pin must belong to the session's
 /// provider, a project default of another provider is skipped, and each provider has its own host-wide default.
-@Suite struct ProviderSessionAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderSessionAccountTests {
     private static let codex: ProviderID = "codex"
 
     private func fixture() async throws -> ManagerFixture {

@@ -4,7 +4,7 @@ import Testing
 
 /// Routes a host advertises in its welcome: kept apart from typed ones, merged (listed first, omitted old ones while
 /// there is room), capped.
-@MainActor @Suite struct HostRegistryAdvertisedTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostRegistryAdvertisedTests {
     private let a = URL(string: "wss://a.example.com/p")!
     private let b = URL(string: "ws://192.168.1.5:7777")!
     private let c = URL(string: "ws://192.168.1.6:7777")!

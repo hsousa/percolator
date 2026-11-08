@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 }
 
 /// Which drags the composer takes (#130): files and image bytes attach, anything else stays the field's.
-@MainActor @Suite struct AttachmentDropItemsTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AttachmentDropItemsTests {
     @Test func aFinderDragAttachesItsFilesNotTheirNames() {
         let pasteboard = dropTestBoard()
         defer { pasteboard.releaseGlobally() }
@@ -148,7 +148,7 @@ final class RecordingDestination: NSView {
 }
 
 /// The drop view's state machine, driven as AppKit drives a destination.
-@MainActor @Suite(.serialized) struct ComposerDropViewTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerDropViewTests {
     final class Recorder {
         var ring: [Bool] = []
         var drops: [AttachmentDropItem.Dropped] = []
@@ -282,7 +282,7 @@ final class RecordingDestination: NSView {
 
 /// The composer's chip field under the drop target, as `Composer` lays them out: AppKit's own drag lookup gives file
 /// drags to the drop target over the text, plain-text drags (and chip moves) to the field, and clicks still reach it.
-@MainActor @Suite(.serialized) struct ComposerDropTargetTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerDropTargetTests {
     struct Stand: View {
         @State var text = "hello world, some text to drop on"
         @State var selection = ComposerSelection(range: 0..<0)

@@ -34,7 +34,7 @@ extension ManagerFixture {
     }
 }
 
-@Suite struct AccountServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountServiceTests {
     /// The next `accounts` event, skipping everything else.
     private func nextAccounts(_ events: inout AsyncStream<SequencedEvent>.Iterator) async -> [Account]? {
         while let event = await events.next() {

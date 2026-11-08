@@ -4,7 +4,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct SimulatorScreenshotActionsTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SimulatorScreenshotActionsTests {
     static let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 

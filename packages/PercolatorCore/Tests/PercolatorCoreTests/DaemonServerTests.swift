@@ -76,7 +76,7 @@ actor ConnectionRecorder: RequestHandling {
     }
 }
 
-@Suite struct DaemonServerTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonServerTests {
 
     @Test(.timeLimit(.minutes(1)))
     func requestsCarryTheirConnectionAndItsEndIsReported() async throws {

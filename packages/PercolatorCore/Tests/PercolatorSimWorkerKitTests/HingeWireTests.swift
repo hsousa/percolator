@@ -13,7 +13,7 @@ private func bytes(hex: String) -> [UInt8] {
     }
 }
 
-@Suite struct HingeWireTests {
+@Suite(.timeLimit(.minutes(1))) struct HingeWireTests {
     private static let capturedAngle = Double(bitPattern: 0x3E52_A098_0000_0000)
 
     @Test func matchesTheCapturedEventByteForByte() {

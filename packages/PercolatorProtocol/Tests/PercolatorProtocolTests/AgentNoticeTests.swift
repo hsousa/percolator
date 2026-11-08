@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct AgentNoticeTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentNoticeTests {
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try PercolatorJSON.decoder().decode(type, from: Data(json.utf8))
     }

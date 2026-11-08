@@ -2,7 +2,7 @@ import Testing
 
 @testable import PercolatorUI
 
-@Suite("VoicePicker")
+@Suite("VoicePicker", .timeLimit(.minutes(1)))
 struct VoicePickerTests {
     private func voice(
         _ identifier: String, _ language: String = "en-US", quality: VoiceCandidate.Quality = .default,

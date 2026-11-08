@@ -160,7 +160,7 @@ private struct HistoryStubProvider: AgentProvider {
 
 /// The supervisor's side of the history seam (`AgentProvider.rebuildHistory`/`makeMirror`/`conversationsCreated`), with a
 /// provider whose history is the test's.
-@Suite struct HistorySeamTests {
+@Suite(.timeLimit(.minutes(1))) struct HistorySeamTests {
     private static func turnResults(_ conversation: Conversation) -> [TurnResult] {
         conversation.items.compactMap { if case .turnResult(let result) = $0 { result } else { nil } }
     }

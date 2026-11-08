@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct HandoffLaunchTests {
+@Suite(.timeLimit(.minutes(1))) struct HandoffLaunchTests {
     private func config(_ json: String) throws -> ResolvedConfig {
         ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(json.utf8)))
     }

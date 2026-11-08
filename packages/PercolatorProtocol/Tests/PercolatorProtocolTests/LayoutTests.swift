@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct LayoutTests {
+@Suite(.timeLimit(.minutes(1))) struct LayoutTests {
     static let host = HostID(rawValue: "h")
     static let agent = AgentID(host: host, local: "a")
     static let terminalA = TerminalID(host: host, local: "t1")

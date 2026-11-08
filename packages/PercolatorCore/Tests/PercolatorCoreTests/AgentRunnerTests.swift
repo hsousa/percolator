@@ -36,7 +36,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     }
 }
 
-@Suite struct AgentRunnerTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunnerTests {
     static let agent = AgentID(host: HostID(rawValue: "test"), local: "a1")
     static let stamp = Date(timeIntervalSince1970: 1_792_000_000)
 
@@ -348,7 +348,7 @@ final class OrderedLog: Sendable {
     }
 }
 
-@Suite struct AgentRunnerOrderingTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunnerOrderingTests {
     static let agent = AgentRunnerTests.agent
 
     func make(_ log: OrderedLog) throws -> (TempDir, FakeClaude, AgentRunner, AgentRunner.Launcher) {
@@ -532,7 +532,7 @@ final class ReportGate: Sendable {
     }
 }
 
-@Suite struct AgentRunnerEdgeTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunnerEdgeTests {
     static let agent = AgentRunnerTests.agent
     static let stamp = AgentRunnerTests.stamp
     static let sessionID = "00000000-0000-4000-8000-000000000001"
@@ -627,7 +627,7 @@ final class ReportGate: Sendable {
     }
 }
 
-@Suite struct ConversationHubTests {
+@Suite(.timeLimit(.minutes(1))) struct ConversationHubTests {
     static let agent = AgentID(host: HostID(rawValue: "test"), local: "a1")
 
     @Test func subscribersGetTheSnapshotThenLaterEventsInOrder() async {
@@ -666,7 +666,7 @@ final class ReportGate: Sendable {
     }
 }
 
-@Suite struct FakeClaudeTests {
+@Suite(.timeLimit(.minutes(1))) struct FakeClaudeTests {
     @Test(.timeLimit(.minutes(1)))
     func substitutesTheLaunchSessionID() async throws {
         let temp = try TempDir()
@@ -682,7 +682,7 @@ final class ReportGate: Sendable {
     }
 }
 
-@Suite struct DeliveryQueueTests {
+@Suite(.timeLimit(.minutes(1))) struct DeliveryQueueTests {
     func drain(_ queue: DeliveryQueue) async -> [AgentRunnerUpdate] {
         queue.finish()
         var updates: [AgentRunnerUpdate] = []

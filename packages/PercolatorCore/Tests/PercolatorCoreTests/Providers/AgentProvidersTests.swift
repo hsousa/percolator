@@ -50,7 +50,7 @@ private struct MarkedProvider: AgentProvider {
     func identity(fromConfigDirectory directory: URL) -> AccountIdentity? { nil }
 }
 
-@Suite struct AgentProvidersTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentProvidersTests {
     @Test func claudeIsTheClaudeRawValue() {
         #expect(ProviderID.claude.rawValue == "claude")
         #expect(ProviderID("claude") == .claude)

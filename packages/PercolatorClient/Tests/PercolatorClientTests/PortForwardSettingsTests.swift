@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorClient
 
-@Suite struct PortForwardSettingsTests {
+@Suite(.timeLimit(.minutes(1))) struct PortForwardSettingsTests {
     @Test func defaultsDifferPerBuild() {
         #expect(PortForwardSettings.defaults(debug: false).sameLocalPort)
         #expect(!PortForwardSettings.defaults(debug: true).sameLocalPort)

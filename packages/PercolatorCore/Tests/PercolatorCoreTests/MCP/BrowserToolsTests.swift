@@ -7,7 +7,7 @@ import PercolatorProtocol
 
 /// The browser tools end to end (#258): `MCPServer` + `DaemonSession` against an in-process daemon (the
 /// `ToolConnectionTests` rig), and the `percolator-mcp` executable itself.
-@Suite struct BrowserToolsTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserToolsTests {
     private typealias Rig = ToolConnectionTests.Rig
 
     private static func harness(_ rig: Rig, token: String, session: SessionID) -> MCPHarness {

@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct TasksTargetTests {
+@Suite(.timeLimit(.minutes(1))) struct TasksTargetTests {
     static let host = HostID(rawValue: "h")
     static let first = AgentID(host: host, local: "a1")
     static let second = AgentID(host: host, local: "a2")

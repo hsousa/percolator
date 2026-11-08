@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct DaemonServerAdoptTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonServerAdoptTests {
     private func makeServer() throws -> (DaemonServer, TempDir) {
         let temp = try TempDir()
         let server = DaemonServer(socketPath: temp.url.appending(path: "d.sock"), handler: GatedHandler(), hub: EventHub())

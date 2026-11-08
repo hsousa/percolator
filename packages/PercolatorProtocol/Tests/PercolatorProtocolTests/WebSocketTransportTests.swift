@@ -65,7 +65,7 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
     return false
 }
 
-@Suite struct WebSocketTransportTests {
+@Suite(.timeLimit(.minutes(2))) struct WebSocketTransportTests {
     @Test(.timeLimit(.minutes(1)))
     func framesRoundTripBothWays() async throws {
         let (client, server, listener) = try await pair()
@@ -464,7 +464,7 @@ private final class UnixListener: @unchecked Sendable {
     }
 }
 
-@Suite struct FramedConnectionStartTests {
+@Suite(.timeLimit(.minutes(1))) struct FramedConnectionStartTests {
     @Test(.timeLimit(.minutes(1)))
     func startOnAReadyConnectionReturnsPromptly() async throws {
         let unix = try UnixListener()

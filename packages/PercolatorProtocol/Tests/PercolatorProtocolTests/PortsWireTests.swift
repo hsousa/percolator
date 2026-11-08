@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct PortsWireTests {
+@Suite(.timeLimit(.minutes(1))) struct PortsWireTests {
     static let session = SessionID(host: HostID(rawValue: "mac"), local: "s")
     static let terminal = TerminalID(host: HostID(rawValue: "mac"), local: "t")
     static let agent = AgentID(host: HostID(rawValue: "mac"), local: "a")

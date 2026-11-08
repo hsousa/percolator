@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// What `ClaudeAdapter` reads for the status line (context, usage windows, control responses) and the control requests it builds.
-@Suite struct ClaudeAdapterStatusTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeAdapterStatusTests {
     private func fixtureLine(_ name: String, _ number: Int) throws -> Data {
         try ClaudeFixtures.lines(name)[number - 1]
     }
@@ -323,7 +323,7 @@ import PercolatorProtocol
 }
 
 /// `FakeClaude`'s control-reply directives.
-@Suite struct FakeClaudeControlTests {
+@Suite(.timeLimit(.minutes(1))) struct FakeClaudeControlTests {
     /// Runs the fake with `steps`, writes `input` lines to its stdin, and returns its stdout lines.
     private func run(_ steps: [String], input: [String]) throws -> (stdout: [String], fake: FakeClaude) {
         let temp = FileManager.default.temporaryDirectory.appending(path: "fake-control-\(UUID().uuidString.prefix(6))", directoryHint: .isDirectory)

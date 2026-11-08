@@ -21,7 +21,7 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
     }
 }
 
-@Suite struct WebSocketListenerTests {
+@Suite(.timeLimit(.minutes(2))) struct WebSocketListenerTests {
     @Test(.timeLimit(.minutes(1)))
     func upgradeWithAnOriginHeaderIsRejected() async throws {
         let listener = WebSocketListener(host: "127.0.0.1", port: 0)

@@ -9,7 +9,7 @@ import Testing
 
 /// The composer around its chip field (#270): model-offset selection ↔ `String.Index`, slash tokens, attach/restore carets,
 /// key routing, chip styles, paste target, disabled dimming.
-@MainActor @Suite struct ComposerWiringTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ComposerWiringTests {
     // MARK: Selection conversion
 
     @Test func selectionConvertsToIndicesAndBack() {
@@ -239,7 +239,7 @@ import Testing
 }
 
 /// ⌘V goes to attachments only while the composer's own chip field is first responder (#270).
-@MainActor @Suite struct ComposerPasteTargetTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ComposerPasteTargetTests {
     static func scene() -> (root: NSView, field: ComposerNSTextView, monitor: NSView, other: ComposerNSTextView) {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
         let (scroll, field) = ComposerNSTextView.makeScrollable()

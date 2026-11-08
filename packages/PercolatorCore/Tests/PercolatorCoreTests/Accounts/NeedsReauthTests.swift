@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct NeedsReauthTests {
+@Suite(.timeLimit(.minutes(1))) struct NeedsReauthTests {
     private static let expired = "Failed to authenticate. API Error: 401 OAuth token has expired. Please run /login"
 
     /// Points agents at the fake without a config `CLAUDE_CONFIG_DIR`, which would override the account's.

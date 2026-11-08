@@ -4,7 +4,7 @@ import Testing
 
 /// The daemon's own Claude transcript fork (#147), on the recorded `transcript-interrupt-then-deny` fixture. Edge-case
 /// lines (sidechain, meta, non-JSON) are built inline here, never added as fixture files.
-@Suite struct ClaudeTranscriptForkTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeTranscriptForkTests {
     static let toolUseReply = "msg_011Cg6XSzGRh7kLqZ2Q8SbZC"
     static let middleReply = "msg_011Cg6XT8Ykh5nna55ntQAhe"
     static let lastReply = "msg_011Cg6XTccxGtDJuywmcELpB"

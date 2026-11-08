@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 /// `launches()` of the fakes returns only launches that finished logging: the scripts write argv first and the pid after it.
-@Suite struct FakeLaunchLogTests {
+@Suite(.timeLimit(.minutes(1))) struct FakeLaunchLogTests {
     private static let log = "--- launch\na\nb\n--- launch\n--"
 
     @Test func claudeReportsOnlyLaunchesWithAPid() throws {

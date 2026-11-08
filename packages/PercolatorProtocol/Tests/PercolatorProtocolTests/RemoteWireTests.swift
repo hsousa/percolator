@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct RemoteWireTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteWireTests {
     static let device = Device(id: "d-0a1b2c3d", name: "iPhone", publicKey: "AAAA", addedAt: Date(timeIntervalSince1970: 100), lastSeen: Date(timeIntervalSince1970: 200))
     static let info = PairingInfo(id: "p1", code: "042517", deviceName: "iPhone", expiresAt: Date(timeIntervalSince1970: 300))
 

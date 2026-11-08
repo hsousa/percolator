@@ -5,7 +5,7 @@ import Testing
 
 /// The pinned schema bundle (`Fixtures/codex/schema`, the tested `codex` version) knows every method, field and enum
 /// value `CodexConnection` sends or reads, so a version bump shows the difference here before anything breaks.
-@Suite struct CodexSchemaTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexSchemaTests {
     /// The bundle, with `$ref`s (`#/definitions/v2/X`) resolved against it.
     struct Schema {
         let root: [String: Any]

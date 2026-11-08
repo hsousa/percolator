@@ -6,7 +6,7 @@ import Testing
 
 /// `ProjectConfigWatcher` (#248): one stream per git project root, filtered to the two config files, 200 ms debounce;
 /// a change refreshes the project's settings and reconciles its running agents.
-@Suite struct ProjectConfigWatcherTests {
+@Suite(.timeLimit(.minutes(3))) struct ProjectConfigWatcherTests {
     static func project(at path: String = "/tmp/repo", git: Bool = true) -> Project {
         Project(id: ProjectID(host: HostID(rawValue: "test")), name: "repo", path: path, isGitRepository: git)
     }

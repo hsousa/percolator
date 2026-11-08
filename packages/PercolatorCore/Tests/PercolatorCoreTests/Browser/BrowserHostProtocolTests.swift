@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorCore
 
-@Suite("BrowserHostProtocol")
+@Suite("BrowserHostProtocol", .timeLimit(.minutes(1)))
 struct BrowserHostProtocolTests {
     private func line(_ s: String) -> Data { Data(s.utf8) }
 

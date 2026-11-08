@@ -5,7 +5,7 @@ import Testing
 
 /// Codex sessions end to end in a daemon (`SessionManager` + `AgentSupervisor` + `AgentRunner` + `CodexConnection`)
 /// against `FakeCodex` replaying the recorded app-server runs, beside the fake `claude` of `ManagerFixture`.
-@Suite struct CodexDaemonTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexDaemonTests {
     struct Fixture {
         let base: ManagerFixture
         let codex: FakeCodex

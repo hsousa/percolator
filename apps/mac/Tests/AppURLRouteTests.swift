@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct AppURLRouteTests {
+@Suite(.timeLimit(.minutes(1))) struct AppURLRouteTests {
     static let here = HostID(rawValue: "mac")
     static let session = SessionID(host: here, local: "3f2c-11")
 

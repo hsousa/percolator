@@ -6,7 +6,7 @@ import Testing
 
 /// The host-wide default account (#142): `AccountStore` keeps it, `StateStore` mirrors and publishes it, `createSession`
 /// resolves request > project > global, and `account.setDefault` routes from local and paired remote connections.
-@Suite struct DefaultAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct DefaultAccountTests {
     private func freshStore(_ f: ManagerFixture) async throws -> AccountStore {
         let store = AccountStore(
             root: f.paths.accountsRoot, sharedClaudeDirectory: f.claudeHome, sharedClaudeJSON: f.temp.url.appending(path: "claude.json"), sharedCodexDirectory: f.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)

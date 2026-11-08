@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct InvitationProofsTests {
+@Suite(.timeLimit(.minutes(1))) struct InvitationProofsTests {
     static let token = Data(0..<16)
     static let hash = Data(repeating: 0xAB, count: 32)
 

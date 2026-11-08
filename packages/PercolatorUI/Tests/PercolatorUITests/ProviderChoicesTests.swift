@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorUI
 
-struct ProviderChoicesTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderChoicesTests {
     static let realClaude = ProviderInfo(
         id: .claude, displayName: "Claude", available: true,
         permissionModes: AgentSettings.permissionModes.map { ModeInfo(value: $0, label: $0.uppercased()) },

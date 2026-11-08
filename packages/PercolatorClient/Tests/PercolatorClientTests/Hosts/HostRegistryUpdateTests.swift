@@ -4,7 +4,7 @@ import Testing
 
 /// `HostRegistry.update`/`setHeaders`: several fields validated before anything is saved, header secrets with rollback,
 /// and host names validated on input and on load.
-@MainActor @Suite struct HostRegistryUpdateTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostRegistryUpdateTests {
     private let url = URL(string: "wss://mac.example.com/percolator")!
     private let other = URL(string: "wss://other.example.com/percolator")!
 

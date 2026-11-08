@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct FilesWireTests {
+@Suite(.timeLimit(.minutes(1))) struct FilesWireTests {
     static let session = SessionID(host: HostID(rawValue: "mac"), local: "s")
 
     private static func roundTrip(_ envelope: Envelope) throws -> Envelope {

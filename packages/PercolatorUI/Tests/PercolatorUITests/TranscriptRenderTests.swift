@@ -11,7 +11,7 @@ import Testing
 /// conversation with a long window that has older items to load, and after Load earlier prepends the last page (#106).
 /// Hosts `TranscriptView` on screen and reads the list's table view and pixels.
 @MainActor
-@Suite(.serialized) struct TranscriptRenderTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptRenderTests {
     // MARK: Fixtures
 
     static func paragraph(_ index: Int) -> String {

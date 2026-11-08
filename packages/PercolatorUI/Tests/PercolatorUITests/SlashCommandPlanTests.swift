@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct SlashCommandPlanTests {
+@Suite(.timeLimit(.minutes(1))) struct SlashCommandPlanTests {
     static let known = ["compact"]
 
     func status(_ agent: Agent = StatusBarModelTests.agent()) -> StatusBarModel { StatusBarModelTests.model(agent) }

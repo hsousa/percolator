@@ -14,7 +14,7 @@ private actor EventLog {
     }
 }
 
-@Suite struct PairingCoordinatorTests {
+@Suite(.timeLimit(.minutes(1))) struct PairingCoordinatorTests {
     private struct Fixture {
         let temp: TempDir
         let clock = ManualClock()

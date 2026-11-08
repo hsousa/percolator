@@ -1,44 +1,96 @@
 import Darwin
 import Dispatch
 import Foundation
+import Slots
 import Synchronization
 
 /// How the watchdog sees the child's output (activity): fd 1/2 that are ttys or regular files are watched by `fstat`
 /// (size/mtime); pipes and sockets get an interposed pipe that `OutputRelay` forwards to the original fd, counting bytes.
-/// fd 1 and 2 on the same pipe share one relay (dup'd to both: order between them is kept).
+/// fd 1 and 2 on the same pipe share one relay (dup'd to both: order between them is kept). Relays record the output
+/// in one `OutputLog` (hang report: last lines, unfinished tests); regular files are read back (tail) at capture, from
+/// their size at `make` on (an appended-to log's earlier lines are not this run's).
 final class OutputMonitor: Sendable {
     let relays: [OutputRelay]
     private let statted: [Int32]
+    private let files: [(fd: Int32, startSize: Int64)]
+    private let log: SharedOutputLog
 
-    private init(relays: [OutputRelay], statted: [Int32]) {
+    private init(relays: [OutputRelay], statted: [Int32], files: [(fd: Int32, startSize: Int64)], log: SharedOutputLog) {
         self.relays = relays
         self.statted = statted
+        self.files = files
+        self.log = log
     }
 
     /// Classifies our fds 1 and 2 (those `open`); interposes pipes/sockets only when `interpose` (idle watchdog on).
     static func make(open: [Int32], interpose: Bool) -> OutputMonitor {
+        let log = SharedOutputLog()
         var relays: [OutputRelay] = []
         var statted: [Int32] = []
+        var files: [(fd: Int32, startSize: Int64)] = []
         var piped: [(fd: Int32, dev: dev_t, ino: ino_t)] = []
+        var regular: [(dev: dev_t, ino: ino_t)] = []
         for fd in [Int32(1), 2] where open.contains(fd) {
             var info = stat()
             guard fstat(fd, &info) == 0 else { continue }
             switch info.st_mode & S_IFMT {
-            case S_IFREG: statted.append(fd)
+            case S_IFREG:
+                statted.append(fd)
+                if !regular.contains(where: { $0.dev == info.st_dev && $0.ino == info.st_ino }) {
+                    files.append((fd, Int64(info.st_size)))
+                    regular.append((info.st_dev, info.st_ino))
+                }
             case S_IFCHR where isatty(fd) == 1: statted.append(fd)
             case S_IFIFO, S_IFSOCK:
                 guard interpose else { continue }
                 if let shared = piped.first(where: { $0.dev == info.st_dev && $0.ino == info.st_ino }),
                    let relay = relays.first(where: { $0.destination == shared.fd }) {
                     relay.targets.withLock { $0.append(fd) }
-                } else if let relay = OutputRelay(destination: fd) {
+                } else if let relay = OutputRelay(destination: fd, log: log) {
                     relays.append(relay)
                     piped.append((fd, info.st_dev, info.st_ino))
                 }
             default: continue
             }
         }
-        return OutputMonitor(relays: relays, statted: statted)
+        return OutputMonitor(relays: relays, statted: statted, files: files, log: log)
+    }
+
+    /// Recent output for the hang report: what the relays recorded plus the last `OutputLog.defaultMaxBytes` of each
+    /// regular-file fd 1/2 written since `make` (reopened read-only by path: fd 1/2 are usually write-only). Nil when
+    /// nothing is captured (terminal, or a pipe not interposed).
+    func summary() -> OutputLog.Summary? {
+        guard !relays.isEmpty || !files.isEmpty else { return nil }
+        var copy = log.snapshot()
+        for file in files {
+            if let tail = Self.fileTail(file.fd, from: file.startSize) { copy.feed(tail, source: 100 + Int(file.fd)) }
+        }
+        return copy.summary()
+    }
+
+    /// The file's last bytes from `start` on (from 0 when it shrank below `start`: rewritten), starting after the first
+    /// newline when the byte before the read offset is not one (no partial line).
+    private static func fileTail(_ fd: Int32, from start: Int64) -> [UInt8]? {
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &path) == 0 else { return nil }
+        let reader = Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard reader >= 0 else { return nil }
+        defer { _ = Darwin.close(reader) }
+        var info = stat()
+        guard fstat(reader, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        let size = Int64(info.st_size)
+        let offset = max(size < start ? 0 : start, size - Int64(OutputLog.defaultMaxBytes))
+        var buffer = [UInt8](repeating: 0, count: Int(size - offset))
+        let count = buffer.withUnsafeMutableBytes { pread(reader, $0.baseAddress, $0.count, off_t(offset)) }
+        guard count >= 0 else { return nil }
+        var bytes = Array(buffer.prefix(count))
+        var previous: UInt8 = 0x0A
+        if offset > 0, pread(reader, &previous, 1, off_t(offset - 1)) != 1 { previous = 0 }
+        if previous != 0x0A {
+            guard let newline = bytes.firstIndex(of: 0x0A) else { return [] }
+            bytes.removeSubrange(...newline)
+        }
+        return bytes
     }
 
     /// `(source, target)` dup2 pairs for the child's file actions.
@@ -72,6 +124,17 @@ final class OutputMonitor: Sendable {
     }
 }
 
+/// The relays' common `OutputLog` (a relay thread per pipe feeds it; the watchdog thread copies it at capture).
+final class SharedOutputLog: Sendable {
+    private let state = Mutex(OutputLog())
+
+    func feed(_ data: UnsafeRawBufferPointer, source: Int) {
+        state.withLock { $0.feed(data, source: source) }
+    }
+
+    func snapshot() -> OutputLog { state.withLock { $0 } }
+}
+
 /// One interposed pipe: the child writes `writeFd` (dup'd onto `targets`); a thread forwards everything to our
 /// `destination` fd, counting bytes. When forwarding ends (EOF, destination gone, or `finish`) the read end is closed,
 /// so a writer left (a daemonized grandchild, or the child after our reader went away) gets EPIPE/SIGPIPE as it would
@@ -81,13 +144,14 @@ final class OutputRelay: Sendable {
     let writeFd: Int32
     let targets: Mutex<[Int32]>
     let bytes = Atomic<Int64>(0)
+    private let log: SharedOutputLog
     private let readFd: Int32
     private let stopRead: Int32
     private let stopWrite: Int32
     private let done = DispatchSemaphore(value: 0)
     private let state = Mutex<(started: Bool, finished: Bool)>((false, false))
 
-    init?(destination: Int32) {
+    init?(destination: Int32, log: SharedOutputLog) {
         guard let (read, write) = Self.pipeAbove2() else { return nil }
         guard let (stopRead, stopWrite) = Self.pipeAbove2() else {
             _ = Darwin.close(read)
@@ -95,6 +159,7 @@ final class OutputRelay: Sendable {
             return nil
         }
         self.destination = destination
+        self.log = log
         targets = Mutex([destination])
         readFd = read
         writeFd = write
@@ -194,6 +259,7 @@ final class OutputRelay: Sendable {
         let count = buffer.withUnsafeMutableBytes { Darwin.read(readFd, $0.baseAddress, min($0.count, limit)) }
         if count > 0 {
             bytes.add(Int64(count), ordering: .relaxed)
+            buffer.withUnsafeBytes { log.feed(UnsafeRawBufferPointer(rebasing: $0.prefix(count)), source: Int(destination)) }
             let kept = buffer.withUnsafeBytes { forwardAll(UnsafeRawBufferPointer(rebasing: $0.prefix(count))) }
             return (kept ? .data : .end, count)
         }

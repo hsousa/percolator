@@ -5,7 +5,7 @@ import Testing
 
 /// The provider-neutral name generator, against a shell script standing in for `claude` (no tokens): which models, accounts
 /// and binaries it refuses before launching, and the account overlay a launch gets. The process itself: `ClaudeNameOneShotTests`.
-@Suite struct ProviderNameGeneratorTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderNameGeneratorTests {
     static let answer = #"{"type":"result","is_error":false,"result":"{\"title\":\"Fix It\",\"branch\":\"fix-it\"}"}"#
 
     struct Rig {

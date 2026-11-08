@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `project.updateSetting` with icons, and `ProjectSettings.resolvedIcon` (#133).
-@Suite struct ProjectIconSettingsTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectIconSettingsTests {
     func token(_ f: ManagerFixture, _ project: Project) async -> String? {
         guard case .image(_, let token)? = await f.store.project(project.id)?.settings?.resolvedIcon else { return nil }
         return token

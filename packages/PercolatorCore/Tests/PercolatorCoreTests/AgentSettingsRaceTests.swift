@@ -11,7 +11,7 @@ private actor Started<Value: Sendable> {
 
 /// Picks and project defaults that race a prompt's launch or each other: each is applied once it can be, and whatever
 /// is stored last is what Claude runs with.
-@Suite struct AgentSettingsRaceTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSettingsRaceTests {
     static func changeRequests(_ fake: FakeClaude) -> [String] { AgentSettingsManagerTests.changeRequests(fake) }
 
     /// Answers for two changes (`set_model`, then `get_settings`, twice).

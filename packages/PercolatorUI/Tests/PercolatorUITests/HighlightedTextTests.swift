@@ -2,7 +2,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-@Suite struct HighlightedTextTests {
+@Suite(.timeLimit(.minutes(1))) struct HighlightedTextTests {
     @Test func spansColourTheirRangesAndLeaveTheRestAlone() {
         let attributed = HighlightedText.attributed("let x", spans: [HighlightSpan(range: 0..<3, kind: .keyword)])
         #expect(String(attributed.characters) == "let x")

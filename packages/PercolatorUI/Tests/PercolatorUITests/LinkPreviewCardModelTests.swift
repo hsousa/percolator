@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct LinkPreviewCardModelTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkPreviewCardModelTests {
     static let locale = Locale(identifier: "en_US")
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
     static let threeDaysAgo = now.addingTimeInterval(-3 * 86400)

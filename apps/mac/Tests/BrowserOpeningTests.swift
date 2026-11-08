@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct BrowserOpeningTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserOpeningTests {
     static let host = HostID(rawValue: "h")
     static let tab = BrowserTabID(host: host, local: "b")
     static let agent = AgentID(host: host, local: "a")
@@ -22,7 +22,7 @@ import Testing
     }
 }
 
-@Suite struct BrowserAddressFocusTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserAddressFocusTests {
     @Test func onlyAnEmptyTabFocusesTheField() {
         #expect(BrowserTabView.shouldFocusAddress(pageURL: nil, tabURL: ""))
         #expect(BrowserTabView.shouldFocusAddress(pageURL: nil, tabURL: nil))

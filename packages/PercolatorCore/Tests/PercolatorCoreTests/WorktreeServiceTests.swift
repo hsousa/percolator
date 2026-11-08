@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct WorktreeServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct WorktreeServiceTests {
     let service = WorktreeService()
 
     /// `git worktree list --porcelain -z` output: each field NUL-terminated, an empty field ends a record.

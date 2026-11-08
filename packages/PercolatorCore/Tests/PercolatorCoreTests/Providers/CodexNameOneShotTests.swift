@@ -6,7 +6,7 @@ import Testing
 /// The Codex naming one-shot against `FakeCodex` replaying the recorded `name` run (no tokens): what it sends, the answer
 /// it reads, every failure as nil, and its app-server always gone when it returns. Variants are built in code from the
 /// recording (fixtures are never edited).
-@Suite struct CodexNameOneShotTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexNameOneShotTests {
     static let task = "Fix the keychain crash when the app launches"
     /// The recorded answer as it sits in the recording's JSON text (`item/completed` and `turn/completed` items).
     static let recordedAnswer = #"{\"title\":\"Fix Keychain Launch Crash\",\"branch\":\"fix-keychain-launch-crash\"}"#

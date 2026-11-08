@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreShutdownTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreShutdownTests {
     private func connected(_ link: ScriptedLink, gate: SleepGate = SleepGate()) async -> (DaemonStore, ScriptedConnector) {
         let connector = ScriptedConnector()
         connector.enqueue(link)

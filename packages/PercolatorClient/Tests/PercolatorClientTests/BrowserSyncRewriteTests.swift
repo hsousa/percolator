@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@Suite struct BrowserSyncRewriteTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserSyncRewriteTests {
     private let rewrite = RemoteLoopbackRewrite(forwards: [3000: 55000])
     private let tab = BrowserTab(id: BrowserTabID(host: HostID(rawValue: "h"), local: "b"), url: "http://localhost:3000/")
 
@@ -45,7 +45,7 @@ import Testing
 }
 
 /// #278: a same-port forward reports URLs as WebKit has them.
-@Suite struct BrowserSyncSamePortTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserSyncSamePortTests {
     private let rewrite = RemoteLoopbackRewrite(forwards: [3000: 3000, 4000: 3000])
     private let tab = BrowserTab(id: BrowserTabID(host: HostID(rawValue: "h"), local: "b"), url: "http://localhost:3000/")
 

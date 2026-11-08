@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// `followSlots` over an in-memory link: held-until-confirmed pushes, stale revisions dropped, close/unfollow end the stream.
-@Suite struct DaemonClientSlotsTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonClientSlotsTests {
     static func snap(_ revision: UInt64) -> SlotSnapshot { SlotSnapshot(revision: revision, pools: [], jobs: []) }
 
     /// Answers `slots.subscribe` with `answer` after sending `before` pushes; later requests `.accepted`.

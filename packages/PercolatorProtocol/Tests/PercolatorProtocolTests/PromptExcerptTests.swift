@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct PromptExcerptTests {
+@Suite(.timeLimit(.minutes(1))) struct PromptExcerptTests {
     @Test func shortPromptIsKeptWhole() { #expect(PromptExcerpt.make("Fix the login crash") == "Fix the login crash") }
 
     @Test func longPromptCutsAtSixWordsWithEllipsis() {

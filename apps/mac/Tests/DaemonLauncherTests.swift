@@ -2,7 +2,7 @@ import ServiceManagement
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct DaemonLauncherTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonLauncherTests {
     final class FakeService: ServiceRegistration {
         var status: SMAppService.Status
         var registerError: (any Error)?

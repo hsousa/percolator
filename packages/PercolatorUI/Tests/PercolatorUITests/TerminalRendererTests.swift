@@ -5,7 +5,7 @@ import AppKit
 #endif
 @testable import PercolatorUI
 
-@Suite struct TerminalRendererTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalRendererTests {
     @Test func onlyWebLinksOpen() {
         #expect(TerminalLinks.url(from: "https://example.com/a")?.absoluteString == "https://example.com/a")
         #expect(TerminalLinks.url(from: "HTTP://example.com") != nil)
@@ -31,7 +31,7 @@ import AppKit
 #if os(macOS)
 /// The SwiftTerm view off screen (no window): bytes in, screen text out.
 @MainActor
-@Suite struct SwiftTermRendererTests {
+@Suite(.timeLimit(.minutes(1))) struct SwiftTermRendererTests {
     private func screen(_ renderer: SwiftTermRenderer) -> [String] {
         (renderer.accessibilityValue() as? String ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
@@ -155,7 +155,7 @@ import SwiftTerm
 
 /// The daemon's mode reset (written before a restored or restarted program) against SwiftTerm's own terminal: whatever a
 /// dead TUI left on in the replayed scrollback is off afterwards, so the new shell gets plain keys and no mouse reports.
-@Suite struct TerminalModeResetTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalModeResetTests {
     private final class Host: TerminalDelegate {
         var sent: [UInt8] = []
         func send(source: Terminal, data: ArraySlice<UInt8>) { sent.append(contentsOf: data) }
@@ -196,7 +196,7 @@ import SwiftTerm
 #if os(macOS)
 /// First-responder behaviour of the renderer inside a real window (restore on appear, reporting gains).
 @MainActor
-@Suite struct SwiftTermRendererFocusTests {
+@Suite(.timeLimit(.minutes(1))) struct SwiftTermRendererFocusTests {
     private final class Counter { var gains = 0 }
 
     private func host(wantsFocus: Bool) -> (NSWindow, SwiftTermRenderer, Counter) {

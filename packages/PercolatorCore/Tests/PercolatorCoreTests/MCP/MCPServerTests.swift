@@ -5,7 +5,7 @@ import PercolatorMCPKit
 
 /// `MCPServer` (#258) over in-memory lines with a scripted `ToolContext`: JSON-RPC framing, MCP lifecycle, the browser
 /// tools' argument checks.
-@Suite struct MCPServerTests {
+@Suite(.timeLimit(.minutes(1))) struct MCPServerTests {
     private static let host = FakeToolContext.host
 
     // MARK: initialize

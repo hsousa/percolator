@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-struct SessionWorkspaceTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionWorkspaceTests {
     private static let host = HostID(rawValue: "t")
 
     private func project(path: String) -> Project {

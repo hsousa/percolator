@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import PercolatorClient
 
-@Suite struct DeviceIdentityTests {
+@Suite(.timeLimit(.minutes(1))) struct DeviceIdentityTests {
     @Test func createsOnceAndIsStableAcrossLoads() async throws {
         let secrets = InMemorySecretStore()
         let first = try await DeviceIdentity(secrets: secrets).privateKey()

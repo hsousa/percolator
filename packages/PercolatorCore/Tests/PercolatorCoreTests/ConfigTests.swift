@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ConfigTests {
+@Suite(.timeLimit(.minutes(1))) struct ConfigTests {
     struct Fixture {
         let temp: TempDir
         let paths: PercolatorPaths

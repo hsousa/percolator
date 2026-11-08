@@ -4,7 +4,7 @@ import ImageIO
 import Testing
 @testable import PercolatorClient
 
-@Suite struct BrowserStorageTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserStorageTests {
     @Test func theDataStoreIDIsStablePerHostAndAWellFormedUUID() {
         let local = BrowserStoreIdentifier.uuid(for: .local)
         #expect(local == BrowserStoreIdentifier.uuid(for: .local))

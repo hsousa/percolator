@@ -7,7 +7,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `slots.*` through a real daemon whose `XCSLOT_HOME` is a temp dir, with pid liveness (tickets written by the test).
-@Suite(.serialized) struct SlotServerTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct SlotServerTests {
     private struct Rig {
         let temp: TempDir
         let paths: PercolatorPaths

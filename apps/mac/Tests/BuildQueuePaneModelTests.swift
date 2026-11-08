@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-struct BuildQueuePaneModelTests {
+@Suite(.timeLimit(.minutes(1))) struct BuildQueuePaneModelTests {
     private func settings(shims: Bool = true, user: Bool? = nil) -> HostSettings {
         HostSettings(autoName: .init(enabled: true, model: ["apple"]), xcslotShims: shims, userShimsInstalled: user)
     }

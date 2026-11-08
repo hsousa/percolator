@@ -98,7 +98,7 @@ final class Once<T: Sendable>: Sendable {
 }
 
 /// The kept press and the draft's attachments live outside the composer (#130): these run with no view at all.
-@MainActor @Suite struct ComposerDraftTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ComposerDraftTests {
     static let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
     static let info = AttachmentInfo(id: AttachmentID(hashing: Data([1])), name: "a.png", kind: .image, mimeType: "image/png", size: 1)
     static let png = UploadSource.data(Data([1]), name: "a.png", mimeType: "image/png")

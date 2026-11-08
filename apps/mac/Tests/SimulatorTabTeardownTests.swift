@@ -77,7 +77,7 @@ private final class RecordingSimulatorSource: SimulatorSource, Sendable {
     func closeSimulatorLane(_ lane: SimulatorLane) async {}
 }
 
-@MainActor @Suite struct SimulatorTabTeardownTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SimulatorTabTeardownTests {
     typealias F = HostScopeFixtures
 
     private static let hooks = SimulatorTabController.Hooks(

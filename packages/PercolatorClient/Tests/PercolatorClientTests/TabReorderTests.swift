@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct TabReorderTests {
+@Suite(.timeLimit(.minutes(1))) struct TabReorderTests {
     static let host = HostID(rawValue: "h")
     static let t1 = Surface.terminal(TerminalID(host: host, local: "1"))
     static let t2 = Surface.terminal(TerminalID(host: host, local: "2"))

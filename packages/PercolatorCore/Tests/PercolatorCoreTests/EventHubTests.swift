@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct EventHubTests {
+@Suite(.timeLimit(.minutes(1))) struct EventHubTests {
     static let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)
 
     @Test func eachHubHasItsOwnStableEpoch() {

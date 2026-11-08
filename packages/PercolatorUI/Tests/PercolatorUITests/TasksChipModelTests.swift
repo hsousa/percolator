@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TasksChipModelTests {
+@Suite(.timeLimit(.minutes(1))) struct TasksChipModelTests {
     static func task(_ id: String, _ status: AgentTask.Status) -> AgentTask {
         AgentTask(id: id, kind: .command, title: id, status: status, startedAt: Date(timeIntervalSince1970: 1))
     }

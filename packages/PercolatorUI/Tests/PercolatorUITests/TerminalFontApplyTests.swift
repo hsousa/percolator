@@ -10,7 +10,7 @@ import Testing
 /// `SwiftTermRenderer.apply(fontFamily:size:)`: setting SwiftTerm's `font` resets glyph caches and clears the
 /// selection, so it is only assigned when the resolved font changes.
 @MainActor
-@Suite struct TerminalFontApplyTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalFontApplyTests {
     private let systemMono13 = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
 
     private func renderer() -> SwiftTermRenderer {
@@ -124,7 +124,7 @@ import Testing
 
 /// `TerminalSurfaceView` hands its font settings to the renderer, on creation and on every update.
 @MainActor
-@Suite struct TerminalSurfaceFontWiringTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalSurfaceFontWiringTests {
     @Observable @MainActor final class Settings {
         var family: String?
         var size: Double

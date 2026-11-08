@@ -24,7 +24,7 @@ import Testing
 /// The hand-off types into Codex's TUI only once its plain composer shows: a menu (its update prompt, whose first entry
 /// "Update now" runs `brew upgrade --cask codex`, or a trust prompt) makes the scenario NOT-DRIVEN with nothing typed. Any
 /// codex version is expected available (the capability check); one outside `CodexProvider.testedVersions` is noted.
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_CODEX"] == "1"))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_CODEX"] == "1"), .timeLimit(.minutes(20)))
 struct RealCodexTests {
     static let binary = ProcessInfo.processInfo.environment["PERCOLATOR_REAL_CODEX_BINARY"] ?? "/opt/homebrew/bin/codex"
     static let turnTimeout: Duration = .seconds(180)
@@ -57,7 +57,7 @@ enum CodexTUIGuard {
 }
 
 /// Always runs: the hand-off guard is pure.
-@Suite struct CodexTUIGuardTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexTUIGuardTests {
     @Test func theUpdateMenuBlocks() {
         let screen = "  ✨ Update available! 0.165.0 -> 0.166.0\n\n› 1. Update now (runs `brew upgrade --cask codex`)\n  2. Skip\n"
         #expect(CodexTUIGuard.blocker(in: screen) != nil)

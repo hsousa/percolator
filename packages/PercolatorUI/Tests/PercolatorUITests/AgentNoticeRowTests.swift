@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct AgentNoticeRowTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentNoticeRowTests {
     @Test func eachLevelHasItsOwnGlyph() {
         #expect(AgentNoticeStyle.symbol(for: .info) == "info.circle")
         #expect(AgentNoticeStyle.symbol(for: .warning) == "exclamationmark.triangle.fill")

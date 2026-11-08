@@ -7,7 +7,7 @@ import PercolatorProtocol
 
 /// Routes the host reported (its welcome, an invitation link) are dialled without header secrets, and a key mismatch
 /// on one only makes it unreachable. Also: the advertised input is bounded, and the pairing path reports routes once.
-@Suite struct RemoteConnectorHostOriginTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteConnectorHostOriginTests {
     private static let typed = URL(string: "wss://studio.example.com/percolator")!
     private static let reported = URL(string: "ws://192.168.1.5:7777")!
     private static let pairingID = "p-1"

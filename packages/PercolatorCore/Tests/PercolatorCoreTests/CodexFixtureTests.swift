@@ -3,7 +3,7 @@ import Testing
 
 /// The recorded Codex scenarios (#223) are well formed, match the committed schema, and still show what the spec's
 /// mapping relies on; #224's provider tests build on them.
-struct CodexFixtureTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexFixtureTests {
     @Test("every scenario is a well-formed transcript of the tested version", arguments: CodexFixtures.scenarios)
     func wellFormed(name: String) throws {
         let lines = try CodexFixtures.lines(name)

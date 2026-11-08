@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct SidebarReorderTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarReorderTests {
     static func project(_ name: String) -> ProjectID { ProjectID(host: Fixtures.host, local: "p-\(name)") }
     static func session(_ name: String) -> SessionID { SessionID(host: Fixtures.host, local: "s-\(name)") }
     static let a = project("a"), b = project("b"), c = project("c"), d = project("d"), e = project("e")

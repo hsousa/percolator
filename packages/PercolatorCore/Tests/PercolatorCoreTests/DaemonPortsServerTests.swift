@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `ports.subscribe`/`ports.unsubscribe` over a server whose port discovery is `HeldPorts` (#257).
-@Suite struct DaemonPortsServerTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonPortsServerTests {
     static let session = SessionID(host: HostID(rawValue: "t"), local: "s")
     static let target = SessionTarget(sessionID: session)
 

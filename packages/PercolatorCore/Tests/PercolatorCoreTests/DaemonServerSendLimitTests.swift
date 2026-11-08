@@ -22,7 +22,7 @@ private struct DefaultLimitTransport: FrameTransport {
     func cancel() {}
 }
 
-@Suite struct DaemonServerSendLimitTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonServerSendLimitTests {
     /// A failure response whose frame payload is exactly `payload` bytes.
     private func response(payload: Int) throws -> Response {
         let base = try Envelope.response(id: 1, .failure(ProtocolError(code: .invalidRequest, message: ""))).frame().payload.count

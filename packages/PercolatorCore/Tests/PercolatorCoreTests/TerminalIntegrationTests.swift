@@ -104,7 +104,7 @@ private struct Rig {
 /// Whether the process group `group` has no members left.
 private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno == ESRCH }
 
-@Suite(.serialized) struct TerminalIntegrationTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TerminalIntegrationTests {
     @Test(.timeLimit(.minutes(1)))
     func openSubscribeInputResizeAndClose() async throws {
         let rig = try await Rig.make()

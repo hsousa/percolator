@@ -78,6 +78,14 @@ reset; run env STUB_NO_IMAGE=1
 check "a missing golden image exits 6 without cloning" $((status == 6 ? 0 : 1))
 ! grep -q '^clone' "$work/log"; check "a missing image takes no slot and clones nothing" $?
 
+reset; run env PERCOLATOR_VM_MAX_RUN=2x
+check "an invalid PERCOLATOR_VM_MAX_RUN exits 2" $((status == 2 ? 0 : 1))
+! grep -q '^clone' "$work/log" && [[ $(tickets) == 0 ]] && grep -q "PERCOLATOR_VM_MAX_RUN='2x' is not a duration" "$work/out"
+check "an invalid PERCOLATOR_VM_MAX_RUN takes no slot and clones nothing" $?
+
+reset; run env PERCOLATOR_VM_MAX_RUN=90m
+check "a valid PERCOLATOR_VM_MAX_RUN runs" $((status == 0 ? 0 : 1))
+
 reset; run env STUB_BOOT_EXIT=1
 check "a VM that never boots exits 5" $((status == 5 ? 0 : 1))
 grep -q '^delete percolator-run-1' "$work/log"; check "a failed boot still deletes the clone" $?

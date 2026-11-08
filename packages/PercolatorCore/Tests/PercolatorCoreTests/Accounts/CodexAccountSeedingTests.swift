@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// Codex account directories (#225): `CODEX_HOME` is the credential directory, seeded by symlink from `~/.codex`.
-@Suite struct CodexAccountSeedingTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexAccountSeedingTests {
     private let fm = FileManager.default
 
     private func sharedFiles(_ f: AccountFixture, _ names: [String] = ["config.toml", "auth.json", "history.jsonl"], directories: [String] = ["rules", "skills", "sessions"]) throws {

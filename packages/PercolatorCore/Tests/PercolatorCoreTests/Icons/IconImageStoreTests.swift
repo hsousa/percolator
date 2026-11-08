@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `IconImageStore`: `project.iconImage` reads and `project.importIcon` writes (#133).
-@Suite struct IconImageStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct IconImageStoreTests {
     static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
     static let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3])
     static let heic = Data([0, 0, 0, 0x18]) + Data("ftypheic".utf8) + Data([0, 0])

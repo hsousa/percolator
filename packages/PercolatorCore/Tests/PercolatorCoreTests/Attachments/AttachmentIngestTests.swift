@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct AttachmentIngestTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentIngestTests {
     static let host = HostID(rawValue: "h")
     static let project = ProjectID(host: host, local: "p")
     static let session = SessionID(host: host, local: "s")

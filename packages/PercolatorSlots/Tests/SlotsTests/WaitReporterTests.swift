@@ -3,7 +3,7 @@ import Slots
 import Testing
 
 /// Wait lines are change-driven: printed on entry and when holders, position or usage change, never for age alone.
-@Suite struct WaitReporterTests {
+@Suite(.timeLimit(.minutes(1))) struct WaitReporterTests {
     let start = Date(timeIntervalSince1970: 2_000_000)
 
     func holder(_ seq: UInt64, weight: Int = 1, admitted: Date) -> Ticket {

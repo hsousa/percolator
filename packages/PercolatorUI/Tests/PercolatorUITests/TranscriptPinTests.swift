@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TranscriptPinTests {
+@Suite(.timeLimit(.minutes(1))) struct TranscriptPinTests {
     /// A 100-point viewport over `content` points, scrolled to `offset`.
     func geometry(offset: Double, content: Double, container: Double = 100) -> TranscriptPin.Geometry {
         TranscriptPin.Geometry(offset: offset, contentHeight: content, containerHeight: container)

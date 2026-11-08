@@ -2,7 +2,7 @@ import PercolatorClient
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct BrowserHostStateTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserHostStateTests {
     @Test func theChipNamesARemoteHostAndNeverThisMac() {
         #expect(BrowserHostChip.label(ref: .remote("studio"), name: "Studio") == "Studio")
         #expect(BrowserHostChip.label(ref: .local, name: "This Mac") == nil)

@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorProtocol
 
-@Suite("BrowserHostInput")
+@Suite("BrowserHostInput", .timeLimit(.minutes(1)))
 struct BrowserHostInputTests {
     typealias Input = BrowserHostInput
 

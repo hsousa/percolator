@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @testable import Percolator_Dev
 
 /// #344: how the page's native requests become AppKit UI (pure plans).
-@MainActor @Suite struct BrowserNativeUITests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserNativeUITests {
     private let items = [BrowserMenuItem(title: "Back"), BrowserMenuItem(title: "", enabled: false, separator: true),
                          BrowserMenuItem(title: "Spell", checked: true), BrowserMenuItem(title: "Off", enabled: false)]
 

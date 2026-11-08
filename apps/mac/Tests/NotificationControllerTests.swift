@@ -42,7 +42,7 @@ final class FakeCenter: NotificationPosting, Sendable {
     func removePairing(id: String) async { state.withLock { $0.removedPairings.append(id) } }
 }
 
-@MainActor @Suite struct NotificationControllerTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct NotificationControllerTests {
     static let host = HostID(rawValue: "h")
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/", isGitRepository: false)
     static let id = SessionID(host: host, local: "s")

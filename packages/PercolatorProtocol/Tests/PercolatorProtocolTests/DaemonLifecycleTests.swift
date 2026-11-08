@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct DaemonLifecycleTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonLifecycleTests {
     func json(_ envelope: Envelope) throws -> String {
         String(decoding: try PercolatorJSON.encoder().encode(envelope), as: UTF8.self)
     }

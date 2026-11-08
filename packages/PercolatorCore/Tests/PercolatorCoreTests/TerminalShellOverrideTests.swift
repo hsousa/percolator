@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct TerminalShellOverrideTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalShellOverrideTests {
     @Test func honoursAnExecutableShellInADebugBuild() throws {
         let temp = try TempDir()
         defer { temp.remove() }

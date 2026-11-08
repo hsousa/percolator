@@ -36,7 +36,7 @@ struct FileServiceRig {
     }
 }
 
-@Suite struct FileServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct FileServiceTests {
     @Test(.timeLimit(.minutes(1)))
     func theRootListsFoldersFirstWithDotfilesAndWithoutGit() async throws {
         let rig = try await FileServiceRig.make()

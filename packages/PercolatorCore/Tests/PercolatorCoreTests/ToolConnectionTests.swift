@@ -5,7 +5,7 @@ import PercolatorClient
 @testable import PercolatorCore
 
 /// `.tool` connections end to end: hello validation, the scoped welcome, event filtering, revocation.
-@Suite struct ToolConnectionTests {
+@Suite(.timeLimit(.minutes(1))) struct ToolConnectionTests {
     private struct SetupFailed: Error {}
 
     struct Rig {

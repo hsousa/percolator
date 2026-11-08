@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorSimWorkerKit
 
-@Suite struct FoldCoreTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldCoreTests {
     /// Both Duo screens report display class 0 (verified live), so the cover is the lowest screen id, whatever the order.
     @Test func theCoverIsTheLowestScreenID() {
         #expect(CoverScreen.id(among: [3, 1]) == 1)

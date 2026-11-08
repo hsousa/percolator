@@ -37,7 +37,7 @@ final class SearchSpyRunner: CommandRunning {
     }
 }
 
-@Suite struct FileSearchTests {
+@Suite(.timeLimit(.minutes(1))) struct FileSearchTests {
     @Test func ranksNamePrefixThenNameContainsThenPathContainsIgnoringCase() {
         let paths = ["docs/Mainframe.md", "Sources/domain.swift", "main/x.txt", "Sources/Main.swift", "README.md"]
         #expect(FileSearch.rank(paths, query: "main") == ["docs/Mainframe.md", "Sources/Main.swift", "Sources/domain.swift", "main/x.txt"])

@@ -6,7 +6,7 @@ import Testing
 @testable import PercolatorUI
 
 /// The composer's attachment decisions (`ComposerAttachmentFlow`): attaching at the caret, the send gate, refusals, Edit.
-@MainActor @Suite struct ComposerAttachmentFlowTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ComposerAttachmentFlowTests {
     final class FakeUploads {
         var started: [UploadSource] = []
         var tokens: [UploadToken] = []

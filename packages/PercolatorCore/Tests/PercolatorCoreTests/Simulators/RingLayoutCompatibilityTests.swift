@@ -3,7 +3,7 @@ import PercolatorSimWorkerKit
 import Testing
 
 /// The worker kit duplicates the ring layout (it may not import Protocol); these pin it to `SimulatorRingLayout`.
-struct RingLayoutCompatibilityTests {
+@Suite(.timeLimit(.minutes(1))) struct RingLayoutCompatibilityTests {
     @Test func constantsMatch() {
         #expect(RingConstants.magic == SimulatorRingLayout.magic)
         #expect(RingConstants.version == SimulatorRingLayout.version)

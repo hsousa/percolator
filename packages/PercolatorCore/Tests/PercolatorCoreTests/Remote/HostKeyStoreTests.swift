@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct HostKeyStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct HostKeyStoreTests {
     private func mode(_ url: URL) throws -> Int {
         ((try FileManager.default.attributesOfItem(atPath: url.path))[.posixPermissions] as? NSNumber)?.intValue ?? -1
     }

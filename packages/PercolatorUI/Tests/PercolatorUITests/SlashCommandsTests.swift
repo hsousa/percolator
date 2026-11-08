@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-@Suite struct SlashCommandsTests {
+@Suite(.timeLimit(.minutes(1))) struct SlashCommandsTests {
     /// The token at character offset `caret` (nil = end), as (token text, query, whole field).
     private func token(_ text: String, at caret: Int? = nil) -> (token: String, query: String, whole: Bool)? {
         let index = caret.map { text.index(text.startIndex, offsetBy: $0) } ?? text.endIndex

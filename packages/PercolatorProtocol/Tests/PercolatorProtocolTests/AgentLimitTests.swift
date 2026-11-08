@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorProtocol
 
-struct AgentLimitTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentLimitTests {
     private let reset = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test func limitReachedRoundTripsWithTypeName() throws {

@@ -5,7 +5,7 @@ import Testing
 
 /// Pins the wire surface of each protocol version. Policy: any change to these lists (or the data-frame layout)
 /// bumps `ProtocolVersion.current`; edit the CURRENT version's entry only together with the bump, never retroactively.
-@Suite struct WireSurfaceTests {
+@Suite(.timeLimit(.minutes(1))) struct WireSurfaceTests {
     static let host = HostID(rawValue: "h")
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "n", path: "/", isGitRepository: false)
     static let session = Session(

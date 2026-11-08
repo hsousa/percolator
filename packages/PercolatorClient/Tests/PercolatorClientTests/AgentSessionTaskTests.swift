@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@MainActor @Suite struct AgentSessionTaskTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AgentSessionTaskTests {
     @MainActor final class Connected { var value = true }
 
     static let agent = AgentSessionTests.agent

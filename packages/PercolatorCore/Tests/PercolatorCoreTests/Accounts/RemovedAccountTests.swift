@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// A session pinned to an account that is then removed: nothing it had runs again under another login, and its
 /// conversation stays readable.
-@Suite struct RemovedAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct RemovedAccountTests {
     @Test(.timeLimit(.minutes(1)))
     func aHandoffWhoseAccountWasRemovedIsNotRestoredUnderAnotherAccount() async throws {
         let f = try await ManagerFixture.make()

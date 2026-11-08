@@ -6,7 +6,7 @@ import Testing
 
 /// The loopback finish (#161): the CLI hands the link whose redirect is its own listener to `$BROWSER`; a local
 /// requester gets that link (no code to paste), a remote one the printed link.
-@Suite struct AccountLoginLoopbackTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountLoginLoopbackTests {
     /// A link the CLI hands to `$BROWSER` whose redirect leaves the machine.
     static let foreignRedirect = "https://claude.ai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fevil.example%2Fcallback&state=s1"
 

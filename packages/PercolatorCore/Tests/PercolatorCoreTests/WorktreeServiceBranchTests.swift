@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct WorktreeServiceBranchTests {
+@Suite(.timeLimit(.minutes(1))) struct WorktreeServiceBranchTests {
     let service = WorktreeService()
 
     private func fixture() async throws -> (temp: TempDir, repo: URL) {

@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// `browser.tabState` (#319) replaces one tab of the mirrored session; unknown sessions/tabs are ignored.
-@MainActor @Suite struct DaemonStoreBrowserStateTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreBrowserStateTests {
     private func connected(_ welcome: Welcome) async -> (DaemonStore, ScriptedLink) {
         let link = ScriptedLink(welcome: welcome, responder: { _ in .accepted })
         let connector = ScriptedConnector()

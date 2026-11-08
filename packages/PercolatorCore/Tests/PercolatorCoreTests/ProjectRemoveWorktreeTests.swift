@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ProjectRemoveWorktreeTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectRemoveWorktreeTests {
     private func worktreeSession(_ f: ManagerFixture, _ project: Project, _ name: String) async throws -> (Session, String) {
         let session = try await f.manager.createSession(
             SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))

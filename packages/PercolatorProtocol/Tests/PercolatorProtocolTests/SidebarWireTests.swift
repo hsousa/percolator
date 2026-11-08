@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct SidebarWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarWireTests {
     private static let host = HostID(rawValue: "h")
     private static let agentID = AgentID(host: host, local: "a")
     private static let date = Date(timeIntervalSince1970: 0)

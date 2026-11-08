@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ProjectRenameTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectRenameTests {
     private func rename(_ f: ManagerFixture, _ id: ProjectID, _ name: String) async throws -> Project {
         try await f.manager.renameProject(ProjectRenameParams(projectID: id, name: name))
     }

@@ -48,7 +48,7 @@ private func key(_ hex: String) throws -> Curve25519.KeyAgreement.PrivateKey {
     try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(hex: hex))
 }
 
-@Suite struct NoiseTests {
+@Suite(.timeLimit(.minutes(1))) struct NoiseTests {
     @Test func xxVectorMatchesByteForByte() throws {
         var initiator = try HandshakeState(
             role: .initiator, staticKey: key(XXVector.initStatic),

@@ -22,7 +22,7 @@ private func touch(_ id: Int, _ phase: String, _ x: String, _ y: String) -> Work
     WorkerRequest(id: id, op: "touch", udid: "U", args: ["phase": phase, "x": x, "y": y])
 }
 
-@Suite struct FoldHIDTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldHIDTests {
     @Test func aSingleScreenDeviceKeepsTheTrackedRotationAndTargetZero() async {
         let provider = RecordingProvider()
         let table = WorkerOpTable(developerDir: "/dev", loader: { nil }).withHID(provider)

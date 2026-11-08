@@ -6,7 +6,7 @@ import Testing
 /// The runner's side of the seam a provider like Codex needs: awaited handshake steps, notifications, per-step timeouts,
 /// answered prompts, per-turn settings and the provider's name in what the runner says. Driven through `StubConnection`
 /// over `FakeClaude`.
-@Suite struct AgentRunnerSeamTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunnerSeamTests {
     typealias Fixture = AgentRunnerStubConnectionTests.Fixture
     static let sessionID = AgentRunnerStubConnectionTests.sessionID
     static let promptLine = AgentRunnerStubConnectionTests.promptLine

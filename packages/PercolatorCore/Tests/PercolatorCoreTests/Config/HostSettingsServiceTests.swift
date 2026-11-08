@@ -17,7 +17,7 @@ final class HostSettingsPublished: Sendable {
 }
 
 /// `host.setSetting` (#212, #307): the allowlist, validation, writes to the global and xcslot `config.json`, publishing.
-@Suite final class HostSettingsServiceTests {
+@Suite(.timeLimit(.minutes(1))) final class HostSettingsServiceTests {
     let temp: TempDir
     let paths: PercolatorPaths
     let slotsConfig: URL

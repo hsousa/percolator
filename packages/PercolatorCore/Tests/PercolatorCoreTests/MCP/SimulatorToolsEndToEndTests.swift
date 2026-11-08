@@ -8,7 +8,7 @@ import Testing
 
 /// The simulator tools end to end (#291): `MCPServer` + `DaemonSession` over a real daemon socket with a fake simctl and
 /// worker (the `DaemonSimulatorTests` setup), on a `.tool` connection scoped to the project's home session.
-@Suite struct SimulatorToolsEndToEndTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorToolsEndToEndTests {
     static let udid = "6A1C0E44-1D2B-4F7E-9C31-0123456789AB"
     static let other = "7B2D1F55-2E3C-4A8F-8D42-123456789ABC"
 

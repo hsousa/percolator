@@ -4,7 +4,7 @@ import SwiftTerm
 import Testing
 @testable import PercolatorUI
 
-@Suite struct NerdFontGlyphFallbackTests {
+@Suite(.timeLimit(.minutes(1))) struct NerdFontGlyphFallbackTests {
     private let provider = NerdFontGlyphFallback.shared
 
     private func claims(_ value: UInt32) -> Bool {

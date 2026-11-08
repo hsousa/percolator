@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// The host's slash command descriptions and hints (#269): `StateStore.mergeSlashCommandDetails` keeps them per provider
 /// (merged by name, never persisted) and publishes them with the host's names on `slashCommands`.
-@Suite struct StateStoreSlashCommandDetailsTests {
+@Suite(.timeLimit(.minutes(1))) struct StateStoreSlashCommandDetailsTests {
     struct Rig {
         let temp: TempDir
         let hub: EventHub

@@ -2,7 +2,7 @@ import Testing
 
 @testable import PercolatorUI
 
-@Suite("SpokenProse")
+@Suite("SpokenProse", .timeLimit(.minutes(1)))
 struct SpokenProseTests {
     @Test func keepsAParagraph() {
         #expect(SpokenProse.text(fromMarkdown: "Hello there, world.") == "Hello there, world.")

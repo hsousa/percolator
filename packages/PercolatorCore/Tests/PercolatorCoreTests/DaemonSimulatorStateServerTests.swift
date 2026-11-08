@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `simulator.subscribe`/`simulator.unsubscribe` over a server whose state source is `HeldSimulatorStates` (#290).
-@Suite struct DaemonSimulatorStateServerTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonSimulatorStateServerTests {
     static let session = SessionID(host: HostID(rawValue: "t"), local: "s")
     static let target = SessionTarget(sessionID: session)
     static let fused = SimulatorState(sessionID: session, devices: [], attached: [SimulatorDeviceState(udid: "U", status: .fused)])

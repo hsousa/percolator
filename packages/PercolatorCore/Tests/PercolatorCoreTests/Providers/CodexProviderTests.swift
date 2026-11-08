@@ -4,7 +4,7 @@ import Testing
 import UniformTypeIdentifiers
 @testable import PercolatorCore
 
-@Suite struct CodexProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexProviderTests {
     let provider = CodexProvider()
 
     private func config(_ json: String = "{}") throws -> ResolvedConfig {

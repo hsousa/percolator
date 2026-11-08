@@ -6,7 +6,7 @@ import Testing
 /// Claude's own types (comments included). The runner, supervisor, catalog prober, accounts and terminals go through
 /// `AgentProvider` / `ProviderConnection`; `ClaudeProvider`, `ClaudeConnection` and `ModelInfo` (the wire's model
 /// type) may be named elsewhere.
-@Suite struct ProviderBoundaryTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderBoundaryTests {
     /// The types only `Agents/Providers/Claude/` may name.
     static let claudeOnly = [
         "ClaudeAdapter", "ClaudeLaunch", "ClaudeTranscripts", "LimitDetector", "ClaudeOutput", "AuthFailureDetector", "AccountIdentityReader",

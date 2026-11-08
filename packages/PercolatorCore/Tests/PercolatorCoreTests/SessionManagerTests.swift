@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct SessionManagerTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionManagerTests {
     @Test func addProjectDetectsGitRootAndIsIdempotent() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

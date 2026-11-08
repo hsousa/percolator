@@ -42,7 +42,7 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
     try json.write(to: directory.appending(path: ".claude.json"), atomically: true, encoding: .utf8)
 }
 
-@Suite struct AccountIdentityTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountIdentityTests {
     // MARK: fromConfigFile
 
     @Test func readsTheSignedInAccountFromTheConfigFile() throws {
@@ -149,7 +149,7 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
     }
 }
 
-@Suite struct AccountRefreshTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountRefreshTests {
     private static let signedIn = #"{"loggedIn": true, "email": "grace@example.com", "orgName": "Navy", "subscriptionType": "pro"}"#
 
     private func service(_ f: ManagerFixture, runner: any CommandRunning, binary: URL? = URL(fileURLWithPath: "/opt/claude")) -> AccountService {

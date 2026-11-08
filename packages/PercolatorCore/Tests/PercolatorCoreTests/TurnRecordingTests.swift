@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Every `TurnResult` a runner publishes is also appended to the agent's `TurnLog`.
-@Suite struct TurnRecordingTests {
+@Suite(.timeLimit(.minutes(1))) struct TurnRecordingTests {
     private static let agent = AgentRunnerTests.agent
     private static let session = "00000000-0000-4000-8000-000000000001"
 
@@ -114,7 +114,7 @@ import PercolatorProtocol
     }
 }
 
-@Suite struct SupervisorTurnRecordingTests {
+@Suite(.timeLimit(.minutes(1))) struct SupervisorTurnRecordingTests {
     @Test(.timeLimit(.minutes(1)))
     func aSupervisorWithPathsRecordsIntoTheProjectsTurnsDirectory() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)

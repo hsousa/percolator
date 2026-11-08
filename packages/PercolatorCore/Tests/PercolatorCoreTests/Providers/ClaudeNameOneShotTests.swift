@@ -5,7 +5,7 @@ import Testing
 
 /// The `claude -p` naming one-shot, driven directly against a shell script standing in for `claude` (no tokens): its argv,
 /// working directory and environment, its output parsed or refused, and its process (group) always gone when it returns.
-@Suite struct ClaudeNameOneShotTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeNameOneShotTests {
     static let answer = #"{"type":"result","is_error":false,"result":"{\"title\":\"Fix It\",\"branch\":\"fix-it\"}"}"#
 
     struct Rig {

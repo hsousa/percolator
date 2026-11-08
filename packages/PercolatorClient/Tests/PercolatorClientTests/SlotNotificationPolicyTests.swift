@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct SlotNotificationPolicyTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotNotificationPolicyTests {
     typealias T = SlotStatusTests
     static let running = T.job("xcode:1", state: .running, enqueuedAgo: 900, admittedAgo: 700)
 

@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorClient
 
-@Suite struct ComposerAttachmentsTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposerAttachmentsTests {
     static func info(_ seed: String, kind: AttachmentKind = .image, size: Int64 = 100) -> AttachmentInfo {
         AttachmentInfo(id: AttachmentID(hashing: Data(seed.utf8)), name: "\(seed).png", kind: kind, mimeType: "image/png", size: size)
     }

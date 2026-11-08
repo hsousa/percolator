@@ -32,7 +32,7 @@ private func tui(_ f: ManagerFixture) -> TerminalProgram {
     TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "x"], strippedVariables: ClaudeProvider().strippedVariables)
 }
 
-@Suite struct TerminalHandoffTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalHandoffTests {
     @Test(.timeLimit(.minutes(1)))
     func aHandoffTerminalRunsTheCommandWithAgentEnvAndIsTiedToTheAgent() async throws {
         let f = try await ManagerFixture.make()

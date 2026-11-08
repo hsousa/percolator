@@ -31,7 +31,7 @@ private final class Script: @unchecked Sendable {
     }
 }
 
-@Suite struct FoldScreensLookTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldScreensLookTests {
     private func provider(_ script: Script) -> IOSurfaceFoldScreens {
         IOSurfaceFoldScreens(udid: "6F1D2B3A-0000-4000-8000-000000000001", developerDir: { "/dev" }, enumerate: { try script.next() })
     }

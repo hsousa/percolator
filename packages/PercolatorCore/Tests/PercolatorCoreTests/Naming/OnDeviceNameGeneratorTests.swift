@@ -56,7 +56,7 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
     }
 }
 
-@Suite struct OnDeviceNameGeneratorTests {
+@Suite(.timeLimit(.minutes(1))) struct OnDeviceNameGeneratorTests {
     static let answer = OnDeviceNameAnswer(title: "fix keychain launch crash.", branch: "Fix Keychain Launch Crash")
 
     private func generate(_ generator: OnDeviceNameGenerator, model: String = "apple", instructions: String? = "Prefer French.") async -> GeneratedName? {

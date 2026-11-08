@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `GitExclude.ensureLocalFileExcluded`: `/.percolator.local.json` in the repo's exclude file, once (#248).
-@Suite struct GitExcludeTests {
+@Suite(.timeLimit(.minutes(1))) struct GitExcludeTests {
     static func entries(_ url: URL) -> Int {
         let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         return text.components(separatedBy: "\n").filter { $0 == GitExclude.entry }.count

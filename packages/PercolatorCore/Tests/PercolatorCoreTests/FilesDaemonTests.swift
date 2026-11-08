@@ -5,7 +5,7 @@ import PercolatorClient
 @testable import PercolatorCore
 
 /// `files.subscribe` through a real daemon: Diff and Files share its watches, a disconnect releases them, `stop` ends them.
-@Suite(.serialized) struct FilesDaemonTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct FilesDaemonTests {
     private struct Rig {
         let temp: TempDir
         let paths: PercolatorPaths

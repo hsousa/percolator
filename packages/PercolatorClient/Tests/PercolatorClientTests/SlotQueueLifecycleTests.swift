@@ -6,7 +6,7 @@ import PercolatorProtocol
 
 /// Back-off, `isLive`, `stop()`/`start()` interleavings and the weakly held queue.
 @MainActor
-@Suite struct SlotQueueLifecycleTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotQueueLifecycleTests {
     typealias T = SlotStatusTests
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async {

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct SettingsModelTests {
+@Suite(.timeLimit(.minutes(1))) struct SettingsModelTests {
     static func project(home: SessionID? = nil) -> Project {
         var project = Fixtures.project("demo")
         project.path = "/code/demo"

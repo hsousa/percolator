@@ -3,7 +3,7 @@ import Foundation
 @testable import Slots
 import Testing
 
-@Suite struct SlotStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotStoreTests {
     let root = TempRoot()
     var store: SlotStore { SlotStore(root: root.url) }
     var pid: Int32 { getpid() }

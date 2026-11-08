@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct PercolatorJSONDateTests {
+@Suite(.timeLimit(.minutes(1))) struct PercolatorJSONDateTests {
     private struct Box: Codable, Equatable { var at: Date }
 
     private func encode(_ date: Date) throws -> String {

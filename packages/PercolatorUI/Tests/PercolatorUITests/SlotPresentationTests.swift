@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct SlotPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotPresentationTests {
     static let host = HostID(rawValue: "h")
     static let mine = SessionID(host: host, local: "mine")
     static let now = Date(timeIntervalSince1970: 1_000_000)
@@ -128,7 +128,7 @@ import Testing
     }
 }
 
-@Suite struct SlotPoolNameTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotPoolNameTests {
     @Test func displayNames() {
         #expect(SlotPoolPresentation.displayName(forPool: "xcode") == "Xcode")
         #expect(SlotPoolPresentation.displayName(forPool: "vm") == "VMs")
@@ -138,7 +138,7 @@ import Testing
     }
 }
 
-@Suite struct SlotPoolTagTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotPoolTagTests {
     @Test func jobsAreTaggedWithTheirPoolsDisplayName() {
         let now = SlotPresentationTests.now
         let row = SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), now: now)

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ReferenceMatcherTests {
+@Suite(.timeLimit(.minutes(1))) struct ReferenceMatcherTests {
     let issue = ReferenceConfig(pattern: #"(?:^/\S+\s+|#)(?<id>\d+)\b"#, label: "#{id}", resolve: nil)
     let linear = ReferenceConfig(pattern: #"\b(?<id>ENG-\d+)\b"#, label: "{id}", resolve: nil)
 

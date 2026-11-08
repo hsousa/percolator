@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// `host.setSetting`, `Snapshot.hostSettings` and the `host.settings` event (65, #212).
-@Suite struct HostSettingsWireTests {
+@Suite(.timeLimit(.minutes(1))) struct HostSettingsWireTests {
     static let sample = HostSettings(
         autoName: HostSettings.AutoName(enabled: true, model: ["apple", "haiku"], instructions: "Be brief", references: ["(?<id>#\\d+)"]),
         xcslotShims: false, userShimsInstalled: true, appleModelAvailable: false

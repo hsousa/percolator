@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import PercolatorUI
 
-@Suite struct FilePreviewLinesTests {
+@Suite(.timeLimit(.minutes(1))) struct FilePreviewLinesTests {
     private func strings(_ lines: [AttributedString]) -> [String] { lines.map { String($0.characters) } }
 
     /// Returns `spans` for any code and counts how often it was asked.

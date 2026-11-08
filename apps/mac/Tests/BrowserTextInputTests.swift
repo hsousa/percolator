@@ -4,7 +4,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// #323: the surface's text input client records, never performs; the host's caret answers the IME's queries.
-@Suite struct BrowserTextInputTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserTextInputTests {
     static let none = NSRange(location: NSNotFound, length: 0)
 
     @Test func callsEncodeAsTheHostReadsThem() {

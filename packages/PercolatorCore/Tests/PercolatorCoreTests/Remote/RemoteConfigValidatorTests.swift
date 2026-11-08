@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct RemoteConfigValidatorTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteConfigValidatorTests {
     private let base = ResolvedRemote(enabled: false, bind: ["127.0.0.1"], port: 7777, invitationOnly: false)
 
     private func resolve(_ params: RemoteConfigureParams) throws -> ResolvedRemote {

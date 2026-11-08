@@ -95,7 +95,7 @@ extension CodexAccountLogin {
     }
 }
 
-@Suite struct CodexAccountLoginTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexAccountLoginTests {
     private func expectInterrupted(
         _ task: Task<String, any Error>, _ end: AccountLoginEnd, sourceLocation: SourceLocation = #_sourceLocation
     ) async {

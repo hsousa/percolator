@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct ApprovalSummaryTests {
+@Suite(.timeLimit(.minutes(1))) struct ApprovalSummaryTests {
     static func request(_ tool: String, _ input: JSONValue) -> PermissionRequest {
         PermissionRequest(id: "r", toolName: tool, toolUseID: nil, input: input, description: nil, questions: nil)
     }

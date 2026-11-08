@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorClient
 @testable import PercolatorCore
 
-@Suite struct ProjectRemoveDaemonTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectRemoveDaemonTests {
     @Test(.timeLimit(.minutes(1)))
     func aRemovalOverTheSocketEndsTheDiffStreamAndTheGitWatch() async throws {
         let temp = try TempDir()

@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TabPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct TabPresentationTests {
     static let host = HostID(rawValue: "h")
     static let terminal = TerminalID(host: host, local: "t")
     static func session(terminalState: TerminalState = .running) -> Session {

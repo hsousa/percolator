@@ -124,7 +124,59 @@ struct WatchdogCLITests {
         #expect(text.contains("process tree:"))
         #expect(text.contains("sleep: sleep 1000"))
         #expect(text.contains("FAKE SAMPLE "))
+        // No output at all: the sections are still there.
+        #expect(text.contains("\(HangReport.unfinishedTestsHeading)\n  (none seen)\n"))
+        #expect(text.contains("== last output (0 lines) ==\n(no output)\n"))
+        #expect(!job.stderr.contains("tests started, not finished"))
         #expect(fixture.box.tickets().isEmpty)
+    }
+
+    @Test func hangReportNamesUnfinishedTestsFromPipe() async throws {
+        let fixture = try Fixture()
+        let script = #"$| = 1; print "\e[90m◇\e[0m Test done() started.\n◇ Test stuck() started.\n"; "#
+            + #"print STDERR "✔ Test done() passed after 0.1 seconds.\n"; print "partial"; sleep 1000"#
+        let job = try fixture.launchPiped(["run", "--max-idle", "2s", "--", "perl", "-e", script], status: "status")
+        #expect(await job.wait() == 0)
+        #expect(fixture.read("status") == "124")
+        #expect(job.stdout.contains("xcslot: tests started, not finished: stuck()\n"), "output: \(job.stdout)")
+        let report = try #require(fixture.hangFiles().first)
+        let text = try String(contentsOf: fixture.hangsDir.appending(path: report), encoding: .utf8)
+        #expect(text.contains("\(HangReport.unfinishedTestsHeading)\n  stuck()\n\n"), "report: \(text)")
+        #expect(text.contains("◇ Test stuck() started.\n✔ Test done() passed after 0.1 seconds.\npartial\n"), "ANSI stripped, partial line kept")
+        #expect(!text.contains("\u{1B}"))
+    }
+
+    @Test func capOnlyRunReadsTailOfRegularFileOutput() async throws {
+        let fixture = try Fixture()
+        // stdout is a regular file here: read back at capture (cap-only: no interposition).
+        let script = #"$| = 1; print "x" x 70000, "\n"; print "Test Case '-[M.C testHang]' started.\n"; sleep 1000"#
+        let (status, job) = try await fixture.box.run(
+            ["run", "--max-run", "1s", "--max-idle", "0", "--", "perl", "-e", script], env: fixture.env
+        )
+        #expect(status == 124)
+        #expect(job.stderr.contains("xcslot: tests started, not finished: -[M.C testHang]\n"), "stderr: \(job.stderr)")
+        let report = try #require(fixture.hangFiles().first)
+        let text = try String(contentsOf: fixture.hangsDir.appending(path: report), encoding: .utf8)
+        #expect(text.contains("== last output (1 lines) ==\nTest Case '-[M.C testHang]' started.\n"), "the cut-off first line is skipped")
+    }
+
+    @Test func appendedFileOutputReportsOnlyThisRunsTests() async throws {
+        let fixture = try Fixture()
+        // stdout = a log opened for append that already holds an earlier run's unfinished tests.
+        let log = fixture.file("appended.log")
+        try "Test Case '-[M.C testOld]' started.\n◇ Test old() started.\n".write(toFile: log, atomically: true, encoding: .utf8)
+        let script = #"$| = 1; print "Test Case '-[M.C testNew]' started.\n"; sleep 1000"#
+        let (status, job) = try await fixture.box.run(
+            ["run", "--max-run", "1s", "--max-idle", "0", "--", "perl", "-e", script],
+            launcher: ["/bin/sh", "-c", #"exec "$0" "$@" >> '\#(log)'"#], env: fixture.env
+        )
+        #expect(status == 124)
+        #expect(job.stderr.contains("xcslot: tests started, not finished: -[M.C testNew]\n"), "stderr: \(job.stderr)")
+        let report = try #require(fixture.hangFiles().first)
+        let text = try String(contentsOf: fixture.hangsDir.appending(path: report), encoding: .utf8)
+        #expect(text.contains("\(HangReport.unfinishedTestsHeading)\n  -[M.C testNew]\n\n"), "report: \(text)")
+        #expect(!text.contains("testOld") && !text.contains("old()"), "the earlier lines are not this run's")
+        #expect(text.contains("== last output (1 lines) ==\nTest Case '-[M.C testNew]' started.\n"), "no line cut at the start size")
     }
 
     @Test func idleSparesChildPrintingEverySecond() async throws {

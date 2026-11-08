@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct AddHostModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AddHostModelTests {
     typealias F = HostScopeFixtures
 
     /// Plays the remote host's side of pairing: the test reports a status (as `RemoteConnector` would) and decides

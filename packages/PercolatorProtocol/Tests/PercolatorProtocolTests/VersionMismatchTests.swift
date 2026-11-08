@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-struct VersionMismatchTests {
+@Suite(.timeLimit(.minutes(1))) struct VersionMismatchTests {
     private func decode(_ json: String) throws -> ProtocolError {
         try JSONDecoder().decode(ProtocolError.self, from: Data(json.utf8))
     }

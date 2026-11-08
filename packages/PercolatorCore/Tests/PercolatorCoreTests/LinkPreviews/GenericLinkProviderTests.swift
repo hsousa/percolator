@@ -101,7 +101,7 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() { server?.stopped() }
 }
 
-@Suite struct GenericLinkProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct GenericLinkProviderTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
     static let userAgent = "Percolator/9.9 (link preview)"
 

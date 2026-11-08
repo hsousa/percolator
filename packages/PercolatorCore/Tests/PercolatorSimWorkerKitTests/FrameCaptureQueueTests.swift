@@ -22,7 +22,7 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
     return condition()
 }
 
-struct FrameCaptureQueueTests {
+@Suite(.timeLimit(.minutes(1))) struct FrameCaptureQueueTests {
     @Test func completionReturnsTheFrameAndReleasesTheSlot() async throws {
         let queue = FrameCaptureQueue(maxPending: 2)
         let frame = try await queue.nextFrame(timeout: .seconds(5)) { _ in sample }
@@ -112,7 +112,7 @@ struct FrameCaptureQueueTests {
     }
 }
 
-struct ResumeOnceTests {
+@Suite(.timeLimit(.minutes(1))) struct ResumeOnceTests {
     @Test func firstResumeWinsLaterOnesAreDropped() async throws {
         let once = ResumeOnce<Int>()
         let value = try await withCheckedThrowingContinuation { continuation in
@@ -137,7 +137,7 @@ struct ResumeOnceTests {
     }
 }
 
-struct CallbackCaptureTests {
+@Suite(.timeLimit(.minutes(1))) struct CallbackCaptureTests {
     private final class Hooks: @unchecked Sendable {
         private let lock = NSLock()
         private var registered = 0, unregistered = 0

@@ -5,7 +5,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// `StoreMembership`: what makes a window run `SceneModel.projectsChanged` (#242).
-@MainActor struct StoreMembershipTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor struct StoreMembershipTests {
     static let host = HostID(rawValue: "h")
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/r/demo", isGitRepository: true)
     static let other = Project(id: ProjectID(host: host, local: "q"), name: "other", path: "/r/other", isGitRepository: true)

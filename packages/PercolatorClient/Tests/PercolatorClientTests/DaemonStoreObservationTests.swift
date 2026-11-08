@@ -7,7 +7,7 @@ import PercolatorProtocol
 
 /// How narrowly the store's session reads are invalidated: a reader of one session, of the counts or of the sidebar's
 /// rows must not re-run for a change that doesn't alter what it read.
-@MainActor @Suite struct DaemonStoreObservationTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreObservationTests {
     private final class Changes: Sendable {
         let count = Mutex(0)
         var value: Int { count.withLock { $0 } }

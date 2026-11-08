@@ -7,7 +7,7 @@ import Testing
 
 /// Sidebar drag-and-drop decisions (#304): what a drop before a row means, the ops it sends, the insertion line, and the
 /// sort modes that turn dragging off.
-@Suite struct SidebarDropTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarDropTests {
     static let host = HostID(rawValue: "h")
     static let d = ProjectID(host: host, local: "d")
     static let p = ProjectID(host: host, local: "p")
@@ -412,7 +412,7 @@ import Testing
 }
 
 /// New Group / Rename Group names, Move to Group menu, Rename Project (#304).
-@Suite struct SidebarGroupMenuTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarGroupMenuTests {
     static let host = HostID(rawValue: "h")
     static let a = ProjectID(host: host, local: "a")
     static let b = ProjectID(host: host, local: "b")

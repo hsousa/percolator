@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct LimitDetectorTests {
+@Suite(.timeLimit(.minutes(1))) struct LimitDetectorTests {
     private func info(_ json: String) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
     }

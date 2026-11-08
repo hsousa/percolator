@@ -19,7 +19,7 @@ final class Tracked {
 }
 
 /// Pure watchdog decisions (`WatchdogState`), hang report text (`HangReport`), env knobs (`WatchdogEnvironment`).
-@Suite struct WatchdogTests {
+@Suite(.timeLimit(.minutes(1))) struct WatchdogTests {
     func sample(_ cpu: [Int32: UInt64], output: [Int64] = [0]) -> ActivitySample { ActivitySample(cpu: cpu, output: output) }
 
     @Test func zeroLimitsDisable() {

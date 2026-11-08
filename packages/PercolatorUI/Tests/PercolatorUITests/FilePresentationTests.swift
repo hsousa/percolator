@@ -6,7 +6,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct FilePresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct FilePresentationTests {
     static func row(
         kind: FileEntry.Kind = .file, expanded: Bool = false, ignored: Bool = false, mark: FileTreeModel.Mark? = nil, deleted: Bool = false
     ) -> FileTreeModel.Row {

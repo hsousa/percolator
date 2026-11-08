@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-struct SessionNamingPaneModelTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionNamingPaneModelTests {
     private func settings(
         enabled: Bool = true, models: [String] = ["apple", "cheapest"], instructions: String? = nil,
         references: [String] = [], apple: Bool? = nil
@@ -377,7 +377,7 @@ struct SessionNamingPaneModelTests {
     }
 }
 
-struct TextDraftTests {
+@Suite(.timeLimit(.minutes(1))) struct TextDraftTests {
     @Test func startsAtTheHostsValue() {
         let draft = TextDraft("one")
         #expect(draft.text == "one")

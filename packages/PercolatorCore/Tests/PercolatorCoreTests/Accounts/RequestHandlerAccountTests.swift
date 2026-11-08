@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct RequestHandlerAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct RequestHandlerAccountTests {
     private func handler(_ f: ManagerFixture) -> RequestHandler {
         RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, accounts: f.accountService(),

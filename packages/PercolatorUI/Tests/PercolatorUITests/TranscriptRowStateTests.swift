@@ -8,7 +8,7 @@ import AppKit
 #endif
 
 @MainActor
-struct TranscriptRowStateTests {
+@Suite(.timeLimit(.minutes(1))) struct TranscriptRowStateTests {
     @Test func unsetIdFollowsTheDefault() {
         let state = TranscriptRowState()
         #expect(state.isExpanded("a", default: false) == false)

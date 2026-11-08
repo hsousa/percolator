@@ -6,7 +6,7 @@ import Testing
 /// A link's card goes away only when the person scrolls a scroll view the link sits in: a live scroll starting on it
 /// (or a scroll-wheel event over it, not drivable in process), never another scroll view's, never programmatic scrolling.
 @MainActor
-@Suite struct ScrollDismissalTests {
+@Suite(.timeLimit(.minutes(1))) struct ScrollDismissalTests {
     @MainActor final class Fixture {
         let outer = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         let inner = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 50))

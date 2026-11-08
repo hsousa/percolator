@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct AccountModelTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountModelTests {
     static let host = HostID(rawValue: "studio")
     static let date = Date(timeIntervalSince1970: 1_700_000_000)
     static let account = Account(

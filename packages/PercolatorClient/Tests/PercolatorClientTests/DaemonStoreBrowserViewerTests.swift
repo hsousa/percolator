@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// `browser.viewer` (#323) reaches every stream of its tab, and only those; ended streams are dropped.
-@MainActor @Suite struct DaemonStoreBrowserViewerTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreBrowserViewerTests {
     private func connected(_ welcome: Welcome) async -> (DaemonStore, ScriptedLink) {
         let link = ScriptedLink(welcome: welcome, responder: { _ in .accepted })
         let connector = ScriptedConnector()

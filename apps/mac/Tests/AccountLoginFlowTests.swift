@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct AccountLoginFlowTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountLoginFlowTests {
     private func account(_ id: AccountID, email: String? = nil) -> Account {
         Account(id: id, label: id.capitalized, email: email, createdAt: Date(timeIntervalSince1970: 0))
     }

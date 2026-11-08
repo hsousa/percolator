@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// The persisted prompt queue (#148).
-@Suite struct PromptQueueLogTests {
+@Suite(.timeLimit(.minutes(1))) struct PromptQueueLogTests {
     private static let agent = AgentID(host: HostID(rawValue: "t"), local: "a1")
     private static let t0 = Date(timeIntervalSince1970: 1_792_000_000)
 

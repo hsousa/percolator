@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct TabMoveTests {
+@Suite(.timeLimit(.minutes(1))) struct TabMoveTests {
     static let host = HostID(rawValue: "h")
     static let t1 = Surface.terminal(TerminalID(host: host, local: "1"))
     static let t2 = Surface.terminal(TerminalID(host: host, local: "2"))
@@ -137,7 +137,7 @@ import PercolatorProtocol
     }
 }
 
-@Suite struct TabCloseTests {
+@Suite(.timeLimit(.minutes(1))) struct TabCloseTests {
     static let t1 = TabMoveTests.t1
     static let t2 = TabMoveTests.t2
     static let t3 = TabMoveTests.t3

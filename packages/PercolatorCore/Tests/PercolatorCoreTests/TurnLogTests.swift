@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorCore
 
-@Suite struct TurnLogTests {
+@Suite(.timeLimit(.minutes(1))) struct TurnLogTests {
     private static let host = HostID(rawValue: "h")
 
     private func makeLog() -> (TurnLog, URL) {

@@ -8,7 +8,7 @@ import Testing
 /// The strip is reserved under top-level prompts and replies only (streaming included), measured the way the table
 /// measures a cell, and never for a subagent's nested messages.
 @MainActor
-@Suite struct MessageChromeLayoutTests {
+@Suite(.timeLimit(.minutes(1))) struct MessageChromeLayoutTests {
     private static let width = 700.0
 
     /// A row as the table measures it: through `TranscriptCellContent`, which enables actions for its row.

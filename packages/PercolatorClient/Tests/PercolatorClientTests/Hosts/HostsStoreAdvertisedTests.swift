@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// Routes a host advertises change the registry behind its `HostConnection`: the connection shows them at once, and an
 /// edit that leaves the URL alone never writes a stale one back.
-@MainActor @Suite struct HostsStoreAdvertisedTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostsStoreAdvertisedTests {
     private static let typed = URL(string: "wss://studio.example.com/percolator")!
     nonisolated private static let reported = URL(string: "ws://10.0.0.2:7000")!
 

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct AgentRunningTasksTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunningTasksTests {
     let id = AgentID(host: HostID(rawValue: "h"), local: "a")
 
     @Test func roundTripsTheCount() throws {

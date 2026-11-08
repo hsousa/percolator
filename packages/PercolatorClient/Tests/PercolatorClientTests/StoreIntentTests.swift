@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct StoreIntentTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct StoreIntentTests {
     @Test(.timeLimit(.minutes(1)))
     func markSeenSendsTheRequestAndReturnsTheDaemonsSession() async throws {
         let project = Fixtures.project()

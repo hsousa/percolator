@@ -24,7 +24,7 @@ actor SettleCounter {
 
 /// The settle paths of the prompt queue (#148): races between a turn's end and a prompt, a late settle, and the sessions a
 /// settle must leave alone. Most drive `turnSettled` directly, so each branch is reached deterministically.
-@Suite struct QueuedPromptSettleTests {
+@Suite(.timeLimit(.minutes(1))) struct QueuedPromptSettleTests {
     /// A first turn held until `r1` exists, then "one"; later prompts answer "two", "three".
     private static let held = [
         "#await", FakeLine.initialize(), "#waitfile r1", FakeLine.text("one"), FakeLine.result("one"),

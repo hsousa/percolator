@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 import PercolatorCore
 
-@Suite struct LaunchdSelfRestartTests {
+@Suite(.timeLimit(.minutes(1))) struct LaunchdSelfRestartTests {
     final class Recorder: Sendable {
         let calls = Mutex<[[String]]>([])
         let codes = Mutex<[Int32]>([])

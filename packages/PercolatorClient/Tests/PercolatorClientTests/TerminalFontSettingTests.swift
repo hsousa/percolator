@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorClient
 
-@Suite("TerminalFontSetting")
+@Suite("TerminalFontSetting", .timeLimit(.minutes(1)))
 struct TerminalFontSettingTests {
     @Test func keysAndBoundsArePinned() {
         #expect(TerminalFontSetting.familyKey == "terminalFontFamily")

@@ -17,7 +17,7 @@ private final class Flag: Sendable {
 }
 
 /// Full Disk Access reporting (#243): the probe, the hello/`host.checkAccess` re-check, and `host.access` only on change.
-@Suite struct FullDiskAccessTests {
+@Suite(.timeLimit(.minutes(1))) struct FullDiskAccessTests {
     private static let tccPath = "/home/u/Library/Application Support/com.apple.TCC/TCC.db"
 
     private static func hello() -> Request {

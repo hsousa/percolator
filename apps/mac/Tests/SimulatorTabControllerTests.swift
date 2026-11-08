@@ -55,7 +55,7 @@ private actor Gate {
     }
 }
 
-@MainActor @Suite struct SimulatorTabControllerTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SimulatorTabControllerTests {
     static let host = HostID(rawValue: "h")
     static let session = SessionID(host: host, local: "s")
     static let agent = AgentID(host: host, local: "a")

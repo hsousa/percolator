@@ -5,7 +5,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct SidebarFooterModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SidebarFooterModelTests {
     static let claude = ProviderInfo(id: .claude, displayName: "Claude", available: true, usageWindows: true)
     static let codex = ProviderInfo(id: "codex", displayName: "Codex", available: true, usageWindows: false)
 

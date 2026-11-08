@@ -54,7 +54,7 @@ private struct Rig {
     }
 }
 
-@Suite struct FoldPoseEventTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldPoseEventTests {
     @Test func theFirstLookSeedsWithoutAnEvent() async {
         let rig = Rig()
         await rig.tracker.refresh()
@@ -193,7 +193,7 @@ private struct Rig {
     }
 }
 
-@Suite struct FoldPoseEventPublishingTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldPoseEventPublishingTests {
     /// Two publishers racing (a look and a pose read): the one that changed the pose first must also send first, so the
     /// last event a client sees is the pose the worker holds.
     @Test func concurrentPublishersEmitInTheOrderThePoseChanged() {
@@ -312,7 +312,7 @@ private struct OpsRig {
     }
 }
 
-@Suite struct FoldOwnOpWiringTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldOwnOpWiringTests {
     @Test func rotateIsNotEchoedButALaterOutsideChangeIs() async {
         let rig = OpsRig()
         await rig.expectSilent("rotate", ["direction": "right"])
@@ -387,7 +387,7 @@ private final class GatedScreens: FoldScreenProviding, @unchecked Sendable {
     func orientation(of screen: FoldScreen) -> DeviceOrientation? { inner.orientation(of: screen) }
 }
 
-@Suite struct FoldLookInterleaveTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldLookInterleaveTests {
     @Test func aLookStartedBeforeAnOwnOpSettledKeepsTheHingeTheOpSet() async {
         let gated = GatedScreens()
         let state = FoldState()

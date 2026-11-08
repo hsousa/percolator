@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ConversationWindowTests {
+@Suite(.timeLimit(.minutes(1))) struct ConversationWindowTests {
     static let agent = AgentID(host: HostID(rawValue: "t"), local: "a")
 
     /// `count` prompts of ~1 KB each, every odd one an assistant message calling tool `t<n>` (with a result).

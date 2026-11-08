@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct SidebarModelTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarModelTests {
     static let alpha = Fixtures.project("alpha")
     static let beta = Fixtures.project("beta")
 

@@ -6,7 +6,7 @@ import PercolatorProtocol
 
 /// `RemoteConnector` pairing from an invitation: the invited (PSK) handshake (#176), the proof bound to the handshake,
 /// the token never shown to another key, and the host's verdicts (in the handshake or at hello).
-@Suite struct RemoteConnectorInvitationTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteConnectorInvitationTests {
     private static let a = URL(string: "ws://192.168.1.5:7777")!
     private static let b = URL(string: "wss://studio.example.com/percolator")!
     private static let token = Data((0..<16).map { UInt8($0 * 7 + 1) })

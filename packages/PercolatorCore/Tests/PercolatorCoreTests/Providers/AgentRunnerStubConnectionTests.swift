@@ -142,7 +142,7 @@ struct StubConnection: ProviderConnection {
 
 /// `AgentRunner` goes through its `ProviderConnection` only: capabilities, unhandled output, the handshake's order and
 /// request correlation, driven through a stub connection over `FakeClaude`.
-@Suite struct AgentRunnerStubConnectionTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunnerStubConnectionTests {
     static let sessionID = "00000000-0000-4000-8000-000000000001"
     static let promptLine = #"{"message":{"content":"hi","role":"user"},"type":"user"}"#
 

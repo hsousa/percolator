@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct BrowserWireTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserWireTests {
     static let host = HostID(rawValue: "h")
     static let tab = BrowserTabID(host: host, local: "b")
     static let sessionID = SessionID(host: host, local: "s")

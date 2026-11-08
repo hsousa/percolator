@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ShutdownCoordinatorTests {
+@Suite(.timeLimit(.minutes(1))) struct ShutdownCoordinatorTests {
     final class Codes: Sendable {
         let values = Mutex<[Int32]>([])
         func record(_ code: Int32) { values.withLock { $0.append(code) } }

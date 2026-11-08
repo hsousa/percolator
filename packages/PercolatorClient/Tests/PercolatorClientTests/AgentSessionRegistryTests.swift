@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@MainActor @Suite struct AgentSessionRegistryTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AgentSessionRegistryTests {
     static let agent = AgentSessionTests.agent
 
     func makeRegistry(_ source: FakeAgentSource) -> AgentSessionRegistry {

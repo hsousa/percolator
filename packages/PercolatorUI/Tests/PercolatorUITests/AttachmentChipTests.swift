@@ -5,7 +5,7 @@ import Testing
 
 @testable import PercolatorUI
 
-@Suite struct AttachmentChipTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentChipTests {
     static func item(_ state: ComposerAttachments.ItemState, kind: AttachmentKind = .image) -> ComposerAttachments.Item {
         var draft = ComposerAttachments()
         let token = UploadToken()

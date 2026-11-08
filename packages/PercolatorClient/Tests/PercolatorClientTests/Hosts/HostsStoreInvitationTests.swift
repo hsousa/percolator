@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// `HostsStore.addHost(link:)`: a host added from an invitation link.
-@MainActor @Suite struct HostsStoreInvitationTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostsStoreInvitationTests {
     @MainActor struct Harness {
         let directory: URL
         let secrets: InMemorySecretStore

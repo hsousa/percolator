@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `agent.setSettings` and `project.updateSetting` (agent keys) check the settings against the provider they are for (#220).
-@Suite struct ProviderSettingsTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderSettingsTests {
     private static let codex: ProviderID = "codex"
     /// A second provider that has no `plan` mode and no `max` effort.
     private static let limited = AliasProvider(

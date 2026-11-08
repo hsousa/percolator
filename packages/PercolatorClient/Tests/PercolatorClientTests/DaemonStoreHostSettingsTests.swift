@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// The store's mirror of the host's settings (#212, #307): Welcome, the `host.settings` event, `setHostSetting`.
-@MainActor @Suite struct DaemonStoreHostSettingsTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreHostSettingsTests {
     private static let settings = HostSettings(
         autoName: HostSettings.AutoName(enabled: true, model: ["apple", "haiku"], instructions: nil, references: []),
         xcslotShims: true, userShimsInstalled: false, appleModelAvailable: true

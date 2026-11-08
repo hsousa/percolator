@@ -87,7 +87,7 @@ extension ManagerFixture {
 
 /// `agent.setSettings` and project agent defaults (`project.updateSetting`, User layer): validation, storage, and the
 /// live, launch and terminal paths.
-@Suite struct AgentSettingsManagerTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSettingsManagerTests {
     static let claudeID = "00000000-0000-4000-8000-0000000000cc"
 
     func handler(_ f: ManagerFixture) -> RequestHandler {

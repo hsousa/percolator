@@ -2,7 +2,7 @@ import Testing
 
 @testable import PercolatorCore
 
-struct ListenerParserTests {
+@Suite(.timeLimit(.minutes(1))) struct ListenerParserTests {
     @Test func parsesIPv4Loopback() {
         let out = "p100\ncnode\nn127.0.0.1:5173\n"
         #expect(ListenerParser.parse(out) == [Listener(pid: 100, command: "node", port: 5173)])

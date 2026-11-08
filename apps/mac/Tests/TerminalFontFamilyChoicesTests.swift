@@ -2,7 +2,7 @@ import Testing
 
 @testable import Percolator_Dev
 
-@Suite struct TerminalFontFamilyChoicesTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalFontFamilyChoicesTests {
     private let nothingResolves: (String) -> Bool = { _ in false }
 
     @Test func systemEntryIsFirstThenFamiliesSorted() {

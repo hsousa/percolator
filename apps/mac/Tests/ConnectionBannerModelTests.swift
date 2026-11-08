@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct ConnectionBannerModelTests {
+@Suite(.timeLimit(.minutes(1))) struct ConnectionBannerModelTests {
     static let app = AppVersion(short: "1.2", build: "34")
     static let older = VersionMismatch(daemonVersion: "1.1", protocolVersion: 25, runningTerminals: 0, busyAgents: 0)
     static let olderClause =

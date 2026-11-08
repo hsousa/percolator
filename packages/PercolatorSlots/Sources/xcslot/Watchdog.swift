@@ -164,7 +164,7 @@ final class RunWatchdog: Sendable {
 
     private func kill(_ pid: pid_t, verdict: WatchdogVerdict) {
         let tree = ProcessTree.snapshot(root: pid)
-        HangDiagnostics(settings: settings, ticket: held.ticket, childPid: pid).capture(verdict: verdict, tree: tree)
+        HangDiagnostics(settings: settings, ticket: held.ticket, childPid: pid).capture(verdict: verdict, tree: tree, output: output.summary())
         // The diagnostics take seconds: a child that exited meanwhile keeps its own status (report stays).
         if Self.hasExited(pid) { return }
         shared.withLock { $0.verdict = verdict }
@@ -191,8 +191,8 @@ final class RunWatchdog: Sendable {
     }
 }
 
-/// Before a kill: the tree on stderr and in `<store>/hangs/<pool>-<seq>-<pid>-<stamp>.txt` with `sample` output of up
-/// to 8 processes (leaf-first, run in parallel, 10 s wall in total). Failures never block the kill.
+/// Before a kill: the tree (+ unfinished tests) on stderr and in `<store>/hangs/<pool>-<seq>-<pid>-<stamp>.txt` with the
+/// unfinished tests/suites, the last output and `sample` output of up to 8 processes (leaf-first, run in parallel, 10 s wall in total). Failures never block the kill.
 struct HangDiagnostics {
     static let sampleWall: Double = 10
     static let reportRetention: TimeInterval = 14 * 24 * 3600
@@ -201,15 +201,17 @@ struct HangDiagnostics {
     let ticket: Ticket
     let childPid: pid_t
 
-    func capture(verdict: WatchdogVerdict, tree: [TreeProcess]) {
+    func capture(verdict: WatchdogVerdict, tree: [TreeProcess], output: OutputLog.Summary?) {
         let date = Date()
         sweepOldFiles(now: date)
         // One 3 s budget for all lines: a stalled stderr consumer delays the kill by at most that.
         let stderr = BoundedStderr(wall: 3)
         stderr.write(verdict.treeHeading(pool: ticket.pool, seq: ticket.seq))
         for line in HangReport.treeLines(tree) { stderr.write(line) }
+        if let line = HangReport.unfinishedTestsLine(output) { stderr.write(line) }
         let file = settings.hangsDir.appending(path: HangReport.fileName(pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, date: date))
         var text = HangReport.header(verdict: verdict, ticket: ticket, childPid: childPid, date: date, tree: tree)
+        text += HangReport.outputSections(output)
         do {
             try FileManager.default.createDirectory(at: settings.hangsDir, withIntermediateDirectories: true)
             let names = Dictionary(tree.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })

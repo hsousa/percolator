@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct HomeSessionTests {
+@Suite(.timeLimit(.minutes(1))) struct HomeSessionTests {
     private func liveRoots(_ f: ManagerFixture, _ project: ProjectID) async -> [Session] {
         await f.store.sessions(in: project).filter { $0.status != .archived && $0.workspace == .root }
     }

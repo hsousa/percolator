@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// The store's per-provider mirror (#220): providers, model catalogs and host slash commands per provider.
-@MainActor @Suite struct DaemonStoreProviderTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreProviderTests {
     static let codex: ProviderID = "codex"
     static let claudeInfo = ProviderInfo(id: .claude, displayName: "Claude Code", available: true, version: "2.1.0", effortLevels: ["low", "high"], slashCommands: true)
     static let codexInfo = ProviderInfo(id: codex, displayName: "Codex", available: false, unavailableReason: "codex not found")

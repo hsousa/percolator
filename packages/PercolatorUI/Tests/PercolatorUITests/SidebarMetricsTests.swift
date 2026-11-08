@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-struct SidebarMetricsTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarMetricsTests {
     @Test func sessionTextLinesUpWithTheProjectName() {
         #expect(SidebarMetrics.tile == 30)
         #expect(SidebarMetrics.headerHorizontalPadding == Spacing.s)

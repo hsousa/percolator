@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// `followSlots`/`unfollowSlots` with the answer withheld: the test reads each request and answers it when it chooses.
-@Suite struct DaemonClientSlotsRaceTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonClientSlotsRaceTests {
     static func snap(_ revision: UInt64) -> SlotSnapshot { SlotSnapshot(revision: revision, pools: [], jobs: []) }
 
     /// A server that hands every request to the test instead of answering.

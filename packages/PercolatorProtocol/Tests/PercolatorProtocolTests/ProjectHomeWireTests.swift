@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct ProjectHomeWireTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectHomeWireTests {
     static let host = HostID(rawValue: "h")
     static let projectID = ProjectID(host: host, local: "p")
 

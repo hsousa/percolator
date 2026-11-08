@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorClient
 
-@Suite struct BrowserNavigationTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserNavigationTests {
     @Test func webAndAboutPagesLoadInTheMainFrame() {
         for url in ["http://localhost:5173/", "https://example.com/a", "HTTPS://EXAMPLE.COM", "about:blank", "about:srcdoc"] {
             #expect(BrowserNavigation.decide(url: url, isMainFrame: true, isLinkActivated: false) == .allow, "\(url)")

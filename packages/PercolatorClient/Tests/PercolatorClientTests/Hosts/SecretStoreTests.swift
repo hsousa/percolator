@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorClient
 
-@Suite struct SecretStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct SecretStoreTests {
     @Test func inMemoryRoundTrip() throws {
         let store = InMemorySecretStore()
         #expect(try store.get("a") == nil)

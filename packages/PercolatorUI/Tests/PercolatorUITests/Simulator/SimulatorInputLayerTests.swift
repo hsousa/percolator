@@ -5,7 +5,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@MainActor @Suite struct SimulatorInputLayerTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SimulatorInputLayerTests {
     static let attached = SimulatorAttached(udid: "u", streamID: 1, width: 100, height: 200, orientationDegrees: 0, ringName: "/r")
 
     @Test func theLayerLiesOnlyOverAShownUncoveredPicture() {

@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-struct ProviderIconTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderIconTests {
     private func info(_ id: String, name: String, icon: String? = nil) -> ProviderInfo {
         ProviderInfo(id: ProviderID(id), displayName: name, available: true, icon: icon)
     }

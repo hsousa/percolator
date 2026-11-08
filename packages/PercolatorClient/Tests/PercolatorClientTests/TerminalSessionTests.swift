@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 @MainActor
-@Suite struct TerminalSessionTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalSessionTests {
     private func make(_ source: FakeTerminalSource) -> TerminalSession {
         TerminalSession(terminal: FakeTerminalSource.terminal, source: { source }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
     }

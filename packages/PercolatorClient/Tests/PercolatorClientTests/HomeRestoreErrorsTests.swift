@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct HomeRestoreErrorsTests {
+@Suite(.timeLimit(.minutes(1))) struct HomeRestoreErrorsTests {
     static let a = SessionID(host: HostID(rawValue: "h"), local: "a")
     static let b = SessionID(host: HostID(rawValue: "h"), local: "b")
 

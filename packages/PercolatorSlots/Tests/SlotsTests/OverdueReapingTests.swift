@@ -12,7 +12,7 @@ final class PidRecorder: Sendable {
 }
 
 /// Ticket `maxRun`/`lastActivityAt`, overdue reaping in the enqueue/tryAdmit sweep, `touchActivity`.
-@Suite struct OverdueReapingTests {
+@Suite(.timeLimit(.minutes(1))) struct OverdueReapingTests {
     let root = TempRoot()
     var store: SlotStore { SlotStore(root: root.url) }
     let admittedAt = Date(timeIntervalSince1970: 1_800_000_000)

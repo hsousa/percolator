@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct BranchNameRulesTests {
+@Suite(.timeLimit(.minutes(1))) struct BranchNameRulesTests {
     @Test(arguments: ["feature/x-1", "fix_it", "v1.2", "ünï", "a/b/c", "a.b", "x@y", "release-1.0.0", "日本語", "a{b", "@x", "x/HEAD", "head", "HEAD2", "a\u{a0}b", "a\u{2003}b", "a\u{3000}b", "a\u{85}b"])
     func validNamesPass(name: String) {
         #expect(BranchNameRules.violation(name) == nil)

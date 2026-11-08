@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// Lifecycle operations that overlap: a store's stop is held (its link's `close()` waits on a `Hold`) while another
 /// operation comes in, then released.
-@MainActor @Suite struct HostsStoreRaceTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostsStoreRaceTests {
     typealias Harness = HostsStoreTests.Harness
 
     private func isConnected(_ store: DaemonStore) -> Bool {

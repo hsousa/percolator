@@ -7,7 +7,7 @@ import Testing
 @testable import PercolatorUI
 
 @MainActor
-@Suite struct MessageActionsTests {
+@Suite(.timeLimit(.minutes(1))) struct MessageActionsTests {
     @MainActor final class Recorder { var strings: [String] = [] }
 
     private func context(_ recorder: Recorder) -> MessageActionContext {

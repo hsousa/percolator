@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorUI
 
-@Suite struct MarkdownSegmentsTests {
+@Suite(.timeLimit(.minutes(1))) struct MarkdownSegmentsTests {
     @Test func textWithoutTablesIsOneSegment() {
         let text = "# Title\n\nSome *text* with a | pipe.\n\n- one\n- two\n"
         #expect(MarkdownSegments.split(text) == [.markdown(text)])

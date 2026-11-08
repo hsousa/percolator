@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// The project tint through `project.updateSetting` (User layer): normalized, published, reset, kept across a restart,
 /// and refused unless `#RRGGBB` (#248).
-@Suite struct TintTests {
+@Suite(.timeLimit(.minutes(1))) struct TintTests {
     @Test(.timeLimit(.minutes(1)))
     func setsNormalizesPublishesAndResets() async throws {
         let f = try await ManagerFixture.make()

@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Launch flags from the resolved settings: the agent's pick over the layered config, per field (#139, #248).
-@Suite struct AgentSettingsLaunchTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSettingsLaunchTests {
     static let id = "00000000-0000-4000-8000-000000000001"
 
     func config(_ json: String) throws -> ResolvedConfig {

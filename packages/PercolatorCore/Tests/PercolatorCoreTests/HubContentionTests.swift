@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Cancelling a consumer fires `onTermination` on a thread that may race a publisher holding the hub lock.
-@Suite struct HubContentionTests {
+@Suite(.timeLimit(.minutes(1))) struct HubContentionTests {
     static let agent = AgentID(host: HostID(rawValue: "t"), local: "a")
 
     @Test(.timeLimit(.minutes(1))) func eventHubUnsubscribeUnderContentionDrains() async {

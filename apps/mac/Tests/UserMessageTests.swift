@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct UserMessageTests {
+@Suite(.timeLimit(.minutes(1))) struct UserMessageTests {
     @Test func accountErrorsHaveTheirOwnTextAndKeepTheDaemonsDetail() {
         let locked = UserMessage.text(for: ProtocolError(code: .accountLocked, message: "main already has a conversation"))
         #expect(locked.hasPrefix("The session's account can't change"))

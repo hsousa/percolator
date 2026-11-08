@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// The daemon's `NotificationPolicy` (#177): the client's transitions, moved; output is `HostNotification` (ids only).
-@Suite struct NotificationPolicyTests {
+@Suite(.timeLimit(.minutes(1))) struct NotificationPolicyTests {
     static let host = HostID(rawValue: "h")
     static let projectID = ProjectID(host: host, local: "p")
 

@@ -272,7 +272,7 @@ private struct Rig {
     }
 }
 
-@Suite struct TerminalServerTests {
+@Suite(.timeLimit(.minutes(2))) struct TerminalServerTests {
     @Test(.timeLimit(.minutes(1)))
     func subscribeReplaysContiguouslyAndLiveContinuesAtReplayEnd() async throws {
         let rig = try await Rig.make()

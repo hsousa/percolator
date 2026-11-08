@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct LimitBannerModelTests {
+@Suite(.timeLimit(.minutes(1))) struct LimitBannerModelTests {
     /// Sunday 2026-10-25 12:50 UTC.
     static let now = Date(timeIntervalSince1970: 1_792_932_600)
     static let locale = Locale(identifier: "en_US")

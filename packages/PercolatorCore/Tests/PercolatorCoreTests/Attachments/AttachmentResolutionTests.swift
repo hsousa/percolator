@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct AttachmentResolutionTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentResolutionTests {
     static let directory = URL(fileURLWithPath: "/home/projects/p/attachments/a")
     static let image = AttachmentInfo(id: AttachmentID(hashing: Data("i".utf8)), name: "shot.png", kind: .image, mimeType: "image/png", size: 9)
     static let file = AttachmentInfo(id: AttachmentID(hashing: Data("f".utf8)), name: "log.txt", kind: .file, mimeType: "text/plain", size: 3)

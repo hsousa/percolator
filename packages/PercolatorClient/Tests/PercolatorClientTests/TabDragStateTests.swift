@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct TabDragStateTests {
+@Suite(.timeLimit(.minutes(1))) struct TabDragStateTests {
     static let geometry = TabDropZoneTests.geo(bottomVisible: false, sideVisible: true)
 
     @Test func startsWithNoTargetOrPointer() {

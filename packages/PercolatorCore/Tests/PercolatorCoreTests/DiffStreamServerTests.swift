@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `diff.subscribe`/`diff.unsubscribe` over a server whose diffs are `HeldDiffs`, so the first `git diff` can be slow.
-@Suite struct DiffStreamServerTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffStreamServerTests {
     static let session = SessionID(host: HostID(rawValue: "t"), local: "s")
     static let target = SessionTarget(sessionID: session)
 

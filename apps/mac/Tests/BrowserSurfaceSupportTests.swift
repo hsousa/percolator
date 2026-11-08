@@ -4,7 +4,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// #323: geometry params, cursors, unhandled-key refeed, layer swaps, backend choice.
-@MainActor @Suite struct BrowserSurfaceSupportTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserSurfaceSupportTests {
     static let tab = BrowserTabID(host: HostID(rawValue: "h"), local: "b")
 
     @Test func geometryFromThePanesScreenRect() {

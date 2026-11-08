@@ -6,7 +6,7 @@ import PercolatorClient
 
 /// The provider surface of a real daemon over its socket (#220): what a client sees in the Welcome, the refusal of an
 /// unknown provider, and the legacy files (conversation keys, cache, project slash commands) read as Claude's.
-@Suite(.serialized) struct DaemonProviderWireTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct DaemonProviderWireTests {
     private struct Rig {
         let temp: TempDir
         let paths: PercolatorPaths

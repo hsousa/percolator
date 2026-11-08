@@ -73,7 +73,7 @@ private final class RootsBox: Sendable {
     func get() -> [SessionID: [SessionRoot]] { roots.withLock { $0 } }
 }
 
-struct PortDiscoveryTests {
+@Suite(.timeLimit(.minutes(1))) struct PortDiscoveryTests {
     private let host = HostID(rawValue: "h")
     private func session(_ name: String) -> SessionID { SessionID(host: host, local: name) }
     private func terminal(_ name: String) -> ServerSource { .terminal(TerminalID(host: host, local: name)) }

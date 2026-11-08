@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct FileWatcherTests {
+@Suite(.timeLimit(.minutes(3))) struct FileWatcherTests {
     @Test func gitInternalsAreIgnoredExceptTheOnesThatMoveTheDiff() {
         #expect(FSEventsWatcher.isRelevant("/w/Sources/A.swift"))
         #expect(FSEventsWatcher.isRelevant("/w/.git/HEAD"))

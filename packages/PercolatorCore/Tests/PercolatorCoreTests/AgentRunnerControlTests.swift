@@ -17,7 +17,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
 
 /// The runner's control channel: the startup `initialize`/`get_settings`, live settings changes, and retiring a process
 /// whose change failed.
-@Suite struct AgentRunnerControlTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunnerControlTests {
     static let agent = AgentRunnerTests.agent
     static let sessionID = "00000000-0000-4000-8000-000000000001"
     static let initializeLine = #"{"request":{"subtype":"initialize"},"request_id":"percolator-ctl-1","type":"control_request"}"#

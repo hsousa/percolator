@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct WindowStateStoreTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct WindowStateStoreTests {
     private func tempFile() -> URL {
         FileManager.default.temporaryDirectory
             .appending(path: "percolator-windows-\(UUID().uuidString)", directoryHint: .isDirectory)

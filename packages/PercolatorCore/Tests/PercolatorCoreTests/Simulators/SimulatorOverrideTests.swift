@@ -2,7 +2,7 @@ import Foundation
 @testable import PercolatorCore
 import Testing
 
-@Suite struct SimulatorOverrideTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorOverrideTests {
     /// A script that prints its arguments, in a fresh temp dir (removed by the caller).
     private static func echoScript() throws -> (dir: URL, script: URL) {
         let dir = FileManager.default.temporaryDirectory.appending(path: "sim-override-\(UUID().uuidString)")

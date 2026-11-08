@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// Per-model weekly windows (`AccountUsage.modelWeekly`, #300) in the host cache.
-@Suite struct HostCacheModelUsageTests {
+@Suite(.timeLimit(.minutes(1))) struct HostCacheModelUsageTests {
     static let t0 = Date(timeIntervalSince1970: 1_792_000_000)
     static let t1 = Date(timeIntervalSince1970: 1_792_000_100)
     static let week = 10080

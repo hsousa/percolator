@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreRemoteConfigTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreRemoteConfigTests {
     nonisolated static let before = RemoteStatus(enabled: false, listening: [], connections: 0)
     nonisolated static let after = RemoteStatus(enabled: true, listening: ["127.0.0.1:7777"], connections: 0, bind: ["127.0.0.1"], port: 7777)
     nonisolated static let interface = RemoteInterface(name: "en0", address: "192.168.1.5", label: "Wi-Fi", kind: .wifi)

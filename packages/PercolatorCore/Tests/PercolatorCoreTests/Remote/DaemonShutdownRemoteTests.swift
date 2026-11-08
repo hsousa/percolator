@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct DaemonShutdownRemoteTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonShutdownRemoteTests {
     @Test func aPairedRemoteDeviceCannotStopTheDaemon() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()

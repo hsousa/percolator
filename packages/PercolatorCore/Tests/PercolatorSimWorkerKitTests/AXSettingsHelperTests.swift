@@ -70,7 +70,7 @@ private func makeHelper(_ runner: FakeRunner, dir: URL = makeDir(), source: Stri
 
 private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
 
-@Suite struct AXSettingsHelperTests {
+@Suite(.timeLimit(.minutes(1))) struct AXSettingsHelperTests {
     @Test func firstCallCompilesSecondHitsCache() async throws {
         let runner = FakeRunner()
         let helper = makeHelper(runner)
@@ -475,7 +475,7 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
     }
 }
 
-@Suite struct ProcessCommandRunnerTests {
+@Suite(.timeLimit(.minutes(1))) struct ProcessCommandRunnerTests {
     @Test func runsWithOnlyDeveloperDirInEnvironment() async throws {
         let runner = ProcessCommandRunner(developerDir: { "/dev/dir" })
         let result = try await runner.run("/usr/bin/env", [], timeout: .seconds(10))

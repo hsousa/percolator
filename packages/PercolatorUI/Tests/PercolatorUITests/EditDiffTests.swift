@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorUI
 
-@Suite struct EditDiffTests {
+@Suite(.timeLimit(.minutes(1))) struct EditDiffTests {
     @Test func marksChangedLinesAndKeepsContext() {
         let lines = EditDiff.lines(old: "a\nb\nc", new: "a\nx\nc")
         #expect(lines == [

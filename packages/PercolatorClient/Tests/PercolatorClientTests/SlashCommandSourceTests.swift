@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorClient
 
-@Suite struct SlashCommandSourceTests {
+@Suite(.timeLimit(.minutes(1))) struct SlashCommandSourceTests {
     @Test func theAgentsListAndTheProjectsAreUnitedInOrderWithoutDuplicates() {
         let known = SlashCommandSource.known(live: ["b", "a"], project: ["a", "c", "b", "d"], host: ["h"])
         #expect(known == ["b", "a", "c", "d"])

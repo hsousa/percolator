@@ -7,7 +7,7 @@ import SwiftUI
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct TabDropOverlayTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TabDropOverlayTests {
     @Test func firstShowFadesInMovesSlideAndHideFadesOut() {
         #expect(TabDropMotion.change(from: Int?.none, to: 1) == .appear)
         #expect(TabDropMotion.change(from: 1, to: 2) == .slide)

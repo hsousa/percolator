@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorUI
 
 /// `ProjectIconImages`: decoded tile images keyed by project and token, undecodable bytes remembered (#133).
-@MainActor @Suite struct ProjectIconImagesTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ProjectIconImagesTests {
     /// A real 2x2 PNG.
     static let png: Data = {
         let rep = NSBitmapImageRep(

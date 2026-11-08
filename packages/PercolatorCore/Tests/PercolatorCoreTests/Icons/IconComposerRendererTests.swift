@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `IconComposerRenderer`: an Icon Composer `.icon` bundle to a 1024 px PNG (#133).
-@Suite struct IconComposerRendererTests {
+@Suite(.timeLimit(.minutes(1))) struct IconComposerRendererTests {
     /// `resources/Percolator.icon/icon.json` of this repo.
     static let percolatorJSON = """
     {

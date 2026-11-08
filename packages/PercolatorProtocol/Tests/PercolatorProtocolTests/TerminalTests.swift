@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct TerminalTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalTests {
     static let host = HostID(rawValue: "studio")
     static let date = Date(timeIntervalSince1970: 1_792_000_000)
     static let terminalID = TerminalID(host: host, local: "t1")

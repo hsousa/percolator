@@ -6,7 +6,7 @@ import Testing
 /// Codex's side of the percolator MCP server (#258): `-c mcp_servers.percolator.*` overrides, TOML-encoded. Verified
 /// against codex-cli 0.166.0: `codex mcp get percolator --json` and a live `codex app-server` (`mcpServerStatus/list`)
 /// read these exact overrides and start the server.
-@Suite struct CodexMcpTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexMcpTests {
     let provider = CodexProvider()
 
     private func config() throws -> ResolvedConfig {

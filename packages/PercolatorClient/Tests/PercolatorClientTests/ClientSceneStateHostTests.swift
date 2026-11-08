@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct ClientSceneStateHostTests {
+@Suite(.timeLimit(.minutes(1))) struct ClientSceneStateHostTests {
     static let session = Fixtures.session("main", in: Fixtures.project())
     static let h1 = HostRef.remote("h-0a1b2c3d")
     static let h2 = HostRef.remote("h-ffffffff")

@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorUI
 
-@Suite struct RowHeightCacheTests {
+@Suite(.timeLimit(.minutes(1))) struct RowHeightCacheTests {
     private func item(_ id: String = "a", _ body: String = "x") -> TranscriptItem {
         .row(.text(id: id, text: body, isStreaming: false))
     }

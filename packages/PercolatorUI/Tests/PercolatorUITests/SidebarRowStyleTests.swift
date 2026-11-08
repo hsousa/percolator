@@ -7,7 +7,7 @@ import Testing
 
 /// The sidebar row's pure style and timing seams: colours, weight, dimming, `+` visibility, the spinner's pause and the
 /// elapsed-time schedule.
-struct SidebarRowStyleTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarRowStyleTests {
     // MARK: Selection
 
     @Test(arguments: [

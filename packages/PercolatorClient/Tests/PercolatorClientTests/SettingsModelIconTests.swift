@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct SettingsModelIconTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SettingsModelIconTests {
     private func connected(_ project: Project, _ handler: @escaping @Sendable (Request) -> Response) async -> (DaemonStore, ScriptedLink) {
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project]), responder: handler)
         let connector = ScriptedConnector()

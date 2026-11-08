@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorClient
 
 /// Edge paths of `HostRegistry`: unreadable and partly bad files, failed saves, read-only mode, input validation.
-@MainActor @Suite struct HostRegistryRobustnessTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostRegistryRobustnessTests {
     private let url = URL(string: "wss://mac.example.com/percolator")!
     private let key = Data(repeating: 7, count: 32).base64EncodedString()
 

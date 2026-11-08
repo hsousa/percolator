@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct NotificationEventTests {
+@Suite(.timeLimit(.minutes(1))) struct NotificationEventTests {
     static let host = HostID(rawValue: "h")
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/", isGitRepository: false)
     static let agent = AgentID(host: host, local: "a")

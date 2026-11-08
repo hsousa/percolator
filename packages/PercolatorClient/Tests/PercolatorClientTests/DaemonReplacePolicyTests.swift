@@ -2,7 +2,7 @@ import Testing
 import PercolatorProtocol
 import PercolatorClient
 
-@Suite struct DaemonReplacePolicyTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonReplacePolicyTests {
     private func details(protocol version: Int, terminals: Int?, agents: Int?) -> VersionMismatch {
         VersionMismatch(daemonVersion: "0.1.0", protocolVersion: version, runningTerminals: terminals, busyAgents: agents)
     }

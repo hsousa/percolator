@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct PortTunnelWireTests {
+@Suite(.timeLimit(.minutes(1))) struct PortTunnelWireTests {
     private func encoded<T: Encodable>(_ value: T) throws -> String {
         String(decoding: try PercolatorJSON.encoder().encode(value), as: UTF8.self)
     }

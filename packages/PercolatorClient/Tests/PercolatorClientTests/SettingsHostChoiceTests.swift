@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorClient
 
-@Suite struct SettingsHostChoiceTests {
+@Suite(.timeLimit(.minutes(1))) struct SettingsHostChoiceTests {
     static let a = HostRef.remote("h-a")
     static let b = HostRef.remote("h-b")
 

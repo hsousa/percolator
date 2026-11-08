@@ -126,7 +126,7 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
     return !process.isRunning
 }
 
-@Suite(.serialized) struct SlotMonitorTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct SlotMonitorTests {
     @Test(.timeLimit(.minutes(1)))
     func subscribeAnswersWithTheQueueNowMappedToSessions() async throws {
         let rig = try await SlotRig.make()

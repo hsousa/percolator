@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct FrameTests {
+@Suite(.timeLimit(.minutes(1))) struct FrameTests {
     @Test func encodesLengthKindAndPayload() throws {
         let data = try FrameCodec.encode(Frame(kind: .data, payload: Data([0xAA, 0xBB])))
         #expect(Array(data) == [0x00, 0x00, 0x00, 0x03, 0x01, 0xAA, 0xBB])

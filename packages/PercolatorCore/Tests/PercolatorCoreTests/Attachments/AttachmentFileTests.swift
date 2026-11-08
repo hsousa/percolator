@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct AttachmentFileTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentFileTests {
     static func png(width: Int = 4, height: Int = 4) -> Data {
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!

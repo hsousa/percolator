@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct RemoteConfigWriterTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteConfigWriterTests {
     private let remote = ResolvedRemote(enabled: true, bind: ["127.0.0.1", "::1"], port: 8123, invitationOnly: true)
 
     private func object(_ url: URL) throws -> [String: Any] {

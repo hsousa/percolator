@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorClient
 
-@Suite struct BrowserURLTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserURLTests {
     private func normalized(_ input: String) -> String? { BrowserURL.normalize(input)?.absoluteString }
 
     @Test func aSchemeIsKeptForWebAddressesOnly() {

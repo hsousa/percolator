@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct TrustCenterTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TrustCenterTests {
     nonisolated static let project = Fixtures.project()
     nonisolated static func status(_ state: TrustState, hash: String? = "h1") -> ProjectTrustStatus {
         ProjectTrustStatus(

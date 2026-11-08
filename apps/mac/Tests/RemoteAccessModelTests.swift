@@ -23,7 +23,7 @@ private enum R {
     }
 }
 
-@Suite struct RemoteAccessModelTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteAccessModelTests {
     // MARK: Lockout confirmation
 
     @Test(arguments: [RemoteAccessModel.Change.disable, .port, .address, .invitationOnly])
@@ -312,7 +312,7 @@ private enum R {
 
 // MARK: - Invitation sheet
 
-@Suite struct InvitationSheetModelTests {
+@Suite(.timeLimit(.minutes(1))) struct InvitationSheetModelTests {
     static let t0 = Date(timeIntervalSince1970: 1_000_000)
     static let device = Device(id: "d-1", name: "iPhone", publicKey: "k", addedAt: t0)
 
@@ -516,7 +516,7 @@ private struct ConfigConnector: DaemonConnecting {
     func connect() async throws -> any DaemonLink { link }
 }
 
-@MainActor @Suite struct RemoteAccessFlowTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct RemoteAccessFlowTests {
     private func connected(_ link: ConfigLink) async throws -> DaemonStore {
         let store = DaemonStore(connector: ConfigConnector(link: link))
         store.start()
@@ -735,7 +735,7 @@ private struct ConfigConnector: DaemonConnecting {
 
 // MARK: - Pair sheet flow
 
-@MainActor @Suite struct PairingFlowTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PairingFlowTests {
     private func connected(_ link: ConfigLink) async throws -> DaemonStore {
         let store = DaemonStore(connector: ConfigConnector(link: link))
         store.start()

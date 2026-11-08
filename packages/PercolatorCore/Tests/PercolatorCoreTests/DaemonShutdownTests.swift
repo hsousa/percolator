@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct DaemonShutdownTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonShutdownTests {
     func handler(_ f: ManagerFixture, shutdown: ShutdownRequests?) -> RequestHandler {
         RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test, shutdown: shutdown)
     }

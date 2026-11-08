@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@Suite struct TabMoveMenuTests {
+@Suite(.timeLimit(.minutes(1))) struct TabMoveMenuTests {
     static let terminal = Surface.terminal(TerminalID(host: HostID(rawValue: "h"), local: "1"))
     static let layout = SessionLayout(main: [.home, .diff], bottom: [terminal], side: [.files])
 

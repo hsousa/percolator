@@ -60,7 +60,7 @@ private struct OneLinkConnector: DaemonConnecting {
     func connect() async throws -> any DaemonLink { link }
 }
 
-@MainActor @Suite struct TrustOrderingTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TrustOrderingTests {
     private func make() async -> (TrustCenter, DaemonStore, OvertakenLink) {
         let link = OvertakenLink(welcome: Fixtures.welcome(projects: [TrustCenterTests.project], seq: 1))
         let store = DaemonStore(connector: OneLinkConnector(link: link))

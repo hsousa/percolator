@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ControlChannelTests {
+@Suite(.timeLimit(.minutes(1))) struct ControlChannelTests {
     @Test(.timeLimit(.minutes(1)))
     func anAnswerBeforeTheAwaitIsKept() async {
         let channel = ControlChannel(clock: ManualClock())

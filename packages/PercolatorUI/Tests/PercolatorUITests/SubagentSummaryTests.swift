@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct SubagentSummaryTests {
+@Suite(.timeLimit(.minutes(1))) struct SubagentSummaryTests {
     static func tool(children: [TranscriptRow], result: Bool) -> ToolRow {
         ToolRow(id: "t", name: "Task", input: .object(["description": .string("code-reviewer"), "subagent_type": .string("code-reviewer")]),
                 result: result ? ToolResult(toolUseID: "t", content: "ok", isError: false, truncated: false) : nil, children: children)

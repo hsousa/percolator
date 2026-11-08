@@ -7,7 +7,7 @@ import Testing
 /// Who a Codex account is signed in as (`AccountService.refresh` → `AgentProvider.readIdentity` → `account/read` on a
 /// short-lived app-server under the account's `CODEX_HOME`), the System Codex account's state, and the sign-in probe
 /// routed by the account's provider. Claude's `claude auth status` never runs for a Codex account.
-@Suite struct CodexIdentityTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexIdentityTests {
     struct Rig {
         let f: ManagerFixture
         let codex: FakeCodex

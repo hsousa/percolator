@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct TerminalLaunchAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalLaunchAccountTests {
     private func config(_ json: String) throws -> ResolvedConfig {
         ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(json.utf8)))
     }

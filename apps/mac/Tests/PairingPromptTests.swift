@@ -69,7 +69,7 @@ enum PairingFixtures {
 
 // MARK: - Prompt state (which pairing is shown, and in which window)
 
-@MainActor @Suite struct PairingPromptStateTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PairingPromptStateTests {
     typealias P = PairingFixtures
 
     @Test func thePromptFollowsThePendingPairing() {
@@ -201,7 +201,7 @@ enum PairingFixtures {
 
 // MARK: - The window's one sheet
 
-@MainActor @Suite struct WindowSheetTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct WindowSheetTests {
     static let project = ProjectID(host: HostID(rawValue: "mac"), local: "p")
     static let review = SceneModel.TrustReview(
         status: ProjectTrustStatus(projectID: project, state: .untrusted, hash: "h", items: [])
@@ -256,7 +256,7 @@ enum PairingFixtures {
 
 // MARK: - The sheet's model
 
-@MainActor @Suite struct PairingPromptModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PairingPromptModelTests {
     typealias P = PairingFixtures
 
     @MainActor final class Rig {
@@ -394,7 +394,7 @@ enum PairingFixtures {
 
 // MARK: - Notifications
 
-@MainActor @Suite struct PairingNotifierTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PairingNotifierTests {
     typealias P = PairingFixtures
 
     @MainActor final class Rig {

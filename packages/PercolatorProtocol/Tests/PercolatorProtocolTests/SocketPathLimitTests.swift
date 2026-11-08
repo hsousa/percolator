@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct SocketPathLimitTests {
+@Suite(.timeLimit(.minutes(1))) struct SocketPathLimitTests {
     @Test func limitIsSunPathMinusNul() {
         #expect(PercolatorHome.maxSocketPathBytes == 103)
     }

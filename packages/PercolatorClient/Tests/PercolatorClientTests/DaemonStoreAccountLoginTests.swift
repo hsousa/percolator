@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreAccountLoginTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreAccountLoginTests {
     nonisolated static let link = "https://claude.ai/oauth/authorize?code=true&state=s"
 
     private func connected(_ responder: @escaping @Sendable (Request) -> Response) async -> (DaemonStore, ScriptedLink) {

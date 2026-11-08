@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 @MainActor
-@Suite struct SlotQueueTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotQueueTests {
     typealias T = SlotStatusTests
 
     static func snap(_ revision: UInt64, jobs: [SlotJob] = []) -> SlotSnapshot {

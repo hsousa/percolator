@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TranscriptItemDiffTests {
+@Suite(.timeLimit(.minutes(1))) struct TranscriptItemDiffTests {
     private func text(_ id: String, _ body: String = "x", streaming: Bool = false) -> TranscriptItem {
         .row(.text(id: id, text: body, isStreaming: streaming))
     }

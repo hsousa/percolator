@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct MenuBarSupervisorTests {
+@Suite(.timeLimit(.minutes(1))) struct MenuBarSupervisorTests {
     /// A stand-in helper app executable driven through files in `directory`.
     struct FakeHelper {
         let directory: URL

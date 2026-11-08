@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorClient
 
-@Suite struct RemoteLoopbackRewriteTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteLoopbackRewriteTests {
     private let rewrite = RemoteLoopbackRewrite(forwards: [3000: 55000, 80: 55001, 443: 55002, 5173: 55003, 65535: 55004])
 
     private func forwarded(_ text: String) -> String? { rewrite.forwarded(URL(string: text)!)?.absoluteString }

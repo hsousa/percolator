@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// `session.setAccount` with `restart` (#140): switching a started session's account clears every started agent like `/clear`
 /// and re-pins, in one operation guard hold.
-@Suite struct SwitchAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct SwitchAccountTests {
     /// What a refused switch must leave alone.
     private struct Pinned: Equatable {
         var accountID: AccountID?

@@ -46,7 +46,7 @@ actor LateHostCache: HostCaching {
     }
 }
 
-@Suite struct HostCacheStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct HostCacheStoreTests {
     static let t0 = Date(timeIntervalSince1970: 1_792_000_000)
     static let t1 = Date(timeIntervalSince1970: 1_792_000_100)
 

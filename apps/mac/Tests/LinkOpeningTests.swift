@@ -6,7 +6,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// Where a clicked link goes (#256): the pure decision over the session at click time.
-@Suite struct LinkOpeningTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkOpeningTests {
     static let host = HostID(rawValue: "h")
     static let tab = BrowserTabID(host: host, local: "b1")
     static let page = URL(string: "http://127.0.0.1:8080/docs")!
@@ -84,7 +84,7 @@ import Testing
 }
 
 /// `WorkspaceActions.openLink` against a fake daemon: what it sends and what the window selects.
-@MainActor @Suite struct LinkOpeningActionTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct LinkOpeningActionTests {
     typealias T = LinkOpeningTests
     nonisolated static let opened = BrowserTabID(host: T.host, local: "new")
 

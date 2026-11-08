@@ -1,7 +1,7 @@
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct FullDiskAccessNoticeTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct FullDiskAccessNoticeTests {
     @Test func saysNothingWhenGranted() {
         #expect(FullDiskAccessNotice.make(fullDiskAccess: true, isConnected: true, hostName: "Studio", appName: "Percolator") == nil)
     }

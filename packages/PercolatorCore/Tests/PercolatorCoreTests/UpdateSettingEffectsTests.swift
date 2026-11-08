@@ -5,7 +5,7 @@ import Testing
 
 /// What a `project.updateSetting` write does beyond the files: trust re-pin, the exclude entry, the migration fallback
 /// flush, agent reconciles and the upsert it publishes (#248).
-@Suite struct UpdateSettingEffectsTests {
+@Suite(.timeLimit(.minutes(1))) struct UpdateSettingEffectsTests {
     // MARK: Trust re-pin
 
     /// A project whose `.percolator.json` asks for `plan` (a gated item), with the trust state the test wants.

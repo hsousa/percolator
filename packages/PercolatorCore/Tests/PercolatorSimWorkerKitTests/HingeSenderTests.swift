@@ -12,7 +12,7 @@ private final class Recorder: @unchecked Sendable {
     var sleepDeadlines: [ContinuousClock.Instant] { lock.withLock { sleeps } }
 }
 
-@Suite struct HingeSenderTests {
+@Suite(.timeLimit(.minutes(1))) struct HingeSenderTests {
     private func sweeper(_ recorder: Recorder, origin: ContinuousClock.Instant) -> HingeSweeper {
         HingeSweeper(now: { origin }, sleepUntil: { recorder.slept($0) })
     }

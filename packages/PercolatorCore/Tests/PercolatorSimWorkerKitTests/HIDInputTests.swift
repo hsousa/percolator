@@ -112,7 +112,7 @@ private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
 
 private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 && abs(a.y - b.y) < 1e-9 }
 
-@Suite struct CoordinateMapperTests {
+@Suite(.timeLimit(.minutes(1))) struct CoordinateMapperTests {
     private let size = CGSize(width: 100, height: 200)
 
     /// (displayed x, y) → portrait screen point, per orientation: corners and centre.
@@ -146,7 +146,7 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
     }
 }
 
-@Suite struct DeviceOrientationTests {
+@Suite(.timeLimit(.minutes(1))) struct DeviceOrientationTests {
     @Test func rotateRightCyclesClockwiseAndWraps() {
         var orientation = DeviceOrientation.portrait
         var seen: [Int] = []
@@ -170,7 +170,7 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
     }
 }
 
-@Suite struct HIDDeadlineTests {
+@Suite(.timeLimit(.minutes(1))) struct HIDDeadlineTests {
     @Test func standardDeadlinesPerKind() {
         let standard = HIDDeadlines.standard
         #expect(standard.timeout(for: .touch(.down, x: 0, y: 0, pointer: 0)) == .seconds(3))
@@ -190,7 +190,7 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
     }
 }
 
-@Suite struct HIDOpTests {
+@Suite(.timeLimit(.minutes(1))) struct HIDOpTests {
     @Test func touchPhasesSendMappedEventsInOrder() async {
         let provider = FakeHIDProvider()
         let ops = table(provider)
@@ -402,7 +402,7 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
 }
 
 /// Ordering and abandonment: what reaches the transport after timeouts, cancels and pipelined callers.
-@Suite struct HIDDeliveryTests {
+@Suite(.timeLimit(.minutes(1))) struct HIDDeliveryTests {
     @Test func pipelinedOpsReachTheTransportInArrivalOrder() async throws {
         let transport = FakeTransport()
         let controller = HIDController(provider: FakeHIDProvider(transport: transport), developerDir: LazyString { "/dev" },

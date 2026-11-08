@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ClaudeAdapterTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeAdapterTests {
     func events(_ outputs: [ProviderOutput]) -> [AgentEvent] {
         outputs.compactMap {
             switch $0 {

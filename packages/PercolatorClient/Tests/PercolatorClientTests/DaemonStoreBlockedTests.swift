@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreBlockedTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreBlockedTests {
     private static let mismatch = RemoteTrustError.hostKeyMismatch(expected: "old", actual: "new")
 
     private func isBlocked(_ store: DaemonStore) -> Bool {

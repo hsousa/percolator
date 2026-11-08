@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct ModelsTests {
+@Suite(.timeLimit(.minutes(1))) struct ModelsTests {
     static let host = HostID(rawValue: "studio")
     static let date = Date(timeIntervalSince1970: 1_792_000_000)
 
@@ -229,7 +229,7 @@ import Testing
     }
 }
 
-@Test func unknownErrorCodeDecodesAsInternalError() throws {
+@Test(.timeLimit(.minutes(1))) func unknownErrorCodeDecodesAsInternalError() throws {
     let json = Data(#"{"code":"from-the-future","message":"m"}"#.utf8)
     let error = try PercolatorJSON.decoder().decode(ProtocolError.self, from: json)
     #expect(error == ProtocolError(code: .internalError, message: "m"))

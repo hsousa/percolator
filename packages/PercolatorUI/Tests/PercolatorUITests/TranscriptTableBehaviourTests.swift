@@ -9,7 +9,7 @@ import Testing
 /// Following, Jump to latest, Load earlier and context changes in the macOS transcript table, on screen (the
 /// `TranscriptRenderTests` harness).
 @MainActor
-@Suite(.serialized) struct TranscriptTableBehaviourTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptTableBehaviourTests {
     typealias Probe = TranscriptRenderTests.Probe
     typealias Model = TranscriptRenderTests.Model
 

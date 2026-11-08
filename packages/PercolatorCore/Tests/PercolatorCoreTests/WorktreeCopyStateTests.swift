@@ -4,7 +4,7 @@ import Testing
 
 /// The source's uncommitted state copied into a fork's new worktree (#147): the tracked diff against HEAD (staged and
 /// unstaged, binary included) and untracked files that aren't ignored.
-@Suite struct WorktreeCopyStateTests {
+@Suite(.timeLimit(.minutes(1))) struct WorktreeCopyStateTests {
     let service = WorktreeService()
 
     /// A repo (committed `README.md`, `.gitignore` ignoring `*.log`, `data.bin`, `latin1.txt`, `gone.txt`) and a new

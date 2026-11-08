@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorClient
 
-@Suite struct ProviderDisplayTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderDisplayTests {
     static let codex = ProviderID("codex")
 
     @Test func effectiveClaudeBuiltInForNilUnreportedAndUnavailable() {

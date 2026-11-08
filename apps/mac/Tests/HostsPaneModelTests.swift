@@ -32,7 +32,7 @@ struct NoAccessConnector: DaemonConnecting {
 
 // MARK: - Formatting
 
-@MainActor @Suite struct HostsPaneModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostsPaneModelTests {
     typealias F = HostScopeFixtures
 
     @Test func noRemoteHostsIsTheEmptyState() {
@@ -200,7 +200,7 @@ struct NoAccessConnector: DaemonConnecting {
 
 // MARK: - Remove, re-trust and the edit request
 
-@MainActor @Suite struct HostsPaneFlowTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostsPaneFlowTests {
     typealias F = HostScopeFixtures
 
     @Test func cancellingRemoveKeepsTheHost() throws {
@@ -354,7 +354,7 @@ struct NoAccessConnector: DaemonConnecting {
 
 // MARK: - Editing a host
 
-@MainActor @Suite struct HostEditModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostEditModelTests {
     typealias F = HostScopeFixtures
 
     @Test func theFormStartsFromTheHost() throws {

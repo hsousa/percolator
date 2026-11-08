@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorClient
 
-@Suite struct ProviderBadgeTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderBadgeTests {
     static let codex = ProviderID("codex")
     static let host = HostID(rawValue: "h")
 

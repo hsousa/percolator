@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Prompts sent during a turn queue, and each successful turn starts the next (#148).
-@Suite struct QueuedPromptDispatchTests {
+@Suite(.timeLimit(.minutes(1))) struct QueuedPromptDispatchTests {
     /// A first turn that runs until `r1` exists, then answers "one"; each later prompt gets its own reply ("two", "three",
     /// ...), a turn held until `r<n>` exists where `holds` lists it.
     private static func scenario(replies: [String] = ["two", "three", "four"], holds: Set<Int> = []) -> [String] {

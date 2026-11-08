@@ -3,7 +3,7 @@ import Slots
 import Testing
 
 /// `--max-run` / `--max-idle` parsing (flag > env > default, `0` disables) and the pure strings of the 124 kills and `status`.
-@Suite struct RunLimitsTests {
+@Suite(.timeLimit(.minutes(1))) struct RunLimitsTests {
     func run(_ args: [String], _ environment: [String: String] = [:]) throws -> RunOptions {
         guard case .run(let options) = try CLIParse.parse(args, environment: environment) else { throw UsageError("not run") }
         return options

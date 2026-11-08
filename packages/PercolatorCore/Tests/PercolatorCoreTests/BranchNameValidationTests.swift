@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct BranchNameValidationTests {
+@Suite(.timeLimit(.minutes(1))) struct BranchNameValidationTests {
     private func create(_ f: ManagerFixture, _ project: Project, branch: String?) async throws -> Session {
         try await f.manager.createSession(
             SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: .newWorktree(branch: branch, baseRef: nil))

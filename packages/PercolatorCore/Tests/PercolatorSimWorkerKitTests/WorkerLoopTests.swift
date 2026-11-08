@@ -52,7 +52,7 @@ private func runLoop(
     return LoopResult(lines: lines, logs: logs.all)
 }
 
-struct WorkerLoopTests {
+@Suite(.timeLimit(.minutes(1))) struct WorkerLoopTests {
     @Test(.timeLimit(.minutes(1)))
     func echoesARequestAsOneReplyLine() async throws {
         let out = try await runLoop(Data(#"{"id":7,"op":"hello","udid":"u","args":{}}"#.utf8 + [0x0A]))
@@ -224,7 +224,7 @@ struct WorkerLoopTests {
     }
 }
 
-struct LineSplitterTests {
+@Suite(.timeLimit(.minutes(1))) struct LineSplitterTests {
     @Test func splitsAcrossChunkBoundaries() {
         var splitter = LineSplitter(maxLineBytes: 100)
         #expect(splitter.feed(Data("ab".utf8)).isEmpty)
@@ -265,7 +265,7 @@ private final class Counter: @unchecked Sendable {
     var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
 
-struct WorkerOpTableTests {
+@Suite(.timeLimit(.minutes(1))) struct WorkerOpTableTests {
     private func table(loader: @escaping @Sendable () -> LoadedFrameworks? = { nil }) -> WorkerOpTable {
         WorkerOpTable(developerDir: "/Applications/Xcode.app/Contents/Developer", loader: loader)
     }
@@ -345,7 +345,7 @@ struct WorkerOpTableTests {
     }
 }
 
-struct ReplyWriterTests {
+@Suite(.timeLimit(.minutes(1))) struct ReplyWriterTests {
     @Test func aPoseEventIsOneIdlessLineWithTheWireShape() throws {
         let pipe = Pipe()
         let writer = ReplyWriter(pipe.fileHandleForWriting)

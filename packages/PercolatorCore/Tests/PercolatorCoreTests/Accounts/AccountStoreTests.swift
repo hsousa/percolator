@@ -28,7 +28,7 @@ struct AccountFixture {
     func cleanup() { try? FileManager.default.removeItem(at: base) }
 }
 
-@Suite struct AccountStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountStoreTests {
     @Test func registryRoundTripsAcrossInstances() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         let a = f.store()
@@ -315,7 +315,7 @@ struct AccountFixture {
     }
 }
 
-@Suite struct AccountListOrderTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountListOrderTests {
     @Test func listSortsByLabelIgnoringCase() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         let s = f.store(); try await s.load()

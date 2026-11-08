@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `PERCOLATOR_TEST_PROVIDERS` (#222): a DEBUG-only second provider for UI tests.
-@Suite struct DaemonProviderSeamTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonProviderSeamTests {
     private func ids(_ raw: String?, debug: Bool = true) -> [String] {
         var environment: [String: String] = [:]
         if let raw { environment["PERCOLATOR_TEST_PROVIDERS"] = raw }

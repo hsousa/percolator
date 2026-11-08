@@ -5,7 +5,7 @@ import Testing
 import UniformTypeIdentifiers
 @testable import PercolatorCore
 
-@Suite struct ImageNormalizerTests {
+@Suite(.timeLimit(.minutes(1))) struct ImageNormalizerTests {
     static func image(width: Int, height: Int, alpha: Bool, noise: Bool) -> CGImage {
         let info = alpha ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,

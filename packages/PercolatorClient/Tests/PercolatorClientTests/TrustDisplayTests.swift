@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorClient
 
-@Suite struct TrustDisplayTests {
+@Suite(.timeLimit(.minutes(1))) struct TrustDisplayTests {
     @Test func plainTextIsUnchanged() {
         #expect(TrustDisplay.visible("make -j4 && echo \"hi\"") == "make -j4 && echo \"hi\"")
         #expect(TrustDisplay.visible("héllo wörld 日本") == "héllo wörld 日本")

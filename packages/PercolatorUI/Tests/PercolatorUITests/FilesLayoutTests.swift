@@ -10,7 +10,7 @@ import Testing
 /// The Files surface laid out off screen: the tree stays a 260 pt sidebar, the preview fills the rest, and a long line
 /// widens the text (scrolled horizontally, not wrapped) up to the `maxLineLength` cut.
 @MainActor
-@Suite(.serialized) struct FilesLayoutTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct FilesLayoutTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
     static let longLine = String(repeating: "let value = compute(input) ", count: 12)
 

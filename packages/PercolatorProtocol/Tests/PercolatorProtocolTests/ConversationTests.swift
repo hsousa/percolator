@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct ConversationTests {
+@Suite(.timeLimit(.minutes(1))) struct ConversationTests {
     func folded(_ events: [AgentEvent]) -> Conversation {
         var conversation = Conversation()
         for event in events { conversation.apply(event) }

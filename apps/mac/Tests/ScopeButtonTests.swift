@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct ScopeButtonTests {
+@Suite(.timeLimit(.minutes(1))) struct ScopeButtonTests {
     private static func settings(_ entry: ProjectSettingEntry, key: ProjectSettingKey = .model, git: Bool = true) -> ProjectSettings {
         ProjectSettings(entries: [key: entry], sharedAvailable: git)
     }

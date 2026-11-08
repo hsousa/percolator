@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct StateStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct StateStoreTests {
     static let host = HostID(rawValue: "test")
 
     func makeSession(_ local: String, project: ProjectID, at seconds: TimeInterval) -> Session {

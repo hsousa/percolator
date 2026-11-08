@@ -120,7 +120,7 @@ final class ProbedConfigurations: Sendable {
     var all: [ProcessConfiguration] { configurations.withLock { $0 } }
 }
 
-@Suite struct ProviderCallSiteTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderCallSiteTests {
     static let model = ModelInfo(value: "stub-model", resolvedModel: "stub-model-1", displayName: "Stub", effortLevels: [])
     // swiftlint:disable:next force_try
     static let emptyConfig = ResolvedConfig(try! JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))

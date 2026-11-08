@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct UpdatePolicyTests {
+@Suite(.timeLimit(.minutes(1))) struct UpdatePolicyTests {
     private static let feed = "https://percolator.updates.butitworks.com/appcast.xml"
     private static let key = "pfIShU4dEXqPd5ObYNfDBiQWcXozk7estwzTnF9BamQ="
 

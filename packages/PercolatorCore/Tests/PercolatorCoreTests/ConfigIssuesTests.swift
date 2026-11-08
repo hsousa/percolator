@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorCore
 
 /// Config files that exist but can't be read, unknown keys in nested tables, and the log of issues (#36).
-@Suite struct ConfigIssuesTests {
+@Suite(.timeLimit(.minutes(1))) struct ConfigIssuesTests {
     typealias Fixture = ConfigTests.Fixture
 
     // MARK: Unreadable files

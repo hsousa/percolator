@@ -3,7 +3,7 @@ import Testing
 @testable import Percolator_Dev
 
 @MainActor
-struct HostSettingEditorTests {
+@Suite(.timeLimit(.minutes(1))) struct HostSettingEditorTests {
     private final class Recorder: @unchecked Sendable {
         var keys: [String] = []
         var values: [HostSettingValue] = []

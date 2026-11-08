@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreClearTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreClearTests {
     private func connected(_ welcome: Welcome, _ handler: @escaping @Sendable (Request) -> Response) async -> (DaemonStore, ScriptedLink) {
         let link = ScriptedLink(welcome: welcome, responder: handler)
         let connector = ScriptedConnector()

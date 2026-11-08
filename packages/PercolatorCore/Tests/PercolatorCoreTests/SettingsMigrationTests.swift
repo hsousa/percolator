@@ -5,7 +5,7 @@ import Testing
 
 /// Startup migration (#248): an older daemon's `Project.tint`/`agentDefaults` move to the User layer
 /// (`.percolator.local.json`, or `Project.userSettings` outside git or when the file can't be written).
-@Suite struct SettingsMigrationTests {
+@Suite(.timeLimit(.minutes(2))) struct SettingsMigrationTests {
     /// A daemon home with one project, written the way an older daemon left it.
     struct Legacy {
         let temp: TempDir

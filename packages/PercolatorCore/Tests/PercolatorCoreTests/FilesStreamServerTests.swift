@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `files.subscribe`/`files.unsubscribe` over a server whose files are `HeldFiles`.
-@Suite struct FilesStreamServerTests {
+@Suite(.timeLimit(.minutes(1))) struct FilesStreamServerTests {
     static let session = SessionID(host: HostID(rawValue: "t"), local: "s")
     static let target = SessionTarget(sessionID: session)
 

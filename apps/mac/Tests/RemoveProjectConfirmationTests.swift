@@ -5,7 +5,7 @@ import Testing
 
 private let tail = "Archived history is deleted. The folder stays on disk."
 
-@Suite @MainActor struct RemoveProjectConfirmationTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor struct RemoveProjectConfirmationTests {
     static let host = HostID(rawValue: "h")
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/r/demo", isGitRepository: true)
 

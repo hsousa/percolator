@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct ConversationWireTests {
+@Suite(.timeLimit(.minutes(1))) struct ConversationWireTests {
     static let agent = AgentID(host: HostID(rawValue: "studio"), local: "a1")
     static func user(_ id: String) -> ConversationItem { .user(UserMessage(id: id, text: id, parentToolUseID: nil)) }
 

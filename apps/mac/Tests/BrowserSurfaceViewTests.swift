@@ -46,7 +46,7 @@ private final class TestWindow: NSWindow {
 }
 
 /// #323: the surface hosts the tab's context through `CALayerHost`, swaps it without a blank and clears it.
-@MainActor @Suite struct BrowserSurfaceViewTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserSurfaceViewTests {
     static let host = HostID(rawValue: "h")
     static let key = BrowserTabKey(session: SessionID(host: host, local: "s"), tab: BrowserTabID(host: host, local: "b"))
 

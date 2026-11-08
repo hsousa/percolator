@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorClient
 @testable import PercolatorCore
 
-@Suite(.serialized) struct HandoffIntegrationTests {
+@Suite(.serialized, .timeLimit(.minutes(2))) struct HandoffIntegrationTests {
     @Test(.timeLimit(.minutes(2)))
     func aHandoffSurvivesACleanDaemonRestartAndTheTuiComesBack() async throws {
         let temp = try TempDir()

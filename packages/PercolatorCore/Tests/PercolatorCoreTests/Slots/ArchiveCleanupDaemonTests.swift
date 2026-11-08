@@ -6,7 +6,7 @@ import Testing
 @testable import PercolatorCore
 
 /// Production wiring: a real daemon whose injected environment names a temp `XCSLOT_HOME`, `HOME` and a fake `xcrun`.
-@Suite(.serialized) struct ArchiveCleanupDaemonTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct ArchiveCleanupDaemonTests {
     @Test func archivingAnOwnedWorktreeCleansTheSimulatorsOfTheInjectedStore() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

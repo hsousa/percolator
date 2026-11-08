@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct LineSplitterTests {
+@Suite(.timeLimit(.minutes(1))) struct LineSplitterTests {
     func lines(_ text: String) -> ProcessOutput { .line(Data(text.utf8)) }
 
     @Test func splitsAcrossChunksAndSkipsEmptyLines() {
@@ -23,7 +23,7 @@ import Testing
     }
 }
 
-@Suite struct ManagedProcessTests {
+@Suite(.timeLimit(.minutes(1))) struct ManagedProcessTests {
     static let shell = URL(fileURLWithPath: "/bin/sh")
 
     func launch(_ script: String, environment: [String: String] = ["PATH": "/usr/bin:/bin"], directory: URL = URL(fileURLWithPath: "/"), maxLineLength: Int = ManagedProcess.defaultMaxLineLength) throws -> ManagedProcess {
@@ -387,7 +387,7 @@ import Testing
     }
 }
 
-@Suite struct ProcessGroupRegistryTests {
+@Suite(.timeLimit(.minutes(1))) struct ProcessGroupRegistryTests {
     private func launch(_ script: String, registry: ProcessGroupRegistry) throws -> ManagedProcess {
         try ManagedProcess.launch(ProcessConfiguration(
             executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin"],

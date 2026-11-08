@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct DaemonArgumentsTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonArgumentsTests {
     static let helpers = URL(fileURLWithPath: "/Applications/Percolator.app/Contents/Helpers", isDirectory: true)
 
     @Test func noFlagMeansNoHelper() {

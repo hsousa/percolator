@@ -2,7 +2,7 @@ import Foundation
 import Slots
 import Testing
 
-@Suite struct ShimPlanTests {
+@Suite(.timeLimit(.minutes(1))) struct ShimPlanTests {
     func xb(_ args: String...) -> ShimDecision { ShimPlan.decide(tool: .xcodebuild, arguments: args) }
     func sw(_ args: String...) -> ShimDecision { ShimPlan.decide(tool: .swift, arguments: args) }
 
@@ -71,7 +71,7 @@ import Testing
     }
 }
 
-@Suite struct ShimScriptTests {
+@Suite(.timeLimit(.minutes(1))) struct ShimScriptTests {
     @Test func xcodebuildScript() {
         let text = ShimScript.render(tool: .xcodebuild, xcslot: "/opt/bin/xcslot")
         #expect(text.hasPrefix("#!/bin/sh\n# xcslot-shim v1: queues heavy xcodebuild runs through xcslot."))
@@ -108,7 +108,7 @@ import Testing
     }
 }
 
-@Suite struct ShimResolverTests {
+@Suite(.timeLimit(.minutes(1))) struct ShimResolverTests {
     func resolve(_ tool: ShimTool, _ path: String?, executable: Set<String>, shims: Set<String> = []) -> String? {
         ShimResolver.resolve(tool: tool, path: path, isExecutableFile: { executable.contains($0) }, isShim: { shims.contains($0) })
     }
@@ -155,7 +155,7 @@ import Testing
     }
 }
 
-@Suite struct ShimDirectoryTests {
+@Suite(.timeLimit(.minutes(1))) struct ShimDirectoryTests {
     @Test func rules() {
         #expect(ShimDirectory.user(environment: ["XCSLOT_SHIMS_DIR": "/tmp/s", "HOME": "/h"]).path == "/tmp/s")
         #expect(ShimDirectory.user(environment: ["HOME": "/h"]).path == "/h/.local/share/xcslot/shims")
@@ -163,7 +163,7 @@ import Testing
     }
 }
 
-@Suite struct ShimInstallerTests {
+@Suite(.timeLimit(.minutes(1))) struct ShimInstallerTests {
     func tempDir() throws -> URL {
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("shims-\(UUID().uuidString)")
         return url
@@ -283,7 +283,7 @@ import Testing
     }
 }
 
-@Suite struct ShimCLIParseTests {
+@Suite(.timeLimit(.minutes(1))) struct ShimCLIParseTests {
     func parse(_ args: [String]) throws(UsageError) -> CLICommand { try CLIParse.parse(args, environment: [:]) }
 
     @Test func shimParse() throws {

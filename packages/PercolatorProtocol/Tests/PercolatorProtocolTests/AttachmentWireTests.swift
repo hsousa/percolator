@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct AttachmentWireTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentWireTests {
     static let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
     static let hex = String(repeating: "ab", count: 32)
     static var id: AttachmentID { AttachmentID(rawValue: hex)! }

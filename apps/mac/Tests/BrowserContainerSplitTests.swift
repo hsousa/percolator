@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import Percolator_Dev
 
-struct BrowserContainerSplitTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserContainerSplitTests {
     private let bounds = NSRect(x: 0, y: 0, width: 800, height: 600)
 
     @Test func aBottomInspectorKeepsItsHeightAndThePageTakesTheRest() {

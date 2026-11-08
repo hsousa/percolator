@@ -5,7 +5,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// The provider-loss alert (#235): what it says, Reset Projects to Claude, and who shows it.
-@MainActor @Suite struct ProviderLossAlertTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ProviderLossAlertTests {
     static let host = HostID(rawValue: "h")
     static let codex = ProviderInfo(id: ProviderID("codex"), displayName: "Codex", available: false, unavailableReason: "codex not found")
 

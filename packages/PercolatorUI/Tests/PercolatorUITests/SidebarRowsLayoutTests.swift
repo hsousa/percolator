@@ -9,7 +9,7 @@ import Testing
 /// The sidebar's alignment rule, measured: a session's title starts where its project's name does, in both header
 /// modes, and narrow rows truncate text but never the glyph or the approval buttons.
 @MainActor
-struct SidebarRowsLayoutTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarRowsLayoutTests {
     private let long = "a-very-long-session-title-that-cannot-possibly-fit-in-a-narrow-sidebar"
 
     private func content(

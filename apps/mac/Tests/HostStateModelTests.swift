@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct HostStateModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostStateModelTests {
     typealias F = HostScopeFixtures
 
     struct Case: Sendable, CustomTestStringConvertible {

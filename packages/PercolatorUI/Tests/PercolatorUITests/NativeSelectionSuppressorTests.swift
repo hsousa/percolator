@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorUI
 
-@MainActor @Suite struct NativeSelectionSuppressorTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct NativeSelectionSuppressorTests {
     @Test func tableAboveWalksTheSuperviewChain() {
         let table = NSTableView()
         let row = NSView()

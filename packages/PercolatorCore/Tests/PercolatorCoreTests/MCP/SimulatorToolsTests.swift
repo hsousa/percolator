@@ -8,7 +8,7 @@ import PercolatorProtocol
 
 /// The simulator tools (#291) over `MCPServer` with a scripted context: schemas, argument checks (a bad one never reaches
 /// the context), device resolution, result text, swipe batches, image content.
-@Suite struct SimulatorToolsTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorToolsTests {
     static let booted = SimulatorDevice(udid: "AAAA-1", name: "iPhone 18 Pro", runtime: "iOS 27.0", state: .booted, isAvailable: true)
     static let off = SimulatorDevice(udid: "BBBB-2", name: "iPhone 17", runtime: "iOS 27.0", state: .shutdown, isAvailable: true)
     static let alsoBooted = SimulatorDevice(udid: "CCCC-3", name: "iPad", runtime: "iOS 27.0", state: .booted, isAvailable: true)

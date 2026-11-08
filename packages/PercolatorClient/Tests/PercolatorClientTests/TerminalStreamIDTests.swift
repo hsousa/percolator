@@ -2,7 +2,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct TerminalStreamIDTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalStreamIDTests {
     @Test func idsCountUpFromOne() {
         #expect(DaemonClient.nextTerminalStreamID(after: 1) == 2)
         #expect(DaemonClient.nextTerminalStreamID(after: 5) == 6)

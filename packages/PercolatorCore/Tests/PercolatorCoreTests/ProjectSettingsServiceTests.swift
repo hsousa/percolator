@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `ProjectSettingsService`: settings computed from the layers, kept in memory by `StateStore`, never on disk (#248).
-@Suite struct ProjectSettingsServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectSettingsServiceTests {
     /// The fixture's global config plus `extra` top-level members (e.g. `"appearance": {...}`).
     static func writeGlobal(_ f: ManagerFixture, extra: String) throws {
         let json = #"""

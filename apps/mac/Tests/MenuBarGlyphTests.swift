@@ -3,7 +3,7 @@ import Testing
 @testable import Percolator_Dev
 
 @MainActor
-struct MenuBarGlyphTests {
+@Suite(.timeLimit(.minutes(1))) struct MenuBarGlyphTests {
     @Test func namesFollowBuildAndWaitingState() {
         #expect(MenuBarGlyph.assetName(waiting: false, isDev: false) == "MenuBarGlyphProd")
         #expect(MenuBarGlyph.assetName(waiting: true, isDev: false) == "MenuBarGlyphProdBadge")

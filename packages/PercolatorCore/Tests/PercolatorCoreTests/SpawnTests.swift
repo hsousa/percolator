@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorCore
 
-struct SpawnTests {
+@Suite(.timeLimit(.minutes(1))) struct SpawnTests {
     @Test func checkPassesZeroAndThrowsErrno() throws {
         try Spawn.check(0)
         #expect(throws: ManagedProcessError.spawnFailed(errno: EACCES)) { try Spawn.check(EACCES) }

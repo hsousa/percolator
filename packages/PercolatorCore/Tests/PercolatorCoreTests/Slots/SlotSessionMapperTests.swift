@@ -4,7 +4,7 @@ import Slots
 import Testing
 @testable import PercolatorCore
 
-@Suite struct SlotSessionMapperTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotSessionMapperTests {
     static let host = HostID(rawValue: "t")
     static let root = "/nonexistent-percolator-slots/snout"
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "snout", path: root, isGitRepository: true)

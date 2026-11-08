@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct NewSessionHintsTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct NewSessionHintsTests {
     typealias Hints = NewSessionHints
 
     private func query(
@@ -463,7 +463,7 @@ import Testing
 
 // MARK: Provider picker (#222)
 
-@MainActor @Suite struct NewSessionProviderTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct NewSessionProviderTests {
     typealias Hints = NewSessionHints
 
     private let codex = ProviderID("codex")

@@ -19,7 +19,7 @@ private func button(page: UInt64, code: UInt64, state: UInt64) -> XPCValue {
     envelope("IndigoButtonEvent", ["usagePage": .unsigned(page), "usageCode": .unsigned(code), "state": .unsigned(state)])
 }
 
-@Suite struct DigitizerWireTests {
+@Suite(.timeLimit(.minutes(1))) struct DigitizerWireTests {
     @Test(arguments: [(TouchPhase.down, UInt64(0)), (.move, 1), (.up, 2), (.cancel, 2)])
     func touchMessage(phase: TouchPhase, type: UInt64) {
         #expect(DigitizerWire.message(for: .touch(phase, x: 0.25, y: 0.625, pointer: 0)) == [digitizer(type, x: 0.25, y: 0.625)])
@@ -43,7 +43,7 @@ private func button(page: UInt64, code: UInt64, state: UInt64) -> XPCValue {
 }
 
 /// Displayed (0.25, 0.375) through the worker in each orientation, then onto the wire. Binary-exact values.
-@Suite struct DigitizerOrientationWireTests {
+@Suite(.timeLimit(.minutes(1))) struct DigitizerOrientationWireTests {
     @Test(arguments: [
         (DeviceOrientation.portrait, 0.25, 0.375),
         (.landscapeRight, 0.375, 0.75),
@@ -65,7 +65,7 @@ private func button(page: UInt64, code: UInt64, state: UInt64) -> XPCValue {
     }
 }
 
-@Suite struct PurpleOrientationWireTests {
+@Suite(.timeLimit(.minutes(1))) struct PurpleOrientationWireTests {
     private func word(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
         (0..<4).reduce(UInt32(0)) { $0 | UInt32(bytes[offset + $1]) << (8 * $1) }
     }

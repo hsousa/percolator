@@ -6,7 +6,7 @@ import Testing
 /// A repo config file that is a symbolic link (#248): the daemon never writes through it (`configFileInvalid`, the
 /// target untouched; migration keeps the values in `userSettings`), and a linked `.percolator.local.json` is read like
 /// a tracked one (gated keys stripped until approved, `localFileTracked`).
-@Suite struct SymlinkedConfigTests {
+@Suite(.timeLimit(.minutes(1))) struct SymlinkedConfigTests {
     static func link(_ file: URL, to target: URL) throws {
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
     }

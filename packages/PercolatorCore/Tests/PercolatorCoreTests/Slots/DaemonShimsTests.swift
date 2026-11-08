@@ -3,7 +3,7 @@ import Foundation
 import Slots
 import Testing
 
-@Suite struct DaemonShimsTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonShimsTests {
     struct Rig {
         let temp: TempDir
         let dir: URL

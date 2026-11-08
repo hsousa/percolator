@@ -3,7 +3,7 @@ import PercolatorClient
 import Testing
 @testable import PercolatorUI
 
-struct ProviderMarkTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderMarkTests {
     @Test func theCatalogHasEveryListedAsset() {
         #expect(!ProviderAssets.names.isEmpty)
         #if os(macOS)

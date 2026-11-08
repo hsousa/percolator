@@ -5,7 +5,7 @@ import Testing
 
 /// The re-title (#303) end to end through the namer: armed when the create-time naming has nothing to go on, tried after
 /// each successful turn end from the prompt and the agent's reply, at most `retitleTurns` times.
-@Suite struct SessionRetitleTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionRetitleTests {
     typealias Rig = SessionNamerTests.Rig
     static let fixIt = SessionNamerTests.fixIt
     private static let reference = ##"{"pattern": "(?:^/\\S+\\s+|#)(?<id>\\d+)\\b", "label": "#{id}"}"##

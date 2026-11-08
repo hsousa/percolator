@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct SimulatorProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorProviderTests {
     static let listJSON = """
     {"devices":{
       "com.apple.CoreSimulator.SimRuntime.iOS-27-0":[

@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct SessionAccountMenuTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SessionAccountMenuTests {
     static let host = HostID(rawValue: "h")
 
     static func session(started: Bool, accountID: AccountID? = nil) -> Session {

@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct RowHeightEstimatorTests {
+@Suite(.timeLimit(.minutes(1))) struct RowHeightEstimatorTests {
     private func text(_ body: String) -> TranscriptItem { .row(.text(id: "t", text: body, isStreaming: false)) }
     private func estimate(_ item: TranscriptItem, _ width: Double = 700) -> Double {
         RowHeightEstimator.height(for: item, width: width)

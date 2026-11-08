@@ -212,7 +212,7 @@ private struct OverlayProvider: AgentProvider {
     func identity(fromConfigDirectory directory: URL) -> AccountIdentity? { claude.identity(fromConfigDirectory: directory) }
 }
 
-@Suite struct AgentSupervisorProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSupervisorProviderTests {
     private static func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
         await TerminalProbe.eventually(condition)
     }

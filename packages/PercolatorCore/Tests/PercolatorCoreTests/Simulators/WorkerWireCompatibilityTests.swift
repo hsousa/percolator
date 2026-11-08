@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorCore
 
 /// The worker kit duplicates the daemon's two wire structs (it may not import Core); these pin them together.
-struct WorkerWireCompatibilityTests {
+@Suite(.timeLimit(.minutes(1))) struct WorkerWireCompatibilityTests {
     @Test func coreDecodesTheWorkersReply() throws {
         let reply = WorkerReply(id: 9, ok: false, message: "unknown op", result: ["capabilities": "hid", "xcode": "/x"])
         let decoded = try JSONDecoder().decode(SimWorkerReply.self, from: JSONEncoder().encode(reply))

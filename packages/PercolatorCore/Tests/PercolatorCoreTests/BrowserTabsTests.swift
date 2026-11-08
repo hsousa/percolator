@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct BrowserTabsTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserTabsTests {
     static let host = HostID(rawValue: "h")
     static let agent = AgentID(host: host, local: "a")
     static let first = BrowserTabID(host: host, local: "b1")

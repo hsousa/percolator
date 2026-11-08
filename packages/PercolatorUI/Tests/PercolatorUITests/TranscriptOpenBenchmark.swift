@@ -8,7 +8,7 @@ import Testing
 /// scroll position and content height held still), for the app-shaped conversation and the long table-heavy one.
 /// Opt-in, timing only: `PERCOLATOR_BENCHMARK=1 scripts/test.sh PercolatorUI --filter TranscriptOpenBenchmark`.
 @MainActor
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_BENCHMARK"] == "1"))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_BENCHMARK"] == "1"), .timeLimit(.minutes(5)))
 struct TranscriptOpenBenchmark {
     /// Seconds until the first pass of a run of `stablePasses` passes with the same geometry.
     func secondsToSettle(_ rows: [TranscriptRow], hasMore: Bool) -> Double {

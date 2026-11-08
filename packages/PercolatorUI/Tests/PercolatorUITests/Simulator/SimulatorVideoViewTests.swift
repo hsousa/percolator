@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 @testable import PercolatorUI
 
-@MainActor @Suite struct SimulatorVideoViewTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SimulatorVideoViewTests {
     @Test func degreesSnapToClockwiseQuarterTurns() {
         #expect([0, 90, 180, 270, 360, -90, 89, 44, 46, 315].map(RotatedLayerHostView.quarterTurns) == [0, 1, 2, 3, 0, 3, 1, 0, 1, 0])
     }

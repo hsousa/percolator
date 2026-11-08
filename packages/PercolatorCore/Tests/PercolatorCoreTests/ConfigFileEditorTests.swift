@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ConfigFileEditorTests {
+@Suite(.timeLimit(.minutes(1))) struct ConfigFileEditorTests {
     typealias Editor = ConfigFileEditor
 
     private static let tint = ["appearance", "tint"]

@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct MenuBarRowPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct MenuBarRowPresentationTests {
     private let now = Date(timeIntervalSince1970: 10_000)
 
     private func approval(_ tool: String) -> PendingRequestSummary {

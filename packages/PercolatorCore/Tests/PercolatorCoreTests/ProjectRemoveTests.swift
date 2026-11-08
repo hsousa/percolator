@@ -34,7 +34,7 @@ private actor HookRecorder {
     func record(_ ids: [SessionID], committed: Bool) { calls.append((ids, committed)) }
 }
 
-@Suite struct ProjectRemoveTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectRemoveTests {
     @Test(.timeLimit(.minutes(1)))
     func removingAProjectStopsItsConfigWatchAndForgetsItsSettings() async throws {
         let f = try await ManagerFixture.make()

@@ -6,7 +6,7 @@ import Testing
 @testable import PercolatorCore
 
 /// The daemon's agent and terminal launches get `<home>/xcslot/shims` first on PATH iff global `xcslot.shims` is on.
-@Suite struct DaemonShimsDaemonTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonShimsDaemonTests {
     private struct Launched {
         var agentPath: String
         var terminalPath: String

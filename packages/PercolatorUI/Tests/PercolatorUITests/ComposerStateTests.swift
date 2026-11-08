@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorUI
 
-@Suite struct ComposerStateTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposerStateTests {
     @Test func sendNeedsNonBlankTextAndNothingInFlight() {
         #expect(ComposerState.canSend(text: "hi", isSending: false))
         #expect(!ComposerState.canSend(text: "  \n", isSending: false))
@@ -25,7 +25,7 @@ import Testing
     }
 }
 
-@Suite struct TerminalModeControlsTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalModeControlsTests {
     @Test func terminalModeHidesInterruptAndRetry() {
         #expect(ComposerState.showsInterrupt(isTurnActive: true, isDisabled: false))
         #expect(!ComposerState.showsInterrupt(isTurnActive: true, isDisabled: true))
@@ -43,7 +43,7 @@ import Testing
     }
 }
 
-@Suite struct PendingShortcutsTests {
+@Suite(.timeLimit(.minutes(1))) struct PendingShortcutsTests {
     @Test func onlyTheOldestRequestBindsShortcutsAndNotWhileTyping() {
         #expect(PendingShortcuts.binds(index: 0, composerFocused: false))
         #expect(!PendingShortcuts.binds(index: 0, composerFocused: true))
@@ -51,7 +51,7 @@ import Testing
     }
 }
 
-@Suite struct ComposerResignFocusTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposerResignFocusTests {
     @Test func resignsWhenFirstPendingAppearsOrChanges() {
         #expect(PendingShortcuts.shouldResignComposerFocus(previousFirst: nil, currentFirst: "a"))
         #expect(PendingShortcuts.shouldResignComposerFocus(previousFirst: "a", currentFirst: "b"))
@@ -81,7 +81,7 @@ import Testing
     }
 }
 
-@Suite struct ComposerQueueTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposerQueueTests {
     @Test func sendShowsBesideInterruptOnlyWithTextWhileATurnRuns() {
         #expect(ComposerState.showsSendWhileBusy(text: "second", isTurnActive: true))
         #expect(!ComposerState.showsSendWhileBusy(text: "", isTurnActive: true))

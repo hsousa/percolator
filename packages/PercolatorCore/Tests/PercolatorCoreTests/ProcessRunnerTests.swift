@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ProcessRunnerTests {
+@Suite(.timeLimit(.minutes(1))) struct ProcessRunnerTests {
     private func step(
         exited: Bool = false, drained: Bool = false, ownGroup: Bool, timedOut: Bool, result: Int32
     ) -> (delivered: Bool, state: RunFlags.State, sent: [Int32]) {

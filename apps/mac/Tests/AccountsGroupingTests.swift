@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct AccountsGroupingTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountsGroupingTests {
     private func account(_ id: String, provider: String = "claude") -> Account {
         var account = Account(id: id, label: id, email: nil, createdAt: Date(timeIntervalSince1970: 0))
         account.provider = provider

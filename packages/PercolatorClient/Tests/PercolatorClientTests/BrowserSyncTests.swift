@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@Suite struct BrowserSyncTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserSyncTests {
     static let id = BrowserTabID(host: HostID(rawValue: "h"), local: "b")
     static func tab(_ url: String, _ title: String? = nil) -> BrowserTab { BrowserTab(id: id, url: url, title: title) }
 
@@ -275,7 +275,7 @@ import Testing
     }
 }
 
-@Suite struct BrowserTitleCoalescerTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserTitleCoalescerTests {
     static let id = BrowserTabID(host: HostID(rawValue: "h"), local: "b")
     static func title(_ title: String, _ url: String = "http://localhost:1/") -> BrowserUpdateParams {
         BrowserUpdateParams(tabID: id, url: url, title: title)

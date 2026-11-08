@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorUI
 
-@Suite struct SlashPopoverRulesTests {
+@Suite(.timeLimit(.minutes(1))) struct SlashPopoverRulesTests {
     private func rows(
         _ query: String, commands: [String] = [], native: [String] = [], details: [String: SlashCommandDetail] = [:]
     ) -> [SlashRow] {

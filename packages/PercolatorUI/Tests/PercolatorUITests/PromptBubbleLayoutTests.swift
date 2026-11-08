@@ -10,7 +10,7 @@ import Testing
 /// bubble is proposed 85% of the row. In process SwiftUI builds no accessibility tree, so the toggle's absence shows as
 /// the height it would add; `AgentSurfaceUITests` checks the ids.
 @MainActor
-@Suite struct PromptBubbleLayoutTests {
+@Suite(.timeLimit(.minutes(1))) struct PromptBubbleLayoutTests {
     private static let width = 700.0
 
     private func cellHeight(_ row: TranscriptRow, rowState: TranscriptRowState?) throws -> Double {

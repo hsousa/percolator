@@ -57,7 +57,7 @@ import Testing
     }
 }
 
-@MainActor @Suite(.serialized) struct ComposerTextViewTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerTextViewTests {
     private let marker = "\u{FFFC}"
     private let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}"
 
@@ -488,7 +488,7 @@ import Testing
 }
 
 /// The SwiftUI representable: bindings both ways.
-@MainActor @Suite(.serialized) struct ComposerTextViewBindingTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerTextViewBindingTests {
     @Observable @MainActor final class Model {
         var text: String
         var selection = ComposerSelection(range: 0..<0)

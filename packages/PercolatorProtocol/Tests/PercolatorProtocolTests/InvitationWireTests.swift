@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct InvitationWireTests {
+@Suite(.timeLimit(.minutes(1))) struct InvitationWireTests {
     static let invitation = Invitation(
         id: "abc", link: "percolator://pair?v=1", urls: ["ws://10.0.0.2:7777"], hostKey: "KEY", expiresAt: Date(timeIntervalSince1970: 1_800_000_300)
     )

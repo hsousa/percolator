@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `account.create`/`account.setDefault` with a provider (#221), the events and the snapshot they feed.
-@Suite struct ProviderAccountServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderAccountServiceTests {
     private static let codex: ProviderID = "codex"
 
     private func nextDefault(_ events: inout AsyncStream<SequencedEvent>.Iterator) async -> DefaultAccount? {

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-struct SimulatorLaneWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorLaneWireTests {
     static let sid: UInt32 = 0x4000_0007
 
     private func roundTrip(_ message: SimulatorLaneMessage) {

@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// `DaemonClient.open` holds events that arrive before the first welcome (a pending pairing's result) for
 /// `nextPreludeEvent()`; from the welcome on they go to `events`.
-@Suite struct DaemonClientPreludeTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonClientPreludeTests {
     private static let welcome = FakeRemoteDaemon.welcome()
     private static let result = SequencedEvent(seq: 0, event: .pairingResult(PairingResult(id: "p1", outcome: .approved)))
     private static let later = SequencedEvent(seq: 1, event: .accountsUpdated([]))

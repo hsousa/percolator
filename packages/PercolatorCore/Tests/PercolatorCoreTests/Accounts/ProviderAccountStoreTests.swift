@@ -5,7 +5,7 @@ import Testing
 
 /// Per-provider accounts and defaults (#221) in `AccountStore`: the `defaultAccountIDs` map, its legacy Claude key,
 /// provider-matched defaults and the `accounts/<provider>/<id>` layout.
-@Suite struct ProviderAccountStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderAccountStoreTests {
     private static let codex: ProviderID = "codex"
 
     private func writeFile(_ f: AccountFixture, _ json: String) throws {
@@ -251,7 +251,7 @@ import Testing
 }
 
 /// Hardening of the provider-aware registry (#221 review).
-@Suite struct ProviderAccountStoreHardeningTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderAccountStoreHardeningTests {
     private func write(_ f: AccountFixture, _ json: String) throws {
         try FileManager.default.createDirectory(at: f.root, withIntermediateDirectories: true)
         try Data(json.utf8).write(to: f.root.appending(path: "accounts.json"))

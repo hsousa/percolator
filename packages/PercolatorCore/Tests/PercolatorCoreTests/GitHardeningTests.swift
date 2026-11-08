@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct GitHardeningTests {
+@Suite(.timeLimit(.minutes(1))) struct GitHardeningTests {
     @Test func gitNeverPromptsAndTakesNoOptionalLocks() async throws {
         let runner = StubRunner(status: 0, stdout: "")
         try await Git(runner: runner).run(["status", "--porcelain"], in: URL(fileURLWithPath: "/tmp"))

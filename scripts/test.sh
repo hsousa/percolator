@@ -15,10 +15,69 @@
 #
 # Pipe through xcsift like the rest of the tooling:
 #   scripts/test.sh 2>&1 | xcsift -f toon -E
+#
+# Run cap per lane (xcslot kills a run past it, exit 124): PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN >
+# lane default (--ui: 3h) > xcslot's own (XCSLOT_MAX_RUN, else 60m). <LANE> = package name upper-cased
+# (PERCOLATORCORE), BROWSERHOST, MAC, UI. Durations as xcslot: 90, 90s, 30m, 2h; 0 = no cap. Invalid → exit 2.
+# The VM --ui lane passes the UI cap to test-vm.sh as PERCOLATOR_VM_MAX_RUN (its inner xcode ticket; default 3h there).
+# On exit 124 this run's newest hang report for the lane's label (`test <lane>`, VM lane `ui vm`) is named, with the
+# tests it saw start but not finish.
 set -euo pipefail
 # swiftc colors diagnostics even when piped; xcsift can't parse colored warnings and reports 0.
 export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
+# Hang reports stamped before this run (`<pool>-<seq>-<pid>-<yyyyMMdd-HHmmss>.txt`, local time) are not ours.
+run_stamp=$(date +%Y%m%d-%H%M%S)
+
+# limit_for <lane> [default]: sets `limit` to the cap ("" = none) and `limits` to (XCSLOT_MAX_RUN=<v>) or (). Env, not
+# --max-run: an older xcslot on PATH rejects the flag (exit 64) and ignores the variable.
+limit_for() {
+  local lane name value=""
+  lane=$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')
+  for name in "PERCOLATOR_TEST_MAX_RUN_$lane" PERCOLATOR_TEST_MAX_RUN; do
+    value=${!name:-}
+    [[ -n "$value" ]] && break
+  done
+  if [[ -n "$value" && ! "$value" =~ ^[0-9]+[smh]?$ ]]; then
+    echo "test.sh: $name='$value' is not a duration (90, 90s, 30m, 2h; 0 = no cap)" >&2
+    exit 2
+  fi
+  value=${value:-${2:-}}
+  limit=$value
+  limits=()
+  [[ -n "$value" ]] && limits=("XCSLOT_MAX_RUN=$value")
+  return 0
+}
+
+# report_hang <label>: after xcslot exit 124, names this run's newest hang report for that ticket label (the header's
+# `label: <label>` line) and the tests it lists as unfinished.
+report_hang() {
+  local store hangs file stamp newest="" newest_stamp="" tests
+  store=${XCSLOT_HOME:+$XCSLOT_HOME/v1}
+  hangs=${store:-$HOME/Library/Application Support/xcslot/v1}/hangs
+  for file in "$hangs"/*.txt; do
+    [[ -f "$file" ]] || continue
+    stamp=${file%.txt}
+    stamp=${stamp: -15}
+    [[ "$stamp" < "$run_stamp" || "$stamp" < "$newest_stamp" ]] && continue
+    grep -qxF "label: $1" "$file" || continue
+    newest=$file newest_stamp=$stamp
+  done
+  if [[ -z "$newest" ]]; then
+    echo "test.sh: $1 hung (xcslot exit 124); no hang report in $hangs" >&2
+    return 0
+  fi
+  echo "test.sh: $1 hung (xcslot exit 124); hang report: $newest" >&2
+  # Placeholders (HangReport.outputSections): `  (none seen)`, `  (unknown: output not captured)`.
+  tests=$(awk -v heading='== tests started, not finished (most recent first) ==' '
+    $0 == heading { on = 1; next }
+    on && ($0 == "  (none seen)" || $0 == "  (unknown: output not captured)") { next }
+    on && /^  / { sub(/^  /, ""); out = out (out == "" ? "" : ", ") $0; next }
+    on { exit }
+    END { print out }' "$newest")
+  [[ -n "$tests" ]] && echo "test.sh: tests started, not finished: $tests" >&2
+  return 0
+}
 if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   mode="$1"; shift
   if [[ "$mode" == "--ui" && -z "${PERCOLATOR_UI_IN_VM:-}" ]]; then
@@ -29,13 +88,24 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     fi
     tart=${TART:-tart}
     image=${PERCOLATOR_VM_IMAGE:-percolator-golden}
+    vm=0
     if [[ "$ui_lane" == vm ]]; then
-      exec "$root/scripts/test-vm.sh" "$@"
+      vm=1
     elif [[ "$ui_lane" == auto && -z "${CI:-}" ]] && command -v "$tart" > /dev/null \
       && "$tart" list 2> /dev/null | awk -v image="$image" '$1 == "local" && $2 == image { found = 1 } END { exit !found }'; then
-      exec "$root/scripts/test-vm.sh" "$@"
+      vm=1
     elif [[ "$ui_lane" != local ]]; then
       echo "test.sh: no VM lane here (no tart or no '$image' image, or CI): running the UI tests on this Mac; they take over the screen." >&2
+    fi
+    if [[ $vm -eq 1 ]]; then
+      # Validated (exit 2) before anything queues; no default here: test-vm.sh owns the VM lane's (3h inner cap).
+      limit_for UI
+      vm_limits=()
+      [[ -n "$limit" ]] && vm_limits=("PERCOLATOR_VM_MAX_RUN=$limit")
+      rc=0
+      env ${vm_limits[@]+"${vm_limits[@]}"} "$root/scripts/test-vm.sh" "$@" || rc=$?
+      [[ $rc -eq 124 ]] && report_hang "ui vm"
+      exit $rc
     fi
   fi
   if [[ "$mode" == "--mac" ]]; then
@@ -59,26 +129,34 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
   done
   weight=1
-  limits=()
-  # The local UI lane (whole suite) can pass the default 60 min run cap. Env, not a flag: an older xcslot on PATH
-  # rejects --max-run (exit 64) and ignores the variable.
-  [[ "$mode" == "--ui" ]] && weight=2 && limits=(XCSLOT_MAX_RUN=3h)
+  # The local UI lane (whole suite) can pass the default 60 min run cap.
+  if [[ "$mode" == "--ui" ]]; then
+    weight=2
+    limit_for UI 3h
+  else
+    limit_for MAC
+  fi
   # In the VM guest nothing queues (the host run holds the slots): test-vm.sh sets XCSLOT_DISABLE=1.
-  exec env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $mode" -- xcodebuild test \
+  rc=0
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $mode" -- xcodebuild test \
     -project "$root/apps/mac/Percolator.xcodeproj" \
     -scheme Percolator \
     -destination 'platform=macOS' \
     -skipPackagePluginValidation \
     ${scope[@]+"${scope[@]}"} \
-    "$@"
+    "$@" || rc=$?
+  [[ $rc -eq 124 ]] && report_hang "test $mode"
+  exit $rc
 fi
 # The browser host's C++ unit tests (#322; helpers/browser-host, no CEF needed). Env-overridable for test-queue-wiring.sh.
 browser_host_test=${PERCOLATOR_BROWSER_HOST_TEST:-$root/scripts/browser-host/test.sh}
 run_browser_host() {
   echo "== BrowserHost"
   local rc=0
-  "$root/scripts/xcslot" run --weight 1 --label "test BrowserHost" -- "$browser_host_test" || rc=$?
+  limit_for BrowserHost
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test BrowserHost" -- "$browser_host_test" || rc=$?
   [[ $rc -eq 75 ]] && { echo "test.sh: queue full (xcslot exit 75), stopping" >&2; exit 75; }
+  [[ $rc -eq 124 ]] && report_hang "test BrowserHost"
   return $rc
 }
 if [[ $# -gt 0 && ( "$1" == "BrowserHost" || "$1" == "--host" ) ]]; then
@@ -96,6 +174,10 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
 fi
 # Extra args scope the swift test run (e.g. --filter), so they skip the browser host tests too.
 [[ $# -gt 0 ]] && host_tests=0
+# An invalid cap refuses the whole run before anything is queued.
+for package in "${packages[@]}"; do limit_for "$package"; done
+[[ $host_tests -eq 1 ]] && limit_for BrowserHost
+# 124 (a lane hung and was killed) wins over 1 (failures) in the final status.
 status=0
 for package in "${packages[@]}"; do
   dir="$root/packages/$package"
@@ -103,15 +185,21 @@ for package in "${packages[@]}"; do
   echo "== $package"
   # One slot per package, so other jobs can interleave between packages.
   rc=0
-  "$root/scripts/xcslot" run --weight 1 --label "test $package" -- swift test --package-path "$dir" "$@" || rc=$?
+  limit_for "$package"
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test $package" -- swift test --package-path "$dir" "$@" || rc=$?
   if [[ $rc -eq 75 ]]; then
     echo "test.sh: queue full (xcslot exit 75), stopping" >&2
     exit 75
-  elif [[ $rc -ne 0 ]]; then
+  elif [[ $rc -eq 124 ]]; then
+    report_hang "test $package"
+    status=124
+  elif [[ $rc -ne 0 && $status -eq 0 ]]; then
     status=1
   fi
 done
 if [[ $host_tests -eq 1 ]]; then
-  run_browser_host || status=1
+  rc=0
+  run_browser_host || rc=$?
+  if [[ $rc -eq 124 ]]; then status=124; elif [[ $rc -ne 0 && $status -eq 0 ]]; then status=1; fi
 fi
 exit $status

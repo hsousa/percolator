@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// The manager's re-title marker (#303): arming, the per-turn countdown, the guarded apply, and every path that clears it.
-@Suite struct SessionRetitleStateTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionRetitleStateTests {
     struct Rig {
         let f: ManagerFixture
         let project: Project

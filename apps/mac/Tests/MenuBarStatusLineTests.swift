@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@MainActor struct MenuBarStatusLineTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor struct MenuBarStatusLineTests {
     @Test func connectedShowsTheDaemonsVersionAndProtocol() {
         let line = MenuBarStatusLine.make(
             connection: .connected(daemonVersion: "26.1"), welcome: ("26.1", 60), mismatch: nil, mismatchText: nil)

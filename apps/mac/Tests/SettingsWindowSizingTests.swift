@@ -3,7 +3,7 @@ import AppKit
 import Testing
 
 @MainActor
-struct SettingsWindowSizingTests {
+@Suite(.timeLimit(.minutes(1))) struct SettingsWindowSizingTests {
     private func fixedWindow() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 492), styleMask: [.titled, .closable],

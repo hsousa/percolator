@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ToolTokenRegistryTests {
+@Suite(.timeLimit(.minutes(1))) struct ToolTokenRegistryTests {
     static let host = HostID(rawValue: "t")
     static func scope(_ session: String, _ agent: String) -> ToolScope {
         ToolScope(sessionID: SessionID(host: host, local: session), agentID: AgentID(host: host, local: agent))

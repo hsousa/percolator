@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Usage limits on agents (#138): set from Claude's output, cleared by the next turn, the reset passing, or a restart after it.
-@Suite struct AgentSupervisorLimitTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSupervisorLimitTests {
     private static let resetEpoch = Int(ManagerFixture.now.timeIntervalSince1970) + 3600
     private static var reset: Date { Date(timeIntervalSince1970: TimeInterval(resetEpoch)) }
     private static let sessionLimit = AgentLimit(kind: .session, resetsAt: reset, overageAvailable: false)

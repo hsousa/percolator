@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import PercolatorClient
 
-@MainActor @Suite struct BrowserRecentsTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserRecentsTests {
     static let project = ProjectID(host: HostID(rawValue: "h"), local: "p")
     static let other = ProjectID(host: HostID(rawValue: "h"), local: "q")
 

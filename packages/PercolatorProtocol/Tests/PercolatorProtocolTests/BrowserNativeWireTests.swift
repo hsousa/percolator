@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// Native menus, pickers and permission requests through the viewer (#344, protocol 72).
-@Suite struct BrowserNativeWireTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserNativeWireTests {
     static let host = HostID(rawValue: "h")
     static let tab = BrowserTabID(host: host, local: "b")
     static let session = SessionID(host: host, local: "s")

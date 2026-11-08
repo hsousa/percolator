@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorClient
 
-@Suite struct BackoffTests {
+@Suite(.timeLimit(.minutes(1))) struct BackoffTests {
     @Test func delaysDoubleFromTheInitialValueAndStopAtTheMaximum() {
         let backoff = Backoff.standard
         let delays = (1 ... 7).map { backoff.delay(forAttempt: $0) }

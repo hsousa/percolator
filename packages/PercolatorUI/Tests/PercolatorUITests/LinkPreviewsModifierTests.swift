@@ -10,7 +10,7 @@ import Testing
 /// does for a clicked `.link` run): web links never reach the inherited action (plain and ⌘-click both go to
 /// `previewer.open` with the ⌘ state); other schemes go to the inherited action; nil previewer leaves the inherited action in place.
 @MainActor
-@Suite struct LinkPreviewsModifierTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkPreviewsModifierTests {
     static let a = URL(string: "https://example.com/a")!
     static let b = URL(string: "https://example.com/b")!
 

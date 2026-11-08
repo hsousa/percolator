@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// The per-provider global defaults and the provider-aware account requests (#221).
-@MainActor @Suite struct DaemonStoreProviderAccountTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreProviderAccountTests {
     private static let codex: ProviderID = "codex"
 
     private func connected(

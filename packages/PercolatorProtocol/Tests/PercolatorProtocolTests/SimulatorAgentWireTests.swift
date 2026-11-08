@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// 68 (#291): `simulator.uiTree` / `simulator.app` / `simulator.text` and the `simulatorUITree` result.
-@Suite struct SimulatorAgentWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorAgentWireTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
     static let udid = "6F1D2B3A-0000-4000-8000-000000000001"
 

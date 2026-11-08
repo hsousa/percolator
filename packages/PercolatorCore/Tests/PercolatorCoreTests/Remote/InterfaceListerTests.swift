@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct InterfaceListerTests {
+@Suite(.timeLimit(.minutes(1))) struct InterfaceListerTests {
     private func raw(_ name: String, _ address: String, up: Bool = true, loopback: Bool = false) -> InterfaceLister.Raw {
         .init(name: name, address: address, isUp: up, isLoopback: loopback)
     }

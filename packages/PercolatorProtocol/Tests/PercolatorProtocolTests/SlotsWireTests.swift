@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct SlotsWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotsWireTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
 
     static let snapshot = SlotSnapshot(

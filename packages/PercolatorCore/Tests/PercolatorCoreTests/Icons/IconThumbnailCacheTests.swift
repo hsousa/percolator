@@ -7,7 +7,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `IconThumbnailRenderer` and `IconThumbnailCache`: `project.iconImage(pixels:)` thumbnails (#133).
-@Suite struct IconThumbnailCacheTests {
+@Suite(.timeLimit(.minutes(1))) struct IconThumbnailCacheTests {
     static let project = ProjectID(host: HostID(rawValue: "h"), local: "p")
 
     /// A tiny real SVG (a red square in a 40×20 viewBox).

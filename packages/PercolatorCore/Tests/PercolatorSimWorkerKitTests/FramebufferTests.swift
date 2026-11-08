@@ -53,7 +53,7 @@ private func table(_ provider: FakeProvider) -> WorkerOpTable {
 
 private let udid = "7E1A2B3C-0000-4000-8000-000000000001"
 
-struct FramePackerTests {
+@Suite(.timeLimit(.minutes(1))) struct FramePackerTests {
     @Test func stripsRowPaddingToTightBGRA() throws {
         // 4 px wide = 16 bytes of pixels per row, 4 bytes of padding.
         let rows: [[UInt8]] = [Array(0..<16) + [0xEE, 0xEE, 0xEE, 0xEE], Array(16..<32) + [0xEE, 0xEE, 0xEE, 0xEE]]
@@ -101,7 +101,7 @@ struct FramePackerTests {
     }
 }
 
-struct FrameOpTests {
+@Suite(.timeLimit(.minutes(1))) struct FrameOpTests {
     @Test func returnsTheExactBytesAsBase64() async throws {
         let pixels = Data([1, 2, 3, 4, 0xFF, 0xFE, 0xFD, 0xFC])
         let provider = FakeProvider(source: FakeFrameSource(frame: Frame(width: 2, height: 1, bytesPerRow: 8, pixels: pixels)))
@@ -197,7 +197,7 @@ struct FrameOpTests {
     }
 }
 
-struct ReplyChannelTests {
+@Suite(.timeLimit(.minutes(1))) struct ReplyChannelTests {
     /// fd 1 stand-in → `channel` pipe; fd 2 stand-in → `sink` pipe. After the redirect the returned fd still reaches
     /// the channel, and anything written to the old descriptor lands in the sink.
     @Test func movesTheReplyChannelOffTheStandardOutputDescriptor() throws {

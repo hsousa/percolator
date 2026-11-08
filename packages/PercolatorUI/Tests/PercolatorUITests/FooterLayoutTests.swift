@@ -8,7 +8,7 @@ import Testing
 
 /// The footer's grid, measured: every account row puts its mark, bar and percent at the same x with the same width.
 @MainActor
-struct FooterLayoutTests {
+@Suite(.timeLimit(.minutes(1))) struct FooterLayoutTests {
     private let long = "an-account-label-that-is-far-too-long-to-fit-in-a-narrow-sidebar-footer-row"
 
     private func rows(_ count: Int, longLabel: Bool = false, noUsage: Bool = false) -> [FooterAccountRow] {
@@ -140,7 +140,7 @@ private struct FooterFramesKey: PreferenceKey {
     }
 }
 
-@Suite struct AccountUsageRowTextTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountUsageRowTextTests {
     @Test func labelAndValueCarryTheFiveHourWindow() throws {
         let rows = FooterModelTests.rows(
             [FooterModelTests.account("a", label: "Work", created: 1)], usage: ["a": FooterModelTests.usage(five: 0.62)])

@@ -4,7 +4,7 @@ import Testing
 @testable import Percolator_Dev
 
 @MainActor
-struct SessionLeaseTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionLeaseTests {
     final class Probe: FollowingSession {
         var started = 0
         var stopped = 0

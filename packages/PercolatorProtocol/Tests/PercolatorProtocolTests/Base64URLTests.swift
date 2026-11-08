@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct Base64URLTests {
+@Suite(.timeLimit(.minutes(1))) struct Base64URLTests {
     @Test func roundTripsWithoutPaddingOrUnsafeCharacters() {
         let data = Data([0xfb, 0xff, 0xfe, 0x00, 0x10])
         let text = data.base64URL

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct AgentTaskTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentTaskTests {
     static func task(
         _ id: String = "t1", run: String? = "r1", start: TimeInterval = 100, status: AgentTask.Status = .running,
         kind: AgentTask.Kind = .command

@@ -6,7 +6,7 @@ import Testing
 
 // Issue #178: a remote connection's welcome carries the host's current addresses (never loopback).
 
-@Suite struct AdvertisedRoutesTests {
+@Suite(.timeLimit(.minutes(1))) struct AdvertisedRoutesTests {
     private func welcome(_ f: RemoteFixture) async throws -> Welcome {
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)

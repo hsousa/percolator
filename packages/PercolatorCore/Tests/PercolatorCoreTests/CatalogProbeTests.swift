@@ -6,7 +6,7 @@ import Testing
 
 /// The token-free startup probe of Claude's `initialize`: one process per account, the request alone on its stdin, and
 /// the process always gone afterwards.
-@Suite struct CatalogProbeTests {
+@Suite(.timeLimit(.minutes(1))) struct CatalogProbeTests {
     static let opus = ModelInfo(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", effortLevels: ["low", "high"])
     static let initializeLine = #"{"request":{"subtype":"initialize"},"request_id":"percolator-ctl-1","type":"control_request"}"#
     static let usageLine = #"{"request":{"skip_behaviors":true,"subtype":"get_usage"},"request_id":"percolator-ctl-2","type":"control_request"}"#

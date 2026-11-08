@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorUI
 
-@Suite struct ProjectTintTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectTintTests {
     @Test func theDarkVariantIsALightenedCopyThatStaysInRange() {
         let crimson = ProjectTint.darkVariant(red: 179.0 / 255, green: 18.0 / 255, blue: 46.0 / 255)
         #expect(crimson.red > 179.0 / 255 && crimson.green > 18.0 / 255 && crimson.blue > 46.0 / 255)

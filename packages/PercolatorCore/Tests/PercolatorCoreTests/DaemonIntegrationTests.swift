@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorClient
 @testable import PercolatorCore
 
-@Suite(.serialized) struct DaemonIntegrationTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct DaemonIntegrationTests {
     /// `stop` tells sign-ins the daemon is stopping before the server drains: the connections ending then must not read as
     /// clients abandoning the new accounts they were signing in.
     @Test(.timeLimit(.minutes(1)))

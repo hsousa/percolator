@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct LoginOutputTests {
+@Suite(.timeLimit(.minutes(1))) struct LoginOutputTests {
     @Test func findsTheFirstLinkOnStdoutThenStderr() {
         #expect(LoginOutput(stdout: "visit: https://a.example/x?y=1 now", stderr: "https://b.example").url == "https://a.example/x?y=1")
         #expect(LoginOutput(stdout: "Opening...", stderr: "go to http://localhost:5555/callback\n").url == "http://localhost:5555/callback")
@@ -79,7 +79,7 @@ import Testing
     }
 }
 
-@Suite struct AccountLoginServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountLoginServiceTests {
     @Test func theEnvironmentIsTheShellsWithoutNestingMarkersPlusTheAccountAndAWideTerminal() {
         let environment = AccountLoginService.environment(
             base: [

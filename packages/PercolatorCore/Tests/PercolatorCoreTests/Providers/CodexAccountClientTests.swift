@@ -6,7 +6,7 @@ import Testing
 
 /// `CodexAccountClient` and `CodexAppServer`'s notification hook against `FakeCodex`: the account reads, the sign-in
 /// start/cancel requests, defensive decoding of what Codex answers, and the order and scope of hook delivery.
-@Suite struct CodexAccountClientTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexAccountClientTests {
     struct Rig {
         let temp: TempDir
         let fake: FakeCodex

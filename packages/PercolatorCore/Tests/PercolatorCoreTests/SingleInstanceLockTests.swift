@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct SingleInstanceLockTests {
+@Suite(.timeLimit(.minutes(1))) struct SingleInstanceLockTests {
     @Test func releaseFreesTheLockEvenWhileADuplicateDescriptorIsOpen() throws {
         let dir = try TempDir()
         defer { dir.remove() }

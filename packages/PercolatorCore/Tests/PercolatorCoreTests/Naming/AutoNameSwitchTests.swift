@@ -4,7 +4,7 @@ import Testing
 
 /// Whether the daemon names prompt-first sessions at all: on in Release, off in a DEBUG daemon only with
 /// `PERCOLATOR_AUTONAME=0` (UI-test daemons, unless a suite tests naming), and off in a `Daemon` nobody asked it of.
-@Suite struct AutoNameSwitchTests {
+@Suite(.timeLimit(.minutes(1))) struct AutoNameSwitchTests {
     @Test func theSwitchIsAlwaysOnInReleaseAndOffInDebugOnlyForZero() {
         #expect(AutoNameSwitch.isEnabled(environment: [:], debug: false))
         #expect(AutoNameSwitch.isEnabled(environment: ["PERCOLATOR_AUTONAME": "0"], debug: false))

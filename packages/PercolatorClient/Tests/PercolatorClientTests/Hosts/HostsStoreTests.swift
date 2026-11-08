@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct HostsStoreTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostsStoreTests {
     /// A registry in a fresh directory, a local connector, the remote connectors by host id, and the store over them.
     @MainActor struct Harness {
         let directory: URL

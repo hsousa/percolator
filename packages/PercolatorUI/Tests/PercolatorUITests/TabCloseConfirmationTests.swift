@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TabCloseConfirmationTests {
+@Suite(.timeLimit(.minutes(1))) struct TabCloseConfirmationTests {
     static let host = HostID(rawValue: "h")
     static let agent = AgentID(host: host, local: "a")
     static let shell = TerminalID(host: host, local: "shell")

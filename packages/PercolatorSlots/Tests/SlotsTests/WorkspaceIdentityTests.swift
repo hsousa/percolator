@@ -3,7 +3,7 @@ import Foundation
 @testable import Slots
 import Testing
 
-@Suite struct WorkspaceIdentityTests {
+@Suite(.timeLimit(.minutes(1))) struct WorkspaceIdentityTests {
     let temp = TempRoot()
 
     /// `realpath` of the temp root (`/var/folders/…` is `/private/var/folders/…`).

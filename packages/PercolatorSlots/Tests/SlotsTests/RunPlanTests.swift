@@ -2,7 +2,7 @@ import Foundation
 import Slots
 import Testing
 
-@Suite struct RunPlanTests {
+@Suite(.timeLimit(.minutes(1))) struct RunPlanTests {
     func parse(_ args: [String], _ environment: [String: String] = [:]) throws(UsageError) -> CLICommand {
         try CLIParse.parse(args, environment: environment)
     }

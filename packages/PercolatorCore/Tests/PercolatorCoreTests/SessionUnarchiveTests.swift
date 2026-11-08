@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct SessionUnarchiveTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionUnarchiveTests {
     private func archive(_ f: ManagerFixture, _ id: SessionID, removeWorktree: Bool = false) async throws -> Session {
         try await f.manager.archiveSession(SessionArchiveParams(sessionID: id, removeWorktree: removeWorktree, force: false))
     }

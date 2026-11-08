@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct QuestionAnswerTests {
+@Suite(.timeLimit(.minutes(1))) struct QuestionAnswerTests {
     static let questions = [
         UserQuestion(question: "Which db?", header: nil, options: [QuestionOption(label: "SQLite", description: nil), QuestionOption(label: "Postgres", description: nil)], multiSelect: false),
         UserQuestion(

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct ContainingAppTests {
+@Suite(.timeLimit(.minutes(1))) struct ContainingAppTests {
     @Test func theHelperOpensTheAppThatHoldsIt() {
         let helper = URL(fileURLWithPath: "/Applications/Percolator.app/Contents/Helpers/Percolator Menu.app", isDirectory: true)
         #expect(ContainingApp.url(ofHelper: helper)?.path == "/Applications/Percolator.app")

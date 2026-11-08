@@ -85,7 +85,7 @@ actor AttemptLog {
     func record(_ attempt: SessionRenameParams) { params.append(attempt) }
 }
 
-@Suite struct SessionNamerTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionNamerTests {
     static let fixIt = GeneratedName(title: "Fix It", branch: "fix-it")
     private static let commandIssueReference = ##"{"pattern": "(?:^/\\S+\\s+|#)(?<id>\\d+)\\b", "label": "#{id}", "resolve": ["gh", "issue", "view", "{id}"]}"##
     private static let issueReference = ##"{"pattern": "#(?<id>\\d+)\\b", "label": "#{id}", "resolve": ["gh", "issue", "view", "{id}"]}"##

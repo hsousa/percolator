@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct ClientLifecycleTests {
+@Suite(.timeLimit(.minutes(1))) struct ClientLifecycleTests {
     @Test(.timeLimit(.minutes(1)))
     func requestOnClosedClientThrowsConnectionClosed() async {
         let connection = FramedConnection(NWConnection(to: .unix(path: "/tmp/percolator-unused.sock"), using: .tcp))
@@ -40,7 +40,7 @@ import PercolatorProtocol
     }
 }
 
-@Suite struct ClientBackpressureTests {
+@Suite(.timeLimit(.minutes(1))) struct ClientBackpressureTests {
     @Test(.timeLimit(.minutes(1)))
     func slowEventConsumerIsDisconnected() async throws {
         let path = "/tmp/percolator-chatty-\(UUID().uuidString.prefix(6).lowercased()).sock"
@@ -96,7 +96,7 @@ import PercolatorProtocol
     }
 }
 
-@Suite struct ClientDecodingTests {
+@Suite(.timeLimit(.minutes(1))) struct ClientDecodingTests {
     @Test(.timeLimit(.minutes(1)))
     func undecodableResponseFailsTheRequestInsteadOfHanging() async throws {
         let path = "/tmp/percolator-bogus-\(UUID().uuidString.prefix(6).lowercased()).sock"

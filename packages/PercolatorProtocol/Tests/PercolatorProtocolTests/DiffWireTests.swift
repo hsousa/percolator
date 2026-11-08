@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct DiffWireTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffWireTests {
     static let host = HostID(rawValue: "h")
     static let session = SessionID(host: host, local: "s")
 

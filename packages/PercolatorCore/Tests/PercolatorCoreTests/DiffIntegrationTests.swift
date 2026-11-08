@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorClient
 @testable import PercolatorCore
 
-@Suite(.serialized) struct DiffIntegrationTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct DiffIntegrationTests {
     @Test(.timeLimit(.minutes(1)))
     func aFileChangedOnDiskIsPushedToASubscribedClient() async throws {
         let temp = try TempDir()

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct DiffParserTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffParserTests {
     static let modified = """
     diff --git a/Sources/A.swift b/Sources/A.swift
     index 1111111..2222222 100644

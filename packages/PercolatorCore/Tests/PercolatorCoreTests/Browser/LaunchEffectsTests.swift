@@ -4,7 +4,7 @@ import Testing
 
 // Always-on tests of the pure launch-effect probes (`Support/LaunchEffects.swift`) that `RealBrowserHostLaunchTests`
 // (#339, opt-in) relies on.
-struct LaunchEffectsTests {
+@Suite(.timeLimit(.minutes(1))) struct LaunchEffectsTests {
     @Test(arguments: [
         ("127.0.0.1", DestinationClass.loopback), ("127.255.0.9", .loopback), ("::1", .loopback),
         ("169.254.169.254", .linkLocal), ("fe80::1", .linkLocal), ("febf::1", .linkLocal),

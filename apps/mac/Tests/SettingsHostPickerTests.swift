@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct SettingsHostPickerTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SettingsHostPickerTests {
     typealias F = HostScopeFixtures
 
     /// A throwaway `UserDefaults` domain, so a test never touches the developer's `settings-host`.

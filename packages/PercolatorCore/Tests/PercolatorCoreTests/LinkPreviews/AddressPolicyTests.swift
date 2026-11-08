@@ -14,7 +14,7 @@ private func address(_ literal: String) -> AddressPolicy.Address {
     return .v6(withUnsafeBytes(of: &v6) { Array($0) })
 }
 
-@Suite struct AddressPolicyTests {
+@Suite(.timeLimit(.minutes(1))) struct AddressPolicyTests {
     @Test(arguments: [
         "0.0.0.0", "10.1.2.3", "100.64.0.1", "100.127.255.255", "127.0.0.1", "169.254.1.1", "172.16.0.1",
         "172.31.255.255", "192.0.0.1", "192.0.2.1", "192.168.1.1", "198.18.0.1", "198.19.255.255", "198.51.100.1",

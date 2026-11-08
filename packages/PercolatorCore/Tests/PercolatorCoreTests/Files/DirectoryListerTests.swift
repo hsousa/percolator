@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct DirectoryListerTests {
+@Suite(.timeLimit(.minutes(1))) struct DirectoryListerTests {
     private func makeTree() throws -> TempDir {
         let temp = try TempDir()
         let fm = FileManager.default

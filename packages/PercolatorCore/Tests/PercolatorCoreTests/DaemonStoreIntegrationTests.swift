@@ -4,7 +4,7 @@ import PercolatorClient
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@MainActor @Suite(.serialized) struct DaemonStoreIntegrationTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct DaemonStoreIntegrationTests {
     @Test(.timeLimit(.minutes(1)))
     func theStoreMirrorsARealDaemonAndResyncsAfterItRestarts() async throws {
         let temp = try TempDir()

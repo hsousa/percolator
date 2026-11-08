@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ConnectionLimiterTests {
+@Suite(.timeLimit(.minutes(1))) struct ConnectionLimiterTests {
     @Test func eleventhHandshakeInAMinuteFromOneAddressIsRefused() async {
         let clock = ManualClock()
         let limiter = ConnectionLimiter(clock: clock)

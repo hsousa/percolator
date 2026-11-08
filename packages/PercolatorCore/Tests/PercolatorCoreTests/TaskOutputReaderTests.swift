@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct TaskOutputReaderTests {
+@Suite(.timeLimit(.minutes(1))) struct TaskOutputReaderTests {
     private func file(_ temp: TempDir, _ content: Data, _ taskID: String = "t1") throws -> String {
         let directory = temp.url.appending(path: "tasks", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

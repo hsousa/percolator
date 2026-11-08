@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct TabDropZoneTests {
+@Suite(.timeLimit(.minutes(1))) struct TabDropZoneTests {
     static let container = CGRect(x: 0, y: 0, width: 1000, height: 800)
     static let resultSide = CGRect(x: 700, y: 40, width: 300, height: 760)
     static let resultBottom = CGRect(x: 0, y: 560, width: 700, height: 240)

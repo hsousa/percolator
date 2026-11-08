@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import PercolatorUI
 
-@Suite struct SymbolGridTests {
+@Suite(.timeLimit(.minutes(1))) struct SymbolGridTests {
     @Test func curatedNamesResolveAsSystemSymbols() {
         let bad = SymbolCatalog.names.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
         #expect(bad.isEmpty, "unknown symbols: \(bad)")

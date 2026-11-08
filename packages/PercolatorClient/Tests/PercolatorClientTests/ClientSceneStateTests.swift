@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct ClientSceneStateTests {
+@Suite(.timeLimit(.minutes(1))) struct ClientSceneStateTests {
     static let project = Fixtures.project()
     static let session = Fixtures.session("main", in: project)
     static let terminal = TerminalInfo(id: TerminalID(host: Fixtures.host, local: "t"), name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))

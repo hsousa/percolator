@@ -20,7 +20,7 @@ private actor Once {
 }
 
 /// `/clear` (#122): a fresh Claude session in the same tab.
-@Suite struct ClearAgentTests {
+@Suite(.timeLimit(.minutes(1))) struct ClearAgentTests {
     private func handler(_ f: ManagerFixture) -> RequestHandler {
         RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
     }

@@ -3,7 +3,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct LaunchOptionsTests {
+@Suite(.timeLimit(.minutes(1))) struct LaunchOptionsTests {
     @Test func parsesTheUITestingFlagsInDebug() {
         #if DEBUG
         let options = LaunchOptions(arguments: ["Percolator", "-UITesting", "-SkipDaemonRegistration"], environment: [:])
@@ -53,7 +53,7 @@ import Testing
     }
 }
 
-@MainActor @Suite struct SpeechChoiceTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SpeechChoiceTests {
     /// Runs `body` with a throwaway defaults suite, removed afterwards.
     private func withDefaults<T>(seconds: Double?, _ body: (UserDefaults) -> T) -> T {
         let name = "SpeechChoiceTests-\(UUID().uuidString)"

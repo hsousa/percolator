@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorClient
 
 /// Several routes per remote host: storage, hostile files, `recordGoodRoute`, and URL edits.
-@MainActor @Suite struct HostRegistryRoutesTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostRegistryRoutesTests {
     private let a = URL(string: "wss://a.example.com/p")!
     private let b = URL(string: "ws://192.168.1.5:7777")!
     private let c = URL(string: "wss://c.example.com")!

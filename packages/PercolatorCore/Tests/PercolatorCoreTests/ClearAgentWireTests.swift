@@ -5,7 +5,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `agent.clear` end to end: a real daemon, a real `DaemonClient` (#122).
-@Suite struct ClearAgentWireTests {
+@Suite(.timeLimit(.minutes(1))) struct ClearAgentWireTests {
     @Test(.timeLimit(.minutes(1)))
     func theClientSeesTheEventAndAnEmptyResubscribeEvenAfterARestart() async throws {
         let setup = try AgentDaemon()

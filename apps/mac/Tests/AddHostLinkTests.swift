@@ -8,7 +8,7 @@ import Testing
 
 /// Add Host from an invitation link: what the link field shows before anything connects (`InvitationLinkInput`), and
 /// `AddHostModel`'s link mode against a fake host (connects, refuses, or is unreachable).
-@MainActor @Suite struct AddHostLinkTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AddHostLinkTests {
     typealias F = HostScopeFixtures
     /// Not the test-local `PairingLink` (a fake daemon link in PairingPromptTests).
     typealias Link = PercolatorProtocol.PairingLink

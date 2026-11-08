@@ -30,7 +30,7 @@ private final class KillRecorder: Sendable {
     var targets: [pid_t] { state.withLock { $0.targets } }
 }
 
-@Suite struct ProcessGroupTests {
+@Suite(.timeLimit(.minutes(1))) struct ProcessGroupTests {
     private func makeGroup(_ recorder: KillRecorder, registry: ProcessGroupRegistry) -> ProcessGroup {
         ProcessGroup(pid: 424_242, registry: registry, kill: { recorder.kill($0, $1) })
     }
@@ -146,7 +146,7 @@ private func seen(_ fds: [Int32]) -> [Seen] { fds.map(Seen.init) }
 private struct Injected: Error {}
 
 /// Serialised to limit descriptor-number reuse within this suite; `Seen` identifies descriptors robustly across suites.
-@Suite(.serialized) struct SpawnHardeningTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct SpawnHardeningTests {
     static let shell = URL(fileURLWithPath: "/bin/sh")
     static let truePath = URL(fileURLWithPath: "/usr/bin/true")
     static let root = URL(fileURLWithPath: "/")

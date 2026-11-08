@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Tasks across eviction, restart and forgetting (#136).
-@Suite struct AgentSupervisorTaskTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSupervisorTaskTests {
     private func log(_ f: ManagerFixture, _ session: Session) -> TaskLog {
         TaskLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory))
     }

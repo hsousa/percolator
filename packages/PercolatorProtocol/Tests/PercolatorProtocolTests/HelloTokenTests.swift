@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorProtocol
 
-struct HelloTokenTests {
+@Suite(.timeLimit(.minutes(1))) struct HelloTokenTests {
     @Test func toolHelloWithTokenRoundTrips() throws {
         let hello = Hello(protocolVersion: 55, clientKind: .tool, token: "abc")
         let data = try PercolatorJSON.encoder().encode(hello)

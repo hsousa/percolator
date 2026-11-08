@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct DaemonClientDeinitTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonClientDeinitTests {
     private static func waitForCancel(_ transport: LoopbackTransport, atLeast count: Int = 1) async -> Bool {
         for _ in 0..<500 {
             if transport.cancelCount >= count { return true }

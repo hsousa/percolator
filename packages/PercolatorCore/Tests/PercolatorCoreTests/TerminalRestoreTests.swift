@@ -122,7 +122,7 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
     return (subscription, StreamReader(events))
 }
 
-@Suite(.serialized) struct TerminalRestoreTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TerminalRestoreTests {
     @Test(.timeLimit(.minutes(1)))
     func aRunningTerminalComesBackUnderTheSameIDWithItsScrollbackAMarkerAndANewShell() async throws {
         let rig = try await Rig.make()

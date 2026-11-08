@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct LinkPreviewURLTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkPreviewURLTests {
     @Test func normalizesSchemeHostAndFragment() throws {
         #expect(try LinkPreviewURL.normalized("HTTPS://GitHub.COM/a/B?x=1#frag").absoluteString == "https://github.com/a/B?x=1")
     }

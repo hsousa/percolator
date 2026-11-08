@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorSimWorkerKit
 
-@Suite struct FoldFrameSourceTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldFrameSourceTests {
     @Test func singleScreenKeepsTheMainClassDisplay() {
         #expect(DisplayChoice.screenID(chooser: nil) == nil)
         #expect(DisplayChoice.screenID(chooser: FoldState()) == nil)

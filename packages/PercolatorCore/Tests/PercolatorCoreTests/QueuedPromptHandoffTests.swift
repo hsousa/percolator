@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// The prompt queue through a real hand-off (#148): `openAgentInTerminal` stopping a running turn with prompts queued, and
 /// `returnAgentToRendered` after it.
-@Suite struct QueuedPromptHandoffTests {
+@Suite(.timeLimit(.minutes(1))) struct QueuedPromptHandoffTests {
     private static func sentPrompts(_ fake: FakeClaude) -> [String] {
         fake.userLines().compactMap { line in
             guard let data = line.data(using: .utf8),

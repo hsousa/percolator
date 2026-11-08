@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorUI
 
-@Suite struct SlashCommandRouterTests {
+@Suite(.timeLimit(.minutes(1))) struct SlashCommandRouterTests {
     static let known = ["compact", "review", "plugin:cmd", "model"]
 
     func route(_ text: String) -> SlashRoute { SlashCommandRouter.route(text, known: Self.known) }

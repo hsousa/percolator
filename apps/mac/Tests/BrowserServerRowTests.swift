@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct BrowserServerRowTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserServerRowTests {
     static let host = HostID(rawValue: "h")
     static let terminal = TerminalID(host: host, local: "t")
     static let agent = AgentID(host: host, local: "a")

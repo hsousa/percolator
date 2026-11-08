@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `simulator.*` over a real daemon socket, with a fake simctl and worker.
-@Suite struct DaemonSimulatorTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonSimulatorTests {
     private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
     /// The state hub never polls here: a poll would take a scripted `simctl list` response meant for a later call.
     private static let noPoll: Duration = .seconds(3600)

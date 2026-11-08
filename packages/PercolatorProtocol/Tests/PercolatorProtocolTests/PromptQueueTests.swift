@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct PromptQueueTests {
+@Suite(.timeLimit(.minutes(1))) struct PromptQueueTests {
     static let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
     static let date = Date(timeIntervalSince1970: 1_000)
 

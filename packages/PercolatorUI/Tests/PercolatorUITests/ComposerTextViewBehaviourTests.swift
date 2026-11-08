@@ -72,7 +72,7 @@ import Testing
     override func cancelOperation(_ sender: Any?) { cancels += 1 }
 }
 
-@MainActor @Suite(.serialized) struct ComposerTextViewBehaviourTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerTextViewBehaviourTests {
     private let noRange = NSRange(location: NSNotFound, length: 0)
     private let returnKey = "\r"
 
@@ -500,7 +500,7 @@ import Testing
 }
 
 /// The representable: key callbacks, placeholder, disabled state, focus binding and size, through SwiftUI.
-@MainActor @Suite(.serialized) struct ComposerTextViewBehaviourBindingTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerTextViewBehaviourBindingTests {
     @Observable @MainActor final class Model {
         var text = ""
         var selection = ComposerSelection(range: 0..<0)

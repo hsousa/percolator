@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 @MainActor
-@Suite struct DiffSessionTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffSessionTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
 
     static func summary(_ revision: UInt64, files: [(String, String)]) -> DiffSummary {

@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import PercolatorClient
 
-@MainActor @Suite struct AgentSessionClearTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AgentSessionClearTests {
     static let agent = AgentSessionTests.agent
 
     static func task(_ id: String) -> AgentTask {

@@ -30,7 +30,7 @@ extension ManagerFixture {
 
 /// `AccountService` routing a Codex account's sign-in to `CodexAccountLogin`: results, `isNewAccount` cleanup, no
 /// `account.loginNeedsCode`, refused codes, removal mid-login; Claude's sign-in alongside it unchanged.
-@Suite struct CodexLoginFlowTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexLoginFlowTests {
     private static let sentinel: AccountID = "sentinel"
 
     private func markEnd(_ f: ManagerFixture) async {

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorUI
 
-@Suite struct SimulatorInputMappingTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorInputMappingTests {
     static let phone = CGSize(width: 1206, height: 2622)   // portrait pixels, never rotated in the ring
 
     @Test func portraitLetterboxesHorizontallyAndMapsTheCentre() throws {

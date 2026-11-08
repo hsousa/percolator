@@ -23,7 +23,7 @@ private final class FakeSynthesizer: SpeechSynthesizing {
 }
 
 @MainActor
-@Suite("MessageReader")
+@Suite("MessageReader", .timeLimit(.minutes(1)))
 struct MessageReaderTests {
     private func make() -> (MessageReader, FakeSynthesizer) {
         let fake = FakeSynthesizer()
@@ -155,7 +155,7 @@ private final class TimerGate {
 }
 
 @MainActor
-@Suite("SilentSpeechSynthesizer")
+@Suite("SilentSpeechSynthesizer", .timeLimit(.minutes(1)))
 struct SilentSpeechSynthesizerTests {
     private func make(_ gate: TimerGate) -> SilentSpeechSynthesizer {
         SilentSpeechSynthesizer(finishAfter: .seconds(1)) { await gate.sleep($0) }
@@ -223,7 +223,7 @@ struct SilentSpeechSynthesizerTests {
 }
 
 @MainActor
-@Suite("SystemSpeechSynthesizer")
+@Suite("SystemSpeechSynthesizer", .timeLimit(.minutes(1)))
 struct SystemSpeechSynthesizerTests {
     @Test func tracksOnlyTheCurrentUtterance() {
         var current = CurrentUtterance()

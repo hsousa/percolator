@@ -6,7 +6,7 @@ import Synchronization
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct AppModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AppModelTests {
     static let id = SessionID(host: HostID(rawValue: "h"), local: "s")
 
     static let here = HostSession(host: .local, session: id)

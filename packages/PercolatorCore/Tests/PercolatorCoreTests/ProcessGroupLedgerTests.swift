@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ProcessGroupLedgerTests {
+@Suite(.timeLimit(.minutes(1))) struct ProcessGroupLedgerTests {
     private struct Rig {
         let temp: TempDir
         var file: URL { temp.url.appending(path: "process-groups.json") }

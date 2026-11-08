@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@MainActor @Suite struct AgentSessionQueueTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AgentSessionQueueTests {
     static let agent = AgentSessionTests.agent
 
     static func queue(_ ids: String..., paused: Bool = false) -> PromptQueue {

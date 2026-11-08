@@ -2,7 +2,7 @@ import Testing
 
 @testable import PercolatorUI
 
-@Suite struct ComposerTokenInsertionTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposerTokenInsertionTests {
     static func insert(_ text: String, at offset: Int?, length: Int = 0) -> (String, Int) {
         let range = offset.map { text.index(text.startIndex, offsetBy: $0)..<text.index(text.startIndex, offsetBy: $0 + length) }
         let result = ComposerTokenInsertion.insert("[Image #1]", into: text, replacing: range)

@@ -5,7 +5,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct SidebarMirrorTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SidebarMirrorTests {
     nonisolated static let group = GroupID(host: Fixtures.host, local: "g")
 
     private func connect(_ link: ScriptedLink) async -> DaemonStore {

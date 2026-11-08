@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct SimulatorAttachedWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorAttachedWireTests {
     @Test func roundTripsWithAndWithoutRingName() throws {
         for ring in [String?.none, "pcl-ring-1"] {
             let value = SimulatorAttached(

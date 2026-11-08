@@ -48,7 +48,7 @@ private struct Rig {
     }
 }
 
-@Suite struct DiffServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffServiceTests {
     /// An archived session's workspace may be gone (a removed worktree): its next change ends the watch and its streams
     /// instead of running git there on every change.
     @Test(.timeLimit(.minutes(1)))

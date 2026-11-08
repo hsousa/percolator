@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TurnFooterTextTests {
+@Suite(.timeLimit(.minutes(1))) struct TurnFooterTextTests {
     @Test func theCostIsLeftOutWhenTheProviderReportsNone() {
         let result = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 6200, costUSD: 0.03)
         #expect(TurnFooterText.text(for: result, showsCost: false) == "6.2s")

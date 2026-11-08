@@ -111,7 +111,7 @@ struct AliasProvider: AgentProvider {
     func identity(fromConfigDirectory directory: URL) -> AccountIdentity? { claude.identity(fromConfigDirectory: directory) }
 }
 
-@Suite struct ProviderResolutionTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderResolutionTests {
     private static let missingBinary = "Can't find claude; set claude.binaryPath in ~/.percolator/config.json"
     private static let codex: ProviderID = "codex"
 

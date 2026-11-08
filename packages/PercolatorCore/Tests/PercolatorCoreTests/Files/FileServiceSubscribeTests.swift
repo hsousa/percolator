@@ -36,7 +36,7 @@ private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable
     return await condition()
 }
 
-@Suite struct FileServiceSubscribeTests {
+@Suite(.timeLimit(.minutes(1))) struct FileServiceSubscribeTests {
     @Test func changedPathsMapToTheirParentFoldersAndGitInternalsAreDropped() {
         let root = "/w/repo"
         let dirs = FileService.dirs(for: [

@@ -3,7 +3,7 @@ import AppKit
 import Testing
 @testable import PercolatorUI
 
-@Suite struct SimulatorKeyMappingTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorKeyMappingTests {
     private func map(_ characters: String?, _ keyCode: UInt16 = 0, _ modifiers: NSEvent.ModifierFlags = []) -> [SimulatorKeyAction] {
         SimulatorKeyMapping.actions(characters: characters, keyCode: keyCode, modifiers: modifiers)
     }

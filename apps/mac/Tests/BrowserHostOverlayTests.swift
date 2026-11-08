@@ -3,7 +3,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// #323: what the host tab shows over its surface.
-@Suite struct BrowserHostOverlayTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserHostOverlayTests {
     static let tab = BrowserTabID(host: HostID(rawValue: "h"), local: "b")
 
     @Test func aRefusalWinsOverEveryContextState() {

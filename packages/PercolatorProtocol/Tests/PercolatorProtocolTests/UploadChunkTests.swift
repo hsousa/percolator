@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct UploadChunkTests {
+@Suite(.timeLimit(.minutes(1))) struct UploadChunkTests {
     @Test func headerIsPinned() {
         let frame = UploadChunk(uploadID: 1, offset: 0x0102_0304_0506_0708, bytes: Data([0xAA])).frame()
         #expect(frame.kind == .upload)

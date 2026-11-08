@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct SlotStatusTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotStatusTests {
     static let host = HostID(rawValue: "h")
     static let mine = SessionID(host: host, local: "mine")
     static let now = Date(timeIntervalSince1970: 1_000_000)

@@ -45,7 +45,7 @@ private func writer(_ name: String, epoch: UInt32 = 7) throws -> FrameRingWriter
                         registry: RingRegistry())
 }
 
-struct FrameRingWriterTests {
+@Suite(.timeLimit(.minutes(1))) struct FrameRingWriterTests {
     @Test func initialisesTheHeader() throws {
         let name = testRingName()
         let ring = try writer(name)

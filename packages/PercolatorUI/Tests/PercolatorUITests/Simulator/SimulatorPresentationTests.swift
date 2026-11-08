@@ -5,7 +5,7 @@ import Testing
 
 @testable import PercolatorUI
 
-@Suite struct SimulatorPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorPresentationTests {
     static func device(_ udid: String, _ state: SimulatorBootState, name: String = "iPhone") -> SimulatorDevice {
         SimulatorDevice(udid: udid, name: name, runtime: "iOS 27.0", state: state, isAvailable: true)
     }

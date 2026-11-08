@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorClient
 
-@Suite("SettingScope")
+@Suite("SettingScope", .timeLimit(.minutes(1)))
 struct SettingScopeTests {
     private func settings(
         _ key: ProjectSettingKey = .model, user: String? = nil, userApplied: Bool = true, shared: String? = nil,
@@ -207,7 +207,7 @@ struct SettingScopeTests {
     }
 }
 
-@Suite("SettingScope write mapping")
+@Suite("SettingScope write mapping", .timeLimit(.minutes(1)))
 struct SettingScopeWriteTests {
     private func settings(
         user: String? = nil, shared: String? = nil, sharedApplied: Bool = true, inherited: String? = nil, git: Bool = true
@@ -308,7 +308,7 @@ struct SettingScopeWriteTests {
     }
 }
 
-@Suite("SettingScope edge paths")
+@Suite("SettingScope edge paths", .timeLimit(.minutes(1)))
 struct SettingScopeEdgeTests {
     private func settings(
         _ key: ProjectSettingKey = .model, user: ProjectSettingValue? = nil, userApplied: Bool = true,

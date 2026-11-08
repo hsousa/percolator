@@ -8,7 +8,7 @@ extension VersionGate {
     static let test = VersionGate(daemonVersion: "test", protocolVersion: ProtocolVersion.current)
 }
 
-@Suite struct VersionGateTests {
+@Suite(.timeLimit(.minutes(1))) struct VersionGateTests {
     static let host = HostID(rawValue: "h")
     static let epoch = Date(timeIntervalSince1970: 0)
     let gate = VersionGate(daemonVersion: "1.2.3", protocolVersion: 26)

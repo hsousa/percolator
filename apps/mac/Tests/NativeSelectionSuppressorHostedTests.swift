@@ -3,7 +3,7 @@ import PercolatorUI
 import SwiftUI
 import Testing
 
-@MainActor @Suite struct NativeSelectionSuppressorHostedTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct NativeSelectionSuppressorHostedTests {
     private struct Harness: View {
         @State var selection: Int? = 1
         var body: some View {

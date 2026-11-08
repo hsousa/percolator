@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct TabDropRoutingTests {
+@Suite(.timeLimit(.minutes(1))) struct TabDropRoutingTests {
     static let host = HostID(rawValue: "h")
     static let mine = SessionID(host: host, local: "y")
     static let other = SessionID(host: host, local: "x")

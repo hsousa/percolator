@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorProtocol
 
-@Suite struct ProjectSettingsWireTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectSettingsWireTests {
     private static let project = ProjectID(host: HostID(rawValue: "h"), local: "p")
 
     private func roundTrip<T: Codable & Equatable>(_ value: T) throws -> T {

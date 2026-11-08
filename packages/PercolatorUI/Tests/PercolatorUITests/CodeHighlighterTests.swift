@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorUI
 
-@Suite struct CodeHighlighterTests {
+@Suite(.timeLimit(.minutes(1))) struct CodeHighlighterTests {
     let highlighter = TreeSitterHighlighter()
 
     func kinds(_ code: String, _ language: String, in text: String) -> Set<HighlightKind> {

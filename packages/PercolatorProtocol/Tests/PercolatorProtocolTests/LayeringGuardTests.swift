@@ -3,7 +3,7 @@ import Testing
 
 /// One-way layering (AGENTS.md): Protocol, Slots ← Core; Protocol ← Client ← UI ← app. Core and Client never depend on each other
 /// (Core's tests may use Client). Reads manifests and sources from the source tree via `#filePath`.
-@Suite struct LayeringGuardTests {
+@Suite(.timeLimit(.minutes(1))) struct LayeringGuardTests {
     /// `<repo>/` (the file is `<repo>/packages/PercolatorProtocol/Tests/PercolatorProtocolTests/LayeringGuardTests.swift`).
     static let repo: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // PercolatorProtocolTests
@@ -64,62 +64,125 @@ import Testing
         return modules
     }
 
-    /// `source` with comments (`//`, nested `/* */`) and string literal contents (plain, multi-line, raw) replaced by
-    /// spaces; newlines are kept so line structure survives.
+    /// `source` with comments (`//`, nested `/* */`), string literals (plain, multi-line, raw, interpolations included)
+    /// and regex literals (`/…/`, `#/…/#`) replaced by spaces; newlines are kept so line structure (and offsets) survive.
     static func blankingCommentsAndStrings(in source: String) -> String {
-        let chars = Array(source)
+        var blanker = SourceBlanker(chars: Array(source))
+        blanker.code(untilClosingParen: false)
+        return String(blanker.out)
+    }
+
+    /// The scanner behind `blankingCommentsAndStrings`: code is copied, everything else becomes spaces (newlines kept).
+    struct SourceBlanker {
+        let chars: [Character]
         var out: [Character] = []
         var i = 0
-        func blank(_ c: Character) -> Character { c == "\n" ? "\n" : " " }
-        while i < chars.count {
-            let c = chars[i]
-            if c == "/", i + 1 < chars.count, chars[i + 1] == "/" {
-                while i < chars.count, chars[i] != "\n" { out.append(" "); i += 1 }
-            } else if c == "/", i + 1 < chars.count, chars[i + 1] == "*" {
-                var depth = 0
-                repeat {
-                    if chars[i] == "/", i + 1 < chars.count, chars[i + 1] == "*" {
-                        depth += 1; out += [" ", " "]; i += 2
-                    } else if chars[i] == "*", i + 1 < chars.count, chars[i + 1] == "/" {
-                        depth -= 1; out += [" ", " "]; i += 2
-                    } else { out.append(blank(chars[i])); i += 1 }
-                } while depth > 0 && i < chars.count
-            } else if c == "#" || c == "\"" {
-                var j = i
-                while j < chars.count, chars[j] == "#" { j += 1 }
-                let hashes = j - i
-                guard j < chars.count, chars[j] == "\"" else { out.append(c); i += 1; continue } // `#if`, `#endif`
-                let multiline = j + 2 < chars.count && chars[j + 1] == "\"" && chars[j + 2] == "\""
-                let quotes = multiline ? 3 : 1
-                out += Array(repeating: " ", count: hashes + quotes)
-                i = j + quotes
-                while i < chars.count {
-                    if chars[i] == "\\" {
-                        // Escapes need `hashes` hashes after the backslash in a raw string.
-                        let escape = i + 1 + hashes
-                        let isEscape = escape <= chars.count && chars[(i + 1)..<escape].allSatisfy { $0 == "#" }
-                        if isEscape, escape < chars.count {
-                            for k in i...escape { out.append(blank(chars[k])) }
-                            i = escape + 1
-                            continue
-                        }
-                    }
-                    let closeEnd = i + quotes + hashes
-                    if closeEnd <= chars.count,
-                       chars[i..<(i + quotes)].allSatisfy({ $0 == "\"" }),
-                       chars[(i + quotes)..<closeEnd].allSatisfy({ $0 == "#" }) {
-                        out += Array(repeating: " ", count: quotes + hashes)
-                        i = closeEnd
-                        break
-                    }
-                    if !multiline, chars[i] == "\n" { break } // unterminated single-line string
-                    out.append(blank(chars[i])); i += 1
+
+        static func blank(_ c: Character) -> Character { c == "\n" ? "\n" : " " }
+
+        func at(_ k: Int) -> Character? { k < chars.count ? chars[k] : nil }
+
+        /// Copies code; with `untilClosingParen` (an interpolation's body) stops at its unbalanced `)`.
+        mutating func code(untilClosingParen: Bool) {
+            var depth = 0
+            while i < chars.count {
+                let c = chars[i]
+                if untilClosingParen, c == "(" { depth += 1 }
+                if untilClosingParen, c == ")" {
+                    if depth == 0 { return }
+                    depth -= 1
                 }
-            } else {
-                out.append(c); i += 1
+                if c == "/", at(i + 1) == "/" {
+                    while i < chars.count, chars[i] != "\n" { out.append(" "); i += 1 }
+                } else if c == "/", at(i + 1) == "*" {
+                    blockComment()
+                } else if c == "#" || c == "\"" {
+                    var j = i
+                    while at(j) == "#" { j += 1 }
+                    if j > i, at(j) == "/" {
+                        regex(hashes: j - i)
+                    } else if at(j) == "\"" {
+                        string(hashes: j - i)
+                    } else {
+                        out.append(c); i += 1 // `#if`, `#endif`, `#expect`
+                    }
+                } else if c == "/", startsRegex() {
+                    regex(hashes: 0)
+                } else {
+                    out.append(c); i += 1
+                }
             }
         }
-        return String(out)
+
+        mutating func blockComment() {
+            var depth = 0
+            repeat {
+                if chars[i] == "/", at(i + 1) == "*" {
+                    depth += 1; out += [" ", " "]; i += 2
+                } else if chars[i] == "*", at(i + 1) == "/" {
+                    depth -= 1; out += [" ", " "]; i += 2
+                } else { out.append(Self.blank(chars[i])); i += 1 }
+            } while depth > 0 && i < chars.count
+        }
+
+        /// A `/` opens a regex literal when it is not an operator: followed by a non-blank (not `/`, `*`, `=`) and
+        /// preceded by the start of an expression (line start, `(`, `,`, `:`, `=`, `[`, `{`, `!`, `&`, `|`, `?`, `return`).
+        func startsRegex() -> Bool {
+            guard let next = at(i + 1), !" \t\n/*=".contains(next) else { return false }
+            var k = out.count - 1
+            while k >= 0, out[k] == " " || out[k] == "\t" { k -= 1 }
+            if k < 0 || "\n(,:=[{!&|?".contains(out[k]) { return true }
+            return k >= 5 && String(out[(k - 5)...k]) == "return"
+        }
+
+        mutating func regex(hashes: Int) {
+            var j = i + hashes + 1
+            while j < chars.count, hashes > 0 || chars[j] != "\n" {
+                if chars[j] == "\\" { j += 2; continue }
+                if chars[j] == "/", (0..<hashes).allSatisfy({ at(j + 1 + $0) == "#" }) { j += 1 + hashes; break }
+                j += 1
+            }
+            j = min(j, chars.count)
+            for k in i..<j { out.append(Self.blank(chars[k])) }
+            i = j
+        }
+
+        /// `i` is at the literal's first `#` (or `"`). A `"""` opens a multi-line literal only when the line ends there.
+        mutating func string(hashes: Int) {
+            let open = i + hashes
+            var rest = open + 3
+            while at(rest) == " " || at(rest) == "\t" { rest += 1 }
+            let multiline = at(open + 1) == "\"" && at(open + 2) == "\"" && at(rest) == "\n"
+            let quotes = multiline ? 3 : 1
+            out += Array(repeating: " ", count: hashes + quotes)
+            i = open + quotes
+            while i < chars.count {
+                if chars[i] == "\\", (0..<hashes).allSatisfy({ at(i + 1 + $0) == "#" }), let escaped = at(i + 1 + hashes) {
+                    // An escape needs `hashes` hashes after the backslash in a raw string; `\(` opens an interpolation.
+                    for _ in 0...(hashes + 1) { out.append(" ") }
+                    i += hashes + 2
+                    if escaped == "(" {
+                        let mark = out.count
+                        code(untilClosingParen: true)
+                        for k in mark..<out.count { out[k] = Self.blank(out[k]) }
+                        if i < chars.count { out.append(" "); i += 1 }
+                    } else if escaped == "\n" {
+                        out[out.count - 1] = "\n"
+                    }
+                    continue
+                }
+                let closeEnd = i + quotes + hashes
+                if closeEnd <= chars.count,
+                   chars[i..<(i + quotes)].allSatisfy({ $0 == "\"" }),
+                   chars[(i + quotes)..<closeEnd].allSatisfy({ $0 == "#" }) {
+                    out += Array(repeating: " ", count: quotes + hashes)
+                    i = closeEnd
+                    return
+                }
+                if !multiline, chars[i] == "\n" { return } // unterminated single-line string
+                out.append(Self.blank(chars[i])); i += 1
+            }
+        }
     }
 
     static func localPackageDependencies(in manifest: String) -> Set<String> {

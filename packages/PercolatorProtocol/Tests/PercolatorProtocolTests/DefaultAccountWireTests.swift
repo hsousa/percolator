@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct DefaultAccountWireTests {
+@Suite(.timeLimit(.minutes(1))) struct DefaultAccountWireTests {
     func roundTrip(_ envelope: Envelope) throws -> Envelope {
         try PercolatorJSON.decoder().decode(Envelope.self, from: PercolatorJSON.encoder().encode(envelope))
     }

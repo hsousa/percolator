@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct HostBrowserModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostBrowserModelTests {
     nonisolated static let host = HostID(rawValue: "mac")
     nonisolated static let projectID = ProjectID(host: host, local: "p")
 

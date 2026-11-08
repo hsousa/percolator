@@ -82,7 +82,7 @@ import Testing
     }
 }
 
-@MainActor @Suite struct HostScopeTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostScopeTests {
     typealias F = HostScopeFixtures
 
     /// Uploads are pruned to the host's agents only while connected: a dropped link (sessions not current) keeps them all.
@@ -487,7 +487,7 @@ import Testing
 }
 
 /// The scope's provider-list watch (#235): what reaches `onProviders`, and each connection's first list as a baseline.
-@MainActor @Suite struct HostScopeProvidersTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostScopeProvidersTests {
     typealias F = HostScopeFixtures
     nonisolated static let host = HostID(rawValue: "this-mac")
     nonisolated static let codex = ProviderID("codex")

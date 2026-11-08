@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct FooterModelTests {
+@Suite(.timeLimit(.minutes(1))) struct FooterModelTests {
     static let now = Date(timeIntervalSince1970: 1_000_000)
     static let claude = ProviderInfo(id: .claude, displayName: "Claude", available: true, usageWindows: true, icon: "claude")
     static let codex = ProviderInfo(id: .codex, displayName: "Codex", available: true, usageWindows: true, icon: "codex")

@@ -428,7 +428,7 @@ func errorCode(_ body: () async throws -> LinkPreview) async -> ProtocolError.Co
     }
 }
 
-@Suite struct LinkPreviewRoutingTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkPreviewRoutingTests {
     func handler(_ f: ManagerFixture, _ linkPreviews: LinkPreviewService?) -> RequestHandler {
         RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host,

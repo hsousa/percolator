@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import PercolatorProtocol
 
-@Suite struct PairingCodeTests {
+@Suite(.timeLimit(.minutes(1))) struct PairingCodeTests {
     @Test func sameHashGivesTheSameSixDigits() {
         let hash = Data((0..<32).map { UInt8($0 &* 7) })
         let code = PairingCode.code(handshakeHash: hash)

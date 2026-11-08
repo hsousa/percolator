@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// Full Disk Access wire (#243, protocol 44).
-@Suite struct HostAccessWireTests {
+@Suite(.timeLimit(.minutes(1))) struct HostAccessWireTests {
     func json(_ envelope: Envelope) throws -> String {
         String(decoding: try PercolatorJSON.encoder().encode(envelope), as: UTF8.self)
     }

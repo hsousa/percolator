@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct HostBrowseWireTests {
+@Suite(.timeLimit(.minutes(1))) struct HostBrowseWireTests {
     static let host = HostID(rawValue: "mac")
 
     @Test func hostBrowseRoundTripsWithItsMethod() throws {

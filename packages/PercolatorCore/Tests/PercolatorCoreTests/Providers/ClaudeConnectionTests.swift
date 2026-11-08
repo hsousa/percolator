@@ -5,7 +5,7 @@ import Testing
 
 /// `ClaudeConnection` is a thin seam over `ClaudeAdapter`: every message it builds and every line it decodes must equal
 /// what the adapter's statics give today, byte for byte.
-struct ClaudeConnectionTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeConnectionTests {
     // MARK: Capabilities
 
     @Test func claudeHasEveryCapability() {

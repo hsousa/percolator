@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `GitExclude.ensureIconExcluded` / `removeIconExclude`: `/.percolator/icon.*` (#133).
-@Suite struct GitIconExcludeTests {
+@Suite(.timeLimit(.minutes(1))) struct GitIconExcludeTests {
     static func exclude(_ repo: URL) -> URL { repo.appending(path: ".git/info/exclude") }
 
     static func count(_ repo: URL) -> Int {

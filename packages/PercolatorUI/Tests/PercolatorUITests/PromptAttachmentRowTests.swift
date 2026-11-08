@@ -6,7 +6,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-@Suite struct PromptAttachmentRowTests {
+@Suite(.timeLimit(.minutes(1))) struct PromptAttachmentRowTests {
     static func entry(_ number: Int, _ seed: String, info: Bool = true, kind: AttachmentKind = .image) -> PromptAttachment {
         let id = AttachmentID(hashing: Data(seed.utf8))
         return PromptAttachment(number: number, id: id, info: info ? AttachmentInfo(id: id, name: seed, kind: kind, mimeType: "image/png", size: 1) : nil)

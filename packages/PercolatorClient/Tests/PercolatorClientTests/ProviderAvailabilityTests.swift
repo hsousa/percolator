@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorClient
 
 /// Which provider a project's new sessions really get, and whether an agent's provider can take prompts (#235).
-@Suite struct ProviderAvailabilityTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderAvailabilityTests {
     static let codex = ProviderID("codex")
     static let host = HostID(rawValue: "h")
     static let claudeUp = ProviderInfo(id: .claude, displayName: "Claude", available: true)
@@ -87,7 +87,7 @@ import Testing
 }
 
 /// The block follows the store's mirror: a `providers` event that flips availability clears or sets it at once.
-@MainActor @Suite struct ProviderBlockLiveTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ProviderBlockLiveTests {
     @Test(.timeLimit(.minutes(1)))
     func theBlockFollowsTheProvidersEvent() async throws {
         let codex = ProviderID("codex")

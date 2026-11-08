@@ -37,7 +37,7 @@ private struct WebSocketRig {
 
 private let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)
 
-@Suite struct WebSocketServerTests {
+@Suite(.timeLimit(.minutes(1))) struct WebSocketServerTests {
     @Test(.timeLimit(.minutes(1)))
     func helloAndRequestsOverWebSocket() async throws {
         let rig = try await WebSocketRig.start()

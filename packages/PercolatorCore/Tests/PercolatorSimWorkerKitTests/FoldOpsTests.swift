@@ -81,7 +81,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
     func latest() async -> GuestPose? { lock.withLock { count += 1; return pose } }
 }
 
-@Suite struct FoldOpsTests {
+@Suite(.timeLimit(.minutes(1))) struct FoldOpsTests {
     @Test(arguments: [("180", "0"), ("0", "10000"), ("45.5", "600")])
     func goodArgsParse(angle: String, ms: String) throws {
         let parsed = try FoldArgs.parse(["angle": angle, "ms": ms])

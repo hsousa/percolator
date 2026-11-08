@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-struct ProviderIconFieldTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderIconFieldTests {
     private func decode(_ json: String) throws -> ProviderInfo {
         try JSONDecoder().decode(ProviderInfo.self, from: Data(json.utf8))
     }

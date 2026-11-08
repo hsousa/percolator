@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@Suite struct LinkOpenModeTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkOpenModeTests {
     @Test func defaultIsSessionBrowser() {
         #expect(LinkOpenMode.default == .sessionBrowser)
         #expect(LinkOpenMode(stored: nil) == .sessionBrowser)
@@ -14,7 +14,7 @@ import Testing
     }
 }
 
-@Suite struct LinkOpenRouteTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkOpenRouteTests {
     static let host = HostID(rawValue: "h")
     static func tab(_ local: String, _ url: String) -> BrowserTab { BrowserTab(id: id(local), url: url) }
     static func id(_ local: String) -> BrowserTabID { BrowserTabID(host: host, local: local) }

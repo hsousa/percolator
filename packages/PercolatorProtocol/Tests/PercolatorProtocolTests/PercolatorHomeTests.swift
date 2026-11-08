@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct PercolatorHomeTests {
+@Suite(.timeLimit(.minutes(1))) struct PercolatorHomeTests {
     static let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
 
     @Test func debugAndReleaseBuildsUseDifferentFolders() {

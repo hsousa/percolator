@@ -155,7 +155,7 @@ private struct Rig {
     }
 }
 
-@Suite struct GitStatusParseTests {
+@Suite(.timeLimit(.minutes(1))) struct GitStatusParseTests {
     @Test func aCleanRepository() {
         let status = "# branch.oid 1234567890abcdef\n# branch.head main\n"
         #expect(GitStatusService.parse(status: status, additions: 0, deletions: 0, baseAheadBehind: nil)
@@ -188,7 +188,7 @@ private struct Rig {
     }
 }
 
-@Suite struct GitStatusServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct GitStatusServiceTests {
     @Test(.timeLimit(.minutes(1)))
     func aCleanRepoSessionGetsBranchMainAndCleanSummary() async throws {
         let rig = try await Rig.make()

@@ -7,7 +7,7 @@ import Testing
 /// (`NameGeneratorRouter` over `OnDeviceNameGenerator` and `ProviderNameGenerator`) with the default models
 /// (`["apple","cheapest"]`), against `FakeCodex` replaying the recorded `name` run and a fake `claude` (no tokens). The
 /// host has no `claude` unless a test gives it one; the agents' Codex and the one-shot's are separate fakes.
-@Suite struct SessionNamerProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionNamerProviderTests {
     static let codexName = GeneratedName(title: "Fix Keychain Launch Crash", branch: "fix-keychain-launch-crash")
 
     struct Rig {

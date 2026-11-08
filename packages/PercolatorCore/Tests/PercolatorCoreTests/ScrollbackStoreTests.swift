@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ScrollbackStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct ScrollbackStoreTests {
     private let id = TerminalID(host: HostID(rawValue: "test"))
 
     private func store(_ temp: TempDir) -> ScrollbackStore {

@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-struct SidePanelWidthTests {
+@Suite(.timeLimit(.minutes(1))) struct SidePanelWidthTests {
     @Test func widthIsTheSessionsFractionOfTheWorkspace() {
         #expect(SidePanelWidth.width(fraction: 0.3, total: 1000) == 300)
         #expect(SidePanelWidth.width(fraction: 0.5, total: 3000) == 1500)

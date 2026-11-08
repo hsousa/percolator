@@ -2,7 +2,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorUI
 
-@Suite struct DiffPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffPresentationTests {
     @Test func everyStatusHasASymbolAndALabel() {
         let statuses: [DiffFileStatus] = [.added, .modified, .deleted, .renamed, .untracked]
         for status in statuses {
@@ -68,7 +68,7 @@ import PercolatorProtocol
     }
 }
 
-@Suite struct FocusRestoreOnceTests {
+@Suite(.timeLimit(.minutes(1))) struct FocusRestoreOnceTests {
     @Test func aRestoreIsPendingUntilSpentAndNeverWithoutWanting() {
         var restore = FocusRestoreOnce()
         #expect(restore.isPending(wanted: true))

@@ -4,7 +4,7 @@ import Testing
 
 /// A pipe made for a command must not leak into a `ManagedProcess` spawned meanwhile (it would hold the write end open
 /// after the command exited, and the reader would never see EOF: #297).
-@Suite struct SpawnGatePipeTests {
+@Suite(.timeLimit(.minutes(1))) struct SpawnGatePipeTests {
     @Test func aRunnerPipeIsCloseOnExecOnBothEnds() {
         let pipe = SpawnGate.makePipe()
         defer {

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct NameNormalizerTests {
+@Suite(.timeLimit(.minutes(1))) struct NameNormalizerTests {
     private func match(_ id: String, _ label: String, remainder: String) -> ReferenceMatch {
         ReferenceMatch(id: id, label: label, reference: .init(pattern: "", label: nil, resolve: nil), remainder: remainder)
     }

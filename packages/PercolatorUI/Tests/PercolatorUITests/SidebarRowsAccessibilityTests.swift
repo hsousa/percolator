@@ -10,7 +10,7 @@ import Testing
 /// id never flip. In process SwiftUI builds no accessibility tree (no client asks), so the structure seen by
 /// XCUITest is checked by the Mac UI tests; this checks what the leaf carries.
 @MainActor
-struct SidebarRowsAccessibilityTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarRowsAccessibilityTests {
     private let approval = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash")
     private let started = Date(timeIntervalSinceReferenceDate: 1_000)
     private let badge = ProviderBadge.Label(

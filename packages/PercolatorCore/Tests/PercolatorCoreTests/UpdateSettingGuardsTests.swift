@@ -5,7 +5,7 @@ import Testing
 
 /// `project.updateSetting` edge cases (#248): a stripped tracked-local gated value (`userApplied`), the re-pin guard,
 /// a non-fatal exclude failure, the fallback flush reading the current `userSettings`, one upsert per change.
-@Suite struct UpdateSettingGuardsTests {
+@Suite(.timeLimit(.minutes(1))) struct UpdateSettingGuardsTests {
     /// Commits `.percolator.local.json` with `text`, so git tracks it.
     static func trackedLocal(_ f: ManagerFixture, _ text: String) async throws {
         try GitFixture.write(text, to: ".percolator.local.json", in: f.repo)

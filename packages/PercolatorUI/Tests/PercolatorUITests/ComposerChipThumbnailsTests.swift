@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 @testable import PercolatorUI
 
 /// The composer chips' local thumbnails (#270): decode both source kinds, the key's membership, reuse by number + upload.
-@Suite struct ComposerChipThumbnailsTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposerChipThumbnailsTests {
     static func png(side: Int) -> Data {
         let context = CGContext(
             data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

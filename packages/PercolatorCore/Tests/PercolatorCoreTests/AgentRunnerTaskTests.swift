@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct AgentRunnerTaskTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentRunnerTaskTests {
     static let agent = AgentID(host: HostID(rawValue: "test"), local: "a1")
     static let stamp = Date(timeIntervalSince1970: 1_792_000_000)
     static let session = "00000000-0000-4000-8000-000000000001"

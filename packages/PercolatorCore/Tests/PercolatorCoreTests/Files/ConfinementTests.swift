@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ConfinementTests {
+@Suite(.timeLimit(.minutes(1))) struct ConfinementTests {
     /// `<temp>/root` with `Sources/a.swift`; `inside` → `Sources`, `out` → `<temp>/secret`, `outFile` → `<temp>/secret/key`.
     private func makeTree() throws -> (TempDir, URL) {
         let temp = try TempDir()

@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// The store's mirror of the daemon's Full Disk Access (#243): Welcome, `host.access` event, `host.checkAccess` answer.
-@MainActor @Suite struct DaemonStoreFullDiskAccessTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreFullDiskAccessTests {
     private static func welcome(_ fullDiskAccess: Bool?) throws -> Welcome {
         let welcome = Welcome(
             protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: Fixtures.host,

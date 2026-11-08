@@ -3,7 +3,7 @@ import Testing
 
 @testable import PercolatorCore
 
-struct ByteRingTests {
+@Suite(.timeLimit(.minutes(1))) struct ByteRingTests {
     @Test func appendBelowCapacity() {
         var ring = ByteRing(capacity: 8)
         ring.append(Data([1, 2, 3]))

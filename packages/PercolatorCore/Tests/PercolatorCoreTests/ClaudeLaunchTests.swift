@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ClaudeLaunchTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeLaunchTests {
     func config(_ json: String, trusted: Bool = true) throws -> (ResolvedConfig, TempDir) {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -132,7 +132,7 @@ import Testing
     }
 }
 
-@Suite struct ClaudeTranscriptsTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeTranscriptsTests {
     @Test func folderNameReplacesEverythingButLettersAndDigits() {
         #expect(ClaudeTranscripts.folderName(forWorkspace: URL(fileURLWithPath: "/nonexistent-root/x.y_z/a b")) == "-nonexistent-root-x-y-z-a-b")
     }
@@ -201,7 +201,7 @@ import Testing
     }
 }
 
-@Suite struct ShellEnvironmentTests {
+@Suite(.timeLimit(.minutes(1))) struct ShellEnvironmentTests {
     /// A stand-in login shell: ignores `-l -i -c`, prints startup noise, exports a variable, runs the command.
     func fakeShell(in temp: TempDir, body: String) throws -> String {
         let shell = temp.url.appending(path: "fake-shell")
@@ -389,7 +389,7 @@ private final class TestClock: Sendable {
     func advance(_ by: Duration) { instant.withLock { $0 = $0.advanced(by: by) } }
 }
 
-@Suite struct ShellEnvironmentRefreshTests {
+@Suite(.timeLimit(.minutes(1))) struct ShellEnvironmentRefreshTests {
     /// A shell that exports whatever `$HOME/.marker` holds, and counts its spawns.
     func fixture() throws -> (temp: TempDir, shell: String, rc: URL, spawns: String) {
         let temp = try TempDir()

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct SessionPreviewTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionPreviewTests {
     private func preview(
         _ f: ManagerFixture, _ project: Project, _ name: String, _ workspace: WorkspaceRequest? = nil
     ) async throws -> WorkspacePreview {

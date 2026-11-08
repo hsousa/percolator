@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 import Testing
 
-struct SlashCommandListTests {
+@Suite(.timeLimit(.minutes(1))) struct SlashCommandListTests {
     private static let projectID = ProjectID(host: HostID(rawValue: "h"), local: "p")
 
     private func roundTrip<T: Codable>(_ value: T) throws -> T {

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct CanonicalPathTests {
+@Suite(.timeLimit(.minutes(1))) struct CanonicalPathTests {
     /// `<temp>/root` (real dir) with `link` → `<temp>/elsewhere/sub`; returns temp, canonical root, canonical elsewhere.
     private func makeTree() throws -> (TempDir, root: String, elsewhere: String) {
         let temp = try TempDir()

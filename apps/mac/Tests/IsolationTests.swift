@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct IsolationTests {
+@Suite(.timeLimit(.minutes(1))) struct IsolationTests {
     @Test func theAppResolvesTheSameHomeAsItsDaemon() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let root = PercolatorHome.root(environment: [:], homeDirectory: home)

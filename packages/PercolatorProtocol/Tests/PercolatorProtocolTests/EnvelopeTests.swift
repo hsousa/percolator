@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct EnvelopeTests {
+@Suite(.timeLimit(.minutes(1))) struct EnvelopeTests {
     static let host = HostID(rawValue: "studio")
     static let project = Project(id: ProjectID(host: host, local: "p1"), name: "snout", path: "/Users/me/snout", isGitRepository: true)
 
@@ -224,7 +224,7 @@ import Testing
     }
 }
 
-@Suite struct WelcomeCompatibilityTests {
+@Suite(.timeLimit(.minutes(1))) struct WelcomeCompatibilityTests {
     @Test func welcomeWithoutSeqDecodesAsZero() throws {
         let json = #"{"protocolVersion":1,"daemonVersion":"0.1.0","hostID":"h","snapshot":{"projects":[],"sessions":[]}}"#
         let welcome = try PercolatorJSON.decoder().decode(Welcome.self, from: Data(json.utf8))
@@ -244,7 +244,7 @@ import Testing
     }
 }
 
-@Suite struct WelcomeRoutesTests {
+@Suite(.timeLimit(.minutes(1))) struct WelcomeRoutesTests {
     @Test func routesRoundTripAndAreOmittedWhenNil() throws {
         let host = HostID(rawValue: "h")
         let snapshot = Snapshot(projects: [], sessions: [])
@@ -262,7 +262,7 @@ import Testing
     }
 }
 
-@Suite struct TerminalEnvelopeTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalEnvelopeTests {
     static let host = HostID(rawValue: "studio")
     static let terminal = TerminalID(host: host, local: "t1")
     static let session = SessionID(host: host, local: "s1")

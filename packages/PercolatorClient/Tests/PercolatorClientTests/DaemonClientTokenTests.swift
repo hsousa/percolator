@@ -5,7 +5,7 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// `connect(…, token:)` (#258): a tool client's token goes out in its hello; other clients send none.
-@Suite struct DaemonClientTokenTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonClientTokenTests {
     private final class Seen: Sendable {
         let hellos = Mutex<[Hello]>([])
     }

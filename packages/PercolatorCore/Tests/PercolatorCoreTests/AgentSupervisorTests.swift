@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct AgentSupervisorTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSupervisorTests {
     @Test(.timeLimit(.minutes(1)))
     func aPromptRunsATurnAndTheSessionFollowsIt() async throws {
         let f = try await ManagerFixture.make()
@@ -578,7 +578,7 @@ extension AsyncStream<SequencedEvent>.Iterator {
 }
 
 /// `Agent.turnStartedAt` and `Agent.pendingRequest`: what the sidebar shows about a running or blocked agent.
-@Suite struct AgentSupervisorPendingTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSupervisorPendingTests {
     private static func question(requestID: String) -> String {
         #"{"type":"control_request","request_id":"\#(requestID)","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Tea or coffee?","header":"Drink","options":[{"label":"Tea","description":"Pick tea"}],"multiSelect":false}]},"tool_use_id":"tq"}}"#
     }
@@ -786,7 +786,7 @@ extension AsyncStream<SequencedEvent>.Iterator {
     }
 }
 
-@Suite struct DeliveryQueuePendingTests {
+@Suite(.timeLimit(.minutes(1))) struct DeliveryQueuePendingTests {
     private func drain(_ queue: DeliveryQueue) async -> [AgentRunnerUpdate] {
         queue.finish()
         var out: [AgentRunnerUpdate] = []

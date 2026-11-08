@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreSettingsTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreSettingsTests {
     static let usage = AccountUsage(fiveHour: UsageWindow(utilization: 42, resetsAt: Date(timeIntervalSince1970: 100)), updatedAt: Date(timeIntervalSince1970: 50))
     static let models = [ModelInfo(value: "opus", displayName: "Opus", effortLevels: ["low", "high"]), ModelInfo(value: "sonnet", displayName: "Sonnet")]
 

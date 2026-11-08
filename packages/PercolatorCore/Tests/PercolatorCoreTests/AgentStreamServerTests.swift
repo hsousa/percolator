@@ -115,7 +115,7 @@ final class StalledPeer: @unchecked Sendable {
     func cancel() { connection.cancel() }
 }
 
-@Suite struct AgentStreamServerTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentStreamServerTests {
     static let agent = AgentID(host: HostID(rawValue: "t"), local: "a")
     static let target = AgentTarget(agentID: agent)
 

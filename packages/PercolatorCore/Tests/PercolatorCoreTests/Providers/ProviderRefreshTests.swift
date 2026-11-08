@@ -57,7 +57,7 @@ private actor ScriptedKnown {
 
 /// `refreshProviders` (a hello, startup) never waits on a login-shell capture, publishes what a background capture
 /// changes, and never lets an older computation overwrite a newer one (#220).
-@Suite struct ProviderRefreshTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderRefreshTests {
     /// Global config without `claude.binaryPath`, so claude is found on the environment's PATH only.
     private static func pathOnlyConfig(_ f: ManagerFixture) throws {
         try "{}".write(to: f.paths.configFile, atomically: true, encoding: .utf8)

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct ActivityModeTests {
+@Suite(.timeLimit(.minutes(1))) struct ActivityModeTests {
     @Test func theActivityCarriesTheAgentsMode() {
         let project = Fixtures.project()
         var session = Fixtures.session("main", in: project)

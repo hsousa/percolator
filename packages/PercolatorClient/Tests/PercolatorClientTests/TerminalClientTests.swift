@@ -95,7 +95,7 @@ final class Counter: @unchecked Sendable {
     var value: Int { lock.withLock { storage } }
 }
 
-@Suite struct TerminalClientTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalClientTests {
     static let host = HostID(rawValue: "t")
     static let term = TerminalID(host: host, local: "t1")
     static let term2 = TerminalID(host: host, local: "t2")

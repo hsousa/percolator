@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorUI
 
-@Suite struct RunningTasksPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct RunningTasksPresentationTests {
     @Test func zeroShowsNothing() {
         #expect(RunningTasksPresentation(count: 0) == nil)
         #expect(RunningTasksPresentation(count: -1) == nil)

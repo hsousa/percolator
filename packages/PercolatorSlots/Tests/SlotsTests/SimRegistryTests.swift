@@ -2,7 +2,7 @@ import Foundation
 @testable import Slots
 import Testing
 
-@Suite struct SimRegistryTests {
+@Suite(.timeLimit(.minutes(1))) struct SimRegistryTests {
     let root = TempRoot()
     var sims: SimRegistry { SlotStore(root: root.url).sims }
     var file: URL { root.url.appending(path: "sims.json") }

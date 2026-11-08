@@ -4,7 +4,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct ForkSessionFormTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ForkSessionFormTests {
     static let host = HostID(rawValue: "h")
     static let session = Session(
         id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main", workspace: .root,

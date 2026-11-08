@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct HostBrowserTests {
+@Suite(.timeLimit(.minutes(1))) struct HostBrowserTests {
     static let host = HostID(rawValue: "test")
 
     /// home/{Desktop, Code/personal/{arbor (.git, project), homelab (.git + .percolator.json), plain, .dot, notes.txt, alias -> arbor}}

@@ -44,7 +44,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
     }
 }
 
-@Suite struct SimulatorControlServiceTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorControlServiceTests {
     private let session = SessionID(host: HostID(rawValue: "h"), local: "s")
 
     private func params(_ setting: SimulatorSetting, _ value: String, udid: String = "A1") -> SimulatorControlParams {

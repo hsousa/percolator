@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct IDsTests {
+@Suite(.timeLimit(.minutes(1))) struct IDsTests {
     @Test func descriptionJoinsHostAndLocal() {
         let id = ProjectID(host: HostID(rawValue: "studio"), local: "p1")
         #expect(id.description == "studio:p1")

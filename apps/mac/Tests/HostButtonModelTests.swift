@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct HostButtonModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostButtonModelTests {
     typealias F = HostScopeFixtures
 
     /// A link whose snapshot has the given sessions (statuses and unread), so a connected host has activity.

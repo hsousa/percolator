@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct ConfigAutoNameTests {
+@Suite(.timeLimit(.minutes(1))) struct ConfigAutoNameTests {
     typealias Fixture = ConfigTests.Fixture
 
     private static let ticket = #"{"pattern": "(?<id>[A-Z]+-\\d+)", "label": "Ticket"}"#

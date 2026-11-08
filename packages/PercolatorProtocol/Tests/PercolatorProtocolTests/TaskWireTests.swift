@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct TaskWireTests {
+@Suite(.timeLimit(.minutes(1))) struct TaskWireTests {
     static let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
 
     @Test func taskRequestsRoundTripThroughTheEnvelope() throws {

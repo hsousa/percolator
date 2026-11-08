@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorUI
 
-@Suite struct LinkClickRouteTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkClickRouteTests {
     static func route(_ string: String, commandDown: Bool = false, hasPreviewer: Bool = true) -> LinkClickRoute {
         LinkClickRoute.route(URL(string: string)!, commandDown: commandDown, hasPreviewer: hasPreviewer)
     }

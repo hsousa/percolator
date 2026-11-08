@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `RequestHandler` with a `ToolScope`: an allowlist, everything else denied.
-@Suite struct ToolScopeRoutingTests {
+@Suite(.timeLimit(.minutes(1))) struct ToolScopeRoutingTests {
     private struct SetupFailed: Error {}
 
     struct Rig {

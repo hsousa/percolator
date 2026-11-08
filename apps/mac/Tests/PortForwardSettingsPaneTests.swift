@@ -4,7 +4,7 @@ import Testing
 
 @testable import Percolator_Dev
 
-@Suite struct PortForwardSettingsPaneTests {
+@Suite(.timeLimit(.minutes(1))) struct PortForwardSettingsPaneTests {
     private typealias Key = PortForwardSettings.Key
 
     private func withDefaults(debug: Bool = true, _ body: (PortForwardSettingsPaneModel, UserDefaults) -> Void) {

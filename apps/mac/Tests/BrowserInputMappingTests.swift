@@ -4,7 +4,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// #323: native event fields → host input descriptions.
-@Suite struct BrowserInputMappingTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserInputMappingTests {
     typealias Map = BrowserInputMapping
     static let pane = CGSize(width: 200, height: 100)
 

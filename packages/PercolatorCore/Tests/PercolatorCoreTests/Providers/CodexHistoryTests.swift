@@ -121,7 +121,7 @@ enum CodexRecorded {
 
 /// `CodexProvider`'s history through a short-lived app-server, against `FakeCodex`: the rebuild (paging, budget, turn
 /// results, failures), the thread check, the hand-off mirror, the adoption lookup and the catalog probe.
-@Suite struct CodexHistoryTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexHistoryTests {
     typealias Recorded = CodexRecorded
 
     struct Rig {

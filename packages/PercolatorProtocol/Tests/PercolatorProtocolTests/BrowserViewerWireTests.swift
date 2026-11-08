@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// Geometry origin fields and the `browser.viewer` event (#323, protocol 71).
-@Suite struct BrowserViewerWireTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserViewerWireTests {
     static let host = HostID(rawValue: "h")
     static let tab = BrowserTabID(host: host, local: "b")
     static let session = SessionID(host: host, local: "s")

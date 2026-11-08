@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorClient
 @testable import PercolatorCore
 
-@Suite(.serialized) struct DiffServerTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct DiffServerTests {
     private struct Rig {
         let temp: TempDir
         let paths: PercolatorPaths

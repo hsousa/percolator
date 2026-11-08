@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct AgentSettingsTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentSettingsTests {
     static let host = HostID(rawValue: "studio")
     static let date = Date(timeIntervalSince1970: 1_792_000_000)
     static let agentID = AgentID(host: host, local: "a1")

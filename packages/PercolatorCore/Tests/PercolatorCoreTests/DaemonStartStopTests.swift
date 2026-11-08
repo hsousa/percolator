@@ -7,7 +7,7 @@ import Testing
 /// `start` racing `stop` (a signal during a slow start): once `stop` has begun, `start` installs nothing (ledger observer,
 /// heartbeat, sweeps) and runs no further step. (A late `stop` in the failed-start path would clean up at the end, but
 /// only after timers ran past the stop and restore work ran on a stopped daemon.)
-@Suite struct DaemonStartStopTests {
+@Suite(.timeLimit(.minutes(1))) struct DaemonStartStopTests {
     private struct Rig {
         let temp: TempDir
         let paths: PercolatorPaths

@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct AccountComponentsTests {
+@Suite(.timeLimit(.minutes(1))) struct AccountComponentsTests {
     static func account(
         _ id: String, label: String, email: String? = nil, needsReauth: Bool = false
     ) -> Account {

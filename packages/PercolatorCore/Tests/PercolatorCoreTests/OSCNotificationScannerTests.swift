@@ -13,7 +13,7 @@ private func scan(_ chunks: [Data]) -> [TerminalAlert] {
 
 private func scan(_ text: String) -> [TerminalAlert] { scan([bytes(text)]) }
 
-@Suite struct OSCNotificationScannerTests {
+@Suite(.timeLimit(.minutes(1))) struct OSCNotificationScannerTests {
     @Test func osc9WithBELAndWithSTTerminators() {
         #expect(scan("before\u{1B}]9;Build done\u{07}after") == [TerminalAlert(title: nil, body: "Build done")])
         #expect(scan("\u{1B}]9;Tests passed\u{1B}\\") == [TerminalAlert(title: nil, body: "Tests passed")])
@@ -117,7 +117,7 @@ private func scan(_ text: String) -> [TerminalAlert] { scan([bytes(text)]) }
     }
 }
 
-@Suite struct TerminalNotificationSanitizerTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalNotificationSanitizerTests {
     @Test func whitespaceCollapsesAndLineBreaksBecomeSpaces() {
         #expect(TerminalNotificationSanitizer.sanitize("  a\t\tb\r\n\nc   d  ", limit: 80) == "a b c d")
     }
@@ -174,7 +174,7 @@ private final class RoutedAlerts: Sendable {
     let items = Mutex<[String]>([])
 }
 
-@Suite struct TerminalAlertRateLimiterTests {
+@Suite(.timeLimit(.minutes(1))) struct TerminalAlertRateLimiterTests {
     static let host = HostID(rawValue: "t")
 
     @Test func oneAlertPerFiveSecondsPerTerminal() {

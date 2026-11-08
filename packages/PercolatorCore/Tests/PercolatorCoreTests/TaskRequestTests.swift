@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `task.output` and `task.stop` through the request handler, over tasks seeded in the agent's task log (no Claude process).
-@Suite struct TaskRequestTests {
+@Suite(.timeLimit(.minutes(1))) struct TaskRequestTests {
     func handler(_ f: ManagerFixture) -> RequestHandler {
         RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
     }

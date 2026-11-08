@@ -6,7 +6,7 @@ import PercolatorProtocol
 
 /// A host added from a link, with real `RemoteConnector`s over a `FakeRemoteDaemon`: re-trusting a changed key and
 /// re-adding the host from a fresh link.
-@MainActor @Suite struct HostsStoreReinviteTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostsStoreReinviteTests {
     private static let a = URL(string: "ws://192.168.1.5:7777")!
     private static let b = URL(string: "wss://studio.example.com/percolator")!
     nonisolated private static let spent = Data((0..<16).map { UInt8($0 + 1) })

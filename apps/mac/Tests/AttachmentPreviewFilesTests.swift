@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct AttachmentPreviewFilesTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AttachmentPreviewFilesTests {
     static func root() -> URL { FileManager.default.temporaryDirectory.appending(path: "preview-test-\(UUID().uuidString)") }
 
     @Test func writesOneFilePerIdAndRemovesAll() async throws {

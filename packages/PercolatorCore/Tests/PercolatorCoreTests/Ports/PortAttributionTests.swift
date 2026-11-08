@@ -4,7 +4,7 @@ import Testing
 
 @testable import PercolatorCore
 
-struct PortAttributionTests {
+@Suite(.timeLimit(.minutes(1))) struct PortAttributionTests {
     private let host = HostID(rawValue: "h")
     private func session(_ name: String) -> SessionID { SessionID(host: host, local: name) }
     private func terminal(_ name: String) -> ServerSource { .terminal(TerminalID(host: host, local: name)) }

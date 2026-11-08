@@ -1,7 +1,7 @@
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct WindowTargetTests {
+@Suite(.timeLimit(.minutes(1))) struct WindowTargetTests {
     typealias C = WindowCandidate
 
     @Test func theKeyWindowWinsOverEarlierOnes() {

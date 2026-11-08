@@ -54,7 +54,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
     }
 }
 
-@Suite struct AgentIntegrationTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentIntegrationTests {
     @Test(.timeLimit(.minutes(1)))
     func aTurnWithAnApprovalStreamsToSubscribers() async throws {
         let setup = try AgentDaemon()

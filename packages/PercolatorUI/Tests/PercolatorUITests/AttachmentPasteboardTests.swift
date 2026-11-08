@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 @testable import PercolatorUI
 
-@MainActor @Suite struct AttachmentPasteboardTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AttachmentPasteboardTests {
     static func board() -> (NSPasteboard, AttachmentPasteboard) {
         let name = "percolator-test-\(UUID().uuidString)"
         let pasteboard = NSPasteboard(name: NSPasteboard.Name(name))
@@ -78,7 +78,7 @@ import UniformTypeIdentifiers
     }
 }
 
-@MainActor @Suite struct ComposerPasteMonitorTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ComposerPasteMonitorTests {
     static func key(_ characters: String, _ flags: NSEvent.ModifierFlags) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
@@ -95,7 +95,7 @@ import UniformTypeIdentifiers
     }
 }
 
-@Suite struct AttachmentThumbnailOriginTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentThumbnailOriginTests {
     static let info = AttachmentInfo(id: AttachmentID(hashing: Data([1])), name: "a.png", kind: .image, mimeType: "image/png", size: 10)
 
     /// The local original (picked file, pasted bytes) when the composer still has it; the host's bytes only for a restored
@@ -114,7 +114,7 @@ import UniformTypeIdentifiers
     }
 }
 
-@Suite struct AttachmentDropItemTests {
+@Suite(.timeLimit(.minutes(1))) struct AttachmentDropItemTests {
     static func png() -> Data {
         let context = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!

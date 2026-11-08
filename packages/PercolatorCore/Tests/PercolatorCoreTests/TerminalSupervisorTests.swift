@@ -69,7 +69,7 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
     }
 }
 
-@Suite struct TerminalSupervisorTests {
+@Suite(.timeLimit(.minutes(3))) struct TerminalSupervisorTests {
     @Test(.timeLimit(.minutes(1)))
     func openReturnsARunningTerminalStoredOnTheSessionAndPublishedBeforeItStarts() async throws {
         let f = try await ManagerFixture.make()

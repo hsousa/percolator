@@ -9,7 +9,7 @@ private actor Seen {
 }
 
 /// Settings of a removed project come back when its folder is added again (#250).
-@Suite struct RememberedProjectsTests {
+@Suite(.timeLimit(.minutes(1))) struct RememberedProjectsTests {
     private static let codex: ProviderID = "codex"
 
     private func fixture() async throws -> ManagerFixture {

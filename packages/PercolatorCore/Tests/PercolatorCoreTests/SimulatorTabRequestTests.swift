@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct SimulatorTabRequestTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorTabRequestTests {
     private struct SetupFailed: Error {}
 
     private func seeded(_ f: ManagerFixture) async throws -> (RequestHandler, Session) {

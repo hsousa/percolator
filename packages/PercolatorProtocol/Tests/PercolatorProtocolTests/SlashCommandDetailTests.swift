@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct SlashCommandDetailTests {
+@Suite(.timeLimit(.minutes(1))) struct SlashCommandDetailTests {
     private static func roundTrip<T: Codable>(_ value: T) throws -> T {
         try PercolatorJSON.decoder().decode(T.self, from: PercolatorJSON.encoder().encode(value))
     }

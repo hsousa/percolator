@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-struct ProjectTileStyleTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectTileStyleTests {
     @Test func aTintedSymbolIsAFilledTintedTileWithAWhiteGlyph() {
         let style = ProjectTileStyle(icon: .symbol("hammer.fill"), tint: "#1C7ED6")
         #expect(style.fill == .tint("#1C7ED6"))
@@ -66,7 +66,7 @@ struct ProjectTileStyleTests {
     }
 }
 
-struct ApprovalButtonsTests {
+@Suite(.timeLimit(.minutes(1))) struct ApprovalButtonsTests {
     @Test func allowAndDenyKeepTheTranscriptsIdsAndDecisions() {
         #expect(ApprovalChoice.allCases == [.allow, .deny])
         #expect(ApprovalChoice.allow.accessibilityID == "approval-allow")

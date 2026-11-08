@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreSessionNamingTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreSessionNamingTests {
     nonisolated private static let project = Fixtures.project()
 
     private func connected(_ welcome: Welcome, _ handler: @escaping @Sendable (Request) -> Response) async -> (DaemonStore, ScriptedLink) {

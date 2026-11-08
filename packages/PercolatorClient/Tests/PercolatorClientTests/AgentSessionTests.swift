@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorClient
 
-@MainActor @Suite struct AgentSessionTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AgentSessionTests {
     static let agent = AgentID(host: HostID(rawValue: "t"), local: "a")
 
     static func snapshot(seq: UInt64, items: [ConversationItem] = []) -> ConversationSnapshot {

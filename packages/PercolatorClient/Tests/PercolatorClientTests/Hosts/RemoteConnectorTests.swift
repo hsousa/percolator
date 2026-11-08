@@ -5,7 +5,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct RemoteConnectorTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteConnectorTests {
     private static let url = URL(string: "wss://studio.example.com/percolator")!
     private static let pairingID = "pair-1"
 

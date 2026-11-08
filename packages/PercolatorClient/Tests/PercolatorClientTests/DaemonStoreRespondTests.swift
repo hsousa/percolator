@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreRespondTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreRespondTests {
     nonisolated private static let project = Fixtures.project()
 
     private static func waiting(_ name: String = "w") -> Session {

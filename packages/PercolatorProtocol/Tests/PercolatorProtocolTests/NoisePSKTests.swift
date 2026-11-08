@@ -5,7 +5,7 @@ import Testing
 
 /// `Noise_XXpsk0`: no published vector is available offline, so these are property tests plus a regression vector
 /// generated from this implementation (fixed keys below), which pins it against accidental change.
-@Suite struct NoisePSKTests {
+@Suite(.timeLimit(.minutes(1))) struct NoisePSKTests {
     static let psk = Data(repeating: 0x42, count: 32)
     static let prologue = Data(hex: "4a6f686e2047616c74")
     static let initStatic = "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1"

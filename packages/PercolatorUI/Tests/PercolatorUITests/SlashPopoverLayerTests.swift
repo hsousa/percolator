@@ -7,7 +7,7 @@ import Testing
 
 /// `SlashPopoverLayer` hosted (#280): where the popover lands for each edge, and nothing drawn while the anchor is pending
 /// (the first frame it shows is the anchored one).
-@MainActor @Suite(.serialized) struct SlashPopoverLayerTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct SlashPopoverLayerTests {
     /// `request` in the layer's own coordinates; the stand hands it over in global ones (the layer's global origin added,
     /// as the composer's global frames), once that origin is known.
     @Observable @MainActor final class Model {

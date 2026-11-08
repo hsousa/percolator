@@ -20,7 +20,7 @@ private func scratch() throws -> URL {
 }
 
 /// The real ObjC helper source against real toolchains. Nothing here touches a simulator.
-@Suite struct AXSettingsSourceCompileTests {
+@Suite(.timeLimit(.minutes(5))) struct AXSettingsSourceCompileTests {
     @Test(.enabled(if: simulatorSDK != nil), .timeLimit(.minutes(5)))
     func compilesForTheIPhoneSimulatorSDKWithZeroWarnings() async throws {
         let dir = try scratch()

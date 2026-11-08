@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TaskPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct TaskPresentationTests {
     static let now = Date(timeIntervalSince1970: 1_000)
 
     static func task(

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct PairingLinkTests {
+@Suite(.timeLimit(.minutes(1))) struct PairingLinkTests {
     static let key = Data(repeating: 7, count: 32)
     static let token = Data(0..<16)
     static func link(

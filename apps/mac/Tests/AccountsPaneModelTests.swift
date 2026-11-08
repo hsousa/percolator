@@ -2,7 +2,7 @@ import PercolatorClient
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct AccountsPaneModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AccountsPaneModelTests {
     typealias F = HostScopeFixtures
 
     @Test func removalOnThisMacSaysThisMac() {

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct PromptSegmentsTests {
+@Suite(.timeLimit(.minutes(1))) struct PromptSegmentsTests {
     static func attachment(_ number: Int, _ kind: AttachmentKind, _ name: String = "x") -> ResolvedAttachment {
         let id = AttachmentID(hashing: Data("\(number)\(name)".utf8))
         return ResolvedAttachment(number: number, info: AttachmentInfo(id: id, name: name, kind: kind, mimeType: "image/png", size: 1),

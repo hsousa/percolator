@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// The provider wire types and the provider fields on existing models (#220).
-@Suite struct ProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderTests {
     static let host = HostID(rawValue: "studio")
     static let date = Date(timeIntervalSince1970: 1_700_000_000)
 

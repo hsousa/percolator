@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `appearance.icon`, `agent.effort` and the `Project.userSettings` layer (#248).
-@Suite struct ConfigLayersTests {
+@Suite(.timeLimit(.minutes(1))) struct ConfigLayersTests {
     struct Fixture {
         let temp: TempDir
         let paths: PercolatorPaths

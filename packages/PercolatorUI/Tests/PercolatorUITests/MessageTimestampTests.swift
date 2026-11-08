@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorUI
 
 /// The strings are the system's (`Date.AnchoredRelativeFormatStyle`, `DateFormatter`), pinned as the SDK renders them.
-@Suite struct MessageTimestampTests {
+@Suite(.timeLimit(.minutes(1))) struct MessageTimestampTests {
     static let locale = Locale(identifier: "en_US")
     static let british = Locale(identifier: "en_GB")
     static let portuguese = Locale(identifier: "pt_PT")

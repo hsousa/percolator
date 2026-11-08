@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct ConversationBoundsTests {
+@Suite(.timeLimit(.minutes(1))) struct ConversationBoundsTests {
     static let conversationID = "00000000-0000-4000-8000-0000000000aa"
 
     /// A synthetic Claude transcript (not a recorded fixture): `turns` prompt/answer pairs in the line shapes

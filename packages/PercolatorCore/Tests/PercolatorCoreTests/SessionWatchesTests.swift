@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct SessionWatchesTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionWatchesTests {
     static let a = SessionID(host: HostID(rawValue: "h"), local: "a")
     static let b = SessionID(host: HostID(rawValue: "h"), local: "b")
     static let root = URL(fileURLWithPath: "/tmp/w")

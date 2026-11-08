@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct JSONValueTests {
+@Suite(.timeLimit(.minutes(1))) struct JSONValueTests {
     @Test func decodesEveryKindAndRoundTrips() throws {
         let json = #"{"a":null,"b":true,"c":3,"d":"x","e":[1,"y"],"f":{"g":false}}"#
         let value = try PercolatorJSON.decoder().decode(JSONValue.self, from: Data(json.utf8))
@@ -17,7 +17,7 @@ import Testing
     }
 }
 
-@Suite struct AgentEventTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentEventTests {
     static let samples: [AgentEvent] = [
         .sessionStarted(AgentSessionInfo(conversationID: "s1", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2.1.296")),
         .sessionStarted(AgentSessionInfo(conversationID: "s1", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")),
@@ -73,7 +73,7 @@ import Testing
     }
 }
 
-@Suite struct TolerantDecodingTests {
+@Suite(.timeLimit(.minutes(1))) struct TolerantDecodingTests {
     static func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try PercolatorJSON.decoder().decode(type, from: Data(json.utf8))
     }

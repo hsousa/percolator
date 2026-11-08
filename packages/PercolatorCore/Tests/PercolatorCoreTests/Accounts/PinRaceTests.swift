@@ -6,7 +6,7 @@ import PercolatorProtocol
 /// A first prompt racing `setSessionAccount` on the same session: whichever wins, the launch runs under the session's final
 /// pin. Both take the session's operation guard, so the loser either fails with `sessionBusy` or (setAccount after the
 /// prompt recorded its conversation) with `accountLocked`.
-@Suite struct PinRaceTests {
+@Suite(.timeLimit(.minutes(3))) struct PinRaceTests {
     private enum Outcome: Sendable {
         case prompt(Result<Void, ProtocolError>)
         case setAccount(Result<Session, ProtocolError>)

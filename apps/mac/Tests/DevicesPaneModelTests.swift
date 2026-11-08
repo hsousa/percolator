@@ -81,7 +81,7 @@ enum DeviceFixtures {
 
 // MARK: - Formatting
 
-@MainActor @Suite struct DevicesPaneModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DevicesPaneModelTests {
     @Test func theCurrentDeviceIsTaggedAndItsRevokeMessageSaysSo() {
         let model = DevicesPaneModel(devices: [D.phone, D.thisDevice], remoteStatus: nil)
         #expect(model.rows.map(\.isCurrent) == [false, true])
@@ -202,7 +202,7 @@ enum DeviceFixtures {
 
 // MARK: - Revoking (against This Mac's store)
 
-@MainActor @Suite struct DeviceRevokeFlowTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DeviceRevokeFlowTests {
     typealias D = DeviceFixtures
     typealias F = HostScopeFixtures
 
@@ -309,7 +309,7 @@ enum DeviceFixtures {
 
 // MARK: - Which daemon the pane shows
 
-@MainActor @Suite struct DevicesPaneSourceTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DevicesPaneSourceTests {
     typealias D = DeviceFixtures
     typealias F = HostScopeFixtures
 

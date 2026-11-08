@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct UnreadTests {
+@Suite(.timeLimit(.minutes(1))) struct UnreadTests {
     @Test(.timeLimit(.minutes(1)))
     func aFinishedTurnLeavesTheSessionUnreadAndMarkSeenClearsItOnce() async throws {
         let f = try await ManagerFixture.make()

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct AgentAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct AgentAccountTests {
     /// Points agents at the fake without a config `CLAUDE_CONFIG_DIR`, which would override the account's.
     private func writeConfig(_ f: ManagerFixture) throws {
         let json = #"{"claude": {"binaryPath": "\#(f.fake.executable.path)"}, "env": {"FAKE_CLAUDE_DIR": "\#(f.fake.directory.path)"}}"#

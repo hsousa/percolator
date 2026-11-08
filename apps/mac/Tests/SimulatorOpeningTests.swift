@@ -17,7 +17,7 @@ private enum SimulatorOpeningFixture {
     static let project = Project(id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
 }
 
-@MainActor @Suite struct SimulatorOpeningTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SimulatorOpeningTests {
     static let host = SimulatorOpeningFixture.host
     static let tab = SimulatorOpeningFixture.tab
     static let session = SimulatorOpeningFixture.session

@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// 70 (#293): `simulator.fold` and `SimulatorDeviceState.foldable/hinge`.
-@Suite struct SimulatorFoldWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SimulatorFoldWireTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
     static let udid = "6F1D2B3A-0000-4000-8000-000000000001"
 

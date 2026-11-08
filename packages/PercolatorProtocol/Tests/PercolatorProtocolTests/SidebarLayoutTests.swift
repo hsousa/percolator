@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct SidebarLayoutTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarLayoutTests {
     private static let host = HostID(rawValue: "h")
 
     private func pid(_ local: String) -> ProjectID { ProjectID(host: Self.host, local: local) }

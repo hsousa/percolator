@@ -2,7 +2,7 @@ import Foundation
 @testable import Slots
 import Testing
 
-@Suite struct AdmissionTests {
+@Suite(.timeLimit(.minutes(1))) struct AdmissionTests {
     static let now = Date(timeIntervalSince1970: 1_000_000)
 
     static func ticket(_ seq: UInt64, weight: Int = 1, worktree: String = "/r/main", admitted: Double? = nil) -> Ticket {

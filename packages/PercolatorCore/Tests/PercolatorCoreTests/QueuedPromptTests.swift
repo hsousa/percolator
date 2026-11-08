@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// The supervisor's queue store (#148).
-@Suite struct QueuedPromptTests {
+@Suite(.timeLimit(.minutes(1))) struct QueuedPromptTests {
     private struct Boom: Error {}
 
     private static func prompt(_ id: String) -> QueuedPrompt {

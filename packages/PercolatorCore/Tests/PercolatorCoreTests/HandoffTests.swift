@@ -41,7 +41,7 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
     try await f.manager.openAgentInTerminal(OpenInTerminalParams(agentID: agent, interrupt: interrupt, cols: 100, rows: 30))
 }
 
-@Suite struct HandoffTests {
+@Suite(.timeLimit(.minutes(1))) struct HandoffTests {
     @Test(.timeLimit(.minutes(1)))
     func openingAnIdleAgentStartsTheResumeCommandInATerminalTiedToTheAgent() async throws {
         let f = try await ManagerFixture.make()

@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct DeviceStoreTests {
+@Suite(.timeLimit(.minutes(1))) struct DeviceStoreTests {
     private func key(_ byte: UInt8) -> Data { Data(repeating: byte, count: 32) }
     private func mode(_ url: URL) throws -> Int {
         ((try FileManager.default.attributesOfItem(atPath: url.path))[.posixPermissions] as? NSNumber)?.intValue ?? -1

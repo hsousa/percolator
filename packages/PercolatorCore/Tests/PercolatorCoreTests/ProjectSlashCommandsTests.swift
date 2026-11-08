@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// Each project's slash-command list, from what its agents' launches report (#197): an `initialize` answer's `commands`
 /// or the init line's `slash_commands`, stored on the project the session belongs to.
-@Suite struct ProjectSlashCommandsTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectSlashCommandsTests {
     /// Prompts the session's agent and waits until the session is idle again, counting the `project.upserted` events
     /// published meanwhile (an update the turn reports is recorded before its end, so it is counted).
     static func runTurn(_ f: ManagerFixture, session: Session) async throws -> Int {

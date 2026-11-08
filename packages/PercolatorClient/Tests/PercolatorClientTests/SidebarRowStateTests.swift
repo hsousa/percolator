@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct SidebarRowStateTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarRowStateTests {
     private static let project = Fixtures.project("alpha")
     private static let now = Date(timeIntervalSince1970: 1_000)
 

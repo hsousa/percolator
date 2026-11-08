@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorUI
 
 /// `ComposerTokenText`: the model string (`[Image #n]`) <-> the composer field's display string (one U+FFFC per chip).
-@Suite struct ComposerTokenTextTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposerTokenTextTests {
     private let marker = "\u{FFFC}"
     private let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}"
 

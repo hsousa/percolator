@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct TranscriptTailTests {
+@Suite(.timeLimit(.minutes(1))) struct TranscriptTailTests {
     private final class Collected: Sendable {
         private let events = Mutex<[AgentEvent]>([])
         func add(_ event: AgentEvent) { events.withLock { $0.append(event) } }
@@ -333,7 +333,7 @@ import PercolatorProtocol
     }
 }
 
-@Suite struct TranscriptMirroringTests {
+@Suite(.timeLimit(.minutes(1))) struct TranscriptMirroringTests {
     private static func turn(_ index: Int) -> Data {
         let all = ConversationBoundsTests.transcript(turns: index + 1, answerLength: 5)
         let lines = all.split(separator: 0x0A)
@@ -455,7 +455,7 @@ private actor EnvironmentGate {
     }
 }
 
-@Suite struct MirroringReentrancyTests {
+@Suite(.timeLimit(.minutes(1))) struct MirroringReentrancyTests {
     private static func turn(_ index: Int) -> Data {
         let lines = ConversationBoundsTests.transcript(turns: index + 1, answerLength: 5).split(separator: 0x0A)
         return Data(lines[(index * 2)...].joined(separator: [0x0A])) + Data([0x0A])

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorCore
 
-@Suite struct HTMLHeadParserTests {
+@Suite(.timeLimit(.minutes(1))) struct HTMLHeadParserTests {
     private func head(_ inner: String) -> String { "<html><head>\(inner)</head><body></body></html>" }
 
     /// CPU time `body` takes on this thread: unlike wall time it doesn't grow on a loaded lane, so a linear-time bound

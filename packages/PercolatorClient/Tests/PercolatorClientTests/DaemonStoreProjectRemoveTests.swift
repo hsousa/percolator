@@ -5,7 +5,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreProjectRemoveTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreProjectRemoveTests {
     nonisolated static let demo = Fixtures.project("demo")
     nonisolated static let other = Fixtures.project("other")
     nonisolated static let main = Fixtures.session("main", in: demo)

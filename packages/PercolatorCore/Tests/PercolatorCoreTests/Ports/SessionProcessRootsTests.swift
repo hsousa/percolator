@@ -6,7 +6,7 @@ import Testing
 @testable import PercolatorCore
 
 /// The supervisors' `processesBySession()`: the roots `PortDiscovery` attributes listeners to.
-@Suite struct SessionProcessRootsTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionProcessRootsTests {
     @Test(.timeLimit(.minutes(1)))
     func terminalsReportTheirPidsAndHandoffsTheirAgent() async throws {
         let f = try await ManagerFixture.make()

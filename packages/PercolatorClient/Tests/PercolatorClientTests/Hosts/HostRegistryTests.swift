@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorClient
 
-@MainActor @Suite struct HostRegistryTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct HostRegistryTests {
     private func makeDirectory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "percolator-hosts-\(UUID().uuidString)", directoryHint: .isDirectory)
     }

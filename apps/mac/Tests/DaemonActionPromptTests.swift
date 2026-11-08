@@ -9,7 +9,7 @@ private let restartStops =
 private let quitStops =
     " Quitting the daemon stops them: terminals restart with a new shell when it starts again and agents lose the turn in progress."
 
-@Suite @MainActor struct DaemonActionPromptTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor struct DaemonActionPromptTests {
     static let host = HostID(rawValue: "h")
 
     static func session(

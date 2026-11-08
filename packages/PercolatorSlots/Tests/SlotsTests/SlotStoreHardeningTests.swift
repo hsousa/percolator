@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// Failure paths: I/O errors never make a live ticket look stale, temp leftovers are swept, watchers clean up.
-@Suite struct SlotStoreHardeningTests {
+@Suite(.timeLimit(.minutes(1))) struct SlotStoreHardeningTests {
     let root = TempRoot()
     var store: SlotStore { SlotStore(root: root.url) }
     var pid: Int32 { getpid() }

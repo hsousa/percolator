@@ -5,7 +5,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct SidebarRowInputsTests {
+@Suite(.timeLimit(.minutes(1))) struct SidebarRowInputsTests {
     private static let host = HostID(rawValue: "mac")
     private static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/demo", isGitRepository: true)
 

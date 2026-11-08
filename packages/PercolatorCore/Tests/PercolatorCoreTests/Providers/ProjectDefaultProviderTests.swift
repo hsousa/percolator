@@ -5,7 +5,7 @@ import Testing
 
 /// `project.setDefault` (#231): the provider and account are validated and stored together, and what it does to the
 /// layered agent settings, which outlive it.
-@Suite struct ProjectDefaultProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectDefaultProviderTests {
     private static let codex: ProviderID = "codex"
     /// A second provider with no `plan` mode and no `max` effort.
     private static let limited = AliasProvider(

@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct ClientSocketPathTests {
+@Suite(.timeLimit(.minutes(1))) struct ClientSocketPathTests {
     private static func path(bytes: Int) -> String {
         let prefix = "/tmp/pc-"
         return prefix + String(repeating: "a", count: bytes - prefix.utf8.count)

@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorClient
 
 /// Which providers went unavailable since the host's last list, and what depended on them (#235).
-@Suite struct ProviderLossTrackerTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderLossTrackerTests {
     static let codex = ProviderID("codex")
     static let host = HostID(rawValue: "h")
     static let remote = HostRef.remote("mini")

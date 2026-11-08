@@ -4,7 +4,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// The page's forwarding rules that need no WebKit load (navigation decision, a forward that can't be had).
-@MainActor @Suite struct BrowserPageForwardingTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserPageForwardingTests {
     private static func remotePage(
         _ forwarding: any BrowserForwarding, hostName: @escaping @MainActor () -> String? = { "Studio" }
     ) -> BrowserPage {

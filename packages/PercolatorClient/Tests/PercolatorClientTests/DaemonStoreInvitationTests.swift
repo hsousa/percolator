@@ -4,7 +4,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@MainActor @Suite struct DaemonStoreInvitationTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreInvitationTests {
     nonisolated static let first = Invitation(id: "i-1", link: "percolator://pair?a=1", urls: ["ws://127.0.0.1:1"], hostKey: "KEY", expiresAt: Date(timeIntervalSince1970: 300))
     nonisolated static let second = Invitation(id: "i-2", link: "percolator://pair?a=2", urls: ["ws://127.0.0.1:1"], hostKey: "KEY", expiresAt: Date(timeIntervalSince1970: 600))
     nonisolated static let device = Device(id: "d-00000001", name: "iPhone", publicKey: "AAAA", addedAt: Date(timeIntervalSince1970: 0))

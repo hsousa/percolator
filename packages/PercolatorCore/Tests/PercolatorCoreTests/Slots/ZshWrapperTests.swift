@@ -2,7 +2,7 @@ import Foundation
 @testable import PercolatorCore
 import Testing
 
-@Suite struct ZshWrapperTests {
+@Suite(.timeLimit(.minutes(1))) struct ZshWrapperTests {
     struct Rig {
         let temp: TempDir
         let shims: URL

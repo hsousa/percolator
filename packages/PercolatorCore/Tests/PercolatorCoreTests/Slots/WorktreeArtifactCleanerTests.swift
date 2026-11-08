@@ -22,7 +22,7 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
     }
 }
 
-@Suite(.serialized) struct WorktreeArtifactCleanerTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct WorktreeArtifactCleanerTests {
     struct Rig {
         let temp: TempDir
         init() throws { temp = try TempDir() }

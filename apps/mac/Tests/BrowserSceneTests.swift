@@ -5,7 +5,7 @@ import Testing
 import WebKit
 @testable import Percolator_Dev
 
-@MainActor @Suite struct BrowserSceneTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserSceneTests {
     static let host = HostID(rawValue: "h")
     static let agent = AgentID(host: host, local: "a")
     static let tab = BrowserTabID(host: host, local: "b")

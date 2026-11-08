@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorUI
 
 @MainActor
-@Suite struct LinkPreviewPresentationTests {
+@Suite(.timeLimit(.minutes(1))) struct LinkPreviewPresentationTests {
     static let a = URL(string: "https://example.com/a")!
     static let b = URL(string: "https://example.com/b")!
     static let hit = LinkPreviewCache.Outcome.preview(LinkPreview(

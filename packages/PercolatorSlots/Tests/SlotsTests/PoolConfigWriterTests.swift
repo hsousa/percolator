@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 /// `PoolConfig.setBudget`: the machine-wide budget writer behind the daemon's `host.setSetting` (#307).
-@Suite struct PoolConfigWriterTests {
+@Suite(.timeLimit(.minutes(1))) struct PoolConfigWriterTests {
     let root = TempRoot()
     var file: URL { root.url.appending(path: "config.json") }
 

@@ -3,7 +3,7 @@ import Network
 import Testing
 @testable import PercolatorProtocol
 
-@Suite struct FramedConnectionCancelTests {
+@Suite(.timeLimit(.minutes(1))) struct FramedConnectionCancelTests {
     /// A server cancels an accepted connection before its serve task got to `start()` (`DaemonServer.stop` under load):
     /// the start must fail at once, not wait for a state update a never-started cancelled `NWConnection` never sends.
     @Test(.timeLimit(.minutes(1)))

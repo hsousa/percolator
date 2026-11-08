@@ -19,7 +19,7 @@ actor RecordingNamer: SessionNaming {
     }
 }
 
-@Suite struct SessionCreatePromptTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionCreatePromptTests {
     private static let issueReference = ##"{"pattern": "(?:^/\\S+\\s+|#)(?<id>\\d+)\\b", "label": "#{id}"}"##
 
     private func project(_ f: ManagerFixture, namer: RecordingNamer? = nil) async throws -> Project {

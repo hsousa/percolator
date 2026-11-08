@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `ClaudeProvider` only forwards: each member gives exactly what the Claude static it wraps gives.
-@Suite struct ClaudeProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeProviderTests {
     let provider = ClaudeProvider()
     static let id = "00000000-0000-4000-8000-000000000001"
 

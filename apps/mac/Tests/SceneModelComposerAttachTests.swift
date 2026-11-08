@@ -5,7 +5,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct SceneModelComposerAttachTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SceneModelComposerAttachTests {
     static let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
     static let info = AttachmentInfo(id: AttachmentID(hashing: Data([7])), name: "Simulator.png", kind: .image, mimeType: "image/png", size: 10)
 

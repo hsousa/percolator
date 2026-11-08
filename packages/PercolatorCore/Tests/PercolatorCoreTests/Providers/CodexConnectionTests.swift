@@ -35,7 +35,7 @@ enum CodexReplay {
     }
 }
 
-@Suite struct CodexConnectionTests {
+@Suite(.timeLimit(.minutes(1))) struct CodexConnectionTests {
     typealias Replay = CodexReplay
 
     static let turnThread = "01a193b7-73e8-7571-9618-9f7a629b8716"

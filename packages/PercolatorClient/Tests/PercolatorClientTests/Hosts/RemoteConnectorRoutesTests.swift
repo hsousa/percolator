@@ -7,7 +7,7 @@ import PercolatorProtocol
 
 /// `RemoteConnector` over several routes: skipped routes (down, silent, another key), the final errors, ordering and
 /// cancellation.
-@Suite struct RemoteConnectorRoutesTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteConnectorRoutesTests {
     private static let a = URL(string: "ws://192.168.1.5:7777")!
     private static let b = URL(string: "wss://studio.example.com/percolator")!
     private static let c = URL(string: "ws://100.64.0.9:7777")!

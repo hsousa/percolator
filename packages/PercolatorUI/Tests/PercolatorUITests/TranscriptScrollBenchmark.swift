@@ -8,7 +8,7 @@ import Testing
 /// message written as lists. Hosts `TranscriptView` in an off-screen window and scrolls it frame by frame.
 /// Opt-in, timing only: `PERCOLATOR_BENCHMARK=1 scripts/test.sh PercolatorUI --filter TranscriptScrollBenchmark`.
 @MainActor
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_BENCHMARK"] == "1"))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_BENCHMARK"] == "1"), .timeLimit(.minutes(5)))
 struct TranscriptScrollBenchmark {
     /// Claude's `/context` report. Kept in step by hand with `TranscriptLargeConversation.contextMessage` and
     /// `LargeTranscript.contextMessage` (apps/mac/UITests/Support/FakeClaudeSupport.swift).

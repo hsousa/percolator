@@ -5,7 +5,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `agent.queue*` end to end: a real daemon, a real `DaemonClient` (#148).
-@Suite struct QueuedPromptWireTests {
+@Suite(.timeLimit(.minutes(1))) struct QueuedPromptWireTests {
     @Test(.timeLimit(.minutes(1)))
     func takeCancelAndSendNowMapOverTheWire() async throws {
         let setup = try AgentDaemon()

@@ -62,10 +62,11 @@ struct RunCommand {
         let terminal = Terminal.open()
         let suspended = isatty(0) == 1 && terminal?.isForeground == true
         // Run cap / idle watchdog: nil when both limits are 0 (then nothing below changes the plain path). Output is
-        // interposed only for the idle watchdog, and only on fd 1/2 that are pipes or sockets.
+        // interposed only for the idle watchdog, and only on fd 1/2 that are pipes or sockets; regular files are only
+        // statted (activity) and read back (hang report tail).
         let settings = RunWatchdog.Settings(options: options, environment: environment, storeRoot: store.root, relayed: relay.signals)
         let idleOn = (options.maxIdle ?? .zero) > .zero
-        let output = OutputMonitor.make(open: idleOn ? dispositions.openStandardFds : [], interpose: idleOn)
+        let output = OutputMonitor.make(open: dispositions.openStandardFds, interpose: idleOn)
         let watchdog = RunWatchdog(settings: settings, held: held, output: output)
         let pid: pid_t
         do {

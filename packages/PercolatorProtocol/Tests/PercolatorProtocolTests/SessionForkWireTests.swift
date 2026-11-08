@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// Fork from here wire (#147, protocol 50).
-@Suite struct SessionForkWireTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionForkWireTests {
     static let host = HostID(rawValue: "h")
     static let params = SessionForkParams(
         sessionID: SessionID(host: host, local: "s"), agentID: AgentID(host: host, local: "a"), messageID: "msg_1",

@@ -3,7 +3,7 @@ import PercolatorClient
 import Testing
 @testable import PercolatorUI
 
-struct StatusGlyphTests {
+@Suite(.timeLimit(.minutes(1))) struct StatusGlyphTests {
     typealias State = SidebarModel.GlyphState
 
     @Test func everyStateHasItsOwnAccessibilityLabel() {

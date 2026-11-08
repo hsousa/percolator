@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorClient
 
 /// #278: a forward bound to the same local port as its remote port rewrites nothing.
-@Suite struct RemoteLoopbackRewriteSamePortTests {
+@Suite(.timeLimit(.minutes(1))) struct RemoteLoopbackRewriteSamePortTests {
     private func forwarded(_ rewrite: RemoteLoopbackRewrite, _ text: String) -> String? {
         rewrite.forwarded(URL(string: text)!)?.absoluteString
     }

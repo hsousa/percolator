@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@MainActor @Suite struct FooterQueueModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct FooterQueueModelTests {
     static func job(_ seq: Int, _ state: SlotJobState, session: SessionID? = nil) -> SlotJob {
         SlotJob(
             id: "xcode:\(seq)", pool: "xcode", weight: 1, state: state, project: "p", worktree: "/w", sessionID: session,

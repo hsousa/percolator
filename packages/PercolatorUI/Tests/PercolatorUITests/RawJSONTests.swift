@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct RawJSONTests {
+@Suite(.timeLimit(.minutes(1))) struct RawJSONTests {
     @Test func prettyPrintsSortedKeysAcrossLines() {
         let text = JSONValue.object(["b": .number(1), "a": .string("x/y")]).prettyPrinted
         #expect(text.contains("\n"))
@@ -17,7 +17,7 @@ import Testing
     }
 }
 
-@Suite struct DiffColourTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffColourTests {
     @Test func diffColoursResolveFromTheAssetCatalog() {
         for color in [Color.diffAdded, Color.diffRemoved] {
             let resolved = color.resolve(in: EnvironmentValues())

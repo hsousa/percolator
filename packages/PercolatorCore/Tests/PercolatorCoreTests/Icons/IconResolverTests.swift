@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct IconResolverTests {
+@Suite(.timeLimit(.minutes(1))) struct IconResolverTests {
     @Test func nilAndSymbolMapping() throws {
         let f = try IconFixture()
         defer { f.remove() }

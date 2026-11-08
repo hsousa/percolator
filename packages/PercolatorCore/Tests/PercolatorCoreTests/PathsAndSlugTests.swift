@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct PathsAndSlugTests {
+@Suite(.timeLimit(.minutes(1))) struct PathsAndSlugTests {
     @Test func defaultPathsHonorPercolatorHome() {
         let paths = PercolatorPaths.default(environment: ["PERCOLATOR_HOME": "/tmp/custom-percolator"])
         #expect(paths.root.path == "/tmp/custom-percolator")

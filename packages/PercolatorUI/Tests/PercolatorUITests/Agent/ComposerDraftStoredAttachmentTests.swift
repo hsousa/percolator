@@ -6,7 +6,7 @@ import Testing
 @testable import PercolatorUI
 
 /// A stored attachment (a simulator screenshot the daemon committed, #290) joins the draft without an upload.
-@MainActor @Suite struct ComposerDraftStoredAttachmentTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ComposerDraftStoredAttachmentTests {
     static func info(_ byte: UInt8) -> AttachmentInfo {
         AttachmentInfo(id: AttachmentID(hashing: Data([byte])), name: "Simulator.png", kind: .image, mimeType: "image/png", size: 1)
     }

@@ -7,7 +7,7 @@ import Testing
 import UniformTypeIdentifiers
 @testable import Percolator_Dev
 
-@MainActor @Suite struct TabMoveActionTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TabMoveActionTests {
     static let host = HostID(rawValue: "h")
     static let terminal = TerminalID(host: host, local: "t1")
     static let projectID = ProjectID(host: host, local: "p")

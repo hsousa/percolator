@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// Claude's side of the percolator MCP server (#258): the `--mcp-config` file and the appended hint.
-@Suite struct ClaudeMcpConfigTests {
+@Suite(.timeLimit(.minutes(1))) struct ClaudeMcpConfigTests {
     static let id = "00000000-0000-4000-8000-000000000001"
     static let env = [
         McpServerLaunch.socketVariable: "/home/d.sock", McpServerLaunch.tokenVariable: "tok\"en\\",

@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-@Suite struct FileReaderTests {
+@Suite(.timeLimit(.minutes(1))) struct FileReaderTests {
     static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13])
 
     private func write(_ data: Data, _ name: String, in temp: TempDir) throws -> URL {

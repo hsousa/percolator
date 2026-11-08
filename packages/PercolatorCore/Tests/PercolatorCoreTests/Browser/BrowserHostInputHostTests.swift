@@ -6,7 +6,7 @@ import Testing
 
 /// The host-side halves of `BrowserHostInput` (#323 moved the type to Protocol): the request builder, `key.unhandled`
 /// parsing and the wire error's size.
-@Suite struct BrowserHostInputHostTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserHostInputHostTests {
     typealias Input = BrowserHostInput
 
     @Test func requestBuilder() throws {

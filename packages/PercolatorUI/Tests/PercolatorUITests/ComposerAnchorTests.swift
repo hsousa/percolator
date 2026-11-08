@@ -7,7 +7,7 @@ import Testing
 
 /// The field's anchor rect (#280): where the slash popover's token `/` is, in the scroll view's top-left coordinates, and
 /// the representable's coordinator reporting it.
-@MainActor @Suite(.serialized) struct ComposerAnchorTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerAnchorTests {
     private func rect(_ stand: ComposerBehaviourStand, _ offset: Int) throws -> CGRect {
         try #require(stand.field.anchorRect(forModelOffset: offset))
     }

@@ -2,7 +2,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-@Suite struct ToolSummaryTests {
+@Suite(.timeLimit(.minutes(1))) struct ToolSummaryTests {
     static func tool(_ name: String, _ input: [String: JSONValue], result: String? = nil, error: Bool = false) -> ToolRow {
         ToolRow(id: "t", name: name, input: .object(input), result: result.map { ToolResult(toolUseID: "t", content: $0, isError: error, truncated: false) }, children: [])
     }

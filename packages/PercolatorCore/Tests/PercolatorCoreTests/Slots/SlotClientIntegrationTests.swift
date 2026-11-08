@@ -7,7 +7,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `DaemonClient`'s typed slots API and `SlotQueue` against a real daemon (temp `XCSLOT_HOME`, pid liveness).
-@Suite(.serialized) struct SlotClientIntegrationTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct SlotClientIntegrationTests {
     @Test(.timeLimit(.minutes(1)))
     func followPushCancelAndPrioritizeThroughTheTypedClient() async throws {
         let temp = try TempDir()

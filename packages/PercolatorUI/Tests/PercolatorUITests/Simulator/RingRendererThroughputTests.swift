@@ -15,7 +15,7 @@ import Testing
 /// with other suites or builds: CPU contention starves the timer and the paced writer and fails the bar spuriously.
 private let perfEnabled = ProcessInfo.processInfo.environment["PERCOLATOR_PERF"] == "1"
 
-@MainActor @Suite(.serialized) struct RingRendererThroughputTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct RingRendererThroughputTests {
     static let minimumPresentFPS = 55.0
     static let minimumPresentFPS120 = 0.0
     static let windowSeconds = 10.0

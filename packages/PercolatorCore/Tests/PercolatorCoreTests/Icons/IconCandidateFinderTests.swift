@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `IconCandidateFinder`: every image in a repo that could be its icon, ranked (#133).
-@Suite struct IconCandidateFinderTests {
+@Suite(.timeLimit(.minutes(1))) struct IconCandidateFinderTests {
     private func find(_ f: IconFixture, _ finder: IconCandidateFinder = IconCandidateFinder()) -> [String] {
         finder.find(root: f.root).map(\.path)
     }

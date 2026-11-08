@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct TaskBookTests {
+@Suite(.timeLimit(.minutes(1))) struct TaskBookTests {
     static let agent = AgentID(host: HostID(rawValue: "t"), local: "a1")
     static let t0 = Date(timeIntervalSince1970: 1_792_000_000)
 

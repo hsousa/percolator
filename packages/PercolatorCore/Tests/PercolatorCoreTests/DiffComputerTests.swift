@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-@Suite struct DiffComputerTests {
+@Suite(.timeLimit(.minutes(1))) struct DiffComputerTests {
     private func rootDiff(_ computer: DiffComputer = DiffComputer(), in repo: URL) async throws -> (files: [DiffFileSummary], truncated: Bool) {
         let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
         return try await computer.summary(workspace: repo, base: base)

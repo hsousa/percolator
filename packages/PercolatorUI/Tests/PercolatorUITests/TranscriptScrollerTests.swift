@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorUI
 
-@Suite struct TranscriptScrollerTests {
+@Suite(.timeLimit(.minutes(1))) struct TranscriptScrollerTests {
     typealias Tops = [(id: String, top: Double)]
 
     func unpinned() -> TranscriptScroller {

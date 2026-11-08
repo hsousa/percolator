@@ -12,7 +12,7 @@ private enum Lines {
     static let header = "Timestamp               Ty Process[PID:TID]"
 }
 
-@Suite struct GuestPoseTests {
+@Suite(.timeLimit(.minutes(1))) struct GuestPoseTests {
     @Test func aClosedLineGivesTheCoverAndNoInner() {
         #expect(GuestPoseLog.parse(Lines.coverLandscapeLeft) == GuestPose(cover: .landscapeLeft, inner: nil, main: .landscapeLeft))
         #expect(GuestPoseLog.parse(Lines.upsideDown) == GuestPose(cover: .portraitUpsideDown, inner: nil, main: .portraitUpsideDown))

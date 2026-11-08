@@ -14,7 +14,7 @@ private func key(_ usage: UInt64, _ state: UInt64) -> XPCValue {
 private func down(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: true) }
 private func up(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: false) }
 
-@Suite struct KeyboardWireTests {
+@Suite(.timeLimit(.minutes(1))) struct KeyboardWireTests {
     @Test func pressAndReleaseMessages() {
         #expect(KeyboardWire.message(down(0x04)) == key(0x04, 1))
         #expect(KeyboardWire.message(up(0x28)) == key(0x28, 2))
@@ -52,7 +52,7 @@ private func up(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: fa
 }
 
 /// The failed-send glue (`KeyboardWire.send`): everything pressed so far, the failing action included, is released.
-@Suite struct KeyboardFailedSendTests {
+@Suite(.timeLimit(.minutes(1))) struct KeyboardFailedSendTests {
     private func down(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: true) }
     private func up(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: false) }
 
@@ -110,7 +110,7 @@ private func up(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: fa
     }
 }
 
-@Suite struct KeyboardLayoutTests {
+@Suite(.timeLimit(.minutes(1))) struct KeyboardLayoutTests {
     @Test(arguments: [
         ("a", 0x04, false), ("z", 0x1D, false), ("A", 0x04, true), ("Z", 0x1D, true),
         ("1", 0x1E, false), ("9", 0x26, false), ("0", 0x27, false), ("!", 0x1E, true), (")", 0x27, true),
@@ -151,7 +151,7 @@ private func up(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: fa
     }
 }
 
-@Suite struct TextOpArgsTests {
+@Suite(.timeLimit(.minutes(1))) struct TextOpArgsTests {
     private func message(_ args: [String: String]) -> String? {
         do throws(HIDOpArgs.Invalid) {
             _ = try TextOpArgs.strokes(args)
@@ -203,7 +203,7 @@ private func up(_ usage: UInt64) -> KeyAction { KeyAction(usage: usage, down: fa
     }
 }
 
-@Suite struct TextOpTests {
+@Suite(.timeLimit(.minutes(1))) struct TextOpTests {
     private func table(_ provider: FakeHIDProvider) -> WorkerOpTable {
         WorkerOpTable(developerDir: "/dev", loader: { nil }).withHID(provider)
     }

@@ -247,6 +247,32 @@ public enum HangReport {
         return text
     }
 
+    /// Heading of the unfinished-tests section; each test follows on its own line indented two spaces, then a blank
+    /// line (`scripts/test.sh` reads it on exit 124).
+    public static let unfinishedTestsHeading = "== tests started, not finished (most recent first) =="
+
+    /// Unfinished tests and suites, then the last output; nil `output` = not captured (fd 1/2 a terminal, or a pipe
+    /// with the idle watchdog off).
+    public static func outputSections(_ output: OutputLog.Summary?) -> String {
+        guard let output else {
+            return "\n\(unfinishedTestsHeading)\n  (unknown: output not captured)\n\n== last output ==\n"
+                + "(not captured: fd 1/2 a terminal, or a pipe with the idle watchdog off)\n"
+        }
+        func list(_ names: [String]) -> String { names.isEmpty ? "  (none seen)\n" : names.map { "  \($0)\n" }.joined() }
+        var text = "\n\(unfinishedTestsHeading)\n" + list(output.unfinishedTests)
+        text += "\n== suites started, not finished (most recent first) ==\n" + list(output.unfinishedSuites)
+        let dropped = output.dropped > 0 ? "; \(output.dropped) earlier lines dropped" : ""
+        text += "\n== last output (\(output.lines.count) lines\(dropped)) ==\n"
+        text += output.lines.isEmpty ? "(no output)\n" : output.lines.map { $0 + "\n" }.joined()
+        return text
+    }
+
+    /// One stderr line naming the unfinished tests (nil when none are known).
+    public static func unfinishedTestsLine(_ output: OutputLog.Summary?) -> String? {
+        guard let tests = output?.unfinishedTests, !tests.isEmpty else { return nil }
+        return "xcslot: tests started, not finished: " + tests.joined(separator: ", ")
+    }
+
     /// The `sample` section for one process.
     public static func sampleSection(pid: Int32, name: String, output: String?) -> String {
         "\n== sample \(pid) (\(name)) ==\n" + (output.map { $0.isEmpty ? "(empty)\n" : $0 } ?? "(no sample: failed or timed out)\n")

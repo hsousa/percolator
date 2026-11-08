@@ -6,7 +6,7 @@ import Testing
 
 /// `FakeCodex` replays recordings faithfully, and a `CodexConnection` drives it through the runner: the handshake, a
 /// turn, an approval and the resume fallback, with the ids the daemon sent substituted into the recorded answers.
-@Suite struct FakeCodexTests {
+@Suite(.timeLimit(.minutes(1))) struct FakeCodexTests {
     static let agent = AgentRunnerTests.agent
 
     struct Fixture {

@@ -3,7 +3,7 @@ import Testing
 @testable import PercolatorProtocol
 
 /// Live browser tab state and the tab requests (#319, protocol 69).
-@Suite struct BrowserLiveWireTests {
+@Suite(.timeLimit(.minutes(1))) struct BrowserLiveWireTests {
     static let host = HostID(rawValue: "h")
     static let tab = BrowserTabID(host: host, local: "b")
     static let session = SessionID(host: host, local: "s")

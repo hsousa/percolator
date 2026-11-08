@@ -5,7 +5,7 @@ import Testing
 /// Real `/bin/zsh` (real `/etc/zprofile` + `path_helper`, `/etc/zshrc`) started with the env `DaemonShims.apply` builds,
 /// in a temp `HOME` with hand-written user startup files (never the developer's): the shims stay first on PATH in every
 /// shell kind and the user's files run as without the wrapper. The Percolator home has a space and glob characters.
-@Suite struct ZshStartupTests {
+@Suite(.timeLimit(.minutes(1))) struct ZshStartupTests {
     struct Rig {
         let temp: TempDir
         let home: URL

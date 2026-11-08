@@ -12,12 +12,17 @@
 # VMs per host, plus a pool `xcode` slot), clone the golden image, boot it headless, copy this worktree in, run the
 # suite, copy the result bundle and log back, then stop and delete the clone. The golden image is never run. The slot
 # is acquired before any timer starts. Exit status: the tests' own; 3 if the lane ran zero tests; 5 if the VM would
-# not boot; 6 if tart or the golden image is missing; 75 if no slot freed in time; 124 if xcslot killed a hung run.
+# not boot; 6 if tart or the golden image is missing; 75 if no slot freed in time; 124 if xcslot killed a hung run
+# (its hang report is on this host, in the queue's hangs/ dir: both tickets are host xcslot runs); 2 if
+# PERCOLATOR_VM_MAX_RUN is not a duration.
 # Setup of the golden image: docs/ui-tests-vm.md.
 #
 # Environment (all optional):
 #   XCSLOT_VM_BUDGET            concurrent VMs (default 2); XCSLOT_MAX_WAIT seconds to wait for a slot (default 3600);
 #                               XCSLOT_HOME the queue (packages/PercolatorSlots/AGENTS.md)
+#   PERCOLATOR_VM_MAX_RUN       run cap of the inner xcode ticket (clone, boot, copy-in, tests, results; default 3h;
+#                               durations as xcslot: 90, 90s, 30m, 2h; 0 = no cap). `scripts/test.sh --ui` sets it from
+#                               PERCOLATOR_TEST_MAX_RUN_UI / PERCOLATOR_TEST_MAX_RUN. The outer vm ticket's cap follows.
 #   PERCOLATOR_VM_IMAGE         golden image name (default percolator-golden)
 #   PERCOLATOR_VM_RESULTS       where results land (default <worktree>/.build/vm-results)
 #   PERCOLATOR_VM_KEEP=1        stop the clone but don't delete it (debugging)
@@ -36,6 +41,19 @@ clone=""
 vm_pid=""
 
 log() { echo "[test-vm] $*" >&2; }
+
+# seconds <duration>: xcslot duration (90, 90s, 30m, 2h) in seconds; fails on anything else.
+seconds() {
+  [[ "$1" =~ ^([0-9]+)([smh]?)$ ]] || return 1
+  local n=$((10#${BASH_REMATCH[1]}))
+  case ${BASH_REMATCH[2]} in m) n=$((n * 60)) ;; h) n=$((n * 3600)) ;; esac
+  echo "$n"
+}
+max_run=${PERCOLATOR_VM_MAX_RUN:-3h}
+if ! inner_cap=$(seconds "$max_run"); then
+  log "PERCOLATOR_VM_MAX_RUN='$max_run' is not a duration (90, 90s, 30m, 2h; 0 = no cap)"
+  exit 2
+fi
 
 if ! command -v "$tart" > /dev/null || ! "$tart" list 2> /dev/null | awk -v image="$image" '$1 == "local" && $2 == image { found = 1 } END { exit !found }'; then
   log "no '$image' VM image (or no tart) on this Mac; see docs/ui-tests-vm.md, or run scripts/test.sh --ui with PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1"
@@ -74,10 +92,15 @@ if [[ ":${XCSLOT_HELD:-}:" != *:vm:* && -z "${PERCOLATOR_VM_QUEUED:-}" ]]; then
   export PERCOLATOR_VM_QUEUED=1
   # Whole lane: clone + boot + copy-in + tests can pass the 60 min cap, and boot/copy-in are silent at low CPU.
   # Limits go through env (an older xcslot on PATH rejects --max-run/--max-idle; it ignores the variables). Outer vm
-  # ticket: its child is the inner xcslot, which may only be queue-waiting (up to XCSLOT_MAX_WAIT, 1 h), so no idle
-  # watchdog and a cap of that wait + the inner cap (4 h). Inner xcode ticket: 3 h cap, 30 min idle.
-  XCSLOT_MAX_RUN=4h XCSLOT_MAX_IDLE=0 exec "$root/scripts/xcslot" run --pool vm --weight 1 --label "ui vm" -- \
-    env XCSLOT_MAX_RUN=3h XCSLOT_MAX_IDLE=30m "$root/scripts/xcslot" run --pool xcode --weight 1 --label "ui vm" -- "$0" "$@"
+  # ticket: its child is the inner xcslot, which may only be queue-waiting (up to XCSLOT_MAX_WAIT, 1 h; invalid = 1 h
+  # as in xcslot), so no idle watchdog and a cap of that wait + the inner cap + 5 min (the inner kill's diagnostics and
+  # grace; default 4h5m), so the inner ticket, which sees the test output, is the one that fires. Inner cap 0 = both
+  # off. Inner xcode ticket: PERCOLATOR_VM_MAX_RUN (3 h), 30 min idle.
+  wait_cap=$(seconds "${XCSLOT_MAX_WAIT:-3600}") || wait_cap=3600
+  outer_cap=0
+  ((inner_cap > 0)) && outer_cap=$((wait_cap + inner_cap + 300))
+  XCSLOT_MAX_RUN=${outer_cap}s XCSLOT_MAX_IDLE=0 exec "$root/scripts/xcslot" run --pool vm --weight 1 --label "ui vm" -- \
+    env XCSLOT_MAX_RUN="$max_run" XCSLOT_MAX_IDLE=30m "$root/scripts/xcslot" run --pool xcode --weight 1 --label "ui vm" -- "$0" "$@"
 fi
 # Only an xcode ticket names the clone (reclaim matches seqs against the xcode pool): when the inner xcode run failed
 # open, XCSLOT_TICKET is still the outer vm ticket, whose seq could collide with a live xcode seq.

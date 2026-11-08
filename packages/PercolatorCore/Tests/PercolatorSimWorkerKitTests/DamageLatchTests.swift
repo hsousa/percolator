@@ -8,7 +8,7 @@ private func waitForWaiter(_ latch: DamageLatch) async throws {
     #expect(latch.hasWaiter)
 }
 
-struct DamageLatchTests {
+@Suite(.timeLimit(.minutes(1))) struct DamageLatchTests {
     @Test func damageBeforeNextWakesAtOnce() async throws {
         let latch = DamageLatch()
         latch.fire()
@@ -110,7 +110,7 @@ private final class ObserverCount: @unchecked Sendable {
     func bump() { lock.withLock { value += 1 } }
 }
 
-struct LitScreenObserverTests {
+@Suite(.timeLimit(.minutes(1))) struct LitScreenObserverTests {
     private let cover = FoldScreen(id: 1, width: 4, height: 8, isMain: true)
     private let inner = FoldScreen(id: 3, width: 8, height: 8, isMain: false)
 
@@ -206,7 +206,7 @@ private final class EnableRecordingSource: FrameSource, FrameSourceProvider, @un
     func makeSource(udid: String, developerDir: String) async throws -> any FrameSource { self }
 }
 
-struct FrameOpDamageTests {
+@Suite(.timeLimit(.minutes(1))) struct FrameOpDamageTests {
     @Test func theFrameOpNeverEnablesDamage() async {
         let source = EnableRecordingSource()
         let ops = WorkerOpTable(developerDir: "/Dev", loader: { nil }).withFramebuffer(source)

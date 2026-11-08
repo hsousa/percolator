@@ -6,7 +6,7 @@ import Testing
 
 /// Reaping what a crash left behind beyond live leaders: leaderless groups (by their members) and a PTY's job-control
 /// children (by session). The unit tests inject process listings; the last two use real processes.
-@Suite struct ProcessGroupSweepTests {
+@Suite(.timeLimit(.minutes(1))) struct ProcessGroupSweepTests {
     private struct Rig {
         let temp: TempDir
         var file: URL { temp.url.appending(path: "process-groups.json") }

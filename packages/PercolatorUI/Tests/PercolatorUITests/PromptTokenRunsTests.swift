@@ -6,7 +6,7 @@ import Testing
 @testable import PercolatorUI
 
 /// Transcript token runs: matching tokens become styled runs inside one `AttributedString`; everything else is untouched.
-@Suite struct PromptTokenRunsTests {
+@Suite(.timeLimit(.minutes(1))) struct PromptTokenRunsTests {
     private static func attachment(_ number: Int, kind: AttachmentKind = .image, withInfo: Bool = true) -> PromptAttachment {
         let id = AttachmentID(hashing: Data([UInt8(number)]))
         let info = AttachmentInfo(id: id, name: "a.bin", kind: kind, mimeType: "application/octet-stream", size: 1)

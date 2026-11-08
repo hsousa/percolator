@@ -14,7 +14,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
     }
 }
 
-@Suite struct SessionAccountTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionAccountTests {
     private func project(_ f: ManagerFixture) async throws -> Project {
         try await f.manager.addProject(path: f.repo.path)
     }

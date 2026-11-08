@@ -24,7 +24,7 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
     [abs(element.x - x), abs(element.y - y), abs(element.w - w), abs(element.h - h)].allSatisfy { $0 < 1e-9 }
 }
 
-@Suite struct UITreeNormalisationTests {
+@Suite(.timeLimit(.minutes(1))) struct UITreeNormalisationTests {
     /// Portrait app on a portrait device: points / app size.
     @Test func portraitIsPointsOverScreen() throws {
         let tree = try UITreeBuilder.build(root: FakeNode.app(400, 800, [.button("OK", 40, 80, 100, 40)]), orientation: .portrait)
@@ -80,7 +80,7 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
     }
 }
 
-@Suite struct UITreeFilterTests {
+@Suite(.timeLimit(.minutes(1))) struct UITreeFilterTests {
     @Test func offscreenAndZeroSizeAreDroppedPartialIsClipped() throws {
         let children: [FakeNode] = [
             FakeNode.button("below", 0, 150, 10, 10),
@@ -165,7 +165,7 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
     }
 }
 
-@Suite struct UITreeReplyTests {
+@Suite(.timeLimit(.minutes(1))) struct UITreeReplyTests {
     @Test func resultIsWidthHeightAndAJSONArray() throws {
         let tree = UITreeSnapshot(width: 402, height: 874, elements: [
             UIElementSnapshot(role: "Button", label: "a/b", value: nil, x: 0.1, y: 0.2, w: 0.3, h: 0.4, enabled: true),
@@ -235,7 +235,7 @@ final class CancelAwareAccessibility: AccessibilityProvider, @unchecked Sendable
     }
 }
 
-@Suite struct UITreeOpCancellationTests {
+@Suite(.timeLimit(.minutes(1))) struct UITreeOpCancellationTests {
     @Test func cancelledWalkRepliesCancelledAndLeavesNothingRunning() async {
         let provider = CancelAwareAccessibility()
         let ops = WorkerOpTable(developerDir: "/dev", loader: { nil }).withAccessibility(provider)
@@ -250,7 +250,7 @@ final class CancelAwareAccessibility: AccessibilityProvider, @unchecked Sendable
     }
 }
 
-@Suite struct UITreeOpTests {
+@Suite(.timeLimit(.minutes(1))) struct UITreeOpTests {
     private let udid = "29538E17-8269-4C7D-8A36-EB05753DA1A2"
 
     @Test func replyCarriesTheTree() async {

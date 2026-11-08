@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite struct ProviderAccountChoicesTests {
+@Suite(.timeLimit(.minutes(1))) struct ProviderAccountChoicesTests {
     static let codex: ProviderID = "codex"
     static let claudeInfo = ProviderInfo(id: .claude, displayName: "Claude", available: true)
     static let codexInfo = ProviderInfo(id: codex, displayName: "Codex", available: true)
@@ -149,7 +149,7 @@ import PercolatorProtocol
     }
 }
 
-@Suite struct SystemStatusPerProviderTests {
+@Suite(.timeLimit(.minutes(1))) struct SystemStatusPerProviderTests {
     private let codex: ProviderID = "codex"
 
     private func accounts(claudeSignedOut: Bool) -> [Account] {

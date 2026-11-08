@@ -4,7 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `project.iconImage` / `project.importIcon` through the handler, and the exclude sync of `project.updateSetting` (#133).
-@Suite struct ProjectIconRequestTests {
+@Suite(.timeLimit(.minutes(1))) struct ProjectIconRequestTests {
     func handler(_ f: ManagerFixture) -> RequestHandler {
         RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
     }

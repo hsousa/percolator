@@ -1,7 +1,7 @@
 import Testing
 @testable import PercolatorCore
 
-@Suite struct InvitationURLsTests {
+@Suite(.timeLimit(.minutes(1))) struct InvitationURLsTests {
     @Test func ordersPrivateLANBeforeVPNBeforeOthers() {
         let urls = InvitationURLs.build(listening: ["203.0.113.9:7777", "100.64.1.2:7777", "192.168.1.5:7777", "10.0.0.2:7777"])
         #expect(urls == ["ws://192.168.1.5:7777", "ws://10.0.0.2:7777", "ws://100.64.1.2:7777", "ws://203.0.113.9:7777"])

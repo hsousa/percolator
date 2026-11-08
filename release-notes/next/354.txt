@@ -1,0 +1,1 @@
+INTERNAL: Simulator controls open as a popover from the Controls button, with a pin button for the persistent panel. (#354)

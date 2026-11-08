@@ -33,22 +33,88 @@ enum SimulatorControlsText {
     }
 }
 
-/// The controls panel (docked or a sheet; the surface places it). Every control shows the daemon's read-back value
+/// Where the controls panel is: hidden, a transient popover from the Controls button, or pinned (the persistent docked
+/// panel / sheet). Pure transitions; the Controls button and the panel's pin/close buttons are the only drivers.
+enum SimulatorControlsState: Equatable {
+    case hidden, popover, pinned
+
+    static let popoverWidth: CGFloat = 320
+    static let popoverHeight: CGFloat = 420
+
+    /// The Controls button: opens the popover, closes whatever is open (a pinned panel too).
+    var toggledByButton: Self { self == .hidden ? .popover : .hidden }
+
+    /// The pin button: popover <-> pinned (hidden stays: no panel to pin).
+    var pinToggled: Self {
+        switch self {
+        case .popover: .pinned
+        case .pinned: .popover
+        case .hidden: .hidden
+        }
+    }
+
+    /// SwiftUI set the popover binding false (outside click, Esc, or because we left `.popover` for `.pinned`): only a
+    /// popover closes; a pinned panel must survive the binding's callback.
+    var dismissedByPopover: Self { dismissedByPopover(pinRequested: false) }
+
+    /// Same, but `pinRequested` (the pin button was pressed in the popover) makes the close a pin, however late the
+    /// pin's own state write is seen: a popover closed that way ends pinned, never hidden.
+    func dismissedByPopover(pinRequested: Bool) -> Self {
+        if pinRequested, self == .popover || self == .pinned { return .pinned }
+        return self == .popover ? .hidden : self
+    }
+
+    /// The Controls button turning disabled closes every state; re-enabling never reopens.
+    func whenEnabled(_ enabled: Bool) -> Self { SimulatorSurfaceModel.closesControls(enabled: enabled) ? .hidden : self }
+
+    /// The Controls button's accessibility value.
+    var accessibilityValue: String {
+        switch self {
+        case .hidden: "hidden"
+        case .popover: "shown"
+        case .pinned: "pinned"
+        }
+    }
+}
+
+/// The panel header's buttons: the pin button always, the close X only while pinned (a popover closes on an outside click).
+struct SimulatorControlsHeader: Equatable {
+    var pinned: Bool
+
+    var showsClose: Bool { pinned }
+    var pinSymbol: String { pinned ? "pin.fill" : "pin" }
+    var pinLabel: String {
+        pinned ? String(localized: "Unpin Controls", bundle: #bundle) : String(localized: "Pin Controls", bundle: #bundle)
+    }
+    var pinValue: String { pinned ? "pinned" : "unpinned" }
+}
+
+/// The controls panel (a popover from the Controls button, or pinned: docked or a sheet; the surface places it). Every control shows the daemon's read-back value
 /// (`values`; nil = no selection) and only sends `actions.control`: it never keeps a value the daemon didn't echo (the
 /// next pushed state moves it). The location field's text is the person's typing, not a setting.
 struct SimulatorControlsPanel: View {
     let model: SimulatorControlsModel
     let values: SimulatorSettingValues
     let actions: SimulatorSurfaceActions
+    let pinned: Bool
+    let onPin: @MainActor () -> Void
     let onClose: @MainActor () -> Void
     @State private var locationText = ""
 
-    init(model: SimulatorControlsModel, values: SimulatorSettingValues, actions: SimulatorSurfaceActions,
-         onClose: @escaping @MainActor () -> Void) {
+    init(model: SimulatorControlsModel, values: SimulatorSettingValues, actions: SimulatorSurfaceActions, pinned: Bool,
+         onPin: @escaping @MainActor () -> Void, onClose: @escaping @MainActor () -> Void) {
         self.model = model
         self.values = values
         self.actions = actions
+        self.pinned = pinned
+        self.onPin = onPin
         self.onClose = onClose
+    }
+
+    /// A zero-size second child of a placement group: with the panel as the only child SwiftUI applies the group's
+    /// `.accessibilityElement(children: .contain)` + id to the panel's own element instead of making a new one.
+    static var placementAnchor: some View {
+        Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
     }
 
     var body: some View {
@@ -56,11 +122,20 @@ struct SimulatorControlsPanel: View {
             HStack {
                 Text("Controls", bundle: #bundle).font(.headline)
                 Spacer()
-                Button { onClose() } label: { Image(systemName: "xmark") }
+                let header = SimulatorControlsHeader(pinned: pinned)
+                Button { onPin() } label: { Image(systemName: header.pinSymbol) }
                     .buttonStyle(.borderless)
-                    .help(Text("Close Controls", bundle: #bundle))
-                    .accessibilityLabel(Text("Close Controls", bundle: #bundle))
-                    .accessibilityIdentifier("simulator-controls-close")
+                    .help(Text(verbatim: header.pinLabel))
+                    .accessibilityLabel(Text(verbatim: header.pinLabel))
+                    .accessibilityValue(Text(verbatim: header.pinValue))
+                    .accessibilityIdentifier("simulator-controls-pin")
+                if header.showsClose {
+                    Button { onClose() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless)
+                        .help(Text("Close Controls", bundle: #bundle))
+                        .accessibilityLabel(Text("Close Controls", bundle: #bundle))
+                        .accessibilityIdentifier("simulator-controls-close")
+                }
             }
             .padding(.horizontal, Spacing.l)
             .padding(.top, Spacing.l)

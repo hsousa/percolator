@@ -14,23 +14,30 @@ struct SimulatorToolbar: View {
     let layout: SimulatorToolbarLayout
     let sections: SimulatorPickerSections
     let current: String?
-    @Binding var controlsShown: Bool
+    @Binding var controls: SimulatorControlsState
+    let controlsModel: SimulatorControlsModel
+    let values: SimulatorSettingValues
     let actions: SimulatorSurfaceActions
     /// Raises the surface's Erase confirmation, only once the picker popover has closed.
     let onConfirmErase: @MainActor () -> Void
     @State private var showsPicker = false
+    /// The pin button was pressed in the popover: the popover's coming close means "pinned", not "dismissed".
+    @State private var pinRequested = false
     @State private var erase = SimulatorEraseRequest()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(label: SimulatorDeviceLabel, state: SimulatorToolbarState, layout: SimulatorToolbarLayout, sections: SimulatorPickerSections,
-         current: String?, controlsShown: Binding<Bool>, actions: SimulatorSurfaceActions,
+         current: String?, controls: Binding<SimulatorControlsState>, controlsModel: SimulatorControlsModel,
+         values: SimulatorSettingValues, actions: SimulatorSurfaceActions,
          onConfirmErase: @escaping @MainActor () -> Void) {
         self.label = label
         self.state = state
         self.layout = layout
         self.sections = sections
         self.current = current
-        _controlsShown = controlsShown
+        _controls = controls
+        self.controlsModel = controlsModel
+        self.values = values
         self.actions = actions
         self.onConfirmErase = onConfirmErase
     }
@@ -50,9 +57,12 @@ struct SimulatorToolbar: View {
                     }
                     SimulatorIconButton(systemImage: "slider.horizontal.3", title: Text("Controls", bundle: #bundle),
                                         id: "simulator-controls", enabled: state.controls) {
-                        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controlsShown.toggle() }
+                        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = controls.toggledByButton }
                     }
-                    .accessibilityValue(controlsShown ? Text(verbatim: "shown") : Text(verbatim: "hidden"))
+                    .accessibilityValue(Text(verbatim: controls.accessibilityValue))
+                    .popover(isPresented: popoverPresented, arrowEdge: .bottom) { controlsPopover }
+                    // The intent is one-shot: whatever leaves `.pinned` (unpin, button, device gone) drops a setter-less one.
+                    .onChange(of: controls) { _, new in if new != .pinned { pinRequested = false } }
                 }
                 .padding(.horizontal, Spacing.s)
                 .padding(.vertical, Spacing.xs)
@@ -60,6 +70,34 @@ struct SimulatorToolbar: View {
                 .fixedSize()
             }
         }
+    }
+
+    /// SwiftUI only ever sets this false (outside click, Esc, or the popover -> pinned switch, which must not hide).
+    /// The popover closes itself when the pin button is pressed, and that close can reach this setter before the pin's
+    /// state write is visible (VM-traced: `pin from popover`, then `set false from popover`), so `pinRequested` carries
+    /// the intent instead of trusting the order.
+    private var popoverPresented: Binding<Bool> {
+        Binding(get: { controls == .popover }, set: { shown in
+            guard !shown else { return }
+            controls = controls.dismissedByPopover(pinRequested: pinRequested)
+            pinRequested = false
+        })
+    }
+
+    private var controlsPopover: some View {
+        ZStack {
+            SimulatorControlsPanel.placementAnchor
+            SimulatorControlsPanel(
+                model: controlsModel, values: values, actions: actions, pinned: false,
+                onPin: {
+                    pinRequested = controls == .popover
+                    withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = controls.pinToggled }
+                },
+                onClose: {})  // no close button in a popover (an outside click closes it)
+        }
+        .frame(width: SimulatorControlsState.popoverWidth, height: SimulatorControlsState.popoverHeight)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("simulator-controls-popover")
     }
 
     private var deviceButton: some View {

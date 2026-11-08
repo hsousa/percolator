@@ -72,13 +72,24 @@ final class SimulatorUITests: PercolatorUITestCase {
         element("simulator-toast-close").click()
         waitUntilGone("simulator-toast", timeout: 5)
 
-        // Controls: a sheet in the narrow pane; read-back, a change through simctl, the worker's AX reason.
+        // Controls: a popover from the button (#354); outside click / Esc dismiss it; pinning makes the persistent panel
+        // (a sheet in the narrow pane).
         let controls = element("simulator-controls")
         controls.click()
         XCTAssertTrue(controls.waitForText(equalTo: "shown", timeout: 5), "Controls: \(String(describing: controls.value))")
+        XCTAssertTrue(element("simulator-controls-popover").waitForExistence(timeout: 5))
         XCTAssertTrue(element("simulator-controls-panel").waitForExistence(timeout: 5))
-        XCTAssertTrue(element("simulator-controls-sheet").exists, "a narrow pane shows the controls as a sheet")
-        assertInside(element("simulator-controls-sheet").frame, surface.frame, "the controls sheet runs past the pane")
+        XCTAssertFalse(element("simulator-controls-sheet").exists, "the popover is no sheet")
+        XCTAssertFalse(element("simulator-controls-close").exists, "a popover has no close button")
+
+        // Click outside dismisses it (the window's title bar: the 320 pt popover covers the narrow pane's centre).
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)).click()
+        waitUntilGone("simulator-controls-panel")
+        XCTAssertTrue(controls.waitForText(equalTo: "hidden", timeout: 5), "Controls: \(String(describing: controls.value))")
+
+        // Reopen: the worker's AX reason, the Light -> Dark round trip keeps the popover open.
+        controls.click()
+        XCTAssertTrue(element("simulator-controls-popover").waitForExistence(timeout: 5))
         let reason = element("simulator-ax-unavailable")
         XCTAssertTrue(reason.waitForExistence(timeout: 5))
         XCTAssertTrue(reason.waitForText(containing: "UI test", timeout: 5), "reason: \(reason.label) / \(String(describing: reason.value))")
@@ -91,9 +102,35 @@ final class SimulatorUITests: PercolatorUITestCase {
         dark.click()
         XCTAssertTrue(appearance.waitForText(equalTo: "Dark", timeout: 10), "read back from the fake simctl after the control")
         XCTAssertEqual(try daemon.fakeSimulatorValue(FakeSimulator.booted, "appearance"), "dark")
+        XCTAssertTrue(element("simulator-controls-popover").exists, "applying a setting keeps the popover open")
+
+        // Pin: the popover closes and the persistent sheet appears inside the pane.
+        element("simulator-controls-pin").click()
+        XCTAssertTrue(element("simulator-controls-sheet").waitForExistence(timeout: 5),
+                      "a narrow pane pins as a sheet; value=\(String(describing: controls.value))")
+        waitUntilGone("simulator-controls-popover")
+        XCTAssertTrue(controls.waitForText(equalTo: "pinned", timeout: 5), "Controls: \(String(describing: controls.value))")
+        XCTAssertTrue(element("simulator-controls-panel").exists)
+        assertInside(element("simulator-controls-sheet").frame, surface.frame, "the controls sheet runs past the pane")
         assertInside(element("simulator-controls-close").frame, surface.frame, "Close Controls runs past the pane")
+
+        // Unpin: back to the popover; Esc dismisses it.
+        element("simulator-controls-pin").click()
+        XCTAssertTrue(element("simulator-controls-popover").waitForExistence(timeout: 5), "unpinning reopens the popover")
+        waitUntilGone("simulator-controls-sheet")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("simulator-controls-panel")
+        XCTAssertTrue(controls.waitForText(equalTo: "hidden", timeout: 5), "Controls: \(String(describing: controls.value))")
+
+        // Reopen, pin, close with the X: everything gone.
+        controls.click()
+        XCTAssertTrue(element("simulator-controls-pin").waitForExistence(timeout: 5))
+        element("simulator-controls-pin").click()
+        XCTAssertTrue(element("simulator-controls-close").waitForExistence(timeout: 5))
         element("simulator-controls-close").click()
         waitUntilGone("simulator-controls-panel")
+        XCTAssertFalse(element("simulator-controls-sheet").exists)
+        XCTAssertFalse(element("simulator-controls-popover").exists)
 
         // Move to Main: the move makes a new view, so the device detaches and attaches again; the wider pane shows the
         // wide toolbar.

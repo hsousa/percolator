@@ -135,14 +135,15 @@ struct SimulatorSurfaceModel: Equatable {
         }
     }
 
-    /// Where the controls panel shows: nowhere unless shown and enabled (a device that stops being booted hides it),
-    /// else docked or a sheet by the surface's width.
-    static func controlsPlacement(shown: Bool, enabled: Bool, width: Double) -> SimulatorControlsModel.Presentation? {
-        guard shown, enabled else { return nil }
+    /// Where the persistent controls panel shows: nowhere unless pinned and enabled (a device that stops being booted
+    /// hides it; a popover is not a placement), else docked or a sheet by the surface's width.
+    static func controlsPlacement(state: SimulatorControlsState, enabled: Bool, width: Double)
+        -> SimulatorControlsModel.Presentation? {
+        guard state == .pinned, enabled else { return nil }
         return SimulatorControlsModel.presentation(width: width)
     }
 
-    /// The Controls button turning disabled resets `controlsShown`, so re-enabling never reopens the panel.
+    /// The Controls button turning disabled resets the controls state, so re-enabling never reopens.
     static func closesControls(enabled: Bool) -> Bool { !enabled }
 }
 
@@ -289,7 +290,7 @@ struct SimulatorOverlayView: View {
 
 #if os(macOS)
 /// The simulator tab (#290): the picture (This Mac's ring or a remote lane), what covers it, the floating top bar and
-/// bottom bar (#353, the picture padded by both), the controls panel (docked when wide, a sheet when narrow) and the
+/// bottom bar (#353, the picture padded by both), the controls (a popover from the top bar; pinned: docked when wide, a sheet when narrow) and the
 /// screenshot toast (above the bottom bar).
 public struct SimulatorSurface: View {
     private let session: SimulatorSession
@@ -298,7 +299,7 @@ public struct SimulatorSurface: View {
     private let toast: SimulatorScreenshotToastModel
     private let isLocalHost: Bool
     private let actions: SimulatorSurfaceActions
-    @State private var controlsShown: Bool
+    @State private var controls: SimulatorControlsState
     @State private var confirmErase = false
     /// The picture has keyboard focus (#348): host keys go to the device.
     @State private var keyboardFocused = false
@@ -309,19 +310,19 @@ public struct SimulatorSurface: View {
     public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
                 isLocalHost: Bool, actions: SimulatorSurfaceActions) {
         self.init(session: session, stream: stream, decoder: decoder, toast: toast, isLocalHost: isLocalHost, actions: actions,
-                  controlsShown: false)
+                  controls: .hidden)
     }
 
-    /// `controlsShown`: the panel's starting state (tests).
+    /// `controls`: the panel's starting state (tests).
     init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
-         isLocalHost: Bool, actions: SimulatorSurfaceActions, controlsShown: Bool) {
+         isLocalHost: Bool, actions: SimulatorSurfaceActions, controls: SimulatorControlsState) {
         self.session = session
         self.stream = stream
         self.decoder = decoder
         self.toast = toast
         self.isLocalHost = isLocalHost
         self.actions = actions
-        self.controlsShown = controlsShown
+        self.controls = controls
     }
 
     private var model: SimulatorSurfaceModel {
@@ -333,7 +334,7 @@ public struct SimulatorSurface: View {
         let model = model
         GeometryReader { proxy in
             let placement = SimulatorSurfaceModel.controlsPlacement(
-                shown: controlsShown, enabled: model.toolbar.controls, width: Double(proxy.size.width))
+                state: controls, enabled: model.toolbar.controls, width: Double(proxy.size.width))
             let barWidth = SimulatorToolbarLayout.toolbarWidth(
                 paneWidth: Double(proxy.size.width), docked: placement == .docked,
                 dockedWidth: Double(ContentWidth.simulatorControlsDocked))
@@ -355,16 +356,17 @@ public struct SimulatorSurface: View {
                         SimulatorToolbar(label: model.label, state: model.toolbar,
                                          layout: .make(width: barWidth),
                                          sections: model.sections,
-                                         current: session.key.udid, controlsShown: $controlsShown, actions: actions,
+                                         current: session.key.udid, controls: $controls, controlsModel: model.controls,
+                                         values: model.values, actions: actions,
                                          onConfirmErase: { confirmErase = true })
                         .padding(Spacing.m)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
                         if placement == .sheet {
                             // The placement id sits on its own group around the panel (which keeps `simulator-controls-panel`).
                             ZStack {
-                                Self.placementAnchor
-                                SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions,
-                                                       onClose: { controlsShown = false })
+                                SimulatorControlsPanel.placementAnchor
+                                SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions, pinned: true,
+                                                       onPin: unpin, onClose: close)
                             }
                             .frame(maxWidth: ContentWidth.simulatorControlsSheet)
                             .glassEffect(in: .rect(cornerRadius: 16))
@@ -388,9 +390,9 @@ public struct SimulatorSurface: View {
                 if placement == .docked {
                     Divider()
                     ZStack {
-                        Self.placementAnchor
-                        SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions,
-                                               onClose: { controlsShown = false })
+                        SimulatorControlsPanel.placementAnchor
+                        SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions, pinned: true,
+                                               onPin: unpin, onClose: close)
                     }
                     .frame(width: ContentWidth.simulatorControlsDocked)
                     .accessibilityElement(children: .contain)
@@ -403,7 +405,7 @@ public struct SimulatorSurface: View {
         }
         // A device that stops being booted closes the panel for good (it never pops back unasked).
         .onChange(of: model.toolbar.controls) { _, enabled in
-            if SimulatorSurfaceModel.closesControls(enabled: enabled) { controlsShown = false }
+            controls = controls.whenEnabled(enabled)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("simulator-surface")
@@ -416,13 +418,9 @@ public struct SimulatorSurface: View {
         }
     }
 
-    /// A zero-size second child of the placement group. With the panel as the ZStack's only child, SwiftUI applies the
-    /// group's `.accessibilityElement(children: .contain)` to the panel's own element instead of making a new one, so the
-    /// placement id overwrote `simulator-controls-panel` (only `simulator-controls-docked` was in the VM UI test's tree).
-    /// A second child makes the ZStack a real container with its own element; hidden and zero-size, it draws nothing.
-    private static var placementAnchor: some View {
-        Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
-    }
+    private func unpin() { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = controls.pinToggled } }
+
+    private func close() { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = .hidden } }
 
     /// Tap, drag and scroll over the shown picture (nothing covering it); the session's queue gates and numbers them.
     /// Host keystrokes to the device: one `simulator.text` per text-then-keys group, in order.

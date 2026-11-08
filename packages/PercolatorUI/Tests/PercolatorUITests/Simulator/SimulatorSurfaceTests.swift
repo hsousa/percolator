@@ -200,19 +200,89 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         }
     }
 
-    @Test func narrowSurfacesGetASheetWideOnesADockedPanel() {
-        #expect(SimulatorSurfaceModel.controlsPlacement(shown: true, enabled: true, width: 400) == .sheet)
-        #expect(SimulatorSurfaceModel.controlsPlacement(shown: true, enabled: true, width: 639.9) == .sheet)
-        #expect(SimulatorSurfaceModel.controlsPlacement(shown: true, enabled: true, width: 640) == .docked)
-        #expect(SimulatorSurfaceModel.controlsPlacement(shown: true, enabled: true, width: 900) == .docked)
-        #expect(SimulatorSurfaceModel.controlsPlacement(shown: false, enabled: true, width: 900) == nil)
-        #expect(SimulatorSurfaceModel.controlsPlacement(shown: true, enabled: false, width: 900) == nil,
-                "a device that stops being booted hides the panel")
+    @Test func narrowSurfacesGetASheetWideOnesADockedPanelWhenPinned() {
+        func place(_ state: SimulatorControlsState, _ enabled: Bool, _ width: Double) -> SimulatorControlsModel.Presentation? {
+            SimulatorSurfaceModel.controlsPlacement(state: state, enabled: enabled, width: width)
+        }
+        #expect(place(.pinned, true, 400) == .sheet)
+        #expect(place(.pinned, true, 639.9) == .sheet)
+        #expect(place(.pinned, true, 640) == .docked)
+        #expect(place(.pinned, true, 900) == .docked)
+        #expect(place(.hidden, true, 900) == nil)
+        #expect(place(.hidden, true, 400) == nil)
+        #expect(place(.popover, true, 900) == nil, "a popover is no placement")
+        #expect(place(.popover, true, 400) == nil, "a popover is no placement")
+        #expect(place(.pinned, false, 900) == nil, "a device that stops being booted hides the panel")
     }
 
     @Test func aDisabledControlsButtonResetsThePanel() {
         #expect(SimulatorSurfaceModel.closesControls(enabled: false))
         #expect(!SimulatorSurfaceModel.closesControls(enabled: true))
+    }
+
+    // MARK: Pure: controls state machine (#354)
+
+    @Test func theControlsButtonTogglesPopoverAndClosesAPinnedPanel() {
+        #expect(SimulatorControlsState.hidden.toggledByButton == .popover)
+        #expect(SimulatorControlsState.popover.toggledByButton == .hidden)
+        #expect(SimulatorControlsState.pinned.toggledByButton == .hidden)
+    }
+
+    @Test func pinningSwitchesBetweenPopoverAndPinned() {
+        #expect(SimulatorControlsState.popover.pinToggled == .pinned)
+        #expect(SimulatorControlsState.pinned.pinToggled == .popover, "unpin reopens the popover")
+        #expect(SimulatorControlsState.hidden.pinToggled == .hidden)
+    }
+
+    @Test func onlyAPopoverClosesWhenSwiftUIDismissesIt() {
+        #expect(SimulatorControlsState.popover.dismissedByPopover == .hidden)
+        #expect(SimulatorControlsState.pinned.dismissedByPopover == .pinned)
+        #expect(SimulatorControlsState.hidden.dismissedByPopover == .hidden)
+    }
+
+    @Test func theBindingSettingFalseAfterPinningLeavesItPinned() {
+        var state = SimulatorControlsState.popover
+        state = state.pinToggled
+        state = state.dismissedByPopover
+        #expect(state == .pinned, "SwiftUI sets the popover binding false when popover -> pinned")
+        state = state.pinToggled.dismissedByPopover
+        #expect(state == .hidden, "unpin then an outside click")
+    }
+
+    /// VM-traced: the popover's close can reach the binding's setter while the state still reads `.popover`.
+    @Test func aPinRequestMakesTheLatePopoverCloseAPinWhateverTheStateReads() {
+        #expect(SimulatorControlsState.popover.dismissedByPopover(pinRequested: true) == .pinned, "state not yet written")
+        #expect(SimulatorControlsState.pinned.dismissedByPopover(pinRequested: true) == .pinned)
+        #expect(SimulatorControlsState.popover.dismissedByPopover(pinRequested: false) == .hidden, "a plain dismissal")
+        #expect(SimulatorControlsState.pinned.dismissedByPopover(pinRequested: false) == .pinned)
+        #expect(SimulatorControlsState.hidden.dismissedByPopover(pinRequested: false) == .hidden)
+    }
+
+    @Test(arguments: [SimulatorControlsState.hidden, .popover, .pinned])
+    func aDeviceThatIsNoLongerBootedClosesEveryState(_ state: SimulatorControlsState) {
+        let closed = state.whenEnabled(false)
+        #expect(closed == .hidden)
+        #expect(closed.whenEnabled(true) == .hidden, "re-enabling never reopens")
+        #expect(state.whenEnabled(true) == state, "enabled leaves the state alone")
+    }
+
+    @Test func theControlsButtonReportsItsState() {
+        #expect(SimulatorControlsState.hidden.accessibilityValue == "hidden")
+        #expect(SimulatorControlsState.popover.accessibilityValue == "shown")
+        #expect(SimulatorControlsState.pinned.accessibilityValue == "pinned")
+    }
+
+    @Test func thePanelHeaderShowsCloseOnlyWhenPinned() {
+        let popover = SimulatorControlsHeader(pinned: false)
+        #expect(!popover.showsClose)
+        #expect(popover.pinSymbol == "pin")
+        #expect(popover.pinLabel == "Pin Controls")
+        #expect(popover.pinValue == "unpinned")
+        let pinned = SimulatorControlsHeader(pinned: true)
+        #expect(pinned.showsClose)
+        #expect(pinned.pinSymbol == "pin.fill")
+        #expect(pinned.pinLabel == "Unpin Controls")
+        #expect(pinned.pinValue == "pinned")
     }
 
     // MARK: Pure: erase hand-off
@@ -303,10 +373,10 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         return Scenario(session: session, stream: stream, feed: feed, source: source)
     }
 
-    private func host(_ scenario: Scenario, width: CGFloat, controlsShown: Bool, toast: SimulatorScreenshotToastModel? = nil) {
+    private func host(_ scenario: Scenario, width: CGFloat, controls: SimulatorControlsState, toast: SimulatorScreenshotToastModel? = nil) {
         let view = SimulatorSurface(session: scenario.session, stream: scenario.stream, decoder: nil,
                                     toast: toast ?? SimulatorScreenshotToastModel(), isLocalHost: true, actions: Self.inert,
-                                    controlsShown: controlsShown)
+                                    controls: controls)
         let hosting = NSHostingView(rootView: view)
         hosting.frame = CGRect(x: 0, y: 0, width: width, height: 800)
         hosting.layoutSubtreeIfNeeded()
@@ -315,8 +385,9 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
 
     private func hostBothWidths(_ scenario: Scenario) {
         for width in [CGFloat(400), 900] {
-            host(scenario, width: width, controlsShown: false)
-            host(scenario, width: width, controlsShown: true)
+            host(scenario, width: width, controls: .hidden)
+            host(scenario, width: width, controls: .popover)
+            host(scenario, width: width, controls: .pinned)
         }
     }
 
@@ -338,7 +409,7 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         #expect(overlay(of: running) == .noPicture)
         let toast = SimulatorScreenshotToastModel()
         toast.show(png: Data())
-        for width in [CGFloat(400), 900] { host(running, width: width, controlsShown: true, toast: toast) }
+        for width in [CGFloat(400), 900] { host(running, width: width, controls: .pinned, toast: toast) }
         hostBothWidths(running)
         await running.stop()
     }
@@ -423,8 +494,8 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
             label: .init(title: title, subtitle: "iOS 27.0"),
             state: .init(home: true, lock: true, rotate: true, screenshot: true, controls: true,
                          foldable: foldable, pose: foldable, hinge: foldable ? 90 : nil), layout: layout,
-            sections: .make(devices: devices, current: Self.udid), current: Self.udid, controlsShown: .constant(false),
-            actions: Self.inert, onConfirmErase: {})
+            sections: .make(devices: devices, current: Self.udid), current: Self.udid, controls: .constant(.hidden),
+            controlsModel: .make(state: nil), values: SimulatorSettingValues(), actions: Self.inert, onConfirmErase: {})
     }
 
     /// Down to a 200 pt pane (toolbar padding 8 each side) the compact toolbar fits, even with a long device name; the wide
@@ -605,10 +676,37 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
     /// The controls sheet in a ~229 pt side region: the panel gets the pane less the sheet's padding (8 each side).
     @Test func theControlsPanelFitsANarrowSheet() {
         let model = SimulatorControlsModel.make(state: nil)
-        let panel = SimulatorControlsPanel(model: model, values: SimulatorSettingValues(), actions: Self.inert, onClose: {})
+        let panel = SimulatorControlsPanel(model: model, values: SimulatorSettingValues(), actions: Self.inert,
+                                           pinned: true, onPin: {}, onClose: {})
         for width in [CGFloat(184), 213] {
             #expect(settledWidth(panel, offered: width) <= width)
         }
+    }
+
+    /// The popover's panel (unpinned header) in the fixed popover size, and the unpinned panel in a narrow width.
+    @Test func theUnpinnedControlsPanelRendersInThePopoverSize() {
+        let model = SimulatorControlsModel.make(state: nil)
+        let panel = SimulatorControlsPanel(model: model, values: SimulatorSettingValues(), actions: Self.inert,
+                                           pinned: false, onPin: {}, onClose: {})
+        let hosting = NSHostingView(rootView: panel.frame(width: SimulatorControlsState.popoverWidth,
+                                                          height: SimulatorControlsState.popoverHeight))
+        hosting.frame = CGRect(x: 0, y: 0, width: SimulatorControlsState.popoverWidth, height: SimulatorControlsState.popoverHeight)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(hosting.fittingSize.width <= SimulatorControlsState.popoverWidth)
+        for width in [CGFloat(184), 213] { #expect(settledWidth(panel, offered: width) <= width) }
+    }
+
+    /// A popover state lays out nothing beside or over the picture: the bars still fit narrow panes with it.
+    @Test(arguments: [CGFloat(184), 213, 252])
+    func theBarsFitNarrowPanesWhileThePopoverIsOpen(_ width: CGFloat) {
+        let devices = [Self.device(.booted)]
+        let bar = SimulatorToolbar(
+            label: .init(title: "iPhone 17 Pro", subtitle: "iOS 27.0"),
+            state: .init(home: true, lock: true, rotate: true, screenshot: true, controls: true, foldable: false, pose: false,
+                         hinge: nil), layout: .compact, sections: .make(devices: devices, current: Self.udid),
+            current: Self.udid, controls: .constant(.popover), controlsModel: .make(state: nil),
+            values: SimulatorSettingValues(), actions: Self.inert, onConfirmErase: {})
+        #expect(settledWidth(bar, offered: width) <= width)
     }
 
     @Test func thePickerRendersEmptyAndListed() {

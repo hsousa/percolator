@@ -102,6 +102,10 @@ public enum BrowserHostOp {
     public static let zoom = "zoom"
     public static let screencast = "screencast"
     public static let cdp = "cdp"
+    /// `viewer{attached}` (#344): a local viewer shows the tab (native UI goes to it) or none does (policy, window parked).
+    public static let viewer = "viewer"
+    /// `answer{id, index|paths|allow}` (#344): the viewer's answer to a `menu`/`file`/`permission` request.
+    public static let answer = "answer"
 }
 
 public enum BrowserHostEventName {
@@ -120,6 +124,13 @@ public enum BrowserHostEventName {
     public static let cursor = "cursor"
     public static let text = "text"
     public static let keyUnhandled = "key.unhandled"
+    /// Native UI the page asked for (#344), only while a viewer is attached: `menu{kind:context|select,id,x,y,[w,h,font,
+    /// selected],items}`, `file{id,mode,[title],[default],exts}`, `permission{id,origin,kinds}` (lists = JSON text).
+    public static let menu = "menu"
+    public static let file = "file"
+    public static let permission = "permission"
+    /// The host ended a request itself (detach, timeout, tab closed/crashed, superseded, Chromium dismissed it): `{id}`.
+    public static let nativeCancelled = "native.cancelled"
     /// Events the host shed: `{count, reason: rate|backlog}` (rate: per tab, tab set; backlog: host-wide, no tab).
     public static let eventsDropped = "events.dropped"
     /// Synthesized by `BrowserHostClient` (never sent by the host): a tracked tab whose replay `tab.create` the new host
@@ -128,4 +139,11 @@ public enum BrowserHostEventName {
     /// Synthesized by `BrowserHostClient` (never sent by the host): the host crashed or failed to launch, `{status:
     /// restarting|fused}`; no tab id. What it reported (context ids, loading) is gone with it; `ready` follows a relaunch.
     public static let hostLost = "host.lost"
+}
+
+extension BrowserHostRequest {
+    /// `viewer{attached}` (#344) for `tab`.
+    public static func viewer(tab: String, attached: Bool) -> BrowserHostRequest {
+        BrowserHostRequest(op: BrowserHostOp.viewer, tab: tab, args: ["attached": attached ? "true" : "false"])
+    }
 }

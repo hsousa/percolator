@@ -18,9 +18,11 @@ inline constexpr int kExitLocked = 75;  // EX_TEMPFAIL
 struct HostArgs {
   std::string socket, profile;
   int token_fd = -1;
+  // #344 test seam: seconds an unanswered native UI request lives (1...60).
+  int native_timeout = 60;
 };
 
-// `--socket <path> --profile <abs dir> --token-fd <n>` (also `--x=v`); anything else is logged and ignored (Chromium
+// `--socket <path> --profile <abs dir> --token-fd <n> [--native-timeout <1...60>]` (also `--x=v`); anything else is logged and ignored (Chromium
 // switches pass through). false (exit kExitUsage) when one is missing, the profile is not absolute or the fd is not a
 // plain decimal number >= 3. There is no unauthenticated mode.
 bool ParseArgs(int argc, const char* const argv[], HostArgs* out);

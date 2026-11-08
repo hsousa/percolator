@@ -294,6 +294,74 @@ struct RealBrowserHostTests {
         #expect(!FileManager.default.fileExists(atPath: socket.path), "socket bound before the refusal")
     }
 
+    // 11 (#344): native UI through the client: no viewer = policy (no event), viewer = events + answers (context menu,
+    // select held (stats select_held, cdp alive) then chosen through its item, file chooser timeout), select hook engaged.
+    // Host run with --native-timeout 3.
+    @Test func nativeUIGoesToTheViewerAndIsPolicyWithoutOne() async throws {
+        try await withHost(extraArgs: ["--native-timeout", "3"]) { host in
+            let client = host.client
+            let start = host.mark
+            try await client.createTab(id: "n1", url: host.url("/native.html"), width: 800, height: 600)
+            _ = try await host.event(BrowserHostEventName.title, tab: "n1", after: start) { $0.data["title"] == "Native UI Test" }
+            _ = try await host.event(BrowserHostEventName.ctx, tab: "n1", after: start)
+            func click(_ x: Double, _ y: Double, _ button: BrowserHostInput.MouseButton = .left) async throws {
+                _ = try await client.send(.input(tab: "n1", .mouse(try .init(phase: .down, button: button, x: x, y: y))))
+                _ = try await client.send(.input(tab: "n1", .mouse(try .init(phase: .up, button: button, x: x, y: y))))
+            }
+            var mark = host.mark
+            try await click(100, 180, .right)
+            try await click(60, 90)
+            try await host.waitUntil("file chooser cancelled") { try await host.evaluate("n1", "__files()") as? String == "cancel" }
+            #expect(!host.events.dropFirst(mark).contains { [BrowserHostEventName.menu, BrowserHostEventName.file].contains($0.event) })
+
+            try await client.setViewer(tab: "n1", attached: true)
+            mark = host.mark
+            try await click(100, 180, .right)
+            let menuEvent = try await host.event(BrowserHostEventName.menu, tab: "n1", after: mark)
+            guard case .menu(let menu)? = BrowserViewerKind(hostEvent: menuEvent) else {
+                Issue.record("no menu in \(menuEvent)")
+                return
+            }
+            // CEF Alloy's page menu (measured CEF 156) = Back, Forward (Print, View Source removed by the host; no Reload).
+            #expect(menu.kind == .context && menu.items.contains { $0.title == "Back" }, "\(menu)")
+            _ = try await client.send(.answer(tab: "n1", id: menu.id, .index(-1)))
+
+            mark = host.mark
+            try await click(100, 30)
+            let selectEvent = try await host.event(BrowserHostEventName.menu, tab: "n1", after: mark)
+            guard case .menu(let select)? = BrowserViewerKind(hostEvent: selectEvent), select.kind == .select,
+                  let delta = select.items.firstIndex(where: { $0.title.trimmingCharacters(in: .whitespaces) == "delta" }) else {
+                Issue.record("no select menu in \(selectEvent)")
+                return
+            }
+            // Held in the hook's nested run loop: the host keeps answering (bounded exception to never-block).
+            let held = try await client.send(BrowserHostRequest(op: "stats"))
+            #expect(held.result?["select_held"] == "1")
+            #expect(try await host.evaluate("n1", "1+1") as? Int == 2, "renderer and cdp alive while the select is held")
+            _ = try await client.send(.answer(tab: "n1", id: select.id, .index(delta)))
+            try await host.waitUntil("select chose delta") {
+                try await host.evaluate("n1", "__select()") as? String == #"{"value":"delta","changes":1}"#
+            }
+
+            mark = host.mark
+            try await click(60, 90)
+            let fileEvent = try await host.event(BrowserHostEventName.file, tab: "n1", after: mark)
+            guard case .fileChooser(let chooser)? = BrowserViewerKind(hostEvent: fileEvent) else {
+                Issue.record("no file chooser in \(fileEvent)")
+                return
+            }
+            // `accept=".png,image/jpeg"`: the MIME type expands to every jpeg extension Chromium knows (measured: pjp, jpe,
+            // pjpeg, jpg, jfif, jpeg, png).
+            #expect(chooser.mode == .open && Set(chooser.extensions).isSuperset(of: ["png", "jpg", "jpeg"]), "\(chooser)")
+            let cancelled = try await host.event(BrowserHostEventName.nativeCancelled, tab: "n1", after: mark, timeout: .seconds(10)) {
+                $0.data["id"] == String(chooser.id)
+            }
+            #expect(BrowserViewerKind(hostEvent: cancelled) == .nativeCancelled(chooser.id))
+            let stats = try await client.send(BrowserHostRequest(op: "stats"))
+            #expect(stats.result?["select_hook"] == "1" && stats.result?["native_pending"] == "0" && stats.result?["select_held"] == "0")
+        }
+    }
+
     // MARK: Harness
 
     struct NoEvent: Error, CustomStringConvertible {

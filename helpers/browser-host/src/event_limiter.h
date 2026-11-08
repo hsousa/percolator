@@ -3,7 +3,7 @@
 //
 // Token bucket per (tab, event): `burst` tokens, refilled at `per_sec`. Rules (RuleFor; other events unlimited,
 // incl. tab-less ones like ready):
-//   dialog, popup      burst 5,    1/s    dropped when empty
+//   dialog, popup, menu, file, permission   burst 5, 1/s   dropped when empty (#344: a dropped request is answered by policy)
 //   nav.blocked        burst 10,   2/s    dropped
 //   cdp                burst 1000, 500/s  dropped (console/log spam; replies are never events)
 //   text, cursor       burst 30,   30/s   coalesced
@@ -36,6 +36,9 @@ class EventLimiter {
   };
 
   static std::optional<Rule> RuleFor(const std::string& event);
+  // After Offer returned false: true = held (coalesced, will be sent), false = dropped (a native request so refused
+  // must be answered by policy). EventSink::Emit's return value.
+  static bool RefusedButHeld(const std::string& event);
 
   // true: send it now. false: held (coalesced) or dropped (counted).
   bool Offer(const std::string& event, const std::string& tab, const Data& data, double now);

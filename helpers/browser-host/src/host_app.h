@@ -5,18 +5,23 @@
 //   the shell's quit waits for it to reach zero.
 // - PageClient: one per tab (tab.mm creates it with the tab's id). Owns everything a page may ask the host for:
 //   navigation policy (pbh::ClassifyUrl on Chromium's canonical URL in OnBeforeBrowse incl. redirects, and
-//   OnBeforePopup; subresources/WebSockets in OnBeforeResourceLoad, page_rules.h SubresourceVerdict), popups (always cancelled -> `popup` event), JS dialogs (answered here -> `dialog` event),
-//   downloads (cancelled -> `download.cancelled` event), device permissions (denied), file choosers (cancelled),
-//   context menus (empty). Tab-specific callbacks go to its PageObserver.
+//   OnBeforePopup; subresources/WebSockets in OnBeforeResourceLoad, page_rules.h SubresourceVerdict), popups (always
+//   cancelled -> `popup` event), JS dialogs (answered here -> `dialog` event), downloads (cancelled ->
+//   `download.cancelled` event); context menus, file choosers and permission requests go to the PageObserver (tab.mm:
+//   the attached viewer, #344), which declines = policy here (menu cancelled, chooser cancelled, permission dismissed:
+//   a DENY is stored for the origin); Print and View Source are removed from every context menu. Tab-specific
+//   callbacks go to its PageObserver.
 #pragma once
 
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "include/cef_resource_request_handler.h"
+#include "native_ui.h"
 #include "page_rules.h"
 #include "policy.h"
 #include "tab_manager.h"
@@ -63,6 +68,27 @@ class PageObserver {
                                          const CefString& /*error*/) {}
   // A navigation the policy cancelled after it started (link click, redirect, canonical form of a nav request).
   virtual void OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& /*url*/, Verdict, bool /*redirect*/) {}
+  // Native UI (#344). true: the observer took the request and answers it later through the callback; false: the
+  // client applies policy at once (menu/chooser cancelled, permission dismissed).
+  virtual bool RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel>,
+                              CefRefPtr<CefRunContextMenuCallback>) {
+    return false;
+  }
+  virtual bool OnFileDialog(CefRefPtr<CefBrowser>, FileMode, const std::string& /*title*/,
+                            const std::string& /*default_path*/, const std::vector<std::string>& /*filters*/,
+                            const std::vector<std::string>& /*extensions*/, CefRefPtr<CefFileDialogCallback>) {
+    return false;
+  }
+  virtual bool OnPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t /*prompt_id*/, const std::string& /*origin*/,
+                                  uint32_t /*bits*/, CefRefPtr<CefPermissionPromptCallback>) {
+    return false;
+  }
+  virtual bool OnMediaAccess(CefRefPtr<CefBrowser>, const std::string& /*origin*/, uint32_t /*bits*/,
+                             CefRefPtr<CefMediaAccessCallback>) {
+    return false;
+  }
+  // Chromium dismissed a prompt the observer took (navigation, close); also after the observer answered it.
+  virtual void OnPermissionDismissed(CefRefPtr<CefBrowser>, uint64_t /*prompt_id*/) {}
 };
 
 class PageClient : public CefClient,
@@ -160,6 +186,8 @@ class PageClient : public CefClient,
                                       CefRefPtr<CefMediaAccessCallback> callback) override;
   bool OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id, const CefString& requesting_origin,
                               uint32_t requested_permissions, CefRefPtr<CefPermissionPromptCallback> callback) override;
+  void OnDismissPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+                                 cef_permission_request_result_t result) override;
 
   // CefDialogHandler
   bool OnFileDialog(CefRefPtr<CefBrowser> browser, FileDialogMode mode, const CefString& title,
@@ -171,6 +199,8 @@ class PageClient : public CefClient,
   // CefContextMenuHandler
   void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                            CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model) override;
+  bool RunContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefContextMenuParams> params,
+                      CefRefPtr<CefMenuModel> model, CefRefPtr<CefRunContextMenuCallback> callback) override;
 
   // CefDisplayHandler
   void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) override;

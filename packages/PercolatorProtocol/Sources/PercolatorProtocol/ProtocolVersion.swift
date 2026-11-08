@@ -68,6 +68,7 @@
 /// 69: BrowserTab live fields (loading/canGoBack/canGoForward/contextID/viewport/agentActive), BrowserViewport, browser.navigate/back/forward/reload/geometry/input/zoom/control (BrowserTabTarget/BrowserNavigateParams/BrowserGeometryParams/BrowserInputParams/BrowserZoomParams), the browserViewport result, the browser.tabState event (BrowserTabState), browserUnavailable/browserTaken (#319)
 /// 70: simulator.fold (SimulatorFoldParams), SimulatorDeviceState.foldable/hinge (#293)
 /// 71: BrowserGeometryParams.x/y/below, the browser.viewer event (BrowserViewerEvent, BrowserViewerKind, BrowserCaret, BrowserTextRange, BrowserHostKeyUnhandled) (#323)
+/// 72: browser.viewer.attach (BrowserViewerAttachParams), browser.native.answer (BrowserNativeAnswerParams, BrowserNativeAnswer index|paths|allow|dismiss), BrowserViewerKind menu/fileChooser/permission/nativeCancelled (BrowserMenu, BrowserMenuKind, BrowserMenuItem, BrowserFileChooser, BrowserFileMode, BrowserPermission) (#344)
 public enum ProtocolVersion {
-    public static let current = 71
+    public static let current = 72
 }

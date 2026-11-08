@@ -1,13 +1,22 @@
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import ApplicationServices
 
 // pbhtool windows <pid>        -> number of windows owned by pid (all, incl. off-screen)
 // pbhtool click <x> <y>        -> `input` args (JSON object, one per line) of a left mouse down and up at pane x,y
 // pbhtool key <a-z text>       -> `input` args of a key down (with its `insert` call, as the viewer records) + up per letter
 // pbhtool scroll <x> <y> <dy>  -> `input` args of one precise scroll (phase begin) at pane x,y
+// pbhtool bounds <pid>         -> one JSON object per window of pid: CG global bounds (top-left), alpha, sharing, onscreen
+// pbhtool displays             -> one JSON object per active display: CG global bounds
+// pbhtool ax <pid>             -> AX windows of pid (a number), or "untrusted" without Accessibility permission
 func emit(_ args: [String: String]) {
     let data = try! JSONSerialization.data(withJSONObject: args, options: [.sortedKeys])
+    print(String(data: data, encoding: .utf8)!)
+}
+
+func emitAny(_ object: [String: Any]) {
+    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     print(String(data: data, encoding: .utf8)!)
 }
 
@@ -38,6 +47,30 @@ if args.count >= 3, args[1] == "windows", let pid = Int(args[2]) {
     }
 } else if args.count >= 5, args[1] == "scroll" {
     emit(["type": "scroll", "x": args[2], "y": args[3], "dx": "0", "dy": args[4], "precise": "true", "phase": "begin"])
+} else if args.count >= 3, args[1] == "bounds", let pid = Int(args[2]) {
+    let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+    for window in list where (window[kCGWindowOwnerPID as String] as? Int) == pid {
+        let b = window[kCGWindowBounds as String] as? [String: Any] ?? [:]
+        emitAny(["x": b["X"] ?? 0, "y": b["Y"] ?? 0, "w": b["Width"] ?? 0, "h": b["Height"] ?? 0,
+                 "alpha": window[kCGWindowAlpha as String] ?? 1, "sharing": window[kCGWindowSharingState as String] ?? -1,
+                 "onscreen": window[kCGWindowIsOnscreen as String] ?? false])
+    }
+} else if args.count >= 2, args[1] == "displays" {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    CGGetActiveDisplayList(16, &ids, &count)
+    for id in ids.prefix(Int(count)) {
+        let b = CGDisplayBounds(id)
+        emitAny(["x": b.origin.x, "y": b.origin.y, "w": b.size.width, "h": b.size.height])
+    }
+} else if args.count >= 3, args[1] == "ax", let pid = Int32(args[2]) {
+    guard AXIsProcessTrusted() else {
+        print("untrusted")
+        exit(0)
+    }
+    var value: CFTypeRef?
+    let status = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &value)
+    print(status == .success ? ((value as? [AXUIElement])?.count ?? 0) : 0)
 } else {
     exit(2)
 }

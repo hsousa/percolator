@@ -18,12 +18,14 @@ namespace pbh {
 
 bool ParseArgs(int argc, const char* const argv[], HostArgs* out) {
   std::string token_fd;
+  std::string native_timeout;
+  bool timeout_given = false;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     std::string* dest = nullptr;
     std::string value;
     for (auto [name, field] : {std::pair{"--socket", &out->socket}, std::pair{"--profile", &out->profile},
-                               std::pair{"--token-fd", &token_fd}}) {
+                               std::pair{"--token-fd", &token_fd}, std::pair{"--native-timeout", &native_timeout}}) {
       std::string n = name;
       if (a == n && i + 1 < argc) {
         dest = field;
@@ -34,6 +36,7 @@ bool ParseArgs(int argc, const char* const argv[], HostArgs* out) {
       }
     }
     if (dest) {
+      if (dest == &native_timeout) timeout_given = true;
       *dest = value;
     } else {
       Log("ignoring argument %s", a.c_str());
@@ -47,6 +50,17 @@ bool ParseArgs(int argc, const char* const argv[], HostArgs* out) {
     fd = fd * 10 + (c - '0');
   }
   if (fd < 3) return false;  // never stdin/stdout/stderr
+  if (timeout_given) {
+    // 1...60, plain decimal, no leading zero.
+    if (native_timeout.empty() || native_timeout.size() > 2 || native_timeout[0] == '0') return false;
+    int seconds = 0;
+    for (char c : native_timeout) {
+      if (c < '0' || c > '9') return false;
+      seconds = seconds * 10 + (c - '0');
+    }
+    if (seconds > 60) return false;
+    out->native_timeout = seconds;
+  }
   out->token_fd = fd;
   return !out->socket.empty() && !out->profile.empty() && out->profile[0] == '/';
 }

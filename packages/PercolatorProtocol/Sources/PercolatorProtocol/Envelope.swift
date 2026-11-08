@@ -51,6 +51,10 @@ public enum Request: Sendable, Equatable {
     case browserZoom(BrowserZoomParams)
     /// A person takes the tab over from an agent (its next call fails `browserTaken`).
     case browserControl(BrowserTabTarget)
+    /// A local viewer shows / stops showing a tab: the page's native UI comes to it (#344, 72). Local, non-tool only.
+    case browserViewerAttach(BrowserViewerAttachParams)
+    /// The viewer's answer to a native request (#344, 72). Local, non-tool only.
+    case browserNativeAnswer(BrowserNativeAnswerParams)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -208,6 +212,8 @@ public enum Request: Sendable, Equatable {
         case .browserInput: "browser.input"
         case .browserZoom: "browser.zoom"
         case .browserControl: "browser.control"
+        case .browserViewerAttach: "browser.viewer.attach"
+        case .browserNativeAnswer: "browser.native.answer"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -328,6 +334,8 @@ public enum Request: Sendable, Equatable {
         case .browserNavigate(let params): try container.encode(params, forKey: key)
         case .browserBack(let target), .browserForward(let target), .browserReload(let target), .browserControl(let target):
             try container.encode(target, forKey: key)
+        case .browserViewerAttach(let params): try container.encode(params, forKey: key)
+        case .browserNativeAnswer(let params): try container.encode(params, forKey: key)
         case .browserGeometry(let params): try container.encode(params, forKey: key)
         case .browserInput(let params): try container.encode(params, forKey: key)
         case .browserZoom(let params): try container.encode(params, forKey: key)
@@ -439,6 +447,8 @@ public enum Request: Sendable, Equatable {
         case "browser.input": .browserInput(try container.decode(BrowserInputParams.self, forKey: key))
         case "browser.zoom": .browserZoom(try container.decode(BrowserZoomParams.self, forKey: key))
         case "browser.control": .browserControl(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.viewer.attach": .browserViewerAttach(try container.decode(BrowserViewerAttachParams.self, forKey: key))
+        case "browser.native.answer": .browserNativeAnswer(try container.decode(BrowserNativeAnswerParams.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))

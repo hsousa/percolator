@@ -143,6 +143,8 @@ public final class DaemonStore {
     /// restarted and any remembered seq is meaningless. `nil` before the first Welcome or from a daemon without one.
     public private(set) var epoch: String?
     public private(set) var link: (any DaemonLink)?
+    /// +1 for every adopted link (#344): a new link is a new daemon connection, which views no browser tab yet.
+    public private(set) var linkGeneration = 0
     /// The replace hook replaced the daemon for this mismatch streak and the daemon still speaks another version, so it
     /// is not retried on its own: another copy of the app probably owns the daemon. Cleared on the next connection and
     /// by `stop()`. Never set while `awaitingReplace`.
@@ -442,6 +444,7 @@ public final class DaemonStore {
     private func adopt(_ link: any DaemonLink) {
         let welcome = link.welcome
         self.link = link
+        linkGeneration += 1
         notifications.link += 1
         stopAnnounced = false
         hostID = welcome.hostID

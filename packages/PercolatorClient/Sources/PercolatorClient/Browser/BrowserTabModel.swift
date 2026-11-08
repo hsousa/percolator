@@ -14,6 +14,25 @@ public struct BrowserTabKey: Hashable, Sendable {
     }
 }
 
+/// A native request of the page waiting for this viewer (#344).
+public enum BrowserNativeUI: Hashable, Sendable {
+    case menu(BrowserMenu)
+    case fileChooser(BrowserFileChooser)
+    case permission(BrowserPermission)
+
+    public var id: Int {
+        switch self {
+        case .menu(let menu): menu.id
+        case .fileChooser(let chooser): chooser.id
+        case .permission(let permission): permission.id
+        }
+    }
+
+    /// The answer that refuses it when nobody chose (busy, replaced, no window): `dismiss` (menu/chooser cancelled,
+    /// permission dismissed: the page may ask again). Never `allow(false)`: that DENY sticks to the origin.
+    public var refusal: BrowserNativeAnswer { .dismiss }
+}
+
 /// What a `BrowserTabModel` asks of its daemon (`DaemonStore`; a fake in tests).
 @MainActor
 public protocol BrowserTabSource: AnyObject {
@@ -21,6 +40,10 @@ public protocol BrowserTabSource: AnyObject {
     func setBrowserGeometry(_ params: BrowserGeometryParams) async throws -> BrowserViewport
     func sendBrowserInput(_ params: BrowserInputParams) async throws
     func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind>
+    /// +1 per daemon link: the daemon forgot this connection's viewing (#344).
+    var linkGeneration: Int { get }
+    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws
+    func answerBrowserNative(_ params: BrowserNativeAnswerParams) async throws
 }
 
 extension DaemonStore: BrowserTabSource {}
@@ -29,7 +52,7 @@ extension DaemonStore: BrowserTabSource {}
 /// session's topic from start to stop (input and geometry are high-frequency: no per-call sub/unsub). Geometry: one
 /// request in flight, newest wins, an equal one skipped, a refused one not retried until a newer one (or a context
 /// change). Input: FIFO, one in flight, moves/drags and scroll changes coalesced while queued, dropped while the tab
-/// has no page context (nothing shown to act on) or the queue is full. Focus: deduped, re-sent with each new context.
+/// has no page context (nothing shown to act on) or the queue is full. Focus: deduped, re-sent with each new context. Native UI (#344): attached as the tab's viewer from start (after the topic join) to stop (detach bounded by `farewellLimit`) and again on each new link; the page's requests arrive one at a time in `pendingNativeUI` (a menu replaces a pending request, which is refused; another kind while one is pending is refused at once), answered with `answer(_:with:)`, dropped without an answer on `nativeCancelled`, a lost page or a new link.
 @MainActor @Observable
 public final class BrowserTabModel {
     public static let maxQueuedInputs = 256
@@ -48,11 +71,27 @@ public final class BrowserTabModel {
     public private(set) var hadContext = false
     /// A ⌘-key the page didn't use; the view gives it to the app's menus.
     @ObservationIgnored public var onKeyUnhandled: (@MainActor (BrowserHostKeyUnhandled) -> Void)?
+    /// The page's native request waiting for this viewer (#344); nil once answered, refused or cancelled.
+    public private(set) var pendingNativeUI: BrowserNativeUI?
+    /// The surface presenting `pendingNativeUI` (claimed with the key refeed: of two windows on one tab, the focused one).
+    @ObservationIgnored public var nativeOwner: ObjectIdentifier?
 
     @ObservationIgnored private let source: any BrowserTabSource
     @ObservationIgnored private let hold: TopicHold
     @ObservationIgnored private var events: Task<Void, Never>?
     @ObservationIgnored private var contextWatch: Task<Void, Never>?
+    @ObservationIgnored private var linkWatch: Task<Void, Never>?
+    /// The first attach and the re-attach after a new link: tracked and cancelled by `stop`, never awaited unbounded.
+    @ObservationIgnored private var attachTask: Task<Void, Never>?
+    @ObservationIgnored private var reattachTask: Task<Void, Never>?
+    /// A link change since the re-attach in flight started: it sends once more (bumps coalesce, one in flight).
+    @ObservationIgnored private var reattachWanted = false
+    /// The link generation the latest attach was sent on: a link change already covered by it re-attaches nothing.
+    @ObservationIgnored private var attachedGeneration: Int?
+    /// The attach was sent (or is on its way): stop detaches, a new link re-attaches.
+    @ObservationIgnored private var attached = false
+    /// Test seam: viewer states sent.
+    @ObservationIgnored private(set) var viewerSends: [Bool] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var lastContext: UInt32?
@@ -85,6 +124,7 @@ public final class BrowserTabModel {
     isolated deinit {
         events?.cancel()
         contextWatch?.cancel()
+        linkWatch?.cancel()
         geometryTask?.cancel()
         inputTask?.cancel()
     }
@@ -102,6 +142,7 @@ public final class BrowserTabModel {
             await previous?.value
             guard let hold = self?.hold, self?.stopped == false else { return }
             await hold.join()
+            self?.beginAttach()
             for await kind in viewer {
                 guard let self, !self.stopped else { return }
                 self.receive(kind)
@@ -112,6 +153,18 @@ public final class BrowserTabModel {
             for await context in contexts {
                 guard let self, !self.stopped else { return }
                 self.contextChanged(to: context)
+            }
+        }
+        let source = source
+        let links = Observations { @MainActor in source.linkGeneration }
+        // The generation at start is the baseline, read here (not at the watcher's first turn: a bump before it must count).
+        var seen = source.linkGeneration
+        linkWatch = Task { [weak self] in
+            for await generation in links {
+                guard let self, !self.stopped else { return }
+                guard generation != seen else { continue }
+                seen = generation
+                self.linkChanged()
             }
         }
     }
@@ -125,6 +178,11 @@ public final class BrowserTabModel {
         stopped = true
         events?.cancel()
         contextWatch?.cancel()
+        linkWatch?.cancel()
+        attachTask?.cancel()
+        reattachTask?.cancel()
+        reattachWanted = false
+        pendingNativeUI = nil
         geometryTask?.cancel()
         queue = []
         var farewell = contextID != nil ? open.closingEdges() : []
@@ -135,6 +193,12 @@ public final class BrowserTabModel {
         inputTask?.cancel()
         await events?.value
         await contextWatch?.value
+        await linkWatch?.value
+        if attached {
+            attached = false
+            // Not behind an attach still in flight (it may hang): requests on one link are answered in order.
+            await bounded { [weak self] in await self?.sendViewer(false) }
+        }
         await hold.leave()
     }
 
@@ -144,8 +208,7 @@ public final class BrowserTabModel {
     private func sendFarewell(_ inputs: [BrowserHostInput], after inFlight: Task<Void, Never>?) async {
         guard !inputs.isEmpty else { return }
         let source = source, tab = key.tab
-        let (done, finished) = AsyncStream.makeStream(of: Void.self)
-        let sender = Task {
+        await bounded {
             await inFlight?.value
             for input in inputs {
                 guard !Task.isCancelled else { break }
@@ -155,6 +218,14 @@ public final class BrowserTabModel {
                     Self.log.debug("browser closing input refused: \(String(describing: error), privacy: .public)")
                 }
             }
+        }
+    }
+
+    /// Runs `work`, waiting at most `farewellLimit` (a hung request never holds up teardown); then cancels it.
+    private func bounded(_ work: @escaping @MainActor () async -> Void) async {
+        let (done, finished) = AsyncStream.makeStream(of: Void.self)
+        let worker = Task {
+            await work()
             finished.finish()
         }
         let limit = farewellLimit
@@ -164,7 +235,74 @@ public final class BrowserTabModel {
         }
         for await _ in done {}
         timer.cancel()
-        sender.cancel()
+        worker.cancel()
+    }
+
+    // MARK: Native UI (#344)
+
+    private func beginAttach() {
+        guard !stopped, attachTask == nil else { return }
+        attached = true
+        attachedGeneration = source.linkGeneration
+        attachTask = Task { [weak self] in await self?.sendViewer(true) }
+    }
+
+    private func sendViewer(_ on: Bool) async {
+        if on {
+            if stopped || Task.isCancelled { return }
+            attachedGeneration = source.linkGeneration
+        }
+        viewerSends.append(on)
+        do {
+            try await source.setBrowserViewer(key.tab, attached: on)
+        } catch {
+            Self.log.debug("browser viewer \(on ? "attach" : "detach", privacy: .public) refused: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// A new daemon link: it dropped this connection's viewing and every open request with it.
+    private func linkChanged() {
+        pendingNativeUI = nil
+        guard attached else { return } // the first attach is still on its way
+        if reattachTask == nil, attachedGeneration == source.linkGeneration { return }
+        reattachWanted = true
+        guard reattachTask == nil else { return }
+        reattachTask = Task { [weak self] in
+            while let self, self.reattachWanted, !self.stopped, !Task.isCancelled {
+                self.reattachWanted = false
+                guard self.attachedGeneration != self.source.linkGeneration else { continue }
+                await self.sendViewer(true)
+            }
+            self?.reattachTask = nil
+        }
+    }
+
+    /// One request at a time: a menu replaces whatever is pending (refused); another kind while one is pending is refused.
+    private func present(_ request: BrowserNativeUI) {
+        if let current = pendingNativeUI {
+            guard case .menu = request else { return reply(request, request.refusal) }
+            reply(current, current.refusal)
+        }
+        pendingNativeUI = request
+    }
+
+    /// Answers the pending request `id` and clears it; any other id (stale UI, answered already) does nothing.
+    public func answer(_ id: Int, with answer: BrowserNativeAnswer) {
+        guard let current = pendingNativeUI, current.id == id else { return }
+        pendingNativeUI = nil
+        reply(current, answer)
+    }
+
+    private func reply(_ request: BrowserNativeUI, _ answer: BrowserNativeAnswer) {
+        let params = BrowserNativeAnswerParams(tabID: key.tab, id: request.id, answer: answer)
+        let source = source
+        Task {
+            do {
+                try await source.answerBrowserNative(params)
+            } catch {
+                Self.log.debug("browser native answer refused: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     /// Test seam: waits until no geometry or input request is in flight.
@@ -179,6 +317,10 @@ public final class BrowserTabModel {
         case .cursor(let type): cursor = type
         case .caret(let value): caret = value
         case .keyUnhandled(let key): onKeyUnhandled?(key)
+        case .menu(let menu): present(.menu(menu))
+        case .fileChooser(let chooser): present(.fileChooser(chooser))
+        case .permission(let permission): present(.permission(permission))
+        case .nativeCancelled(let id): if pendingNativeUI?.id == id { pendingNativeUI = nil }
         }
     }
 
@@ -189,6 +331,7 @@ public final class BrowserTabModel {
         contextChanges += 1
         let hadBefore = hadContext
         if context == nil {
+            pendingNativeUI = nil
             caret = nil
             cursor = 0
         } else {

@@ -100,13 +100,16 @@ double Now() { return static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW
 // Main (CEF UI) thread only, except Emit/Reply (thread-safe: the limiter is locked, the server queues).
 class Host final : public pbh::EventSink {
  public:
-  Host(std::string token, pbh::PeerVerifier* verifier)
-      : server_(std::move(token), verifier), version_(CEF_VERSION), build_(BuildId()), tabs_(pbh::MakeTabManager(this)) {}
+  Host(std::string token, pbh::PeerVerifier* verifier, double native_timeout)
+      : server_(std::move(token), verifier),
+        version_(CEF_VERSION),
+        build_(BuildId()),
+        tabs_(pbh::MakeTabManager(this, native_timeout)) {}
 
   pbh::SocketServer& server() { return server_; }
 
   // Every event passes the per-tab rate limit (event_limiter.h); held/owed ones go out from a main-queue timer.
-  void Emit(const std::string& event, const std::string& tab, const pbh::StringMap& data) override {
+  bool Emit(const std::string& event, const std::string& tab, const pbh::StringMap& data) override {
     bool send;
     {
       std::lock_guard<std::mutex> lock(limiter_mutex_);
@@ -114,9 +117,10 @@ class Host final : public pbh::EventSink {
     }
     if (send) {
       server_.SendEvent(pbh::FormatEvent(event, tab, data));
-    } else {
-      ScheduleHeld();
+      return true;
     }
+    ScheduleHeld();
+    return pbh::EventLimiter::RefusedButHeld(event);
   }
 
   void Reply(int64_t id, const pbh::OpReply& r) {
@@ -359,7 +363,7 @@ int main(int argc, char* argv[]) {
 
     // Process lifetime, like gHost. nullptr = host without Team ID (signature step skipped, logged once).
     pbh::PeerVerifier* verifier = pbh::MakeCodeSignatureVerifier().release();
-    gHost = new Host(std::move(*token), verifier);
+    gHost = new Host(std::move(*token), verifier, args.native_timeout);
     std::string error;
     if (!gHost->server().Bind(args.socket, &error)) {  // before CEF threads exist (umask)
       Log("socket: %s", error.c_str());

@@ -16,6 +16,11 @@ private final class SurfaceSource: BrowserTabSource {
         return BrowserViewport(w: params.w, h: params.h, scale: 2)
     }
     func sendBrowserInput(_ params: BrowserInputParams) async throws { inputs.append(params.args) }
+    var linkGeneration = 0
+    @ObservationIgnored var viewerAttaches: [Bool] = []
+    @ObservationIgnored var answers: [BrowserNativeAnswerParams] = []
+    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws { viewerAttaches.append(attached) }
+    func answerBrowserNative(_ params: BrowserNativeAnswerParams) async throws { answers.append(params) }
     @ObservationIgnored var viewer: AsyncStream<BrowserViewerKind>.Continuation?
     func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind> {
         let (stream, continuation) = AsyncStream.makeStream(of: BrowserViewerKind.self)
@@ -32,9 +37,12 @@ private final class TestWindow: NSWindow {
     var key = false
     var shown = true
     var occlusion: NSWindow.OcclusionState = .visible
+    /// A sheet the window shows (another presentation), as `attachedSheet` reads it.
+    var shownSheet: NSWindow?
     override var isKeyWindow: Bool { key }
     override var isVisible: Bool { shown }
     override var occlusionState: NSWindow.OcclusionState { occlusion }
+    override var attachedSheet: NSWindow? { shownSheet ?? super.attachedSheet }
 }
 
 /// #323: the surface hosts the tab's context through `CALayerHost`, swaps it without a blank and clears it.
@@ -82,16 +90,18 @@ private final class TestWindow: NSWindow {
         model.start()
         let view = BrowserSurfaceView(model: model)
         let window = window(view)
-        try await waitUntil { view.hostedContext == 2 }
+        try await waitUntil { view.hostedContext == 2 && source.viewer != nil }
         window.makeFirstResponder(view)
         return (source, model, view, window)
     }
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
 
-    private func waitUntil(_ condition: () -> Bool) async throws {
+    /// Fails the test when `condition` doesn't hold within 5 s.
+    private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        if !condition() { Issue.record("waitUntil timed out", sourceLocation: sourceLocation) }
     }
 
     @Test func aContextIsHostedSwappedAndCleared() async throws {
@@ -469,6 +479,385 @@ private final class TestWindow: NSWindow {
         #expect(refedBy.last == "first", "becoming first responder takes it too")
         firstWindow.contentView = nil
         secondWindow.contentView = nil
+        await model.stop()
+    }
+
+    // MARK: Native UI (#344)
+
+    private static let menu = BrowserMenu(id: 7, kind: .context, x: 10, y: 20,
+                                          items: [BrowserMenuItem(title: "Back"), BrowserMenuItem(title: "Reload")])
+    private static let permission = BrowserPermission(id: 8, origin: "https://a.test", kinds: ["camera"])
+
+    @Test func aContextMenuPopsUpAtTheClickAndAnswersTheChosenItem() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        var shown: (titles: [String], ids: [String], point: NSPoint)?
+        view.nativeSeams.popUp = { menu, _, point, _ in
+            shown = (menu.items.map(\.title), menu.items.map { $0.accessibilityIdentifier() }, point)
+            menu.performActionForItem(at: 1)
+        }
+        source.viewer?.yield(.menu(Self.menu))
+        try await waitUntil { source.answers.count == 1 }
+        #expect(shown?.titles == ["Back", "Reload"] && shown?.ids == ["browser-native-menu-item-0", "browser-native-menu-item-1"])
+        #expect(shown?.point == NSPoint(x: 10, y: view.bounds.height - 20))
+        #expect(source.answers == [BrowserNativeAnswerParams(tabID: Self.key.tab, id: 7, answer: .index(1))])
+        #expect(model.pendingNativeUI == nil && view.nativeShownID == nil)
+        await model.stop()
+    }
+
+    @Test func aDismissedMenuAnswersMinusOne() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        view.nativeSeams.popUp = { _, _, _, _ in }
+        source.viewer?.yield(.menu(Self.menu))
+        try await waitUntil { source.answers.count == 1 }
+        #expect(source.answers.first?.answer == .index(-1))
+        await model.stop()
+    }
+
+    @Test func aSelectShowsDisabledItemsSeparatorsAndItsSelectionOnTheElement() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        let select = BrowserMenu(id: 9, kind: .select, x: 20, y: 30, w: 160, h: 22, fontSize: 13, selected: 2, items: [
+            BrowserMenuItem(title: "A"), BrowserMenuItem(title: "", enabled: false, separator: true),
+            BrowserMenuItem(title: "B", checked: true), BrowserMenuItem(title: "C", enabled: false),
+        ])
+        var menuShown: NSMenu?
+        var positioning: NSMenuItem?
+        var point: NSPoint?
+        view.nativeSeams.popUp = { menu, item, at, _ in
+            menuShown = menu
+            positioning = item
+            point = at
+            menu.performActionForItem(at: 3)  // the disabled one: AppKit performs nothing for it
+            menu.performActionForItem(at: 2)
+        }
+        source.viewer?.yield(.menu(select))
+        try await waitUntil { source.answers.count == 1 }
+        let menu = try #require(menuShown)
+        #expect(menu.items.map(\.isSeparatorItem) == [false, true, false, false])
+        #expect(menu.items.map(\.isEnabled) == [true, false, true, false] && !menu.autoenablesItems)
+        #expect(menu.items[2].state == .on && menu.items[0].state == .off)
+        #expect(positioning === menu.items[2] && positioning?.tag == 2)
+        #expect(menu.font?.pointSize == 13 && menu.minimumWidth == 160)
+        #expect(point == NSPoint(x: 20, y: view.bounds.height - 30))
+        #expect(source.answers.map(\.answer) == [.index(2)], "the item's index in the page's list, separators counted")
+        await model.stop()
+    }
+
+    @Test func aMenuReplacedWhileOpenIsClosedWithoutItsOwnAnswerAndTheNewOneShown() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        let second = BrowserMenu(id: 10, kind: .context, x: 1, y: 1, items: [BrowserMenuItem(title: "Copy"), BrowserMenuItem(title: "Paste")])
+        var popUps = 0
+        view.nativeSeams.popUp = { menu, _, _, _ in
+            popUps += 1
+            if popUps == 1 {
+                // The page replaces the menu while it tracks (a nested run loop, as AppKit's own tracking): the surface
+                // still receives states and takes the open menu down.
+                source.viewer?.yield(.menu(second))
+                let deadline = Date().addingTimeInterval(1)
+                while view.nativeShownID != nil, Date() < deadline {
+                    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                }
+                #expect(view.nativeShownID == nil && model.pendingNativeUI?.id == 10, "taken down while it tracks")
+            } else {
+                menu.performActionForItem(at: 1)
+            }
+        }
+        source.viewer?.yield(.menu(Self.menu))
+        try await waitUntil { source.answers.count == 2 }
+        try await settle()
+        #expect(popUps == 2, "the new menu shows once the old one closed, never nested in it")
+        #expect(source.answers.map(\.id) == [7, 10] && source.answers.map(\.answer) == [.dismiss, .index(1)],
+                "the model refused (dismissed) the replaced menu once; the closed menu answered nothing of its own")
+        await model.stop()
+    }
+
+    @Test func aCancelledFileChooserIsTakenDownWithoutAnAnswer() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        var completion: ((NSApplication.ModalResponse) -> Void)?
+        var panel: NSSavePanel?
+        view.nativeSeams.beginPanel = { shownPanel, _, done in
+            panel = shownPanel
+            completion = done
+        }
+        source.viewer?.yield(.fileChooser(BrowserFileChooser(id: 3, mode: .multiple, extensions: ["png"])))
+        try await waitUntil { completion != nil }
+        #expect((panel as? NSOpenPanel)?.allowsMultipleSelection == true && panel?.identifier?.rawValue == BrowserNativeIDs.filePanel)
+        #expect(panel?.allowedContentTypes == [.png])
+        source.viewer?.yield(.nativeCancelled(3))
+        try await waitUntil { model.pendingNativeUI == nil && view.nativeShownID == nil }
+        #expect(view.nativeShownID == nil)
+        completion?(.OK)  // a late completion of the taken-down panel
+        try await settle()
+        #expect(source.answers.isEmpty)
+        await model.stop()
+    }
+
+    @Test func aCancelledFileChooserPanelAnswersNoPaths() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        view.nativeSeams.beginPanel = { _, _, done in done(.cancel) }
+        source.viewer?.yield(.fileChooser(BrowserFileChooser(id: 4, mode: .open)))
+        try await waitUntil { source.answers.count == 1 }
+        #expect(source.answers.first?.answer == .paths([]))
+        await model.stop()
+    }
+
+    @Test func aSaveChooserIsASavePanelWithTheSuggestedName() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        var shown: NSSavePanel?
+        view.nativeSeams.beginPanel = { panel, _, done in
+            shown = panel
+            done(.abort)
+        }
+        source.viewer?.yield(.fileChooser(BrowserFileChooser(id: 5, mode: .save, title: "Export", defaultName: "a.txt")))
+        try await waitUntil { source.answers.count == 1 }
+        let panel = try #require(shown)
+        #expect(!(panel is NSOpenPanel) && panel.nameFieldStringValue == "a.txt" && panel.message == "Export")
+        #expect(source.answers.first?.answer == .paths([]))
+        await model.stop()
+    }
+
+    @Test func thePermissionSheetAnswersAllowOrDeny() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        var responses: [NSApplication.ModalResponse] = [.alertSecondButtonReturn, .alertFirstButtonReturn]
+        var sheets: [String?] = []
+        view.nativeSeams.beginAlert = { alert, _, done in
+            sheets.append(alert.window.identifier?.rawValue)
+            done(responses.removeFirst())
+        }
+        source.viewer?.yield(.permission(BrowserPermission(id: 5, origin: "https://a.test", kinds: ["camera"])))
+        try await waitUntil { source.answers.count == 1 }
+        source.viewer?.yield(.permission(BrowserPermission(id: 6, origin: "https://a.test", kinds: ["camera"])))
+        try await waitUntil { source.answers.count == 2 }
+        #expect(source.answers.map(\.answer) == [.allow(true), .allow(false)])
+        #expect(sheets == [BrowserNativeIDs.permissionSheet, BrowserNativeIDs.permissionSheet])
+        await model.stop()
+    }
+
+    @Test func aSheetAnswersExactlyOnce() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        view.nativeSeams.beginAlert = { _, _, done in
+            done(.alertSecondButtonReturn)
+            done(.alertFirstButtonReturn)
+        }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { source.answers.count == 1 }
+        try await settle()
+        #expect(source.answers.map(\.answer) == [.allow(true)])
+        await model.stop()
+    }
+
+    @Test func aMenuReplacingASheetTakesItDownAndALateCompletionAnswersNothing() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        var completion: ((NSApplication.ModalResponse) -> Void)?
+        view.nativeSeams.beginAlert = { _, _, done in completion = done }
+        view.nativeSeams.popUp = { menu, _, _, _ in menu.performActionForItem(at: 0) }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { completion != nil }
+        source.viewer?.yield(.menu(Self.menu))
+        try await waitUntil { source.answers.count == 2 }
+        completion?(.alertSecondButtonReturn)
+        try await settle()
+        #expect(source.answers.map(\.id) == [8, 7] && source.answers.map(\.answer) == [.dismiss, .index(0)],
+                "the model dismissed (never denied) the replaced request; the sheet's late Allow went nowhere")
+        await model.stop()
+    }
+
+    @Test func onlyTheOwningSurfacePresents() async throws {
+        let (source, model, first, _) = try await focusedSurface()
+        let second = BrowserSurfaceView(model: model)
+        let other = window(second)
+        other.makeFirstResponder(second)  // claims the tab's native UI
+        var popped: [ObjectIdentifier] = []
+        first.nativeSeams.popUp = { _, _, _, view in popped.append(ObjectIdentifier(view)) }
+        second.nativeSeams.popUp = { _, _, _, view in popped.append(ObjectIdentifier(view)) }
+        source.viewer?.yield(.menu(Self.menu))
+        try await waitUntil { source.answers.count == 1 }
+        #expect(popped == [ObjectIdentifier(second)])
+        other.contentView = nil
+        await model.stop()
+    }
+
+    @Test func leavingTheWindowTakesTheUIDown() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        var completion: ((NSApplication.ModalResponse) -> Void)?
+        view.nativeSeams.beginAlert = { _, _, done in completion = done }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { completion != nil }
+        window.contentView = NSView()
+        #expect(view.nativeShownID == nil && model.nativeOwner == nil, "no other surface of the tab to take it")
+        completion?(.alertSecondButtonReturn)
+        try await settle()
+        #expect(source.answers.isEmpty, "the detach cancels it daemon-side; a late completion answers nothing")
+        await model.stop()
+    }
+
+    @Test func theSurfaceKeepsFollowingItsModelWhileAMenuIsOpen() async throws {
+        let (source, model, view, _) = try await focusedSurface()
+        var followed = false
+        view.nativeSeams.popUp = { _, _, _, _ in
+            try? self.setTab(source, [BrowserTab(id: Self.key.tab, url: "", contextID: 3)])
+            let deadline = Date().addingTimeInterval(1)
+            while view.hostedContext != 3, Date() < deadline {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            followed = view.hostedContext == 3
+        }
+        source.viewer?.yield(.menu(Self.menu))
+        try await waitUntil { source.answers.count == 1 }
+        #expect(followed, "a new context shows while the menu tracks")
+        await model.stop()
+    }
+
+    @Test func thePermissionSheetsEscapeMonitorDeniesAndIsRemovedOnce() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        var handlers: [BrowserNativePresenter.Seams.KeyHandler] = []
+        var removed: [Int] = []
+        var ended: [(parent: NSWindow, sheet: NSWindow, code: NSApplication.ModalResponse)] = []
+        var completion: BrowserNativePresenter.Seams.Done?
+        var sheet: NSWindow?
+        view.nativeSeams.addKeyMonitor = { handler in
+            handlers.append(handler)
+            return handlers.count
+        }
+        view.nativeSeams.removeKeyMonitor = { token in removed.append(token as? Int ?? -1) }
+        view.nativeSeams.beginAlert = { alert, _, done in
+            sheet = alert.window
+            completion = done
+        }
+        view.nativeSeams.endSheet = { parent, endedSheet, code in
+            ended.append((parent, endedSheet, code))
+            completion?(code)  // as AppKit: the sheet's completion follows
+        }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { completion != nil }
+        let handler = try #require(handlers.first)
+        #expect(handlers.count == 1 && removed.isEmpty)
+        #expect(!handler(53, [], window), "Escape in the window under the sheet passes")
+        #expect(!handler(36, [], sheet), "Return is the default button's own")
+        #expect(handler(53, [], sheet))
+        #expect(ended.count == 1 && ended.first?.parent === window && ended.first?.sheet === sheet
+                && ended.first?.code == .alertFirstButtonReturn)
+        try await waitUntil { source.answers.count == 1 }
+        #expect(source.answers.map(\.answer) == [.allow(false)] && removed == [1])
+        await model.stop()
+    }
+
+    @Test func aTakenDownPermissionSheetEndsAndRemovesItsMonitorOnce() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        var removed: [Int] = []
+        var ended: [(parent: NSWindow, code: NSApplication.ModalResponse)] = []
+        var completion: BrowserNativePresenter.Seams.Done?
+        view.nativeSeams.addKeyMonitor = { _ in 7 }
+        view.nativeSeams.removeKeyMonitor = { token in removed.append(token as? Int ?? -1) }
+        view.nativeSeams.beginAlert = { _, _, done in completion = done }
+        view.nativeSeams.endSheet = { parent, _, code in ended.append((parent, code)) }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { completion != nil }
+        source.viewer?.yield(.nativeCancelled(Self.permission.id))
+        try await waitUntil { view.nativeShownID == nil }
+        #expect(removed == [7] && ended.count == 1 && ended.first?.parent === window && ended.first?.code == .abort)
+        completion?(.abort)  // AppKit's completion for the abort
+        try await settle()
+        #expect(removed == [7] && source.answers.isEmpty)
+        await model.stop()
+    }
+
+    @Test func aWindowAlreadyShowingASheetRefusesAtOnce() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        window.shownSheet = other
+        var shown = 0
+        view.nativeSeams.beginAlert = { _, _, _ in shown += 1 }
+        view.nativeSeams.beginPanel = { _, _, _ in shown += 1 }
+        view.nativeSeams.popUp = { _, _, _, _ in shown += 1 }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { source.answers.count == 1 }
+        source.viewer?.yield(.fileChooser(BrowserFileChooser(id: 12, mode: .open)))
+        try await waitUntil { source.answers.count == 2 }
+        #expect(shown == 0 && source.answers.map(\.answer) == [.dismiss, .dismiss], "dismissed, never denied or queued behind it")
+        window.shownSheet = nil
+        await model.stop()
+    }
+
+    @Test func aSurfaceClaimingTheTabTakesThePreviousOwnersSheetDown() async throws {
+        let (source, model, first, _) = try await focusedSurface()
+        var firstDone: BrowserNativePresenter.Seams.Done?
+        var secondDone: BrowserNativePresenter.Seams.Done?
+        var firstEnded: [NSApplication.ModalResponse] = []
+        first.nativeSeams.beginAlert = { _, _, done in firstDone = done }
+        first.nativeSeams.endSheet = { _, _, code in firstEnded.append(code) }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { firstDone != nil }
+        let second = BrowserSurfaceView(model: model)
+        second.nativeSeams.beginAlert = { _, _, done in secondDone = done }
+        let other = window(second)  // attaching claims the tab's native UI
+        try await waitUntil { secondDone != nil }
+        #expect(first.nativeShownID == nil && second.nativeShownID == Self.permission.id && firstEnded == [.abort])
+        firstDone?(.alertSecondButtonReturn)  // the taken-down sheet's late completion
+        try await settle()
+        #expect(source.answers.isEmpty)
+        secondDone?(.alertSecondButtonReturn)
+        try await waitUntil { source.answers.count == 1 }
+        #expect(source.answers.map(\.answer) == [.allow(true)])
+        other.contentView = nil
+        await model.stop()
+    }
+
+    @Test func theOwnerLeavingItsWindowHandsTheRequestToAnotherSurface() async throws {
+        let (source, model, first, _) = try await focusedSurface()
+        var firstDone: BrowserNativePresenter.Seams.Done?
+        var secondShown = false
+        first.nativeSeams.beginAlert = { _, _, done in firstDone = done }
+        let second = BrowserSurfaceView(model: model)
+        second.nativeSeams.beginAlert = { _, _, _ in secondShown = true }
+        let other = window(second)  // the owner now
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { secondShown }
+        #expect(firstDone == nil)
+        other.contentView = nil
+        try await waitUntil { firstDone != nil }
+        #expect(model.nativeOwner == ObjectIdentifier(first) && first.nativeShownID == Self.permission.id)
+        firstDone?(.alertFirstButtonReturn)
+        try await waitUntil { source.answers.count == 1 }
+        #expect(source.answers.map(\.answer) == [.allow(false)])
+        await model.stop()
+    }
+
+    @Test func aRequestWithNoWindowToShowInIsRefusedNotLeftHanging() async throws {
+        let (source, model) = model(context: 2)
+        model.start()
+        try await waitUntil { source.viewer != nil }
+        let loose = NSView()
+        let presenter = BrowserNativePresenter(model: model, view: loose)
+        var shown = 0
+        presenter.seams.beginAlert = { _, _, _ in shown += 1 }
+        presenter.seams.beginPanel = { _, _, _ in shown += 1 }
+        presenter.seams.popUp = { _, _, _, _ in shown += 1 }
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { model.pendingNativeUI != nil }
+        presenter.update(model.pendingNativeUI, owns: true)
+        try await waitUntil { source.answers.count == 1 }
+        source.viewer?.yield(.fileChooser(BrowserFileChooser(id: 11, mode: .open)))
+        try await waitUntil { model.pendingNativeUI != nil }
+        presenter.update(model.pendingNativeUI, owns: true)
+        try await waitUntil { source.answers.count == 2 }
+        #expect(shown == 0 && presenter.shownID == nil)
+        #expect(source.answers.map(\.answer) == [.dismiss, .dismiss], "no window: dismissed, never denied")
+        presenter.update(nil, owns: true)
+        #expect(source.answers.count == 2)
+        await model.stop()
+    }
+
+    @Test func aSurfaceThatDoesNotOwnTheUIShowsNothingAndAnswersNothing() async throws {
+        let (source, model) = model(context: 2)
+        model.start()
+        try await waitUntil { source.viewer != nil }
+        let presenter = BrowserNativePresenter(model: model, view: NSView())
+        source.viewer?.yield(.permission(Self.permission))
+        try await waitUntil { model.pendingNativeUI != nil }
+        presenter.update(model.pendingNativeUI, owns: false)
+        try await settle()
+        #expect(source.answers.isEmpty && presenter.shownID == nil && model.pendingNativeUI != nil)
         await model.stop()
     }
 

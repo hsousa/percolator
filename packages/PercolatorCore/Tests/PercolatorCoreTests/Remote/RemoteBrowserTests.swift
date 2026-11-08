@@ -19,6 +19,19 @@ import PercolatorProtocol
             + ToolScopeRoutingTests.browserTabSamples(tab)
     }
 
+    /// #344 native UI requests: never for a remote connection (a remote viewer would name files of another machine).
+    static func isNativeUI(_ request: Request) -> Bool {
+        switch request {
+        case .browserViewerAttach, .browserNativeAnswer: true
+        default: false
+        }
+    }
+
+    /// The requests a remote connection may send under the topic (every one but the native UI ones).
+    static func remoteRequests(session: SessionID, tab: BrowserTabID) -> [Request] {
+        requests(session: session, tab: tab).filter { !isNativeUI($0) }
+    }
+
     func peer(_ f: RemoteFixture) async throws -> Peer {
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
@@ -41,7 +54,7 @@ import PercolatorProtocol
     @Test func everyBrowserRequestNeedsItsSessionsTopic() async throws {
         let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session, Self.otherTab: Self.other]))
         let peer = try await peer(f)
-        let requests = Self.requests(session: Self.session, tab: Self.tab)
+        let requests = Self.remoteRequests(session: Self.session, tab: Self.tab)
         #expect(requests.count == 10)
         for request in requests { try await expectRefused(peer, request, code: .notSubscribed) }
         #expect(try await peer.request(.sub(.session(Self.other))) == .accepted)
@@ -53,12 +66,29 @@ import PercolatorProtocol
         await f.finish()
     }
 
+    /// Native UI requests (#344) from a remote peer are refused even under the session topic and never reach the handler
+    /// (an answer naming `paths` would hand the host files of this Mac on a remote peer's word).
+    @Test func nativeUIRequestsAreRefusedForARemoteConnection() async throws {
+        let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session]))
+        let peer = try await peer(f)
+        let native = Self.requests(session: Self.session, tab: Self.tab).filter(Self.isNativeUI)
+            + [.browserNativeAnswer(BrowserNativeAnswerParams(tabID: Self.tab, id: 1, answer: .paths(["/etc/passwd"]))),
+               .browserNativeAnswer(BrowserNativeAnswerParams(tabID: Self.tab, id: 1, answer: .allow(true))),
+               .browserViewerAttach(BrowserViewerAttachParams(tabID: Self.tab, attached: false))]
+        #expect(native.count == 5)
+        for request in native { try await expectRefused(peer, request, code: .invalidRequest) }
+        #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+        for request in native { try await expectRefused(peer, request, code: .invalidRequest) }
+        #expect(await browserMethods(f).isEmpty)
+        await f.finish()
+    }
+
     /// Joined to one session: another session's tab is still refused, under that session's name.
     @Test func anotherSessionsTabIsRefused() async throws {
         let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session, Self.otherTab: Self.other]))
         let peer = try await peer(f)
         #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
-        for request in Self.requests(session: Self.other, tab: Self.otherTab) {
+        for request in Self.remoteRequests(session: Self.other, tab: Self.otherTab) {
             try await expectRefused(peer, request, code: .notSubscribed)
         }
         #expect(await browserMethods(f).isEmpty)
@@ -70,7 +100,7 @@ import PercolatorProtocol
         let peer = try await peer(f)
         #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
         let ghost = BrowserTabID(host: Self.host, local: "ghost")
-        for request in [.browserUpdate(BrowserUpdateParams(tabID: ghost, url: "https://a.test/"))] + ToolScopeRoutingTests.browserTabSamples(ghost) {
+        for request in [.browserUpdate(BrowserUpdateParams(tabID: ghost, url: "https://a.test/"))] + ToolScopeRoutingTests.browserTabSamples(ghost).filter({ !Self.isNativeUI($0) }) {
             try await expectRefused(peer, request, code: .notFound)
         }
         #expect(await browserMethods(f).isEmpty)
@@ -94,7 +124,7 @@ import PercolatorProtocol
         for request in Self.requests(session: Self.session, tab: Self.tab) {
             #expect(try await local.request(request) == .accepted, "\(request.method)")
         }
-        #expect(await browserMethods(f).count == 10)
+        #expect(await browserMethods(f).count == 12)
         await f.finish()
     }
 
@@ -105,7 +135,7 @@ import PercolatorProtocol
         #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
         #expect(try await peer.request(.browserReload(BrowserTabTarget(tabID: Self.tab))) == .accepted)
         #expect(try await peer.request(.unsub(.session(Self.session))) == .accepted)
-        for request in Self.requests(session: Self.session, tab: Self.tab) {
+        for request in Self.remoteRequests(session: Self.session, tab: Self.tab) {
             try await expectRefused(peer, request, code: .notSubscribed)
         }
         #expect(await browserMethods(f) == ["browser.reload"])

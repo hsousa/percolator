@@ -91,6 +91,20 @@ std::string Str(const CefString& s) { return s.ToString(); }
 
 const char* OriginName(Origin o) { return o == Origin::Agent ? "agent" : "person"; }
 
+std::vector<std::string> Strs(const std::vector<CefString>& v) {
+  std::vector<std::string> out;
+  for (const CefString& s : v) out.push_back(s.ToString());
+  return out;
+}
+
+// native_ui.h mirrors these CEF 156 values (pure units can't include CEF).
+static_assert(MENU_ID_PRINT == kMenuIdPrint && MENU_ID_VIEW_SOURCE == kMenuIdViewSource);
+static_assert(CEF_PERMISSION_TYPE_CAMERA_STREAM == 1 << 2 && CEF_PERMISSION_TYPE_LOCAL_FONTS == 1 << 7 &&
+              CEF_PERMISSION_TYPE_GEOLOCATION == 1 << 8 && CEF_PERMISSION_TYPE_MIC_STREAM == 1 << 12 &&
+              CEF_PERMISSION_TYPE_NOTIFICATIONS == 1 << 15 && CEF_PERMISSION_TYPE_AMBIENT_LOGIN == 1 << 29);
+static_assert(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE == 1 && CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE == 2 &&
+              CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE == 4 && CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE == 8);
+
 }  // namespace
 
 PageClient::PageClient(std::string tab_id, Origin origin, EventSink* sink, PageObserver* observer)
@@ -221,33 +235,67 @@ bool PageClient::CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const 
   return false;
 }
 
-bool PageClient::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&,
-                                                uint32_t requested_permissions,
+// Device/site permissions (#344): to the tab's viewer, else denied. Nothing is auto-granted host-side.
+// Media: kept deny-by-policy / viewer, but a page's getUserMedia never reaches it in CEF 156 (measured, spike #344):
+// not testable from a page.
+bool PageClient::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>,
+                                                const CefString& requesting_origin, uint32_t requested_permissions,
                                                 CefRefPtr<CefMediaAccessCallback> callback) {
+  if (observer_ && observer_->OnMediaAccess(browser, Str(requesting_origin), requested_permissions, callback)) return true;
   Log("tab %s: media access denied (0x%x)", tab_id_.c_str(), requested_permissions);
   callback->Cancel();
   return true;
 }
 
-bool PageClient::OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString&,
-                                        uint32_t requested_permissions,
+bool PageClient::OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+                                        const CefString& requesting_origin, uint32_t requested_permissions,
                                         CefRefPtr<CefPermissionPromptCallback> callback) {
-  Log("tab %s: permission denied (0x%x)", tab_id_.c_str(), requested_permissions);
-  callback->Continue(CEF_PERMISSION_RESULT_DENY);
+  if (observer_ && observer_->OnPermissionPrompt(browser, prompt_id, Str(requesting_origin), requested_permissions, callback)) {
+    return true;
+  }
+  // Dismissed, not denied: CEF stores a DENY for the origin (measured CEF 156: no later prompt reaches the host), which
+  // would refuse the viewer's own prompt once one is attached.
+  Log("tab %s: permission dismissed (0x%x)", tab_id_.c_str(), requested_permissions);
+  callback->Continue(CEF_PERMISSION_RESULT_DISMISS);
   return true;
 }
 
-bool PageClient::OnFileDialog(CefRefPtr<CefBrowser>, FileDialogMode, const CefString&, const CefString&,
-                              const std::vector<CefString>&, const std::vector<CefString>&,
-                              const std::vector<CefString>&, CefRefPtr<CefFileDialogCallback> callback) {
-  Log("tab %s: file chooser cancelled", tab_id_.c_str());  // #344: route through the viewer
+void PageClient::OnDismissPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+                                           cef_permission_request_result_t) {
+  if (observer_) observer_->OnPermissionDismissed(browser, prompt_id);
+}
+
+// File choosers (#344): to the tab's viewer, else cancelled. Never a panel of this background host.
+bool PageClient::OnFileDialog(CefRefPtr<CefBrowser> browser, FileDialogMode mode, const CefString& title,
+                              const CefString& default_file_path, const std::vector<CefString>& accept_filters,
+                              const std::vector<CefString>& accept_extensions, const std::vector<CefString>&,
+                              CefRefPtr<CefFileDialogCallback> callback) {
+  FileMode m = mode == FILE_DIALOG_OPEN_MULTIPLE ? FileMode::Multiple
+               : mode == FILE_DIALOG_OPEN_FOLDER ? FileMode::Folder
+               : mode == FILE_DIALOG_SAVE        ? FileMode::Save
+                                                 : FileMode::Open;
+  if (observer_ && observer_->OnFileDialog(browser, m, Str(title), Str(default_file_path), Strs(accept_filters),
+                                           Strs(accept_extensions), callback)) {
+    return true;
+  }
+  Log("tab %s: file chooser cancelled", tab_id_.c_str());
   callback->Cancel();
   return true;
 }
 
+// No print handler and no view-source window in this background host (#344).
 void PageClient::OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>,
                                      CefRefPtr<CefMenuModel> model) {
-  model->Clear();  // no native menu from the host (#344)
+  model->Remove(kMenuIdPrint);
+  model->Remove(kMenuIdViewSource);
+}
+
+// Context menus (#344): to the tab's viewer, else cancelled. Never Chromium's own menu.
+bool PageClient::RunContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> params,
+                                CefRefPtr<CefMenuModel> model, CefRefPtr<CefRunContextMenuCallback> callback) {
+  if (observer_ && observer_->RunContextMenu(browser, params, model, callback)) return true;
+  callback->Cancel();
+  return true;
 }
 
 void PageClient::OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) {

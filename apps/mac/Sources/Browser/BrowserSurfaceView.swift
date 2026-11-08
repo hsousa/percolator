@@ -10,6 +10,7 @@ private struct BrowserSurfaceState: Equatable, Sendable {
     var context: UInt32?
     var cursor: Int
     var caret: BrowserCaret?
+    var native: BrowserNativeUI?
 }
 
 /// A daemon-owned browser tab on this Mac (#323): Chromium's GPU context hosted through the private `CALayerHost`
@@ -42,6 +43,15 @@ final class BrowserSurfaceView: NSView {
     private var synthesizedUps: Set<UInt16> = []
     /// Where a refed key goes (test seam): the app's main menu.
     var menuKeyEquivalent: @MainActor (NSEvent) -> Bool = { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false }
+    /// The page's native requests for this surface (#344), when it owns the tab's (`model.nativeOwner`).
+    private lazy var native = BrowserNativePresenter(model: model, view: self)
+    /// Test seam: how the native UI is shown.
+    var nativeSeams: BrowserNativePresenter.Seams {
+        get { native.seams }
+        set { native.seams = newValue }
+    }
+    /// Test seam: the native request this surface shows.
+    var nativeShownID: Int? { native.shownID }
 
     /// `layerClassName`: test seam (a missing class leaves the surface empty).
     init(model: BrowserTabModel, layerClassName: String = BrowserSurfaceView.layerHostClassName) {
@@ -127,6 +137,7 @@ final class BrowserSurfaceView: NSView {
             text.apply(caret)
             inputContext?.invalidateCharacterCoordinates()
         }
+        native.update(state.native, owns: model.nativeOwner == ObjectIdentifier(self))
     }
 
     // MARK: Window, geometry, focus
@@ -135,6 +146,13 @@ final class BrowserSurfaceView: NSView {
         super.viewWillMove(toWindow: newWindow)
         // Only the focused pane blurs the page: another window showing the same tab may hold the focus.
         if newWindow == nil, window?.firstResponder === self, window?.isKeyWindow == true { model.setFocus(false) }
+        // Its menu or sheet goes with it, unanswered (a late completion answers nothing); leaving every window hands the
+        // tab's native UI to another surface of the tab, if one is in a window.
+        if newWindow == nil {
+            native.leave()
+        } else if newWindow !== window {
+            native.takeDown()
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -165,7 +183,9 @@ final class BrowserSurfaceView: NSView {
         })
         claimKeyRefeed()
         let model = model
-        let states = Observations { @MainActor in BrowserSurfaceState(context: model.contextID, cursor: model.cursor, caret: model.caret) }
+        let states = Observations { @MainActor in
+            BrowserSurfaceState(context: model.contextID, cursor: model.cursor, caret: model.caret, native: model.pendingNativeUI)
+        }
         watch = Task { [weak self] in
             for await state in states {
                 guard !Task.isCancelled else { return }
@@ -207,9 +227,12 @@ final class BrowserSurfaceView: NSView {
     }
 
     /// The tab's ⌘-keys the page didn't use come back to this view (the model has one handler: two windows on one tab
-    /// share it). Taken on attach, on becoming first responder and when this view's window becomes key.
+    /// share it). Taken on attach, on becoming first responder and when this view's window becomes key. Also the tab's
+    /// native UI (#344): the claiming surface presents it.
     private func claimKeyRefeed() {
         model.onKeyUnhandled = { [weak self] key in self?.refeed(key) }
+        // The same surface presents the tab's native UI (#344): the previous owner's UI goes, what is pending shows here.
+        native.claim()
     }
 
     /// Only while shown: a hidden pane (another tab selected), a window ordered out or fully covered (occlusion: sent

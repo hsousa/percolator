@@ -189,6 +189,61 @@ import PercolatorProtocol
         }
     }
 
+    // MARK: Native UI (#344)
+
+    /// `browser.viewer.attach` / `browser.native.answer`: a local, non-tool connection only (remote, tool and
+    /// connection-less callers `invalidRequest`, nothing reaches the service or the host); the connection's end detaches it.
+    @Test func viewerAttachAndAnswersAreForLocalViewersOnly() async throws {
+        try await withRig { rig in
+            let attach = Request.browserViewerAttach(BrowserViewerAttachParams(tabID: rig.tab, attached: true))
+            let answer = Request.browserNativeAnswer(BrowserNativeAnswerParams(tabID: rig.tab, id: 1, answer: .index(-1)))
+            let paths = Request.browserNativeAnswer(BrowserNativeAnswerParams(tabID: rig.tab, id: 1, answer: .paths(["/etc/passwd"])))
+            for request in [attach, answer, paths] {
+                expectFailure(.invalidRequest, await rig.handler.handle(request, connection: UUID(), isRemote: true))
+                expectFailure(.invalidRequest, await rig.scoped(request))
+                expectFailure(.invalidRequest, await rig.handler.handle(request))  // no connection to view from
+            }
+            #expect(!(await rig.service.isViewed(rig.tab)), "no refused attach registered a viewer")
+            let connection = UUID()
+            guard case .accepted = await rig.handler.handle(attach, connection: connection, isRemote: false) else {
+                Issue.record("local attach refused")
+                return
+            }
+            #expect(await rig.service.isViewed(rig.tab))
+            expectFailure(.invalidRequest, await rig.handler.handle(answer, connection: connection, isRemote: false))  // no such prompt
+            await rig.handler.connectionEnded(connection)
+            #expect(!(await rig.service.isViewed(rig.tab)))
+            #expect(rig.fake.requests(op: BrowserHostOp.viewer).isEmpty, "no host tab: nothing reached the host")
+            #expect(rig.fake.requests(op: BrowserHostOp.answer).isEmpty && rig.fake.launchCount == 0)
+        }
+    }
+
+    /// The handler's answer guard with a real open prompt: the viewer's own connection id used by a tool scope, over remote
+    /// access, or no connection at all is refused and the prompt stays open; the local viewer's answer then goes through.
+    @Test func anOpenPromptIsAnsweredOnlyByTheLocalViewer() async throws {
+        try await withRig { rig in
+            #expect(await rig.person(.browserReload(rig.target)) == .accepted)
+            rig.fake.emit(BrowserHostEvent(event: BrowserHostEventName.ctx, tab: rig.tab.local, data: ["id": "5"]))
+            let store = rig.f.store, session = rig.session.id, tab = rig.tab
+            #expect(await rig.until { await store.session(session)?.browserTabs?.first { $0.id == tab }?.contextID == 5 })
+            let viewer = UUID()
+            let attach = Request.browserViewerAttach(BrowserViewerAttachParams(tabID: rig.tab, attached: true))
+            #expect(await rig.handler.handle(attach, connection: viewer, isRemote: false) == .accepted)
+            rig.fake.emit(BrowserHostEvent(event: BrowserHostEventName.permission, tab: rig.tab.local,
+                                           data: ["id": "9", "origin": "o", "kinds": #"["camera"]"#]))
+            let service = rig.service
+            #expect(await rig.until { await service.nativePendingCount(tab) == 1 })
+            let answer = Request.browserNativeAnswer(BrowserNativeAnswerParams(tabID: rig.tab, id: 9, answer: .allow(true)))
+            expectFailure(.invalidRequest, await rig.handler.handle(answer, connection: viewer, isRemote: false, scope: rig.scope))
+            expectFailure(.invalidRequest, await rig.handler.handle(answer, connection: viewer, isRemote: true))
+            expectFailure(.invalidRequest, await rig.handler.handle(answer))
+            #expect(await service.nativePendingCount(tab) == 1, "refused answers leave the prompt open")
+            #expect(rig.fake.requests(op: BrowserHostOp.answer).isEmpty)
+            #expect(await rig.handler.handle(answer, connection: viewer, isRemote: false) == .accepted)
+            #expect(rig.fake.requests(op: BrowserHostOp.answer).map(\.args) == [["id": "9", "allow": "true"]])
+        }
+    }
+
     // MARK: No service
 
     @Test func withoutAServiceTabRequestsAreUnavailable() async throws {
@@ -200,7 +255,9 @@ import PercolatorProtocol
             .browserNavigate(BrowserNavigateParams(tabID: target.tabID, url: "https://a.test/")),
             .browserGeometry(BrowserGeometryParams(tabID: target.tabID, w: 10, h: 10)),
             .browserInput(BrowserInputParams(tabID: target.tabID, args: ["type": "mouse", "phase": "move", "x": "1", "y": "1"])),
-            .browserZoom(BrowserZoomParams(tabID: target.tabID, level: 0))
+            .browserZoom(BrowserZoomParams(tabID: target.tabID, level: 0)),
+            .browserViewerAttach(BrowserViewerAttachParams(tabID: target.tabID, attached: true)),
+            .browserNativeAnswer(BrowserNativeAnswerParams(tabID: target.tabID, id: 1, answer: .index(-1))),
         ]
         for request in requests { expectFailure(.browserUnavailable, await handler.handle(request)) }
         await f.terminals.shutdown()

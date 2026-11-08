@@ -9,6 +9,8 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace pbh {
 
@@ -60,5 +62,13 @@ std::string FormatReply(int64_t id, bool ok, const std::string& code, const std:
 // Empty tab omitted; data always present.
 std::string FormatEvent(const std::string& event, const std::string& tab,
                         const std::map<std::string, std::string>& data);
+
+// One JSON string literal (quotes included), escaped like FormatEvent's values (invalid UTF-8 -> U+FFFD). For event
+// values that carry a JSON list (#344: menu items, extensions, permission kinds).
+std::string JsonQuote(std::string_view s);
+
+// A JSON array of strings, strict like ParseRequest (valid UTF-8, no lone surrogates, nothing after it), at most
+// `max_items` items of at most `max_item_bytes` decoded bytes each (#344: `answer` paths). On false, *out is unchanged.
+bool ParseStringArray(const std::string& json, size_t max_items, size_t max_item_bytes, std::vector<std::string>* out);
 
 }  // namespace pbh

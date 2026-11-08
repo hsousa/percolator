@@ -44,6 +44,8 @@ struct BrowserHostTabInfo: Sendable, Equatable {
     /// The host's origin for the tab (`createTab`, then `navigate(origin:)`, history `origin`, any `cdp` = agent);
     /// sent in every `tab.create` incl. replays.
     var origin: BrowserNavigationOrigin = .person
+    /// A local viewer shows the tab (#344): replayed as `viewer{attached:true}` after the tab's `tab.create`.
+    var viewer = false
 }
 
 /// Who asked for a navigation: the host blocks loopback/LAN targets only for `agent`.

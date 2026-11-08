@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "../src/protocol.h"
 #include "test_main.h"
@@ -386,6 +387,26 @@ void TestPeekRequestId() {
   }
 }
 
+void TestStringArrays() {
+  std::vector<std::string> v = {"keep"};
+  CHECK(pbh::ParseStringArray("[]", 4, 16, &v) && v.empty());
+  // Not raw literals where \u appears: clang applies \u escapes inside raw strings (see TestFormat).
+  CHECK(pbh::ParseStringArray("[\"/a\", \"/b\\u00e9\\n\"]", 4, 16, &v) && v == (std::vector<std::string>{"/a", "/b\xC3\xA9\n"}));
+  CHECK(pbh::ParseStringArray(" [ \"x\" ] ", 4, 16, &v) && v.size() == 1);
+  CHECK(pbh::ParseStringArray(R"(["\/x"])", 4, 16, &v) && v[0] == "/x");
+  std::vector<std::string> kept = {"kept"};
+  CHECK(!pbh::ParseStringArray(R"(["a","b","c"])", 2, 16, &kept) && kept[0] == "kept");  // too many, out unchanged
+  CHECK(!pbh::ParseStringArray(R"(["aaaaa"])", 4, 4, &kept));                             // item too long
+  for (const char* bad : {"", "[", "]", "[1]", "[\"a\",]", "{\"a\":1}", "[\"a\"] x", "[\"\\ud800\"]", "[null]",
+                          "[[\"a\"]]", "\"a\"", "[\"a\" \"b\"]"}) {
+    CHECK_CTX(!pbh::ParseStringArray(bad, 4, 16, &kept), bad);
+  }
+  CHECK(!pbh::ParseStringArray(std::string("[\"a\xff\"]"), 4, 16, &kept));  // invalid UTF-8
+  CHECK(pbh::JsonQuote("a\"b\n") == R"("a\"b\n")");
+  CHECK(pbh::JsonQuote("\xff") == "\"\xEF\xBF\xBD\"");
+  CHECK(pbh::JsonQuote("") == "\"\"");
+}
+
 int main() {
   TestPeekRequestId();
   TestGoodRequest();
@@ -396,5 +417,6 @@ int main() {
   TestNonCdpLineCap();
   TestParseAuth();
   TestFormat();
+  TestStringArrays();
   return pbh_test::TestExit("protocol_tests");
 }

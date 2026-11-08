@@ -112,6 +112,7 @@ public struct RequestHandler: RequestHandling {
     public func connectionEnded(_ connection: UUID) async {
         await accounts?.connectionEnded(connection)
         await simulators?.connectionEnded(connection)
+        await browser?.connectionEnded(connection)
     }
 
     /// `isTool`: a scoped (`.tool`) connection (its simulator attach starts no frame ring).
@@ -150,8 +151,8 @@ public struct RequestHandler: RequestHandling {
             case .layoutApply(let params):
                 return .session(try await manager.applyLayout(params))
             case .browserOpen, .browserUpdate, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
-                .browserInput, .browserZoom, .browserControl:
-                return try await handleBrowser(request, isTool: isTool)
+                .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer:
+                return try await handleBrowser(request, isTool: isTool, connection: connection, isRemote: isRemote)
             case .agentPrompt(let params):
                 try await manager.prompt(params)
                 return .accepted
@@ -427,7 +428,7 @@ public struct RequestHandler: RequestHandling {
 
     /// Browser host tab requests (#319). A tool (scoped) connection is the agent (`allowsBrowser` let only
     /// navigate/back/forward/reload of its own session's tabs through); every other connection is the person.
-    private func handleBrowserLive(_ request: Request, isTool: Bool) async throws -> Response {
+    private func handleBrowserLive(_ request: Request, isTool: Bool, connection: UUID?, isRemote: Bool) async throws -> Response {
         guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
         let origin: BrowserNavigationOrigin = isTool ? .agent : .person
         switch request {
@@ -439,6 +440,12 @@ public struct RequestHandler: RequestHandling {
         case .browserInput(let params): try await browser.input(params)
         case .browserZoom(let params): try await browser.zoom(params)
         case .browserControl(let target): try await browser.control(target)
+        case .browserViewerAttach(let params):
+            guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
+            try await browser.attachViewer(params, connection: connection)
+        case .browserNativeAnswer(let params):
+            guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
+            try await browser.answerNative(params, connection: connection)
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a browser tab request"))
         }
         return .accepted
@@ -446,7 +453,7 @@ public struct RequestHandler: RequestHandling {
 
     /// `browser.*` requests (`route` hands over only those): open/update here, the live tab requests to
     /// `handleBrowserLive`. Remote connections reach here only under the tab's session topic (`browserRefusal`).
-    private func handleBrowser(_ request: Request, isTool: Bool) async throws -> Response {
+    private func handleBrowser(_ request: Request, isTool: Bool, connection: UUID?, isRemote: Bool) async throws -> Response {
         switch request {
         case .browserOpen(let params):
             return .browserTab(try await manager.openBrowser(params))
@@ -454,8 +461,14 @@ public struct RequestHandler: RequestHandling {
             try await manager.updateBrowser(params)
             return .accepted
         default:
-            return try await handleBrowserLive(request, isTool: isTool)
+            return try await handleBrowserLive(request, isTool: isTool, connection: connection, isRemote: isRemote)
         }
+    }
+
+    /// #344: native UI goes to a viewer on this Mac (a remote viewer would name files of another machine). Also refused for
+    /// remote connections before any handler (`DaemonServer.browserRefusal`).
+    static func localViewersOnly(_ request: Request) -> ProtocolError {
+        ProtocolError(code: .invalidRequest, message: "\(request.method) is for a viewer on this Mac")
     }
 
     /// `project.iconCandidates`: the project's images that could be its icon (`IconCandidateFinder`), on demand.

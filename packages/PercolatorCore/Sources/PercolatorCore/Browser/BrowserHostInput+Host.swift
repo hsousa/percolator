@@ -29,8 +29,8 @@ extension BrowserViewerKind {
     /// Largest |coordinate| a caret rect may carry (host `kMaxScreenCoord`).
     static let maxCoordinate = 1_000_000.0
 
-    /// The viewer event for a host `cursor{type}`, `text{sel,marked,rect}` or `key.unhandled{code,chars,mods}` (#323);
-    /// nil for any other event or a malformed payload (dropped, never forwarded).
+    /// The viewer event for a host `cursor{type}`, `text{sel,marked,rect}` or `key.unhandled{code,chars,mods}` (#323),
+    /// menu/file/permission/native.cancelled (#344); nil for any other event or a malformed payload (dropped, never forwarded).
     init?(hostEvent event: BrowserHostEvent) {
         switch event.event {
         case BrowserHostEventName.cursor:
@@ -44,6 +44,18 @@ extension BrowserViewerKind {
         case BrowserHostEventName.keyUnhandled:
             guard let key = BrowserHostKeyUnhandled(event: event), key.chars.utf8.count <= BrowserHostInput.maxCharsBytes else { return nil }
             self = .keyUnhandled(key)
+        case BrowserHostEventName.menu:
+            guard let menu = Self.menu(event.data) else { return nil }
+            self = .menu(menu)
+        case BrowserHostEventName.file:
+            guard let chooser = Self.fileChooser(event.data) else { return nil }
+            self = .fileChooser(chooser)
+        case BrowserHostEventName.permission:
+            guard let permission = Self.permission(event.data) else { return nil }
+            self = .permission(permission)
+        case BrowserHostEventName.nativeCancelled:
+            guard let id = Self.nativeID(event.data["id"]) else { return nil }
+            self = .nativeCancelled(id)
         default:
             return nil
         }
@@ -76,4 +88,118 @@ extension BrowserViewerKind {
     }
 
     private static func isDigit(_ byte: UInt8) -> Bool { byte >= 0x30 && byte <= 0x39 }
+}
+
+extension BrowserHostRequest {
+    /// `answer{id, index|paths|allow}` (#344) for an answer the daemon validated. Paths travel as JSON text.
+    static func answer(tab: String, id: Int, _ answer: BrowserNativeAnswer) -> BrowserHostRequest {
+        var args = ["id": String(id)]
+        switch answer {
+        case .index(let index):
+            args["index"] = String(index)
+        case .paths(let paths):
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .withoutEscapingSlashes
+            args["paths"] = String(decoding: (try? encoder.encode(paths)) ?? Data("[]".utf8), as: UTF8.self)
+        case .allow(let allow):
+            args["allow"] = allow ? "true" : "false"
+        case .dismiss:
+            args["dismiss"] = "true"
+        }
+        return BrowserHostRequest(op: BrowserHostOp.answer, tab: tab, args: args)
+    }
+}
+
+extension BrowserViewerKind {
+    /// Host limits (`native_ui.h`) with room for the host's "…" clipping marks. Past any of them the event is dropped.
+    static let maxMenuItems = 500
+    static let maxTitleBytes = 1024
+    static let maxExtensions = 64
+    static let maxKinds = 32
+    static let maxOriginBytes = 16 << 10
+
+    /// The request id a host native event carries: 1...Int.max, plain digits, no leading zero.
+    static func nativeID(_ text: String?) -> Int? {
+        guard let text, (1...19).contains(text.utf8.count), text.utf8.allSatisfy(isDigit), text.first != "0",
+              let id = Int(text) else { return nil }
+        return id
+    }
+
+    /// The id of a native request kind (menu, file chooser, permission); nil for the others.
+    var nativeID: Int? {
+        switch self {
+        case .menu(let menu): menu.id
+        case .fileChooser(let chooser): chooser.id
+        case .permission(let permission): permission.id
+        default: nil
+        }
+    }
+
+    /// The menu item shape the host sends (`MenuItemsJson`).
+    private struct HostMenuItem: Decodable {
+        let cmd: Int
+        let title: String
+        let enabled: Bool
+        let checked: Bool
+        let sep: Bool
+    }
+
+    private static func number(_ text: String?) -> Double? {
+        guard let text, text.utf8.count <= 64, let value = Double(text), value.isFinite, abs(value) <= maxCoordinate else { return nil }
+        return value
+    }
+
+    private static func json<T: Decodable>(_ type: T.Type, _ text: String?) -> T? {
+        guard let text, text.utf8.count <= 1 << 20 else { return nil }
+        return try? JSONDecoder().decode(type, from: Data(text.utf8))
+    }
+
+    static func menu(_ data: [String: String]) -> BrowserMenu? {
+        guard let id = nativeID(data["id"]), let kind = data["kind"].flatMap(BrowserMenuKind.init(rawValue:)),
+              let x = number(data["x"]), let y = number(data["y"]),
+              let raw = json([HostMenuItem].self, data["items"]), !raw.isEmpty, raw.count <= maxMenuItems,
+              raw.allSatisfy({ $0.title.utf8.count <= maxTitleBytes }) else { return nil }
+        var menu = BrowserMenu(id: id, kind: kind, x: x, y: y,
+                               items: raw.map { BrowserMenuItem(title: $0.title, enabled: $0.enabled, checked: $0.checked, separator: $0.sep) })
+        guard kind == .select else { return menu }
+        guard let w = number(data["w"]), let h = number(data["h"]), w >= 0, h >= 0 else { return nil }
+        menu.w = w
+        menu.h = h
+        if let raw = data["font"] {
+            guard let size = number(raw), (1...200).contains(size) else { return nil }
+            menu.fontSize = size
+        }
+        if let raw = data["selected"] {
+            guard (1...4).contains(raw.utf8.count), raw.utf8.allSatisfy(isDigit), let index = Int(raw), index < menu.items.count else { return nil }
+            menu.selected = index
+        }
+        return menu
+    }
+
+    static func fileChooser(_ data: [String: String]) -> BrowserFileChooser? {
+        guard let id = nativeID(data["id"]), let mode = data["mode"].flatMap(BrowserFileMode.init(rawValue:)),
+              let extensions = json([String].self, data["exts"]), extensions.count <= maxExtensions,
+              extensions.allSatisfy(isExtension) else { return nil }
+        let title = data["title"], name = data["default"]
+        guard (title?.utf8.count ?? 0) <= maxTitleBytes, (name?.utf8.count ?? 0) <= maxTitleBytes, name?.contains("/") != true else { return nil }
+        return BrowserFileChooser(id: id, mode: mode, title: title, defaultName: name, extensions: extensions)
+    }
+
+    static func permission(_ data: [String: String]) -> BrowserPermission? {
+        guard let id = nativeID(data["id"]), let origin = data["origin"], !origin.isEmpty, origin.utf8.count <= maxOriginBytes,
+              let kinds = json([String].self, data["kinds"]), !kinds.isEmpty, kinds.count <= maxKinds,
+              kinds.allSatisfy(isKindName) else { return nil }
+        return BrowserPermission(id: id, origin: origin, kinds: kinds)
+    }
+
+    /// 1...16 of [a-z0-9+_-.], not starting with "." (host `NormalizeExtensions`).
+    private static func isExtension(_ text: String) -> Bool {
+        (1...16).contains(text.utf8.count) && text.first != "."
+            && text.utf8.allSatisfy { isDigit($0) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2B || $0 == 0x5F || $0 == 0x2D || $0 == 0x2E }
+    }
+
+    /// 1...64 of [a-z-] (host `PromptPermissionKinds` names).
+    private static func isKindName(_ text: String) -> Bool {
+        (1...64).contains(text.utf8.count) && text.utf8.allSatisfy { ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D }
+    }
 }

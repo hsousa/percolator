@@ -416,4 +416,28 @@ std::string FormatEvent(const std::string& event, const std::string& tab,
   return out;
 }
 
+std::string JsonQuote(std::string_view s) {
+  std::string out;
+  AppendString(out, s);
+  return out;
+}
+
+bool ParseStringArray(const std::string& json, size_t max_items, size_t max_item_bytes, std::vector<std::string>* out) {
+  if (json.size() > kMaxLine) return false;
+  Reader reader(json);
+  std::vector<std::string> items;
+  if (!reader.Consume('[')) return false;
+  if (!reader.Consume(']')) {
+    do {
+      std::string s;
+      if (items.size() >= max_items || !reader.String(&s) || s.size() > max_item_bytes) return false;
+      items.push_back(std::move(s));
+    } while (reader.Consume(','));
+    if (!reader.Consume(']')) return false;
+  }
+  if (!reader.AtEnd()) return false;
+  *out = std::move(items);
+  return true;
+}
+
 }  // namespace pbh

@@ -277,4 +277,32 @@ import PercolatorProtocol
         #expect(store.topicHolds.isEmpty)
         await store.stop()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func viewerAttachAndAnswersSendTheirRequests() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let tab = BrowserTabID(host: Fixtures.host, local: "b")
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { _ in .accepted }
+        #expect(store.linkGeneration == 1)
+        try await store.setBrowserViewer(tab, attached: true)
+        let answer = BrowserNativeAnswerParams(tabID: tab, id: 3, answer: .paths([]))
+        try await store.answerBrowserNative(answer)
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") }
+            == [.browserViewerAttach(BrowserViewerAttachParams(tabID: tab, attached: true)), .browserNativeAnswer(answer)])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func eachNewLinkBumpsTheGeneration() async throws {
+        let connector = ScriptedConnector()
+        connector.enqueue(ScriptedLink(welcome: Fixtures.welcome(projects: []), responder: { _ in .accepted }))
+        connector.enqueue(ScriptedLink(welcome: Fixtures.welcome(projects: []), responder: { _ in .accepted }))
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.linkGeneration == 1 }
+        await store.restart()
+        await waitUntil { store.linkGeneration == 2 }
+        await store.stop()
+    }
 }

@@ -1,9 +1,10 @@
 // Tabs (#322, ported from spike #315 host.mm): pbh::TabManager for real.
 //
 // One windowed Alloy browser per tab, a child of an invisible borderless PBHShadowWindow (alpha 0, ignores the mouse,
-// sharingType none, ordered back only, never key/main). What a viewer shows is Chromium's own GPU-process CAContext:
-// Chromium already displays it in our window through a CALayerHost, so the manager polls each window's layer tree
-// (30 Hz) and emits `ctx{id,scale}` whenever the context id or backing scale changes.
+// sharingType none, ordered back only, never key/main, parked off every display without a viewer). What a viewer
+// shows is Chromium's own GPU-process CAContext: Chromium already displays it in our window through a CALayerHost, so
+// the manager polls each window's layer tree (30 Hz) and emits `ctx{id,scale}` whenever the context id or backing
+// scale changes.
 //
 // Ops (args are strings; numbers as decimal text; booleans "true"/"false"):
 //   tab.create{id,url,w,h[,origin]}  reply {w,h} (adjusted size, points)
@@ -15,14 +16,17 @@
 //   zoom{level}  (Chromium zoom level, 0 = 100 %, |level| <= 10)
 //   screencast{on[,quality][,maxw,maxh][,bitrate][,label]} | screencast{keyframe:"true"} | screencast{} (stats)
 //   cdp{m}  m = {"method":…[,"params":{…}]} -> reply {m: {"result":…} | {"error":…}}
+//   viewer{attached}  reply {attached}  (#344: native UI to the viewer; without one the window is parked)
+//   answer{id, index|paths|allow}  reply {applied}  (unknown/answered/expired id: applied false)
 // Events: ctx, title{title}, url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
-//   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code} (+ PageClient's popup,
-//   dialog, download.cancelled).
+//   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code},
+//   menu, file, permission, native.cancelled (#344) (+ PageClient's popup, dialog, download.cancelled).
 // Ops naming a tab whose browser does not exist yet (CreateBrowser is asynchronous) wait for it, in order.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -41,10 +45,13 @@
 #include "host_app.h"
 #include "log.h"
 #include "nav_policy.h"
+#include "native_ui.h"
 #include "page_rules.h"
 #include "policy.h"
 #include "rate_limiter.h"
 #import "shadow_window.h"
+#import "select_hook.h"
+#import "window_guard.h"
 #include "tab_manager.h"
 
 #pragma mark - Scroll event window
@@ -392,6 +399,45 @@ struct PendingOp {
   ReplyFn reply;  // answered with unknownTab if the tab closes first (null: already answered)
 };
 
+// One open native UI request of a tab (#344): what was sent and how to answer or refuse it.
+struct NativeRequest {
+  NativeKind kind = NativeKind::Menu;
+  std::vector<MenuItem> items;  // menus: as sent (answer index -> cmd or popup item)
+  FileMode mode = FileMode::Open;
+  CefRefPtr<CefRunContextMenuCallback> menu;
+  id selectRunner = nil;  // <select>: the runner; the hook holds the popup until SelectEnd
+  CefRefPtr<CefFileDialogCallback> file;
+  CefRefPtr<CefPermissionPromptCallback> prompt;
+  uint64_t promptID = 0;
+  CefRefPtr<CefMediaAccessCallback> media;
+  uint32_t mediaBits = 0;
+};
+
+// Policy answer (also the `dismiss` answer): menu dismissed / held <select> ended with nothing chosen, chooser
+// cancelled, permission dismissed.
+void Refuse(NativeRequest& r) {
+  switch (r.kind) {
+    case NativeKind::Menu:
+      if (r.menu) r.menu->Cancel();
+      else SelectEnd(r.selectRunner, -1);
+      break;
+    case NativeKind::File:
+      if (r.file) r.file->Cancel();
+      break;
+    case NativeKind::Permission:
+      // Dismissed, not denied: a DENY is stored for the origin (measured CEF 156: no later prompt ever reaches the
+      // host), so a policy refusal would block the viewer's own prompt later.
+      if (r.prompt) r.prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
+      if (r.media) r.media->Cancel();
+      break;
+  }
+}
+
+bool RunSelectPopup(NSView* view, NSMenu* menu, id runner, NSRect bounds, int selected, double font_size);
+void SelectPopupEnded(id runner, HoldExit why);
+bool IsHostTabWindow(NSWindow* window);
+NSPoint ParkedOriginFor(NSSize size);
+
 struct Tab final : PageObserver {
   TabManagerImpl* mgr = nullptr;
   std::string id;
@@ -407,6 +453,11 @@ struct Tab final : PageObserver {
   PBHDevTools* devtools = nil;
   PBHScreencast* cast = nil;
   RateLimiter evalLimiter{kEvalBurst, kEvalPerSecond};  // Runtime.evaluate / callFunctionOn (CdpGate)
+  std::map<uint64_t, NativeRequest> native;  // #344: open requests by broker id
+  // The pane's place (geometry x/y/below) while a viewer is attached; without one the window is parked.
+  bool hasViewerOrigin = false;
+  NSPoint viewerOrigin = NSZeroPoint;
+  NSInteger viewerBelow = 0;
 
   // PageObserver
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override;
@@ -420,6 +471,26 @@ struct Tab final : PageObserver {
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t status, int code,
                                  const CefString& error) override;
   void OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& url, Verdict v, bool redirect) override;
+  bool RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model,
+                      CefRefPtr<CefRunContextMenuCallback> callback) override;
+  bool OnFileDialog(CefRefPtr<CefBrowser>, FileMode mode, const std::string& title, const std::string& default_path,
+                    const std::vector<std::string>& filters, const std::vector<std::string>& extensions,
+                    CefRefPtr<CefFileDialogCallback> callback) override;
+  bool OnPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t prompt_id, const std::string& origin, uint32_t bits,
+                          CefRefPtr<CefPermissionPromptCallback> callback) override;
+  bool OnMediaAccess(CefRefPtr<CefBrowser>, const std::string& origin, uint32_t bits,
+                     CefRefPtr<CefMediaAccessCallback> callback) override;
+  void OnPermissionDismissed(CefRefPtr<CefBrowser>, uint64_t prompt_id) override;
+  bool RunSelect(NSView* view, NSMenu* menu, ::id runner, NSRect bounds, int selected, double font_size);
+  // The hook ended the hold of `runner` (any exit): a request still open for it is dropped + native.cancelled.
+  bool ForgetSelect(::id runner);  // ::id: inside Tab the name id is the std::string member
+  // Registers + emits; false = policy (no viewer, stacked, a second hold, cap, rate-dropped): the caller refuses with its
+  // callback. holds: the request is a <select> the hook will hold (one per host, broker rule).
+  bool Offer(NativeKind kind, const char* event, NativeRequest request, const std::function<NativeArgs(uint64_t)>& data,
+             bool holds = false);
+  void Answer(uint64_t nid, const NativeAnswer* answer);  // nullptr = refuse
+  void Cancel(const std::vector<NativePending>& gone, bool notify);
+  void Place();  // parked (no viewer) or at the viewer's pane
 
   void Emit(const char* event, const StringMap& data);
   // false: the wait queue is full (reply kCodeBusy instead of WhenReady).
@@ -452,9 +523,55 @@ struct Tab final : PageObserver {
 
 class TabManagerImpl final : public TabManager {
  public:
-  explicit TabManagerImpl(EventSink* sink) : sink_(sink) { gManager = this; }
+  TabManagerImpl(EventSink* sink, double native_timeout) : sink_(sink), broker_(native_timeout) {
+    gManager = this;
+    // Displays added, removed or moved: parked windows must stay off all of them.
+    screens_ = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                               object:nil
+                                                                queue:NSOperationQueue.mainQueue
+                                                           usingBlock:^(NSNotification*) {
+                                                             for (auto& [id, t] : tabs_) {
+                                                               if (!broker_.ViewerAttached(id)) t->Place();
+                                                             }
+                                                           }];
+  }
 
   EventSink* sink() { return sink_; }
+  NativeUiBroker& broker() { return broker_; }
+
+  // An origin for a w x h window meeting no display (native_ui.h ParkedFrame).
+  NSPoint Parked(double w, double h) {
+    std::vector<NativeRect> screens;
+    for (NSScreen* s in NSScreen.screens) {
+      screens.push_back({s.frame.origin.x, s.frame.origin.y, s.frame.size.width, s.frame.size.height});
+    }
+    NativeRect f = ParkedFrame(screens, w, h);
+    return NSMakePoint(f.x, f.y);
+  }
+
+  // One timer for the earliest native deadline; expired requests are refused + reported (native.cancelled).
+  void ArmNativeTimer() {
+    [native_timer_ invalidate];
+    native_timer_ = nil;
+    double due = broker_.NextDeadline();
+    if (due < 0 || quitting_) return;
+    native_timer_ = [NSTimer scheduledTimerWithTimeInterval:std::max(0.0, due - gNowSeconds()) + 0.01
+                                                    repeats:NO
+                                                      block:^(NSTimer*) {
+                                                        native_timer_ = nil;
+                                                        for (const NativePending& p : broker_.Expire(gNowSeconds())) {
+                                                          auto it = tabs_.find(p.tab);
+                                                          if (it != tabs_.end()) it->second->Cancel({p}, true);
+                                                        }
+                                                        ArmNativeTimer();
+                                                      }];
+  }
+
+  void ForgetSelect(id runner) {
+    for (auto& [key, t] : tabs_) {
+      if (t->ForgetSelect(runner)) return;
+    }
+  }
 
   void Handle(const Request& req, ReplyFn reply) override {
     if (req.op == "tab.create") return Create(req, std::move(reply));
@@ -471,9 +588,12 @@ class TabManagerImpl final : public TabManager {
       tabs_.erase(it);
       Tab* raw = owned.get();
       closing_[raw] = std::move(owned);
+      raw->Cancel(broker_.TabClosed(raw->id), false);
       raw->Close();
       return reply(OpReply::Ok());
     }
+    if (req.op == "viewer") return Viewer(t, a, std::move(reply));
+    if (req.op == "answer") return AnswerOp(t, a, std::move(reply));
     if (req.op == "nav") return Nav(t, a, std::move(reply));
     if (req.op == "back" || req.op == "forward" || req.op == "reload") return History(t, req.op, a, std::move(reply));
     if (req.op == "geometry") return Geometry(t, a, std::move(reply));
@@ -491,6 +611,17 @@ class TabManagerImpl final : public TabManager {
   }
 
   void CloseAll() override {
+    for (const NativePending& p : broker_.Disconnect()) {
+      auto it = tabs_.find(p.tab);
+      if (it != tabs_.end()) it->second->Cancel({p}, false);
+    }
+    // A held <select> must end before any browser closes: the outer message loop only runs again once the hook's
+    // nested loop returns (spike: SIGTERM while held left only through the 5 s hard _exit). SelectEndAll only flags the
+    // hold (SelectHold::EndAll); the nested loop sees it on its next slice (<= 50 ms) and returns with nothing chosen.
+    // Covers a hold whose request is already gone.
+    SelectEndAll();
+    [native_timer_ invalidate];
+    native_timer_ = nil;
     quitting_ = true;
     [poller_ invalidate];
     poller_ = nil;
@@ -512,7 +643,11 @@ class TabManagerImpl final : public TabManager {
             {"resources_blocked", std::to_string(blocked)},
             {"cdp_audited", std::to_string(cdp_audited_)},
             {"cdp_rate_limited", std::to_string(cdp_rate_limited_)},
-            {"input_refused", std::to_string(input_refused_)}};
+            {"input_refused", std::to_string(input_refused_)},
+            {"native_pending", std::to_string(broker_.pending_count())},
+            {"select_hook", SelectHookInstalled() ? "1" : "0"},
+            {"select_held", SelectHeld() ? "1" : "0"},
+            {"windows_suppressed", std::to_string(WindowsSuppressed())}};
   }
 
   // OnBeforeClose: the browser is gone; the Tab is freed on the next turn (its PageClient is still in a callback).
@@ -530,6 +665,7 @@ class TabManagerImpl final : public TabManager {
       it = closing_.find(t);
       if (it == closing_.end()) return;
     }
+    t->Cancel(broker_.TabClosed(t->id), false);
     std::shared_ptr<Tab> doomed(std::move(it->second));
     closing_.erase(it);
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -557,6 +693,10 @@ class TabManagerImpl final : public TabManager {
 
  private:
   void Create(const Request& req, ReplyFn reply) {
+    static bool hooked = InstallSelectHook(&RunSelectPopup, &SelectPopupEnded, broker_.timeout() + kHoldGrace);
+    (void)hooked;
+    static bool guarded = InstallWindowGuard(&IsHostTabWindow, &ParkedOriginFor);
+    (void)guarded;
     const StringMap& a = req.args;
     std::string id = Arg(a, "id") ? *Arg(a, "id") : req.tab;
     if (id.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "tab.create needs an id"));
@@ -583,7 +723,8 @@ class TabManagerImpl final : public TabManager {
     auto t = std::make_unique<Tab>();
     t->mgr = this;
     t->id = id;
-    PBHShadowWindow* win = [[PBHShadowWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
+    NSPoint parked = Parked(w, h);
+    PBHShadowWindow* win = [[PBHShadowWindow alloc] initWithContentRect:NSMakeRect(parked.x, parked.y, w, h)
                                                               styleMask:NSWindowStyleMaskBorderless
                                                                 backing:NSBackingStoreBuffered
                                                                   defer:NO];
@@ -594,6 +735,7 @@ class TabManagerImpl final : public TabManager {
     win.opaque = NO;
     win.sharingType = NSWindowSharingNone;
     win.excludedFromWindowsMenu = YES;
+    [win setAccessibilityElement:NO];
     win.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
                              NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllSpaces;
     win.contentView.wantsLayer = YES;
@@ -654,12 +796,17 @@ class TabManagerImpl final : public TabManager {
     double w = EvenPoints(g->w, g->scale);
     double h = EvenPoints(g->h, g->scale);
     NSRect f = t->window.frame;
-    // Screen origin optional (bottom-left, points).
-    NSPoint o = g->has_origin ? NSMakePoint(std::round(g->x), std::round(g->y)) : f.origin;
-    [t->window setFrame:NSMakeRect(o.x, o.y, w, h) display:NO];
-    if (g->has_below && g->below > 0) {
-      [t->window orderWindow:NSWindowBelow relativeTo:static_cast<NSInteger>(g->below)];
+    // Screen origin optional (bottom-left, points), kept for the viewer; without a viewer the window stays parked off
+    // every display (#344).
+    if (g->has_origin) {
+      t->hasViewerOrigin = true;
+      t->viewerOrigin = NSMakePoint(std::round(g->x), std::round(g->y));
     }
+    if (g->has_below && g->below > 0) t->viewerBelow = static_cast<NSInteger>(g->below);
+    bool viewed = broker_.ViewerAttached(t->id);
+    NSPoint o = !viewed ? Parked(w, h) : (t->hasViewerOrigin ? t->viewerOrigin : f.origin);
+    [t->window setFrame:NSMakeRect(o.x, o.y, w, h) display:NO];
+    if (viewed && g->has_below && g->below > 0) [t->window orderWindow:NSWindowBelow relativeTo:t->viewerBelow];
     if (t->browser) t->browser->GetHost()->WasResized();
     t->PollLayer();
     [t->cast resize:t->Pixels()];
@@ -673,6 +820,32 @@ class TabManagerImpl final : public TabManager {
     if (!t->CanQueue()) return reply(OpReply::Error(kCodeBusy, "too many ops before the page exists"));
     t->WhenReady(nullptr, [t, level] { t->browser->GetHost()->SetZoomLevel(level); });
     reply(OpReply::Ok());
+  }
+
+  void Viewer(Tab* t, const StringMap& a, ReplyFn reply) {
+    std::optional<bool> on = ViewerArg(a);
+    if (!on) return reply(OpReply::Error(kCodeInvalidRequest, "viewer needs attached (true|false)"));
+    t->Cancel(broker_.SetViewer(t->id, *on), true);
+    t->Place();
+    Log("tab %s: viewer %s", t->id.c_str(), *on ? "attached" : "detached");
+    reply(OpReply::Ok({{"attached", *on ? "true" : "false"}}));
+  }
+
+  void AnswerOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    std::optional<uint64_t> nid = NativeIdArg(a);
+    if (!nid) return reply(OpReply::Error(kCodeInvalidRequest, "answer needs id"));
+    std::optional<NativePending> p = broker_.Peek(t->id, *nid);
+    auto it = t->native.find(*nid);
+    if (!p || it == t->native.end()) {
+      // Unknown, answered, cancelled or expired (the viewer may race a timeout): ignored.
+      if (p) broker_.Take(t->id, *nid);
+      return reply(OpReply::Ok({{"applied", "false"}}));
+    }
+    std::optional<NativeAnswer> answer = ParseNativeAnswer(p->kind, it->second.mode, it->second.items.size(), a);
+    if (!answer) return reply(OpReply::Error(kCodeInvalidRequest, "answer does not fit the request"));
+    broker_.Take(t->id, *nid);
+    t->Answer(*nid, &*answer);
+    reply(OpReply::Ok({{"applied", "true"}}));
   }
 
   void Screencast(Tab* t, const StringMap& a, ReplyFn reply) {
@@ -817,11 +990,14 @@ class TabManagerImpl final : public TabManager {
   }
 
   EventSink* sink_;
+  NativeUiBroker broker_;
   uint64_t cdp_audited_ = 0, cdp_rate_limited_ = 0, input_refused_ = 0;  // stats
   std::map<std::string, std::unique_ptr<Tab>> tabs_;
   std::map<Tab*, std::unique_ptr<Tab>> closing_;  // destroyed, waiting for OnBeforeClose
   NSTimer* poller_ = nil;
   bool quitting_ = false;
+  NSTimer* native_timer_ = nil;
+  id screens_ = nil;
 };
 
 #pragma mark - Tab implementation
@@ -877,6 +1053,8 @@ void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
   [window orderOut:nil];
   [window close];
   window = nil;
+  for (auto& [nid, r] : native) Refuse(r);  // #344: anything still open (normally ended by tab.destroy)
+  native.clear();
   mgr->Closed(this);
 }
 
@@ -949,6 +1127,7 @@ bool Tab::OnKeyEvent(CefRefPtr<CefBrowser> b, const CefKeyEvent& event, CefEvent
 void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t status, int code,
                                     const CefString&) {
   if (closing) return;
+  Cancel(mgr->broker().CancelTab(id), true);  // #344: the page is gone
   // The daemon drops the tab's context on a crash; the next poll must re-emit ctx even if Chromium kept the id
   // (measured CEF 156: a new id after crash + reload, so this is defensive).
   lastCtx = 0;
@@ -963,6 +1142,187 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
 
 void Tab::OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& url, Verdict v, bool redirect) {
   if (!closing) Emit("nav.blocked", {{"url", ClipEventUrl(url)},{"reason", VerdictReason(v)}, {"redirect", redirect ? "true" : "false"}});
+}
+
+bool Tab::Offer(NativeKind kind, const char* event, NativeRequest request, const std::function<NativeArgs(uint64_t)>& data,
+                bool holds) {
+  if (closing) return false;
+  NativeBegin b = mgr->broker().Begin(id, kind, gNowSeconds(), holds);
+  Cancel(b.superseded, true);
+  if (!b.send) {
+    Log("tab %s: %s answered by policy (no viewer, stacked, a second hold or the cap)", id.c_str(), event);
+    return false;
+  }
+  native[b.id] = std::move(request);
+  if (!mgr->sink()->Emit(event, id, data(b.id))) {
+    // Dropped by the rate limit: never left pending; the caller answers by policy.
+    mgr->broker().Take(id, b.id);
+    native.erase(b.id);
+    Log("tab %s: %s dropped (rate), answered by policy", id.c_str(), event);
+    return false;
+  }
+  mgr->ArmNativeTimer();
+  return true;
+}
+
+void Tab::Answer(uint64_t nid, const NativeAnswer* a) {
+  auto it = native.find(nid);
+  if (it == native.end()) return;
+  NativeRequest r = std::move(it->second);
+  native.erase(it);
+  Log("tab %s: native request %llu %s", id.c_str(), static_cast<unsigned long long>(nid), a ? "answered" : "refused");
+  if (!a || a->dismiss) return Refuse(r);
+  switch (r.kind) {
+    case NativeKind::Menu: {
+      std::optional<int> choice = MenuChoice(r.items, a->index);
+      if (r.menu) {
+        if (choice) r.menu->Continue(*choice, EVENTFLAG_NONE);
+        else r.menu->Cancel();
+      } else {
+        SelectEnd(r.selectRunner, choice ? *choice : -1);  // the hook applies it, then returns
+      }
+      break;
+    }
+    case NativeKind::File: {
+      if (a->paths.empty()) {
+        r.file->Cancel();
+        break;
+      }
+      std::vector<CefString> paths;
+      for (const std::string& p : a->paths) paths.emplace_back(p);
+      r.file->Continue(paths);
+      break;
+    }
+    case NativeKind::Permission:
+      if (r.prompt) r.prompt->Continue(a->allow ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY);
+      if (r.media) {
+        if (a->allow) r.media->Continue(r.mediaBits);
+        else r.media->Cancel();
+      }
+      break;
+  }
+}
+
+void Tab::Cancel(const std::vector<NativePending>& gone, bool notify) {
+  for (const NativePending& p : gone) {
+    Answer(p.id, nullptr);
+    if (notify) Emit(kEventNativeCancelled, CancelledEvent(p.id));
+  }
+}
+
+void Tab::Place() {
+  if (!window) return;
+  NSRect f = window.frame;
+  if (mgr->broker().ViewerAttached(id)) {
+    if (hasViewerOrigin) [window setFrameOrigin:viewerOrigin];
+    if (viewerBelow > 0) [window orderWindow:NSWindowBelow relativeTo:viewerBelow];
+  } else {
+    [window setFrameOrigin:mgr->Parked(f.size.width, f.size.height)];
+    [window orderBack:nil];
+  }
+}
+
+bool Tab::RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model,
+                         CefRefPtr<CefRunContextMenuCallback> callback) {
+  std::vector<RawMenuItem> raw;
+  for (size_t i = 0; i < model->GetCount(); i++) {
+    cef_menu_item_type_t type = model->GetTypeAt(i);
+    RawMenuType t = type == MENUITEMTYPE_COMMAND     ? RawMenuType::Command
+                    : type == MENUITEMTYPE_CHECK     ? RawMenuType::Check
+                    : type == MENUITEMTYPE_RADIO     ? RawMenuType::Radio
+                    : type == MENUITEMTYPE_SEPARATOR ? RawMenuType::Separator
+                    : type == MENUITEMTYPE_SUBMENU   ? RawMenuType::Submenu
+                                                     : RawMenuType::Other;
+    raw.push_back({t, model->GetCommandIdAt(i), Str(model->GetLabelAt(i)), model->IsVisibleAt(i), model->IsEnabledAt(i),
+                   model->IsCheckedAt(i)});
+  }
+  std::vector<MenuItem> items = FlattenContextMenu(raw);
+  if (items.empty()) return false;
+  NativeRequest r;
+  r.kind = NativeKind::Menu;
+  r.items = items;
+  r.menu = callback;
+  int x = params->GetXCoord(), y = params->GetYCoord();
+  return Offer(NativeKind::Menu, kEventMenu, std::move(r), [&](uint64_t nid) { return ContextMenuEvent(nid, x, y, items); });
+}
+
+bool Tab::RunSelect(NSView* view, NSMenu* menu, ::id runner, NSRect bounds, int selected, double font_size) {
+  if (!window || closing) return false;
+  NSRect r = [view convertRect:bounds toView:nil];
+  NativeRect pane = FlipToTopLeft({r.origin.x, r.origin.y, r.size.width, r.size.height}, window.contentView.bounds.size.height);
+  std::vector<RawMenuItem> raw;
+  int index = 0;
+  for (NSMenuItem* item in menu.itemArray) {
+    raw.push_back({item.separatorItem ? RawMenuType::Separator : RawMenuType::Command, index++, Std(item.title ?: @""),
+                   !item.hidden, item.enabled, item.state == NSControlStateValueOn});
+  }
+  std::vector<MenuItem> items = SelectMenuItems(raw);
+  if (items.empty()) return false;
+  NativeRequest req;
+  req.kind = NativeKind::Menu;
+  req.items = items;
+  req.selectRunner = runner;
+  return Offer(NativeKind::Menu, kEventMenu, std::move(req),
+               [&](uint64_t nid) { return SelectMenuEvent(nid, pane, font_size, selected, items); }, /*holds=*/true);
+}
+
+bool Tab::ForgetSelect(::id runner) {
+  for (auto& [nid, r] : native) {
+    if (r.kind != NativeKind::Menu || r.menu || r.selectRunner != runner) continue;
+    uint64_t gone = nid;
+    native.erase(gone);
+    mgr->broker().Take(id, gone);
+    Log("tab %s: held select %llu ended without an answer", id.c_str(), static_cast<unsigned long long>(gone));
+    Emit(kEventNativeCancelled, CancelledEvent(gone));
+    return true;
+  }
+  return false;
+}
+
+bool Tab::OnFileDialog(CefRefPtr<CefBrowser>, FileMode mode, const std::string& title, const std::string& default_path,
+                       const std::vector<std::string>& filters, const std::vector<std::string>& extensions,
+                       CefRefPtr<CefFileDialogCallback> callback) {
+  std::vector<std::string> exts = NormalizeExtensions(filters, extensions);
+  NativeRequest r;
+  r.kind = NativeKind::File;
+  r.mode = mode;
+  r.file = callback;
+  // The raw path: FileEvent keeps its file name only (DefaultFileName, applied once).
+  return Offer(NativeKind::File, kEventFile, std::move(r),
+               [&](uint64_t nid) { return FileEvent(nid, mode, title, default_path, exts); });
+}
+
+bool Tab::OnPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t prompt_id, const std::string& origin, uint32_t bits,
+                             CefRefPtr<CefPermissionPromptCallback> callback) {
+  std::vector<std::string> kinds = PromptPermissionKinds(bits);
+  if (kinds.empty()) return false;
+  NativeRequest r;
+  r.kind = NativeKind::Permission;
+  r.prompt = callback;
+  r.promptID = prompt_id;
+  return Offer(NativeKind::Permission, kEventPermission, std::move(r), [&](uint64_t nid) { return PermissionEvent(nid, origin, kinds); });
+}
+
+bool Tab::OnMediaAccess(CefRefPtr<CefBrowser>, const std::string& origin, uint32_t bits, CefRefPtr<CefMediaAccessCallback> callback) {
+  std::vector<std::string> kinds = MediaPermissionKinds(bits);
+  if (kinds.empty()) return false;
+  NativeRequest r;
+  r.kind = NativeKind::Permission;
+  r.media = callback;
+  r.mediaBits = bits;
+  return Offer(NativeKind::Permission, kEventPermission, std::move(r), [&](uint64_t nid) { return PermissionEvent(nid, origin, kinds); });
+}
+
+// Chromium ended a prompt we hold (navigation, close): nothing to answer, the viewer drops its UI.
+void Tab::OnPermissionDismissed(CefRefPtr<CefBrowser>, uint64_t prompt_id) {
+  for (auto& [nid, r] : native) {
+    if (r.kind != NativeKind::Permission || !r.prompt || r.promptID != prompt_id) continue;
+    uint64_t gone = nid;
+    native.erase(gone);
+    mgr->broker().Take(id, gone);
+    Emit(kEventNativeCancelled, CancelledEvent(gone));
+    return;
+  }
 }
 
 void Tab::PollLayer() {
@@ -1171,8 +1531,30 @@ void PushTextState(NSView<NSTextInputClient>* web) {
                                 Num(rc.size.height)}});
 }
 
+// select_hook.h handler: a tab window's <select> popup goes to its viewer; any other view is declined.
+bool RunSelectPopup(NSView* view, NSMenu* menu, id runner, NSRect bounds, int selected, double font_size) {
+  Tab* t = gManager ? gManager->TabForWindow(view.window) : nullptr;
+  if (!t) Log("select popup outside a tab window declined");
+  return t && t->RunSelect(view, menu, runner, bounds, selected, font_size);
+}
+
+// select_hook.h ended handler: after every hold (answered ones are already gone; ViewGone/Overdue/refused-start ones are
+// dropped and reported here).
+void SelectPopupEnded(id runner, HoldExit) {
+  if (gManager) gManager->ForgetSelect(runner);
+}
+
+// window_guard.h seams: tab windows pass; everything else ordered in is foreign.
+bool IsHostTabWindow(NSWindow* window) { return [window isKindOfClass:PBHShadowWindow.class]; }
+
+NSPoint ParkedOriginFor(NSSize size) {
+  return gManager ? gManager->Parked(size.width, size.height) : NSMakePoint(-100000, -100000);
+}
+
 }  // namespace
 
-std::unique_ptr<TabManager> MakeTabManager(EventSink* sink) { return std::make_unique<TabManagerImpl>(sink); }
+std::unique_ptr<TabManager> MakeTabManager(EventSink* sink, double native_timeout) {
+  return std::make_unique<TabManagerImpl>(sink, native_timeout);
+}
 
 }  // namespace pbh

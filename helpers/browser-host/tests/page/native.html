@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- Real-host native UI page (#344): select, file input, date/time/colour pickers, context area, permission triggers (fonts, geolocation), tall body for scroll. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Native UI Test</title>
+<style>
+  body { font: 16px -apple-system, sans-serif; margin: 0; }
+  #sel { position: absolute; left: 20px; top: 20px; width: 160px; font-size: 16px; }
+  #file { position: absolute; left: 20px; top: 80px; }
+  #date { position: absolute; left: 320px; top: 80px; }
+  #time { position: absolute; left: 480px; top: 80px; }
+  #color { position: absolute; left: 640px; top: 80px; }
+  #ctx { position: absolute; left: 0; top: 140px; width: 300px; height: 100px; background: #fc9; }
+  #tall { position: absolute; left: 0; top: 260px; width: 10px; height: 4000px; }
+</style>
+</head>
+<body>
+<select id="sel">
+  <option>alpha</option>
+  <optgroup label="group"><option>beta</option><option disabled>gamma</option></optgroup>
+  <option>delta</option>
+</select>
+<input id="file" type="file" accept=".png,image/jpeg">
+<input id="date" type="date">
+<input id="time" type="time">
+<input id="color" type="color">
+<div id="ctx">context area</div>
+<div id="tall"></div>
+<script>
+  let changes = 0, files = 'none', perm = 'none', mic = 'none', geo = 'none';
+  const sel = document.getElementById('sel');
+  sel.addEventListener('change', () => changes++);
+  const file = document.getElementById('file');
+  file.addEventListener('change', e => files = String(e.target.files.length));
+  file.addEventListener('cancel', () => files = 'cancel');
+  window.__select = () => JSON.stringify({value: sel.value, changes});
+  window.__files = () => files;
+  // Needs transient activation: evaluated with userGesture true.
+  // A denied local-fonts prompt resolves with no fonts (measured CEF 156), it does not reject.
+  window.__askFonts = () => {
+    perm = 'pending';
+    window.queryLocalFonts().then(f => perm = f.length ? 'granted' : 'denied:empty', e => perm = 'denied:' + e.name);
+    return 1;
+  };
+  // Deny-only in tests: an allowed geolocation would ask macOS for Location.
+  window.__askGeo = () => {
+    geo = 'pending';
+    navigator.geolocation.getCurrentPosition(() => geo = 'granted', e => geo = 'denied:' + e.code);
+    return 1;
+  };
+  window.__askMic = () => {
+    mic = 'pending';
+    navigator.mediaDevices.getUserMedia({audio: true}).then(() => mic = 'granted', e => mic = 'denied:' + e.name);
+    return 1;
+  };
+  window.__perm = () => perm;
+  window.__mic = () => mic;
+  window.__geo = () => geo;
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 // Tests for the host's small pure units: args.h (incl. ReadToken, LockInstance, tab op ranges: create w/h, geometry,
 // zoom, screencast), tab_manager.h TabLimitReached (17th tab), peer_verify.h (Team ID), page_rules.h, cdp_policy.h (incl.
 // CdpGate: refusal before rate limit, -32000), event_limiter.h, output_budget.h, nav_policy.h, rate_limiter.h,
-// input_policy.h, activity_counter.h.
+// input_policy.h, activity_counter.h, native_ui.h.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -24,9 +24,11 @@
 #include "../src/input_policy.h"
 #include "../src/launch_switches.h"
 #include "../src/nav_policy.h"
+#include "../src/native_ui.h"
 #include "../src/output_budget.h"
 #include "../src/page_rules.h"
 #include "../src/rate_limiter.h"
+#include "../src/protocol.h"
 #include "../src/tab_manager.h"
 #include "test_main.h"
 
@@ -40,6 +42,7 @@ void TestParseArgs() {
   const char* ok[] = {"host", "--socket", "/run/s.sock", "--profile=/p", "--log-net-log=/x", "--token-fd", "3"};
   CHECK(pbh::ParseArgs(7, ok, &a));
   CHECK(a.socket == "/run/s.sock" && a.profile == "/p" && a.token_fd == 3);
+  CHECK(a.native_timeout == 60);
   pbh::HostArgs e;
   const char* eq[] = {"host", "--socket=/s", "--profile=/p", "--token-fd=17"};
   CHECK(pbh::ParseArgs(4, eq, &e) && e.token_fd == 17);
@@ -67,6 +70,19 @@ void TestParseArgs() {
   const char* dangling_fd[] = {"host", "--socket=/s", "--profile=/p", "--token-fd"};
   CHECK(!pbh::ParseArgs(4, dangling_fd, &h));
   CHECK(pbh::kExitUsage == 64 && pbh::kExitLocked == 75);
+  // #344 test seam: --native-timeout 1...60 (only shortens the 60 s deadline); anything else = exit 64.
+  pbh::HostArgs n;
+  const char* timeout[] = {"host", "--socket=/s", "--profile=/p", "--token-fd=3", "--native-timeout", "3"};
+  CHECK(pbh::ParseArgs(6, timeout, &n) && n.native_timeout == 3);
+  pbh::HostArgs m;
+  const char* sixty[] = {"host", "--socket=/s", "--profile=/p", "--token-fd=3", "--native-timeout=60"};
+  CHECK(pbh::ParseArgs(5, sixty, &m) && m.native_timeout == 60);
+  for (const char* bad : {"--native-timeout=0", "--native-timeout=61", "--native-timeout=x", "--native-timeout=",
+                          "--native-timeout=100", "--native-timeout=-1", "--native-timeout=03"}) {
+    pbh::HostArgs b2;
+    const char* argv[] = {"host", "--socket=/s", "--profile=/p", "--token-fd=3", bad};
+    CHECK_CTX(!pbh::ParseArgs(5, argv, &b2), bad);
+  }
 }
 
 // A pipe holding `content`, write end closed (as the daemon does before spawning the host). Returns the read end.
@@ -775,6 +791,12 @@ void TestEventLimiter() {
   for (const char* e : {"ready", "ctx", "tab.crashed", "download.cancelled", "key.unhandled", "events.dropped"}) {
     CHECK_CTX(!pbh::EventLimiter::RuleFor(e).has_value(), e);
   }
+  // Emit's answer after a refusal: coalesced kinds are held (sent later), the rest dropped (native ones answered by
+  // policy); an unlimited event is never refused, so it reads dropped here.
+  for (const char* e : {"text", "cursor", "title", "url", "loading"}) CHECK_CTX(pbh::EventLimiter::RefusedButHeld(e), e);
+  for (const char* e : {"menu", "file", "permission", "dialog", "popup", "nav.blocked", "cdp", "ready", "bogus"}) {
+    CHECK_CTX(!pbh::EventLimiter::RefusedButHeld(e), e);
+  }
 }
 
 void TestOutputBudget() {
@@ -1064,6 +1086,406 @@ void TestActivityCounter() {
   CHECK_CTX(c.Removed() && ends == 2, "second release ends it again");
 }
 
+std::vector<uint64_t> Ids(const std::vector<pbh::NativePending>& v) {
+  std::vector<uint64_t> out;
+  for (const pbh::NativePending& p : v) out.push_back(p.id);
+  return out;
+}
+
+void TestNativeUiBroker() {
+  using K = pbh::NativeKind;
+  pbh::NativeUiBroker b;
+  double t = 100;
+  // No viewer: policy at once, no id spent.
+  pbh::NativeBegin r = b.Begin("t1", K::Menu, t);
+  CHECK(!r.send && r.id == 0 && r.superseded.empty());
+  CHECK(b.SetViewer("t1", true).empty());
+  CHECK(b.ViewerAttached("t1") && !b.ViewerAttached("t2"));
+  r = b.Begin("t1", K::Menu, t);
+  CHECK(r.send && r.id == 1);
+  // A second menu (context or select) supersedes the open one.
+  pbh::NativeBegin r2 = b.Begin("t1", K::Menu, t);
+  CHECK(r2.send && r2.id == 2 && Ids(r2.superseded) == std::vector<uint64_t>{1});
+  CHECK(!b.Take("t1", 1));
+  // One file chooser and one permission request per tab: a page cannot stack prompts.
+  pbh::NativeBegin f = b.Begin("t1", K::File, t);
+  CHECK(f.send && f.id == 3);
+  CHECK(!b.Begin("t1", K::File, t).send);
+  pbh::NativeBegin p = b.Begin("t1", K::Permission, t);
+  CHECK(p.send && p.id == 4);
+  CHECK(!b.Begin("t1", K::Permission, t).send);
+  CHECK(b.pending_count() == 3);
+  // Answers: another tab's id, unknown, duplicate.
+  CHECK(!b.Take("t2", 3) && !b.Peek("t2", 3));
+  CHECK(b.Peek("t1", 3) && b.Peek("t1", 3)->kind == K::File && b.pending_count() == 3);
+  CHECK(!b.Take("t1", 99));
+  CHECK(b.Take("t1", 3).has_value());
+  CHECK(!b.Take("t1", 3));
+  CHECK(b.Begin("t1", K::File, t).id == 5);
+  // Detach cancels the tab's requests only; ids keep growing.
+  b.SetViewer("t2", true);
+  CHECK(b.Begin("t2", K::Permission, t).id == 6);
+  CHECK(Ids(b.SetViewer("t1", false)) == (std::vector<uint64_t>{2, 4, 5}));
+  CHECK(!b.ViewerAttached("t1") && b.pending_count() == 1);
+  CHECK(b.SetViewer("t1", false).empty());
+  CHECK(!b.Begin("t1", K::Menu, t).send);
+  b.SetViewer("t1", true);
+  CHECK(b.Begin("t1", K::Menu, t).id == 7);
+  // Expiry at begin + timeout; late answers ignored.
+  CHECK(b.NextDeadline() == t + pbh::kNativeDeadline);
+  CHECK(b.Expire(t + 59.9).empty());
+  CHECK(Ids(b.Expire(t + 60)) == (std::vector<uint64_t>{6, 7}));
+  CHECK(!b.Take("t1", 7) && b.NextDeadline() < 0);
+  // Renderer crash: requests go, the viewer stays. Tab close: both go.
+  CHECK(b.Begin("t1", K::Menu, t + 61).id == 8);
+  CHECK(Ids(b.CancelTab("t1")) == std::vector<uint64_t>{8} && b.ViewerAttached("t1"));
+  CHECK(b.Begin("t1", K::File, t + 61).id == 9);
+  CHECK(Ids(b.TabClosed("t1")) == std::vector<uint64_t>{9} && !b.ViewerAttached("t1"));
+  // Daemon gone: every tab.
+  b.SetViewer("a", true);
+  b.SetViewer("b", true);
+  b.Begin("a", K::Menu, t);
+  b.Begin("b", K::File, t);
+  CHECK(Ids(b.Disconnect()) == (std::vector<uint64_t>{10, 11}));
+  CHECK(!b.ViewerAttached("a") && !b.ViewerAttached("b") && !b.ViewerAttached("t2") && b.pending_count() == 0);
+  // Host-wide cap.
+  for (int i = 0; i < static_cast<int>(pbh::kMaxNativePending); i++) {
+    std::string tab = "c" + std::to_string(i);
+    b.SetViewer(tab, true);
+    CHECK(b.Begin(tab, K::Menu, t).send);
+  }
+  b.SetViewer("x", true);
+  CHECK(!b.Begin("x", K::Menu, t).send);
+  CHECK(!b.Begin("x", K::Menu, t, true).send && !b.Holding());  // a holding Begin is refused at the cap too
+  // At the cap a menu on a tab with an open menu supersedes it first, which frees the slot: it is sent, the count holds.
+  pbh::NativeBegin atcap = b.Begin("c0", K::Menu, t);
+  CHECK(atcap.send && atcap.superseded.size() == 1 && b.pending_count() == pbh::kMaxNativePending);
+  CHECK(!b.Begin("x", K::Menu, t).send);
+  // Test seam: a shorter timeout.
+  pbh::NativeUiBroker quick(3);
+  quick.SetViewer("q", true);
+  quick.Begin("q", K::Permission, 10);
+  CHECK(quick.NextDeadline() == 13 && Ids(quick.Expire(13)) == std::vector<uint64_t>{1});
+  CHECK(quick.timeout() == 3 && b.timeout() == pbh::kNativeDeadline);
+}
+
+// <select> holds a nested run loop (amendments 13-14): one hold per host; a second holding Begin on any tab is policy
+// and supersedes nothing; every way a request ends frees the hold.
+void TestNativeUiBrokerHolds() {
+  using K = pbh::NativeKind;
+  pbh::NativeUiBroker h;
+  double t = 100;
+  CHECK(!h.Holding());
+  CHECK(!h.Begin("a", K::Menu, t, true).send && !h.Holding());  // no viewer: policy, nothing held
+  h.SetViewer("a", true);
+  h.SetViewer("b", true);
+  pbh::NativeBegin s1 = h.Begin("a", K::Menu, t, true);
+  CHECK(s1.send && s1.id == 1 && h.Holding());
+  pbh::NativeBegin again = h.Begin("a", K::Menu, t, true);  // same tab: no nesting, the held one stays
+  CHECK(!again.send && again.id == 0 && again.superseded.empty() && h.Peek("a", 1));
+  CHECK(!h.Begin("b", K::Menu, t, true).send && h.Peek("a", 1));  // another tab: refused too
+  // Non-holding requests keep working while one is held; a context menu on another tab leaves the hold alone.
+  pbh::NativeBegin c = h.Begin("b", K::Menu, t);
+  CHECK(c.send && c.id == 2 && c.superseded.empty() && h.Holding());
+  CHECK(h.Begin("a", K::File, t).id == 3 && h.Holding());
+  // A context menu on the held tab supersedes the held <select> (its loop ends).
+  pbh::NativeBegin c2 = h.Begin("a", K::Menu, t);
+  CHECK(c2.send && c2.id == 4 && Ids(c2.superseded) == std::vector<uint64_t>{1} && !h.Holding());
+  // A holding Begin supersedes the tab's open context menu like any menu.
+  pbh::NativeBegin s2 = h.Begin("a", K::Menu, t, true);
+  CHECK(s2.id == 5 && Ids(s2.superseded) == std::vector<uint64_t>{4} && h.Holding());
+  // Only the select/menu kind may hold: any other kind is policy, no state change.
+  size_t before = h.pending_count();
+  CHECK(!h.Begin("b", K::File, t, true).send && !h.Begin("b", K::Permission, t, true).send);
+  CHECK(h.pending_count() == before && h.Holding() && h.Peek("a", 5));
+  // Answer, detach, crash, close, expiry, disconnect: each frees the hold.
+  CHECK(h.Take("a", 5) && !h.Holding());
+  CHECK(h.Begin("a", K::Menu, t, true).id == 6);
+  h.SetViewer("a", false);
+  CHECK(!h.Holding());
+  h.SetViewer("a", true);
+  CHECK(h.Begin("a", K::Menu, t, true).id == 7);
+  h.CancelTab("a");
+  CHECK(!h.Holding() && h.ViewerAttached("a"));
+  CHECK(h.Begin("a", K::Menu, t, true).id == 8);
+  h.TabClosed("a");
+  CHECK(!h.Holding());
+  h.SetViewer("a", true);
+  CHECK(h.Begin("a", K::Menu, t + 1, true).id == 9);
+  CHECK(Ids(h.Expire(t + 1 + pbh::kNativeDeadline)) == (std::vector<uint64_t>{2, 9}) && !h.Holding());
+  CHECK(h.Begin("b", K::Menu, t, true).id == 10 && h.Holding());
+  CHECK(Ids(h.Disconnect()) == std::vector<uint64_t>{10} && !h.Holding());
+}
+
+void TestSelectHold() {
+  using E = pbh::HoldExit;
+  pbh::SelectHold h;
+  CHECK(!h.held() && !h.End(7, 1));
+  CHECK(h.Check(0, true) == E::Spin && h.choice() == -1);  // never started: nothing to end
+  CHECK(!h.Start(0, 100, 65) && !h.held());                // runner 0 is "none"
+  CHECK(h.Start(7, 100, 65) && h.held() && h.runner() == 7);
+  CHECK(!h.Start(8, 100, 65) && h.runner() == 7);  // never nest
+  CHECK(h.Check(150, true) == E::Spin && h.choice() == -1);
+  CHECK(!h.End(8, 2) && h.Check(150, true) == E::Spin);  // another runner: ignored
+  CHECK(h.Check(150, false) == E::ViewGone);             // tab view left its window (DoClose)
+  CHECK(h.Check(165, true) == E::Overdue && h.choice() == -1);
+  CHECK(h.End(7, 2) && !h.End(7, 3));  // the first end wins
+  CHECK(h.Check(150, true) == E::Chosen && h.choice() == 2);
+  CHECK(h.Check(150, false) == E::Chosen);  // an answer beats a view that left meanwhile
+  h.EndAll();
+  CHECK(h.Check(150, true) == E::Quit && h.choice() == -1);  // quit: nothing chosen
+  h.Finish();
+  CHECK(!h.held() && h.runner() == 0 && !h.End(7, 1));
+  CHECK(h.Start(9, 200, 65) && h.Check(200, true) == E::Spin);  // a quit before this Start does not leak into it
+  CHECK(h.End(9, -1) && h.Check(201, true) == E::Cancelled && h.choice() == -1);
+  h.Finish();
+  CHECK(h.Start(10, 0, 3) && h.Check(2.99, true) == E::Spin && h.Check(3, true) == E::Overdue);
+  h.EndAll();
+  h.Finish();
+  CHECK(h.Start(11, 0, 3) && h.Check(0, true) == E::Spin);
+  CHECK(std::string(pbh::HoldExitName(E::Chosen)) == "chosen" && std::string(pbh::HoldExitName(E::ViewGone)) == "view-gone");
+}
+
+void TestForeignWindows() {
+  CHECK(pbh::ForeignWindowEndFor("RenderWidgetPopupWindow") == pbh::ForeignWindowEnd::EscapePopup);
+  CHECK(pbh::ForeignWindowEndFor("NSColorPanel") == pbh::ForeignWindowEnd::OrderOut);
+  CHECK(pbh::ForeignWindowEndFor("") == pbh::ForeignWindowEnd::OrderOut);
+  CHECK(pbh::ForeignWindowEndFor("RenderWidgetPopupWindowX") == pbh::ForeignWindowEnd::OrderOut);  // exact name only
+  // Select hook (#344 review): the method present = always installed (Chromium's own NSMenu never runs); a missing or
+  // non-object `_menu` ivar = installed in policy mode (every popup returns at once, nothing chosen); only a missing
+  // class/method installs nothing.
+  using SM = pbh::SelectHookMode;
+  CHECK(pbh::ClassifySelectHook(true, true, "@\"NSMenu\"") == SM::Full);
+  CHECK(pbh::ClassifySelectHook(true, true, "@") == SM::Full);
+  CHECK(pbh::ClassifySelectHook(true, true, nullptr) == SM::PolicyOnly);
+  CHECK(pbh::ClassifySelectHook(true, true, "") == SM::PolicyOnly);
+  CHECK(pbh::ClassifySelectHook(true, true, "i") == SM::PolicyOnly);
+  CHECK(pbh::ClassifySelectHook(true, true, "^@") == SM::PolicyOnly);
+  CHECK(pbh::ClassifySelectHook(true, false, "@") == SM::NotInstalled);
+  CHECK(pbh::ClassifySelectHook(false, false, nullptr) == SM::NotInstalled);
+  CHECK(std::string(pbh::SelectHookModeName(SM::Full)) == "full" && std::string(pbh::SelectHookModeName(SM::PolicyOnly)) == "policy-only" &&
+        std::string(pbh::SelectHookModeName(SM::NotInstalled)) == "not-installed");
+}
+
+void TestNativeMenus() {
+  using T = pbh::RawMenuType;
+  CHECK(pbh::StripMnemonic("&Back") == "Back");
+  CHECK(pbh::StripMnemonic("Save && Quit") == "Save & Quit");
+  CHECK(pbh::StripMnemonic("a&") == "a");
+  CHECK(pbh::StripMnemonic("").empty());
+  std::vector<pbh::RawMenuItem> raw = {
+      {T::Separator, -1, "", true, true, false},  // leading: dropped
+      {T::Command, 100, "&Back", true, false, false},
+      {T::Command, 101, "Hidden", false, true, false},  // hidden: dropped
+      {T::Separator, -1, "", true, true, false},
+      {T::Separator, -1, "", true, true, false},  // doubled: one kept
+      {T::Submenu, 102, "Spelling", true, true, false},  // submenu: skipped
+      {T::Check, 103, "Spell check", true, true, true},
+      {T::Command, pbh::kMenuIdPrint, "&Print...", true, true, false},
+      {T::Command, pbh::kMenuIdViewSource, "View Source", true, true, false},
+      {T::Radio, 104, "R&adio", true, true, false},
+      {T::Other, 105, "?", true, true, false},
+      {T::Separator, -1, "", true, true, false},  // trailing: trimmed
+  };
+  std::vector<pbh::MenuItem> items = pbh::FlattenContextMenu(raw);
+  CHECK(items.size() == 4);
+  CHECK(items[0].cmd == 100 && items[0].title == "Back" && !items[0].enabled && !items[0].sep);
+  CHECK(items[1].sep && items[1].title.empty());
+  CHECK(items[2].cmd == 103 && items[2].checked && items[2].enabled);
+  CHECK(items[3].cmd == 104 && items[3].title == "Radio");
+  CHECK(pbh::IsRemovedMenuCommand(131) && pbh::IsRemovedMenuCommand(132) && !pbh::IsRemovedMenuCommand(100));
+  CHECK(pbh::FlattenContextMenu({{T::Separator, -1, "", true, true, false}}).empty());
+  std::vector<pbh::RawMenuItem> many;
+  for (int i = 0; i < 600; i++) many.push_back({T::Command, i, std::string(400, 'x'), true, true, false});
+  std::vector<pbh::MenuItem> capped = pbh::FlattenContextMenu(many);
+  CHECK(capped.size() == pbh::kMaxMenuItems && capped[0].title.size() <= pbh::kMaxMenuTitle + 3);
+  // MenuChoice: an enabled command only; -1, separator, disabled, out of range = cancel.
+  CHECK(pbh::MenuChoice(items, 2) == std::optional<int>(103));
+  CHECK(!pbh::MenuChoice(items, -1) && !pbh::MenuChoice(items, 0) && !pbh::MenuChoice(items, 1));
+  CHECK(!pbh::MenuChoice(items, 4) && !pbh::MenuChoice(items, -2));
+  // <select>: index-aligned with the popup's menu (nothing dropped), cmd = index, mnemonics kept, hidden = disabled.
+  std::vector<pbh::RawMenuItem> sel = {
+      {T::Command, 0, "alpha", true, true, true},
+      {T::Command, 1, "group", true, false, false},
+      {T::Separator, 2, "", true, true, false},
+      {T::Command, 3, "a&b", false, true, false},
+  };
+  items = pbh::SelectMenuItems(sel);
+  CHECK(items.size() == 4 && items[0].checked && !items[1].enabled && items[2].sep);
+  CHECK(items[3].title == "a&b" && items[3].cmd == 3 && !items[3].enabled);
+  CHECK(pbh::MenuChoice(items, 0) == std::optional<int>(0));
+  CHECK(!pbh::MenuChoice(items, 1) && !pbh::MenuChoice(items, 2) && !pbh::MenuChoice(items, 3));
+}
+
+void TestNativeFiles() {
+  using V = std::vector<std::string>;
+  CHECK(pbh::NormalizeExtensions({".png", "image/jpeg"}, {"", ".jpg;.jpeg"}) == (V{"png", "jpg", "jpeg"}));
+  CHECK(pbh::NormalizeExtensions({".PNG", ".png"}, {"", ""}) == V{"png"});
+  CHECK(pbh::NormalizeExtensions({"image/*"}, {".png;.gif;*.webp; .bmp "}) == (V{"png", "gif", "webp", "bmp"}));
+  CHECK(pbh::NormalizeExtensions({".tar.gz"}, {""}) == V{"tar.gz"});
+  // A filter that can't be expressed as extensions widens to any file (never a wrong subset).
+  CHECK(pbh::NormalizeExtensions({"text/x-unknown"}, {""}).empty());
+  CHECK(pbh::NormalizeExtensions({".png", "text/x-unknown"}, {"", ""}).empty());
+  CHECK(pbh::NormalizeExtensions({".png", ".p/g"}, {"", ""}).empty());
+  CHECK(pbh::NormalizeExtensions({".png"}, {}) == V{"png"});
+  CHECK(pbh::NormalizeExtensions({}, {}).empty());
+  std::string joined;
+  for (int i = 0; i < 70; i++) joined += (i ? ";." : ".") + std::string("e") + std::to_string(i);
+  CHECK(pbh::NormalizeExtensions({"x/y"}, {joined}).empty());
+  CHECK(pbh::NormalizeExtensions({".abcdefghijklmnopq"}, {""}).empty());  // 17 chars: not an extension
+  CHECK(pbh::DefaultFileName("/Users/me/Downloads/report.pdf") == "report.pdf");
+  CHECK(pbh::DefaultFileName("report.pdf") == "report.pdf");
+  CHECK(pbh::DefaultFileName("/Users/me/").empty() && pbh::DefaultFileName("").empty());
+  CHECK(pbh::DefaultFileName("/a/" + std::string(300, 'n')).size() <= pbh::kMaxFileName + 3);
+  CHECK(std::string(pbh::FileModeName(pbh::FileMode::Open)) == "open" &&
+        std::string(pbh::FileModeName(pbh::FileMode::Multiple)) == "multiple" &&
+        std::string(pbh::FileModeName(pbh::FileMode::Folder)) == "folder" &&
+        std::string(pbh::FileModeName(pbh::FileMode::Save)) == "save");
+}
+
+void TestNativePermissions() {
+  using V = std::vector<std::string>;
+  CHECK(pbh::PromptPermissionKinds(0).empty());
+  CHECK(pbh::PromptPermissionKinds((1u << 2) | (1u << 12)) == (V{"camera", "microphone"}));
+  CHECK(pbh::PromptPermissionKinds(1u << 8) == V{"geolocation"});
+  CHECK(pbh::PromptPermissionKinds(1u << 7) == V{"local-fonts"});
+  CHECK(pbh::PromptPermissionKinds((1u << 5) | (1u << 20)) == (V{"top-level-storage-access", "storage-access"}));
+  CHECK(pbh::PromptPermissionKinds(1u << 5) == V{"top-level-storage-access"});
+  CHECK(pbh::PromptPermissionKinds(1u << 31) == V{"other"});
+  CHECK(pbh::PromptPermissionKinds((1u << 30) | (1u << 31) | (1u << 15)) == (V{"notifications", "other"}));
+  CHECK(pbh::MediaPermissionKinds(1) == V{"microphone"});
+  CHECK(pbh::MediaPermissionKinds(3) == (V{"microphone", "camera"}));
+  CHECK(pbh::MediaPermissionKinds(12) == (V{"screen-audio", "screen"}));
+  CHECK(pbh::MediaPermissionKinds(16) == V{"other"});
+  CHECK(pbh::MediaPermissionKinds(0).empty());
+}
+
+bool Meets(const pbh::NativeRect& a, const pbh::NativeRect& b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+void TestNativeGeometry() {
+  std::vector<pbh::NativeRect> screens = {{0, 0, 1512, 982}, {-1920, 200, 1920, 1080}};
+  pbh::NativeRect f = pbh::ParkedFrame(screens, 800, 600);
+  CHECK(f.w == 800 && f.h == 600);
+  for (const pbh::NativeRect& s : screens) CHECK(!Meets(f, s));
+  CHECK(f.x >= 1512 + pbh::kParkGap && f.y + f.h <= -pbh::kParkGap);
+  CHECK(std::fabs(f.x) <= 1e6 && std::fabs(f.y) <= 1e6);
+  pbh::NativeRect none = pbh::ParkedFrame({}, 10, 20);
+  CHECK(none.w == 10 && none.h == 20 && none.x == pbh::kParkGap && none.y == -20 - pbh::kParkGap);
+  pbh::NativeRect r = pbh::FlipToTopLeft({20, 500, 160, 22}, 700);
+  CHECK(r.x == 20 && r.y == 178 && r.w == 160 && r.h == 22);
+}
+
+void TestNativeEvents() {
+  std::vector<pbh::MenuItem> items = {{100, "Back", true, false, false}, {-1, "", false, false, true}, {7, "a\"b", false, true, false}};
+  CHECK(pbh::MenuItemsJson(items) ==
+        R"([{"cmd":100,"title":"Back","enabled":true,"checked":false,"sep":false},)"
+        R"({"cmd":-1,"title":"","enabled":false,"checked":false,"sep":true},)"
+        R"({"cmd":7,"title":"a\"b","enabled":false,"checked":true,"sep":false}])");
+  CHECK(pbh::MenuItemsJson({}) == "[]");
+  CHECK(pbh::StringsJson({"png", "a\"b"}) == R"(["png","a\"b"])");
+  CHECK(pbh::StringsJson({}) == "[]");
+  // Byte-identical to BrowserHostProtocolTests.hostFormattedNativeEventDecodes (keep in sync).
+  CHECK(pbh::FormatEvent("menu", "t1", pbh::ContextMenuEvent(7, 10, 20, {{100, "Back", true, false, false}})) ==
+        R"({"event":"menu","tab":"t1","data":{"id":"7","items":"[{\"cmd\":100,\"title\":\"Back\",\"enabled\":true,)"
+        R"(\"checked\":false,\"sep\":false}]","kind":"context","x":"10","y":"20"}})");
+  pbh::NativeArgs sel = pbh::SelectMenuEvent(8, {20, 21.5, 160, 22}, 13, 1, items);
+  CHECK(sel.at("kind") == "select" && sel.at("id") == "8" && sel.at("x") == "20" && sel.at("y") == "21.5");
+  CHECK(sel.at("w") == "160" && sel.at("h") == "22" && sel.at("font") == "13" && sel.at("selected") == "1");
+  CHECK(sel.at("items") == pbh::MenuItemsJson(items));
+  sel = pbh::SelectMenuEvent(8, {0, 0, 1, 1}, 0, 5, items);  // unknown font, selection out of range
+  CHECK(!sel.count("font") && !sel.count("selected"));
+  CHECK(!pbh::SelectMenuEvent(8, {0, 0, 1, 1}, 0, -1, items).count("selected"));
+  CHECK(pbh::FileEvent(9, pbh::FileMode::Save, "Save as", "a.txt", {"txt"}) ==
+        (pbh::NativeArgs{{"id", "9"}, {"mode", "save"}, {"title", "Save as"}, {"default", "a.txt"}, {"exts", R"(["txt"])"}}));
+  CHECK(pbh::FileEvent(9, pbh::FileMode::Open, "", "", {}) == (pbh::NativeArgs{{"id", "9"}, {"mode", "open"}, {"exts", "[]"}}));
+  // The default goes out as a file name only, never a directory of this Mac (DefaultFileName applied inside).
+  CHECK(pbh::FileEvent(9, pbh::FileMode::Save, "", "/Users/me/Secret/report.pdf", {}).at("default") == "report.pdf");
+  CHECK(pbh::FileEvent(9, pbh::FileMode::Save, "", "/Users/me/", {}).count("default") == 0);
+  // Open/multiple/folder: the default path is a directory (measured: the home folder): never sent.
+  for (pbh::FileMode m : {pbh::FileMode::Open, pbh::FileMode::Multiple, pbh::FileMode::Folder}) {
+    CHECK(pbh::FileEvent(9, m, "", "/Users/me", {}).count("default") == 0);
+  }
+  CHECK(pbh::FileEvent(9, pbh::FileMode::Save, "", "/a/" + std::string(300, 'n'), {}).at("default").size() <= pbh::kMaxFileName + 3);
+  CHECK(pbh::FileEvent(9, pbh::FileMode::Open, std::string(400, 't'), "", {}).at("title").size() <= pbh::kMaxMenuTitle + 3);
+  CHECK(pbh::PermissionEvent(10, "http://127.0.0.1:8000", {"camera"}) ==
+        (pbh::NativeArgs{{"id", "10"}, {"origin", "http://127.0.0.1:8000"}, {"kinds", R"(["camera"])"}}));
+  CHECK(pbh::CancelledEvent(11) == (pbh::NativeArgs{{"id", "11"}}));
+}
+
+void TestNativeAnswers() {
+  using K = pbh::NativeKind;
+  using M = pbh::FileMode;
+  auto menu = [](const pbh::NativeArgs& a) { return pbh::ParseNativeAnswer(K::Menu, M::Open, 3, a); };
+  CHECK(menu({{"id", "4"}, {"index", "2"}})->index == 2);
+  CHECK(menu({{"id", "4"}, {"index", "0"}})->index == 0);
+  CHECK(menu({{"id", "4"}, {"index", "-1"}})->index == -1);
+  for (const char* bad : {"3", "-2", "02", "+1", "1.0", "", " 1", "9999999999", "-0"}) {
+    CHECK_CTX(!menu({{"id", "4"}, {"index", bad}}), bad);
+  }
+  CHECK(!menu({{"id", "4"}}));
+  CHECK(!menu({{"index", "1"}}));                                  // no id
+  CHECK(!menu({{"id", "4"}, {"index", "1"}, {"allow", "true"}}));  // extra field
+  CHECK(!menu({{"id", "4"}, {"allow", "true"}}));                  // another kind's field
+  auto file = [](M m, const std::string& paths) {
+    return pbh::ParseNativeAnswer(K::File, m, 0, {{"id", "4"}, {"paths", paths}});
+  };
+  CHECK(file(M::Open, "[]")->paths.empty());
+  CHECK(file(M::Open, R"(["/tmp/a b.png"])")->paths == std::vector<std::string>{"/tmp/a b.png"});
+  CHECK(!file(M::Open, R"(["/a","/b"])"));
+  CHECK(!file(M::Folder, R"(["/a","/b"])") && !file(M::Save, R"(["/a","/b"])"));
+  CHECK(file(M::Multiple, R"(["/a","/b"])")->paths.size() == 2);
+  CHECK(file(M::Folder, R"(["/Users/me/dir"])").has_value() && file(M::Save, R"(["/Users/me/new.txt"])").has_value());
+  for (const char* bad : {R"(["relative"])", R"([""])", "[\"/a\\u0000b\"]", "[1]", "nope", R"(["/a"],)"}) {
+    CHECK_CTX(!file(M::Multiple, bad), bad);
+  }
+  CHECK(!file(M::Multiple, "[\"/" + std::string(pbh::kMaxFilePath, 'a') + "\"]"));
+  std::string many = "[";
+  for (size_t i = 0; i <= pbh::kMaxFilePaths; i++) many += std::string(i ? "," : "") + "\"/f\"";
+  CHECK(!file(M::Multiple, many + "]"));
+  auto perm = [](const char* v) { return pbh::ParseNativeAnswer(K::Permission, M::Open, 0, {{"id", "4"}, {"allow", v}}); };
+  CHECK(perm("true")->allow && !perm("false")->allow);
+  CHECK(!perm("yes") && !perm("TRUE") && !perm(""));
+  // dismiss: every kind, exactly {id, dismiss:"true"} (the daemon's/viewer's automatic refusal; permission DISMISS).
+  for (K k : {K::Menu, K::File, K::Permission}) {
+    auto d = pbh::ParseNativeAnswer(k, M::Multiple, 3, {{"id", "4"}, {"dismiss", "true"}});
+    CHECK(d && d->dismiss && !d->allow && d->index == -1 && d->paths.empty());
+    for (const char* bad : {"false", "TRUE", "1", ""}) {
+      CHECK_CTX(!pbh::ParseNativeAnswer(k, M::Multiple, 3, {{"id", "4"}, {"dismiss", bad}}), bad);
+    }
+    CHECK(!pbh::ParseNativeAnswer(k, M::Multiple, 3, {{"dismiss", "true"}}));  // no id
+  }
+  CHECK(!menu({{"id", "4"}, {"dismiss", "true"}, {"index", "-1"}}));  // a second key
+  CHECK(!pbh::ParseNativeAnswer(K::Permission, M::Open, 0, {{"id", "4"}, {"dismiss", "true"}, {"allow", "false"}}));
+  CHECK(!file(M::Open, "[]")->dismiss && !perm("false")->dismiss);
+  CHECK(pbh::NativeIdArg({{"id", "1"}}) == std::optional<uint64_t>(1));
+  CHECK(pbh::NativeIdArg({{"id", "9223372036854775807"}}).has_value());
+  for (const char* bad : {"0", "-1", "01", "x", "", "9223372036854775808", "1 "}) CHECK_CTX(!pbh::NativeIdArg({{"id", bad}}), bad);
+  CHECK(!pbh::NativeIdArg({}));
+  CHECK(pbh::ViewerArg({{"attached", "true"}}) == std::optional<bool>(true));
+  CHECK(pbh::ViewerArg({{"attached", "false"}}) == std::optional<bool>(false));
+  CHECK(!pbh::ViewerArg({{"attached", "1"}}) && !pbh::ViewerArg({}) && !pbh::ViewerArg({{"attached", "true"}, {"x", "1"}}));
+}
+
+// The daemon's dismiss line (Swift `BrowserHostProtocolTests.dismissAnswerLineMatchesTheHost`: keep in sync).
+void TestNativeAnswerLines() {
+  pbh::Request r;
+  CHECK(pbh::ParseRequest(R"({"id":5,"op":"answer","tab":"t1","args":{"id":"7","dismiss":"true"}})", &r));
+  CHECK(r.id == 5 && r.op == "answer" && r.tab == "t1");
+  CHECK(pbh::NativeIdArg(r.args) == std::optional<uint64_t>(7));
+  auto a = pbh::ParseNativeAnswer(pbh::NativeKind::Permission, pbh::FileMode::Open, 0, r.args);
+  CHECK(a && a->dismiss);
+}
+
+void TestTabOps() {
+  for (const char* op : {"tab.create", "tab.destroy", "nav", "back", "forward", "reload", "geometry", "input", "zoom",
+                         "screencast", "cdp", "viewer", "answer"}) {
+    CHECK_CTX(pbh::IsTabOp(op), op);
+  }
+  for (const char* op : {"hello", "stats", "auth", "Viewer", ""}) CHECK_CTX(!pbh::IsTabOp(op), op);
+}
+
 }  // namespace
 
 int main() {
@@ -1089,5 +1511,17 @@ int main() {
   TestOutputBudget();
   TestLaunchSwitches();
   TestActivityCounter();
+  TestNativeUiBroker();
+  TestNativeUiBrokerHolds();
+  TestSelectHold();
+  TestForeignWindows();
+  TestNativeMenus();
+  TestNativeFiles();
+  TestNativePermissions();
+  TestNativeGeometry();
+  TestNativeEvents();
+  TestNativeAnswers();
+  TestNativeAnswerLines();
+  TestTabOps();
   return pbh_test::TestExit("units");
 }

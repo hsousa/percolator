@@ -763,4 +763,107 @@ struct BrowserHostClientTests {
         await client.stop()
         #expect(await dropped.value == 0)
     }
+
+    // MARK: Viewer (#344)
+
+    @Test func theViewerStateGoesToTheRunningHostAndIsReplayedAfterACrash() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600)
+        try await client.createTab(id: "t2", url: "https://b.example", width: 400, height: 300)
+        try await client.setViewer(tab: "t1", attached: true)
+        #expect(fake.requests(op: BrowserHostOp.viewer).map(\.args) == [["attached": "true"]])
+        #expect(await client.tabs.first { $0.id == "t1" }?.viewer == true)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t2"))
+        let second = fake.received.filter { $0.launch == 2 }.map(\.request)
+        #expect(second.map(\.op) == [BrowserHostOp.tabCreate, BrowserHostOp.viewer, BrowserHostOp.tabCreate, BrowserHostOp.reload])
+        #expect(second[1].tab == "t1" && second[1].args == ["attached": "true"])
+        try await client.setViewer(tab: "t1", attached: false)
+        #expect(fake.requests(op: BrowserHostOp.viewer).last?.args == ["attached": "false"])
+        await client.stop()
+    }
+
+    @Test func aViewerChangeWithoutARunningHostIsOnlyRecorded() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        await #expect(throws: BrowserHostError.unknownTab("nope")) { try await client.setViewer(tab: "nope", attached: true) }
+        #expect(fake.launchCount == 0)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        try await client.setViewer(tab: "t1", attached: true)
+        #expect(fake.launchCount == 1, "recorded, no launch for it")
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1"))
+        #expect(fake.received.filter { $0.launch == 2 }.map(\.request.op) == [BrowserHostOp.tabCreate, BrowserHostOp.viewer, BrowserHostOp.reload])
+        await client.stop()
+    }
+
+    /// An attach while a relaunch replays: the replay tells the new host (state recorded when it reaches the tab) and the
+    /// waiting `setViewer` sends nothing more (one `viewer`, not two).
+    @Test func anAttachDuringAReplayIsSentOnce() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        fake.hang(BrowserHostOp.tabCreate)
+        let reload = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1")) }
+        #expect(await eventually { fake.received.contains { $0.launch == 2 && $0.request.op == BrowserHostOp.tabCreate } }, "replay parked")
+        let attach = Task { try await client.setViewer(tab: "t1", attached: true) }
+        #expect(await eventually { await client.tabs.first?.viewer == true }, "recorded before the replay goes on")
+        fake.unhang(BrowserHostOp.tabCreate)
+        let create = try #require(fake.received.first { $0.launch == 2 && $0.request.op == BrowserHostOp.tabCreate })
+        fake.sendReply(BrowserHostReply(id: create.request.id, ok: true), launch: 2)
+        _ = try await reload.value
+        try await attach.value
+        #expect(fake.received.filter { $0.launch == 2 }.map(\.request.op) == [BrowserHostOp.tabCreate, BrowserHostOp.viewer, BrowserHostOp.reload])
+        try await client.setViewer(tab: "t1", attached: true)
+        #expect(fake.requests(op: BrowserHostOp.viewer).count == 1, "the host already knows")
+        await client.stop()
+    }
+
+    /// A replayed `viewer` the new host refused isn't recorded as told: the next `setViewer(true)` sends it again.
+    @Test func aFailedReplayViewerSendIsSentByTheNextAttach() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600)
+        try await client.setViewer(tab: "t1", attached: true)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        fake.reply(for: BrowserHostOp.viewer, ok: false, code: "busy")
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1"))
+        #expect(fake.received.filter { $0.launch == 2 }.map(\.request.op) == [BrowserHostOp.tabCreate, BrowserHostOp.viewer, BrowserHostOp.reload])
+        fake.reply(for: BrowserHostOp.viewer, ok: true)
+        try await client.setViewer(tab: "t1", attached: true)
+        let viewers = fake.received.filter { $0.launch == 2 && $0.request.op == BrowserHostOp.viewer }
+        #expect(viewers.count == 2 && viewers.last?.request.args == ["attached": "true"])
+        await client.stop()
+    }
+
+    /// `sendToRunningHost` (#344 refusals, answers): only to the running host of that launch that created the tab; never
+    /// launches, never waits for a launch, spends no restart budget.
+    @Test func aSendToTheRunningHostNeverLaunches() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        let answer = BrowserHostRequest.answer(tab: "t1", id: 3, .allow(false))
+        #expect(try await client.sendToRunningHost(answer, launch: 0) == nil)
+        #expect(fake.launchCount == 0)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600)
+        #expect(await client.launchCount == 1)
+        #expect(try await client.sendToRunningHost(answer, launch: 1) != nil)
+        #expect(try await client.sendToRunningHost(BrowserHostRequest.answer(tab: "t2", id: 3, .allow(false)), launch: 1) == nil, "no such host tab")
+        #expect(fake.requests(op: BrowserHostOp.answer).count == 1)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        #expect(try await client.sendToRunningHost(answer, launch: 1) == nil)
+        #expect(fake.launchCount == 1, "crashed host not relaunched for it")
+        #expect(await client.status == .restarting)
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1"))
+        #expect(try await client.sendToRunningHost(answer, launch: 1) == nil, "the old host's id means nothing to the new one")
+        #expect(fake.requests(op: BrowserHostOp.answer).count == 1)
+        #expect(try await client.sendToRunningHost(answer, launch: 2) != nil)
+        await client.stop()
+    }
 }

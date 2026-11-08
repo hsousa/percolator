@@ -75,6 +75,8 @@ actor BrowserHostClient {
     private var tracked: [BrowserHostTabInfo] = []
     /// Tab ids the current host created (by `createTab` or replay); cleared by `detach`.
     private var live: Set<String> = []
+    /// Tabs the current host was told a viewer shows (#344; `viewer{attached:true}` sent); cleared by `detach`.
+    private var hostViewer: Set<String> = []
     /// Ids of `createTab` calls in flight: they count against `maxTabs`.
     private var reserved: Set<String> = []
     private var idleTask: Task<Void, Never>?
@@ -198,6 +200,33 @@ actor BrowserHostClient {
 
     private func setOrigin(_ origin: BrowserNavigationOrigin, tab: String) {
         if let index = tracked.firstIndex(where: { $0.id == tab }) { tracked[index].origin = origin }
+    }
+
+    /// Records whether a local viewer shows `tab` (#344; replayed after a relaunch) and tells the running host that created
+    /// it. Never launches a host for it. Unknown tab → `.unknownTab`. A call during a launch waits it out: the replay sends
+    /// the state recorded when it reaches the tab, so this sends only what the new host wasn't told (`hostViewer`): a host
+    /// already told the same state hears nothing (no double send).
+    func setViewer(tab: String, attached: Bool) async throws {
+        try precheck()
+        guard let index = tracked.firstIndex(where: { $0.id == tab }) else { throw BrowserHostError.unknownTab(tab) }
+        tracked[index].viewer = attached
+        if let starting { await starting.value }
+        guard state == .running, connection != nil, live.contains(tab), hostViewer.contains(tab) != attached else { return }
+        if attached { hostViewer.insert(tab) } else { hostViewer.remove(tab) }
+        _ = try await perform(.viewer(tab: tab, attached: attached))
+    }
+
+    /// Readies received, one per host launch: `sendToRunningHost(_:launch:)` sends only while that host is the current one.
+    private(set) var launchCount = 0
+
+    /// Sends `request` (naming a tab) only to the host of launch `launch` while it is running and created the tab; nil
+    /// (nothing sent) otherwise. Never launches, never waits for a launch (#344: refusals and answers of a host's native
+    /// requests mean nothing to another host, whose ids start again at 1).
+    func sendToRunningHost(_ request: BrowserHostRequest, launch: Int) async throws -> BrowserHostReply? {
+        try precheck()
+        guard launch == launchCount, state == .running, connection != nil,
+              let tab = request.tab, live.contains(tab) else { return nil }
+        return try await perform(request)
     }
 
     /// Clears the fuse; the next request relaunches.
@@ -389,6 +418,13 @@ actor BrowserHostClient {
             do {
                 _ = try await perform(Self.tabCreate(replay))
                 if mine == generation { live.insert(tab.id) }
+                // The new host starts with no viewer (#344): the tab's comes right after its create (state as recorded now).
+                if mine == generation, tracked.first(where: { $0.id == tab.id })?.viewer == true {
+                    // Recorded only once the host took it: a failed send leaves a later `setViewer(true)` to send it.
+                    if (try? await perform(.viewer(tab: tab.id, attached: true))) != nil, mine == generation {
+                        hostViewer.insert(tab.id)
+                    }
+                }
             } catch {
                 guard mine == generation else { throw closed ? Self.stoppedError : BrowserHostError.unavailable("crashed") }
                 guard let refusal = Self.replayRefusal(error) else {
@@ -443,6 +479,7 @@ actor BrowserHostClient {
         reader = nil
         connection = nil
         live.removeAll()
+        hostViewer.removeAll()
         for deadline in writeDeadlines.values { deadline.cancel() }
         writeDeadlines.removeAll()
         idleTask?.cancel()
@@ -560,6 +597,7 @@ actor BrowserHostClient {
         case let .event(event):
             if event.event == BrowserHostEventName.ready {
                 hasReady = true
+                launchCount += 1
                 hostBuild = event.data["build"]
                 resolveReady(.success(()))
             } else if event.event == BrowserHostEventName.url, let tab = event.tab, let url = event.data["url"],

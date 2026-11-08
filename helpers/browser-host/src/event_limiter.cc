@@ -5,7 +5,9 @@
 namespace pbh {
 
 std::optional<EventLimiter::Rule> EventLimiter::RuleFor(const std::string& event) {
-  if (event == "dialog" || event == "popup") return Rule{5, 1, false};
+  if (event == "dialog" || event == "popup" || event == "menu" || event == "file" || event == "permission") {
+    return Rule{5, 1, false};
+  }
   if (event == "nav.blocked") return Rule{10, 2, false};
   if (event == "cdp") return Rule{1000, 500, false};
   if (event == "text" || event == "cursor") return Rule{30, 30, true};
@@ -25,6 +27,11 @@ void EventLimiter::Refill(Bucket& b, const Rule& r, double now) {
     b.tokens = std::min(r.burst, b.tokens + (now - b.last) * r.per_sec);
     b.last = now;
   }
+}
+
+bool EventLimiter::RefusedButHeld(const std::string& event) {
+  std::optional<Rule> rule = RuleFor(event);
+  return rule && rule->coalesce;
 }
 
 bool EventLimiter::Offer(const std::string& event, const std::string& tab, const Data& data, double now) {

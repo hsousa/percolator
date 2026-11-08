@@ -21,4 +21,10 @@
 - (void)orderFrontRegardless {
   [self orderBack:nil];
 }
+- (BOOL)isAccessibilityElement {
+  return NO;
+}
+- (NSArray*)accessibilityChildren {
+  return @[];
+}
 @end

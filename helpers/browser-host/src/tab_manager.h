@@ -32,7 +32,9 @@ inline constexpr size_t kMaxQueuedOps = 256;
 class EventSink {
  public:
   virtual ~EventSink() = default;
-  virtual void Emit(const std::string& event, const std::string& tab, const StringMap& data) = 0;
+  // false: the per-tab rate limit dropped it (event_limiter.h; reported as events.dropped). true: sent, or held by a
+  // coalescing rule. A request event (#344 menu/file/permission) the limit dropped is answered by policy by its tab.
+  virtual bool Emit(const std::string& event, const std::string& tab, const StringMap& data) = 0;
 };
 
 struct OpReply {
@@ -49,7 +51,7 @@ struct OpReply {
 using ReplyFn = std::function<void(const OpReply&)>;
 
 // Every op the tab manager owns: tab.create, tab.destroy, nav, back, forward, reload, geometry, input, zoom,
-// screencast, cdp. `hello` is the shell's; anything else is unknownOp.
+// screencast, cdp, viewer, answer (#344). `hello` is the shell's; anything else is unknownOp.
 bool IsTabOp(const std::string& op);
 
 class TabManager {
@@ -72,6 +74,7 @@ inline constexpr size_t kMaxTabs = 16;
 inline bool TabLimitReached(size_t live, size_t closing) { return live + closing >= kMaxTabs; }
 
 // tab.mm. `sink` must outlive the manager. Main thread; one per process.
-std::unique_ptr<TabManager> MakeTabManager(EventSink* sink);
+// native_timeout: seconds an unanswered native UI request lives (#344, HostArgs::native_timeout).
+std::unique_ptr<TabManager> MakeTabManager(EventSink* sink, double native_timeout);
 
 }  // namespace pbh

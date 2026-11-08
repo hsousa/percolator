@@ -198,7 +198,153 @@ public struct BrowserCaret: Codable, Hashable, Sendable {
     }
 }
 
-/// What the browser host tells the viewer of one tab (#323): never state, never stored.
+/// A page's context menu or `<select>` popup the browser host relays instead of showing it (#344, protocol 72).
+public enum BrowserMenuKind: String, CaseIterable, Codable, Hashable, Sendable { case context, select }
+
+public struct BrowserMenuItem: Codable, Hashable, Sendable {
+    public var title: String
+    public var enabled: Bool
+    public var checked: Bool
+    public var separator: Bool
+
+    public init(title: String, enabled: Bool = true, checked: Bool = false, separator: Bool = false) {
+        self.title = title
+        self.enabled = enabled
+        self.checked = checked
+        self.separator = separator
+    }
+}
+
+/// `x`/`y`: pane points, top-left origin: the click (context) or the `<select>`'s top-left. `<select>` also carries its
+/// size (`w`/`h`), font size and the selected item (nil = unknown/none). Answered with the index of an item, -1 =
+/// dismissed.
+public struct BrowserMenu: Codable, Hashable, Sendable {
+    public var id: Int
+    public var kind: BrowserMenuKind
+    public var x: Double
+    public var y: Double
+    public var w: Double?
+    public var h: Double?
+    public var fontSize: Double?
+    public var selected: Int?
+    public var items: [BrowserMenuItem]
+
+    public init(id: Int, kind: BrowserMenuKind, x: Double, y: Double, w: Double? = nil, h: Double? = nil, fontSize: Double? = nil,
+                selected: Int? = nil, items: [BrowserMenuItem]) {
+        self.id = id
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+        self.fontSize = fontSize
+        self.selected = selected
+        self.items = items
+    }
+}
+
+public enum BrowserFileMode: String, CaseIterable, Codable, Hashable, Sendable { case open, multiple, folder, save }
+
+/// A page's file chooser (#344). `defaultName`: a suggested file name only (never a path of the daemon's Mac);
+/// `extensions`: lowercase, no dot, empty = any file. Answered with absolute paths of the viewer's Mac, `[]` = cancelled.
+public struct BrowserFileChooser: Codable, Hashable, Sendable {
+    public var id: Int
+    public var mode: BrowserFileMode
+    public var title: String?
+    public var defaultName: String?
+    public var extensions: [String]
+
+    public init(id: Int, mode: BrowserFileMode, title: String? = nil, defaultName: String? = nil, extensions: [String] = []) {
+        self.id = id
+        self.mode = mode
+        self.title = title
+        self.defaultName = defaultName
+        self.extensions = extensions
+    }
+}
+
+/// A page's permission request (#344): `kinds` like `camera`, `microphone`, `geolocation`, `local-fonts`, `other`.
+/// Answered allow/deny.
+public struct BrowserPermission: Codable, Hashable, Sendable {
+    public var id: Int
+    public var origin: String
+    public var kinds: [String]
+
+    public init(id: Int, origin: String, kinds: [String]) {
+        self.id = id
+        self.origin = origin
+        self.kinds = kinds
+    }
+}
+
+/// `browser.viewer.attach` (#344): this connection shows (`attached`) or stops showing the tab; while any local
+/// connection shows it, the page's native UI comes to it.
+public struct BrowserViewerAttachParams: Codable, Hashable, Sendable {
+    public var tabID: BrowserTabID
+    public var attached: Bool
+
+    public init(tabID: BrowserTabID, attached: Bool) {
+        self.tabID = tabID
+        self.attached = attached
+    }
+}
+
+/// The viewer's answer to a native request (#344): exactly one of `{index}` (menu item, -1 = dismissed), `{paths}`
+/// (chosen files, `[]` = cancelled), `{allow}` (the person's own permission choice: `false` makes the page's origin
+/// denied for good), `{dismiss: true}` (any request, nobody chose: menu/file cancelled, a permission dismissed so the
+/// page may ask again; every automatic refusal). Any other shape fails decoding.
+public enum BrowserNativeAnswer: Codable, Hashable, Sendable {
+    case index(Int)
+    case paths([String])
+    case allow(Bool)
+    case dismiss
+
+    private enum CodingKeys: String, CodingKey { case index, paths, allow, dismiss }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard container.allKeys.count == 1, let key = container.allKeys.first else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "A native answer has exactly one of index, paths, allow, dismiss"))
+        }
+        switch key {
+        case .index: self = .index(try container.decode(Int.self, forKey: .index))
+        case .paths: self = .paths(try container.decode([String].self, forKey: .paths))
+        case .allow: self = .allow(try container.decode(Bool.self, forKey: .allow))
+        case .dismiss:
+            guard try container.decode(Bool.self, forKey: .dismiss) else {
+                throw DecodingError.dataCorruptedError(forKey: .dismiss, in: container, debugDescription: "dismiss must be true")
+            }
+            self = .dismiss
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .index(let index): try container.encode(index, forKey: .index)
+        case .paths(let paths): try container.encode(paths, forKey: .paths)
+        case .allow(let allow): try container.encode(allow, forKey: .allow)
+        case .dismiss: try container.encode(true, forKey: .dismiss)
+        }
+    }
+}
+
+/// `browser.native.answer` (#344): the answer to the tab's request `id` (a `browser.viewer` menu/fileChooser/permission).
+public struct BrowserNativeAnswerParams: Codable, Hashable, Sendable {
+    public var tabID: BrowserTabID
+    public var id: Int
+    public var answer: BrowserNativeAnswer
+
+    public init(tabID: BrowserTabID, id: Int, answer: BrowserNativeAnswer) {
+        self.tabID = tabID
+        self.id = id
+        self.answer = answer
+    }
+}
+
+/// What the browser host tells the viewer of one tab (#323): never state, never stored. #344 adds the page's native UI
+/// requests and their cancellation (the host ended one itself: detach, timeout, crash, superseded).
 public enum BrowserViewerKind: Hashable, Sendable {
     /// `cef_cursor_type_t` of the page's cursor (newest wins).
     case cursor(Int)
@@ -206,9 +352,14 @@ public enum BrowserViewerKind: Hashable, Sendable {
     case caret(BrowserCaret)
     /// A command-key the page didn't use (one-shot): the viewer's menus get it.
     case keyUnhandled(BrowserHostKeyUnhandled)
+    case menu(BrowserMenu)
+    case fileChooser(BrowserFileChooser)
+    case permission(BrowserPermission)
+    /// The request with this id is gone: dismiss its UI without answering.
+    case nativeCancelled(Int)
 }
 
-/// `browser.viewer` (#323, protocol 71): `{sessionID, tabID, kind, <kind>: payload}`. Local, non-tool connections only.
+/// `browser.viewer` (#323, protocol 71; #344 kinds, 72): `{sessionID, tabID, kind, <kind>: payload}`. Local, non-tool connections only.
 public struct BrowserViewerEvent: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var tabID: BrowserTabID
@@ -220,7 +371,7 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         self.kind = kind
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, tabID, kind, cursor, caret, keyUnhandled }
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, kind, cursor, caret, keyUnhandled, menu, fileChooser, permission, nativeCancelled }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -230,6 +381,10 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         case "cursor": kind = .cursor(try container.decode(Int.self, forKey: .cursor))
         case "caret": kind = .caret(try container.decode(BrowserCaret.self, forKey: .caret))
         case "keyUnhandled": kind = .keyUnhandled(try container.decode(BrowserHostKeyUnhandled.self, forKey: .keyUnhandled))
+        case "menu": kind = .menu(try container.decode(BrowserMenu.self, forKey: .menu))
+        case "fileChooser": kind = .fileChooser(try container.decode(BrowserFileChooser.self, forKey: .fileChooser))
+        case "permission": kind = .permission(try container.decode(BrowserPermission.self, forKey: .permission))
+        case "nativeCancelled": kind = .nativeCancelled(try container.decode(Int.self, forKey: .nativeCancelled))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown browser viewer kind \(other)")
         }
@@ -249,6 +404,18 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         case .keyUnhandled(let key):
             try container.encode("keyUnhandled", forKey: .kind)
             try container.encode(key, forKey: .keyUnhandled)
+        case .menu(let menu):
+            try container.encode("menu", forKey: .kind)
+            try container.encode(menu, forKey: .menu)
+        case .fileChooser(let chooser):
+            try container.encode("fileChooser", forKey: .kind)
+            try container.encode(chooser, forKey: .fileChooser)
+        case .permission(let permission):
+            try container.encode("permission", forKey: .kind)
+            try container.encode(permission, forKey: .permission)
+        case .nativeCancelled(let id):
+            try container.encode("nativeCancelled", forKey: .kind)
+            try container.encode(id, forKey: .nativeCancelled)
         }
     }
 }

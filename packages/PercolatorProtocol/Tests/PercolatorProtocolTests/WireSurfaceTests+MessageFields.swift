@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PercolatorProtocol
 
-/// Pins split from `WireSurfaceTests+Pins.swift` (file length limit): per-message field names and simulator raw values.
+/// Pins split from `WireSurfaceTests+Pins.swift` (file length limit): per-message field names (raw values: `WireSurfaceTests+RawValues.swift`).
 extension WireSurfaceTests {
     /// The message structs' JSON keys with every field set; pinned from 32, which added `sentAt` (#146); 33 adds the queue (#148).
     static let messageFieldSurfaces: [Int: [String: [String]]] = [
@@ -1156,6 +1156,103 @@ extension WireSurfaceTests {
             "SimulatorTextParams": ["keys", "sessionID", "text", "udid"],
             "SimulatorFoldParams": ["angle", "sessionID", "udid"],
         ],
+        72: [
+            "UserMessage": ["attachments", "id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["attachments", "id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+            "AgentNotice": ["id", "level", "sentAt", "text"],
+            "UpdateProjectSettingParams": ["key", "projectID", "shared", "user"],
+            "ProjectSettingEntry": ["sharedApplied", "userApplied"],
+            "BrowserTab": ["agentActive", "canGoBack", "canGoForward", "contextID", "id", "loading", "title", "url", "viewport"],
+            "BrowserViewport": ["h", "scale", "w"],
+            "BrowserTabState": ["sessionID", "tab"],
+            "BrowserTabTarget": ["tabID"],
+            "BrowserNavigateParams": ["tabID", "url"],
+            "BrowserGeometryParams": ["below", "h", "scale", "tabID", "w", "x", "y"],
+            "BrowserTextRange": ["length", "location"],
+            "BrowserCaret": ["h", "marked", "sel", "w", "x", "y"],
+            "BrowserHostKeyUnhandled": ["chars", "code", "mods"],
+            "BrowserViewerEvent.cursor": ["cursor", "kind", "sessionID", "tabID"],
+            "BrowserViewerEvent.caret": ["caret", "kind", "sessionID", "tabID"],
+            "BrowserViewerEvent.keyUnhandled": ["keyUnhandled", "kind", "sessionID", "tabID"],
+            "BrowserViewerEvent.menu": ["kind", "menu", "sessionID", "tabID"],
+            "BrowserViewerEvent.fileChooser": ["fileChooser", "kind", "sessionID", "tabID"],
+            "BrowserViewerEvent.permission": ["kind", "permission", "sessionID", "tabID"],
+            "BrowserViewerEvent.nativeCancelled": ["kind", "nativeCancelled", "sessionID", "tabID"],
+            "BrowserMenu": ["fontSize", "h", "id", "items", "kind", "selected", "w", "x", "y"],
+            "BrowserMenuItem": ["checked", "enabled", "separator", "title"],
+            "BrowserFileChooser": ["defaultName", "extensions", "id", "mode", "title"],
+            "BrowserPermission": ["id", "kinds", "origin"],
+            "BrowserViewerAttachParams": ["attached", "tabID"],
+            "BrowserNativeAnswerParams": ["answer", "id", "tabID"],
+            "BrowserNativeAnswer.index": ["index"],
+            "BrowserNativeAnswer.paths": ["paths"],
+            "BrowserNativeAnswer.allow": ["allow"],
+            "BrowserNativeAnswer.dismiss": ["dismiss"],
+            "BrowserInputParams": ["args", "tabID"],
+            "BrowserZoomParams": ["level", "tabID"],
+            "BrowserOpenParams": ["region", "sessionID", "url"],
+            "BrowserUpdateParams": ["tabID", "title", "url"],
+            "SessionForkParams": ["agentID", "messageID", "name", "sessionID", "workspace"],
+            "AgentPromptParams": ["agentID", "attachments", "text"],
+            "QueueTaken": ["attachments", "text"],
+            "PromptAttachment": ["id", "info", "number"],
+            "AttachmentInfo": ["id", "kind", "mimeType", "name", "size"],
+            "AttachmentBeginParams": ["agentID", "mimeType", "name", "size"],
+            "AttachmentUploadTarget": ["uploadID"],
+            "AttachmentUpload": ["uploadID"],
+            "AttachmentReadParams": ["agentID", "id"],
+            "AttachmentData": ["data", "info"],
+            "PortsSnapshot": ["servers", "sessionID"],
+            "DiscoveredServer": ["pid", "port", "processName", "source", "url"],
+            "ServerSource.terminal": ["terminal"],
+            "ServerSource.agent": ["agent"],
+            "Hello": ["clientKind", "deviceName", "invitation", "protocolVersion", "token", "transport"],
+            "PortOpenParams": ["port"],
+            "PortOpened": ["streamID"],
+            "PortCloseParams": ["streamID"],
+            "PortClosed": ["reason", "streamID"],
+            "NotificationsSubscribeParams": ["kinds", "viewing"],
+            "HostNotificationApproval": ["agent", "request"],
+            "HostNotification": ["approval", "body", "id", "kind", "limitKind", "resetsAt", "sessionID", "terminalID", "title"],
+            "SimulatorDevice": ["isAvailable", "name", "runtime", "state", "udid"],
+            "SimulatorDeviceParams": ["sessionID", "udid"],
+            "SimulatorControlParams": ["sessionID", "setting", "udid", "value"],
+            "SimulatorTouch": ["phase", "pointer", "x", "y"],
+            "SimulatorInputParams": ["events", "seq", "sessionID", "udid"],
+            "SimulatorScreenshotParams": ["attachTo", "sessionID", "udid"],
+            "SimulatorScreenshot": ["attachment", "attachmentID", "png"],
+            "SimulatorAttached": ["height", "orientationDegrees", "ringName", "streamID", "udid", "width"],
+            "HostSettings": ["appleModelAvailable", "autoName", "userShimsInstalled", "xcslotShims"],
+            "HostSettings.AutoName": ["enabled", "instructions", "model", "references"],
+            "HostSettingParams": ["key", "value"],
+            "Device": ["addedAt", "connected", "id", "isCurrent", "lastSeen", "name", "publicKey"],
+            "SidebarApplyParams": ["ops"],
+            "SidebarGroup": ["id", "name", "projectIDs"],
+            "SidebarLayout": ["entries", "projectSort", "sessionOrder", "sessionSort"],
+            "SidebarEntry.project": ["id", "kind"],
+            "SidebarEntry.group": ["group", "kind"],
+            "SimulatorTab": ["id", "udid"],
+            "SimulatorOpenTabParams": ["region", "sessionID", "udid"],
+            "SimulatorTabDeviceParams": ["sessionID", "tabID", "udid"],
+            "SimulatorButtonParams": ["button", "sessionID", "udid"],
+            "SimulatorDeviceState": ["axReason", "capabilities", "foldable", "hinge", "orientationDegrees", "settings", "status", "udid"],
+            "SimulatorSettingValues": [
+                "appearance", "buttonShapes", "colorFilter", "contentSize", "increaseContrast", "location", "reduceMotion", "reduceTransparency",
+                "voiceOver",
+            ],
+            "SimulatorState": ["attached", "devices", "sessionID"],
+            "SimulatorUIElement": ["enabled", "h", "label", "role", "value", "w", "x", "y"],
+            "SimulatorUITree": ["elements", "height", "width"],
+            "SimulatorAppParams": ["action", "sessionID", "udid", "value"],
+            "SimulatorTextParams": ["keys", "sessionID", "text", "udid"],
+            "SimulatorFoldParams": ["angle", "sessionID", "udid"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1202,6 +1299,23 @@ extension WireSurfaceTests {
                                                                 kind: .caret(BrowserCaret(x: 1, y: 2, w: 3, h: 4)))),
             "BrowserViewerEvent.keyUnhandled": keys(BrowserViewerEvent(sessionID: Self.session.id, tabID: Self.browserTab,
                                                                        kind: .keyUnhandled(BrowserHostKeyUnhandled(code: 1, chars: "a", mods: 8)))),
+            "BrowserViewerEvent.menu": keys(BrowserViewerEvent(sessionID: Self.session.id, tabID: Self.browserTab,
+                                                               kind: .menu(BrowserMenu(id: 1, kind: .context, x: 1, y: 2, items: [])))),
+            "BrowserViewerEvent.fileChooser": keys(BrowserViewerEvent(sessionID: Self.session.id, tabID: Self.browserTab,
+                                                                      kind: .fileChooser(BrowserFileChooser(id: 1, mode: .open)))),
+            "BrowserViewerEvent.permission": keys(BrowserViewerEvent(sessionID: Self.session.id, tabID: Self.browserTab,
+                                                                     kind: .permission(BrowserPermission(id: 1, origin: "o", kinds: ["camera"])))),
+            "BrowserViewerEvent.nativeCancelled": keys(BrowserViewerEvent(sessionID: Self.session.id, tabID: Self.browserTab, kind: .nativeCancelled(1))),
+            "BrowserMenu": keys(BrowserMenu(id: 1, kind: .select, x: 1, y: 2, w: 3, h: 4, fontSize: 13, selected: 0, items: [])),
+            "BrowserMenuItem": keys(BrowserMenuItem(title: "t")),
+            "BrowserFileChooser": keys(BrowserFileChooser(id: 1, mode: .save, title: "t", defaultName: "n", extensions: ["e"])),
+            "BrowserPermission": keys(BrowserPermission(id: 1, origin: "o", kinds: ["camera"])),
+            "BrowserViewerAttachParams": keys(BrowserViewerAttachParams(tabID: Self.browserTab, attached: true)),
+            "BrowserNativeAnswerParams": keys(BrowserNativeAnswerParams(tabID: Self.browserTab, id: 1, answer: .allow(true))),
+            "BrowserNativeAnswer.index": keys(BrowserNativeAnswer.index(0)),
+            "BrowserNativeAnswer.paths": keys(BrowserNativeAnswer.paths([])),
+            "BrowserNativeAnswer.allow": keys(BrowserNativeAnswer.allow(true)),
+            "BrowserNativeAnswer.dismiss": keys(BrowserNativeAnswer.dismiss),
             "BrowserInputParams": keys(BrowserInputParams(tabID: Self.browserTab, args: ["type": "key"])),
             "BrowserZoomParams": keys(BrowserZoomParams(tabID: Self.browserTab, level: 1)),
             "BrowserOpenParams": keys(BrowserOpenParams(sessionID: Self.session.id, url: "u", region: .side)),
@@ -1262,132 +1376,4 @@ extension WireSurfaceTests {
         ),
         axReason: "r", foldable: true, hinge: 90
     )
-}
-
-extension WireSurfaceTests {
-    /// Raw values of the simulator enums (#287); pinned from version 60. Renaming or dropping one breaks older peers.
-    static let simulatorRawValueSurfaces: [Int: [String: [String]]] = [
-        60: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-        ],
-        61: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-        ],
-        62: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-        ],
-        63: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-        ],
-        64: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-        ],
-        65: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-        ],
-        66: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-        ],
-        67: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-            "SimulatorButton": ["home", "lock"],
-            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
-        ],
-        68: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-            "SimulatorButton": ["home", "lock"],
-            "SimulatorAppAction": ["launch", "terminate", "openURL"],
-            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
-        ],
-        69: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-            "SimulatorButton": ["home", "lock"],
-            "SimulatorAppAction": ["launch", "terminate", "openURL"],
-            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
-        ],
-        70: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-            "SimulatorButton": ["home", "lock"],
-            "SimulatorAppAction": ["launch", "terminate", "openURL"],
-            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
-        ],
-        71: [
-            "SimulatorSetting": [
-                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
-                "colorFilter", "liquidGlass", "locationSet", "locationClear",
-            ],
-            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
-            "SimulatorTouch.Phase": ["down", "move", "up"],
-            "SimulatorButton": ["home", "lock"],
-            "SimulatorAppAction": ["launch", "terminate", "openURL"],
-            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
-        ],
-    ]
-
-    @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {
-        let current = [
-            "SimulatorSetting": SimulatorSetting.allCases.map(\.rawValue),
-            "SimulatorBootState": SimulatorBootState.allCases.map(\.rawValue),
-            "SimulatorTouch.Phase": SimulatorTouch.Phase.allCases.map(\.rawValue),
-            "SimulatorButton": SimulatorButton.allCases.map(\.rawValue),
-            "SimulatorWorkerStatus": SimulatorWorkerStatus.allCases.map(\.rawValue),
-            "SimulatorAppAction": SimulatorAppAction.allCases.map(\.rawValue),
-        ]
-        #expect(Self.simulatorRawValueSurfaces[ProtocolVersion.current] == current)
-    }
 }

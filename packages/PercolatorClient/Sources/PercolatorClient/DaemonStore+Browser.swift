@@ -52,6 +52,16 @@ extension DaemonStore {
         try await sendAccepted(.browserControl(BrowserTabTarget(tabID: tab)), tab: tab)
     }
 
+    /// `browser.viewer.attach` (#344): this connection shows `tab` (its native UI comes here) or stops showing it.
+    public func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws {
+        try await sendAccepted(.browserViewerAttach(BrowserViewerAttachParams(tabID: tab, attached: attached)), tab: tab)
+    }
+
+    /// `browser.native.answer` (#344): the answer to the tab's open native request.
+    public func answerBrowserNative(_ params: BrowserNativeAnswerParams) async throws {
+        try await sendAccepted(.browserNativeAnswer(params), tab: params.tabID)
+    }
+
     /// `browser.viewer` (#323) for `tab`: cursor, caret, unhandled command-keys, newest 64 buffered. Ends when its consumer
     /// stops iterating (the entry is then dropped). Carries no state: nothing is replayed on reconnect.
     public func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind> {

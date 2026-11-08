@@ -19,6 +19,28 @@ final class FakeBrowserTabSource: BrowserTabSource {
     @ObservationIgnored private var heldGeometry: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var heldInput: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var viewers: [BrowserTabID: AsyncStream<BrowserViewerKind>.Continuation] = [:]
+    var linkGeneration = 0
+    @ObservationIgnored private(set) var viewerAttaches: [Bool] = []
+    @ObservationIgnored private(set) var nativeAnswers: [BrowserNativeAnswerParams] = []
+    @ObservationIgnored var holdsViewer = false
+    @ObservationIgnored var answerError: (any Error)?
+    @ObservationIgnored private var heldViewer: [CheckedContinuation<Void, Never>] = []
+
+    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws {
+        viewerAttaches.append(attached)
+        if holdsViewer { await withCheckedContinuation { heldViewer.append($0) } }
+    }
+
+    func answerBrowserNative(_ params: BrowserNativeAnswerParams) async throws {
+        nativeAnswers.append(params)
+        if let answerError { throw answerError }
+    }
+
+    func releaseViewer() {
+        let held = heldViewer
+        heldViewer = []
+        for continuation in held { continuation.resume() }
+    }
 
     func session(_ id: SessionID) -> Session? { sessions[id] }
 
@@ -82,6 +104,11 @@ final class FakeBrowserTabSource: BrowserTabSource {
         return (source, BrowserTabKey(session: session.id, tab: Self.tab))
     }
 
+    /// Lets already-scheduled main-actor work run (negative checks: nothing more is sent).
+    private func drain() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
     private func geometry(_ w: Int, x: Double = 10) -> BrowserGeometryParams {
         BrowserGeometryParams(tabID: Self.tab, w: w, h: 600, scale: 2, x: x, y: 20, below: 3)
     }
@@ -114,9 +141,13 @@ final class FakeBrowserTabSource: BrowserTabSource {
         let (source, key) = fixture()
         let topics = FakeTopics()
         let model = BrowserTabModel(key: key, source: source, topic: SessionTopic(topics, session: key.session))
-        let gate = Task<Void, Never> { try? await Task.sleep(for: .milliseconds(200)) }
+        let (signal, open) = AsyncStream.makeStream(of: Void.self)
+        let gate = Task<Void, Never> { for await _ in signal {} }
         model.start(after: gate)
-        await model.stop()
+        let stopping = Task { await model.stop() }
+        await drain()
+        open.finish()  // stop waits for the events task, which waits for the gate
+        await stopping.value
         await gate.value
         #expect(topics.calls.isEmpty)
     }
@@ -631,5 +662,253 @@ final class FakeBrowserTabSource: BrowserTabSource {
         registry.release(key)
         await registry.settle()
         #expect(topics.calls == [.follow(key.session), .unfollow(key.session)])
+    }
+
+    // MARK: Native UI (#344)
+
+    private static let menu = BrowserMenu(id: 1, kind: .context, x: 1, y: 2, items: [BrowserMenuItem(title: "A")])
+
+    @Test func theViewerAttachesOnStartAndDetachesOnStop() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        await model.stop()
+        #expect(source.viewerAttaches == [true, false])
+    }
+
+    @Test func aStopBeforeTheJoinAttachesNothing() async {
+        let (source, key) = fixture()
+        let model = BrowserTabModel(key: key, source: source, topic: SessionTopic(FakeTopics(), session: key.session))
+        let (signal, open) = AsyncStream.makeStream(of: Void.self)
+        let gate = Task<Void, Never> { for await _ in signal {} }
+        model.start(after: gate)
+        let stopping = Task { await model.stop() }
+        await drain()
+        open.finish()  // stop waits for the events task, which waits for the gate
+        await stopping.value
+        await gate.value
+        await drain()
+        #expect(source.viewerAttaches.isEmpty && model.viewerSends.isEmpty)
+    }
+
+    @Test func aHungDetachNeverHoldsUpStop() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.farewellLimit = .milliseconds(50)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.holdsViewer = true
+        let started = ContinuousClock.now
+        await model.stop()
+        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(model.viewerSends == [true, false])
+        source.releaseViewer()
+    }
+
+    @Test func aNewLinkReattachesAndDropsWhatWasPending() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI == .menu(Self.menu) }
+        source.linkGeneration += 1
+        await waitUntil { model.pendingNativeUI == nil }
+        #expect(await poll { source.viewerAttaches == [true, true] })
+        #expect(source.nativeAnswers.isEmpty, "the daemon dropped it with the old link: nothing to answer")
+        await model.stop()
+    }
+
+    @Test func requestsArePendingOneAtATimeAndAnsweredOnce() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        let file = BrowserFileChooser(id: 2, mode: .open)
+        source.emit(.fileChooser(file), to: Self.tab)
+        await waitUntil { model.pendingNativeUI == .fileChooser(file) }
+        source.emit(.permission(BrowserPermission(id: 3, origin: "o", kinds: ["camera"])), to: Self.tab)
+        #expect(await poll { source.nativeAnswers.map(\.id) == [3] })
+        #expect(source.nativeAnswers.first?.answer == .dismiss && model.pendingNativeUI == .fileChooser(file),
+                "a busy refusal of a permission dismisses it, never denies it")
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI == .menu(Self.menu) }
+        #expect(await poll { source.nativeAnswers.map(\.id) == [3, 2] })
+        #expect(source.nativeAnswers.last?.answer == .dismiss)
+        model.answer(2, with: .index(0))  // not the pending one: nothing
+        model.answer(1, with: .index(0))
+        model.answer(1, with: .index(0))  // answered already: nothing
+        #expect(model.pendingNativeUI == nil)
+        #expect(await poll { source.nativeAnswers.count == 3 })
+        #expect(source.nativeAnswers.last == BrowserNativeAnswerParams(tabID: Self.tab, id: 1, answer: .index(0)))
+        await model.stop()
+    }
+
+    @Test func aHostCancellationOrALostPageClearsWithoutAnswering() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI != nil }
+        source.emit(.nativeCancelled(99), to: Self.tab)
+        source.emit(.cursor(2), to: Self.tab)
+        await waitUntil { model.cursor == 2 }
+        #expect(model.pendingNativeUI == .menu(Self.menu), "another id's cancellation keeps it")
+        source.emit(.nativeCancelled(1), to: Self.tab)
+        await waitUntil { model.pendingNativeUI == nil }
+        source.emit(.permission(BrowserPermission(id: 4, origin: "o", kinds: ["camera"])), to: Self.tab)
+        await waitUntil { model.pendingNativeUI != nil }
+        source.setContext(nil, of: key)
+        await waitUntil { model.pendingNativeUI == nil }
+        #expect(source.nativeAnswers.isEmpty)
+        await model.stop()
+    }
+
+    /// Automatic refusals are `dismiss` for every kind: `allow(false)` (DENY) sticks to the origin, only the person's Deny.
+    @Test func refusalsDismiss() {
+        #expect(BrowserNativeUI.menu(Self.menu).refusal == .dismiss && BrowserNativeUI.menu(Self.menu).id == 1)
+        #expect(BrowserNativeUI.fileChooser(BrowserFileChooser(id: 2, mode: .save)).refusal == .dismiss)
+        #expect(BrowserNativeUI.permission(BrowserPermission(id: 3, origin: "o", kinds: [])).refusal == .dismiss)
+    }
+
+    @Test func aMenuReplacingAPendingPermissionDismissesIt() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.emit(.permission(BrowserPermission(id: 3, origin: "o", kinds: ["camera"])), to: Self.tab)
+        await waitUntil { model.pendingNativeUI != nil }
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI == .menu(Self.menu) }
+        #expect(await poll { source.nativeAnswers.count == 1 })
+        #expect(source.nativeAnswers.first == BrowserNativeAnswerParams(tabID: Self.tab, id: 3, answer: .dismiss))
+        await model.stop()
+    }
+
+    @Test func aStopWhilePendingClearsWithoutAnsweringAndLaterAnswersAreNoOps() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI != nil }
+        await model.stop()
+        #expect(model.pendingNativeUI == nil)
+        model.answer(1, with: .index(0))
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await drain()
+        #expect(model.pendingNativeUI == nil && source.nativeAnswers.isEmpty)
+    }
+
+    @Test func anAnswerAfterACancellationIsANoOp() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI != nil }
+        source.emit(.nativeCancelled(1), to: Self.tab)
+        await waitUntil { model.pendingNativeUI == nil }
+        model.answer(1, with: .index(0))
+        await drain()
+        #expect(source.nativeAnswers.isEmpty)
+        await model.stop()
+    }
+
+    @Test func aFailedAnswerIsLoggedAndTheRequestStaysCleared() async {
+        let (source, key) = fixture(context: 5)
+        source.answerError = ProtocolError(code: .notFound, message: "gone")
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI != nil }
+        model.answer(1, with: .index(0))
+        #expect(await poll { source.nativeAnswers.count == 1 })
+        #expect(model.pendingNativeUI == nil)
+        await model.stop()
+    }
+
+    @Test func aLinkChangeBeforeTheFirstAttachDoesNotAttachTwice() async {
+        let (source, key) = fixture()
+        let (signal, open) = AsyncStream.makeStream(of: Void.self)
+        let gate = Task<Void, Never> { for await _ in signal {} }
+        let model = BrowserTabModel(key: key, source: source, topic: SessionTopic(FakeTopics(), session: key.session))
+        model.start(after: gate)
+        await drain()
+        source.linkGeneration += 1
+        await drain()
+        #expect(source.viewerAttaches.isEmpty, "still behind the join gate")
+        open.finish()
+        #expect(await poll { source.viewerAttaches == [true] })
+        await drain()
+        #expect(source.viewerAttaches == [true], "got \(source.viewerAttaches) \(model.viewerSends)")
+        await model.stop()
+    }
+
+    @Test func doubleStartAndStopAttachAndDetachOnce() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        await model.stop()
+        await model.stop()
+        #expect(source.viewerAttaches == [true, false])
+        #expect(model.viewerSends == [true, false])
+    }
+
+    @Test func aStopWhileTheAttachIsInFlightIsBoundedAndStillDetaches() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.farewellLimit = .milliseconds(50)
+        source.holdsViewer = true
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        let started = ContinuousClock.now
+        await model.stop()
+        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(source.viewerAttaches == [true, false])
+        source.releaseViewer()
+    }
+
+    @Test func aLinkChangeThenStopNeverAttachesAfterTheDetach() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.linkGeneration += 1
+        await model.stop()
+        await drain()
+        #expect(source.viewerAttaches.last == false)
+        #expect(source.viewerAttaches.filter { !$0 }.count == 1)
+    }
+
+    @Test func severalLinkBumpsCoalesceTheReattach() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        for _ in 0..<5 { source.linkGeneration += 1 }
+        #expect(await poll { source.viewerAttaches.count >= 2 })
+        await drain()
+        #expect(source.viewerAttaches.count <= 3, "bumps coalesce: at most one re-attach in flight plus one pending")
+        #expect(source.viewerAttaches.allSatisfy { $0 })
+        await model.stop()
+    }
+
+    @Test func aRemovedTabClearsWhatWasPendingWithoutAnswering() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        #expect(await poll { source.viewerAttaches == [true] })
+        source.emit(.menu(Self.menu), to: Self.tab)
+        await waitUntil { model.pendingNativeUI != nil }
+        source.removeTab(key)
+        await waitUntil { model.pendingNativeUI == nil }
+        #expect(source.nativeAnswers.isEmpty)
+        await model.stop()
     }
 }

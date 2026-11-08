@@ -19,6 +19,16 @@ struct BrowserHostProtocolTests {
         #expect(back == request)
     }
 
+    /// The same line as `units_tests.cc` `TestNativeAnswerLines` (host parses it to a dismiss answer): keep in sync.
+    @Test func dismissAnswerLineMatchesTheHost() throws {
+        let golden = #"{"id":5,"op":"answer","tab":"t1","args":{"id":"7","dismiss":"true"}}"#
+        var request = BrowserHostRequest.answer(tab: "t1", id: 7, .dismiss)
+        request.id = 5
+        #expect(try JSONDecoder().decode(BrowserHostRequest.self, from: line(golden)) == request)
+        let sent = try BrowserHostCodec.encode(request)
+        #expect(try JSONDecoder().decode(BrowserHostRequest.self, from: Data(sent.dropLast())) == request)
+    }
+
     @Test func requestWithNilTabOmitsKey() throws {
         let data = try BrowserHostCodec.encode(BrowserHostRequest(op: BrowserHostOp.hello, tab: nil, args: [:]))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -100,6 +110,18 @@ struct BrowserHostProtocolTests {
             == .event(BrowserHostEvent(event: "e", data: ["b": "a\u{FFFD}b"])))
     }
 
+    /// Byte-identical to `units_tests.cc` `TestNativeEvents` (keep in sync): list payloads are JSON text in one value.
+    @Test func hostFormattedNativeEventDecodes() {
+        let raw = #"{"event":"menu","tab":"t1","data":{"id":"7","items":"[{\"cmd\":100,\"title\":\"Back\",\"enabled\":true,\"checked\":false,\"sep\":false}]","kind":"context","x":"10","y":"20"}}"#
+        guard case .event(let event)? = BrowserHostCodec.decode(line(raw)) else {
+            Issue.record("not an event")
+            return
+        }
+        #expect(event.event == BrowserHostEventName.menu && event.tab == "t1")
+        #expect(event.data["items"] == #"[{"cmd":100,"title":"Back","enabled":true,"checked":false,"sep":false}]"#)
+        #expect(event.data["kind"] == "context" && event.data["id"] == "7" && event.data["x"] == "10" && event.data["y"] == "20")
+    }
+
     @Test func maxLineIs32MiB() {
         #expect(BrowserHostCodec.maxLine == 33_554_432)
     }
@@ -112,5 +134,10 @@ struct BrowserHostProtocolTests {
         #expect(BrowserHostEventName.navBlocked == "nav.blocked")
         #expect(BrowserHostEventName.keyUnhandled == "key.unhandled")
         #expect(BrowserHostEventName.eventsDropped == "events.dropped")
+        #expect(BrowserHostOp.viewer == "viewer" && BrowserHostOp.answer == "answer")
+        #expect(BrowserHostEventName.menu == "menu" && BrowserHostEventName.file == "file")
+        #expect(BrowserHostEventName.permission == "permission" && BrowserHostEventName.nativeCancelled == "native.cancelled")
+        #expect(BrowserHostRequest.viewer(tab: "t1", attached: true) == BrowserHostRequest(op: "viewer", tab: "t1", args: ["attached": "true"]))
+        #expect(BrowserHostRequest.viewer(tab: "t1", attached: false).args == ["attached": "false"])
     }
 }

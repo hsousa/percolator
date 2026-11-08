@@ -80,7 +80,7 @@ import PercolatorProtocol
     }
 
     /// Runs `body` on a fresh rig and always awaits its teardown (also when `body` throws).
-    private func withRig(
+    func withRig(
         url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity, _ body: (Rig) async throws -> Void
     ) async throws {
         let rig = try await Rig.make(url: url, hubCapacity: hubCapacity)
@@ -93,7 +93,7 @@ import PercolatorProtocol
         await rig.teardown()
     }
 
-    private func expectCode(_ code: ProtocolError.Code, sourceLocation: SourceLocation = #_sourceLocation, _ body: () async throws -> Void) async {
+    func expectCode(_ code: ProtocolError.Code, sourceLocation: SourceLocation = #_sourceLocation, _ body: () async throws -> Void) async {
         do {
             try await body()
             Issue.record("expected \(code)", sourceLocation: sourceLocation)
@@ -105,7 +105,7 @@ import PercolatorProtocol
     }
 
     /// Collects the next `count` `browser.viewer` events published on `events` (one iteration; at most 10 s).
-    private func viewers(_ events: AsyncStream<SequencedEvent>, count: Int) async -> [BrowserViewerEvent] {
+    func viewers(_ events: AsyncStream<SequencedEvent>, count: Int) async -> [BrowserViewerEvent] {
         await withTaskGroup(of: [BrowserViewerEvent]?.self) { group in
             group.addTask {
                 var seen: [BrowserViewerEvent] = []
@@ -872,7 +872,8 @@ import PercolatorProtocol
             // Still following after the overflow.
             try await rig.store.applyLayout(.closeTab(.browser(second)), to: rig.session.id)
             #expect(await rig.until { await rig.service.hostTabCount == 0 })
-            #expect(rig.fake.requests(op: BrowserHostOp.tabDestroy).count == 2)
+            // `hostTabCount` drops before the destroy is written (`forget`): wait for the write.
+            #expect(await rig.until { rig.fake.requests(op: BrowserHostOp.tabDestroy).count == 2 })
         }
     }
 

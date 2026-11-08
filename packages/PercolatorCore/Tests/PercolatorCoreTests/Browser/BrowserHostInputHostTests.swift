@@ -87,4 +87,100 @@ import Testing
         ]
         for e in bad { #expect(BrowserViewerKind(hostEvent: e) == nil, "\(e)") }
     }
+
+    // MARK: Native UI (#344)
+
+    private static let item = #"{"cmd":1,"title":"A","enabled":true,"checked":false,"sep":false}"#
+
+    @Test func nativeHostEventsParse() {
+        let items = "[\(Self.item)]"
+        #expect(BrowserViewerKind(hostEvent: event("menu", ["kind": "context", "id": "7", "x": "10", "y": "20", "items": items]))
+            == .menu(BrowserMenu(id: 7, kind: .context, x: 10, y: 20, items: [BrowserMenuItem(title: "A")])))
+        #expect(BrowserViewerKind(hostEvent: event("menu", ["kind": "select", "id": "8", "x": "20", "y": "21.5", "w": "160", "h": "22",
+                                                            "font": "13", "selected": "0", "items": items]))
+            == .menu(BrowserMenu(id: 8, kind: .select, x: 20, y: 21.5, w: 160, h: 22, fontSize: 13, selected: 0, items: [BrowserMenuItem(title: "A")])))
+        #expect(BrowserViewerKind(hostEvent: event("file", ["id": "9", "mode": "save", "title": "Save", "default": "a.txt", "exts": #"["txt","tar.gz"]"#]))
+            == .fileChooser(BrowserFileChooser(id: 9, mode: .save, title: "Save", defaultName: "a.txt", extensions: ["txt", "tar.gz"])))
+        #expect(BrowserViewerKind(hostEvent: event("permission", ["id": "10", "origin": "https://a.test", "kinds": #"["camera","microphone"]"#]))
+            == .permission(BrowserPermission(id: 10, origin: "https://a.test", kinds: ["camera", "microphone"])))
+        #expect(BrowserViewerKind(hostEvent: event("native.cancelled", ["id": "11"])) == .nativeCancelled(11))
+        #expect(BrowserViewerKind(hostEvent: event("menu", ["kind": "context", "id": "7", "x": "1", "y": "2", "items": items]))?.nativeID == 7)
+        #expect(BrowserViewerKind.cursor(1).nativeID == nil && BrowserViewerKind.nativeID("9223372036854775807") == Int.max)
+    }
+
+    @Test func hostileNativeHostEventsAreDropped() {
+        let items = "[\(Self.item)]"
+        let menu = ["kind": "context", "id": "7", "x": "1", "y": "2", "items": items]
+        var bad: [[String: String]] = []
+        let edits = [("id", "0"), ("id", "-1"), ("id", "07"), ("id", "x"), ("id", "99999999999999999999"), ("kind", "dropdown"),
+                     ("x", "nan"), ("x", "1e7"), ("y", ""), ("items", "[]"), ("items", "{}"), ("items", "garbage"),
+                     ("items", #"[{"cmd":1,"title":"A"}]"#)]
+        for (key, value) in edits {
+            var data = menu
+            data[key] = value
+            bad.append(data)
+        }
+        for key in ["id", "kind", "x", "y", "items"] {
+            var data = menu
+            data[key] = nil
+            bad.append(data)
+        }
+        var many = menu
+        many["items"] = "[" + Array(repeating: Self.item, count: 501).joined(separator: ",") + "]"
+        bad.append(many)
+        var long = menu
+        long["items"] = #"[{"cmd":1,"title":""# + String(repeating: "t", count: 2000) + #"","enabled":true,"checked":false,"sep":false}]"#
+        bad.append(long)
+        let select = ["kind": "select", "id": "8", "x": "1", "y": "2", "w": "3", "h": "4", "items": items]
+        for (key, value) in [("w", "-1"), ("h", "inf"), ("font", "0"), ("font", "500"), ("selected", "1"), ("selected", "-1"), ("selected", "a")] {
+            var data = select
+            data[key] = value
+            bad.append(data)
+        }
+        var noSize = select
+        noSize["w"] = nil
+        bad.append(noSize)
+        for data in bad { #expect(BrowserViewerKind(hostEvent: event("menu", data)) == nil, "\(data)") }
+
+        let file = ["id": "9", "mode": "open", "exts": "[]"]
+        var badFiles: [[String: String]] = []
+        for (key, value) in [("mode", "upload"), ("exts", "[1]"), ("exts", #"[".png"]"#), ("exts", #"["PNG"]"#), ("exts", #"["a/b"]"#),
+                             ("default", "dir/a.txt"), ("exts", "nope")] {
+            var data = file
+            data[key] = value
+            badFiles.append(data)
+        }
+        var noExts = file
+        noExts["exts"] = nil
+        badFiles.append(noExts)
+        var tooMany = file
+        tooMany["exts"] = "[" + Array(repeating: #""e""#, count: 65).joined(separator: ",") + "]"
+        badFiles.append(tooMany)
+        for data in badFiles { #expect(BrowserViewerKind(hostEvent: event("file", data)) == nil, "\(data)") }
+
+        let permission = ["id": "10", "origin": "o", "kinds": #"["camera"]"#]
+        var badPermissions: [[String: String]] = []
+        for (key, value) in [("kinds", "[]"), ("kinds", #"["Camera"]"#), ("kinds", #"["a b"]"#), ("origin", "")] {
+            var data = permission
+            data[key] = value
+            badPermissions.append(data)
+        }
+        var manyKinds = permission
+        manyKinds["kinds"] = "[" + Array(repeating: #""camera""#, count: 33).joined(separator: ",") + "]"
+        badPermissions.append(manyKinds)
+        var longOrigin = permission
+        longOrigin["origin"] = String(repeating: "o", count: (16 << 10) + 1)
+        badPermissions.append(longOrigin)
+        for data in badPermissions { #expect(BrowserViewerKind(hostEvent: event("permission", data)) == nil, "\(data)") }
+        #expect(BrowserViewerKind(hostEvent: event("native.cancelled", ["id": "0"])) == nil)
+        #expect(BrowserViewerKind(hostEvent: event("native.cancelled", [:])) == nil)
+    }
+
+    @Test func answerRequestBuilder() {
+        #expect(BrowserHostRequest.answer(tab: "t", id: 4, .index(-1)) == BrowserHostRequest(op: "answer", tab: "t", args: ["id": "4", "index": "-1"]))
+        #expect(BrowserHostRequest.answer(tab: "t", id: 4, .paths(["/a b/é", "/c"])).args == ["id": "4", "paths": #"["/a b/é","/c"]"#])
+        #expect(BrowserHostRequest.answer(tab: "t", id: 4, .paths([])).args["paths"] == "[]")
+        #expect(BrowserHostRequest.answer(tab: "t", id: 4, .allow(true)).args == ["id": "4", "allow": "true"])
+        #expect(BrowserHostRequest.answer(tab: "t", id: 4, .dismiss).args == ["id": "4", "dismiss": "true"])
+    }
 }

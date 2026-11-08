@@ -7,7 +7,9 @@ import PercolatorProtocol
 /// (`origin: .agent`, tool connections) set `agentActive`; a person's request (not geometry or zoom) on a tab an agent
 /// drives takes it over: the
 /// agent's next request fails `browserTaken` once (re-read the page, then retry). No host app: every request is
-/// `browserUnavailable`.
+/// `browserUnavailable`. Native UI (#344): local viewers attach per connection; while one views a tab its host tab sends
+/// menus, file choosers and permission requests, which go out as `browser.viewer` events and come back as validated
+/// `browser.native.answer`s; anything nobody views is refused at once.
 actor BrowserService {
     static let defaultWidth = 1000
     static let defaultHeight = 700
@@ -15,6 +17,9 @@ actor BrowserService {
     static let scales = 1.0...4.0
     static let maxZoom = 10.0
     static let maxScreenCoordinate = 1_000_000.0
+    static let maxNativePending = 64
+    static let maxPaths = 64
+    static let maxPathBytes = 4096
 
     private let store: StateStore
     private let hub: EventHub
@@ -36,6 +41,20 @@ actor BrowserService {
     /// tab happened while it ran (a later agent op clearing `takenOver` with its `browserTaken` doesn't count as none).
     private var takeovers: [BrowserTabID: Int] = [:]
     private var nextTakeover = 0
+    /// Connections viewing each tab (`browser.viewer.attach`, #344); the host hears the first attach and the last detach.
+    private var viewers: [BrowserTabID: Set<UUID>] = [:]
+    /// Native requests the host sent per tab that nobody answered and the host didn't cancel.
+    private var pendingNative: [BrowserTabID: [Int: NativePrompt]] = [:]
+    /// Per tab, the last viewer-state send: each one waits for the previous, then sends the state current at its turn.
+    private var viewerSync: [BrowserTabID: (token: Int, task: Task<Void, Never>)] = [:]
+    private var nextViewerSync = 0
+    /// Viewer-state sends parked behind an earlier one of their tab (test seam `viewerSyncsWaiting`).
+    private(set) var viewerSyncsWaiting = 0
+    /// The client's `launchCount` of the host whose events are being folded (set at its `ready`, nil after `host.lost`):
+    /// refusals and answers go only to that host (`sendToRunningHost`), never launching one (#344).
+    private var hostLaunch: Int?
+    /// Refusal sends, serial (test seam `refusalsSent`).
+    private var refusals: Task<Void, Never>?
     private var follows: [Task<Void, Never>] = []
     private var started = false
     private var stopped = false
@@ -45,6 +64,14 @@ actor BrowserService {
     private(set) var createWaiters = 0
     /// Test seam: requests waiting on a destroy of the same id before creating it again.
     private(set) var destroyWaiters = 0
+    /// Test seam: waits until the tab's viewer-state sends so far are done.
+    func viewerSynced(_ id: BrowserTabID) async { await viewerSync[id]?.task.value }
+    /// Test seam: waits until the refusals queued so far were sent (or skipped: no current host).
+    func refusalsSent() async { await refusals?.value }
+    /// Test seam: open native requests of a tab.
+    func nativePendingCount(_ id: BrowserTabID) -> Int { pendingNative[id]?.count ?? 0 }
+    /// Test seam: some connection views the tab.
+    func isViewed(_ id: BrowserTabID) -> Bool { viewers[id] != nil }
 
     init(
         store: StateStore, hub: EventHub, client: BrowserHostClient?, reap: @escaping @Sendable () async -> Void = {},
@@ -73,6 +100,54 @@ actor BrowserService {
     struct HostFiles: Equatable, Sendable {
         var socket: URL
         var pidFile: URL
+    }
+
+    /// What an open native request accepts (#344).
+    enum NativePrompt: Equatable, Sendable {
+        case menu(items: Int)
+        case file(BrowserFileMode)
+        case permission
+
+        init?(_ kind: BrowserViewerKind) {
+            switch kind {
+            case .menu(let menu): self = .menu(items: menu.items.count)
+            case .fileChooser(let chooser): self = .file(chooser.mode)
+            case .permission: self = .permission
+            default: return nil
+            }
+        }
+
+        /// For a host event too malformed to parse: enough to refuse it.
+        init?(hostEvent name: String) {
+            switch name {
+            case BrowserHostEventName.menu: self = .menu(items: 0)
+            case BrowserHostEventName.file: self = .file(.open)
+            case BrowserHostEventName.permission: self = .permission
+            default: return nil
+            }
+        }
+
+        /// The answer that refuses it when nobody chose: `dismiss` (menu/chooser cancelled, permission DISMISSED so the
+        /// page may ask again; `allow:false` = DENY, which Chromium keeps per origin, is only the person's Deny).
+        var refusal: BrowserNativeAnswer { .dismiss }
+
+        /// `invalidRequest` when `answer` doesn't fit: another kind's, an index past the items, relative / NUL / overlong
+        /// paths, more than one path unless `multiple` (at most `maxPaths`).
+        func check(_ answer: BrowserNativeAnswer) throws {
+            let fits: Bool
+            switch (self, answer) {
+            case let (.menu(items), .index(index)):
+                fits = (-1..<items).contains(index)
+            case let (.file(mode), .paths(paths)):
+                fits = paths.count <= (mode == .multiple ? BrowserService.maxPaths : 1)
+                    && paths.allSatisfy { $0.hasPrefix("/") && $0.utf8.count <= BrowserService.maxPathBytes && !$0.contains("\0") }
+            case (.permission, .allow), (_, .dismiss):
+                fits = true
+            default:
+                fits = false
+            }
+            guard fits else { throw ProtocolError(code: .invalidRequest, message: "This answer doesn't fit the page's request") }
+        }
     }
 
     /// Test seam: where `make`'s launcher puts the host's socket and pid file (nil: no host app).
@@ -115,6 +190,10 @@ actor BrowserService {
         byHostID = [:]
         takenOver = []
         takeovers = [:]
+        viewers = [:]
+        pendingNative = [:]
+        for entry in viewerSync.values { entry.task.cancel() }
+        viewerSync = [:]
         await client?.stop()
     }
 
@@ -209,6 +288,116 @@ actor BrowserService {
         guard !stopped, client != nil else { throw Self.unavailable }
         _ = try await liveTab(target.tabID)
         await takeOverIfAgentDrives(target.tabID)
+    }
+
+    /// A local connection shows (`attached`) or stops showing a tab (#344). Attach needs the tab (`notFound`/archived
+    /// `invalidRequest`); a detach of a gone tab is fine. Never makes a host tab: one made later is told at its create.
+    func attachViewer(_ params: BrowserViewerAttachParams, connection: UUID) async throws {
+        guard !stopped, client != nil else { throw Self.unavailable }
+        if params.attached { _ = try await liveTab(params.tabID) }
+        guard !stopped else { throw Self.unavailable }
+        await setViewing(params.tabID, connection: connection, attached: params.attached)
+    }
+
+    /// The viewer's answer to the tab's open request `id` (#344): only from a connection viewing the tab, only once, and
+    /// only when it fits the request; then forwarded to the host and published `nativeCancelled` (other viewers drop
+    /// their UI). Not a takeover (the page asked).
+    func answerNative(_ params: BrowserNativeAnswerParams, connection: UUID) async throws {
+        guard !stopped, let client else { throw Self.unavailable }
+        guard viewers[params.tabID]?.contains(connection) == true else {
+            throw ProtocolError(code: .invalidRequest, message: "Only a viewer showing this tab answers its prompts")
+        }
+        guard let prompt = pendingNative[params.tabID]?[params.id] else {
+            throw ProtocolError(code: .invalidRequest, message: "No such prompt \(params.id) (answered, cancelled or timed out)")
+        }
+        try prompt.check(params.answer)
+        // Removed before the send (no await in between): a duplicate or racing answer finds nothing.
+        pendingNative[params.tabID]?[params.id] = nil
+        let gone = ProtocolError(code: .invalidRequest, message: "Prompt \(params.id) ended with the browser")
+        guard let launch = hostLaunch else { throw gone }
+        do {
+            // Only to the host that asked, never launching one: a crashed host's prompt is gone (`host.lost` cancels it).
+            guard try await client.sendToRunningHost(.answer(tab: params.tabID.local, id: params.id, params.answer), launch: launch) != nil else {
+                throw gone
+            }
+        } catch let error as ProtocolError {
+            throw error
+        } catch {
+            if stopped || error is CancellationError { throw Self.unavailable }
+            throw Self.wireError(error)
+        }
+        // Answered: any other local viewer of the tab drops its UI for it (the answering one already has).
+        if let session = hostTabs[params.tabID] {
+            await publishCancelled([params.id: prompt], tab: params.tabID, session: session)
+        }
+    }
+
+    /// A connection ended (#344): it views nothing any more.
+    func connectionEnded(_ connection: UUID) async {
+        for id in Array(viewers.keys) where viewers[id]?.contains(connection) == true {
+            await setViewing(id, connection: connection, attached: false)
+        }
+    }
+
+    private func setViewing(_ id: BrowserTabID, connection: UUID, attached: Bool) async {
+        let before = viewers[id] != nil
+        if attached {
+            viewers[id, default: []].insert(connection)
+        } else {
+            viewers[id]?.remove(connection)
+            if viewers[id]?.isEmpty == true { viewers[id] = nil }
+        }
+        let after = viewers[id] != nil
+        guard before != after else { return }
+        syncViewer(id)
+        // The host cancels the open ones on detach: nobody answers them now, and any UI showing them goes.
+        if !after, let prompts = pendingNative.removeValue(forKey: id), let session = hostTabs[id] {
+            await publishCancelled(prompts, tab: id, session: session)
+        }
+    }
+
+    /// Sends the tab's viewer state as it is when this send's turn comes (sends never overtake each other). No host tab
+    /// yet: nothing (`createHostTab` calls this once the tab exists).
+    private func syncViewer(_ id: BrowserTabID) {
+        guard let client else { return }
+        let previous = viewerSync[id]?.task
+        nextViewerSync += 1
+        let token = nextViewerSync
+        let task = Task {
+            if let previous {
+                self.viewerSyncsWaiting += 1
+                await previous.value
+                self.viewerSyncsWaiting -= 1
+            }
+            if !self.stopped, self.hostTabs[id] != nil {
+                try? await client.setViewer(tab: id.local, attached: self.viewers[id] != nil)
+            }
+            self.viewerSyncDone(id, token: token)
+        }
+        viewerSync[id] = (token, task)
+    }
+
+    /// The tab's last queued send finished: its entry goes (no entry per tab ever viewed).
+    private func viewerSyncDone(_ id: BrowserTabID, token: Int) {
+        if viewerSync[id]?.token == token { viewerSync[id] = nil }
+    }
+
+    /// Refuses a native request nobody will answer (no viewer, stale, malformed, excess); the host never waits on it.
+    /// Only to the host that sent it while it runs (`sendToRunningHost`): a crashed one is never relaunched for this.
+    private func refuseNative(_ id: BrowserTabID, nativeID: Int, _ prompt: NativePrompt) {
+        guard let client, let launch = hostLaunch else { return }
+        let request = BrowserHostRequest.answer(tab: id.local, id: nativeID, prompt.refusal)
+        let previous = refusals
+        refusals = Task {
+            await previous?.value
+            _ = try? await client.sendToRunningHost(request, launch: launch)
+        }
+    }
+
+    private func publishCancelled(_ prompts: [Int: NativePrompt], tab id: BrowserTabID, session: SessionID) async {
+        for nativeID in prompts.keys.sorted() {
+            await store.publishNotice(.browserViewer(BrowserViewerEvent(sessionID: session, tabID: id, kind: .nativeCancelled(nativeID))))
+        }
     }
 
     // MARK: Request plumbing
@@ -326,6 +515,7 @@ actor BrowserService {
         // Closed or archived while the host made it: the hub follow may have seen that before `hostTabs` listed it.
         do {
             _ = try await liveTab(id)
+            if viewers[id] != nil { syncViewer(id) }
         } catch {
             await forget(id, destroy: true)
             throw error
@@ -363,7 +553,13 @@ actor BrowserService {
             // The host is gone (crashed: no `ready` until a relaunch, maybe never when fused) or a new one replaces it:
             // context ids and loading state are the old host's.
             viewerBlocked.formUnion(hostTabs.keys)
+            // Events folded from here on are the new host's (after `ready`) or nobody's (after `host.lost`).
+            if event.event == BrowserHostEventName.ready { hostLaunch = await client?.launchCount } else { hostLaunch = nil }
             for id in Array(hostTabs.keys) { await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil } }
+            // Every open native request died with the old host (#344): viewers dismiss their UI.
+            let open = pendingNative
+            pendingNative = [:]
+            for (id, prompts) in open { if let session = hostTabs[id] { await publishCancelled(prompts, tab: id, session: session) } }
             return
         }
         guard let hostID = event.tab, let id = byHostID[hostID] else { return }
@@ -398,9 +594,36 @@ actor BrowserService {
             // still being made (not in `hostTabs`) has no viewer yet.
             guard let session = hostTabs[id], !viewerBlocked.contains(id), let kind = BrowserViewerKind(hostEvent: event) else { return }
             await store.publishNotice(.browserViewer(BrowserViewerEvent(sessionID: session, tabID: id, kind: kind)))
+        case BrowserHostEventName.menu, BrowserHostEventName.file, BrowserHostEventName.permission:
+            await foldNative(event, tab: id)
+        case BrowserHostEventName.nativeCancelled:
+            guard let nativeID = BrowserViewerKind.nativeID(event.data["id"]), pendingNative[id]?.removeValue(forKey: nativeID) != nil,
+                  let session = hostTabs[id] else { return }
+            await publishCancelled([nativeID: .permission], tab: id, session: session)
         default:
             break
         }
+    }
+
+    /// A host native request (#344): to the tab's viewers, else refused at once (nobody views it, its page crashed, malformed,
+    /// more than `maxNativePending` open).
+    private func foldNative(_ event: BrowserHostEvent, tab id: BrowserTabID) async {
+        // An id already open (any tab: host ids are host-global) repeated: dropped, the open prompt is neither refused nor
+        // replaced (a refusal would answer it).
+        if let repeated = BrowserViewerKind.nativeID(event.data["id"]), pendingNative.values.contains(where: { $0[repeated] != nil }) { return }
+        guard let kind = BrowserViewerKind(hostEvent: event), let prompt = NativePrompt(kind), let nativeID = kind.nativeID else {
+            if let nativeID = BrowserViewerKind.nativeID(event.data["id"]), let prompt = NativePrompt(hostEvent: event.event) {
+                refuseNative(id, nativeID: nativeID, prompt)
+            }
+            return
+        }
+        guard let session = hostTabs[id], !viewerBlocked.contains(id), viewers[id] != nil,
+              (pendingNative[id]?.count ?? 0) < Self.maxNativePending else {
+            refuseNative(id, nativeID: nativeID, prompt)
+            return
+        }
+        pendingNative[id, default: [:]][nativeID] = prompt
+        await store.publishNotice(.browserViewer(BrowserViewerEvent(sessionID: session, tabID: id, kind: kind)))
     }
 
     // MARK: Cleanup
@@ -436,6 +659,7 @@ actor BrowserService {
         for id in hostTabs.filter({ $0.value == session.id }).map(\.key) where hostTabs[id] != nil {
             if (try? await liveTab(id)) == nil { await forget(id, destroy: true) }
         }
+        await dropGoneViewers()
     }
 
     private func reconcile() async {
@@ -443,13 +667,26 @@ actor BrowserService {
         for id in Array(hostTabs.keys) where hostTabs[id] != nil {
             if (try? await liveTab(id)) == nil { await forget(id, destroy: true) }
         }
+        await dropGoneViewers()
+    }
+
+    /// Viewers of tabs without a host tab that left their session (#344; `forget` drops those with one).
+    private func dropGoneViewers() async {
+        for id in Array(viewers.keys) where hostTabs[id] == nil && creating[id] == nil {
+            if (try? await liveTab(id)) == nil, hostTabs[id] == nil { viewers[id] = nil }
+        }
     }
 
     /// Drops the host tab (destroying it on the host when `destroy`), its control state and its live state. Live state is
     /// cleared before the destroy finishes: a request making the host tab again waits for the destroy (`destroying`), so
     /// the clear never hits the new host tab's state.
     private func forget(_ id: BrowserTabID, destroy: Bool) async {
-        guard hostTabs.removeValue(forKey: id) != nil else { return }
+        guard let session = hostTabs.removeValue(forKey: id) else { return }
+        // Open prompts died with the host tab (#344); published below, after the synchronous cleanup (no await before
+        // `destroying` is set: a create of the same id must wait for the destroy).
+        let prompts = pendingNative.removeValue(forKey: id)
+        // A tab that left its session (destroy) has no viewers left; a replay-dropped one keeps them for its next host tab.
+        if destroy { viewers[id] = nil }
         byHostID[id.local] = nil
         viewerBlocked.remove(id)
         takenOver.remove(id)
@@ -464,6 +701,7 @@ actor BrowserService {
             destroying[id] = task
             pending = task
         }
+        if let prompts { await publishCancelled(prompts, tab: id, session: session) }
         await store.setBrowserLive(id) { $0 = .none }
         await pending?.value
     }

@@ -65,7 +65,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         let samples = Self.samples(rig)
         let browser = samples.filter { $0.method.hasPrefix("browser.") }
-        #expect(browser.count == 10)
+        #expect(browser.count == 12)
         for request in browser { #expect(request.browserTarget != nil, "\(request.method)") }
         for request in samples where !request.method.hasPrefix("browser.") { #expect(request.browserTarget == nil, "\(request.method)") }
     }
@@ -401,7 +401,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab",
     ]
 
-    static let kindCount = 120
+    static let kindCount = 122
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -411,6 +411,8 @@ import PercolatorProtocol
             .browserReload(target), .browserGeometry(BrowserGeometryParams(tabID: tab, w: 800, h: 600)),
             .browserInput(BrowserInputParams(tabID: tab, args: ["type": "mouse", "phase": "move", "x": "1", "y": "1"])),
             .browserZoom(BrowserZoomParams(tabID: tab, level: 1)), .browserControl(target),
+            .browserViewerAttach(BrowserViewerAttachParams(tabID: tab, attached: true)),
+            .browserNativeAnswer(BrowserNativeAnswerParams(tabID: tab, id: 1, answer: .index(-1))),
         ]
     }
 
@@ -538,6 +540,8 @@ import PercolatorProtocol
         case .browserZoom: 117
         case .browserControl: 118
         case .simulatorFold: 119
+        case .browserViewerAttach: 120
+        case .browserNativeAnswer: 121
         }
     }
 }

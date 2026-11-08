@@ -2,13 +2,12 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The sidebar toolbar's sort menu (#304, `sidebar-sort-menu`), beside Add Project: Projects Manual / Alphabetical,
-/// Sessions Manual / Recent activity (checkmarks from the host's `DaemonStore.sidebar`), then New Group…. A choice sends
+/// The sidebar toolbar's sort menu (#304, `sidebar-sort-menu`), beside the Add menu: Projects Manual / Alphabetical,
+/// Sessions Manual / Recent activity (checkmarks from the host's `DaemonStore.sidebar`). A choice sends
 /// `sidebar.apply`; the checkmark follows the daemon's `sidebar` event. Refusals go to the window's alert.
 struct SidebarSortMenu: View {
     let scene: SceneModel
     let host: HostScope
-    let onNewGroup: () -> Void
 
     var body: some View {
         let layout = host.store.sidebar
@@ -23,13 +22,10 @@ struct SidebarSortMenu: View {
                 choice("Manual", isOn: layout.sessionSort == .manual, op: .setSessionSort(.manual))
                 choice("Recent Activity", isOn: layout.sessionSort == .recentActivity, op: .setSessionSort(.recentActivity))
             }
-            Divider()
-            Button("New Group…", action: onNewGroup)
-                .accessibilityIdentifier("sidebar-new-group")
         } label: {
             Label("Sort", systemImage: "arrow.up.arrow.down")
         }
-        .help("Sort projects and sessions, or add a group")
+        .help("Sort projects and sessions")
         .accessibilityIdentifier("sidebar-sort-menu")
     }
 

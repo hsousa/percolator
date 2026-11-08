@@ -6,7 +6,10 @@ import XCTest
 final class AddProjectUITests: PercolatorUITestCase {
     /// Opens the sheet and waits for its folder list.
     private func openSheet() {
-        element("add-project").click()
+        element("sidebar-add-menu").click()
+        let item = element("sidebar-add-project")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Project… in the Add menu")
+        item.click()
         XCTAssertTrue(element("add-project-list").waitForExistence(timeout: 10), "the Add Project sheet didn't open")
     }
 

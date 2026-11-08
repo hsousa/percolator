@@ -1,0 +1,1 @@
+NEW mac: The sidebar's add button is now a + menu with Project… and Group. (#366)

@@ -434,17 +434,17 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         try await waitForLayout("other in Work") { Self.group(named: "Work", in: $0)?.projectIDs == [demo.id, other] }
     }
 
-    /// The toolbar's sort menu New Group… with no project: an empty group at the end.
-    func testNewGroupFromTheSortMenuMakesAnEmptyGroup() async throws {
+    /// The toolbar's Add menu > Group with no project: an empty group at the end.
+    func testNewGroupFromTheAddMenuMakesAnEmptyGroup() async throws {
         try await seedThree()
         launchApp()
         waitForHeaders(names)
 
-        let menu = element("sidebar-sort-menu")
+        let menu = element("sidebar-add-menu")
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.click()
-        let item = element("sidebar-new-group")
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no New Group… in the sort menu")
+        let item = element("sidebar-add-group")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Group in the Add menu")
         item.click()
         createGroupInSheet("Later")
 
@@ -479,7 +479,7 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [collapsed], timeout: 10), .completed, "the group didn't collapse")
         waitUntilGone("session-row-feature")
         // Off the header: a hovered header shows its ＋ instead of the count.
-        element("add-project").hover()
+        element("sidebar-add-menu").hover()
         let badge = element("group-attention-Work")
         XCTAssertTrue(badge.waitForExistence(timeout: 10), "the collapsed group shows no waiting count")
         // A Text with an accessibility label reads it as its value here (macOS 27).

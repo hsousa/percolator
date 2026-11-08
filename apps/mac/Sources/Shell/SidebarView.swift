@@ -318,15 +318,22 @@ struct SidebarView: View {
         }
         .toolbar {
             ToolbarItem {
-                Button("Add Project", systemImage: "folder.badge.plus") {
-                    addProjectGroup = nil
-                    showsAddProject = true
+                Menu {
+                    Button("Project…") {
+                        addProjectGroup = nil
+                        showsAddProject = true
+                    }
+                    .accessibilityIdentifier("sidebar-add-project")
+                    Button("Group") { groupName = GroupNameRequest(mode: .create(project: nil)) }
+                        .accessibilityIdentifier("sidebar-add-group")
+                } label: {
+                    Label("Add", systemImage: "plus")
                 }
-                .help("Add a project folder")
-                .accessibilityIdentifier("add-project")
+                .help("Add a project or a group")
+                .accessibilityIdentifier("sidebar-add-menu")
             }
             ToolbarItem {
-                SidebarSortMenu(scene: scene, host: host) { groupName = GroupNameRequest(mode: .create(project: nil)) }
+                SidebarSortMenu(scene: scene, host: host)
             }
         }
         .sheet(isPresented: $showsAddProject) {

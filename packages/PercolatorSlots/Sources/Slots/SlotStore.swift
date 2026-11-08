@@ -37,24 +37,56 @@ public struct SlotStore: Sendable {
         try PoolConfig.setBudget(pool: pool, budget: budget, configFile: configFile)
     }
 
+    /// How far past `admittedAt + maxRun` a holder may be before a sweep treats it as stuck (its own watchdog gets this long).
+    public static let overdueGrace: TimeInterval = 120
+
+    /// What the sweep calls for an overdue holder: `kill(pid, SIGTERM)`, then SIGCONT (a holder stopped by job control
+    /// or stuck in a stop still acts on it; its relay forwards the SIGTERM to the job's group).
+    public static let terminateWithSIGTERM: Terminate = { pid in
+        guard pid > 1 else { return }
+        if Darwin.kill(pid, SIGTERM) == 0 { _ = Darwin.kill(pid, SIGCONT) }
+    }
+
     /// Adds a waiting ticket for this process, locked for the returned `HeldTicket`'s life. `weight` below 1 counts as 1.
-    public func enqueue(pool: String, weight: Int, identity: WorkspaceIdentity, label: String, command: [String]) throws -> HeldTicket {
+    /// `maxRun` (seconds) is stored for other sweeps; this sweep also reaps overdue holders (`reapOverdue`).
+    /// Throws when the sweep does (unlistable tickets dir, failed lock probe): the CLI then fails open.
+    public func enqueue(
+        pool: String, weight: Int, identity: WorkspaceIdentity, label: String, command: [String], maxRun: Int? = nil, maxIdle: Int? = nil,
+        now: Date = Date(),
+        terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
+        grace: TimeInterval = SlotStore.overdueGrace
+    ) throws -> HeldTicket {
         try PoolConfig.validate(pool)
         let tickets = ticketsDir(pool)
         try StoreFiles.createDirectory(tickets)
         return try FileLock.withLock(at: lockPath(pool)) {
-            try StoreFiles.sweepTemps(in: poolDir(pool))
+            _ = try scan(pool, reaping: Reaping(now: now, grace: grace, terminate: terminate))  // also sweeps temps
             let seq = try nextSeq(pool)
             try StoreFiles.writeAtomically(Data("\(seq)\n".utf8), to: poolDir(pool).appending(path: "seq"))
             let pid = getpid()
             let ticket = Ticket(
                 seq: seq, pid: pid, pool: pool, weight: weight, project: identity.project, worktree: identity.worktree,
-                label: label, command: Ticket.commandLine(command), enqueuedAt: Date()
+                label: label, command: Ticket.commandLine(command), enqueuedAt: Date(), maxRun: maxRun, maxIdle: maxIdle
             )
             let url = tickets.appending(path: Self.ticketName(seq: seq, pid: pid))
             let (data, onDisk) = try StoreCoding.encodeRoundTrip(ticket)
             let fd = try StoreFiles.writeLocked(data, to: url)
             return HeldTicket(store: self, url: url, fd: fd, ticket: onDisk)
+        }
+    }
+
+    /// Under the pool lock: SIGTERMs (via `terminate`) and deletes every live ticket past `admittedAt + maxRun + grace` whose
+    /// heartbeat (file ctime) is also older than `grace`;
+    /// returns them. `enqueue` and `tryAdmit` do this as part of their sweep; `snapshot()` never does.
+    public func reapOverdue(
+        pool: String,
+        now: Date = Date(),
+        terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
+        grace: TimeInterval = SlotStore.overdueGrace
+    ) throws -> [Ticket] {
+        try PoolConfig.validate(pool)
+        return try FileLock.withLock(at: lockPath(pool)) {
+            try scan(pool, reaping: Reaping(now: now, grace: grace, terminate: terminate)).reaped
         }
     }
 
@@ -147,10 +179,21 @@ public struct SlotStore: Sendable {
     /// Live tickets of `pool`; deletes stale ones and unlocked temp leftovers (in `tickets/` and the pool dir).
     /// Unparsable but live → running weight 1 labelled `unknown`; unparsable and dead → deleted. The directory decides
     /// `pool`, the file name `seq`/`pid`. An unlistable directory or a failed lock probe throws.
-    func scan(_ pool: String) throws -> [Ticket] {
+    func scan(_ pool: String) throws -> [Ticket] { try scan(pool, reaping: nil).live }
+
+    /// `scan` that, with `reaping`, also terminates and deletes overdue live holders (returned in `reaped`). A dead
+    /// owner is already gone by liveness and is never signalled (its pid may be reused). Running tickets get
+    /// `lastActivityAt` = file mtime (`modificationDate`, a test seam; a failed stat leaves it nil and keeps the ticket).
+    func scan(
+        _ pool: String,
+        reaping: Reaping?,
+        modificationDate: (String) -> Date? = SlotStore.modificationDate,
+        changeDate: (String) -> Date? = SlotStore.changeDate
+    ) throws -> (live: [Ticket], reaped: [Ticket]) {
         try StoreFiles.sweepTemps(in: poolDir(pool))
         let dir = ticketsDir(pool)
         var live: [Ticket] = []
+        var reaped: [Ticket] = []
         for name in try StoreFiles.list(dir) {
             let path = dir.appending(path: name).path
             if name.hasPrefix(StoreFiles.tempPrefix) {
@@ -169,20 +212,52 @@ public struct SlotStore: Sendable {
                 ticket.seq = seq
                 ticket.pid = pid
                 ticket.pool = pool
+                ticket.lastActivityAt = ticket.admittedAt == nil ? nil : modificationDate(path)
+                if let reaping, let admittedAt = ticket.admittedAt, let maxRun = ticket.maxRun,
+                   reaping.now > admittedAt.addingTimeInterval(Double(maxRun) + reaping.grace),
+                   // Wall-clock overdue is not enough: a holder that slept with the machine or whose job is stopped still
+                   // heartbeats (ctime); only a holder silent for the grace is stuck. No ctime (stat failed) = no heartbeat.
+                   changeDate(path).map({ reaping.now.timeIntervalSince($0) > reaping.grace }) ?? true {
+                    reaping.terminate(pid)
+                    _ = Darwin.unlink(path)
+                    reaped.append(ticket)
+                    continue
+                }
                 live.append(ticket)
             } else {
-                let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
+                let modified = Self.modificationDate(path) ?? Date()
                 live.append(Ticket(
                     seq: seq, pid: pid, pool: pool, weight: 1, project: "", worktree: "", label: "unknown", command: "",
-                    enqueuedAt: modified, admittedAt: modified
+                    enqueuedAt: modified, admittedAt: modified, lastActivityAt: modified
                 ))
             }
         }
-        return live
+        return (live, reaped)
+    }
+
+    /// The file's ctime: the holder's heartbeat (`HeldTicket.heartbeat`), which no reader can disturb.
+    static func changeDate(_ path: String) -> Date? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(info.st_ctimespec.tv_sec) + TimeInterval(info.st_ctimespec.tv_nsec) / 1e9)
+    }
+
+    static func modificationDate(_ path: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
     }
 
     func readPriority(_ pool: String) -> Priority? {
         StoreFiles.read(priorityURL(pool), limit: StoreFiles.maxConfigBytes)
             .flatMap { try? StoreCoding.decoder().decode(Priority.self, from: $0) }
     }
+}
+
+/// Called for an overdue holder's pid (default `kill(pid, SIGTERM)`).
+public typealias Terminate = @Sendable (pid_t) -> Void
+
+/// Parameters of an overdue-holder sweep: injectable clock, grace and terminate for tests.
+struct Reaping {
+    var now: Date
+    var grace: TimeInterval
+    var terminate: Terminate
 }

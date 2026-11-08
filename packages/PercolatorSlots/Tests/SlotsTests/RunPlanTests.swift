@@ -16,12 +16,12 @@ import Testing
 
     @Test func runDefaults() throws {
         let options = try run(["run", "--", "make", "all"])
-        #expect(options == RunOptions(pool: "xcode", weight: 1, label: nil, maxWait: .seconds(3600), command: ["make", "all"]))
+        #expect(options == RunOptions(pool: "xcode", weight: 1, label: nil, maxWait: .seconds(3600), maxRun: .seconds(3600), maxIdle: .seconds(600), command: ["make", "all"]))
     }
 
     @Test func runAllOptions() throws {
         let options = try run(["run", "--pool", "vm", "--weight", "2", "--label", "test --ui", "--max-wait", "90", "--", "x", "--", "y"])
-        #expect(options == RunOptions(pool: "vm", weight: 2, label: "test --ui", maxWait: .seconds(90), command: ["x", "--", "y"]))
+        #expect(options == RunOptions(pool: "vm", weight: 2, label: "test --ui", maxWait: .seconds(90), maxRun: .seconds(3600), maxIdle: .seconds(600), command: ["x", "--", "y"]))
     }
 
     @Test func noWaitIsZeroMaxWait() throws {

@@ -183,7 +183,11 @@ import Testing
         #expect(pool.running.map(\.seq) == [1])
         #expect(pool.running.first?.admittedAt != nil)
         let second = try enqueue()
-        #expect(try second.tryAdmit(budget: 1, now: now) == .waiting(position: 1, used: 1, budget: 1, holders: [first.ticket]))
+        // Readers fill `lastActivityAt` from the file's mtime; the holder's own copy never has it.
+        var seen = first.ticket
+        seen.lastActivityAt = SlotStore.modificationDate(file.path)
+        #expect(seen.lastActivityAt != nil)
+        #expect(try second.tryAdmit(budget: 1, now: now) == .waiting(position: 1, used: 1, budget: 1, holders: [seen]))
         first.release()
         #expect(try second.tryAdmit(budget: 1, now: now) == .admitted)
     }

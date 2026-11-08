@@ -15,21 +15,33 @@ public struct RunOptions: Sendable, Equatable {
     public var label: String?
     /// Always set by `CLIParse` (`--max-wait`, `--no-wait` = 0, else `XCSLOT_MAX_WAIT`, else 3600 s).
     public var maxWait: Duration?
+    /// Always set by `CLIParse` (`--max-run`, else `XCSLOT_MAX_RUN`, else 60 min); `.zero` = no cap.
+    public var maxRun: Duration?
+    /// Always set by `CLIParse` (`--max-idle`, else `XCSLOT_MAX_IDLE`, else 10 min); `.zero` = no idle watchdog.
+    public var maxIdle: Duration?
     public var command: [String]
     /// The unparsable `XCSLOT_MAX_WAIT` value the default replaced; nil when the variable was valid, unset, or not
     /// consulted (`--max-wait` / `--no-wait` given).
     public var ignoredMaxWait: String?
+    /// Same for `XCSLOT_MAX_RUN` / `XCSLOT_MAX_IDLE`.
+    public var ignoredMaxRun: String?
+    public var ignoredMaxIdle: String?
 
     public init(
-        pool: String = PoolConfig.xcodePool, weight: Int = 1, label: String? = nil, maxWait: Duration? = nil, command: [String],
-        ignoredMaxWait: String? = nil
+        pool: String = PoolConfig.xcodePool, weight: Int = 1, label: String? = nil, maxWait: Duration? = nil,
+        maxRun: Duration? = nil, maxIdle: Duration? = nil, command: [String],
+        ignoredMaxWait: String? = nil, ignoredMaxRun: String? = nil, ignoredMaxIdle: String? = nil
     ) {
         self.pool = pool
         self.weight = weight
         self.label = label
         self.maxWait = maxWait
+        self.maxRun = maxRun
+        self.maxIdle = maxIdle
         self.command = command
         self.ignoredMaxWait = ignoredMaxWait
+        self.ignoredMaxRun = ignoredMaxRun
+        self.ignoredMaxIdle = ignoredMaxIdle
     }
 }
 
@@ -52,16 +64,20 @@ public enum CLICommand: Sendable, Equatable {
 public enum CLIParse {
     public static let version = "xcslot 1.0 (store v1)"
     public static let defaultMaxWait = Duration.seconds(3600)
+    public static let defaultMaxRun = Duration.seconds(60 * 60)
+    public static let defaultMaxIdle = Duration.seconds(10 * 60)
     public static let defaultPriority = Duration.seconds(30 * 60)
 
     public static let usage = """
-        usage: xcslot run [--pool P] [--weight N] [--label L] [--max-wait D] [--no-wait] -- cmd args…
+        usage: xcslot run [--pool P] [--weight N] [--label L] [--max-wait D] [--no-wait]
+                          [--max-run D] [--max-idle D] -- cmd args…
                xcslot status [--json] [--pool P]
                xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
                xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
                xcslot shims install|uninstall|path
                xcslot --version
         D: seconds, or 90s, 30m, 2h.
+        --max-run D (default 60m, XCSLOT_MAX_RUN) / --max-idle D (default 10m, XCSLOT_MAX_IDLE): a run past either is killed, exit 124; 0 disables.
         """
 
     public static func parse(_ args: [String], environment: [String: String]) throws(UsageError) -> CLICommand {
@@ -93,6 +109,10 @@ public enum CLIParse {
     /// Printed by the queued `run` path for `RunOptions.ignoredMaxWait`.
     public static func invalidMaxWaitWarning(_ value: String) -> String { "xcslot: ignoring invalid XCSLOT_MAX_WAIT=\(value)" }
 
+    public static func invalidMaxRunWarning(_ value: String) -> String { "xcslot: ignoring invalid XCSLOT_MAX_RUN=\(value)" }
+
+    public static func invalidMaxIdleWarning(_ value: String) -> String { "xcslot: ignoring invalid XCSLOT_MAX_IDLE=\(value)" }
+
     /// Bare seconds, or a number with `s`, `m` or `h`. Nil for anything else (negative, fractional, overflow).
     public static func duration(_ text: String) -> Duration? {
         var digits = Substring(text.trimmingCharacters(in: .whitespaces))
@@ -111,7 +131,7 @@ public enum CLIParse {
 
     static func parseRun(_ rest: inout ArgumentCursor, environment: [String: String]) throws(UsageError) -> RunOptions {
         var options = RunOptions(command: [])
-        var maxWait: Duration?, noWait = false, sawSeparator = false
+        var maxWait: Duration?, maxRun: Duration?, maxIdle: Duration?, noWait = false, sawSeparator = false
         while let arg = rest.next() {
             if arg == "--" {
                 sawSeparator = true
@@ -128,6 +148,14 @@ public enum CLIParse {
                 let text = try rest.value(for: arg)
                 guard let value = duration(text) else { throw UsageError("--max-wait: invalid duration '\(text)'") }
                 maxWait = value
+            case "--max-run":
+                let text = try rest.value(for: arg)
+                guard let value = duration(text) else { throw UsageError("--max-run: invalid duration '\(text)'") }
+                maxRun = value
+            case "--max-idle":
+                let text = try rest.value(for: arg)
+                guard let value = duration(text) else { throw UsageError("--max-idle: invalid duration '\(text)'") }
+                maxIdle = value
             case "--no-wait": noWait = true
             default: throw UsageError("run: unexpected argument '\(arg)' (the command goes after --)")
             }
@@ -142,7 +170,22 @@ public enum CLIParse {
         } else {
             applyEnvironmentMaxWait(&options, environment: environment)
         }
+        applyLimits(&options, maxRun: maxRun, maxIdle: maxIdle, environment: environment)
         return options
+    }
+
+    /// Flag > `XCSLOT_MAX_RUN` / `XCSLOT_MAX_IDLE` > default; an unparsable variable is recorded in `ignoredMax…` (only
+    /// when it was consulted, i.e. no flag).
+    static func applyLimits(_ options: inout RunOptions, maxRun: Duration?, maxIdle: Duration?, environment: [String: String]) {
+        (options.maxRun, options.ignoredMaxRun) = limit(flag: maxRun, key: "XCSLOT_MAX_RUN", default: defaultMaxRun, environment: environment)
+        (options.maxIdle, options.ignoredMaxIdle) = limit(flag: maxIdle, key: "XCSLOT_MAX_IDLE", default: defaultMaxIdle, environment: environment)
+    }
+
+    private static func limit(flag: Duration?, key: String, default fallback: Duration, environment: [String: String]) -> (Duration, String?) {
+        if let flag { return (flag, nil) }
+        guard let text = environment[key] else { return (fallback, nil) }
+        guard let value = duration(text) else { return (fallback, text) }
+        return (value, nil)
     }
 
     /// `XCSLOT_MAX_WAIT` if valid, else the default (recording the unparsable value in `ignoredMaxWait`).
@@ -159,6 +202,7 @@ public enum CLIParse {
     public static func shimRunOptions(command: [String], environment: [String: String]) -> RunOptions {
         var options = RunOptions(command: command)
         applyEnvironmentMaxWait(&options, environment: environment)
+        applyLimits(&options, maxRun: nil, maxIdle: nil, environment: environment)
         return options
     }
 
@@ -348,13 +392,33 @@ public enum WaitMessage {
         return "\(total / 3600)h" + twoDigits(total / 60 % 60) + "m" + twoDigits(total % 60) + "s"
     }
 
+    /// `60m` when whole minutes, else `elapsed` (`90s` → `1m30s`).
+    static func limitText(_ limit: Duration) -> String {
+        let seconds = Int(limit.components.seconds)
+        return seconds >= 60 && seconds % 60 == 0 ? "\(seconds / 60)m" : elapsed(TimeInterval(seconds))
+    }
+
+    /// stderr line of an exit-124 kill at the run cap.
+    public static func exceededMaxRun(_ limit: Duration) -> String { "xcslot: exceeded max run \(limitText(limit)), killed" }
+
+    /// stderr line of an exit-124 kill by the idle watchdog.
+    public static func idleKilled(_ limit: Duration) -> String { "xcslot: idle for \(limitText(limit)) (no output, no CPU), killed" }
+
+    /// `status` text next to a running row's elapsed time: `idle 6m` (`idle <1m`; never negative).
+    public static func idleStatus(lastActivity: Date, now: Date) -> String { "idle \(age(now.timeIntervalSince(lastActivity)))" }
+
+    /// `idle <age>` for a running row whose holder has an idle watchdog (`maxIdle` set): since the later of its last
+    /// published activity and admission. Nil for cap-only runs and tickets without `maxIdle`.
+    public static func runningIdle(_ ticket: Ticket, now: Date) -> String? {
+        guard ticket.maxIdle != nil, let admittedAt = ticket.admittedAt else { return nil }
+        return idleStatus(lastActivity: max(ticket.lastActivityAt ?? admittedAt, admittedAt), now: now)
+    }
+
     public static func running(after seconds: TimeInterval) -> String { "xcslot: running after \(elapsed(seconds))" }
 
     /// `xcslot: gave up after 60m waiting for xcode` (whole minutes when exact, else `elapsed`).
     public static func gaveUp(pool: String, after limit: Duration) -> String {
-        let seconds = Int(limit.components.seconds)
-        let text = seconds >= 60 && seconds % 60 == 0 ? "\(seconds / 60)m" : elapsed(TimeInterval(seconds))
-        return "xcslot: gave up after \(text) waiting for \(pool)"
+        "xcslot: gave up after \(limitText(limit)) waiting for \(pool)"
     }
 
     static func twoDigits(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }

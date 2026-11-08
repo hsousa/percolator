@@ -20,13 +20,17 @@ struct RunCommand {
         }
         // Queued path only, and only when the variable was actually consulted (no --max-wait / --no-wait).
         if let ignored = options.ignoredMaxWait { Console.error(CLIParse.invalidMaxWaitWarning(ignored)) }
+        if let ignored = options.ignoredMaxRun { Console.error(CLIParse.invalidMaxRunWarning(ignored)) }
+        if let ignored = options.ignoredMaxIdle { Console.error(CLIParse.invalidMaxIdleWarning(ignored)) }
 
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
         let held: HeldTicket
         do {
             held = try store.enqueue(
                 pool: options.pool, weight: options.weight, identity: WorkspaceIdentity.detect(from: Paths.currentDirectory),
-                label: options.label ?? Self.defaultLabel(options.command), command: options.command
+                label: options.label ?? Self.defaultLabel(options.command), command: options.command,
+                maxRun: options.maxRun.flatMap { $0 > .zero ? Int($0.components.seconds) : nil },
+                maxIdle: options.maxIdle.flatMap { $0 > .zero ? Int($0.components.seconds) : nil }, grace: reapGrace
             )
         } catch {
             return failOpen(error)
@@ -57,12 +61,19 @@ struct RunCommand {
         // group reached via the relay.
         let terminal = Terminal.open()
         let suspended = isatty(0) == 1 && terminal?.isForeground == true
+        // Run cap / idle watchdog: nil when both limits are 0 (then nothing below changes the plain path). Output is
+        // interposed only for the idle watchdog, and only on fd 1/2 that are pipes or sockets.
+        let settings = RunWatchdog.Settings(options: options, environment: environment, storeRoot: store.root, relayed: relay.signals)
+        let idleOn = (options.maxIdle ?? .zero) > .zero
+        let output = OutputMonitor.make(open: idleOn ? dispositions.openStandardFds : [], interpose: idleOn)
+        let watchdog = RunWatchdog(settings: settings, held: held, output: output)
         let pid: pid_t
         do {
             pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
                 try ChildProcess.spawn(
                     options.command, environment: childEnvironment, defaults: relay.signals,
-                    mask: dispositions.inheritedMask, inherit: dispositions.openStandardFds, suspended: suspended
+                    mask: dispositions.inheritedMask, inherit: dispositions.openStandardFds, suspended: suspended,
+                    redirect: output.redirections
                 )
             }
         } catch {
@@ -71,8 +82,15 @@ struct RunCommand {
             Console.error(error.message)
             return error.exitCode
         }
-        let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended) { relay.finish() }
-        held.release()
+        output.childStarted()
+        watchdog?.start(child: pid)
+        let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended, watchdog: watchdog) { relay.finish() }
+        held.release()  // before the (bounded) output flush: a stalled consumer must not keep the slot
+        output.finish()
+        if let verdict = watchdog?.verdict {
+            BoundedStderr(wall: 3).write(verdict.message)
+            return ExitCode.hung
+        }
         if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
         return outcome.status
     }
@@ -106,7 +124,7 @@ struct RunCommand {
         while true {
             let result: AdmissionResult
             do {
-                result = try held.tryAdmit(budget: budget, now: Date())
+                result = try held.tryAdmit(budget: budget, now: Date(), grace: reapGrace)
             } catch {
                 return .failed(error)
             }
@@ -116,6 +134,9 @@ struct RunCommand {
             _ = await wakes.next()
         }
     }
+
+    /// How long past its `maxRun` another holder may run before our sweeps reap it (`XCSLOT_REAP_GRACE`, test hook).
+    private var reapGrace: TimeInterval { WatchdogEnvironment.reapGrace(environment) }
 
     /// The store is unusable: say so and run the command unqueued (spec: fail-open).
     private func failOpen(_ error: any Error) -> Int32 {

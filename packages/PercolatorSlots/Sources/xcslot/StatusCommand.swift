@@ -54,6 +54,10 @@ enum StatusCommand {
 
     private static func row(_ state: String, _ ticket: Ticket, now: Date) -> [String] {
         let since = ticket.admittedAt ?? ticket.enqueuedAt
-        return [state, WaitMessage.place(ticket), ticket.label, "\(ticket.weight)", WaitMessage.age(now.timeIntervalSince(since))]
+        var age = WaitMessage.age(now.timeIntervalSince(since))
+        if state == "running", let idle = WaitMessage.runningIdle(ticket, now: now) {
+            age += " " + idle
+        }
+        return [state, WaitMessage.place(ticket), ticket.label, "\(ticket.weight)", age]
     }
 }

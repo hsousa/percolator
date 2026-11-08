@@ -59,9 +59,12 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
   done
   weight=1
-  [[ "$mode" == "--ui" ]] && weight=2
+  limits=()
+  # The local UI lane (whole suite) can pass the default 60 min run cap. Env, not a flag: an older xcslot on PATH
+  # rejects --max-run (exit 64) and ignores the variable.
+  [[ "$mode" == "--ui" ]] && weight=2 && limits=(XCSLOT_MAX_RUN=3h)
   # In the VM guest nothing queues (the host run holds the slots): test-vm.sh sets XCSLOT_DISABLE=1.
-  exec "$root/scripts/xcslot" run --weight "$weight" --label "test $mode" -- xcodebuild test \
+  exec env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $mode" -- xcodebuild test \
     -project "$root/apps/mac/Percolator.xcodeproj" \
     -scheme Percolator \
     -destination 'platform=macOS' \

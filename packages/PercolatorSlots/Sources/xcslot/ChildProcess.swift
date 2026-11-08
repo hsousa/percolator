@@ -90,9 +90,11 @@ enum ChildProcess {
 
     /// Spawns `argv` (PATH lookup) as the leader of a new process group: only fds 0–2 inherited, `defaults` at their
     /// default disposition, signal mask = `mask` (the one `xcslot` started with). `suspended` starts it stopped (resume
-    /// with SIGCONT) so the terminal can be handed over before it runs.
+    /// with SIGCONT) so the terminal can be handed over before it runs. `redirect`: `source` dup'd onto `target` in the
+    /// child (interposed output pipes) instead of inheriting `target`.
     static func spawn(
-        _ argv: [String], environment: [String: String], defaults: [Int32], mask: sigset_t, inherit: [Int32], suspended: Bool
+        _ argv: [String], environment: [String: String], defaults: [Int32], mask: sigset_t, inherit: [Int32], suspended: Bool,
+        redirect: [(source: Int32, target: Int32)] = []
     ) throws(SpawnError) -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -111,7 +113,9 @@ enum ChildProcess {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
-        for fd in inherit { posix_spawn_file_actions_addinherit_np(&actions, fd) }
+        let redirected = Set(redirect.map(\.target))
+        for fd in inherit where !redirected.contains(fd) { posix_spawn_file_actions_addinherit_np(&actions, fd) }
+        for (source, target) in redirect { posix_spawn_file_actions_adddup2(&actions, source, target) }
 
         let code = withCStrings(argv) { cArgv in
             withCStrings(environment.map { "\($0.key)=\($0.value)" }) { cEnv in
@@ -143,7 +147,11 @@ enum ChildProcess {
     /// - exit: take the terminal back if we handed it over (also on the error path).
     /// Without a terminal a stopped child is just waited on (the relay sends SIGCONT after each forwarded signal, so a
     /// stop never wedges termination). Stops are consumed with `waitid(WSTOPPED|WNOHANG)`, which never reaps an exit.
-    static func supervise(_ pid: pid_t, terminal: Terminal?, suspended: Bool, beforeReap: () -> Void) -> Outcome {
+    /// `watchdog` (run cap / idle) kills on its own thread; the child's death ends the wait like any exit. Its clocks
+    /// stop while we stop ourselves, and it is finished (a kill in progress completes) before the reap.
+    static func supervise(
+        _ pid: pid_t, terminal: Terminal?, suspended: Bool, watchdog: RunWatchdog? = nil, beforeReap: () -> Void
+    ) -> Outcome {
         var handedOff = false
         func reclaim() {
             guard handedOff, let terminal else { return }
@@ -158,6 +166,7 @@ enum ChildProcess {
             var info = siginfo_t()
             if waitid(P_PID, id_t(pid), &info, WEXITED | WSTOPPED | WNOWAIT) != 0 {
                 if errno == EINTR { continue }
+                watchdog?.finish()
                 reclaim()
                 beforeReap()
                 return Outcome(status: ExitCode.failure)
@@ -168,7 +177,9 @@ enum ChildProcess {
             guard let terminal else { continue }
             if handedOff {
                 reclaim()
+                watchdog?.suspend()
                 raise(SIGSTOP)  // `fg`/`bg` resumes us here
+                watchdog?.resume()
                 handedOff = terminal.handOff(to: pid)
                 kill(-pid, SIGCONT)
             } else if terminal.handOff(to: pid) {
@@ -176,6 +187,7 @@ enum ChildProcess {
                 kill(-pid, SIGCONT)
             }
         }
+        watchdog?.finish()
         beforeReap()
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0, errno == EINTR {}

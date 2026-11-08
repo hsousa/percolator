@@ -28,13 +28,19 @@ public final class HeldTicket: Sendable {
 
     /// Sweeps stale tickets and decides under the pool `.lock`. On admission the ticket is rewritten with `admittedAt`
     /// (temp file + rename) and the new inode is locked before the old fd closes, so it never looks stale.
-    public func tryAdmit(budget: Int, now: Date) throws -> AdmissionResult {
+    /// The sweep also reaps overdue holders (`SlotStore.reapOverdue`): `terminate` gets their pid.
+    public func tryAdmit(
+        budget: Int,
+        now: Date,
+        terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
+        grace: TimeInterval = SlotStore.overdueGrace
+    ) throws -> AdmissionResult {
         let pool = ticket.pool
         return try FileLock.withLock(at: store.lockPath(pool)) {
             try state.withLock { state in
                 guard !state.released else { throw SlotError.released }
                 if state.ticket.admittedAt != nil { return .admitted }
-                let live = try store.scan(pool)
+                let live = try store.scan(pool, reaping: .init(now: now, grace: grace, terminate: terminate)).live
                 let result = Admission.decide(own: state.ticket, live: live, budget: budget, priority: store.readPriority(pool), now: now)
                 guard result == .admitted else { return result }
                 var admitted = state.ticket
@@ -46,6 +52,35 @@ public final class HeldTicket: Sendable {
                 state.ticket = onDisk
                 return .admitted
             }
+        }
+    }
+
+    /// Publishes activity: sets the mtime of the held ticket file to `date` (`futimens` on the held fd, so it follows the
+    /// admission rewrite and changes no directory entry: `changes` stays quiet). No-op once released.
+    public func touchActivity(at date: Date = Date()) throws {
+        try state.withLock { state in
+            guard !state.released else { return }
+            let seconds = date.timeIntervalSince1970
+            var whole = seconds.rounded(.down)
+            var nanos = ((seconds - whole) * 1e9).rounded()
+            if nanos >= 1e9 {
+                whole += 1
+                nanos = 0
+            }
+            let times = [timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT)), timespec(tv_sec: Int(whole), tv_nsec: Int(nanos))]
+            guard futimens(state.fd, times) == 0 else { throw SlotError.system("futimens", errno) }
+        }
+    }
+
+    /// Liveness heartbeat: bumps the held ticket file's ctime (`fchmod` to its own mode; ctime cannot be set and reading
+    /// never changes it, unlike atime) without touching the mtime (= activity). Overdue reaping spares a holder whose
+    /// ctime is recent. No-op once released.
+    public func heartbeat() throws {
+        try state.withLock { state in
+            guard !state.released else { return }
+            var info = stat()
+            guard fstat(state.fd, &info) == 0 else { throw SlotError.system("fstat", errno) }
+            guard fchmod(state.fd, info.st_mode & 0o7777) == 0 else { throw SlotError.system("fchmod", errno) }
         }
     }
 

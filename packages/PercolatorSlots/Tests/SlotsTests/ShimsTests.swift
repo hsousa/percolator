@@ -318,7 +318,7 @@ import Testing
 
     @Test func shimRunOptionsMaxWait() {
         let base = CLIParse.shimRunOptions(command: ["/x/swift", "build"], environment: [:])
-        #expect(base == RunOptions(pool: "xcode", weight: 1, label: nil, maxWait: .seconds(3600), command: ["/x/swift", "build"]))
+        #expect(base == RunOptions(pool: "xcode", weight: 1, label: nil, maxWait: .seconds(3600), maxRun: .seconds(3600), maxIdle: .seconds(600), command: ["/x/swift", "build"]))
         let honoured = CLIParse.shimRunOptions(command: ["c"], environment: ["XCSLOT_MAX_WAIT": "5m"])
         #expect(honoured.maxWait == .seconds(300))
         #expect(honoured.ignoredMaxWait == nil)

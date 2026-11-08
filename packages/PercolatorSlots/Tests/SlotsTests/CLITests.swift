@@ -432,6 +432,32 @@ struct CLITests {
         #expect(await waiter.wait() == 0)
     }
 
+    @Test func statusShowsIdleForRunningAndJSONHasLastActivityAt() async throws {
+        let box = try CLISandbox(budget: 1)
+        let holder = try box.launch(["run", "--label", "holder-job", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        let waiter = try box.launch(["run", "--label", "waiter-job", "--"] + box.marker("w"))
+        #expect(await eventually { box.tickets().count == 2 })
+
+        let human = try await box.run(["status"])
+        let lines = human.job.stdout.split(separator: "\n").map(String.init)
+        #expect(lines.contains { $0.contains("running") && $0.contains("holder-job") && $0.contains("idle <1m") })
+        #expect(!lines.contains { $0.contains("waiting") && $0.contains("idle") })
+
+        let json = try await box.run(["status", "--json"])
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let snapshot = try decoder.decode(StoreSnapshot.self, from: Data(json.job.stdout.utf8))
+        let pool = try #require(snapshot.pools.first { $0.name == "xcode" })
+        #expect(pool.running.first?.lastActivityAt != nil)
+        #expect(pool.waiting.first?.lastActivityAt == nil)
+        #expect(json.job.stdout.contains("\"lastActivityAt\""))
+
+        box.go("h")
+        #expect(await holder.wait() == 0)
+        #expect(await waiter.wait() == 0)
+    }
+
     @Test func prioritizedWorktreeAdmittedFirst() async throws {
         let box = try CLISandbox(budget: 1)
         let plain = try box.makeDir("plain"), urgent = try box.makeDir("urgent")

@@ -35,6 +35,7 @@
 #import "encoder.h"
 #include "event_limiter.h"
 #include "host_app.h"
+#include "launch_switches.h"
 #include "log.h"
 #include "peer_verify.h"
 #include "protocol.h"
@@ -310,6 +311,11 @@ int main(int argc, char* argv[]) {
     Log("usage: Percolator Browser Host --socket <path> --profile <absolute dir> --token-fd <n>");
     return pbh::kExitUsage;
   }
+  // Never run the helpers unsandboxed or web content in this process (#343; HostApp re-checks the parsed command line).
+  if (std::string forbidden = pbh::FirstForbiddenArg(argc, argv); !forbidden.empty()) {
+    Log("refusing --%s: the helpers always run sandboxed", forbidden.c_str());
+    return pbh::kExitUsage;
+  }
   // Before anything else starts a process: CEF helpers must never see the descriptor (ReadToken closes it).
   std::optional<std::string> token = pbh::ReadToken(args.token_fd);
   if (!token) {
@@ -360,8 +366,7 @@ int main(int argc, char* argv[]) {
       return 1;
     }
 
-    CefSettings settings;
-    settings.no_sandbox = true;  // sub-processes unsandboxed for now (#343)
+    CefSettings settings;  // no_sandbox stays false: helpers run sandboxed (#343, helper.cc)
     // Name our own bundle and framework: nested in Percolator.app, Chromium would otherwise take the outer app for
     // its bundle and fail to start.
     NSString* bundle = NSBundle.mainBundle.bundlePath;

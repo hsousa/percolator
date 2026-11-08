@@ -238,7 +238,8 @@ required_entitlements() { # required_entitlements <helper>: "+key"/"-key" words
     "$(helper_app "")") echo "-$no_library_validation" ;;
     "$(helper_app " (GPU)")") echo "+$unsigned_memory -$no_library_validation" ;;
     "$(helper_app " (Plugin)")") echo "+$jit +$unsigned_memory +$no_library_validation" ;;
-    "$(helper_app " (Renderer)")") echo "+$jit -$no_library_validation" ;;
+    # The sandboxed renderer (#343) runs web content: JIT only, nothing that widens what injected code can map.
+    "$(helper_app " (Renderer)")") echo "+$jit -$unsigned_memory -$no_library_validation" ;;
   esac
 }
 "$CODESIGN" --verify --deep --strict --verbose=2 "$app" || die "codesign --verify failed for Percolator.app"

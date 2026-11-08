@@ -997,6 +997,52 @@ void TestLaunchSwitches() {
 
   pbh::ApplyLaunchSwitches(t);
   for (const auto& rule : pbh::RequiredFlagSwitches()) CHECK_CTX(t.Has(rule.name), (std::string("lost --") + rule.name).c_str());
+
+  // #343: sandbox-off / out-of-sandbox switches are refused (main.mm exit 64), in every spelling Chromium accepts.
+  const std::vector<std::string> forbidden = {"no-sandbox", "disable-gpu-sandbox", "disable-setuid-sandbox",
+                                              "single-process", "in-process-gpu", "renderer-cmd-prefix",
+                                              "utility-cmd-prefix", "gpu-launcher", "browser-subprocess-path"};
+  CHECK(pbh::ForbiddenSwitches() == forbidden);
+  CHECK_CTX(pbh::FirstForbiddenSwitch(t).empty(), "applied launch switches hold a forbidden one");
+  struct ArgRow {
+    std::vector<const char*> args;
+    const char* expected;
+  };
+  const std::vector<ArgRow> rows = {
+      {{"--socket", "/s", "--profile", "/p", "--token-fd", "3"}, ""},
+      {{"--log-net-log=/x"}, ""},
+      {{"--no-sandbox"}, "no-sandbox"},
+      {{"-no-sandbox"}, "no-sandbox"},
+      {{"--no-sandbox=1"}, "no-sandbox"},
+      {{"--log-net-log=/x", "--disable-gpu-sandbox"}, "disable-gpu-sandbox"},
+      {{"--disable-setuid-sandbox"}, "disable-setuid-sandbox"},
+      {{"--single-process"}, "single-process"},
+      {{"--in-process-gpu"}, "in-process-gpu"},
+      {{"--renderer-cmd-prefix=/bin/sh -c"}, "renderer-cmd-prefix"},
+      {{"--utility-cmd-prefix=x"}, "utility-cmd-prefix"},
+      {{"--gpu-launcher=x"}, "gpu-launcher"},
+      {{"--browser-subprocess-path=/tmp/x"}, "browser-subprocess-path"},
+      {{"--no-sandboxing"}, ""},           // a different switch, not a prefix match
+      {{"--No-Sandbox"}, ""},              // POSIX switches are case-sensitive
+      {{"no-sandbox", "/x/--no-sandbox"}, ""},  // positional arguments
+      {{"--", "--no-sandbox"}, ""},        // after "--" nothing is a switch
+      {{"-"}, ""},
+      {{"--"}, ""},
+  };
+  for (const auto& row : rows) {
+    std::vector<const char*> argv = {"host"};
+    argv.insert(argv.end(), row.args.begin(), row.args.end());
+    const std::string got = pbh::FirstForbiddenArg(static_cast<int>(argv.size()), argv.data());
+    std::string ctx = "args:";
+    for (const char* a : row.args) ctx += std::string(" ") + a;
+    CHECK_CTX(got == row.expected, (ctx + " -> '" + got + "'").c_str());
+  }
+  CHECK(pbh::FirstForbiddenArg(0, nullptr).empty());
+  for (const auto& name : forbidden) {
+    FakeSwitchTarget with;
+    with.m[name] = "";
+    CHECK_CTX(pbh::FirstForbiddenSwitch(with) == name, ("parsed --" + name + " not found").c_str());
+  }
 }
 
 void TestActivityCounter() {

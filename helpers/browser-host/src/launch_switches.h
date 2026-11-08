@@ -31,4 +31,13 @@ class SwitchTarget {
 
 void ApplyLaunchSwitches(SwitchTarget& target);
 
+// Switches that turn the helper sandbox off or run web content outside the sandboxed helpers (#343): the host refuses
+// to start with any of them (exit kExitUsage), never strips them silently.
+const std::vector<std::string>& ForbiddenSwitches();
+// The first forbidden switch in argv[1...] (Chromium's POSIX syntax: "--name" or "-name", optionally "=value"; a bare
+// "--" ends the switches), or "" when there is none.
+std::string FirstForbiddenArg(int argc, const char* const argv[]);
+// The first forbidden switch `target` holds (the command line as CEF parsed it), or "".
+std::string FirstForbiddenSwitch(const SwitchTarget& target);
+
 }  // namespace pbh

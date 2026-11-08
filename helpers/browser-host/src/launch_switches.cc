@@ -47,4 +47,34 @@ void ApplyLaunchSwitches(SwitchTarget& target) {
   if (!target.Has(kSwitchComponentUpdater)) target.AppendValue(kSwitchComponentUpdater, kComponentUpdaterValue);
 }
 
+const std::vector<std::string>& ForbiddenSwitches() {
+  static const std::vector<std::string> names = {
+      "no-sandbox",       "disable-gpu-sandbox", "disable-setuid-sandbox", "single-process",
+      "in-process-gpu",   "renderer-cmd-prefix", "utility-cmd-prefix",     "gpu-launcher",
+      "browser-subprocess-path"};
+  return names;
+}
+
+std::string FirstForbiddenArg(int argc, const char* const argv[]) {
+  for (int i = 1; i < argc; ++i) {
+    if (argv[i] == nullptr) continue;
+    std::string arg = argv[i];
+    if (arg == "--") break;
+    if (arg.size() < 2 || arg[0] != '-') continue;
+    std::string name = arg.substr(arg[1] == '-' ? 2 : 1);
+    name = name.substr(0, name.find('='));
+    for (const auto& forbidden : ForbiddenSwitches()) {
+      if (name == forbidden) return forbidden;
+    }
+  }
+  return "";
+}
+
+std::string FirstForbiddenSwitch(const SwitchTarget& target) {
+  for (const auto& forbidden : ForbiddenSwitches()) {
+    if (target.Has(forbidden)) return forbidden;
+  }
+  return "";
+}
+
 }  // namespace pbh

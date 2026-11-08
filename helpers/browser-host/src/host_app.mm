@@ -1,11 +1,13 @@
 #include "host_app.h"
 
 #import <Foundation/Foundation.h>
+#include <unistd.h>
 
 
 #include "include/cef_command_line.h"
 #include "include/wrapper/cef_helpers.h"
 #include "activity_counter.h"
+#include "args.h"
 #include "launch_switches.h"
 #include "log.h"
 
@@ -34,6 +36,12 @@ class CefSwitchTarget : public SwitchTarget {
 
 void HostApp::OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> cl) {
   CefSwitchTarget target(cl);
+  // Second layer behind main.mm's argv check (#343): whatever spelling Chromium parsed, the browser process command
+  // line (copied into the helpers') never carries a sandbox-off switch. Too late for a clean refusal: exit at once.
+  if (std::string forbidden = FirstForbiddenSwitch(target); !forbidden.empty()) {
+    Log("refusing --%s: the helpers always run sandboxed", forbidden.c_str());
+    _exit(kExitUsage);
+  }
   ApplyLaunchSwitches(target);
 }
 

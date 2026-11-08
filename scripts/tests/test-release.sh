@@ -604,6 +604,9 @@ for bundle in "Percolator Browser Host.app" "Percolator Browser Host Helper.app"
   stops "$bundle with disable-library-validation" "^error: $bundle has the $no_library_validation entitlement" \
     "STUB_ADD_ENTITLEMENT=$bundle:$no_library_validation"
 done
+stops "Percolator Browser Host Helper (Renderer).app with allow-unsigned-executable-memory" \
+  "^error: Percolator Browser Host Helper (Renderer).app has the $unsigned_memory entitlement" \
+  "STUB_ADD_ENTITLEMENT=Percolator Browser Host Helper (Renderer).app:$unsigned_memory"
 run STUB_EXTRA_BROWSER_HELPER=1 -- --version 26.2
 ((status == 0)) && grep -q -e '^codesign -d --verbose=2 .*/Percolator Browser Host Helper (Alerts).app$' "$work/log"
 check "an extra browser host helper app found in Frameworks is checked" $?

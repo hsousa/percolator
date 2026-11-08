@@ -227,6 +227,73 @@ struct RealBrowserHostTests {
         }
     }
 
+    // 9 (#343): every helper of this run (any process of the run but the host, not picked by type) runs sandboxed. A
+    // secret file outside the allowed paths: the kernel denies the helpers file-read-data while the (unsandboxed) host may
+    // read it, so the check itself is meaningful; the renderer may still read its own framework (rendering works: title +
+    // evaluate). A renderer and a GPU helper are required (waited for: none = failure); another helper that exits while
+    // being checked is skipped. The second row passes sandbox-off switches as extras: the launcher drops them
+    // (`sandboxOffSwitches`), so the helpers stay sandboxed (the host's own refusal: #10).
+    @Test(arguments: [[], ["--no-sandbox", "-disable-gpu-sandbox", "--renderer-cmd-prefix=/usr/bin/env", "--in-process-gpu"]])
+    func allHelpersAreSandboxed(extraArgs: [String]) async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let secret = dir.url.appending(path: "secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        let framework = Self.builtApp.appending(path: "Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework").path
+        try await withHost(extraArgs: extraArgs) { host in
+            try await host.openTestPage("t1")
+            #expect(try await host.evaluate("t1", "1+1") as? Int == 2)
+            let scope = host.scope
+            let helpers: @Sendable (String) -> [pid_t] = { type in
+                RealBrowserHostTests.processes { scope.contains($0) && $0.contains(" --type=\(type)") }
+            }
+            _ = await eventually { !helpers("renderer").isEmpty && !helpers("gpu-process").isEmpty }
+            let renderers = helpers("renderer")
+            let required = Set(renderers + helpers("gpu-process"))
+            try #require(!renderers.isEmpty, "no renderer helper of this run")
+            try #require(required.count > renderers.count, "no GPU helper of this run")
+            let hostPID = try #require(host.hostPID())
+            #expect(SandboxCheck.isSandboxed(hostPID) == false, "host \(hostPID)")
+            #expect(SandboxCheck.mayRead(hostPID, secret.path) == true, "control: the host reads the secret")
+            let others = host.pids().filter { $0 != hostPID }
+            #expect(required.isSubset(of: others), "renderer/GPU \(required) outside the run's pids \(others)")
+            for pid in others {
+                let sandboxed = SandboxCheck.isSandboxed(pid)
+                let readsSecret = SandboxCheck.mayRead(pid, secret.path)
+                if kill(pid, 0) != 0, errno == ESRCH, !required.contains(pid) { continue }  // exited meanwhile
+                #expect(sandboxed == true, "helper \(pid) unsandboxed")
+                #expect(readsSecret == false, "helper \(pid) may read \(secret.path)")
+            }
+            for pid in renderers {
+                #expect(SandboxCheck.mayRead(pid, framework) == true, "renderer \(pid) cannot read its framework")
+            }
+        }
+    }
+
+    // 10 (#343): the host itself refuses sandbox-off switches (any spelling) before it binds its socket or starts CEF:
+    // exit 64 + a `refusing --<name>` line, no socket file. Launched directly (the launcher would drop the switch).
+    @Test(arguments: ["--no-sandbox", "-no-sandbox", "--single-process", "--browser-subprocess-path=/tmp/x"])
+    func hostRefusesSandboxOffSwitches(argument: String) throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let run = dir.url.appending(path: "run", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let socket = run.appending(path: "browser-host.sock")
+        let process = Process()
+        process.executableURL = BrowserHostLocation.executable(in: Self.builtApp)
+        process.arguments = ["--socket", socket.path, "--profile", dir.url.appending(path: "profile").path, "--token-fd", "3", argument]
+        let stderr = Pipe()
+        process.standardError = stderr
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        let log = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        let name = String(argument.drop { $0 == "-" }.prefix { $0 != "=" })
+        #expect(process.terminationStatus == UnixSocketHostLauncher.exitMisconfigured, "exit \(process.terminationStatus): \(log)")
+        #expect(log.contains("refusing --\(name)"), "log: \(log)")
+        #expect(!FileManager.default.fileExists(atPath: socket.path), "socket bound before the refusal")
+    }
+
     // MARK: Harness
 
     struct NoEvent: Error, CustomStringConvertible {

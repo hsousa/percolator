@@ -110,7 +110,9 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     /// `extraHostArguments` minus anything that would set `--socket`, `--profile` or `--token-fd` again (the host's
     /// `ParseArgs` keeps the LAST occurrence) or open DevTools outside the host's page policy (`--remote-debugging-port`,
     /// `--remote-debugging-pipe`, `--remote-allow-origins`): `--flag=v` forms, and the bare flag together with the next
-    /// argument (its value, if any).
+    /// argument (its value, if any). Also drops the Chromium switches that turn the helper sandbox off or run web
+    /// content outside the sandboxed helpers (#343, `sandboxOffSwitches`; the host refuses them with exit 64): `--x`,
+    /// `-x` (Chromium accepts one dash), each with or without `=v`, only that argument (Chromium values are `=` only).
     static func sanitizedExtras(_ extras: [String]) -> [String] {
         let reserved = ["--socket", "--profile", "--token-fd", "--remote-debugging-port", "--remote-debugging-pipe",
                         "--remote-allow-origins"]
@@ -119,6 +121,7 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
         while index < extras.count {
             let argument = extras[index]
             index += 1
+            if isSandboxOffSwitch(argument) { continue }
             if reserved.contains(where: { argument.hasPrefix($0 + "=") }) { continue }
             if reserved.contains(argument) {
                 index += 1  // the host takes the next argument as its value
@@ -127,6 +130,17 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
             result.append(argument)
         }
         return result
+    }
+
+    /// = host `launch_switches.cc` `ForbiddenSwitches()` (keep in sync).
+    static let sandboxOffSwitches: Set<String> = ["no-sandbox", "disable-gpu-sandbox", "disable-setuid-sandbox",
+                                                  "single-process", "in-process-gpu", "renderer-cmd-prefix",
+                                                  "utility-cmd-prefix", "gpu-launcher", "browser-subprocess-path"]
+
+    static func isSandboxOffSwitch(_ argument: String) -> Bool {
+        guard argument.hasPrefix("-") else { return false }
+        let name = argument.dropFirst(argument.hasPrefix("--") ? 2 : 1).prefix { $0 != "=" }
+        return sandboxOffSwitches.contains(String(name))
     }
 
     /// The bundle's current build, re-read per call: pass as `BrowserHostClient(bundledBuild:)`.

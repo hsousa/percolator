@@ -289,6 +289,26 @@ struct UnixSocketHostLauncherTests {
         #expect(clean([]).isEmpty)
     }
 
+    /// #343: sandbox-off switches (host `ForbiddenSwitches`) go in every Chromium spelling; only that argument is dropped
+    /// (Chromium takes values with `=` only), lookalikes and positional words stay.
+    @Test(arguments: ["no-sandbox", "disable-gpu-sandbox", "disable-setuid-sandbox", "single-process", "in-process-gpu",
+                      "renderer-cmd-prefix", "utility-cmd-prefix", "gpu-launcher", "browser-subprocess-path"])
+    func sanitizerDropsSandboxOffSwitches(name: String) {
+        let clean = UnixSocketHostLauncher.sanitizedExtras
+        #expect(clean(["--a", "--\(name)", "--b"]) == ["--a", "--b"])
+        #expect(clean(["--a", "-\(name)", "--b"]) == ["--a", "--b"])
+        #expect(clean(["--\(name)=x", "-\(name)=/bin/sh -c", "--b"]) == ["--b"])
+        #expect(clean(["--\(name)", "next"]) == ["next"])
+        #expect(clean(["--\(name)x", "--\(name.uppercased())", name, "--c=--\(name)", "---\(name)"])
+                == ["--\(name)x", "--\(name.uppercased())", name, "--c=--\(name)", "---\(name)"])
+    }
+
+    @Test func sandboxOffSwitchesMatchTheHost() {
+        #expect(UnixSocketHostLauncher.sandboxOffSwitches.count == 9)
+        #expect(UnixSocketHostLauncher.sanitizedExtras(["--log-net-log=/x", "--no-sandbox", "--net-log-capture-mode=Everything"])
+                == ["--log-net-log=/x", "--net-log-capture-mode=Everything"])
+    }
+
     @Test func debugExtraArgumentsSplitOnWhitespaceAndDropEmpties() {
         let key = "PERCOLATOR_BROWSER_HOST_EXTRA_ARGS"
         #if DEBUG

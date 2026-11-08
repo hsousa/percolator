@@ -177,4 +177,25 @@ import Testing
         #expect(await lateEvents.next() == nil)
         #expect(await hub.subscriberCount == 0)
     }
+
+    @Test func anExternalPoseEventPushesTheNewPoseToSubscribers() async throws {
+        let udid = "6F1D2B3A-0000-4000-8000-000000000001"
+        let worker = StubWorker(capabilities: ["hid", "rotation", "fold"])
+        await worker.setReply("foldStatus", result: ["angle": "180.000", "screen": "inner", "degrees": "90"])
+        let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in worker },
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+        let hub = SimulatorStateHub(read: { (devices: nil, attached: await service.deviceStates()) },
+                                    interval: .seconds(3600), clock: ManualClock())
+        await service.setOnChange { Task { await hub.nudge() } }       // as `Daemon` wires it
+        _ = try await service.attach(SimulatorDeviceParams(sessionID: Self.a, udid: udid), holder: UUID(), wantsRing: false)
+        let sub = await hub.subscribe(Self.a)
+        #expect(sub.state.attached.first?.hinge == 180)
+        await worker.emit(SimWorkerEvent(event: "pose", degrees: 0, screen: "cover", angle: 0))
+        var events = sub.events.makeAsyncIterator()
+        let pushed = await events.next()
+        #expect(pushed?.attached.first?.hinge == 0)
+        #expect(pushed?.attached.first?.orientationDegrees == 0)
+        await hub.stop()
+        await service.shutdownAll()
+    }
 }

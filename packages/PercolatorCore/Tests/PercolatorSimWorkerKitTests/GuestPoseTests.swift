@@ -14,13 +14,26 @@ private enum Lines {
 
 @Suite struct GuestPoseTests {
     @Test func aClosedLineGivesTheCoverAndNoInner() {
-        #expect(GuestPoseLog.parse(Lines.coverLandscapeLeft) == GuestPose(cover: .landscapeLeft, inner: nil))
-        #expect(GuestPoseLog.parse(Lines.upsideDown) == GuestPose(cover: .portraitUpsideDown, inner: nil))
-        #expect(GuestPoseLog.parse(Lines.portrait) == GuestPose(cover: .portrait, inner: nil))
+        #expect(GuestPoseLog.parse(Lines.coverLandscapeLeft) == GuestPose(cover: .landscapeLeft, inner: nil, main: .landscapeLeft))
+        #expect(GuestPoseLog.parse(Lines.upsideDown) == GuestPose(cover: .portraitUpsideDown, inner: nil, main: .portraitUpsideDown))
+        #expect(GuestPoseLog.parse(Lines.portrait) == GuestPose(cover: .portrait, inner: nil, main: .portrait))
     }
 
     @Test func anUnfoldedLineGivesBothScreensSeparately() {
-        #expect(GuestPoseLog.parse(Lines.unfolded) == GuestPose(cover: .landscapeLeft, inner: .landscapeRight))
+        #expect(GuestPoseLog.parse(Lines.unfolded) == GuestPose(cover: .landscapeLeft, inner: .landscapeRight, main: .landscapeRight))
+    }
+
+    @Test func theMainFieldIsParsedWithoutTheScreenFields() {
+        // A plain phone has no cover/inner: only the main device orientation can be on the line (unverified live: #350 probe).
+        let line = "Sending MagicPose event to client: CMMagicPoseEvent deviceOrientation:LandscapeLeft hingeState:Closed"
+        #expect(GuestPoseLog.parse(line) == GuestPose(cover: nil, inner: nil, main: .landscapeLeft))
+        let ambiguous = "Sending MagicPose event to client: CMMagicPoseEvent deviceOrientation:Ambiguous hingeState:Closed"
+        #expect(GuestPoseLog.parse(ambiguous) == GuestPose(cover: nil, inner: nil, main: nil))
+    }
+
+    @Test func theMainKeyDoesNotMatchTheNumberedKeys() {
+        let line = "Sending MagicPose event to client: CMMagicPoseEvent deviceOrientation0:Portrait deviceOrientation1:LandscapeRight"
+        #expect(GuestPoseLog.parse(line) == GuestPose(cover: .portrait, inner: .landscapeRight, main: nil))
     }
 
     @Test func otherLinesAreNotPoses() {

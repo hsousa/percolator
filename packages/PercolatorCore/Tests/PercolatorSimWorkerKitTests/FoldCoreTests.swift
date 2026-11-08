@@ -57,12 +57,25 @@ import Testing
         let state = FoldState()
         let t0 = ContinuousClock.now
         state.coverRotated(to: .landscapeLeft, now: t0)
-        state.applyPoseRead(.portrait, startedAt: t0 + .milliseconds(100))        // inside the hold
+        state.applyPoseRead(GuestPose(cover: .portrait, inner: nil), startedAt: t0 + .milliseconds(100))        // inside the hold
         #expect(state.snapshot.coverPose == .landscapeLeft)
-        state.applyPoseRead(.portrait, startedAt: t0 + FoldState.poseHold + .milliseconds(1))   // after it: the log is truth
+        state.applyPoseRead(GuestPose(cover: .portrait, inner: nil), startedAt: t0 + FoldState.poseHold + .milliseconds(1))   // after it: the log is truth
         #expect(state.snapshot.coverPose == .portrait)
-        state.applyPoseRead(nil, startedAt: t0 + FoldState.poseHold + .seconds(1))   // ambiguous clears it
+        state.applyPoseRead(GuestPose(cover: nil, inner: nil), startedAt: t0 + FoldState.poseHold + .seconds(1))   // ambiguous clears it
         #expect(state.snapshot.coverPose == nil)
+    }
+
+    @Test func aPoseReadStoresClearsAndHoldsTheInnerPose() {
+        let state = FoldState()
+        let t0 = ContinuousClock.now
+        state.applyPoseRead(GuestPose(cover: .portrait, inner: .landscapeRight), startedAt: t0)
+        #expect(state.snapshot.innerPose == .landscapeRight)
+        state.applyPoseRead(GuestPose(cover: .portrait, inner: nil), startedAt: t0 + .seconds(1))
+        #expect(state.snapshot.innerPose == nil)
+        state.applyPoseRead(GuestPose(cover: .portrait, inner: .landscapeLeft), startedAt: t0 + .seconds(2))
+        state.coverRotated(to: .landscapeLeft, now: t0 + .seconds(3))
+        state.applyPoseRead(GuestPose(cover: .portrait, inner: nil), startedAt: t0 + .seconds(3) + .milliseconds(100))   // inside the hold
+        #expect(state.snapshot.innerPose == .landscapeLeft)
     }
 
     @Test func aRotateTurnsFromTheCoversPoseNotTheStaleTrackedRotation() {

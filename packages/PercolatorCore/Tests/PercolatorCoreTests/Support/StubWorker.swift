@@ -14,6 +14,11 @@ actor StubWorker: SimWorking {
     private let failingPhases: Set<String>
     struct Failure: Error {}
 
+    private var eventHandler: (@Sendable (SimWorkerEvent) -> Void)?
+    func setEventHandler(_ handler: (@Sendable (SimWorkerEvent) -> Void)?) { eventHandler = handler }
+    /// What the worker would send unsolicited: delivered to the handler the service registered.
+    func emit(_ event: SimWorkerEvent) { eventHandler?(event) }
+
     /// When set, the first `touch` request is recorded and then suspended until `release()`.
     private let holdFirstTouch: Bool
     private var held = false

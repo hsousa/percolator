@@ -344,3 +344,48 @@ struct WorkerOpTableTests {
         #expect(dir.isEmpty || dir.hasPrefix("/"))
     }
 }
+
+struct ReplyWriterTests {
+    @Test func aPoseEventIsOneIdlessLineWithTheWireShape() throws {
+        let pipe = Pipe()
+        let writer = ReplyWriter(pipe.fileHandleForWriting)
+        writer.emit(WorkerPoseEvent(degrees: 90, screen: "inner", angle: 180))
+        try pipe.fileHandleForWriting.close()
+        let data = try #require(try pipe.fileHandleForReading.readToEnd())
+        #expect(String(decoding: data, as: UTF8.self) == #"{"angle":180,"degrees":90,"event":"pose","screen":"inner"}"# + "\n")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func eventsAndRepliesNeverShareALine() async throws {
+        let stdin = Pipe(), stdout = Pipe()
+        let writer = ReplyWriter(stdout.fileHandleForWriting)
+        let requests = (1...50).map { #"{"id":\#($0),"op":"hello","udid":"u","args":{}}"# + "\n" }.joined()
+        let feeder = Task.detached {
+            try? stdin.fileHandleForWriting.write(contentsOf: Data(requests.utf8))
+            try? stdin.fileHandleForWriting.close()
+        }
+        let emitter = Task.detached {
+            for index in 0..<200 { writer.emit(WorkerPoseEvent(degrees: (index % 4) * 90, screen: "cover", angle: 0)) }
+        }
+        await WorkerLoop.run(input: stdin.fileHandleForReading, output: stdout.fileHandleForWriting, writer: writer,
+                             ops: EchoOps(), log: { _ in })
+        await feeder.value
+        await emitter.value
+        try stdout.fileHandleForWriting.close()
+        let data = try #require(try stdout.fileHandleForReading.readToEnd())
+        let lines = try data.split(separator: 0x0A).map { try #require(JSONSerialization.jsonObject(with: Data($0)) as? [String: Any]) }
+        #expect(lines.count == 250)
+        #expect(lines.filter { $0["event"] as? String == "pose" }.allSatisfy { $0["id"] == nil })
+        #expect(lines.filter { $0["id"] != nil }.count == 50)
+    }
+
+    @Test func aBrokenOutputIsLoggedOnceAndNeverThrows() throws {
+        let pipe = Pipe()
+        let logs = Logs()
+        let writer = ReplyWriter(pipe.fileHandleForWriting, log: { logs.add($0) })
+        try pipe.fileHandleForWriting.close()      // EBADF on write (not SIGPIPE)
+        writer.emit(WorkerPoseEvent(degrees: 0, screen: "cover", angle: 0))
+        writer.emit(WorkerPoseEvent(degrees: 90, screen: "cover", angle: 0))
+        #expect(logs.all.count == 1)
+    }
+}

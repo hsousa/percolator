@@ -388,6 +388,134 @@ import Testing
         #expect(await service.hinge(udid: Self.udid) == 90)
         #expect(await service.orientation(udid: Self.udid) == 0)
     }
+
+    private func pose(_ degrees: Int?, _ screen: String?, _ angle: Double?) -> SimWorkerEvent {
+        SimWorkerEvent(event: "pose", degrees: degrees, screen: screen, angle: angle)
+    }
+
+    @Test func anExternalPoseEventUpdatesTheFoldRecordAndPushesOnce() async throws {
+        let worker = await foldable()
+        let service = make(worker)
+        let pushes = PushCounter()
+        await service.setOnChange { await pushes.bump() }
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        let before = await pushes.count
+        await worker.emit(pose(270, "cover", 0))
+        await service.settlePoseEvents()
+        #expect(await service.hinge(udid: Self.udid) == 0)
+        #expect(await service.innerLit(udid: Self.udid) == false)
+        #expect(await service.orientation(udid: Self.udid) == 270)
+        #expect(await service.deviceOrientation(udid: Self.udid) == 0)   // never the replayed device rotation
+        #expect(await pushes.count == before + 1)
+        await worker.emit(pose(270, "cover", 0))                          // nothing changed: nothing pushed
+        await service.settlePoseEvents()
+        #expect(await pushes.count == before + 1)
+    }
+
+    @Test func eventsApplyInOrder() async throws {
+        let worker = await foldable()
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        for index in 0..<20 { await worker.emit(pose(index.isMultiple(of: 2) ? 0 : 90, index.isMultiple(of: 2) ? "cover" : "inner", index.isMultiple(of: 2) ? 0 : 180)) }
+        await worker.emit(pose(180, "inner", 120))
+        await service.settlePoseEvents()
+        #expect(await service.orientation(udid: Self.udid) == 180)
+        #expect(await service.hinge(udid: Self.udid) == 120)
+        #expect(await service.innerLit(udid: Self.udid) == true)
+    }
+
+    @Test func hostileEventValuesChangeNothingAndPushNothing() async throws {
+        let worker = await foldable()
+        let service = make(worker)
+        let pushes = PushCounter()
+        await service.setOnChange { await pushes.bump() }
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        let before = await pushes.count
+        await worker.emit(pose(45, "weird", 181))
+        await worker.emit(pose(nil, nil, .nan))
+        await worker.emit(SimWorkerEvent(event: "other", degrees: 0, screen: "cover", angle: 0))
+        await service.settlePoseEvents()
+        #expect(await service.hinge(udid: Self.udid) == 180)
+        #expect(await service.orientation(udid: Self.udid) == 90)
+        #expect(await pushes.count == before)
+    }
+
+    @Test func aNonFoldableWorkersEventIsIgnored() async throws {
+        let worker = StubWorker(capabilities: ["hid", "rotation"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        await worker.emit(pose(90, "inner", 180))
+        await service.settlePoseEvents()
+        let state = try #require(await service.deviceStates().first)
+        #expect(state.foldable == nil && state.hinge == nil)
+        #expect(await service.folds.isEmpty)
+        #expect(await service.orientation(udid: Self.udid) == 0)
+    }
+
+    @Test func aTornDownWorkersLateEventDoesNotResurrectState() async throws {
+        let worker = await foldable()
+        let service = make(worker)
+        let pushes = PushCounter()
+        await service.setOnChange { await pushes.bump() }
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        await service.shutdownAll()
+        let before = await pushes.count
+        await worker.emit(pose(270, "cover", 0))
+        await service.settlePoseEvents()
+        #expect(await service.folds.isEmpty)
+        #expect(await service.hinge(udid: Self.udid) == nil)
+        #expect(await pushes.count == before)
+    }
+
+    @Test func anEventEmittedWhileTheHelloIsStillRunningIsIgnored() async throws {
+        // The handler is registered before the hello, the token and capabilities only after it: nothing may be recorded
+        // (or pushed) from an event in that window.
+        let worker = StubWorker(holdCapabilities: true, capabilities: ["hid", "rotation", "fold"])
+        await worker.setReply("foldStatus", result: ["angle": "180.000", "screen": "inner", "degrees": "90"])
+        let service = make(worker)
+        let pushes = PushCounter()
+        await service.setOnChange { await pushes.bump() }
+        let attach = Task { [device] in _ = try await service.attach(device, holder: UUID(), wantsRing: false) }
+        await worker.waitUntilHelloHeld()
+        await worker.emit(pose(0, "cover", 0))
+        await service.settlePoseEvents()
+        #expect(await service.folds.isEmpty)
+        #expect(await pushes.count == 0)
+        await worker.releaseCapabilities()
+        try await attach.value
+        #expect(await service.hinge(udid: Self.udid) == 180)           // the seed
+    }
+
+    @Test func aReplacedWorkersLateEventDoesNotTouchTheNewWorkersRecord() async throws {
+        // Both workers have `fold`, so only the attach token tells the old one apart.
+        let first = await foldable()
+        let second = await foldable()
+        let workers = WorkerQueue([first, second])
+        let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in workers.next() },
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        try await service.detach(device)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        let pushes = PushCounter()
+        await service.setOnChange { await pushes.bump() }
+        let before = await service.folds
+        #expect(before[Self.udid]?.hinge == 180)
+        await first.emit(pose(270, "cover", 0))
+        await service.settlePoseEvents()
+        #expect(await service.folds == before)
+        #expect(await pushes.count == 0)
+        await second.emit(pose(270, "cover", 0))                       // the registered worker's own event applies
+        await service.settlePoseEvents()
+        #expect(await service.hinge(udid: Self.udid) == 0)
+        #expect(await pushes.count == 1)
+    }
+}
+
+private final class WorkerQueue: @unchecked Sendable {
+    private let lock = NSLock()
+    private var workers: [StubWorker]
+    init(_ workers: [StubWorker]) { self.workers = workers }
+    func next() -> StubWorker { lock.withLock { workers.removeFirst() } }
 }
 
 private actor PushCounter {

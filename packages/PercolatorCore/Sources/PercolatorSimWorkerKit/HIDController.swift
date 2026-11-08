@@ -256,19 +256,23 @@ extension WorkerOpTable {
             }
         }
         .registering("rotate") { request in
-            await Self.hidReply(request.id) {
-                let direction = try HIDOpArgs.direction(request.args)
-                guard rotation() else { return .failure(request.id, "rotation unavailable") }
-                let turned = try await controller.rotate(udid: request.udid, direction)
-                if fold.isFoldable { await fold.afterRotate?() }
-                return Self.orientationReply(request.id, turned, fold: fold)
+            await fold.performingOwnOp {
+                await Self.hidReply(request.id) {
+                    let direction = try HIDOpArgs.direction(request.args)
+                    guard rotation() else { return .failure(request.id, "rotation unavailable") }
+                    let turned = try await controller.rotate(udid: request.udid, direction)
+                    if fold.isFoldable { await fold.afterRotate?() }
+                    return Self.orientationReply(request.id, turned, fold: fold)
+                }
             }
         }
         .registering("orientationSet") { request in
-            await Self.hidReply(request.id) {
-                let value = try HIDOpArgs.orientation(request.args)
-                guard rotation() else { return .failure(request.id, "rotation unavailable") }
-                return Self.orientationReply(request.id, try await controller.setOrientation(udid: request.udid, value), fold: fold)
+            await fold.performingOwnOp {
+                await Self.hidReply(request.id) {
+                    let value = try HIDOpArgs.orientation(request.args)
+                    guard rotation() else { return .failure(request.id, "rotation unavailable") }
+                    return Self.orientationReply(request.id, try await controller.setOrientation(udid: request.udid, value), fold: fold)
+                }
             }
         }
         .registering("text") { request in

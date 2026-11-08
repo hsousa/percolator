@@ -6,9 +6,11 @@ import Foundation
 public struct GuestPose: Sendable, Equatable {
     public var cover: DeviceOrientation?
     public var inner: DeviceOrientation?
+    /// The line's own `deviceOrientation:` (the device as a whole). The only field a plain phone could log.
+    public var main: DeviceOrientation?
 
-    public init(cover: DeviceOrientation?, inner: DeviceOrientation?) {
-        self.cover = cover; self.inner = inner
+    public init(cover: DeviceOrientation?, inner: DeviceOrientation?, main: DeviceOrientation? = nil) {
+        self.cover = cover; self.inner = inner; self.main = main
     }
 }
 
@@ -30,9 +32,12 @@ enum GuestPoseLog {
     }
 
     static func parse(_ line: String) -> GuestPose? {
-        guard line.contains(marker), line.contains("deviceOrientation0:") || line.contains("deviceOrientation1:") else { return nil }
+        guard line.contains(marker),
+              line.contains("deviceOrientation0:") || line.contains("deviceOrientation1:") || line.contains("deviceOrientation:")
+        else { return nil }
         return GuestPose(cover: orientation(after: "deviceOrientation0:", in: line),
-                         inner: orientation(after: "deviceOrientation1:", in: line))
+                         inner: orientation(after: "deviceOrientation1:", in: line),
+                         main: orientation(after: "deviceOrientation:", in: line))
     }
 
     private static func orientation(after key: String, in line: String) -> DeviceOrientation? {

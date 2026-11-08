@@ -56,6 +56,8 @@ struct SimWorkerTimeouts: Sendable, Equatable {
 /// `stop()` is final: it sets `closed`, after which every `send` throws `simulatorUnavailable` and nothing relaunches
 /// (including a `send` that was waiting out the restart delay); `recover()` never reopens it.
 ///
+/// Stdout lines without an `id` are events (`SimWorking.setEventHandler`), not replies.
+///
 /// Concurrent sends are not ordered on the pipe: each write runs in its own task off the actor, so two requests sent
 /// back to back may reach the child in either order. Replies are matched by `id`, so callers must not rely on order.
 ///
@@ -82,7 +84,7 @@ actor SimWorkerClient: SimWorking {
     private let environment: [String: String]
     private var timeouts: [Int: Task<Void, Never>] = [:]
     private var process: ManagedProcess?
-    private var generation = 0
+    private(set) var generation = 0
     private var reader: Task<Void, Never>?
     private var budgetReset: Task<Void, Never>?
     private var pending: [Int: CheckedContinuation<SimWorkerReply, Error>] = [:]
@@ -98,6 +100,7 @@ actor SimWorkerClient: SimWorking {
     /// The same hello's `reason.*` keys (prefix stripped); cleared with `cachedCapabilities`.
     private var cachedReasons: [String: String]?
     private var closed = false
+    private var eventHandler: (@Sendable (SimWorkerEvent) -> Void)?
 
     init(executable: URL, udid: String, restartDelay: Duration = .seconds(1), healthyUptime: Duration = .seconds(60),
          timeouts: SimWorkerTimeouts = SimWorkerTimeouts(), writeTimeout: Duration = .seconds(5),
@@ -301,8 +304,11 @@ actor SimWorkerClient: SimWorking {
         wedgeStrikes.removeAll()
         reader = Task { [weak self] in
             for await output in launched.output {
-                guard case let .line(data) = output, let reply = try? JSONDecoder().decode(SimWorkerReply.self, from: data) else { continue }
-                await self?.deliver(reply, generation: mine)
+                guard case let .line(data) = output, let line = SimWorkerLine.decode(data) else { continue }
+                switch line {
+                case .reply(let reply): await self?.deliver(reply, generation: mine)
+                case .event(let event): await self?.deliverEvent(event, generation: mine)
+                }
             }
             await self?.childEnded(generation: mine)
         }
@@ -312,6 +318,16 @@ actor SimWorkerClient: SimWorking {
             guard (try? await Task.sleep(for: uptime)) != nil else { return }
             await self?.resetRestartBudget(generation: mine)
         }
+    }
+
+    func setEventHandler(_ handler: (@Sendable (SimWorkerEvent) -> Void)?) async { eventHandler = handler }
+
+    /// An unsolicited worker line of the CURRENT child, handed over in arrival order (the reader is sequential and the
+    /// handler is synchronous). An earlier child's, or one after `stop()`, is dropped.
+    /// Internal so tests can hand it a late or old-generation event deterministically.
+    func deliverEvent(_ event: SimWorkerEvent, generation: Int) {
+        guard generation == self.generation, !closed else { return }
+        eventHandler?(event)
     }
 
     private func deliver(_ reply: SimWorkerReply, generation: Int) {

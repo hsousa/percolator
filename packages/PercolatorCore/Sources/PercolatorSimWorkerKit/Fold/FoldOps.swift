@@ -149,14 +149,15 @@ actor FoldScreenTracker {
             await previous?.value
             let start = ContinuousClock.now
             guard let pose = await poses.latest() else { return }
-            state.applyPoseRead(pose.cover, startedAt: start)
+            state.applyPoseRead(pose, startedAt: start)
+            state.publishPoseChange()
         }
         poseTask = task
         await task.value
     }
 
-    /// While the cover is lit, keeps its pose fresh without ever holding a look (a read is slow): at most one per
-    /// `poseInterval`, in the background.
+    /// While a foldable is lit (either screen), keeps its pose fresh without ever holding a look (a read is slow):
+    /// at most one per `poseInterval`, in the background.
     private func refreshPoseInBackground() {
         guard poses != nil else { return }
         let now = timing.now()
@@ -177,13 +178,20 @@ actor FoldScreenTracker {
             return Look(screens: screens, lit: lit, orientation: provider.orientation(of: lit))
         }
         guard let look else { return nil }
+        // A lit-screen change nobody asked for (Device Hub, another client): the hinge we hold is stale, re-seed it from
+        // the lit screen (180 inner, 0 cover). Inside an own op (`fold` settling) the hinge is ours: left alone.
+        // Decided against the CURRENT lit screen inside `update`, not the one captured before the look: an own op that
+        // settled meanwhile already moved lit and hinge, and this older look must not reset its hinge.
+        let external = !state.inOwnOp
         state.update {
+            let litChanged = $0.lit != nil && $0.lit?.id != look.lit.id
             $0.screens = look.screens
             $0.lit = look.lit
             $0.orientation = look.orientation
-            if $0.hinge == nil { $0.hinge = FoldPolicy.defaultHinge(innerLit: !look.lit.isMain) }
+            if $0.hinge == nil || (external && litChanged) { $0.hinge = FoldPolicy.defaultHinge(innerLit: !look.lit.isMain) }
         }
-        if look.lit.isMain { refreshPoseInBackground() }
+        refreshPoseInBackground()
+        state.publishPoseChange()
         return look.lit
     }
 
@@ -256,12 +264,13 @@ extension WorkerOpTable {
         let tracker = FoldScreenTracker(provider: provider, state: state, timing: timing, poses: poses)
         state.afterRotate = { await tracker.settleOrientation() }
         state.follower = { await tracker.refresh() }
+        state.trackedSource = { tracked.value }
         state.orientationSender = { udid, orientation in try await hinge.setOrientation(udid: udid, orientation) }
         let ensureFoldable: @Sendable () async -> Bool = {
             if state.isFoldable { return true }
             return await tracker.refresh() != nil
         }
-        return registering("fold") { request in
+        let foldOp: @Sendable (WorkerRequest) async -> WorkerReply = { request in
             let parsed: (angle: Double, ms: Int)
             do throws(FoldArgs.Invalid) {
                 parsed = try FoldArgs.parse(request.args)
@@ -287,11 +296,13 @@ extension WorkerOpTable {
             await tracker.refresh()
             return .failure(request.id, failure)
         }
-        .registering("foldStatus") { request in
+        let statusOp: @Sendable (WorkerRequest) async -> WorkerReply = { request in
             guard await ensureFoldable() else { return .failure(request.id, "fold unavailable") }
             await tracker.refresh()
             return .success(request.id, FoldReply.result(state.snapshot, tracked: tracked.value))
         }
+        return registering("fold") { request in await state.performingOwnOp { await foldOp(request) } }
+        .registering("foldStatus") { request in await state.performingOwnOp { await statusOp(request) } }
         .probing(CapabilityProbe(name: "fold") { frameworks in
             provider.isAvailable(frameworks) && state.isFoldable
         })

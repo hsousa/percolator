@@ -12,10 +12,15 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
         public var hinge: Double?
         /// The guest's own device orientation for the cover (`GuestPose`): the closed cover's content never turns, this does.
         public var coverPose: DeviceOrientation?
+        /// The guest's own device orientation for the inner screen (`GuestPose`); nil = ambiguous (folded) or not read.
+        public var innerPose: DeviceOrientation?
         public init() {}
     }
 
     private let lock = NSLock()
+    /// Serializes publishers (look and pose-read tasks): the pose is computed, remembered and sent as one step, so
+    /// events leave in the order `lastPose` changed. Held across the sink (`ReplyWriter`'s lock is a leaf), never with `lock`.
+    private let publishLock = NSLock()
     private var current = Snapshot()
     private var rotateHook: (@Sendable () async -> Void)?
     private var followHook: (@Sendable () async -> Void)?
@@ -23,6 +28,10 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
     private var lastFollow: ContinuousClock.Instant?
     private var following = false
     private var poseHoldUntil: ContinuousClock.Instant?
+    private var sink: (@Sendable (WorkerPoseEvent) -> Void)?
+    private var trackedHook: (@Sendable () -> DeviceOrientation)?
+    private var lastPose: WorkerPoseEvent?
+    private var ownOps = 0
 
     /// How long after our own rotate a pose read that started earlier is ignored (the guest logs the new pose within
     /// milliseconds; a read already running would still return the old one).
@@ -37,11 +46,12 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
         }
     }
 
-    /// Stores the cover pose a log read found; ignored when the read started inside a rotate's hold.
-    func applyPoseRead(_ pose: DeviceOrientation?, startedAt start: ContinuousClock.Instant) {
+    /// Stores the poses a log read found; ignored when the read started inside a rotate's hold.
+    func applyPoseRead(_ pose: GuestPose, startedAt start: ContinuousClock.Instant) {
         lock.withLock {
             if let poseHoldUntil, start < poseHoldUntil { return }
-            current.coverPose = pose
+            current.coverPose = pose.cover
+            current.innerPose = pose.inner
         }
     }
 
@@ -101,6 +111,8 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
     /// `shown(screen:tracked:)`.
     static func shown(_ snapshot: Snapshot, tracked: DeviceOrientation) -> DeviceOrientation {
         if snapshot.lit?.isMain == true, let pose = snapshot.coverPose { return pose }
+        // An inner screen whose own orientation cannot be read falls back to the guest's pose for it.
+        if snapshot.lit?.isMain == false, snapshot.orientation == nil, let pose = snapshot.innerPose { return pose }
         return shown(screen: snapshot.orientation, tracked: tracked)
     }
 
@@ -153,4 +165,64 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
     }
 
     public func litScreenID() -> UInt32? { Self.litScreenID(snapshot) }
+}
+
+extension FoldState {
+    /// Where observed pose changes go (main: `ReplyWriter.emit`). nil = changes are still tracked, nothing is sent.
+    public var poseSink: (@Sendable (WorkerPoseEvent) -> Void)? {
+        get { lock.withLock { sink } }
+        set { lock.withLock { sink = newValue } }
+    }
+
+    /// The tracked device rotation (`withFold` sets it): what the picture shows before a screen has been read.
+    public var trackedSource: (@Sendable () -> DeviceOrientation)? {
+        get { lock.withLock { trackedHook } }
+        set { lock.withLock { trackedHook = newValue } }
+    }
+
+    /// An own op (rotate, orientationSet, fold, foldStatus) is running: its reply carries the pose, so none is published.
+    var inOwnOp: Bool { lock.withLock { ownOps > 0 } }
+
+    /// Runs `body` as an own op: nothing is published meanwhile, and the pose it leaves is recorded silently at the end
+    /// of the outermost one (the next look de-duplicates against it).
+    public func performingOwnOp<Result: Sendable>(_ body: @Sendable () async -> Result) async -> Result {
+        lock.withLock { ownOps += 1 }
+        let result = await body()
+        let tracked = trackedOrientation()
+        lock.withLock {
+            ownOps -= 1
+            if ownOps == 0 { lastPose = Self.pose(current, tracked: tracked) }
+        }
+        return result
+    }
+
+    private func trackedOrientation() -> DeviceOrientation { (lock.withLock { trackedHook })?() ?? .portrait }
+
+    /// The pose clients should show now (`FoldReply`'s rule); nil unless a look found two screens.
+    static func pose(_ snapshot: Snapshot, tracked: DeviceOrientation) -> WorkerPoseEvent? {
+        guard snapshot.screens.count >= 2, let lit = snapshot.lit else { return nil }
+        let inner = !lit.isMain
+        let hinge = snapshot.hinge ?? FoldPolicy.defaultHinge(innerLit: inner)
+        return WorkerPoseEvent(degrees: shown(snapshot, tracked: tracked).degrees, screen: inner ? "inner" : "cover",
+                               angle: (hinge * 1000).rounded() / 1000)
+    }
+
+    /// Sends the pose when it differs from the last one seen. The first pose seen only seeds. Called after every look and
+    /// every pose read; never during an own op.
+    func publishPoseChange() {
+        publishLock.withLock {
+            let tracked = trackedOrientation()
+            let send: (sink: @Sendable (WorkerPoseEvent) -> Void, pose: WorkerPoseEvent)? = lock.withLock {
+                guard ownOps == 0, let pose = Self.pose(current, tracked: tracked) else { return nil }
+                let previous = lastPose
+                lastPose = pose
+                guard let previous, previous != pose, let sink else { return nil }
+                return (sink, pose)
+            }
+            if let send { send.sink(send.pose) }
+        }
+    }
+
+    /// The pose last seen or published (what the next look de-duplicates against).
+    var recordedPose: WorkerPoseEvent? { lock.withLock { lastPose } }
 }

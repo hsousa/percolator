@@ -6,6 +6,7 @@ import Testing
 /// `frame` replies ok, or ok:false "framebuffer busy" when its args carry `"busy":"1"` (a worker-reported wedge signal).
 /// `zsh -f`: no user startup files (hermetic, ~8 ms startup).
 /// JSON fields are extracted with zsh parameter expansion (flat one-line objects as `SimWorkerClient` encodes them).
+/// `events` maps an op to raw unsolicited lines (no `id`) printed before that op's reply.
 /// `neverReads` makes the child sleep without reading stdin (fills the pipe).
 final class FakeSimWorker: Sendable {
     let executable: URL
@@ -13,7 +14,8 @@ final class FakeSimWorker: Sendable {
     private let directory: URL
 
     init(capabilities: [String], crashOnOp: String? = nil, hangOnOp: String? = nil, hangOnOps: [String] = [],
-         neverReads: Bool = false, helloExtras: [String: String] = [:]) throws {
+         neverReads: Bool = false, helloExtras: [String: String] = [:],
+         events: [String: [String]] = [:]) throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "fake-sim-worker-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         directory = dir
@@ -24,6 +26,11 @@ final class FakeSimWorker: Sendable {
         let extras = helloExtras.sorted { $0.key < $1.key }.map { ",\\\"\($0.key)\\\":\\\"\($0.value)\\\"" }.joined()
         let crash = crashOnOp ?? "__never__"
         let hangs = ([hangOnOp ?? "__never__"] + hangOnOps).map { "'\($0)'" }.joined(separator: " ")
+        // Unsolicited lines printed BEFORE the reply to an op (raw JSON; no `$`, backticks or backslashes).
+        let eventBlock = events.sorted { $0.key < $1.key }.map { op, lines in
+            let prints = lines.map { "  print -r -- \"\($0.replacingOccurrences(of: "\"", with: "\\\""))\"" }.joined(separator: "\n")
+            return "if [[ \"$op\" == '\(op)' ]]; then\n\(prints)\nfi"
+        }.joined(separator: "\n")
         let reads = neverReads ? "sleep 600\nexit 0\n" : ""
         let script = """
         #!/bin/zsh -f
@@ -39,6 +46,7 @@ final class FakeSimWorker: Sendable {
           print -r -- "recv $op" >> "$LOG"
           if [[ "$op" == '\(crash)' ]]; then exit 9; fi
           if (( ${hangs[(Ie)$op]} )); then continue; fi
+          \(eventBlock)
           if [[ "$op" == hello ]]; then
             print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"capabilities\\":\\"\(caps)\\"\(extras)}}"
           elif [[ "$op" == frame ]]; then

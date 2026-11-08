@@ -35,8 +35,16 @@ actor SimulatorService {
     /// foldable's lit-screen picture turn (`folds`): replaying that would rotate the real device.
     private var orientations: [String: Int] = [:]
     /// Per attached foldable (hinge, lit screen, picture turn): seeded from the worker's `foldStatus` at attach (and after
-    /// a boot or a refused fold), updated by `fold`/`rotate`, dropped with the worker (`teardown`).
+    /// a boot or a refused fold), updated by `fold`/`rotate` and by worker `pose` events (`applyPose`), dropped with the
+    /// worker (`teardown`).
     private(set) var folds: [String: SimulatorFoldRecord] = [:]
+    /// Worker `pose` events (#350), by udid and the registering attach token, in the order the worker sent them: one stream
+    /// consumed by one task, so two quick events never apply out of order (a `Task` per event would).
+    private enum PoseInput: Sendable {
+        case pose(udid: String, token: Int, event: SimWorkerEvent)
+        case fence(CheckedContinuation<Void, Never>)
+    }
+    private let poseInputs: AsyncStream<PoseInput>.Continuation
     /// Capability re-reads started when an attached device booted (`rederiveCapabilities`), by udid.
     private var capabilityRefreshes: [String: Task<Void, Never>] = [:]
     /// The last boot state the device list showed per attached udid (a non-booted → booted change re-reads capabilities).
@@ -154,6 +162,41 @@ actor SimulatorService {
         provider = SimulatorProvider(simctl: simctl, validator: validator)
         let registry = registry
         controls = SimulatorControlService(simctl: simctl, workers: { registry.worker(for: $0) }, validator: validator)
+        let (stream, continuation) = AsyncStream.makeStream(of: PoseInput.self)
+        poseInputs = continuation
+        // Ends when `deinit` finishes the stream (the task holds the service weakly).
+        Task { [weak self] in
+            for await input in stream {
+                switch input {
+                case .fence(let waiter): waiter.resume()
+                case let .pose(udid, token, event): await self?.applyPose(udid: udid, token: token, event: event)
+                }
+            }
+        }
+    }
+
+    deinit { poseInputs.finish() }
+
+    /// A worker `pose` event (a rotation or fold made outside Percolator): updates `folds[udid]` only while the worker that
+    /// sent it is still the registered one (`token`: a detached, replaced or torn-down worker records nothing, nothing is
+    /// resurrected) and has `fold`. Never touches `orientations` (the device rotation replayed to new workers). Pushes
+    /// only when the record changed.
+    private func applyPose(udid: String, token: Int, event: SimWorkerEvent) async {
+        guard event.event == "pose", workerTokens[udid] == token, workerCapabilities[udid]?.contains("fold") == true else { return }
+        var record = folds[udid] ?? SimulatorFoldRecord()
+        let before = record
+        record.apply(event)
+        guard record != before else { return }
+        folds[udid] = record
+        await changed()
+    }
+
+    /// Returns once every `pose` event delivered before this call was applied (test seam).
+    func settlePoseEvents() async {
+        await withCheckedContinuation { waiter in
+            // A finished stream drops the fence: nothing will ever resume it, so settle at once.
+            if case .terminated = poseInputs.yield(.fence(waiter)) { waiter.resume() }
+        }
     }
 
     func isAttached(_ udid: String) -> Bool { registry.worker(for: udid) != nil }
@@ -565,6 +608,8 @@ actor SimulatorService {
     /// Factory + hello, then registers unless `detach`/`shutdown`/`shutdownAll` ran across the hello (token cleared).
     private func startWorker(udid: String, token: Int) async throws {
         let worker = workerFactory(udid)
+        let inputs = poseInputs
+        await worker.setEventHandler { event in inputs.yield(.pose(udid: udid, token: token, event: event)) }
         defer { if attaching[udid]?.token == token { attaching[udid] = nil } }
         // Hello first: a worker that can't answer is never left registered. `UnavailableWorker` answers with no capabilities.
         let capabilities: Set<String>

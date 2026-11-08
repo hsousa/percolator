@@ -9,7 +9,8 @@ public protocol WorkerOps: Sendable {
 /// The NDJSON loop: one request per stdin line, one reply line on stdout, in arrival order (requests are handled one
 /// at a time, each in its own child task). Returns when stdin hit EOF (the daemon is gone or stopped us) and the
 /// remaining work drained or `eofGrace` ran out (leftover handlers are cancelled and abandoned: a hung handler must
-/// not keep the worker alive, so `main` calls `exit(0)` after `run`), or when stdout can no longer be written.
+/// not keep the worker alive, so `main` calls `exit(0)` after `run`), or when stdout can no longer be written. Events (`ReplyWriter.emit`) share the
+/// channel with replies, one line each.
 ///
 /// The reader never blocks on backpressure, so EOF is always observed. Memory is bounded instead: at most
 /// `maxQueued` requests wait behind the in-flight one; any further request is answered at once with `ok:false`
@@ -33,6 +34,7 @@ public enum WorkerLoop {
     public static func run(
         input: FileHandle,
         output: FileHandle,
+        writer: ReplyWriter? = nil,
         ops: some WorkerOps,
         maxLineBytes: Int = WorkerLoop.maxLineBytes,
         eofGrace: Duration = .milliseconds(500),
@@ -44,23 +46,13 @@ public enum WorkerLoop {
         startReader(handle: input, maxLineBytes: maxLineBytes, control: control, log: log) { continuation.yield($0) }
         defer { control.stop() }
 
-        let encoder = makeEncoder()
+        let channel = writer ?? ReplyWriter(output, log: log)
         let decoder = JSONDecoder()
         var queue: [Work] = []
         var inFlight: Task<Void, Never>?
         var eof = false
 
-        func write(_ reply: WorkerReply) -> Bool {
-            // Cannot fail: `WorkerReply` holds only Int, Bool, String and [String: String].
-            guard let encoded = try? encoder.encode(reply) else { return true }
-            do {
-                try output.write(contentsOf: encoded + Data([0x0A]))
-                return true
-            } catch {
-                log("stdout closed: \(error)")
-                return false
-            }
-        }
+        func write(_ reply: WorkerReply) -> Bool { channel.write(reply) }
         /// Starts queued work until a handler is in flight. False when stdout failed.
         func pump() -> Bool {
             while inFlight == nil, !queue.isEmpty {

@@ -75,9 +75,9 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
     private let lock = NSLock()
     private var pose: GuestPose?
     private var count = 0
-    init(cover: DeviceOrientation?) { pose = GuestPose(cover: cover, inner: nil) }
+    init(cover: DeviceOrientation?, inner: DeviceOrientation? = nil) { pose = GuestPose(cover: cover, inner: inner) }
     var reads: Int { lock.withLock { count } }
-    func set(cover: DeviceOrientation?) { lock.withLock { pose = GuestPose(cover: cover, inner: nil) } }
+    func set(cover: DeviceOrientation?, inner: DeviceOrientation? = nil) { lock.withLock { pose = GuestPose(cover: cover, inner: inner) } }
     func latest() async -> GuestPose? { lock.withLock { count += 1; return pose } }
 }
 
@@ -217,6 +217,27 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let before = poses.reads
         await ops.fold.afterRotate?()
         #expect(poses.reads == before)
+    }
+
+    @Test func theInnerPoseIsStoredAndUsedWhenTheInnerScreenOrientationIsUnreadable() async {
+        let poses = FakePoses(cover: .portrait, inner: .landscapeRight)
+        // Inner lit from the first look; no readable orientation for the inner screen.
+        let provider = ScriptedScreens(swapAfter: 0, orientations: [1: .portrait])
+        let ops = table(provider, poses: poses)
+        _ = await ops.handle(udidRequest(1, "foldStatus"))   // the look starts a background pose read for the inner screen too
+        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(ops.fold.snapshot.innerPose == .landscapeRight)
+        #expect(FoldState.shown(ops.fold.snapshot, tracked: .portrait) == .landscapeRight)
+    }
+
+    @Test func theInnerScreensOwnOrientationWinsOverTheInnerPose() async {
+        let poses = FakePoses(cover: .portrait, inner: .landscapeLeft)
+        let provider = ScriptedScreens(swapAfter: 0, orientations: [1: .portrait, 3: .landscapeRight])
+        let ops = table(provider, poses: poses)
+        _ = await ops.handle(udidRequest(1, "foldStatus"))
+        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(ops.fold.snapshot.innerPose == .landscapeLeft)   // the read landed, so the next check is not vacuous
+        #expect(FoldState.shown(ops.fold.snapshot, tracked: .portrait) == .landscapeRight)
     }
 
     @Test func theInnerScreenIgnoresTheCoversPose() async {

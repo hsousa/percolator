@@ -57,4 +57,38 @@ struct WorkerWireCompatibilityTests {
             #expect(try TextOpArgs.strokes(args).count == text.count + keys.count)
         }
     }
+
+    /// `pose` events (#350): the worker's own encoding is what the daemon decodes, and it is never mistaken for a reply.
+    @Test func coreDecodesTheWorkersPoseEvent() throws {
+        let data = try WorkerLoop.makeEncoder().encode(WorkerPoseEvent(degrees: 90, screen: "inner", angle: 180))
+        guard case .event(let event)? = SimWorkerLine.decode(data) else {
+            Issue.record("not decoded as an event")
+            return
+        }
+        #expect(event == SimWorkerEvent(event: "pose", degrees: 90, screen: "inner", angle: 180))
+        #expect((try? JSONDecoder().decode(SimWorkerReply.self, from: data)) == nil)
+    }
+
+    @Test func aReplyIsStillAReplyAndGarbageIsNothing() throws {
+        let reply = try JSONEncoder().encode(WorkerReply.success(3, ["angle": "0.000"]))
+        guard case .reply(let decoded)? = SimWorkerLine.decode(reply) else {
+            Issue.record("not decoded as a reply")
+            return
+        }
+        #expect(decoded.id == 3)
+        #expect(SimWorkerLine.decode(Data("not json".utf8)) == nil)
+        #expect(SimWorkerLine.decode(Data(#"{"foo":1}"#.utf8)) == nil)
+        #expect(SimWorkerLine.decode(Data(#"{"event":"pose","degrees":"x"}"#.utf8)) == nil)
+        #expect(SimWorkerLine.decode(Data(#"{"event":"","degrees":0}"#.utf8)) == nil)
+    }
+
+    @Test func theFoldRecordTakesAnEventsFieldsAndRefusesHostileOnes() {
+        var record = SimulatorFoldRecord(hinge: 180, innerLit: true, pictureDegrees: 90)
+        record.apply(SimWorkerEvent(event: "pose", degrees: 270, screen: "cover", angle: -0.0))
+        #expect(record == SimulatorFoldRecord(hinge: 0, innerLit: false, pictureDegrees: 270))
+        record.apply(SimWorkerEvent(event: "pose", degrees: 45, screen: "weird", angle: 181))
+        #expect(record == SimulatorFoldRecord(hinge: 0, innerLit: false, pictureDegrees: 270))
+        record.apply(SimWorkerEvent(event: "pose", degrees: nil, screen: nil, angle: .nan))
+        #expect(record == SimulatorFoldRecord(hinge: 0, innerLit: false, pictureDegrees: 270))
+    }
 }

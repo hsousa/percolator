@@ -1,0 +1,1 @@
+INTERNAL: Simulator follows rotations and folds made outside Percolator (Device Hub) for foldables. (#350)

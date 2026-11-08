@@ -435,4 +435,87 @@ import Testing
         let touch = SimWorkerRequest(op: "touch", args: ["timeoutMs": "30000"])
         #expect(SimWorkerTimeouts.prepared(touch).args == touch.args)
     }
+
+    private static let pose = #"{"event":"pose","degrees":90,"screen":"inner","angle":180}"#
+
+    @Test func anIdlessEventLineReachesTheHandlerAndIsNotAReply() async throws {
+        let worker = try FakeSimWorker(capabilities: ["fold"], events: ["hello": [Self.pose]])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        let box = EventBox()
+        await client.setEventHandler { box.add($0) }
+        #expect(try await client.capabilities() == ["fold"])
+        #expect(box.all == [SimWorkerEvent(event: "pose", degrees: 90, screen: "inner", angle: 180)])
+        #expect(await client.pendingCount == 0)
+        await client.stop()
+    }
+
+    @Test func malformedAndUnknownLinesAreSkippedAndLaterEventsStillArrive() async throws {
+        let junk = ["not json", #"{"foo":1}"#, #"{"event":"pose","degrees":"x"}"#, Self.pose]
+        let worker = try FakeSimWorker(capabilities: ["fold"], events: ["hello": junk])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        let box = EventBox()
+        await client.setEventHandler { box.add($0) }
+        _ = try await client.capabilities()
+        #expect(box.all.count == 1)
+        await client.stop()
+    }
+
+    @Test func eventsWithoutAHandlerAreDroppedQuietly() async throws {
+        let worker = try FakeSimWorker(capabilities: ["fold"], events: ["hello": [Self.pose, Self.pose]])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        #expect(try await client.capabilities() == ["fold"])
+        await client.stop()
+    }
+
+    @Test func aWorkerThatNeverEmitsChangesNothing() async throws {
+        let worker = try FakeSimWorker(capabilities: ["fold"])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        let box = EventBox()
+        await client.setEventHandler { box.add($0) }
+        _ = try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "k", "value": "v"]))
+        #expect(box.all.isEmpty)
+        await client.stop()
+    }
+
+    private static let poseEvent = SimWorkerEvent(event: "pose", degrees: 90, screen: "inner", angle: 180)
+
+    @Test func aLineOfTheCurrentChildReachesTheHandlerAndOneAfterStopDoesNot() async throws {
+        let worker = try FakeSimWorker(capabilities: ["fold"])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        let box = EventBox()
+        await client.setEventHandler { box.add($0) }
+        _ = try await client.capabilities()
+        let live = await client.generation
+        await client.deliverEvent(Self.poseEvent, generation: live)      // the guard lets the current child through
+        #expect(box.all.count == 1)
+        await client.stop()
+        await client.deliverEvent(Self.poseEvent, generation: await client.generation)   // a buffered line read after stop()
+        await client.deliverEvent(Self.poseEvent, generation: live)
+        #expect(box.all.count == 1)
+    }
+
+    @Test func aLineFromAnEarlierChildAfterARelaunchIsDropped() async throws {
+        let worker = try FakeSimWorker(capabilities: ["fold"], crashOnOp: "crash")
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .milliseconds(10))
+        let box = EventBox()
+        await client.setEventHandler { box.add($0) }
+        _ = try await client.capabilities()
+        let old = await client.generation
+        _ = try? await client.send(SimWorkerRequest(op: "crash", args: [:]))
+        _ = try await client.capabilities()                               // relaunches a new child
+        let current = await client.generation
+        #expect(current != old)
+        await client.deliverEvent(Self.poseEvent, generation: old)
+        #expect(box.all.isEmpty)
+        await client.deliverEvent(Self.poseEvent, generation: current)
+        #expect(box.all.count == 1)
+        await client.stop()
+    }
+}
+
+private final class EventBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [SimWorkerEvent] = []
+    func add(_ event: SimWorkerEvent) { lock.withLock { events.append(event) } }
+    var all: [SimWorkerEvent] { lock.withLock { events } }
 }

@@ -285,6 +285,8 @@ public struct SimulatorSurface: View {
     private let actions: SimulatorSurfaceActions
     @State private var controlsShown: Bool
     @State private var confirmErase = false
+    /// The picture has keyboard focus (#348): host keys go to the device.
+    @State private var keyboardFocused = false
     @State private var toolbarHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -320,6 +322,7 @@ public struct SimulatorSurface: View {
                 ZStack(alignment: .top) {
                     picture
                         .overlay { inputLayer(model.overlay) }
+                        .overlay { if keyboardFocused { SimulatorKeyboardFocusBorder() } }
                         .opacity(SimulatorSurfaceModel.dimmed(model.overlay, sheetOpen: placement == .sheet) ? 0.4 : 1)
                         .padding(.top, toolbarHeight)
                         .overlay { if let content = model.content { SimulatorOverlayView(content: content, actions: actions) } }
@@ -399,10 +402,17 @@ public struct SimulatorSurface: View {
     }
 
     /// Tap, drag and scroll over the shown picture (nothing covering it); the session's queue gates and numbers them.
+    /// Host keystrokes to the device: one `simulator.text` per text-then-keys group, in order.
+    static func forward(_ actions: [SimulatorKeyAction], to session: SimulatorSession) {
+        for call in SimulatorKeyMapping.requests(actions) { session.type(text: call.text, keys: call.keys) }
+    }
+
     @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay) -> some View {
         if let size = SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) {
             SimulatorInputLayer(pixelSize: size, orientationDegrees: SimulatorSurfaceModel.pictureDegrees(session.deviceState),
-                                isEnabled: session.canSendInput, send: { [session] touch in session.send(touch) })
+                                isEnabled: session.canSendInput, send: { [session] touch in session.send(touch) },
+                                sendText: { [session] actions in Self.forward(actions, to: session) },
+                                onFocusChange: { focused in keyboardFocused = focused })
                 .accessibilityHidden(true)
         }
     }
@@ -422,6 +432,19 @@ public struct SimulatorSurface: View {
         case .none:
             Color.clear
         }
+    }
+}
+
+/// The accent ring around the picture while it has keyboard focus (#348); the picture's own layer is hit-test only.
+struct SimulatorKeyboardFocusBorder: View {
+    static let identifier = "simulator-keyboard-focus"
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Simulator keyboard focus")
+            .accessibilityIdentifier(Self.identifier)
     }
 }
 #endif

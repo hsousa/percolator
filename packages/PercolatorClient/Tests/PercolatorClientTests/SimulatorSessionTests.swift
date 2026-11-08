@@ -960,6 +960,168 @@ import PercolatorProtocol
         #expect(inputs(source).map(\.seq) == [1, 2])
         await session.stop()
     }
+
+    // MARK: Typing (simulator.text)
+
+    private func texts(_ source: FakeSimulatorSource) -> [SimulatorTextParams] {
+        source.requests.compactMap { if case .simulatorText(let params) = $0 { params } else { nil } }
+    }
+
+    private func typable(_ source: FakeSimulatorSource, capabilities: [String] = ["hid", "keyboard"],
+                         state: SimulatorBootState = .booted, status: SimulatorWorkerStatus = .running) async
+        -> (SimulatorSession, AsyncStream<SimulatorState>.Continuation) {
+        let (events, feed) = AsyncStream.makeStream(of: SimulatorState.self)
+        source.enqueueFollow(.stream(events))
+        let session = make(source)
+        session.start()
+        feed.yield(Self.touchable(state, status: status, capabilities: capabilities))
+        await waitUntil { session.deviceState?.capabilities == capabilities && session.attachment != nil && session.device?.state == state }
+        return (session, feed)
+    }
+
+    @Test func typingSendsTextThenKeysAsOneRequest() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        session.type(text: "hi", keys: ["return"])
+        await waitUntil { !texts(source).isEmpty }
+        #expect(texts(source).count == 1)
+        #expect(texts(source).first?.text == "hi")
+        #expect(texts(source).first?.keys == ["return"])
+        #expect(texts(source).first?.udid == Self.udid)
+        await session.stop()
+    }
+
+    @Test func typingIsDroppedWithoutTheKeyboardCapabilityOrWhileNotRunnable() async {
+        let source = FakeSimulatorSource()
+        let (session, feed) = await typable(source, capabilities: ["hid"])
+        #expect(!session.canType)
+        session.type(text: "a")
+        feed.yield(Self.touchable(.booting, capabilities: ["hid", "keyboard"]))
+        await waitUntil { session.device?.state == .booting }
+        session.type(text: "b")
+        feed.yield(Self.touchable(status: .fused, capabilities: ["hid", "keyboard"]))
+        await waitUntil { session.deviceState?.status == .fused }
+        session.type(text: "c")
+        feed.yield(Self.touchable(capabilities: ["keyboard"]))      // no hid: not input-capable
+        await waitUntil { session.deviceState?.status == .running && session.deviceState?.capabilities == ["keyboard"] }
+        session.type(text: "d")
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(texts(source).isEmpty)
+        await session.stop()
+    }
+
+    @Test func typingWithoutAnAttachmentOrAfterStopIsDropped() async {
+        let idle = FakeSimulatorSource()
+        let session = make(idle, udid: nil)
+        session.type(text: "a")                                      // not started, no device
+        let source = FakeSimulatorSource()
+        let (booted, _) = await typable(source)
+        #expect(booted.canType)
+        await booted.stop()
+        booted.type(text: "z")
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(texts(idle).isEmpty)
+        #expect(texts(source).isEmpty)                               // the source the stopped session really used
+        #expect(!booted.canType)
+    }
+
+    @Test func nothingToTypeSendsNothing() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        session.type(text: "", keys: [])
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(texts(source).isEmpty)
+        await session.stop()
+    }
+
+    @Test func aLaterCallNeverOvertakesAnEarlierOne() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        source.gate("simulator.text")
+        session.type(text: "one")
+        session.type(text: "two")
+        session.type(text: "", keys: ["return"])
+        await waitUntil { texts(source).count == 1 }
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(texts(source).map(\.text) == ["one"])               // the rest wait for the first's answer
+        source.open("simulator.text")
+        await waitUntil { texts(source).count == 3 }
+        #expect(texts(source).map(\.text) == ["one", "two", ""])
+        #expect(texts(source).last?.keys == ["return"])
+        await session.stop()
+    }
+
+    @Test func longTextIsChunkedAt1000CharactersWithKeysOnTheLastChunk() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        session.type(text: String(repeating: "a", count: 2100), keys: ["return"])
+        await waitUntil { texts(source).count == 3 }
+        #expect(texts(source).map(\.text.count) == [1000, 1000, 100])
+        #expect(texts(source).map(\.keys) == [nil, nil, ["return"]])
+        await session.stop()
+    }
+
+    @Test func manyKeysAreChunkedAt100AndStayAfterTheText() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        session.type(text: "x", keys: Array(repeating: "delete", count: 250))
+        await waitUntil { texts(source).count == 3 }
+        #expect(texts(source).map(\.text) == ["x", "", ""])
+        #expect(texts(source).map { $0.keys?.count } == [100, 100, 50])
+        await session.stop()
+    }
+
+    @Test func chunkingCountsUnicodeScalarsSoCRLFIsTwo() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        session.type(text: String(repeating: "a", count: 999) + "\r\n")      // 1001 scalars, 1000 Characters
+        await waitUntil { texts(source).count == 2 }
+        #expect(texts(source).map { $0.text.unicodeScalars.count } == [1000, 1])
+        await session.stop()
+    }
+
+    @Test func aHeldKeyAgainstASlowWorkerCannotQueueWithoutBound() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        source.gate("simulator.text")
+        for _ in 0..<500 { session.type(text: "k") }
+        await waitUntil { texts(source).count == 1 }
+        source.open("simulator.text")
+        await waitUntil { texts(source).count == SimulatorSession.maxPendingTypingRequests }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(texts(source).count == SimulatorSession.maxPendingTypingRequests)   // the rest was dropped
+        session.type(text: "after")                                  // the backlog drained: typing works again
+        await waitUntil { texts(source).count == SimulatorSession.maxPendingTypingRequests + 1 }
+        #expect(texts(source).last?.text == "after")
+        await session.stop()
+    }
+
+    @Test func aBacklogOfCharactersDropsFurtherTypingUntilItDrains() async {
+        let source = FakeSimulatorSource()
+        let (session, _) = await typable(source)
+        source.gate("simulator.text")
+        session.type(text: String(repeating: "a", count: 1500))      // accepted: nothing was queued
+        session.type(text: "dropped")
+        await waitUntil { texts(source).count == 1 }
+        source.open("simulator.text")
+        await waitUntil { texts(source).count == 2 }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(texts(source).count == 2)
+        #expect(!texts(source).contains { $0.text == "dropped" })
+        await session.stop()
+    }
+
+    @Test func aRefusedTextIsNotRetriedAndTheNextOneStillGoes() async {
+        let source = FakeSimulatorSource()
+        source.answer("simulator.text", with: .failure(ProtocolError(code: .invalidRequest, message: "no")))
+        let (session, _) = await typable(source)
+        session.type(text: "a")
+        session.type(text: "b")
+        await waitUntil { texts(source).count == 2 }
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(texts(source).map(\.text) == ["a", "b"])
+        await session.stop()
+    }
 }
 
 /// The connection a session sees, swappable (a reconnect to a new client).

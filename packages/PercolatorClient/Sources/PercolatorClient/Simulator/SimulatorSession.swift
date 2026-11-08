@@ -72,6 +72,11 @@ public final class SimulatorSession {
     @ObservationIgnored private weak var inputConnection: (any SimulatorSource)?
     /// Set by `stop` once the open touch was lifted, before the detach: no input goes out until the next `start`.
     @ObservationIgnored private var inputClosed = false
+    /// The newest `type` request in flight: the next one awaits it, so keystrokes reach the device in call order.
+    @ObservationIgnored private var typingTail: Task<Void, Never>?
+    /// Requests and worker characters queued behind `typingTail` and not yet answered (the backlog cap's gauge).
+    @ObservationIgnored private var pendingTypingRequests = 0
+    @ObservationIgnored private var pendingTypingChars = 0
     @ObservationIgnored private static let logger = Logger(subsystem: "dev.percolator.client", category: "simulator")
     /// How long `stop` waits for attaches in flight before detaching anyway.
     @ObservationIgnored private let attachWaitLimit: Duration
@@ -239,6 +244,70 @@ public final class SimulatorSession {
     public func send(_ touch: SimulatorTouch) {
         input.isEnabled = canSendInput && !stopping
         input.submit(touch)
+    }
+
+    /// Worker `text` limits per request (`simulator.text`).
+    static let maxTextChars = 1000
+    static let maxTextKeys = 100
+    /// Typing is dropped while this much is already queued (a held key against a slow worker must not pile up).
+    static let maxPendingTypingRequests = 200
+    static let maxPendingTypingChars = 1000
+
+    /// Typing needs the `keyboard` capability on top of `canSendInput`.
+    public var canType: Bool {
+        canSendInput && !stopping && !inputClosed && (deviceState?.capabilities.contains("keyboard") ?? false)
+    }
+
+    /// `simulator.text`: types `text`, then presses the named `keys` (the worker's allow-list). No-op unless `canType`.
+    /// Calls are delivered one at a time in call order (a later call never overtakes an earlier one); oversized input
+    /// is split (1000 characters / 100 keys per request, text before keys). Failures are logged, never shown.
+    public func type(text: String, keys: [String] = []) {
+        guard canType, !(text.isEmpty && keys.isEmpty), let udid = key.udid else { return }
+        guard pendingTypingRequests < Self.maxPendingTypingRequests, pendingTypingChars <= Self.maxPendingTypingChars else {
+            Self.logger.info("simulator.text dropped: backlog")
+            return
+        }
+        let sessionID = key.session
+        var requests: [SimulatorTextParams] = []
+        // The worker counts unicode scalars ("\r\n" is two), not Characters.
+        var rest = text.unicodeScalars[...]
+        var pendingKeys = keys[...]
+        repeat {
+            let chunk = rest.prefix(Self.maxTextChars)
+            rest = rest.dropFirst(chunk.count)
+            // Keys follow the text within a request, so they go with the last text chunk only.
+            let attached = rest.isEmpty ? Array(pendingKeys.prefix(Self.maxTextKeys)) : []
+            if rest.isEmpty { pendingKeys = pendingKeys.dropFirst(attached.count) }
+            requests.append(SimulatorTextParams(sessionID: sessionID, udid: udid, text: String(chunk),
+                                                keys: attached.isEmpty ? nil : attached))
+        } while !rest.isEmpty
+        while !pendingKeys.isEmpty {
+            let batch = Array(pendingKeys.prefix(Self.maxTextKeys))
+            pendingKeys = pendingKeys.dropFirst(batch.count)
+            requests.append(SimulatorTextParams(sessionID: sessionID, udid: udid, text: "", keys: batch))
+        }
+        pendingTypingRequests += requests.count
+        pendingTypingChars += text.unicodeScalars.count
+        let previous = typingTail
+        typingTail = Task { [weak self] in
+            await previous?.value
+            for params in requests {
+                await self?.deliverText(params)
+                self?.pendingTypingRequests -= 1
+                self?.pendingTypingChars -= params.text.unicodeScalars.count
+            }
+        }
+    }
+
+    private func deliverText(_ params: SimulatorTextParams) async {
+        guard !inputClosed, let current = link else { return }
+        do {
+            if case .failure(let error) = try await current.source.request(.simulatorText(params)) {
+                Self.logger.info("simulator.text refused: \(error.message, privacy: .public)")
+            }
+        } catch {
+            Self.logger.info("simulator.text failed: \(String(describing: error), privacy: .public)")
+        }
     }
 
     private func deliverInput(seq: UInt64, events: [SimulatorTouch]) async {

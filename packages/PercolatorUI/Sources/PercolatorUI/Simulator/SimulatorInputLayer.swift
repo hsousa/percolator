@@ -11,12 +11,20 @@ struct SimulatorInputLayer: NSViewRepresentable {
     let orientationDegrees: Int
     let isEnabled: Bool
     let send: @MainActor (SimulatorTouch) -> Void
+    /// Host keystrokes while the picture has keyboard focus (#348).
+    let sendText: @MainActor ([SimulatorKeyAction]) -> Void
+    /// Keyboard focus (first responder in the key window) gained or lost.
+    let onFocusChange: @MainActor (Bool) -> Void
 
-    init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, send: @escaping @MainActor (SimulatorTouch) -> Void) {
+    init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, send: @escaping @MainActor (SimulatorTouch) -> Void,
+         sendText: @escaping @MainActor ([SimulatorKeyAction]) -> Void = { _ in },
+         onFocusChange: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.pixelSize = pixelSize
         self.orientationDegrees = orientationDegrees
         self.isEnabled = isEnabled
         self.send = send
+        self.sendText = sendText
+        self.onFocusChange = onFocusChange
     }
 
     func makeNSView(context: Context) -> SimulatorInputView {
@@ -26,13 +34,20 @@ struct SimulatorInputLayer: NSViewRepresentable {
     }
 
     func updateNSView(_ view: SimulatorInputView, context: Context) {
+        // Focus reports from inside the update pass (a disable resigns focus) must not write SwiftUI state synchronously.
+        view.deferringFocusReports = true
+        defer { view.deferringFocusReports = false }
         view.pixelSize = pixelSize
         view.orientationDegrees = orientationDegrees
         view.isEnabled = isEnabled
         view.send = send
+        view.sendText = sendText
+        view.onFocusChange = onFocusChange
     }
 
     static func dismantleNSView(_ view: SimulatorInputView, coordinator: ()) {
+        // The view is leaving during a SwiftUI pass: its focus loss is reported later, for good.
+        view.deferringFocusReports = true
         view.liftAll()
     }
 }
@@ -42,8 +57,18 @@ final class SimulatorInputView: NSView {
     var pixelSize: CGSize = .zero
     var orientationDegrees = 0
     /// New gestures start only while enabled; a started one always ends with its `up`.
-    var isEnabled = false
+    var isEnabled = false {
+        didSet {
+            guard !isEnabled, oldValue else { return }
+            if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+            reportFocus()
+        }
+    }
     var send: @MainActor (SimulatorTouch) -> Void = { _ in }
+    var sendText: @MainActor ([SimulatorKeyAction]) -> Void = { _ in }
+    var onFocusChange: @MainActor (Bool) -> Void = { _ in }
+    private var reportedFocus = false
+    private var windowObservers: [any NSObjectProtocol] = []
 
     /// The mouse drag's last touch, nil when no button is down over the picture.
     private var dragging: SimulatorTouch?
@@ -54,7 +79,59 @@ final class SimulatorInputView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func isAccessibilityElement() -> Bool { false }
 
+    /// Keyboard focus only while the picture accepts input (no auto-focus: a click takes it).
+    override var acceptsFirstResponder: Bool { isEnabled }
+
+    override func becomeFirstResponder() -> Bool {
+        guard isEnabled, super.becomeFirstResponder() else { return false }
+        // `window.firstResponder` is set only after this returns: the key window is the remaining condition.
+        report(window?.isKeyWindow == true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        // `window.firstResponder` still is `self` while resigning: report the loss directly.
+        report(false)
+        return true
+    }
+
+    func disposition(for event: NSEvent) -> SimulatorKeyMapping.Disposition {
+        guard isEnabled else { return .passThrough }
+        return SimulatorKeyMapping.disposition(characters: event.characters, keyCode: event.keyCode, modifiers: event.modifierFlags)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch disposition(for: event) {
+        case .send(let actions): sendText(actions)
+        case .dropped: break                       // recognized, nothing to forward: no system beep
+        case .passThrough: super.keyDown(with: event)
+        }
+    }
+
+    /// Where Cmd+V reads from (tests inject a private board).
+    var pasteboard: NSPasteboard = .general
+
+    /// Menu and app shortcuts keep working: a Command key is never ours, except Cmd+V while this view has focus.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command) {
+            let plain = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command
+            guard plain, isEnabled, window?.firstResponder === self,
+                  event.charactersIgnoringModifiers?.lowercased() == "v" else { return false }
+            paste(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard isEnabled else { return }
+        let actions = SimulatorKeyMapping.pasteActions(pasteboard.string(forType: .string))
+        if !actions.isEmpty { sendText(actions) }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        if isEnabled, window?.firstResponder !== self { window?.makeFirstResponder(self) }
         liftScroll()
         guard isEnabled, let point = normalized(event, clamping: false) else { return }
         emit(.down, at: point)
@@ -93,7 +170,54 @@ final class SimulatorInputView: NSView {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { liftAll() }
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
+        if newWindow == nil {
+            liftAll()
+            if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+            report(false)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        windowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reportFocus() }
+            }
+        }
+    }
+
+    /// Focused = first responder of the key window while enabled.
+    private func reportFocus() {
+        report(isEnabled && window?.isKeyWindow == true && window?.firstResponder === self)
+    }
+
+    /// While true (a SwiftUI update or teardown pass) reports are delivered on a later main-actor turn.
+    var deferringFocusReports = false
+    /// What `onFocusChange` last received.
+    private var deliveredFocus = false
+    private var deliveryScheduled = false
+
+    private func report(_ focused: Bool) {
+        guard focused != reportedFocus else { return }
+        reportedFocus = focused
+        if !deferringFocusReports, !deliveryScheduled {
+            deliveredFocus = focused
+            onFocusChange(focused)
+            return
+        }
+        guard !deliveryScheduled else { return }
+        deliveryScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            deliveryScheduled = false
+            // The newest state wins; a flap back to what the client already has is no change.
+            guard reportedFocus != deliveredFocus else { return }
+            deliveredFocus = reportedFocus
+            onFocusChange(reportedFocus)
+        }
     }
 
     /// Ends every open gesture (the view goes away): the device never keeps a finger down.

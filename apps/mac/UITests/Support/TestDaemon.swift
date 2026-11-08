@@ -203,6 +203,13 @@ final class TestDaemon: @unchecked Sendable {
         return try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Makes the fake worker for `udid` advertise `framebuffer` (and answer `ringStart` with a nonexistent ring), so the
+    /// simulator surface mounts its input layer. Call before the device attaches.
+    func enableFakeFramebuffer(_ udid: String) throws {
+        let url = FakeSimulator.stateDirectory(in: home).appending(path: "\(udid).framebuffer")
+        try Data().write(to: url)
+    }
+
     func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
 
     /// Replaces the scripted terminal shell (`PERCOLATOR_TERMINAL_SHELL`) for terminals opened from now on: the daemon

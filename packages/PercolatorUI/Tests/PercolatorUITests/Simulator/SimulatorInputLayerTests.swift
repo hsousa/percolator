@@ -111,5 +111,255 @@ import Testing
         view.liftAll()
         #expect(touches.values.count == 2)
     }
+
+    // MARK: Keyboard focus and keys (#348)
+
+    /// A window whose key state a test sets (a borderless window never becomes key).
+    final class KeyWindow: NSWindow {
+        var keyState = false
+        override var isKeyWindow: Bool { keyState }
+        override var canBecomeKey: Bool { true }
+    }
+
+    final class Typed { var calls: [[SimulatorKeyAction]] = []; var focus: [Bool] = [] }
+
+    private func makeKeyed(enabled: Bool = true, key: Bool = true) -> (SimulatorInputView, KeyWindow, Typed) {
+        let typed = Typed()
+        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 200), styleMask: .titled, backing: .buffered, defer: true)
+        window.keyState = key
+        let view = SimulatorInputView(frame: NSRect(x: 0, y: 0, width: 100, height: 200))
+        view.pixelSize = CGSize(width: 100, height: 200)
+        view.isEnabled = enabled
+        view.sendText = { typed.calls.append($0) }
+        view.onFocusChange = { typed.focus.append($0) }
+        window.contentView = view
+        return (view, window, typed)
+    }
+
+    private func keyEvent(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                         context: nil, characters: characters, charactersIgnoringModifiers: characters.lowercased(),
+                         isARepeat: false, keyCode: code)!
+    }
+
+    @Test func aClickOnAnEnabledPictureTakesKeyboardFocus() {
+        let (view, window, typed) = makeKeyed()
+        #expect(view.acceptsFirstResponder)
+        #expect(window.firstResponder !== view)                 // no auto-focus
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 100, in: window))
+        view.mouseUp(with: mouse(.leftMouseUp, 50, 100, in: window))
+        #expect(window.firstResponder === view)
+        #expect(typed.focus == [true])
+    }
+
+    @Test func aDisabledViewRefusesFocusAndIgnoresKeys() {
+        let (view, window, typed) = makeKeyed(enabled: false)
+        #expect(!view.acceptsFirstResponder)
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 100, in: window))
+        #expect(window.firstResponder !== view)
+        view.keyDown(with: keyEvent("a", 0, in: window))
+        #expect(typed.calls.isEmpty)
+        #expect(typed.focus.isEmpty)
+    }
+
+    @Test func keyDownSendsTheMappedActionsInOrder() {
+        let (view, window, typed) = makeKeyed()
+        view.keyDown(with: keyEvent("a", 0, in: window))
+        view.keyDown(with: keyEvent("\r", 36, in: window))
+        view.keyDown(with: keyEvent("@", 19, .shift, in: window))
+        view.keyDown(with: keyEvent("\u{F702}", 123, in: window))
+        #expect(typed.calls == [[.text("a")], [.key("return")], [.text("@")], [.key("left")]])
+    }
+
+    @Test func unhandledKeysAreNotSent() {
+        let (view, window, typed) = makeKeyed()
+        view.keyDown(with: keyEvent("é", 14, in: window))
+        view.keyDown(with: keyEvent("\u{F728}", 117, in: window))
+        view.keyDown(with: keyEvent("c", 8, .command, in: window))
+        view.keyDown(with: keyEvent("c", 8, .control, in: window))
+        #expect(typed.calls.isEmpty)
+    }
+
+    @Test func commandKeyEquivalentsAreNotConsumed() {
+        let (view, window, typed) = makeKeyed()
+        #expect(!view.performKeyEquivalent(with: keyEvent("c", 8, .command, in: window)))
+        #expect(!view.performKeyEquivalent(with: keyEvent("v", 9, [.command, .shift], in: window)))
+        #expect(typed.calls.isEmpty)
+    }
+
+    @Test func focusFollowsTheKeyWindow() {
+        let (view, window, typed) = makeKeyed(key: false)
+        window.makeFirstResponder(view)
+        #expect(typed.focus.isEmpty)                            // first responder, but the window is not key
+        window.keyState = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        window.keyState = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        for _ in 0..<2 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        #expect(typed.focus == [true, false])
+    }
+
+    @Test func resigningFirstResponderReportsFocusLost() {
+        let (view, window, typed) = makeKeyed()
+        window.makeFirstResponder(view)
+        window.makeFirstResponder(nil)
+        #expect(typed.focus == [true, false])
+    }
+
+    @Test func becomingDisabledResignsAndReportsFocusLost() {
+        let (view, window, typed) = makeKeyed()
+        window.makeFirstResponder(view)
+        view.isEnabled = false
+        #expect(window.firstResponder !== view)
+        #expect(typed.focus == [true, false])
+        view.keyDown(with: keyEvent("a", 0, in: window))
+        #expect(typed.calls.isEmpty)
+    }
+
+    @Test func removalFromTheWindowReportsFocusLost() {
+        let (view, window, typed) = makeKeyed()
+        window.makeFirstResponder(view)
+        view.removeFromSuperview()
+        #expect(typed.focus == [true, false])
+        #expect(window.firstResponder !== view)
+    }
+
+    @Test func removalWithoutFocusReportsNothing() {
+        let (view, _, typed) = makeKeyed()
+        view.removeFromSuperview()
+        #expect(typed.focus.isEmpty)
+    }
+
+    @Test func focusReportsInsideAnUpdatePassAreDeferredAndTheLastValueWins() async {
+        let (view, window, typed) = makeKeyed()
+        window.makeFirstResponder(view)
+        #expect(typed.focus == [true])
+        view.deferringFocusReports = true                       // what updateNSView sets around its assignments
+        view.isEnabled = false                                  // resigns: focus lost
+        #expect(typed.focus == [true], "not delivered re-entrantly")
+        view.deferringFocusReports = false
+        for _ in 0..<2 { await Task.yield() }
+        #expect(typed.focus == [true, false])
+    }
+
+    @Test func aFlapInsideOnePassDeliversOnlyTheFinalState() async {
+        let (view, window, typed) = makeKeyed()
+        view.deferringFocusReports = true
+        window.makeFirstResponder(view)                         // true
+        window.makeFirstResponder(nil)                          // false
+        window.makeFirstResponder(view)                         // true again
+        view.deferringFocusReports = false
+        for _ in 0..<2 { await Task.yield() }
+        #expect(typed.focus == [true])
+        window.makeFirstResponder(nil)
+        #expect(typed.focus == [true, false], "outside a pass reports stay immediate")
+    }
+
+    @Test func aFlapBackToTheDeliveredStateDeliversNothing() async {
+        let (view, window, typed) = makeKeyed()
+        view.deferringFocusReports = true
+        window.makeFirstResponder(view)
+        window.makeFirstResponder(nil)
+        view.deferringFocusReports = false
+        for _ in 0..<2 { await Task.yield() }
+        #expect(typed.focus.isEmpty)
+    }
+
+    @Test func aDismantledViewReportsItsFocusLossLater() async {
+        let (view, window, typed) = makeKeyed()
+        window.makeFirstResponder(view)
+        SimulatorInputLayer.dismantleNSView(view, coordinator: ())
+        view.removeFromSuperview()
+        #expect(typed.focus == [true])
+        for _ in 0..<2 { await Task.yield() }
+        #expect(typed.focus == [true, false])
+    }
+
+    @Test func droppedKeysAreConsumedAndCommandAndControlPassThrough() {
+        let (view, window, _) = makeKeyed()
+        #expect(view.disposition(for: keyEvent("é", 14, in: window)) == .dropped)
+        #expect(view.disposition(for: keyEvent("\u{F728}", 117, in: window)) == .dropped)
+        #expect(view.disposition(for: keyEvent("c", 8, .command, in: window)) == .passThrough)
+        #expect(view.disposition(for: keyEvent("c", 8, .control, in: window)) == .passThrough)
+        #expect(view.disposition(for: keyEvent("a", 0, in: window)) == .send([.text("a")]))
+        view.isEnabled = false
+        #expect(view.disposition(for: keyEvent("a", 0, in: window)) == .passThrough)
+    }
+
+    @Test func optionProducedCharactersAreSentAndNonASCIIOnesDropped() {
+        let (view, window, typed) = makeKeyed()
+        view.keyDown(with: keyEvent("@", 19, .option, in: window))
+        view.keyDown(with: keyEvent("ß", 1, .option, in: window))
+        #expect(typed.calls == [[.text("@")]])
+    }
+
+    // MARK: Paste
+
+    private func board(_ string: String?) -> NSPasteboard {
+        let board = NSPasteboard(name: NSPasteboard.Name("percolator.test.\(UUID().uuidString)"))
+        board.clearContents()
+        if let string { board.setString(string, forType: .string) }
+        return board
+    }
+
+    @Test func commandVPastesThePasteboardTextWhenFocused() {
+        let (view, window, typed) = makeKeyed()
+        view.pasteboard = board("hello")
+        window.makeFirstResponder(view)
+        #expect(view.performKeyEquivalent(with: keyEvent("v", 9, .command, in: window)))
+        #expect(typed.calls == [[.text("hello")]])
+    }
+
+    @Test func pasteDropsNonASCII() {
+        let (view, window, typed) = makeKeyed()
+        view.pasteboard = board("héllo 😀")
+        window.makeFirstResponder(view)
+        #expect(view.performKeyEquivalent(with: keyEvent("v", 9, .command, in: window)))
+        #expect(typed.calls == [[.text("hllo ")]])
+    }
+
+    @Test func anEmptyOrNonStringPasteboardIsANoOp() {
+        let (view, window, typed) = makeKeyed()
+        window.makeFirstResponder(view)
+        view.pasteboard = board(nil)
+        _ = view.performKeyEquivalent(with: keyEvent("v", 9, .command, in: window))
+        let image = board(nil)
+        image.setData(Data([1, 2, 3]), forType: .png)
+        view.pasteboard = image
+        view.paste(nil)
+        view.pasteboard = board("é")
+        view.paste(nil)
+        #expect(typed.calls.isEmpty)
+    }
+
+    @Test func aDisabledOrUnfocusedViewDoesNotPaste() {
+        let (view, window, typed) = makeKeyed()
+        view.pasteboard = board("x")
+        #expect(!view.performKeyEquivalent(with: keyEvent("v", 9, .command, in: window)))   // not first responder
+        window.makeFirstResponder(view)
+        view.isEnabled = false
+        #expect(!view.performKeyEquivalent(with: keyEvent("v", 9, .command, in: window)))
+        view.paste(nil)
+        #expect(typed.calls.isEmpty)
+    }
+
+    @Test func otherCommandCombosStayWithTheApp() {
+        let (view, window, typed) = makeKeyed()
+        view.pasteboard = board("x")
+        window.makeFirstResponder(view)
+        #expect(!view.performKeyEquivalent(with: keyEvent("c", 8, .command, in: window)))
+        #expect(!view.performKeyEquivalent(with: keyEvent("v", 9, [.command, .shift], in: window)))
+        #expect(!view.performKeyEquivalent(with: keyEvent("v", 9, [.command, .option], in: window)))
+        #expect(typed.calls.isEmpty)
+    }
+
+    @Test func aLongPasteArrivesWholeAndInOrder() {
+        let (view, window, typed) = makeKeyed()
+        let long = (0..<2500).map { String(UnicodeScalar(UInt8(97 + $0 % 26))) }.joined()
+        view.pasteboard = board(long)
+        window.makeFirstResponder(view)
+        _ = view.performKeyEquivalent(with: keyEvent("v", 9, .command, in: window))
+        #expect(typed.calls == [[.text(long)]])      // the session chunks it at 1000 characters, in order
+    }
 }
 #endif

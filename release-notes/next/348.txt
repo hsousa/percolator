@@ -1,0 +1,1 @@
+INTERNAL mac: Simulator view forwards the Mac keyboard (typing, return, delete, tab, escape, arrows, Cmd+V paste of ASCII text) while it has focus. (#348)

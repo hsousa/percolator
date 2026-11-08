@@ -10,10 +10,13 @@ import Foundation
 /// (defaults light / large / disabled) or writes, `location …` succeeds, `io … screenshot … <file>` writes a 1×1 PNG to
 /// the last argument, anything else exits 1 "unsupported".
 ///
-/// The worker (argument 1 = udid) answers `hello` with `hid,rotation` (plus `fold` for the Duo; no `framebuffer`: the
-/// daemon asks no ring, the tab shows "No picture"; no `axSettings`: the controls show the reason below), `button` ok,
+/// The worker (argument 1 = udid) answers `hello` with `hid,rotation,keyboard` (plus `fold` for the Duo; `framebuffer`
+/// only when `<home>/fake-sim/<udid>.framebuffer` exists (`TestDaemon.enableFakeFramebuffer`, before the attach): then
+/// `ringStart` names a ring that does not exist (390x844), so the surface mounts its touch/key layer over a black picture;
+/// otherwise the daemon asks no ring and the tab shows "No picture"; `text` appends `T:<text>|K:<keys>` per call to
+/// `<udid>.text`; no `axSettings`: the controls show the reason below), `button` ok,
 /// `rotate` landscapeRight/90, `fold` records the last angle in `<home>/fake-sim/<udid>.fold` and echoes it, `foldStatus`
-/// echoes the current angle (180 at start), `ringStart` ok:false, `ringStop` ok, everything else ok:false "unknown op".
+/// echoes the current angle (180 at start), `ringStart` ok:false (a ring when framebuffer is enabled), `ringStop` ok, everything else ok:false "unknown op".
 enum FakeSimulator {
     /// "iPhone 17 Pro", Booted.
     static let booted = "6F1D2B3A-0000-4000-8000-0000000000B1"
@@ -88,8 +91,9 @@ enum FakeSimulator {
         dir='\(state)'
         udid="$1"
         angle=180.000
-        caps="hid,rotation"
-        [[ "$udid" == '\(duo)' ]] && caps="hid,rotation,fold"
+        caps="hid,rotation,keyboard"
+        [[ "$udid" == '\(duo)' ]] && caps="$caps,fold"
+        [[ -e "$dir/$udid.framebuffer" ]] && caps="$caps,framebuffer"
         while IFS= read -r line; do
           id=${${line#*\\"id\\":}%%[,\\}]*}
           op=${${line#*\\"op\\":\\"}%%\\"*}
@@ -102,7 +106,18 @@ enum FakeSimulator {
             foldStatus) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"angle\\":\\"$angle\\",\\"screen\\":\\"inner\\",\\"degrees\\":\\"0\\"}}" ;;
             button|ringStop) print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
             rotate) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"orientation\\":\\"landscapeRight\\",\\"degrees\\":\\"90\\"}}" ;;
-            ringStart) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"framebuffer unavailable: fake\\"}" ;;
+            text)
+              t=""; k=""
+              [[ "$line" == *\\"text\\":\\"* ]] && t=${${line#*\\"text\\":\\"}%%\\"*}
+              [[ "$line" == *\\"keys\\":\\"* ]] && k=${${line#*\\"keys\\":\\"}%%\\"*}
+              print -r -- "T:$t|K:$k" >> "$dir/$udid.text"
+              print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
+            ringStart)
+              if [[ -e "$dir/$udid.framebuffer" ]]; then
+                print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"name\\":\\"/percolator-fake-ring\\",\\"width\\":\\"390\\",\\"height\\":\\"844\\",\\"orientationDegrees\\":\\"0\\",\\"epoch\\":\\"1\\"}}"
+              else
+                print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"framebuffer unavailable: fake\\"}"
+              fi ;;
             *) print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"unknown op\\"}" ;;
           esac
         done

@@ -1,3 +1,4 @@
+import AppKit
 import PercolatorProtocol
 import XCTest
 
@@ -133,6 +134,56 @@ final class SimulatorUITests: PercolatorUITestCase {
             try await self.daemon.sessions().first { $0.id == home }?.simulatorTabs == nil ? true : nil
         }
         waitUntilGone("simulator-surface")
+    }
+
+    /// Host keyboard forwarding (#348). The fake worker advertises `framebuffer` + `keyboard` (`enableFakeFramebuffer`: a
+    /// ring that does not exist, so the picture is black but the input layer is mounted). Nothing is focused until the
+    /// picture is clicked (`simulator-keyboard-focus` absent, then present); typed text and Return reach the worker's
+    /// `text` op in order (one call per key event, text before the key), and Cmd+V sends the pasteboard's ASCII text.
+    func testTypingAndPastingIntoTheFocusedSimulatorPicture() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectHome(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5))
+        element("add-simulator").click()
+        XCTAssertTrue(element("simulator-surface").waitForExistence(timeout: 10))
+        element("simulator-device-button").click()
+        XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
+        element("simulator-picker-device-\(FakeSimulator.booted)").click()
+        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10) || element("simulator-overflow").waitForEnabled(timeout: 10),
+                      "the device attached")
+        XCTAssertFalse(element("simulator-no-picture").exists, "the fake worker advertises a framebuffer")
+        XCTAssertFalse(element("simulator-keyboard-focus").exists, "nothing is focused before a click")
+
+        element("simulator-surface").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).click()
+        XCTAssertTrue(element("simulator-keyboard-focus").waitForExistence(timeout: 5), "a click on the picture focuses it")
+
+        app.typeText("hello 42\r")
+        let typed = try await daemon.poll("the fake worker received the typed text and Return", timeout: .seconds(15)) {
+            let calls = try self.recordedTextCalls()
+            return calls.map(\.text).joined() == "hello 42" && calls.last?.keys == "return" ? calls : nil
+        }
+        XCTAssertEqual(typed.map(\.text).joined(), "hello 42")
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("pasted-text", forType: .string)
+        app.typeKey("v", modifierFlags: .command)
+        _ = try await daemon.poll("the fake worker received the pasted text", timeout: .seconds(15)) {
+            try self.recordedTextCalls().contains { $0.text == "pasted-text" } ? true : nil
+        }
+    }
+
+    /// The fake worker's `text` calls so far: one `T:<text>|K:<keys>` line each.
+    private func recordedTextCalls() throws -> [(text: String, keys: String)] {
+        guard let raw = try daemon.fakeSimulatorValue(FakeSimulator.booted, "text") else { return [] }
+        return raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+            guard line.hasPrefix("T:"), let bar = line.range(of: "|K:") else { return nil }
+            return (String(line[line.index(line.startIndex, offsetBy: 2)..<bar.lowerBound]), String(line[bar.upperBound...]))
+        }
     }
 
     /// A foldable device offers Pose, a single-screen one does not. In the narrow side region (compact toolbar) Pose is a

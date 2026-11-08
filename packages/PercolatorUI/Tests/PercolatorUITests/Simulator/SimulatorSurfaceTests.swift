@@ -13,6 +13,8 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
     private let lock = NSLock()
     private var follows: [Result<AsyncStream<SimulatorState>, ProtocolError>]
     private let attach: Response
+    private var sent: [Request] = []
+    var requests: [Request] { lock.withLock { sent } }
 
     init(follow: Result<AsyncStream<SimulatorState>, ProtocolError>, attach: Response) {
         follows = [follow]
@@ -31,6 +33,7 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
     func unfollow(simulators session: SessionID, id: UUID) async {}
 
     func request(_ request: Request) async throws -> Response {
+        lock.withLock { sent.append(request) }
         if case .simulatorAttach = request { return attach }
         return .accepted
     }
@@ -274,10 +277,11 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
 
     // MARK: Hosting smoke
 
-    private struct Scenario {
+    fileprivate struct Scenario {
         let session: SimulatorSession
         let stream: SimulatorStream
         let feed: AsyncStream<SimulatorState>.Continuation?
+        var source: SurfaceSource?
 
         func stop() async {
             feed?.finish()
@@ -296,7 +300,7 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         stream.start()
         if let initial { feed.yield(initial) }
         #expect(await waitUntil { ready(session, stream) })
-        return Scenario(session: session, stream: stream, feed: feed)
+        return Scenario(session: session, stream: stream, feed: feed, source: source)
     }
 
     private func host(_ scenario: Scenario, width: CGFloat, controlsShown: Bool, toast: SimulatorScreenshotToastModel? = nil) {
@@ -494,6 +498,45 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
             hosting.frame = CGRect(x: 0, y: 0, width: 400, height: 120)
             hosting.layoutSubtreeIfNeeded()
         }
+    }
+
+    // MARK: Keyboard (#348)
+
+    @Test func hostKeysReachTheDeviceAsOrderedTextRequests() async throws {
+        let ready = await scenario(Self.state(.booted, capabilities: ["hid", "keyboard"])) { session, _ in
+            session.attachment != nil && session.canType
+        }
+        let source = try #require(ready.source)
+        SimulatorSurface.forward([.text("ab"), .key("return"), .text("c")], to: ready.session)
+        #expect(await waitUntil { Self.texts(source).count == 2 })
+        let calls = Self.texts(source)
+        #expect(calls.map(\.text) == ["ab", "c"])
+        #expect(calls.map(\.keys) == [["return"], nil])
+        #expect(calls.allSatisfy { $0.udid == Self.udid })
+        await ready.stop()
+    }
+
+    @Test func nothingIsTypedWithoutTheKeyboardCapability() async throws {
+        let ready = await scenario(Self.state(.booted)) { session, _ in session.attachment != nil }
+        let source = try #require(ready.source)
+        SimulatorSurface.forward([.text("a")], to: ready.session)
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(Self.texts(source).isEmpty)
+        await ready.stop()
+    }
+
+    private static func texts(_ source: SurfaceSource) -> [SimulatorTextParams] {
+        source.requests.compactMap { if case .simulatorText(let params) = $0 { params } else { nil } }
+    }
+
+    /// In-process hosting builds no accessibility tree (the Mac UI test reads the id); this pins the contract and that the
+    /// border lays out with the content-less shape sized by its frame.
+    @Test func theFocusBorderKeepsItsIdentifierAndFillsItsFrame() {
+        #expect(SimulatorKeyboardFocusBorder.identifier == "simulator-keyboard-focus")
+        let hosting = NSHostingView(rootView: SimulatorKeyboardFocusBorder().frame(width: 100, height: 80))
+        hosting.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(hosting.fittingSize.width == 100 && hosting.fittingSize.height == 80)
     }
 }
 #endif

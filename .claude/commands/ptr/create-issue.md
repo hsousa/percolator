@@ -14,11 +14,11 @@ If no description was provided, ask what the issue is about.
 Infer from the description (ask only if a required field can't be inferred):
 
 - **Title** — concise, imperative ("Add terminal resize RPC", "Fix socket left behind on crash").
-- **Body** — context, acceptance criteria, references (spec/plan paths, related issues).
+- **Body** — context, acceptance criteria, references (ADR paths, related issues).
 - **Type label** (required) — `feature`, `bug`, `scaffolding` (infra/tooling/cleanup), or `design`.
 - **Priority label** (required) — `P1-high`, `P2-medium`, `P3-low`.
 - **Area labels** (optional, any) — `area:protocol`, `area:daemon`, `area:client`, `area:mac`, `area:ios`, `area:agent`, `area:terminal`.
-- **Milestone** — `v1` if it belongs to the v1 scope in `docs/superpowers/specs/2026-10-16-percolator-v1-design.md`; otherwise none.
+- **Milestone** — `v1` if it belongs to the v1 scope in `docs/superpowers/specs/2026-10-16-percolator-v1-design.md` (historical spec, still the scope reference); otherwise none.
 - **Parent epic** (optional) — open epics: `gh issue list -R hsousa/percolator --label epic`.
 - **Blocked by** (optional) — issue numbers.
 

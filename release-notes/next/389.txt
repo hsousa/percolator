@@ -1,0 +1,1 @@
+INTERNAL: Slimmed the issue workflow: no spec or plan files for routine work, ADRs for hard decisions. (#389)

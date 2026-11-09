@@ -1,0 +1,7 @@
+# Architecture decision records
+
+Only for hard-to-reverse decisions (wire format, persisted schema, security model, layering, third-party dependency). One page, numbered, never rewritten: a later decision adds a new ADR and sets the old status to `Superseded by NNNN`. Copy `template.md`; next number = last below + 1. Everything else lives in the issue and in AGENTS.md invariants.
+
+## Index
+
+(none yet)

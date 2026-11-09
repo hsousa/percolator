@@ -207,6 +207,33 @@ public struct SimulatorControlsModel: Equatable, Sendable {
     public enum Section: Equatable, Sendable { case display, accessibility, accessibilityUnavailable(reason: String), environment }
     public enum Presentation: Equatable, Sendable { case docked, sheet }
 
+    /// The display section's rows, in order. `deviceFrame` (#351) is client-local ("Show device frame", the host's scene
+    /// state through `SimulatorSurfaceActions.setShowsFrame`), never a `SimulatorSetting` sent to the daemon.
+    public enum DisplayRow: Equatable, Sendable, CaseIterable {
+        case appearance, textSize, increaseContrast, deviceFrame
+
+        public var identifier: String {
+            switch self {
+            case .appearance: "simulator-control-appearance"
+            case .textSize: "simulator-control-content-size"
+            case .increaseContrast: "simulator-control-increase-contrast"
+            case .deviceFrame: "simulator-frame-toggle"
+            }
+        }
+
+        /// The device's setting it shows and sends; nil = client-local.
+        public var setting: SimulatorSetting? {
+            switch self {
+            case .appearance: .appearance
+            case .textSize: .contentSize
+            case .increaseContrast: .increaseContrast
+            case .deviceFrame: nil
+            }
+        }
+    }
+
+    public static let displayRows = DisplayRow.allCases
+
     public var sections: [Section]
 
     public static let dockedMinWidth: Double = 640

@@ -23,6 +23,25 @@ import PercolatorProtocol
         #expect(decoded == state)
     }
 
+    @Test func simulatorFrameToggleDefaultsToTrueWhenTheKeyIsMissing() throws {
+        let decoded = try #require(ClientSceneState(encoded: "{}"))
+        #expect(decoded.simulatorShowsFrame)
+        #expect(ClientSceneState().simulatorShowsFrame)
+    }
+
+    @Test func simulatorFrameToggleRoundTripsFalse() throws {
+        var state = ClientSceneState()
+        state.simulatorShowsFrame = false
+        let decoded = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(!decoded.simulatorShowsFrame)
+        #expect(decoded == state)
+    }
+
+    @Test func aHostileSimulatorFrameToggleFallsBackToTrue() throws {
+        let decoded = try #require(ClientSceneState(encoded: #"{"simulatorShowsFrame":"no"}"#))
+        #expect(decoded.simulatorShowsFrame)
+    }
+
     @Test func anEmptyOrGarbledStringRestoresNothing() {
         #expect(ClientSceneState(encoded: "") == nil)
         #expect(ClientSceneState(encoded: "not json") == nil)

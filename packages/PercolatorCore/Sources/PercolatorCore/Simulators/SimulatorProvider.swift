@@ -12,13 +12,26 @@ actor SimulatorProvider {
         self.validator = validator
     }
 
+    /// udid -> `deviceTypeIdentifier` from the last successful `devices()` (Core only, not on the wire: frames #351).
+    private var deviceTypes: [String: String] = [:]
+
+    /// `udid`'s device type id as the last list showed it; nil when unlisted or never listed (no `simctl` run here).
+    func deviceType(of udid: String) -> String? { deviceTypes[udid] }
+
     func devices() async throws -> [SimulatorDevice] {
         let data = try await map { try await simctl.run(["list", "devices", "-j"]) }
         struct Listing: Decodable {
-            struct Entry: Decodable { let udid: String; let name: String; let state: String; let isAvailable: Bool? }
+            struct Entry: Decodable {
+                let udid: String; let name: String; let state: String; let isAvailable: Bool?; let deviceTypeIdentifier: String?
+            }
             let devices: [String: [Entry]]
         }
         let listing = try JSONDecoder().decode(Listing.self, from: data)
+        var types: [String: String] = [:]
+        for entries in listing.devices.values {
+            for entry in entries { if let type = entry.deviceTypeIdentifier { types[entry.udid] = type } }
+        }
+        deviceTypes = types
         return listing.devices.compactMap { runtimeID, entries -> (String, [SimulatorDevice])? in
             guard let runtime = Self.runtimeName(runtimeID), runtime.hasPrefix("iOS") else { return nil }
             let devices = entries.filter { $0.isAvailable ?? true }.map {

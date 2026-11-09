@@ -373,10 +373,11 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         return Scenario(session: session, stream: stream, feed: feed, source: source)
     }
 
-    private func host(_ scenario: Scenario, width: CGFloat, controls: SimulatorControlsState, toast: SimulatorScreenshotToastModel? = nil) {
+    private func host(_ scenario: Scenario, width: CGFloat, controls: SimulatorControlsState, toast: SimulatorScreenshotToastModel? = nil,
+                      showsFrame: Bool = true) {
         let view = SimulatorSurface(session: scenario.session, stream: scenario.stream, decoder: nil,
                                     toast: toast ?? SimulatorScreenshotToastModel(), isLocalHost: true, actions: Self.inert,
-                                    controls: controls)
+                                    controls: controls, showsFrame: showsFrame, frameImage: { _ in nil })
         let hosting = NSHostingView(rootView: view)
         hosting.frame = CGRect(x: 0, y: 0, width: width, height: 800)
         hosting.layoutSubtreeIfNeeded()
@@ -423,6 +424,22 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         }
         #expect(overlay(of: running) == SimulatorOverlay.none)
         hostBothWidths(running)
+        await running.stop()
+    }
+
+    /// A ring picture of a device with a frame whose PNG never loads: framed (drawn bezel) and unframed both render.
+    @Test func aFramedRingPictureRendersWithAMissingFrameImage() async throws {
+        let ring = try TestRing()
+        defer { ring.close() }
+        var state = Self.state(.booted)
+        state.attached[0].frames = [Self.frame]
+        let running = await scenario(state, attach: Self.attached(ring: ring.name)) { session, stream in
+            if case .ring = stream.mode { return session.deviceState?.frames != nil }
+            return false
+        }
+        for shows in [true, false] {
+            for width in [CGFloat(213), 900] { host(running, width: width, controls: .hidden, showsFrame: shows) }
+        }
         await running.stop()
     }
 
@@ -666,6 +683,325 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         #expect(SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: .nan) == Spacing.m)
     }
 
+    // MARK: Device frame (#351)
+
+    static let frame = SimulatorFrame(
+        id: "f1", screen: .main, imageWidth: 400, imageHeight: 820,
+        screenRect: .init(x: 20, y: 20, width: 360, height: 780), screenCornerRadius: 40)
+    static let cover = SimulatorFrame(
+        id: "cover", screen: .cover, imageWidth: 300, imageHeight: 700,
+        screenRect: .init(x: 20, y: 20, width: 260, height: 660), screenCornerRadius: 20)
+    static let inner = SimulatorFrame(
+        id: "inner", screen: .inner, imageWidth: 700, imageHeight: 600,
+        screenRect: .init(x: 20, y: 20, width: 660, height: 560), screenCornerRadius: 20)
+
+    static func attachment(width: Int = 1080, height: Int = 2340) -> SimulatorAttached {
+        SimulatorAttached(udid: udid, streamID: SimulatorWire.streamFlag | 1, width: width, height: height,
+                          orientationDegrees: 0, ringName: "/r")
+    }
+
+    static func framedState(degrees: Int = 0, frames: [SimulatorFrame]? = [frame], foldable: Bool? = nil,
+                            hinge: Double? = nil) -> SimulatorDeviceState {
+        SimulatorDeviceState(udid: udid, status: .running, capabilities: ["hid"], orientationDegrees: degrees,
+                             foldable: foldable, hinge: hinge, frames: frames)
+    }
+
+    /// The touch layer gets the attach answer's unrotated size whatever the frame does, and sits in `screen`, whose
+    /// aspect is the picture's: its picture rect is the whole screen, so `SimulatorInputMapping` maps exactly as unframed.
+    @Test(arguments: [0, 90, 180, 270])
+    func theFrameNeverChangesTheTouchLayersMapping(_ degrees: Int) {
+        let attachment = Self.attachment()
+        for frames in [[Self.frame], nil] as [[SimulatorFrame]?] {
+            for shows in [true, false] {
+                let state = Self.framedState(degrees: degrees, frames: frames)
+                let size = SimulatorSurfaceModel.inputPixelSize(overlay: .none, mode: .ring(name: "/r", generation: 1),
+                                                                attachment: attachment)
+                #expect(size == CGSize(width: 1080, height: 2340), "unrotated, frame or not")
+                let layout = SimulatorSurfaceModel.frameLayout(
+                    device: Self.device(.booted), deviceState: state, attachment: attachment,
+                    available: CGSize(width: 700, height: 700), showsFrame: shows)
+                #expect(layout != .zero)
+                let picture = SimulatorInputMapping.contentRect(viewSize: layout.screen.size, pixelSize: size ?? .zero,
+                                                                orientationDegrees: degrees)
+                #expect(abs(picture.minX) < 0.001 && abs(picture.minY) < 0.001)
+                #expect(abs(picture.width - layout.screen.width) < 0.001 && abs(picture.height - layout.screen.height) < 0.001)
+                // A centre tap maps to the centre, framed or not.
+                let centre = SimulatorInputMapping.normalized(
+                    CGPoint(x: layout.screen.width / 2, y: layout.screen.height / 2), viewSize: layout.screen.size,
+                    pixelSize: size ?? .zero, orientationDegrees: degrees)
+                #expect(centre.map { abs($0.x - 0.5) < 0.001 && abs($0.y - 0.5) < 0.001 } == true)
+            }
+        }
+    }
+
+    /// No usable picture size (no attachment, zero dims): no frame layout, the picture fills the area as before.
+    @Test func noPictureSizeMeansNoFrameLayout() {
+        for attachment in [nil, Self.attachment(width: 0, height: 0), Self.attachment(width: 390, height: 0)] {
+            let layout = SimulatorSurfaceModel.frameLayout(
+                device: Self.device(.booted), deviceState: Self.framedState(), attachment: attachment,
+                available: CGSize(width: 400, height: 800), showsFrame: true)
+            #expect(layout == .zero)
+            #expect(SimulatorFrameDrawing.make(layout: layout, showsFrame: true, imageLoaded: true, deviceName: "") == .none)
+        }
+    }
+
+    @Test func theFoldableSwapsItsActiveFrameWithTheHinge() {
+        let frames = [Self.cover, Self.inner]
+        func active(_ hinge: Double?, lit: SimulatorFrameScreen? = nil) -> String? {
+            var state = Self.framedState(frames: frames, foldable: true, hinge: hinge)
+            state.litScreen = lit
+            let layout = SimulatorSurfaceModel.frameLayout(
+                device: Self.device(.booted, name: "iPhone Duo"), deviceState: state, attachment: Self.attachment(),
+                available: CGSize(width: 700, height: 700), showsFrame: true)
+            return SimulatorSurfaceModel.activeFrame(layout, in: state)?.id
+        }
+        #expect(active(0) == "cover")
+        #expect(active(180) == "inner")
+        #expect(active(90) == "inner")
+        // The pushed lit screen wins over the hinge (#351: at 10° the inner screen may be lit).
+        #expect(active(10, lit: .inner) == "inner")
+        #expect(active(90, lit: .cover) == "cover")
+    }
+
+    /// Image drawn only once loaded; a missing/undecodable PNG draws the bezel around the screen (no crash, no canvas);
+    /// no frame for the device draws the fallback body; hidden draws nothing but keeps the picture rounded.
+    @Test func whatTheFrameLayerDraws() throws {
+        let state = Self.framedState()
+        func layout(_ frames: [SimulatorFrame]?, shows: Bool) -> SimulatorFrameLayout {
+            var framed = state
+            framed.frames = frames
+            return SimulatorSurfaceModel.frameLayout(device: Self.device(.booted), deviceState: framed,
+                                                     attachment: Self.attachment(), available: CGSize(width: 400, height: 820),
+                                                     showsFrame: shows)
+        }
+        let image = layout([Self.frame], shows: true)
+        #expect(SimulatorFrameDrawing.make(layout: image, showsFrame: true, imageLoaded: true, deviceName: "iPhone") == .image)
+        let missing = SimulatorFrameDrawing.make(layout: image, showsFrame: true, imageLoaded: false, deviceName: "iPhone")
+        guard case .bezel(let rect, let radius) = missing else { Issue.record("\(missing)"); return }
+        #expect(rect.contains(image.screen) && rect != image.screen)
+        #expect(radius > image.screenCornerRadius)
+        // The value names what is drawn: the PNG only once decoded, the stand-in bezel (same frame id) before that.
+        #expect(SimulatorFrameDrawing.accessibilityValue(.image, layout: image) == "image:f1")
+        #expect(SimulatorFrameDrawing.accessibilityValue(missing, layout: image) == "bezel:f1")
+
+        let fallback = layout(nil, shows: true)
+        let fallbackDrawing = SimulatorFrameDrawing.make(layout: fallback, showsFrame: true, imageLoaded: false,
+                                                         deviceName: "iPhone")
+        #expect(fallbackDrawing == .bezel(rect: fallback.body, cornerRadius: fallback.bodyCornerRadius))
+        #expect(SimulatorFrameDrawing.accessibilityValue(fallbackDrawing, layout: fallback) == "fallback")
+
+        for frames in [[Self.frame], nil] as [[SimulatorFrame]?] {
+            let hidden = layout(frames, shows: false)
+            #expect(SimulatorFrameDrawing.make(layout: hidden, showsFrame: false, imageLoaded: true, deviceName: "iPhone") == .none)
+            #expect(hidden.screenCornerRadius > 0, "the picture stays rounded")
+        }
+    }
+
+    /// The frame sits inside the area between the bars: the bars' fit at narrow panes is unchanged by the frame inputs,
+    /// and every frame layout stays inside the padded area.
+    @Test(arguments: [CGFloat(184), 213, 252])
+    func theFrameFitsInsideTheBarInsets(_ width: CGFloat) {
+        let insets = SimulatorSurfaceModel.pictureInsets(toolbarHeight: 44, bottomBarHeight: 52)
+        let area = CGSize(width: width, height: 800 - insets.top - insets.bottom)
+        for frames in [[Self.frame], nil] as [[SimulatorFrame]?] {
+            for degrees in [0, 90] {
+                let layout = SimulatorSurfaceModel.frameLayout(
+                    device: Self.device(.booted), deviceState: Self.framedState(degrees: degrees, frames: frames),
+                    attachment: Self.attachment(), available: area, showsFrame: true)
+                #expect(CGRect(origin: .zero, size: area).insetBy(dx: -0.001, dy: -0.001).contains(layout.body))
+                #expect(layout.body.insetBy(dx: -0.001, dy: -0.001).contains(layout.screen))
+            }
+        }
+        #expect(settledWidth(toolbar(.compact, title: "iPhone 17 Pro"), offered: width) <= width)
+    }
+
+    /// The framed screen renders with a loader answering nothing, garbage or a real PNG, shown and hidden.
+    @Test func theFramedScreenRendersWhateverTheLoaderAnswers() async {
+        let state = Self.framedState()
+        let layout = SimulatorSurfaceModel.frameLayout(device: Self.device(.booted), deviceState: state,
+                                                       attachment: Self.attachment(), available: CGSize(width: 400, height: 820),
+                                                       showsFrame: true)
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        for answer in [nil, Data("not a png".utf8), png] {
+            var asked: [String] = []
+            for shows in [true, false] {
+                let view = SimulatorFramedScreen(layout: layout, showsFrame: shows, frame: Self.frame, deviceName: "iPhone",
+                                                 loadImage: { frame in asked.append(frame.id); return answer },
+                                                 clock: ManualClock(), screen: { Color.black })
+                let hosting = NSHostingView(rootView: view.frame(width: 400, height: 820))
+                hosting.frame = CGRect(x: 0, y: 0, width: 400, height: 820)
+                hosting.layoutSubtreeIfNeeded()
+                for _ in 0..<5 { await Task.yield() }
+                hosting.layoutSubtreeIfNeeded()
+            }
+            #expect(!asked.isEmpty, "the shown frame asks the loader")
+            #expect(asked.allSatisfy { $0 == "f1" })
+        }
+    }
+
+    // MARK: Frame image retry
+
+    /// A loader answering nothing first, then the PNG: the second ask (after the first delay) gives the image.
+    @Test @MainActor func aMissingFrameImageIsAskedAgainAndThenDrawn() async {
+        let clock = ManualClock()
+        var answers: [Data?] = [nil, Data("png".utf8)]
+        var asks = 0
+        let task = Task { @MainActor in
+            await SimulatorFrameImageLoader.load(
+                clock: clock, ask: { asks += 1; return answers.removeFirst() }, decode: { String(decoding: $0, as: UTF8.self) })
+        }
+        await clock.waitForSleepers(1)
+        #expect(asks == 1)
+        clock.advance(by: .seconds(1))
+        #expect(await task.value == "png")
+        #expect(asks == 2 && clock.sleeperCount == 0)
+    }
+
+    /// Undecodable answers count as nothing; after 1 s, 2 s and 4 s it gives up (4 asks), no crash, no sleeper left.
+    @Test @MainActor func theFrameImageRetryGivesUpAfterItsAttempts() async {
+        let clock = ManualClock()
+        var asks = 0
+        let task = Task { @MainActor in
+            await SimulatorFrameImageLoader.load(clock: clock, ask: { asks += 1; return Data("bad".utf8) }, decode: { _ -> Int? in nil })
+        }
+        for delay in SimulatorFrameImageLoader.retryDelays {
+            await clock.waitForSleepers(1)
+            clock.advance(by: delay - .milliseconds(1))
+            #expect(clock.sleeperCount == 1, "not before \(delay)")
+            clock.advance(by: .milliseconds(1))
+        }
+        #expect(await task.value == nil)
+        #expect(asks == 1 + SimulatorFrameImageLoader.retryDelays.count)
+        #expect(clock.sleeperCount == 0)
+    }
+
+    /// Cancellation (the frame id changed, the frame was hidden) ends the wait at once: nil and no further ask.
+    @Test @MainActor func aCancelledFrameImageRetryStopsAsking() async {
+        let clock = ManualClock()
+        var asks = 0
+        let task = Task { @MainActor in
+            await SimulatorFrameImageLoader.load(clock: clock, ask: { asks += 1; return nil }, decode: { $0 })
+        }
+        await clock.waitForSleepers(1)
+        task.cancel()
+        #expect(await task.value == nil)
+        clock.advance(by: .seconds(10))
+        #expect(asks == 1)
+    }
+
+    /// The hosted framed screen retries through its injected clock: a nil answer is asked again after 1 s.
+    @Test @MainActor func theFramedScreenAsksAgainAfterANilAnswer() async {
+        let state = Self.framedState()
+        let layout = SimulatorSurfaceModel.frameLayout(device: Self.device(.booted), deviceState: state,
+                                                       attachment: Self.attachment(), available: CGSize(width: 400, height: 820),
+                                                       showsFrame: true)
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        let clock = ManualClock()
+        var answers: [Data?] = [nil, png]
+        var asked = 0
+        let view = SimulatorFramedScreen(layout: layout, showsFrame: true, frame: Self.frame, deviceName: "iPhone",
+                                         loadImage: { _ in asked += 1; return answers.isEmpty ? nil : answers.removeFirst() },
+                                         clock: clock, screen: { Color.black })
+        let hosting = NSHostingView(rootView: view.frame(width: 400, height: 820))
+        hosting.frame = CGRect(x: 0, y: 0, width: 400, height: 820)
+        hosting.layoutSubtreeIfNeeded()
+        await clock.waitForSleepers(1)
+        #expect(asked == 1)
+        clock.advance(by: .seconds(1))
+        for _ in 0..<50 where asked < 2 { await Task.yield() }
+        #expect(asked == 2)
+        for _ in 0..<10 { await Task.yield() }
+        // Decoded: no further retry scheduled.
+        #expect(clock.sleeperCount == 0)
+        hosting.layoutSubtreeIfNeeded()
+    }
+
+    /// While the PNG loads (or fails), the stand-in bezel never leaves the frame's body, even when the PNG's margin
+    /// around the screen is thinner than the profile's bezel (it would poke into the bars' insets).
+    @Test func theStandInBezelStaysInsideTheBody() {
+        let thin = SimulatorFrame(id: "thin", screen: .main, imageWidth: 364, imageHeight: 784,
+                                  screenRect: .init(x: 2, y: 2, width: 360, height: 780), screenCornerRadius: 40)
+        for frame in [thin, Self.frame] {
+            for degrees in [0, 90] {
+                let layout = SimulatorSurfaceModel.frameLayout(
+                    device: Self.device(.booted), deviceState: Self.framedState(degrees: degrees, frames: [frame]),
+                    attachment: Self.attachment(), available: CGSize(width: 400, height: 820), showsFrame: true)
+                let drawing = SimulatorFrameDrawing.make(layout: layout, showsFrame: true, imageLoaded: false,
+                                                         deviceName: "iPhone")
+                guard case .bezel(let rect, _) = drawing else { Issue.record("\(drawing)"); continue }
+                #expect(layout.body.insetBy(dx: -0.001, dy: -0.001).contains(rect), "\(frame.id) at \(degrees)")
+                #expect(rect.contains(layout.screen))
+            }
+        }
+    }
+
+    /// The last few decoded images stay by frame id (a Duo's cover ↔ inner swap finds both), oldest dropped past 4.
+    @Test func theFrameImageCacheKeepsTheLastFewByID() {
+        var cache = SimulatorFrameImageCache<Int>()
+        cache.insert(1, for: "cover")
+        cache.insert(2, for: "inner")
+        #expect(cache["cover"] == 1 && cache["inner"] == 2 && cache[nil] == nil)
+        cache.insert(3, for: "cover")
+        #expect(cache["cover"] == 3 && cache.ids == ["inner", "cover"], "re-inserting refreshes, no duplicate")
+        for (index, id) in ["a", "b", "c"].enumerated() { cache.insert(10 + index, for: id) }
+        #expect(cache.ids == ["cover", "a", "b", "c"], "bounded to the newest 4")
+        #expect(cache["inner"] == nil)
+    }
+
+    /// Attached or not, the surface lays out one framed screen (#351): without a usable size the screen is the whole
+    /// area, unframed (nothing drawn, no rounding), so the picture's view structure never changes across nil →
+    /// attached → nil (a reconnect never rebuilds the picture, touch layer or keyboard focus).
+    @Test func theScreenLayoutIsTheWholeAreaUntilAttached() {
+        let area = CGSize(width: 400, height: 800)
+        for attachment in [nil, Self.attachment(), nil] as [SimulatorAttached?] {
+            let layout = SimulatorSurfaceModel.screenLayout(device: Self.device(.booted), deviceState: Self.framedState(),
+                                                            attachment: attachment, available: area, showsFrame: true)
+            #expect(layout.screen.width > 0 && layout.screen.height > 0)
+            if attachment == nil {
+                #expect(layout == .unframed(available: area))
+                #expect(layout.screen == CGRect(origin: .zero, size: area) && layout.screenCornerRadius == 0)
+                #expect(SimulatorFrameDrawing.make(layout: layout, showsFrame: true, imageLoaded: true, deviceName: "") == .none)
+                #expect(SimulatorSurfaceModel.activeFrame(layout, in: Self.framedState()) == nil)
+            } else {
+                #expect(layout.activeFrameID == "f1")
+            }
+        }
+        #expect(SimulatorFrameLayout.unframed(available: CGSize(width: CGFloat.nan, height: 10)).screen == .zero)
+        #expect(SimulatorKeyboardFocusBorder.cornerRadius(screen: 0) == SimulatorKeyboardFocusBorder.defaultCornerRadius)
+        #expect(SimulatorKeyboardFocusBorder.cornerRadius(screen: 30) == 30)
+    }
+
+    /// The framed screen keeps its picture's view (same NSView, made once) while its layout goes unframed → framed →
+    /// unframed: the surface's one-structure guarantee seen from the screen's side.
+    @Test func theFramedScreenKeepsItsPictureAcrossLayouts() async {
+        let area = CGSize(width: 400, height: 820)
+        let framed = SimulatorSurfaceModel.screenLayout(device: Self.device(.booted), deviceState: Self.framedState(),
+                                                        attachment: Self.attachment(), available: area, showsFrame: true)
+        let box = FrameLayoutBox(layout: .unframed(available: area))
+        let probe = PictureProbe.Counter()
+        let hosting = NSHostingView(rootView: FrameLayoutHost(box: box, counter: probe).frame(width: 400, height: 820))
+        hosting.frame = CGRect(origin: .zero, size: area)
+        for layout in [SimulatorFrameLayout.unframed(available: area), framed, .unframed(available: area)] {
+            box.layout = layout
+            hosting.layoutSubtreeIfNeeded()
+            for _ in 0..<3 { await Task.yield() }
+            hosting.layoutSubtreeIfNeeded()
+        }
+        #expect(probe.made == 1, "the picture's NSView is made once")
+        #expect(probe.dismantled == 0)
+    }
+
+    /// The controls panel with the frame toggle off still fits the narrow sheet.
+    @Test func theControlsPanelWithTheFrameOffFitsANarrowSheet() {
+        var toggles: [Bool] = []
+        var actions = Self.inert
+        actions.setShowsFrame = { toggles.append($0) }
+        let panel = SimulatorControlsPanel(model: .make(state: nil), values: SimulatorSettingValues(), showsFrame: false,
+                                           actions: actions, pinned: true, onPin: {}, onClose: {})
+        for width in [CGFloat(184), 213] { #expect(settledWidth(panel, offered: width) <= width) }
+        #expect(toggles.isEmpty, "rendering sends nothing")
+    }
+
     @Test func theWideToolbarFitsFromItsThreshold() {
         let width = CGFloat(SimulatorToolbarLayout.wideMinWidth) - 16
         #expect(settledWidth(toolbar(.wide, title: "iPhone 17 Pro"), offered: width) <= width)
@@ -782,5 +1118,42 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         hosting.layoutSubtreeIfNeeded()
         #expect(hosting.fittingSize.width == 100 && hosting.fittingSize.height == 80)
     }
+}
+
+/// The layout a hosted `SimulatorFramedScreen` reads (changed between layout passes).
+@MainActor @Observable private final class FrameLayoutBox {
+    var layout: SimulatorFrameLayout
+    init(layout: SimulatorFrameLayout) { self.layout = layout }
+}
+
+private struct FrameLayoutHost: View {
+    let box: FrameLayoutBox
+    let counter: PictureProbe.Counter
+
+    var body: some View {
+        SimulatorFramedScreen(layout: box.layout, showsFrame: true, frame: nil, deviceName: "iPhone",
+                              loadImage: { _ in nil }, screen: { PictureProbe(counter: counter) })
+    }
+}
+
+/// Stands in for the ring/video view: counts how often SwiftUI makes and dismantles its NSView.
+private struct PictureProbe: NSViewRepresentable {
+    @MainActor final class Counter {
+        var made = 0
+        var dismantled = 0
+    }
+
+    let counter: Counter
+
+    func makeNSView(context: Context) -> NSView {
+        counter.made += 1
+        return NSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Counter) { coordinator.dismantled += 1 }
+
+    func makeCoordinator() -> Counter { counter }
 }
 #endif

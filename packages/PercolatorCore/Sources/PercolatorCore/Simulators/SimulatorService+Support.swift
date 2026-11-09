@@ -2,6 +2,10 @@ import Foundation
 import PercolatorProtocol
 import Synchronization
 
+protocol SimulatorAttaching: Sendable {
+    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentInfo
+}
+
 /// The attached workers by udid. A lock-protected map so `SimulatorControlService` (its own actor) can look a worker up
 /// synchronously without hopping through `SimulatorService`; the single source of truth for what is attached.
 /// A warm worker (#352: released, kept alive for a quick re-attach) stays in the map but is not attached: `worker(for:)`
@@ -96,5 +100,51 @@ extension SimulatorService {
                 throw ProtocolError(code: .invalidRequest, message: "Invalid touch event")
             }
         }
+    }
+}
+
+/// `SimulatorService`'s constants and value types (kept out of the actor's file, which holds its state and logic).
+extension SimulatorService {
+    static let maxEventsPerBatch = 64
+    /// The worker is single-touch (`touch` refuses pointer ≠ 0, "multi-touch not supported"): refuse early here.
+    static let maxPointer = 0
+
+    /// Stands in for the connection on calls that have none (in-process tests, CLI paths).
+    static let noConnection = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    /// Input numbering: each session's tab on a connection numbers its own batches (two tabs of one device on one
+    /// connection never swallow each other's).
+    struct InputKey: Hashable, Sendable {
+        let connection: UUID
+        let session: SessionID
+        let udid: String
+    }
+
+    /// One hold on a device: the connection and the session it attached for.
+    struct HoldKey: Hashable, Sendable {
+        let connection: UUID
+        let session: SessionID
+    }
+
+    struct RingInfo: Equatable, Sendable {
+        var name: String
+        var width: Int
+        var height: Int
+        var orientationDegrees: Int
+        var epoch: UInt32
+    }
+
+    /// Bound on `ringStop` during detach: a wedged worker is stopped (and its name unlinked) anyway.
+    static let ringStopBudget: Duration = .seconds(2)
+
+    /// How long a released device's worker stays warm (alive, ring stopped) for a quick re-attach (#352).
+    static let warmGrace: Duration = .seconds(45)
+
+    /// A non-last release (`setOnRelease`): `connectionReleased` = the connection holds the udid under no session now.
+    struct ReleasedHold: Sendable, Equatable {
+        let connection: UUID
+        let udid: String
+        let session: SessionID
+        let connectionReleased: Bool
     }
 }

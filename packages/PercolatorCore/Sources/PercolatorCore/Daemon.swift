@@ -181,7 +181,8 @@ public final class Daemon: Sendable {
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
             testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus,
-            fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory
+            fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory,
+            deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot)
         )
     }
 
@@ -205,6 +206,8 @@ public final class Daemon: Sendable {
         simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil,
         simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
         frameEncoderFactory: @escaping FrameEncoderFactory = { VideoToolboxEncoder() },
+        /// 2D device frames (#351); nil = none (test daemons). The public init passes Xcode's (or the DEBUG override's).
+        deviceChrome: (any DeviceChromeResolving)? = nil,
         /// Test seam: the simulator state hub's poll interval (tests that subscribe pass an hour so it never polls).
         simulatorStatePollInterval: Duration = .seconds(2),
         /// Test seam: the browser host app (`BrowserHostLocation.locate()`; nil = not installed).
@@ -287,7 +290,8 @@ public final class Daemon: Sendable {
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let files = FileService(store: store, watches: watches, hub: hub)
         let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
-            simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory, pollInterval: simulatorStatePollInterval)
+            simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory,
+            pollInterval: simulatorStatePollInterval, chrome: deviceChrome ?? NoDeviceChrome())
         // Under this daemon's home (never `PercolatorHome.root()`): its reap must never reach another home's host.
         // One video stream id space per connection for simulator lanes and browser media (#317).
         let videoStreams = lanes.ids
@@ -384,7 +388,8 @@ public final class Daemon: Sendable {
     /// one lane per attached udid with a recorded ring (`ServiceRingSource`), made on its first `start`; a detach stops it.
     private static func makeSimulators(
         simctl: (any SimctlRunning)?, workerFactory: (@Sendable (String) -> any SimWorking)?, attachments: AttachmentService,
-        validator: @escaping SimulatorIDValidator, encoders: @escaping FrameEncoderFactory, pollInterval: Duration
+        validator: @escaping SimulatorIDValidator, encoders: @escaping FrameEncoderFactory, pollInterval: Duration,
+        chrome: any DeviceChromeResolving
     ) async -> (SimulatorService, SimulatorLanes, SimulatorStateHub) {
         let simulators = SimulatorService(
             simctl: simctl ?? ProcessSimctlRunner(),
@@ -392,7 +397,7 @@ public final class Daemon: Sendable {
                 guard let url = SimWorkerExecutable.url else { return UnavailableWorker() }
                 return SimWorkerClient(executable: url, udid: udid)
             },
-            attachments: attachments, validator: validator)
+            attachments: attachments, validator: validator, chrome: chrome)
         let lanes = SimulatorLanes(makeLane: { [weak simulators] udid in
             guard let simulators, let ring = await ServiceRingSource.open(udid: udid, service: simulators) else { return nil }
             return VideoEncodeLane(udid: udid, ring: ring, makeEncoder: encoders,

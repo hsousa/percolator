@@ -71,6 +71,7 @@
 /// 72: browser.viewer.attach (BrowserViewerAttachParams), browser.native.answer (BrowserNativeAnswerParams, BrowserNativeAnswer index|paths|allow|dismiss), BrowserViewerKind menu/fileChooser/permission/nativeCancelled (BrowserMenu, BrowserMenuKind, BrowserMenuItem, BrowserFileChooser, BrowserFileMode, BrowserPermission) (#344)
 /// 73: browser.input args form type=magnify (BrowserHostInput.Magnify, MagnifyPhase begin|change|end|cancel; |magnification| <= 10) (#345)
 /// 74: browser.media.attach/detach (BrowserMediaAttachParams/BrowserMediaDetachParams), the browserMedia result (BrowserMediaAttached), the browser.media.ended envelope (BrowserMediaEnded, BrowserMediaEndReason), BrowserInputParams.remote (BrowserRemoteInput) + the browserSelection result (BrowserSelection), lane frame flags refresh/region (LaneRegion) and start options (LaneStartOptions) (#317)
+/// 75: simulator.frameImage (SimulatorFrameImageParams, the simulatorFrameImage result SimulatorFrameImage), SimulatorDeviceState.frames (SimulatorFrame, SimulatorFrameScreen, SimulatorFrameRect, SimulatorFrameButton) (#351)
 public enum ProtocolVersion {
-    public static let current = 74
+    public static let current = 75
 }

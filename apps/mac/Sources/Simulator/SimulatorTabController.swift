@@ -35,6 +35,8 @@ final class SimulatorTabController {
         var attach: @MainActor (AttachmentInfo, AgentID) -> String?
         /// The window's alert.
         var report: @MainActor (String) -> Void
+        /// The window's "Show device frame" toggle (#351, `SceneModel.setSimulatorShowsFrame`: kept in its scene state).
+        var setShowsFrame: @MainActor (Bool) -> Void = { _ in }
     }
 
     /// Before the toast closes on its own, restarted when an action on it ends.
@@ -134,8 +136,15 @@ final class SimulatorTabController {
             toastAttach: { [weak self] in self?.attachToMessage() },
             toastSave: { [weak self] in self?.saveWithPanel() },
             toastReveal: { [weak self] in self?.reveal() },
-            fold: { [weak self] angle in self?.run { try await $0.fold(angle: angle) } }
+            fold: { [weak self] angle in self?.run { try await $0.fold(angle: angle) } },
+            setShowsFrame: { [weak self] shows in self?.hooks.setShowsFrame(shows) }
         )
+    }
+
+    /// A device frame's PNG from the shown device's session (#351; cached there); nil without a lease.
+    func frameImage(for frame: SimulatorFrame) async -> Data? {
+        guard let session = lease?.session else { return nil }
+        return await session.frameImage(for: frame)
     }
 
     private var device: (any SimulatorDeviceControl)? { lease.map { control($0.session) } }

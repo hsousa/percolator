@@ -44,7 +44,9 @@ private struct SimulatorTabContent: View {
             Color.clear
             if let controller, let lease = controller.lease, let stream = controller.stream {
                 SimulatorSurface(session: lease.session, stream: stream, decoder: controller.decoder, toast: controller.toast,
-                                 isLocalHost: controller.isLocal, actions: controller.actions)
+                                 isLocalHost: controller.isLocal, showsFrame: scene.state.simulatorShowsFrame,
+                                 frameImage: { [controller] frame in await controller.frameImage(for: frame) },
+                                 actions: controller.actions)
                     .id(lease.session.key)
                 Color.white
                     .opacity(flashOpacity)
@@ -79,7 +81,8 @@ private struct SimulatorTabContent: View {
             },
             coreAgent: { store.session(sessionID)?.coreAgentID },
             attach: { info, agent in scene.attachToComposer(info, agent: agent) },
-            report: { scene.errorMessage = $0 }
+            report: { scene.errorMessage = $0 },
+            setShowsFrame: { scene.setSimulatorShowsFrame($0) }
         )
         return SimulatorTabController(
             sessionID: sessionID, isLocal: host.ref == .local, registry: host.simulatorSessions,

@@ -1351,6 +1351,7 @@ extension WireSurfaceTests {
             "SimulatorFoldParams": ["angle", "sessionID", "udid"],
         ],
         74: messageFieldSurfaces74,
+        75: messageFieldSurfaces75,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1467,6 +1468,10 @@ extension WireSurfaceTests {
             "SimulatorAppParams": keys(SimulatorAppParams(sessionID: Self.session.id, udid: "U", action: .launch, value: "b")),
             "SimulatorTextParams": keys(SimulatorTextParams(sessionID: Self.session.id, udid: "U", text: "t", keys: ["return"])),
             "SimulatorFoldParams": keys(SimulatorFoldParams(sessionID: Self.session.id, udid: "U", angle: 90)),
+            "SimulatorFrame": keys(Self.simulatorFrame),
+            "SimulatorFrameRect": keys(Self.simulatorFrame.screenRect),
+            "SimulatorFrameImageParams": keys(SimulatorFrameImageParams(sessionID: Self.session.id, udid: "U", frameID: "f")),
+            "SimulatorFrameImage": keys(SimulatorFrameImage(png: Data([1]))),
             "SimulatorAttached": keys(SimulatorAttached(udid: "U", streamID: SimulatorWire.streamFlag | 1, width: 1, height: 2, orientationDegrees: 0, ringName: "r")),
             "HostSettings": keys(HostSettingsWireTests.sample),
             "HostSettings.AutoName": keys(HostSettingsWireTests.sample.autoName),
@@ -1488,6 +1493,6 @@ extension WireSurfaceTests {
             appearance: "dark", contentSize: "large", increaseContrast: "on", reduceMotion: "on", reduceTransparency: "off",
             buttonShapes: "off", voiceOver: "off", colorFilter: "none", location: "1,2"
         ),
-        axReason: "r", foldable: true, hinge: 90
+        axReason: "r", foldable: true, hinge: 90, frames: [simulatorFrame], litScreen: .inner
     )
 }

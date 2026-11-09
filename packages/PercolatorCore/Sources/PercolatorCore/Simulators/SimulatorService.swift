@@ -3,16 +3,8 @@ import Foundation
 import os
 import PercolatorProtocol
 
-protocol SimulatorAttaching: Sendable {
-    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentInfo
-}
-
 /// Simulator host surface: list/boot/shutdown, attach (worker lifecycle), ordered touch input, screenshots, controls.
 actor SimulatorService {
-    static let maxEventsPerBatch = 64
-    /// The worker is single-touch (`touch` refuses pointer ≠ 0, "multi-touch not supported"): refuse early here.
-    static let maxPointer = 0
-
     let provider: SimulatorProvider
     private let controls: SimulatorControlService
     /// Read by the screenshot extension (`SimulatorService+Screenshot.swift`).
@@ -22,6 +14,11 @@ actor SimulatorService {
     private let registry = WorkerRegistry()
     let validator: SimulatorIDValidator
     private var workerCapabilities: [String: Set<String>] = [:]
+    /// 2D device frames (#351), resolved once per (device type, foldable) and kept; an empty result is dropped after
+    /// `frameRetry` on `frameClock` (`SimulatorService+Frames.swift`).
+    let chrome: any DeviceChromeResolving
+    let frameClock: any Clock<Duration>
+    var frameResolutions: [FrameKey: FrameResolution] = [:]
     private var closed = false
     /// Attaches between factory and registration, by udid; `detach`/`shutdown`/`shutdownAll` clear them to abort.
     private var attaching: [String: (token: Int, task: Task<Void, any Error>)] = [:]
@@ -89,37 +86,8 @@ actor SimulatorService {
     private var bootList: Task<[String: SimulatorBootState]?, Never>?
     private let bootStateMaxAge: Duration
 
-    /// Stands in for the connection on calls that have none (in-process tests, CLI paths).
-    static let noConnection = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-
-    /// Input numbering: each session's tab on a connection numbers its own batches (two tabs of one device on one
-    /// connection never swallow each other's).
-    struct InputKey: Hashable, Sendable {
-        let connection: UUID
-        let session: SessionID
-        let udid: String
-    }
-
-    /// One hold on a device: the connection and the session it attached for.
-    struct HoldKey: Hashable, Sendable {
-        let connection: UUID
-        let session: SessionID
-    }
-
-    struct RingInfo: Equatable, Sendable {
-        var name: String
-        var width: Int
-        var height: Int
-        var orientationDegrees: Int
-        var epoch: UInt32
-    }
-
-    /// Bound on `ringStop` during detach: a wedged worker is stopped (and its name unlinked) anyway.
-    static let ringStopBudget: Duration = .seconds(2)
     private let ringStopBudgetValue: Duration
 
-    /// How long a released device's worker stays warm (alive, ring stopped) for a quick re-attach (#352).
-    static let warmGrace: Duration = .seconds(45)
     private let warmGraceValue: Duration
     private let graceClock: any Clock<Duration>
     /// Warm devices (#352): `settle` = the ring stop after the lanes let go (awaited by a re-attach before its own
@@ -146,7 +114,10 @@ actor SimulatorService {
          ringStopBudget: Duration = SimulatorService.ringStopBudget, bootStateMaxAge: Duration = .seconds(1),
          axReadBudget: Duration = SimulatorReadback.axBudget, axRecheckDelay: Duration = .milliseconds(1500),
          axPendingTTL: Duration = .seconds(10), axReadClock: any Clock<Duration> = ContinuousClock(),
-         warmGrace: Duration = SimulatorService.warmGrace, graceClock: any Clock<Duration> = ContinuousClock()) {
+         warmGrace: Duration = SimulatorService.warmGrace, graceClock: any Clock<Duration> = ContinuousClock(),
+         chrome: any DeviceChromeResolving = NoDeviceChrome(), frameClock: any Clock<Duration> = ContinuousClock()) {
+        self.chrome = chrome
+        self.frameClock = frameClock
         self.warmGraceValue = warmGrace
         self.graceClock = graceClock
         self.ringStopBudgetValue = ringStopBudget
@@ -367,14 +338,6 @@ actor SimulatorService {
         await changed()
     }
 
-    /// A non-last release (`setOnRelease`): `connectionReleased` = the connection holds the udid under no session now.
-    struct ReleasedHold: Sendable, Equatable {
-        let connection: UUID
-        let udid: String
-        let session: SessionID
-        let connectionReleased: Bool
-    }
-
     /// Whether `connection` holds `udid` under any session.
     private func isHeld(_ udid: String, by connection: UUID) -> Bool {
         holders[udid]?.contains { $0.connection == connection } == true
@@ -401,9 +364,15 @@ actor SimulatorService {
                 udid: udid, status: SimulatorWorkerStatus(rawValue: status.rawValue) ?? .stopped,
                 capabilities: capabilities.sorted(), orientationDegrees: orientation(udid: udid),
                 settings: shownSettings(udid: udid), axReason: reasons["axSettings"],
-                foldable: capabilities.contains("fold") ? true : nil, hinge: folds[udid]?.hinge))
+                foldable: capabilities.contains("fold") ? true : nil, hinge: folds[udid]?.hinge,
+                frames: await frameStates(udid: udid, capabilities: capabilities), litScreen: litScreen(udid: udid)))
         }
         return states
+    }
+
+    /// `udid`'s cached capabilities when attached (not warm); nil otherwise (`frameImage`).
+    func attachedCapabilities(udid: String) -> Set<String>? {
+        registry.worker(for: udid) == nil ? nil : workerCapabilities[udid] ?? []
     }
 
     /// `settings[udid]` with every unexpired pending AX value laid over it and the recorded location.

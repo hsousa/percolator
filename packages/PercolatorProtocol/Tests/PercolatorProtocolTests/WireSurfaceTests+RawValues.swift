@@ -156,6 +156,21 @@ extension WireSurfaceTests {
             "BrowserFileMode": ["open", "multiple", "folder", "save"],
             "BrowserMediaEndReason": ["detached", "unsubscribed", "tabGone", "hostUnavailable", "stalled", "stopped"],
         ],
+        75: [
+            "SimulatorSetting": [
+                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
+                "colorFilter", "liquidGlass", "locationSet", "locationClear",
+            ],
+            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
+            "SimulatorTouch.Phase": ["down", "move", "up"],
+            "SimulatorButton": ["home", "lock"],
+            "SimulatorAppAction": ["launch", "terminate", "openURL"],
+            "SimulatorFrameScreen": ["main", "cover", "inner"],
+            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
+            "BrowserMenuKind": ["context", "select"],
+            "BrowserFileMode": ["open", "multiple", "folder", "save"],
+            "BrowserMediaEndReason": ["detached", "unsubscribed", "tabGone", "hostUnavailable", "stalled", "stopped"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {
@@ -164,6 +179,7 @@ extension WireSurfaceTests {
             "SimulatorBootState": SimulatorBootState.allCases.map(\.rawValue),
             "SimulatorTouch.Phase": SimulatorTouch.Phase.allCases.map(\.rawValue),
             "SimulatorButton": SimulatorButton.allCases.map(\.rawValue),
+            "SimulatorFrameScreen": SimulatorFrameScreen.allCases.map(\.rawValue),
             "SimulatorWorkerStatus": SimulatorWorkerStatus.allCases.map(\.rawValue),
             "SimulatorAppAction": SimulatorAppAction.allCases.map(\.rawValue),
             "BrowserMenuKind": BrowserMenuKind.allCases.map(\.rawValue),

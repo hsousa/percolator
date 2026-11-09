@@ -389,4 +389,34 @@ private actor Gate {
         #expect(await HostScopeFixtures.eventually { tab.toast.toast == nil })
         tab.hide()
     }
+
+    // MARK: Device frame (#351)
+
+    /// The surface's toggle reaches the window's scene state (no daemon request), which keeps it across a restore.
+    @Test func theFrameToggleIsKeptInTheWindowsSceneState() throws {
+        let scene = SceneModel()
+        #expect(scene.state.simulatorShowsFrame, "on by default")
+        let hooks = SimulatorTabController.Hooks(
+            setDevice: { _ in }, coreAgent: { nil }, attach: { _, _ in nil }, report: { _ in },
+            setShowsFrame: { scene.setSimulatorShowsFrame($0) })
+        let device = FakeDevice()
+        let tab = SimulatorTabController(sessionID: Self.session, isLocal: true, registry: registry(), source: { nil },
+                                         hooks: hooks, control: { _ in device })
+        tab.show(udid: "A")
+        tab.actions.setShowsFrame(false)
+        #expect(!scene.state.simulatorShowsFrame)
+        let restored = try JSONDecoder().decode(ClientSceneState.self, from: JSONEncoder().encode(scene.state))
+        #expect(!restored.simulatorShowsFrame)
+        tab.actions.setShowsFrame(true)
+        #expect(scene.state.simulatorShowsFrame)
+        tab.hide()
+    }
+
+    /// No lease (hidden tab): no frame image, nothing asked.
+    @Test func aHiddenTabHasNoFrameImage() async {
+        let tab = controller()
+        let frame = SimulatorFrame(id: "f", screen: .main, imageWidth: 10, imageHeight: 20,
+                                   screenRect: .init(x: 1, y: 1, width: 8, height: 18), screenCornerRadius: 2)
+        #expect(await tab.frameImage(for: frame) == nil)
+    }
 }

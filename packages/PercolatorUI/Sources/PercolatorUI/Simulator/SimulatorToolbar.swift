@@ -17,6 +17,7 @@ struct SimulatorToolbar: View {
     @Binding var controls: SimulatorControlsState
     let controlsModel: SimulatorControlsModel
     let values: SimulatorSettingValues
+    let showsFrame: Bool
     let actions: SimulatorSurfaceActions
     /// Raises the surface's Erase confirmation, only once the picker popover has closed.
     let onConfirmErase: @MainActor () -> Void
@@ -28,7 +29,7 @@ struct SimulatorToolbar: View {
 
     init(label: SimulatorDeviceLabel, state: SimulatorToolbarState, layout: SimulatorToolbarLayout, sections: SimulatorPickerSections,
          current: String?, controls: Binding<SimulatorControlsState>, controlsModel: SimulatorControlsModel,
-         values: SimulatorSettingValues, actions: SimulatorSurfaceActions,
+         values: SimulatorSettingValues, showsFrame: Bool = true, actions: SimulatorSurfaceActions,
          onConfirmErase: @escaping @MainActor () -> Void) {
         self.label = label
         self.state = state
@@ -38,6 +39,7 @@ struct SimulatorToolbar: View {
         _controls = controls
         self.controlsModel = controlsModel
         self.values = values
+        self.showsFrame = showsFrame
         self.actions = actions
         self.onConfirmErase = onConfirmErase
     }
@@ -88,7 +90,7 @@ struct SimulatorToolbar: View {
         ZStack {
             SimulatorControlsPanel.placementAnchor
             SimulatorControlsPanel(
-                model: controlsModel, values: values, actions: actions, pinned: false,
+                model: controlsModel, values: values, showsFrame: showsFrame, actions: actions, pinned: false,
                 onPin: {
                     pinRequested = controls == .popover
                     withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = controls.pinToggled }

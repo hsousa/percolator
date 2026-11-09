@@ -441,6 +441,12 @@ final class SceneModel {
         state.setDraftAttachments(value, for: agent)
     }
 
+    /// The simulator tabs' "Show device frame" toggle (#351): per window, restored with it (`ClientSceneState`).
+    func setSimulatorShowsFrame(_ shows: Bool) {
+        guard state.simulatorShowsFrame != shows else { return }
+        state.simulatorShowsFrame = shows
+    }
+
     /// Puts `text` in the agent's composer draft (the composer takes it when its tab appears): a first prompt that
     /// couldn't start goes back where the person can send it again.
     func seedDraft(_ text: String, for agent: AgentID) { setDraft(text, for: agent) }

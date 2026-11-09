@@ -117,6 +117,22 @@ import Testing
                 == [.display, .accessibilityUnavailable(reason: SimulatorControlsModel.defaultAXReason), .environment])
     }
 
+    /// The display section ends with the client-local device frame toggle (#351): its own id, no device setting; every
+    /// other row keeps its id and setting. Every device state keeps the display section first.
+    @Test func theDisplaySectionHasTheClientLocalFrameToggle() {
+        #expect(SimulatorControlsModel.displayRows == [.appearance, .textSize, .increaseContrast, .deviceFrame])
+        #expect(SimulatorControlsModel.DisplayRow.deviceFrame.identifier == "simulator-frame-toggle")
+        #expect(SimulatorControlsModel.DisplayRow.deviceFrame.setting == nil)
+        #expect(SimulatorControlsModel.displayRows.map(\.identifier) == [
+            "simulator-control-appearance", "simulator-control-content-size", "simulator-control-increase-contrast",
+            "simulator-frame-toggle",
+        ])
+        #expect(SimulatorControlsModel.displayRows.compactMap(\.setting) == [.appearance, .contentSize, .increaseContrast])
+        for state in [nil, SimulatorDeviceState(udid: "A", status: .running, capabilities: ["axSettings"])] {
+            #expect(SimulatorControlsModel.make(state: state).sections.first == .display)
+        }
+    }
+
     @Test func controlValues() {
         #expect(SimulatorControlsModel.isOn("on"))
         #expect(!SimulatorControlsModel.isOn("off"))

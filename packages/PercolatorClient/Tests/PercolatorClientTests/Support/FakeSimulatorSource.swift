@@ -72,6 +72,11 @@ final class FakeSimulatorSource: SimulatorSource, @unchecked Sendable {
     /// Only the next request of `method` waits (after being recorded) until `releaseHeld()`.
     func holdNext(_ method: String) { lock.withLock { holdNextCount[method, default: 0] += 1 } }
     func releaseHeld() { lock.withLock { heldTickets.removeAll() } }
+    /// Releases only the oldest held request.
+    func releaseOldestHeld() { lock.withLock { if let first = heldTickets.min() { heldTickets.remove(first) } } }
+    /// Held/gated requests of `method` keep waiting through task cancellation (a transport that ignores it).
+    func ignoreCancellation(_ method: String) { lock.withLock { _ = deaf.insert(method) } }
+    private var deaf: Set<String> = []
 
     func request(_ request: Request) async throws -> Response {
         let method = request.method
@@ -93,7 +98,9 @@ final class FakeSimulatorSource: SimulatorSource, @unchecked Sendable {
             return (answers[method], ticket)
         }
         while lock.withLock({ gated.contains(method) || ticket.map { heldTickets.contains($0) } == true }) {
-            try await Task.sleep(for: .milliseconds(5))
+            if lock.withLock({ deaf.contains(method) }) { try? await Task.sleep(for: .milliseconds(5)) } else {
+                try await Task.sleep(for: .milliseconds(5))
+            }
         }
         if let answer { return answer }
         if case .simulatorAttach(let params) = request {

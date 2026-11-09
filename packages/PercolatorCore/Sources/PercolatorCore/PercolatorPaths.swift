@@ -32,6 +32,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var logsRoot: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
     /// Rendered icon thumbnails (`IconThumbnailCache`, #133): disposable.
     public var iconCacheRoot: URL { root.appending(path: "icon-cache", directoryHint: .isDirectory) }
+    /// Rendered simulator device frames (`DeviceChromeCache`, #351): disposable.
+    public var deviceChromeCacheRoot: URL { root.appending(path: "device-chrome-cache", directoryHint: .isDirectory) }
     /// Where Claude sign-ins keep their `BROWSER` capture dirs (`LoginBrowserCapture`; 0700, swept at startup).
     public var loginScratchRoot: URL { root.appending(path: "tmp/login", directoryHint: .isDirectory) }
     /// The daemon-managed `xcodebuild`/`swift` shims (`DaemonShims`), first on agent and terminal PATH.

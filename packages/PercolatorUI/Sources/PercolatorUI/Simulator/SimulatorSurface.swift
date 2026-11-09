@@ -23,6 +23,8 @@ public struct SimulatorSurfaceActions {
     public var toastAttach: @MainActor () -> Void
     public var toastSave: @MainActor () -> Void
     public var toastReveal: @MainActor () -> Void
+    /// The client-local "Show device frame" toggle (#351; the host persists it, `ClientSceneState.simulatorShowsFrame`).
+    public var setShowsFrame: @MainActor (Bool) -> Void
 
     public init(
         pick: @escaping @MainActor (SimulatorPickerSections.Pick) -> Void,
@@ -38,12 +40,14 @@ public struct SimulatorSurfaceActions {
         toastAttach: @escaping @MainActor () -> Void,
         toastSave: @escaping @MainActor () -> Void,
         toastReveal: @escaping @MainActor () -> Void,
-        fold: @escaping @MainActor (Double) -> Void
+        fold: @escaping @MainActor (Double) -> Void,
+        setShowsFrame: @escaping @MainActor (Bool) -> Void = { _ in }
     ) {
         self.pick = pick; self.shutDown = shutDown; self.erase = erase; self.press = press; self.rotate = rotate
         self.screenshot = screenshot; self.control = control; self.recover = recover
         self.retryAccessibility = retryAccessibility; self.retryDecode = retryDecode
         self.toastAttach = toastAttach; self.toastSave = toastSave; self.toastReveal = toastReveal; self.fold = fold
+        self.setShowsFrame = setShowsFrame
     }
 }
 
@@ -124,6 +128,35 @@ struct SimulatorSurfaceModel: Equatable {
         case .ring, .lane: return CGSize(width: attachment.width, height: attachment.height)
         case .waiting, .noPicture: return nil
         }
+    }
+
+    /// Where the picture and its device frame go inside `available` (the area between the bars, #351): the attach
+    /// answer's unrotated size (whatever covers the picture: the frame stays while an overlay shows), turned by
+    /// `pictureDegrees`. `.zero` without a usable size: the picture then fills the area unframed. Never changes
+    /// `inputPixelSize`: the touch layer sits inside `screen`, whose aspect is the picture's, so its mapping is the same.
+    static func frameLayout(device: SimulatorDevice?, deviceState: SimulatorDeviceState?, attachment: SimulatorAttached?,
+                            available: CGSize, showsFrame: Bool) -> SimulatorFrameLayout {
+        guard let attachment, attachment.width > 0, attachment.height > 0 else { return .zero }
+        return SimulatorFrameLayout.make(
+            frames: deviceState?.frames, deviceName: device?.name ?? "", foldable: deviceState?.foldable == true,
+            hinge: deviceState?.hinge, litScreen: deviceState?.litScreen, pixelSize: CGSize(width: attachment.width, height: attachment.height),
+            orientationDegrees: pictureDegrees(deviceState), available: available, showsFrame: showsFrame)
+    }
+
+    /// What the surface lays out, attached or not: `frameLayout`, or (no usable size) the whole `available` area as an
+    /// unframed screen. The surface always renders this through ONE `SimulatorFramedScreen`, so the picture (ring/video
+    /// view, touch layer, keyboard focus) keeps its identity while the attachment comes and goes.
+    static func screenLayout(device: SimulatorDevice?, deviceState: SimulatorDeviceState?, attachment: SimulatorAttached?,
+                             available: CGSize, showsFrame: Bool) -> SimulatorFrameLayout {
+        let layout = frameLayout(device: device, deviceState: deviceState, attachment: attachment, available: available,
+                                 showsFrame: showsFrame)
+        return layout == .zero ? .unframed(available: available) : layout
+    }
+
+    /// The frame `layout` draws (its PNG to load), nil when it draws none.
+    static func activeFrame(_ layout: SimulatorFrameLayout, in deviceState: SimulatorDeviceState?) -> SimulatorFrame? {
+        guard let id = layout.activeFrameID else { return nil }
+        return deviceState?.frames?.first { $0.id == id }
     }
 
     /// The picture fades under a blocking overlay or an open controls sheet (the overlay itself never fades).
@@ -299,6 +332,10 @@ public struct SimulatorSurface: View {
     private let toast: SimulatorScreenshotToastModel
     private let isLocalHost: Bool
     private let actions: SimulatorSurfaceActions
+    /// The device frame is drawn (#351; client-local, the host's scene state).
+    private let showsFrame: Bool
+    /// A frame's PNG (`SimulatorSession.frameImage(for:)`); nil = draw the fallback bezel.
+    private let frameImage: @MainActor (SimulatorFrame) async -> Data?
     @State private var controls: SimulatorControlsState
     @State private var confirmErase = false
     /// The picture has keyboard focus (#348): host keys go to the device.
@@ -308,14 +345,16 @@ public struct SimulatorSurface: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
-                isLocalHost: Bool, actions: SimulatorSurfaceActions) {
+                isLocalHost: Bool, showsFrame: Bool, frameImage: @escaping @MainActor (SimulatorFrame) async -> Data?,
+                actions: SimulatorSurfaceActions) {
         self.init(session: session, stream: stream, decoder: decoder, toast: toast, isLocalHost: isLocalHost, actions: actions,
-                  controls: .hidden)
+                  controls: .hidden, showsFrame: showsFrame, frameImage: frameImage)
     }
 
     /// `controls`: the panel's starting state (tests).
     init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
-         isLocalHost: Bool, actions: SimulatorSurfaceActions, controls: SimulatorControlsState) {
+         isLocalHost: Bool, actions: SimulatorSurfaceActions, controls: SimulatorControlsState, showsFrame: Bool = true,
+         frameImage: @escaping @MainActor (SimulatorFrame) async -> Data? = { _ in nil }) {
         self.session = session
         self.stream = stream
         self.decoder = decoder
@@ -323,6 +362,8 @@ public struct SimulatorSurface: View {
         self.isLocalHost = isLocalHost
         self.actions = actions
         self.controls = controls
+        self.showsFrame = showsFrame
+        self.frameImage = frameImage
     }
 
     private var model: SimulatorSurfaceModel {
@@ -340,9 +381,7 @@ public struct SimulatorSurface: View {
                 dockedWidth: Double(ContentWidth.simulatorControlsDocked))
             HStack(spacing: 0) {
                 ZStack(alignment: .top) {
-                    picture
-                        .overlay { inputLayer(model.overlay) }
-                        .overlay { if keyboardFocused { SimulatorKeyboardFocusBorder() } }
+                    framedPicture(model.overlay)
                         .opacity(SimulatorSurfaceModel.dimmed(model.overlay, sheetOpen: placement == .sheet) ? 0.4 : 1)
                         .padding(SimulatorSurfaceModel.pictureInsets(toolbarHeight: toolbarHeight, bottomBarHeight: bottomBarHeight))
                         .overlay { if let content = model.content { SimulatorOverlayView(content: content, actions: actions) } }
@@ -357,7 +396,7 @@ public struct SimulatorSurface: View {
                                          layout: .make(width: barWidth),
                                          sections: model.sections,
                                          current: session.key.udid, controls: $controls, controlsModel: model.controls,
-                                         values: model.values, actions: actions,
+                                         values: model.values, showsFrame: showsFrame, actions: actions,
                                          onConfirmErase: { confirmErase = true })
                         .padding(Spacing.m)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
@@ -365,8 +404,8 @@ public struct SimulatorSurface: View {
                             // The placement id sits on its own group around the panel (which keeps `simulator-controls-panel`).
                             ZStack {
                                 SimulatorControlsPanel.placementAnchor
-                                SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions, pinned: true,
-                                                       onPin: unpin, onClose: close)
+                                SimulatorControlsPanel(model: model.controls, values: model.values, showsFrame: showsFrame,
+                                                       actions: actions, pinned: true, onPin: unpin, onClose: close)
                             }
                             .frame(maxWidth: ContentWidth.simulatorControlsSheet)
                             .glassEffect(in: .rect(cornerRadius: 16))
@@ -391,8 +430,8 @@ public struct SimulatorSurface: View {
                     Divider()
                     ZStack {
                         SimulatorControlsPanel.placementAnchor
-                        SimulatorControlsPanel(model: model.controls, values: model.values, actions: actions, pinned: true,
-                                               onPin: unpin, onClose: close)
+                        SimulatorControlsPanel(model: model.controls, values: model.values, showsFrame: showsFrame,
+                                               actions: actions, pinned: true, onPin: unpin, onClose: close)
                     }
                     .frame(width: ContentWidth.simulatorControlsDocked)
                     .accessibilityElement(children: .contain)
@@ -428,6 +467,28 @@ public struct SimulatorSurface: View {
         for call in SimulatorKeyMapping.requests(actions) { session.type(text: call.text, keys: call.keys) }
     }
 
+    /// The picture in its device frame (#351), laid out in the area between the bars; without a usable picture size it
+    /// fills that area unframed. One view structure whatever the attachment does (no branch): a reconnect never rebuilds
+    /// the picture, its touch layer or its keyboard focus. The touch layer stays on the picture (same pixel size, degrees).
+    private func framedPicture(_ overlay: SimulatorOverlay) -> some View {
+        GeometryReader { area in
+            let layout = SimulatorSurfaceModel.screenLayout(
+                device: session.device, deviceState: session.deviceState, attachment: session.attachment,
+                available: area.size, showsFrame: showsFrame)
+            SimulatorFramedScreen(layout: layout, showsFrame: showsFrame,
+                                  frame: SimulatorSurfaceModel.activeFrame(layout, in: session.deviceState),
+                                  deviceName: session.device?.name ?? "", loadImage: frameImage) {
+                pictureWithInput(overlay, cornerRadius: SimulatorKeyboardFocusBorder.cornerRadius(screen: layout.screenCornerRadius))
+            }
+        }
+    }
+
+    private func pictureWithInput(_ overlay: SimulatorOverlay, cornerRadius: CGFloat) -> some View {
+        picture
+            .overlay { inputLayer(overlay) }
+            .overlay { if keyboardFocused { SimulatorKeyboardFocusBorder(cornerRadius: cornerRadius) } }
+    }
+
     @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay) -> some View {
         if let size = SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) {
             SimulatorInputLayer(pixelSize: size, orientationDegrees: SimulatorSurfaceModel.pictureDegrees(session.deviceState),
@@ -459,9 +520,16 @@ public struct SimulatorSurface: View {
 /// The accent ring around the picture while it has keyboard focus (#348); the picture's own layer is hit-test only.
 struct SimulatorKeyboardFocusBorder: View {
     static let identifier = "simulator-keyboard-focus"
+    static let defaultCornerRadius: CGFloat = 8
+
+    /// The picture's own corner radius (its screen's when framed).
+    var cornerRadius: CGFloat = defaultCornerRadius
+
+    /// The ring's radius for a screen of radius `screen`: the screen's, or the default for an unframed (square) picture.
+    static func cornerRadius(screen: CGFloat) -> CGFloat { screen > 0 && screen.isFinite ? screen : defaultCornerRadius }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2)
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel("Simulator keyboard focus")

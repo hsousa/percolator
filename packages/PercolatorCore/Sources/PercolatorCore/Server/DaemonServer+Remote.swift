@@ -329,6 +329,7 @@ extension Request {
         case .simulatorApp(let params): params.sessionID
         case .simulatorText(let params): params.sessionID
         case .simulatorFold(let params): params.sessionID
+        case .simulatorFrameImage(let params): params.sessionID
         case .simulatorSetTabDevice(let params): params.sessionID
         default: nil
         }

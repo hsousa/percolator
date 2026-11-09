@@ -107,12 +107,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var collapsedGroups: Set<String>
     /// Each session's Files tab state in this window, keyed like `selections` (#226). Empty states are not stored.
     public var files: [String: FilesViewState]
+    /// Whether simulator tabs draw the device's 2D frame (#351); one switch per window, default on.
+    public var simulatorShowsFrame: Bool
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
-        files: [String: FilesViewState] = [:]
+        files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -122,10 +124,11 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.draftAttachments = draftAttachments.filter { !$0.value.isEmpty }
         self.collapsedGroups = collapsedGroups
         self.files = files.filter { !$0.value.isEmpty }
+        self.simulatorShowsFrame = simulatorShowsFrame
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedHost, selectedSession, selections, focus, drafts, draftAttachments, collapsedGroups, files
+        case selectedHost, selectedSession, selections, focus, drafts, draftAttachments, collapsedGroups, files, simulatorShowsFrame
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -144,6 +147,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         collapsedGroups = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
         let files = (try? container.decodeIfPresent([String: TolerantFilesViewState].self, forKey: .files)) ?? nil
         self.files = (files ?? [:]).compactMapValues { entry in entry.state.flatMap { $0.isEmpty ? nil : $0 } }
+        simulatorShowsFrame = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorShowsFrame)) ?? true
     }
 
     public func selection(in session: Session) -> SurfaceSelection {

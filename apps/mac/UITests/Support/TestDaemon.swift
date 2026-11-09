@@ -251,6 +251,9 @@ final class TestDaemon: @unchecked Sendable {
         if let fakeSimulator {
             process.environment?["PERCOLATOR_SIMCTL"] = fakeSimulator.simctl.path
             process.environment?["PERCOLATOR_SIM_WORKER"] = fakeSimulator.worker.path
+            // Device frames (#351) from the fixture chrome, never this Mac's Xcode.
+            process.environment?["PERCOLATOR_DEVICE_CHROME_ROOT"] = FakeSimulator.chromeRoot(in: home).path
+            process.environment?["PERCOLATOR_DEVICE_TYPES_ROOT"] = FakeSimulator.typesRoot(in: home).path
         }
         let output = try FileHandle(forWritingTo: log)
         logHandle = output

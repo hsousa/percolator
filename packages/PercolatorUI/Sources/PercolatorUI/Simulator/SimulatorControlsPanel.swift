@@ -95,16 +95,20 @@ struct SimulatorControlsHeader: Equatable {
 struct SimulatorControlsPanel: View {
     let model: SimulatorControlsModel
     let values: SimulatorSettingValues
+    /// The client-local device frame toggle's value (#351).
+    let showsFrame: Bool
     let actions: SimulatorSurfaceActions
     let pinned: Bool
     let onPin: @MainActor () -> Void
     let onClose: @MainActor () -> Void
     @State private var locationText = ""
 
-    init(model: SimulatorControlsModel, values: SimulatorSettingValues, actions: SimulatorSurfaceActions, pinned: Bool,
+    init(model: SimulatorControlsModel, values: SimulatorSettingValues, showsFrame: Bool = true,
+         actions: SimulatorSurfaceActions, pinned: Bool,
          onPin: @escaping @MainActor () -> Void, onClose: @escaping @MainActor () -> Void) {
         self.model = model
         self.values = values
+        self.showsFrame = showsFrame
         self.actions = actions
         self.pinned = pinned
         self.onPin = onPin
@@ -155,18 +159,7 @@ struct SimulatorControlsPanel: View {
         switch section {
         case .display:
             Section {
-                Picker(selection: choice(.appearance)) {
-                    Text("Light", bundle: #bundle).tag(String?.some("light"))
-                    Text("Dark", bundle: #bundle).tag(String?.some("dark"))
-                } label: { Text("Appearance", bundle: #bundle) }
-                    .accessibilityIdentifier("simulator-control-appearance")
-                Picker(selection: choice(.contentSize)) {
-                    ForEach(SimulatorControlsModel.contentSizes, id: \.self) { size in
-                        Text(verbatim: SimulatorControlsText.contentSize(size)).tag(String?.some(size))
-                    }
-                } label: { Text("Text Size", bundle: #bundle) }
-                    .accessibilityIdentifier("simulator-control-content-size")
-                toggle(.increaseContrast, Text("Increase Contrast", bundle: #bundle), id: "simulator-control-increase-contrast")
+                ForEach(SimulatorControlsModel.displayRows, id: \.self) { row in displayRow(row) }
             } header: { Text("Display", bundle: #bundle) }
         case .accessibility:
             Section {
@@ -203,6 +196,32 @@ struct SimulatorControlsPanel: View {
                         .accessibilityIdentifier("simulator-location-clear")
                 }
             } header: { Text("Location", bundle: #bundle) }
+        }
+    }
+
+    @ViewBuilder private func displayRow(_ row: SimulatorControlsModel.DisplayRow) -> some View {
+        switch row {
+        case .appearance:
+            Picker(selection: choice(.appearance)) {
+                Text("Light", bundle: #bundle).tag(String?.some("light"))
+                Text("Dark", bundle: #bundle).tag(String?.some("dark"))
+            } label: { Text("Appearance", bundle: #bundle) }
+                .accessibilityIdentifier(row.identifier)
+        case .textSize:
+            Picker(selection: choice(.contentSize)) {
+                ForEach(SimulatorControlsModel.contentSizes, id: \.self) { size in
+                    Text(verbatim: SimulatorControlsText.contentSize(size)).tag(String?.some(size))
+                }
+            } label: { Text("Text Size", bundle: #bundle) }
+                .accessibilityIdentifier(row.identifier)
+        case .increaseContrast:
+            toggle(.increaseContrast, Text("Increase Contrast", bundle: #bundle), id: row.identifier)
+        case .deviceFrame:
+            // Client-local: shows the host's value and only asks it to change (no local copy).
+            Toggle(isOn: Binding(get: { showsFrame }, set: { actions.setShowsFrame($0) })) {
+                Text("Show device frame", bundle: #bundle)
+            }
+            .accessibilityIdentifier(row.identifier)
         }
     }
 

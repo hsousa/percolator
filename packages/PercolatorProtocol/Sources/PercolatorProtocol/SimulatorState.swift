@@ -53,6 +53,57 @@ public struct SimulatorFoldParams: Codable, Hashable, Sendable {
     }
 }
 
+/// Which screen of a device a frame surrounds. Added in 74 (#351).
+public enum SimulatorFrameScreen: String, Codable, Hashable, Sendable, CaseIterable { case main, cover, inner }
+
+/// A rectangle in a frame image's point space, top-left origin. Added in 74 (#351).
+public struct SimulatorFrameRect: Codable, Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x; self.y = y; self.width = width; self.height = height
+    }
+}
+
+/// A 2D device frame (bezel image metadata); the PNG comes from `simulator.frameImage`. Added in 74 (#351).
+public struct SimulatorFrame: Codable, Hashable, Sendable, Identifiable {
+    /// Content hash; a stale-safe cache key.
+    public var id: String
+    public var screen: SimulatorFrameScreen
+    /// Points; the PNG is 2x.
+    public var imageWidth: Double
+    public var imageHeight: Double
+    /// Points, image space.
+    public var screenRect: SimulatorFrameRect
+    /// Points.
+    public var screenCornerRadius: Double
+    public init(
+        id: String, screen: SimulatorFrameScreen, imageWidth: Double, imageHeight: Double, screenRect: SimulatorFrameRect,
+        screenCornerRadius: Double
+    ) {
+        self.id = id; self.screen = screen; self.imageWidth = imageWidth; self.imageHeight = imageHeight
+        self.screenRect = screenRect; self.screenCornerRadius = screenCornerRadius
+    }
+}
+
+/// `simulator.frameImage`'s params. Added in 74 (#351).
+public struct SimulatorFrameImageParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var frameID: String
+    public init(sessionID: SessionID, udid: String, frameID: String) {
+        self.sessionID = sessionID; self.udid = udid; self.frameID = frameID
+    }
+}
+
+/// `simulator.frameImage`'s answer: the frame PNG. Added in 74 (#351).
+public struct SimulatorFrameImage: Codable, Hashable, Sendable {
+    public var png: Data
+    public init(png: Data) { self.png = png }
+}
+
 /// An attached device's worker state. Tolerant: an unknown string decodes as `.stopped`. Added in 67 (#290).
 public enum SimulatorWorkerStatus: String, Codable, Hashable, Sendable, CaseIterable {
     case running, restarting, fused, stopped
@@ -117,22 +168,29 @@ public struct SimulatorDeviceState: Codable, Hashable, Sendable, Identifiable {
     public var foldable: Bool?
     /// The hinge angle in degrees (0...180) the daemon last applied or read; nil = unknown / not foldable. Added in 69.
     public var hinge: Double?
+    /// 2D device frames (one per screen); nil = none available (or an older daemon). Added in 74 (#351).
+    public var frames: [SimulatorFrame]?
+    /// The foldable's lit screen (`cover` or `inner`) as the worker last reported it; nil = unknown / not foldable
+    /// (the UI then picks by `hinge`). Added in 74 (#351).
+    public var litScreen: SimulatorFrameScreen?
     public var id: String { udid }
 
     public init(
         udid: String, status: SimulatorWorkerStatus, capabilities: [String] = [], orientationDegrees: Int = 0,
-        settings: SimulatorSettingValues = .init(), axReason: String? = nil, foldable: Bool? = nil, hinge: Double? = nil
+        settings: SimulatorSettingValues = .init(), axReason: String? = nil, foldable: Bool? = nil, hinge: Double? = nil,
+        frames: [SimulatorFrame]? = nil, litScreen: SimulatorFrameScreen? = nil
     ) {
         self.udid = udid; self.status = status; self.capabilities = capabilities
         self.orientationDegrees = orientationDegrees; self.settings = settings; self.axReason = axReason
-        self.foldable = foldable; self.hinge = hinge
+        self.foldable = foldable; self.hinge = hinge; self.frames = frames; self.litScreen = litScreen
     }
 
     private enum CodingKeys: String, CodingKey {
-        case udid, status, capabilities, orientationDegrees, settings, axReason, foldable, hinge
+        case udid, status, capabilities, orientationDegrees, settings, axReason, foldable, hinge, frames, litScreen
     }
 
-    /// Tolerant: `udid` and `status` are required; the rest default when missing (a malformed `settings` too).
+    /// Tolerant: `udid` and `status` are required; the rest default when missing (a malformed `settings` too;
+    /// `foldable`, `hinge`, `frames` and `litScreen` nil when malformed: one bad frame drops the whole `frames` list).
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         udid = try container.decode(String.self, forKey: .udid)
@@ -143,6 +201,8 @@ public struct SimulatorDeviceState: Codable, Hashable, Sendable, Identifiable {
         axReason = try container.decodeIfPresent(String.self, forKey: .axReason)
         foldable = (try? container.decodeIfPresent(Bool.self, forKey: .foldable)) ?? nil
         hinge = (try? container.decodeIfPresent(Double.self, forKey: .hinge)) ?? nil
+        frames = (try? container.decodeIfPresent([SimulatorFrame].self, forKey: .frames)) ?? nil
+        litScreen = (try? container.decodeIfPresent(SimulatorFrameScreen.self, forKey: .litScreen)) ?? nil
     }
 }
 

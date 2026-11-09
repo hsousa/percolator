@@ -301,6 +301,124 @@ final class SimulatorUITests: PercolatorUITestCase {
         waitUntilGone("simulator-pose-readout", timeout: 5)
     }
 
+    // MARK: Device frames (#351)
+
+    /// iPhone 17 Pro has a fixture chrome (`FakeSimulator.writeChrome`): the daemon renders its frame, the surface draws it
+    /// around the (black) picture (`simulator-frame`, value `image:<frame id>` = the decoded PNG is drawn, not the
+    /// stand-in `bezel:<id>` or the `fallback` body), inside the pane. A click at
+    /// the frame's centre lands as a touch at the picture's centre and a click on the bezel sends nothing (the touch layer
+    /// covers only the screen). The controls popover's "Show device frame" (`simulator-frame-toggle`) hides the frame;
+    /// the picture stays (the same centre click still maps to the centre), and turning it on brings the frame back.
+    func testADeviceFrameSurroundsThePictureAndTheToggleHidesIt() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        XCTAssertFalse(element("simulator-no-picture").exists, "the fake worker advertises a framebuffer")
+
+        let frame = element("simulator-frame")
+        XCTAssertTrue(frame.waitForExistence(timeout: 15), "the device frame is drawn")
+        XCTAssertTrue(frame.waitFor(Self.drawnImage, timeout: 15),
+                      "the daemon's frame image is drawn: \(String(describing: frame.value))")
+        let frameID = frame.value as? String
+        let surface = element("simulator-surface")
+        assertInside(frame.frame, surface.frame, "the frame runs past the pane")
+        XCTAssertGreaterThan(frame.frame.height, frame.frame.width, "a portrait phone frame: \(frame.frame)")
+
+        // The centre of the frame is the centre of the picture (symmetric fixture bezel).
+        frame.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let first = try await waitForTouch(after: 0)
+        XCTAssertEqual(first.x, 0.5, accuracy: 0.04, "a centre click maps to the picture's centre: \(first)")
+        XCTAssertEqual(first.y, 0.5, accuracy: 0.04, "a centre click maps to the picture's centre: \(first)")
+        // A click on the bezel's top edge (outside the screen) sends no touch.
+        let before = try touches().count
+        frame.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.003)).click()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(try touches().count, before, "the bezel takes no touches")
+
+        // Hide the frame from the controls popover: the frame goes, the picture stays.
+        element("simulator-controls").click()
+        XCTAssertTrue(element("simulator-controls-popover").waitForExistence(timeout: 5))
+        let toggle = element("simulator-frame-toggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "the display section offers the frame toggle")
+        toggle.click()
+        waitUntilGone("simulator-frame", timeout: 5)
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("simulator-controls-popover", timeout: 5)
+        XCTAssertFalse(element("simulator-no-picture").exists, "the picture stays without the frame")
+        let count = try touches().count
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let unframed = try await waitForTouch(after: count)
+        XCTAssertEqual(unframed.x, 0.5, accuracy: 0.06, "\(unframed)")
+
+        // And back on: the same frame again.
+        element("simulator-controls").click()
+        XCTAssertTrue(element("simulator-frame-toggle").waitForExistence(timeout: 5))
+        element("simulator-frame-toggle").click()
+        XCTAssertTrue(element("simulator-frame").waitForExistence(timeout: 5), "the toggle brings the frame back")
+        XCTAssertTrue(element("simulator-frame").waitFor(NSPredicate(format: "value == %@", frameID ?? ""), timeout: 5),
+                      "the same frame image again: \(String(describing: element("simulator-frame").value))")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// The Duo's two screens have their own frames: open (hinge 180 at start) draws the inner frame's image, Closed swaps
+    /// to the cover frame's image (another id inside `image:`), Open swaps back.
+    func testAFoldablesFrameFollowsItsPose() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.duo)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.duo)
+        let frame = element("simulator-frame")
+        XCTAssertTrue(frame.waitForExistence(timeout: 15), "the Duo's frame is drawn")
+        XCTAssertTrue(frame.waitFor(Self.drawnImage, timeout: 15), "\(String(describing: frame.value))")
+        let inner = try XCTUnwrap(frame.value as? String)
+
+        let closed = element("simulator-pose-closed")
+        XCTAssertTrue(closed.waitForEnabled(timeout: 10))
+        closed.click()
+        XCTAssertTrue(frame.waitFor(NSPredicate(format: "value BEGINSWITH %@ AND value != %@", "image:", inner),
+                                    timeout: 15), "closed shows the cover frame's image: \(String(describing: frame.value))")
+        let cover = try XCTUnwrap(frame.value as? String)
+        XCTAssertNotEqual(cover, inner)
+
+        element("simulator-pose-open").click()
+        XCTAssertTrue(frame.waitFor(NSPredicate(format: "value == %@", inner), timeout: 15),
+                      "open shows the inner frame again: \(String(describing: frame.value))")
+    }
+
+    /// `simulator-frame` draws the daemon's decoded PNG (`image:<id>`, never the stand-in `bezel:<id>` or `fallback`).
+    private static let drawnImage = NSPredicate(format: "value BEGINSWITH %@ AND value != %@", "image:", "image:")
+
+    /// Add > Simulator, then pick `udid` in the picker; returns once the device attached (Home enabled).
+    private func openSimulatorTab(picking udid: String) {
+        launchApp()
+        selectHome(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5))
+        element("add-simulator").click()
+        XCTAssertTrue(element("simulator-surface").waitForExistence(timeout: 10))
+        element("simulator-device-button").click()
+        XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
+        element("simulator-picker-device-\(udid)").click()
+        XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "the device attached")
+    }
+
+    /// The fake worker's `touch` events for the booted phone so far: `(phase, x, y)` each.
+    private func touches(_ udid: String = FakeSimulator.booted) throws -> [(phase: String, x: Double, y: Double)] {
+        guard let raw = try daemon.fakeSimulatorValue(udid, "touch") else { return [] }
+        return raw.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ")
+            guard parts.count == 3, let x = Double(parts[1]), let y = Double(parts[2]) else { return nil }
+            return (String(parts[0]), x, y)
+        }
+    }
+
+    /// The first `down` after the first `count` recorded events.
+    private func waitForTouch(after count: Int) async throws -> (x: Double, y: Double) {
+        try await daemon.poll("the fake worker received a touch", timeout: .seconds(10)) {
+            try self.touches().dropFirst(count).first { $0.phase == "down" }.map { (x: $0.x, y: $0.y) }
+        }
+    }
+
     private func assertInside(_ inner: CGRect, _ outer: CGRect, _ message: String,
                               file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(inner.minX >= outer.minX - 0.5 && inner.maxX <= outer.maxX + 0.5, "\(message): \(inner) in \(outer)",

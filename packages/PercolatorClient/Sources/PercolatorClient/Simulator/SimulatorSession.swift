@@ -81,6 +81,10 @@ public final class SimulatorSession {
     /// How long `stop` waits for attaches in flight before detaching anyway.
     @ObservationIgnored private let attachWaitLimit: Duration
     @ObservationIgnored private let clock: any Clock<Duration>
+    /// Frame PNGs by `SimulatorFrame.id`, and the requests in flight (unstructured: a cancelled waiter leaves the others' alone).
+    @ObservationIgnored private var frameCache: [String: Data] = [:]
+    @ObservationIgnored private var frameFetches: [String: (token: Int, task: Task<Data?, Never>)] = [:]
+    @ObservationIgnored private var fetchSeq = 0
 
     public static let defaultAttachWaitLimit: Duration = .seconds(5)
 
@@ -211,6 +215,31 @@ public final class SimulatorSession {
         let request = Request.simulatorScreenshot(SimulatorScreenshotParams(sessionID: params.sessionID, udid: params.udid, attachTo: agent))
         guard case .simulatorScreenshot(let shot) = try await send(request) else { throw ClientError.unexpectedResponse }
         return shot
+    }
+
+    /// The PNG of one of `deviceState.frames` (#351), nil when unavailable (no device, request failed or refused, frame
+    /// no longer current). Cached per frame id (ids are content hashes) until the frame leaves `deviceState.frames`;
+    /// callers of one id share one request; failures are not cached. The bytes are not validated (the UI decodes).
+    public func frameImage(for frame: SimulatorFrame) async -> Data? {
+        if let cached = frameCache[frame.id] { return cached }
+        if let running = frameFetches[frame.id] { return await running.task.value }
+        guard let params = try? params else { return nil }
+        let id = frame.id
+        fetchSeq += 1
+        let token = fetchSeq
+        let fetch = Task { @MainActor [weak self] () -> Data? in
+            let request = Request.simulatorFrameImage(SimulatorFrameImageParams(sessionID: params.sessionID, udid: params.udid, frameID: id))
+            let png: Data?
+            if let self, case .simulatorFrameImage(let image)? = try? await self.send(request) { png = image.png } else { png = nil }
+            guard let self else { return png }
+            // An evicted fetch must not clear a newer fetch of the same id.
+            if self.frameFetches[id]?.token == token { self.frameFetches[id] = nil }
+            // Only a frame still current is kept (a state that dropped it meanwhile must not leave an orphan entry).
+            if let png, self.deviceState?.frames?.contains(where: { $0.id == id }) == true { self.frameCache[id] = png }
+            return png
+        }
+        frameFetches[id] = (token, fetch)
+        return await fetch.value
     }
 
     /// `simulator.recover` (restarts a fused worker), then attaches again.
@@ -395,6 +424,9 @@ public final class SimulatorSession {
         devices = state.devices
         device = key.udid.flatMap { udid in state.devices.first { $0.udid == udid } }
         deviceState = key.udid.flatMap { udid in state.attached.first { $0.udid == udid } }
+        let current = Set(deviceState?.frames?.map(\.id) ?? [])
+        frameCache = frameCache.filter { current.contains($0.key) }
+        for id in Array(frameFetches.keys) where !current.contains(id) { frameFetches.removeValue(forKey: id)?.task.cancel() }
     }
 
     /// The ring exists only once booted: a device that just finished booting needs a fresh attach, and a booted device

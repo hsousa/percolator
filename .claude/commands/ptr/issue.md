@@ -27,9 +27,25 @@ gh project item-edit --project-id PVT_kwHOAB-B8s4BnzZj --id "$ITEM_ID" \
 5. Branch: `git fetch origin main`. On `main` (main checkout): `git pull --ff-only`, then `git switch -c claude/<n>-<slug>`. On a worktree's base branch (`worktree-<dir>`, not a `claude/` branch): `git reset --hard origin/main` first (it holds nothing of value), then `git switch -c claude/<n>-<slug>`. Never commit to a branch you didn't create. If already on a `claude/` branch, ask whether to continue on it.
 6. Progress ledger: `.superpowers/sdd/progress.md` (git-ignored, per worktree). Check it first (`cat`); tasks listed complete are DONE. Append one line per completed task so a compaction can't make you redo work.
 
+## Model policy (every subagent dispatch)
+
+Always pass `model` explicitly on every `Agent` call; never let a dispatch inherit the session model or pick a pricier one silently. Plans carry complete code, so implementation is transcription plus testing, not the hard-thinking step.
+
+| Job | Runner | Model |
+|---|---|---|
+| Design, spec, plan drafting, classification, synthesis | main thread | session model (the hard-thinking step) |
+| Exploration, mechanical test writing | `Explore` / `general-purpose` | `sonnet` |
+| Implementers, task reviewers | fresh `general-purpose` | `sonnet` |
+| Fix subagents | fresh `general-purpose` | same tier as the task being fixed |
+| Final whole-branch review (`large`) | fresh `general-purpose` | most capable model (`opus`) |
+
+- Escalate an implementer to a stronger model only when it reports BLOCKED, or the task is design-heavy and the plan lacks code. Any model above the session's own is a choice to surface to the user (`AskUserQuestion` or a line in chat), never made silently.
+- `fork` always runs on the session model (a `model` override is ignored): use it only for open-ended reasoning that needs this conversation, never for implementers or reviewers.
+- Only `/ptr:issue` dispatches subagents; `ptr:done`, `ptr:commit`, `ptr:create-issue`, `ptr:release-note` run inline and need no model choice. A command that starts dispatching must pass an explicit model per this table.
+
 ## Phase B — Understand and classify
 
-1. Explore with the `Explore` agent (parallel calls for independent areas); use a `fork` for open-ended root-cause reasoning. Read `git log`/`blame` only where code looks recently touched or has TODOs.
+1. Explore with the `Explore` agent (`model: "sonnet"`, parallel calls for independent areas); use a `fork` for open-ended root-cause reasoning. Read `git log`/`blame` only where code looks recently touched or has TODOs.
 2. Load matching skills (e.g. `superpowers:brainstorming`, `superpowers:systematic-debugging` for bugs) before any design; say which in chat.
 3. Classify, state it, and size the scope:
 
@@ -51,7 +67,7 @@ Mixed issues take the most rigorous class (bug > new-flow > new-logic > polish).
 ## Phase D — Implement
 
 - **Test-first** (per the table): a subagent (or you, if <20 lines) writes the failing test in the lowest package that can host it (Swift Testing only, every `@Suite` with `.timeLimit(...)`: AGENTS.md Rules); run just that test and confirm it fails on an assertion, not a compile error.
-- **Implementation**: always via `superpowers:subagent-driven-development` — never do a multi-task implementation inline. Per task: brief (`scripts/task-brief`), implementer, task reviewer (spec + quality) via the review package, fix subagent for Critical/Important, ledger line. Pick models per the skill's model-selection guidance, always explicit.
+- **Implementation**: always via `superpowers:subagent-driven-development` — never do a multi-task implementation inline. Per task: brief (`scripts/task-brief`), implementer, task reviewer (spec + quality) via the review package, fix subagent for Critical/Important, ledger line. Models per "Model policy" above: implementers and task reviewers `sonnet` by default, escalate only on BLOCKED or a design-heavy task whose plan lacks code (surface it to the user), fix subagents at the tier of the task they fix; always explicit.
 - Small single-file fixes: one implementer and one combined reviewer are enough.
 - Every dispatch brief ends with: *Every test and build Bash call carries a bounded `timeout` (Bash tool param, at most 10 min foreground; longer: run in background and wait in ONE call). Never poll a log or status file per turn. On any timeout or hang (exit 124 or tool timeout) STOP: report the stuck test from the newest xcslot hang report (`<xcslot home>/v1/hangs/`, section "tests started, not finished"); never retry blindly. If not done after ~30 minutes or ~150 turns, stop and report what's left.* Subagents never run `--ui` and never push.
 - **Edge-path tests are part of every task, not polish.** Each plan task (and each brief) lists the failure-path tests it needs, beyond the happy path: removal/deletion and what dangles afterwards, restore/restart, concurrency and races, persisted-format loading (older, newer, hostile input), error codes and their consumers. Briefs state that missing tests for code written in the task are an Important finding, overriding the task-reviewer template's "coverage could be broader = Minor". A task is not marked complete in the ledger while a reviewer-named test gap is open.
@@ -69,8 +85,9 @@ Never proceed with a failing target. Fix root causes; a flaky test gets its own 
 
 - `small`: one combined reviewer on `scripts/review-package <base> HEAD`.
 - Test posture is part of every review (task and final): bug → regression test present; new-logic → unit tests present; new-flow → UI test present (compiled or run); wire/persisted change → `WireSurfaceTests`/decoding tests; any skipped sub-step has its justification. A missing mandated test is Important.
-- `large`: the final whole-branch reviewer (`superpowers:requesting-code-review` template), most capable model, given the diff package, the spec/plan, the ledger's Minor findings to triage, and AGENTS.md. Read-only on the checkout.
-- Critical/Important findings go to ONE fix subagent with the full list; re-run the covering tests, and re-run UI suites it names.
+- `large`: the final whole-branch reviewer (`superpowers:requesting-code-review` template), the one exception to the Sonnet default: most capable model (`model: "opus"`, surfaced to the user if above the session's own), given the diff package, the spec/plan, the ledger's Minor findings to triage, and AGENTS.md. Read-only on the checkout.
+- `small`: the combined reviewer is `sonnet`.
+- Critical/Important findings go to ONE fix subagent (same model tier as the task being fixed) with the full list; re-run the covering tests, and re-run UI suites it names.
 - **Strict gate (from `/snout:issue`): every finding is fixed or dismissed.** Verify each finding against the code first (a fresh reviewer can misread scope); never fix on trust alone. Then:
   - **Fix now** (one fix subagent, tests included) anything that is a defect or rough edge in behaviour this issue introduced (dangling references, leaked processes/files, blank or broken UI states, missing cleanup on remove/delete), contradicts a spec or AGENTS.md rule, is a wire change that is free while the version is unreleased on this branch (brittle string matching, ignored parameters), is cheap polish in code this issue wrote, or is small in files the branch already touches. "Minor", "nit" and "cosmetic" are not reasons to defer.
   - **Dismiss** with a one-line technical justification when the finding is wrong, moot, already handled elsewhere, or scope-expanding with no caller (YAGNI). Record every dismissal in Phase G.
@@ -80,7 +97,7 @@ Never proceed with a failing target. Fix root causes; a flaky test gets its own 
 
 ## Phase G — Present
 
-First, a **test coverage audit**: enumerate every behaviour this issue added or changed and mark it unit-testable, UI-testable or manual-only. Write all unit/UI-testable tests now (dispatch a subagent for non-trivial ones), re-run the affected targets, and re-run the full package lane once. A behaviour is NOT manual-only because a test doesn't exist yet or is inconvenient to write; "we don't have a test for this yet" is the prompt to write one.
+First, a **test coverage audit**: enumerate every behaviour this issue added or changed and mark it unit-testable, UI-testable or manual-only. Write all unit/UI-testable tests now (dispatch a `sonnet` subagent for non-trivial ones), re-run the affected targets, and re-run the full package lane once. A behaviour is NOT manual-only because a test doesn't exist yet or is inconvenient to write; "we don't have a test for this yet" is the prompt to write one.
 
 Summarise: issue and title, class and scope, files by area (daemon / client / UI / app / tests), tests added with paths, skipped sub-steps with justification, build/test status (counts, zero warnings), review findings and dispositions (each Minor: fixed, dropped with reason, or filed with the reason it qualifies as a follow-up), deviations from the issue/spec, and a manual-check list limited to what is genuinely manual (real `claude`, notifications, visual feel). Anything automatable gets a test, not a checklist line.
 

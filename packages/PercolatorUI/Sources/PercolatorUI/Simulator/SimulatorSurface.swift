@@ -86,19 +86,19 @@ struct SimulatorSurfaceModel: Equatable {
         phase == .live && mode == .waiting && hasAttachment
     }
 
-    /// What the picture shows and how it turns. Ring and lane both rotate by `pictureDegrees` (the device state's), the
-    /// value the touch layer maps with: the worker never writes the ring header's orientation, and the lane config's
-    /// comes from that header.
+    /// What the picture shows. Ring and lane are drawn upright (portrait framebuffer, orientation 0): the device group
+    /// turns them by `pictureDegrees` (#349), the value the touch layer maps with (the ring header's and the lane
+    /// config's orientation are never used).
     enum Picture: Equatable {
-        case ring(name: String, generation: Int, degrees: Int)
-        case lane(degrees: Int)
+        case ring(name: String, generation: Int)
+        case lane
         case none
     }
 
-    static func picture(mode: SimulatorStream.Mode, deviceState: SimulatorDeviceState?) -> Picture {
+    static func picture(mode: SimulatorStream.Mode) -> Picture {
         switch mode {
-        case .ring(let name, let generation): .ring(name: name, generation: generation, degrees: pictureDegrees(deviceState))
-        case .lane: .lane(degrees: pictureDegrees(deviceState))
+        case .ring(let name, let generation): .ring(name: name, generation: generation)
+        case .lane: .lane
         case .waiting, .noPicture: .none
         }
     }
@@ -134,23 +134,32 @@ struct SimulatorSurfaceModel: Equatable {
     /// answer's unrotated size (whatever covers the picture: the frame stays while an overlay shows), turned by
     /// `pictureDegrees`. `.zero` without a usable size: the picture then fills the area unframed. Never changes
     /// `inputPixelSize`: the touch layer sits inside `screen`, whose aspect is the picture's, so its mapping is the same.
+    /// `orientationDegrees`: nil = `pictureDegrees` (the final, displayed layout); 0 = the upright one the device group
+    /// draws (`deviceGroup`).
     static func frameLayout(device: SimulatorDevice?, deviceState: SimulatorDeviceState?, attachment: SimulatorAttached?,
-                            available: CGSize, showsFrame: Bool) -> SimulatorFrameLayout {
+                            available: CGSize, showsFrame: Bool, orientationDegrees: Int? = nil) -> SimulatorFrameLayout {
         guard let attachment, attachment.width > 0, attachment.height > 0 else { return .zero }
         return SimulatorFrameLayout.make(
             frames: deviceState?.frames, deviceName: device?.name ?? "", foldable: deviceState?.foldable == true,
             hinge: deviceState?.hinge, litScreen: deviceState?.litScreen, pixelSize: CGSize(width: attachment.width, height: attachment.height),
-            orientationDegrees: pictureDegrees(deviceState), available: available, showsFrame: showsFrame)
+            orientationDegrees: orientationDegrees ?? pictureDegrees(deviceState), available: available, showsFrame: showsFrame)
     }
 
     /// What the surface lays out, attached or not: `frameLayout`, or (no usable size) the whole `available` area as an
-    /// unframed screen. The surface always renders this through ONE `SimulatorFramedScreen`, so the picture (ring/video
-    /// view, touch layer, keyboard focus) keeps its identity while the attachment comes and goes.
+    /// unframed screen: the final rect the touch layer and focus ring sit at (the device group draws the upright
+    /// counterpart, `deviceGroup`). One view structure whatever the attachment does, so the picture (ring/video view,
+    /// touch layer, keyboard focus) keeps its identity while the attachment comes and goes.
     static func screenLayout(device: SimulatorDevice?, deviceState: SimulatorDeviceState?, attachment: SimulatorAttached?,
                              available: CGSize, showsFrame: Bool) -> SimulatorFrameLayout {
         let layout = frameLayout(device: device, deviceState: deviceState, attachment: attachment, available: available,
                                  showsFrame: showsFrame)
         return layout == .zero ? .unframed(available: available) : layout
+    }
+
+    /// The frame the device state picks, whatever the size (`SimulatorFrameLayout.pickedFrameID`).
+    static func pickedFrameID(_ deviceState: SimulatorDeviceState?) -> String? {
+        SimulatorFrameLayout.pickedFrameID(frames: deviceState?.frames, foldable: deviceState?.foldable == true,
+                                           hinge: deviceState?.hinge, litScreen: deviceState?.litScreen)
     }
 
     /// The frame `layout` draws (its PNG to load), nil when it draws none.
@@ -342,6 +351,11 @@ public struct SimulatorSurface: View {
     @State private var keyboardFocused = false
     @State private var toolbarHeight: CGFloat = 0
     @State private var bottomBarHeight: CGFloat = 0
+    /// True while a rotate/fold eases (#349): the touch layer ignores new pointer gestures meanwhile.
+    @State private var settling = SimulatorPoseSettling()
+    /// The pose the picture last settled on (set after each change, so the body that first shows a new pose still sees
+    /// the old one and eases to it).
+    @State private var settledPose: SimulatorPoseState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
@@ -469,45 +483,70 @@ public struct SimulatorSurface: View {
 
     /// The picture in its device frame (#351), laid out in the area between the bars; without a usable picture size it
     /// fills that area unframed. One view structure whatever the attachment does (no branch): a reconnect never rebuilds
-    /// the picture, its touch layer or its keyboard focus. The touch layer stays on the picture (same pixel size, degrees).
+    /// the picture, its touch layer or its keyboard focus. The device group (#349) is drawn upright and turned/scaled as
+    /// one unit; the touch layer and the focus ring stay OUTSIDE it (AppKit hit-tests ignore SwiftUI transforms), at the
+    /// final screen rect (`screenLayout`, real degrees), gated while the pose settles.
     private func framedPicture(_ overlay: SimulatorOverlay) -> some View {
         GeometryReader { area in
             let layout = SimulatorSurfaceModel.screenLayout(
                 device: session.device, deviceState: session.deviceState, attachment: session.attachment,
                 available: area.size, showsFrame: showsFrame)
-            SimulatorFramedScreen(layout: layout, showsFrame: showsFrame,
-                                  frame: SimulatorSurfaceModel.activeFrame(layout, in: session.deviceState),
-                                  deviceName: session.device?.name ?? "", loadImage: frameImage) {
-                pictureWithInput(overlay, cornerRadius: SimulatorKeyboardFocusBorder.cornerRadius(screen: layout.screenCornerRadius))
+            let group = SimulatorSurfaceModel.deviceGroup(
+                device: session.device, deviceState: session.deviceState, attachment: session.attachment,
+                available: area.size, showsFrame: showsFrame)
+            let pose = SimulatorPoseState.make(deviceState: session.deviceState, hasAttachment: session.attachment != nil,
+                                               showsFrame: showsFrame)
+            let isSettling = settling.isSettlingPose(settledPose: settledPose, pose: pose)
+            ZStack(alignment: .topLeading) {
+                SimulatorFramedScreen(group: group, showsFrame: showsFrame,
+                                      frame: SimulatorSurfaceModel.activeFrame(group.upright, in: session.deviceState),
+                                      allFrames: session.deviceState?.frames ?? [],
+                                      deviceName: session.device?.name ?? "", loadImage: frameImage,
+                                      poseDuration: SimulatorPoseChange.duration(from: settledPose, to: pose, reduceMotion: reduceMotion)) {
+                    picture
+                }
+                inputAndFocus(overlay, cornerRadius: SimulatorKeyboardFocusBorder.cornerRadius(screen: layout.screenCornerRadius),
+                              isSettling: isSettling)
+                    .frame(width: layout.screen.width, height: layout.screen.height)
+                    .position(x: layout.screen.midX, y: layout.screen.midY)
+            }
+            .onAppear { settledPose = pose }
+            .onChange(of: pose) { old, new in
+                settling.poseChanged(from: old, to: new, reduceMotion: reduceMotion)
+                settledPose = new
             }
         }
     }
 
-    private func pictureWithInput(_ overlay: SimulatorOverlay, cornerRadius: CGFloat) -> some View {
-        picture
-            .overlay { inputLayer(overlay) }
-            .overlay { if keyboardFocused { SimulatorKeyboardFocusBorder(cornerRadius: cornerRadius) } }
+    /// The touch layer and the focus ring at the final screen rect; the ring hides while the pose settles (the group
+    /// is still turning under it).
+    private func inputAndFocus(_ overlay: SimulatorOverlay, cornerRadius: CGFloat, isSettling: Bool) -> some View {
+        ZStack {
+            inputLayer(overlay, isSettling: isSettling)
+            if keyboardFocused && !isSettling { SimulatorKeyboardFocusBorder(cornerRadius: cornerRadius) }
+        }
     }
 
-    @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay) -> some View {
+    @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay, isSettling: Bool) -> some View {
         if let size = SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) {
             SimulatorInputLayer(pixelSize: size, orientationDegrees: SimulatorSurfaceModel.pictureDegrees(session.deviceState),
-                                isEnabled: session.canSendInput, send: { [session] touch in session.send(touch) },
+                                isEnabled: session.canSendInput, isSettling: isSettling, send: { [session] touch in session.send(touch) },
                                 sendText: { [session] actions in Self.forward(actions, to: session) },
                                 onFocusChange: { focused in keyboardFocused = focused })
                 .accessibilityHidden(true)
         }
     }
 
+    /// Upright (orientation 0): the device group turns it.
     @ViewBuilder private var picture: some View {
-        switch SimulatorSurfaceModel.picture(mode: stream.mode, deviceState: session.deviceState) {
-        case .ring(let name, let generation, let degrees):
-            SimulatorRingView(ringName: name, generation: generation, orientationDegrees: degrees,
+        switch SimulatorSurfaceModel.picture(mode: stream.mode) {
+        case .ring(let name, let generation):
+            SimulatorRingView(ringName: name, generation: generation,
                               onRingReplaced: { [stream] in Task { @MainActor in stream.ringReplaced() } },
                               onRingLost: { [stream] in Task { @MainActor in stream.ringLost() } })
-        case .lane(let degrees):
+        case .lane:
             if let decoder {
-                SimulatorVideoView(decoder: decoder, orientationDegrees: degrees)
+                SimulatorVideoView(decoder: decoder, orientationDegrees: 0)
             } else {
                 Color.clear
             }

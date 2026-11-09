@@ -360,6 +360,38 @@ final class SimulatorUITests: PercolatorUITestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
+    /// Rotate eases (#349): after `simulator-rotate` the framed picture ends landscape (the animation settles on the end
+    /// state), and a click once it settled lands where it was made on the rotated picture: touches are normalized in the
+    /// DISPLAYED orientation (no inverse rotation; the worker maps to HID), so a click at 0.25 of the landscape frame's
+    /// width reports x ~ 0.25, y ~ 0.5. Clicks made while the pose animates are dropped by the touch layer by design
+    /// (unit-tested), so the click is repeated until one is recorded.
+    func testATapAfterRotateSettlesLandsOnTheRotatedPicture() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        let frame = element("simulator-frame")
+        XCTAssertTrue(frame.waitForExistence(timeout: 15), "the device frame is drawn")
+        XCTAssertGreaterThan(frame.frame.height, frame.frame.width, "portrait before the rotation: \(frame.frame)")
+
+        element("simulator-rotate").click()
+        let settled = NSPredicate { _, _ in frame.frame.width > frame.frame.height }
+        let landscape = XCTNSPredicateExpectation(predicate: settled, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [landscape], timeout: 15), .completed,
+                       "the framed picture ends landscape: \(frame.frame)")
+
+        let count = try touches().count
+        var tap: (x: Double, y: Double)?
+        for _ in 0..<5 where tap == nil {
+            frame.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+            tap = try? await daemon.poll("the fake worker received a touch", timeout: .seconds(2)) {
+                try self.touches().dropFirst(count).first { $0.phase == "down" }.map { (x: $0.x, y: $0.y) }
+            }
+        }
+        let landed = try XCTUnwrap(tap, "a click after the pose settled reaches the worker")
+        XCTAssertEqual(landed.x, 0.25, accuracy: 0.1, "the tap lands where it was made on the rotated picture: \(landed)")
+        XCTAssertEqual(landed.y, 0.5, accuracy: 0.1, "\(landed)")
+    }
+
     /// The Duo's two screens have their own frames: open (hinge 180 at start) draws the inner frame's image, Closed swaps
     /// to the cover frame's image (another id inside `image:`), Open swaps back.
     func testAFoldablesFrameFollowsItsPose() async throws {

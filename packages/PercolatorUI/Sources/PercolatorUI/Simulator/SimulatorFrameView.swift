@@ -10,12 +10,16 @@ import SwiftUI
 /// decode).
 enum SimulatorFrameDrawing: Equatable {
     case none
-    /// The PNG over the picture, filling `layout.body` turned by `layout.imageRotation`.
+    /// The PNG over the picture, filling `layout.body` (the device group draws it upright and turns as a whole).
     case image
     /// A dark rounded body behind the picture.
     case bezel(rect: CGRect, cornerRadius: CGFloat)
 
     static let identifier = "simulator-frame"
+
+    /// What identifies the PNG layer's content (#349): a new frame id is a different picture, so the old one fades out
+    /// as the new fades in (a cover <-> inner swap); the rects (resize) and a rotation (the whole group turns) keep it.
+    static func imageIdentity(_ layout: SimulatorFrameLayout) -> String { layout.activeFrameID ?? "-" }
 
     /// `imageLoaded`: the decoded PNG for `layout.activeFrameID` is at hand.
     static func make(layout: SimulatorFrameLayout, showsFrame: Bool, imageLoaded: Bool, deviceName: String) -> Self {
@@ -43,6 +47,28 @@ enum SimulatorFrameDrawing: Equatable {
         case .image: "image:\(layout.activeFrameID ?? "")"
         case .bezel: layout.usesImage ? "bezel:\(layout.activeFrameID ?? "")" : "fallback"
         }
+    }
+}
+
+extension SimulatorFrameDrawing {
+    /// The animation for the device group's angle change (#349): a turn (`poseDuration` > 0) eases; otherwise
+    /// `current`, the transaction's own, is left alone (the first angle, Reduce Motion).
+    static func layoutAnimation(poseDuration: TimeInterval, current: Animation?) -> Animation? {
+        guard poseDuration.isFinite, poseDuration > 0 else { return current }
+        return .easeInOut(duration: poseDuration)
+    }
+}
+
+/// Which of a device's frames to load while its frame shows (#349, pure): every frame not yet cached, the active one
+/// first, deduped, at most the cache's `limit` (a foldable's other screen is at hand before the first swap, so the
+/// stand-in bezel never flashes).
+enum SimulatorFramePrefetch {
+    static func plan(frameIDs: [String], active: String?, cached: [String]) -> [String] {
+        var ordered: [String] = []
+        for id in (active.flatMap { frameIDs.contains($0) ? [$0] : [] } ?? []) + frameIDs where !ordered.contains(id) {
+            ordered.append(id)
+        }
+        return ordered.prefix(SimulatorFrameImageCache<Int>.limit).filter { !cached.contains($0) }
     }
 }
 
@@ -90,34 +116,47 @@ enum SimulatorFrameImageLoader {
 }
 
 #if os(macOS)
-/// The picture inside its device frame (#351): `screen` is placed at `layout.screen` and clipped to its corner radius;
-/// the frame PNG (loaded through `loadImage`) is laid over it, or a drawn bezel behind it. The frame never takes hits
-/// (the picture's input layer is inside `screen`, covering only the screen rect). Show/hide animates (`Motion.toggle`).
+/// The device group (#349): the picture inside its device frame, laid out UPRIGHT (`group.upright`, body at the
+/// origin) and turned/scaled as one unit (`rotationEffect` by the cumulative `SimulatorRotationTracker` angle, then
+/// `scaleEffect(group.scale)`, centred in `group.available`). `screen` is placed at the upright screen rect and clipped
+/// to its corner radius; the frame PNG (loaded through `loadImage`) is laid over it upright, or a drawn bezel behind it.
+/// Only a turn animates (the transform, in the pose transaction); a layout change (fold swap, frame toggle, resize)
+/// snaps every rect (the picture's NSView frame can't ease, so nothing around it does) and the frame layers cross-fade
+/// (transitions carry their own `Motion.toggle`). Nothing here takes hits: the touch layer sits outside the group.
 struct SimulatorFramedScreen<Screen: View>: View {
-    let layout: SimulatorFrameLayout
+    let group: SimulatorDeviceGroup
     let showsFrame: Bool
-    /// The device's frame named by `layout.activeFrameID` (nil: none).
+    /// The device's frame named by `group.upright.activeFrameID` (nil: none).
     let frame: SimulatorFrame?
+    /// All the device's frames (prefetched while the frame shows).
+    var allFrames: [SimulatorFrame] = []
     let deviceName: String
     let loadImage: @MainActor (SimulatorFrame) async -> Data?
+    /// Seconds the group turns when its angle changes (a rotate, #349; 0 = at once: Reduce Motion, the first layout).
+    var poseDuration: TimeInterval = 0
     /// Paces `SimulatorFrameImageLoader`'s retries (tests: `ManualClock`).
     var clock: any Clock<Duration> = ContinuousClock()
     @ViewBuilder let screen: () -> Screen
     @State private var images = SimulatorFrameImageCache<NSImage>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Cumulative group angle (class-free value in `@State`, mutated while asked: idempotent per rotation).
+    @State private var rotation = SimulatorRotationTracker()
 
     var body: some View {
+        let layout = group.upright
         let image = images[layout.activeFrameID]
+        let angle = rotationAngle()
         let drawing = SimulatorFrameDrawing.make(layout: layout, showsFrame: showsFrame, imageLoaded: image != nil,
                                                  deviceName: deviceName)
         let value = SimulatorFrameDrawing.accessibilityValue(drawing, layout: layout)
+        let fade = AnyTransition.opacity.animation(Motion.toggle(reduceMotion: reduceMotion))
         ZStack(alignment: .topLeading) {
             if case .bezel(let rect, let radius) = drawing {
                 SimulatorBezel(cornerRadius: radius)
                     .frame(width: rect.width, height: rect.height)
                     .frameAccessibility(value)
                     .position(x: rect.midX, y: rect.midY)
-                    .transition(.opacity)
+                    .transition(fade)
             }
             if drawing == .image {
                 // Black under the picture, a point wider than the opening (the PNG's bezel covers the overshoot): an
@@ -127,32 +166,60 @@ struct SimulatorFramedScreen<Screen: View>: View {
                     .frame(width: layout.screen.width + 2, height: layout.screen.height + 2)
                     .position(x: layout.screen.midX, y: layout.screen.midY)
                     .allowsHitTesting(false)
+                    .transition(fade)
             }
             screen()
                 .frame(width: layout.screen.width, height: layout.screen.height)
                 .clipShape(RoundedRectangle(cornerRadius: layout.screenCornerRadius, style: .continuous))
                 .position(x: layout.screen.midX, y: layout.screen.midY)
             if drawing == .image, let image {
-                SimulatorFrameImage(image: image, size: layout.body.size, rotation: layout.imageRotation)
+                SimulatorFrameImage(image: image, size: layout.body.size)
                     .frameAccessibility(value)
                     .position(x: layout.body.midX, y: layout.body.midY)
-                    .transition(.opacity)
+                    // `.id` first, `.transition` on the view carrying it: a new identity removes the old view (fade out)
+                    // and inserts the new one (fade in).
+                    .id(SimulatorFrameDrawing.imageIdentity(layout))
+                    .transition(fade)
             }
         }
-        // Only the person's toggle animates: a resize or a pose change re-lays out at once.
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsFrame)
-        .task(id: showsFrame ? frame?.id : nil) { await load() }
+        .frame(width: layout.body.width, height: layout.body.height, alignment: .topLeading)
+        .rotationEffect(.degrees(angle))
+        .scaleEffect(group.scale)
+        // A layout change snaps (inner: wins over the turn's below when both change; they never do together).
+        .transaction(value: layout) { $0.animation = nil }
+        // A turn eases the transform; 0 leaves the transaction's own animation alone.
+        .transaction(value: angle) { $0.animation = SimulatorFrameDrawing.layoutAnimation(poseDuration: poseDuration, current: $0.animation) }
+        .frame(width: group.available.width, height: group.available.height)
+        .task(id: showsFrame ? allFrames.map(\.id) + [frame?.id ?? "-"] : nil) { await load() }
     }
 
-    /// Undecodable bytes (or none) keep the drawn bezel and are asked again (bounded, `SimulatorFrameImageLoader`);
-    /// nothing is cached for them, so the next show asks again after the retries gave up.
+    private func rotationAngle() -> Double {
+        var tracker = rotation
+        let angle = tracker.angle(for: group.degrees)
+        if tracker.last != rotation.last || tracker.angle != rotation.angle {
+            // `body` must not write state: apply after this pass (the first call per rotation change).
+            DispatchQueue.main.async { rotation = tracker }
+        }
+        return angle
+    }
+
+    /// Loads the active frame, then the device's others (`SimulatorFramePrefetch`), each through the bounded retry
+    /// (`SimulatorFrameImageLoader`): undecodable bytes (or none) keep the drawn bezel and are asked again; nothing is
+    /// cached for them, so the next show asks again after the retries gave up.
     private func load() async {
-        guard showsFrame, let frame, images[frame.id] == nil else { return }
-        let image = await SimulatorFrameImageLoader.load(
-            clock: clock, ask: { await loadImage(frame) },
-            decode: { data in NSImage(data: data).flatMap { $0.isValid ? $0 : nil } })
-        guard let image, !Task.isCancelled else { return }
-        images.insert(image, for: frame.id)
+        guard showsFrame else { return }
+        var byID = Dictionary(allFrames.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let frame { byID[frame.id] = frame }
+        let plan = SimulatorFramePrefetch.plan(frameIDs: allFrames.map(\.id) + (frame.map { [$0.id] } ?? []),
+                                               active: frame?.id, cached: images.ids)
+        for id in plan {
+            guard let target = byID[id], !Task.isCancelled else { return }
+            let image = await SimulatorFrameImageLoader.load(
+                clock: clock, ask: { await loadImage(target) },
+                decode: { data in NSImage(data: data).flatMap { $0.isValid ? $0 : nil } })
+            guard let image, !Task.isCancelled else { continue }
+            images.insert(image, for: id)
+        }
     }
 }
 
@@ -169,19 +236,15 @@ struct SimulatorBezel: View {
     }
 }
 
-/// The frame PNG, turned clockwise by `rotation` to fill `size` (its screen opening is transparent over the picture).
+/// The frame PNG, drawn upright to fill `size` (its screen opening is transparent over the picture; the group turns it).
 struct SimulatorFrameImage: View {
     let image: NSImage
     let size: CGSize
-    let rotation: Int
 
     var body: some View {
-        let upright = (rotation / 90).isMultiple(of: 2)
         Image(nsImage: image)
             .resizable()
             .interpolation(.high)
-            .frame(width: upright ? size.width : size.height, height: upright ? size.height : size.width)
-            .rotationEffect(.degrees(Double(rotation)))
             .frame(width: size.width, height: size.height)
             .allowsHitTesting(false)
     }

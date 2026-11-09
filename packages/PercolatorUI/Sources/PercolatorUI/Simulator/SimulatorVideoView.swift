@@ -5,7 +5,8 @@ import Synchronization
 import SwiftUI
 
 /// Hosts one content layer, aspect-fit and rotated clockwise by `degrees` (multiples of 90; other values snap to the
-/// nearest). Frames arrive unrotated (portrait IOSurface), so a 90/270 turn lays the content out in the swapped size.
+/// nearest), always at once (no actions). Frames arrive unrotated (portrait IOSurface), so a 90/270 turn lays the
+/// content out in the swapped size. The surface passes 0 (#349: the device group turns the whole device in SwiftUI).
 final class RotatedLayerHostView: NSView {
     let content: CALayer
     var degrees = 0 {
@@ -37,19 +38,19 @@ final class RotatedLayerHostView: NSView {
         CATransaction.commit()
     }
 
-    /// 0…3 clockwise quarter turns for any degree value.
+    /// 0...3 clockwise quarter turns for any degree value.
     static func quarterTurns(_ degrees: Int) -> Int {
         let normalized = ((degrees % 360) + 360) % 360
         return ((normalized + 45) / 90) % 4
     }
 }
 
-/// Lane video (any host): the decoder's display layer, aspect-fit, rotated by `orientationDegrees` (the lane config's).
+/// Lane video (any host): the decoder's display layer, aspect-fit, rotated by `orientationDegrees` (the surface passes 0).
 public struct SimulatorVideoView: NSViewRepresentable {
     private let decoder: LaneDecoder
     private let orientationDegrees: Int
 
-    public init(decoder: LaneDecoder, orientationDegrees: Int) {
+    public init(decoder: LaneDecoder, orientationDegrees: Int = 0) {
         self.decoder = decoder
         self.orientationDegrees = orientationDegrees
     }
@@ -61,13 +62,13 @@ public struct SimulatorVideoView: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? RotatedLayerHostView)?.degrees = orientationDegrees
+        guard let host = nsView as? RotatedLayerHostView else { return }
+        host.degrees = orientationDegrees
     }
 }
 
 /// This Mac's simulator straight from its shm ring (`RingRenderer`), aspect-fit, rotated by `orientationDegrees` (the
-/// device state's: the same value the lane view and the touch layer use; the worker never writes the ring header's
-/// orientation, so it is ignored). A new `ringName` or `generation` rebinds the same renderer (last frame kept): the owner passes the
+/// surface passes 0: its device group turns the picture; the ring header's orientation is never used). A new `ringName` or `generation` rebinds the same renderer (last frame kept): the owner passes the
 /// attach generation (`SimulatorSession.attachGeneration`) so EVERY re-attach rebinds, the same name included (a rebind
 /// re-arms the renderer's lost/replaced callbacks). `onRingReplaced` = the worker retired the ring: the owner re-attaches
 /// and passes the new name. `onRingLost` = the ring is dead or missing (frozen, or the
@@ -142,7 +143,9 @@ public struct SimulatorRingView: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? RotatedLayerHostView)?.degrees = orientationDegrees
+        if let host = nsView as? RotatedLayerHostView {
+            host.degrees = orientationDegrees
+        }
         context.coordinator.onRingReplaced = onRingReplaced
         context.coordinator.onRingLost = onRingLost
         guard context.coordinator.take(ringName: ringName, generation: generation) else { return }

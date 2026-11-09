@@ -825,7 +825,8 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         for answer in [nil, Data("not a png".utf8), png] {
             var asked: [String] = []
             for shows in [true, false] {
-                let view = SimulatorFramedScreen(layout: layout, showsFrame: shows, frame: Self.frame, deviceName: "iPhone",
+                let view = SimulatorFramedScreen(group: SimulatorDeviceGroup(upright: layout, degrees: 0, available: CGSize(width: 400, height: 820)),
+                                                 showsFrame: shows, frame: Self.frame, deviceName: "iPhone",
                                                  loadImage: { frame in asked.append(frame.id); return answer },
                                                  clock: ManualClock(), screen: { Color.black })
                 let hosting = NSHostingView(rootView: view.frame(width: 400, height: 820))
@@ -899,7 +900,8 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         let clock = ManualClock()
         var answers: [Data?] = [nil, png]
         var asked = 0
-        let view = SimulatorFramedScreen(layout: layout, showsFrame: true, frame: Self.frame, deviceName: "iPhone",
+        let view = SimulatorFramedScreen(group: SimulatorDeviceGroup(upright: layout, degrees: 0, available: CGSize(width: 400, height: 820)),
+                                         showsFrame: true, frame: Self.frame, deviceName: "iPhone",
                                          loadImage: { _ in asked += 1; return answers.isEmpty ? nil : answers.removeFirst() },
                                          clock: clock, screen: { Color.black })
         let hosting = NSHostingView(rootView: view.frame(width: 400, height: 820))
@@ -1123,6 +1125,8 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
 /// The layout a hosted `SimulatorFramedScreen` reads (changed between layout passes).
 @MainActor @Observable private final class FrameLayoutBox {
     var layout: SimulatorFrameLayout
+    var degrees = 0
+    var available = CGSize(width: 400, height: 820)
     init(layout: SimulatorFrameLayout) { self.layout = layout }
 }
 
@@ -1131,7 +1135,8 @@ private struct FrameLayoutHost: View {
     let counter: PictureProbe.Counter
 
     var body: some View {
-        SimulatorFramedScreen(layout: box.layout, showsFrame: true, frame: nil, deviceName: "iPhone",
+        SimulatorFramedScreen(group: SimulatorDeviceGroup(upright: box.layout, degrees: box.degrees, available: box.available),
+                              showsFrame: true, frame: nil, deviceName: "iPhone",
                               loadImage: { _ in nil }, screen: { PictureProbe(counter: counter) })
     }
 }

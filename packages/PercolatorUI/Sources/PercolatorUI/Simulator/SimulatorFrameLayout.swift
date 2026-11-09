@@ -128,6 +128,11 @@ public struct SimulatorFrameLayout: Equatable, Sendable {
 
     /// A foldable's frame follows the LIT screen (the worker lights the cover below ~20°, the inner above ~85°, the
     /// brighter one between), so `litScreen` decides; the hinge is only the stand-in while it is unknown.
+    /// The id of the frame `make` would pick, independent of any size: stable across degenerate or changing sizes (#349).
+    static func pickedFrameID(frames: [SimulatorFrame]?, foldable: Bool, hinge: Double?, litScreen: SimulatorFrameScreen?) -> String? {
+        pick(frames, foldable: foldable, hinge: hinge, litScreen: litScreen)?.id
+    }
+
     private static func pick(_ frames: [SimulatorFrame]?, foldable: Bool, hinge: Double?,
                              litScreen: SimulatorFrameScreen?) -> SimulatorFrame? {
         guard let frames, !frames.isEmpty else { return nil }

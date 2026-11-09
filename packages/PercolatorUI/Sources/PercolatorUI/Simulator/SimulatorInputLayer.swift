@@ -10,18 +10,22 @@ struct SimulatorInputLayer: NSViewRepresentable {
     let pixelSize: CGSize
     let orientationDegrees: Int
     let isEnabled: Bool
+    /// The pose is animating (#349): pointer gestures wait for it to settle.
+    let isSettling: Bool
     let send: @MainActor (SimulatorTouch) -> Void
     /// Host keystrokes while the picture has keyboard focus (#348).
     let sendText: @MainActor ([SimulatorKeyAction]) -> Void
     /// Keyboard focus (first responder in the key window) gained or lost.
     let onFocusChange: @MainActor (Bool) -> Void
 
-    init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, send: @escaping @MainActor (SimulatorTouch) -> Void,
+    init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
+         send: @escaping @MainActor (SimulatorTouch) -> Void,
          sendText: @escaping @MainActor ([SimulatorKeyAction]) -> Void = { _ in },
          onFocusChange: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.pixelSize = pixelSize
         self.orientationDegrees = orientationDegrees
         self.isEnabled = isEnabled
+        self.isSettling = isSettling
         self.send = send
         self.sendText = sendText
         self.onFocusChange = onFocusChange
@@ -40,6 +44,7 @@ struct SimulatorInputLayer: NSViewRepresentable {
         view.pixelSize = pixelSize
         view.orientationDegrees = orientationDegrees
         view.isEnabled = isEnabled
+        view.isSettling = isSettling
         view.send = send
         view.sendText = sendText
         view.onFocusChange = onFocusChange
@@ -63,6 +68,12 @@ final class SimulatorInputView: NSView {
             if window?.firstResponder === self { window?.makeFirstResponder(nil) }
             reportFocus()
         }
+    }
+    /// The picture is mid pose animation (#349): its geometry moves, so new pointer gestures (mouse down, scroll) are
+    /// ignored until it settles, and an open scroll drag is lifted when it starts. A mouse drag already down still
+    /// ends with its `up`. Keyboard focus and keys do not depend on geometry and are untouched.
+    var isSettling = false {
+        didSet { if isSettling, !oldValue { liftScroll() } }
     }
     var send: @MainActor (SimulatorTouch) -> Void = { _ in }
     var sendText: @MainActor ([SimulatorKeyAction]) -> Void = { _ in }
@@ -133,7 +144,7 @@ final class SimulatorInputView: NSView {
     override func mouseDown(with event: NSEvent) {
         if isEnabled, window?.firstResponder !== self { window?.makeFirstResponder(self) }
         liftScroll()
-        guard isEnabled, let point = normalized(event, clamping: false) else { return }
+        guard isEnabled, !isSettling, let point = normalized(event, clamping: false) else { return }
         emit(.down, at: point)
     }
 
@@ -155,6 +166,8 @@ final class SimulatorInputView: NSView {
         let location = convert(event.locationInWindow, from: nil)
         let start = SimulatorInputMapping.normalized(location, viewSize: bounds.size, pixelSize: pixelSize,
                                                      orientationDegrees: orientationDegrees)
+        // Mid-animation the mapping is wrong: swallow (not pass on to the pane) what would have started a drag.
+        if isSettling, !scroll.isOpen { return }
         guard scroll.isOpen || (isEnabled && dragging == nil && (scroll.isActive || start != nil)) else {
             super.scrollWheel(with: event)
             return

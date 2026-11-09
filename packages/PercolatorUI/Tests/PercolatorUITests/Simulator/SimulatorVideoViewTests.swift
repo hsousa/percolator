@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import IOSurface
 import QuartzCore
 import Synchronization
 import Testing
@@ -57,6 +58,47 @@ import Testing
         #expect(coordinator.take(ringName: "/r", generation: 2), "same name, new attach")
         #expect(coordinator.take(ringName: "/s", generation: 2), "new name")
         #expect(!coordinator.take(ringName: "/s", generation: 2))
+    }
+
+    // MARK: Instant turns (#349: the device group animates, never this layer)
+
+    @Test func everyTurnAndResizeIsInstant() {
+        let content = CALayer()
+        let view = RotatedLayerHostView(content: content)
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        view.layout()
+        for degrees in [90, 180, 270, 0, 90] {
+            view.degrees = degrees
+            view.layout()
+            #expect(content.animationKeys() == nil, "\(degrees)")
+        }
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 250)
+        view.layout()
+        #expect(content.animationKeys() == nil, "a resize never animates")
+        #expect(content.bounds.size == CGSize(width: 250, height: 400))
+    }
+
+    /// Frames are written with actions off: no animation is ever added for them.
+    @Test func perFrameContentUpdatesStayUnanimated() async throws {
+        let ring = try TestRing(width: 6, height: 3)
+        defer { ring.close() }
+        let content = CALayer()
+        let view = RotatedLayerHostView(content: content)
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        view.layout()
+        let renderer = RingRenderer(ringName: ring.name, layer: content)
+        defer { renderer.stop() }
+        renderer.start()
+        ring.publish(byte: 0x22)
+        #expect(await waitUntil { content.contents != nil })
+        ring.publish(byte: 0x33)
+        #expect(await waitUntil {
+            guard let surface = content.contents as? IOSurface else { return false }
+            surface.lock(options: .readOnly, seed: nil)
+            defer { surface.unlock(options: .readOnly, seed: nil) }
+            return surface.baseAddress.load(as: UInt8.self) == 0x33
+        })
+        #expect(content.animationKeys() == nil)
     }
 }
 #endif

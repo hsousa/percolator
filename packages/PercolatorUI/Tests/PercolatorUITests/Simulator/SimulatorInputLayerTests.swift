@@ -20,14 +20,14 @@ import Testing
         #expect(SimulatorSurfaceModel.inputPixelSize(overlay: .none, mode: ring, attachment: sizeless) == nil)
     }
 
+    /// The picture is drawn upright (the device group turns it); the touch layer maps with the device state's degrees.
     @Test(arguments: [0, 90, 180, 270])
-    func ringAndLanePicturesTurnByTheDeviceStateLikeTheTouchLayer(_ degrees: Int) {
+    func ringAndLanePicturesAreUprightAndTheTouchLayerTakesTheDeviceStatesDegrees(_ degrees: Int) {
         let state = SimulatorDeviceState(udid: "u", status: .running, capabilities: ["hid"], orientationDegrees: degrees)
-        #expect(SimulatorSurfaceModel.picture(mode: .ring(name: "/r", generation: 3), deviceState: state)
-            == .ring(name: "/r", generation: 3, degrees: degrees))
-        #expect(SimulatorSurfaceModel.picture(mode: .lane(streamID: 1), deviceState: state) == .lane(degrees: degrees))
+        #expect(SimulatorSurfaceModel.picture(mode: .ring(name: "/r", generation: 3)) == .ring(name: "/r", generation: 3))
+        #expect(SimulatorSurfaceModel.picture(mode: .lane(streamID: 1)) == .lane)
         #expect(SimulatorSurfaceModel.pictureDegrees(state) == degrees)
-        #expect(SimulatorSurfaceModel.picture(mode: .waiting, deviceState: state) == .none)
+        #expect(SimulatorSurfaceModel.picture(mode: .waiting) == .none)
         #expect(SimulatorSurfaceModel.pictureDegrees(nil) == 0)
     }
 
@@ -291,6 +291,96 @@ import Testing
         view.keyDown(with: keyEvent("@", 19, .option, in: window))
         view.keyDown(with: keyEvent("ß", 1, .option, in: window))
         #expect(typed.calls == [[.text("@")]])
+    }
+
+    // MARK: Pose settling (#349)
+
+    /// A trackpad scroll event at `(x, y)` (window coordinates, y up; the test windows sit at the screen origin).
+    private func scrollEvent(phase: Int64, dy: Int32, at point: CGPoint = CGPoint(x: 50, y: 100)) -> NSEvent {
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: 0, wheel3: 0)!
+        let screenHeight = NSScreen.screens.first?.frame.height ?? 0
+        cg.location = CGPoint(x: point.x, y: screenHeight - point.y)
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        return NSEvent(cgEvent: cg)!
+    }
+
+    @Test func pointerDownsAreDroppedWhileTheMotionSettlesAndDeliveredAfter() {
+        let (view, window, touches) = makeView()
+        view.isSettling = true
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 150, in: window))
+        view.mouseDragged(with: mouse(.leftMouseDragged, 60, 150, in: window))
+        view.mouseUp(with: mouse(.leftMouseUp, 60, 150, in: window))
+        #expect(touches.values.isEmpty)
+        view.isSettling = false
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 150, in: window))
+        view.mouseUp(with: mouse(.leftMouseUp, 50, 150, in: window))
+        #expect(touches.values.map(\.phase) == [.down, .up])
+    }
+
+    @Test func aDragStartedBeforeSettlingStillLifts() {
+        let (view, window, touches) = makeView()
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 150, in: window))
+        view.isSettling = true
+        view.mouseUp(with: mouse(.leftMouseUp, 50, 150, in: window))
+        #expect(touches.values.map(\.phase) == [.down, .up])
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 150, in: window))
+        #expect(touches.values.count == 2, "a new down while settling is ignored")
+    }
+
+    @Test func aScrollOpenBeforeSettlingEndsCleanlyAndNewOnesAreDropped() {
+        let (view, _, touches) = makeView()
+        view.scrollWheel(with: scrollEvent(phase: 1, dy: 5))
+        view.scrollWheel(with: scrollEvent(phase: 2, dy: 5))
+        let before = touches.values.count
+        #expect(before > 0 && touches.values.first?.phase == .down)
+        view.isSettling = true
+        #expect(touches.values.last?.phase == .up, "settling lifts the open scroll drag")
+        let lifted = touches.values.count
+        view.scrollWheel(with: scrollEvent(phase: 2, dy: 5))
+        view.scrollWheel(with: scrollEvent(phase: 4, dy: 0))
+        #expect(touches.values.count == lifted, "no stray touch after the lift")
+        view.scrollWheel(with: scrollEvent(phase: 1, dy: 5))
+        #expect(touches.values.count == lifted, "new scrolls while settling are dropped")
+        view.isSettling = false
+        view.scrollWheel(with: scrollEvent(phase: 1, dy: 5))
+        view.scrollWheel(with: scrollEvent(phase: 4, dy: 0))
+        #expect(touches.values.count > lifted)
+        #expect(touches.values.last?.phase == .up)
+    }
+
+    @Test func keyboardFocusSurvivesSettlingAndKeysStillSend() {
+        let (view, window, typed) = makeKeyed()
+        window.makeFirstResponder(view)
+        #expect(typed.focus == [true])
+        view.isSettling = true
+        #expect(window.firstResponder === view)
+        #expect(view.acceptsFirstResponder)
+        view.keyDown(with: keyEvent("a", 0, in: window))
+        #expect(typed.calls == [[.text("a")]])
+        view.isSettling = false
+        #expect(window.firstResponder === view)
+        #expect(typed.focus == [true], "no focus flap")
+    }
+
+    @Test func aClickWhileSettlingStillTakesFocusButSendsNoTouch() {
+        let (view, window, typed) = makeKeyed()
+        let touches = Touches()
+        view.send = { touches.values.append($0) }
+        view.isSettling = true
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 100, in: window))
+        view.mouseUp(with: mouse(.leftMouseUp, 50, 100, in: window))
+        #expect(touches.values.isEmpty)
+        #expect(window.firstResponder === view)
+        #expect(typed.focus == [true])
+    }
+
+    @Test func notSettlingBehavesAsBefore() {
+        let (view, window, touches) = makeView()
+        #expect(!view.isSettling)
+        view.mouseDown(with: mouse(.leftMouseDown, 50, 150, in: window))
+        view.mouseUp(with: mouse(.leftMouseUp, 50, 150, in: window))
+        #expect(touches.values.map(\.phase) == [.down, .up])
     }
 
     // MARK: Paste

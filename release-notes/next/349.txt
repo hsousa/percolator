@@ -1,0 +1,1 @@
+INTERNAL mac: Simulator rotate and fold ease as one turning device, instead of snapping. (#349)

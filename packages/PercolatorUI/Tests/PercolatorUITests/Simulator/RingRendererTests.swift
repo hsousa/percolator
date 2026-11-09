@@ -218,15 +218,16 @@ private final class LastValue: Sendable {
         renderer.start()
         #expect(!renderer.isOversampling)
         // Keep publishing until the timer has seen two advances in one window (a loaded machine can stretch gaps).
+        // Sticky evidence of entering: `activeTicks` only grows, and the tick that ends the mode counts itself first.
+        // Sampling `isOversampling` instead misses a mode that lasts one `activeWindow` (1 s) when this thread stalls (#375).
         var byte: UInt8 = 0
         let deadline = ContinuousClock.now + .seconds(15)
-        while !renderer.isOversampling, ContinuousClock.now < deadline {
+        while renderer.stats.activeTicks == 0, ContinuousClock.now < deadline {
             byte &+= 1
             ring.publish(byte: byte)
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(renderer.isOversampling)
-        #expect(await waitUntil { renderer.stats.activeTicks > 0 })
+        #expect(renderer.stats.activeTicks > 0, "entered oversampling")
         #expect(await waitUntil(timeout: .seconds(20)) { !renderer.isOversampling })
         let settled = renderer.stats.activeTicks
         try await Task.sleep(for: .milliseconds(100))

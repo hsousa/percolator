@@ -78,6 +78,8 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     let stuckWriteLimit: Duration
     /// Appended after the fixed arguments (launch-time checks, #339). Never `--socket`/`--profile`/`--token-fd`.
     let extraHostArguments: [String]
+    /// Test seam: the clock reading behind every launch deadline (sleeps stay real).
+    let now: @Sendable () -> ContinuousClock.Instant
 
     static let pollInterval: Duration = .milliseconds(50)
     /// SIGTERM → SIGKILL grace when a launch fails after the process started.
@@ -86,8 +88,9 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     init(
         appURL: URL, socketURL: URL, profileURL: URL, connectTimeout: Duration = .seconds(15), logURL: URL? = nil,
         logLimit: off_t = HostLog.maxBytes, stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit,
-        extraHostArguments: [String] = []
+        extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
+        self.now = now
         self.appURL = appURL
         self.socketURL = socketURL
         self.profileURL = profileURL
@@ -176,14 +179,14 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
         try HostSocketFiles.prepareDirectory(socketURL.deletingLastPathComponent())
         try HostSocketFiles.prepareDirectory(profileURL)
         // One deadline for the whole launch: probe retries, spawn retries (exit 75), connect and auth.
-        let deadline = ContinuousClock.now + connectTimeout
+        let deadline = now() + connectTimeout
         /// Another host was seen (live socket or exit 75): running out of time then means "already running".
         var contended = false
         while true {
             // A live host (e.g. one still quitting, which holds lock + socket for up to 5 s) or a spawn that lost the
             // instance lock: retry until the deadline.
             if try HostSocketFiles.probeSocket(path) == .live {
-                try await Self.pause(until: deadline)
+                try await Self.pause(until: deadline, now: now)
                 contended = true
                 continue
             }
@@ -192,7 +195,7 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
                 case let .connected(connection): return connection
                 case .locked:
                     contended = true
-                    try await Self.pause(until: deadline)
+                    try await Self.pause(until: deadline, now: now)
                 }
             } catch BrowserHostError.unavailable("connect timed out") where contended {
                 throw BrowserHostError.unavailable("host already running")
@@ -234,7 +237,7 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
             }
             let pending: Data
             do {
-                pending = try await HostAuth.authenticate(fd, token: token, deadline: deadline)
+                pending = try await HostAuth.authenticate(fd, token: token, deadline: deadline, now: now)
             } catch {
                 close(fd)
                 throw error
@@ -259,15 +262,15 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
             case .some: throw BrowserHostError.unavailable("host exited before listening")
             case nil: break
             }
-            let left = deadline - .now
+            let left = deadline - now()
             if left <= .zero { throw BrowserHostError.unavailable("connect timed out") }
             try await Task.sleep(for: min(Self.pollInterval, left))
         }
     }
 
     /// Waits one poll interval before the next probe/spawn, or throws "host already running" past the deadline.
-    private static func pause(until deadline: ContinuousClock.Instant) async throws {
-        let left = deadline - .now
+    private static func pause(until deadline: ContinuousClock.Instant, now: @Sendable () -> ContinuousClock.Instant) async throws {
+        let left = deadline - now()
         if left <= .zero { throw BrowserHostError.unavailable("host already running") }
         try await Task.sleep(for: min(pollInterval, left))
     }
@@ -335,18 +338,23 @@ enum HostAuth {
     /// Sends `auth{token}` on the connected non-blocking `fd` and waits (≤ `deadline`) for `{"id":1,"ok":true}`; returns
     /// the bytes the host sent after that reply (e.g. `ready`). Anything else, EOF or the deadline =
     /// `.unavailable("host rejected authentication")`. The caller closes `fd` when it throws. Cancellable.
-    static func authenticate(_ fd: Int32, token: String, deadline: ContinuousClock.Instant) async throws -> Data {
+    static func authenticate(
+        _ fd: Int32, token: String, deadline: ContinuousClock.Instant, now: @Sendable () -> ContinuousClock.Instant = { .now }
+    ) async throws -> Data {
         let rejected = BrowserHostError.unavailable("host rejected authentication")
         var request = BrowserHostRequest(op: BrowserHostOp.auth, args: ["token": token])
         request.id = requestID
-        try await writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: rejected)
-        let (reply, tail) = try await readReply(fd, after: Data(), deadline: deadline, or: rejected)
+        try await writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: rejected, now: now)
+        let (reply, tail) = try await readReply(fd, after: Data(), deadline: deadline, or: rejected, now: now)
         guard reply.id == requestID, reply.ok else { throw rejected }
         return tail
     }
 
     /// Writes all of `line` on the non-blocking `fd` (≤ `deadline`, else `error`). Cancellable.
-    static func writeLine(_ line: Data, to fd: Int32, deadline: ContinuousClock.Instant, or rejected: BrowserHostError) async throws {
+    static func writeLine(
+        _ line: Data, to fd: Int32, deadline: ContinuousClock.Instant, or rejected: BrowserHostError,
+        now: @Sendable () -> ContinuousClock.Instant = { .now }
+    ) async throws {
         var offset = 0
         while offset < line.count {
             let written = line.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + offset, $0.count - offset) }
@@ -355,14 +363,15 @@ enum HostAuth {
                 continue
             }
             guard written < 0, errno == EAGAIN || errno == EINTR else { throw rejected }
-            try await wait(until: deadline, or: rejected)
+            try await wait(until: deadline, or: rejected, now: now)
         }
     }
 
     /// Exactly one reply line from `fd` (`pending` = bytes already read), and the bytes after it. Not a reply, EOF,
     /// > `maxReplyLine` without newline or the deadline = `rejected`. Cancellable.
     static func readReply(
-        _ fd: Int32, after pending: Data, deadline: ContinuousClock.Instant, or rejected: BrowserHostError
+        _ fd: Int32, after pending: Data, deadline: ContinuousClock.Instant, or rejected: BrowserHostError,
+        now: @Sendable () -> ContinuousClock.Instant = { .now }
     ) async throws -> (BrowserHostReply, Data) {
         var received = pending
         var chunk = [UInt8](repeating: 0, count: 4096)
@@ -378,12 +387,14 @@ enum HostAuth {
                 continue
             }
             guard count < 0, errno == EAGAIN || errno == EINTR else { throw rejected } // EOF or error
-            try await wait(until: deadline, or: rejected)
+            try await wait(until: deadline, or: rejected, now: now)
         }
     }
 
-    private static func wait(until deadline: ContinuousClock.Instant, or error: BrowserHostError) async throws {
-        let left = deadline - .now
+    private static func wait(
+        until deadline: ContinuousClock.Instant, or error: BrowserHostError, now: @Sendable () -> ContinuousClock.Instant
+    ) async throws {
+        let left = deadline - now()
         if left <= .zero { throw error }
         try await Task.sleep(for: min(.milliseconds(5), left))
     }

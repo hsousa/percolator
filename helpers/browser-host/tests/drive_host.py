@@ -15,7 +15,7 @@
 # stays person (loopback reload loads, no cdp events), editing keys + commands (tab rk, PBH_REMOTE_KEYS=1 alone), 1 MiB selection cap, no page yet / destroyed / unknown tab. Media (#317): second connection handshake, per-viewer
 # keyframes within each budget, keyframe asks paced, retired sid / unknown tab / destroyed tab / renderer crash ended
 # records, queued encode, still page (tests/page/still.html: keyframe, again after stop + restart, second viewer), media
-# connection closed while frames flow (cast stops, reconnect works). PBH_MEDIA_STRESS=N: only the media rounds, N times.
+# connection closed while frames flow (cast stops, reconnect works). PBH_MEDIA_STRESS=N: only the media rounds, N times. PBH_DISMISS_LOOP=N: after the native helpers are defined, only N rounds of the dismiss block (fresh origin dN.localhost each).
 # Native UI (#344, host run with --native-timeout 3, page tests/page/native.html): select hook engaged (stats
 # select_hook), parked window (off all displays, invisible, sharing none, AX-hidden when pbhtool is trusted, ctx +
 # screencast flow), no viewer = policy for menu/select/file/permission with no event, date/time/colour pickers never
@@ -257,6 +257,7 @@ def windows():
 # Media (#317) helpers. PBH_MEDIA_STRESS=N: only ready + t1, then N rounds of the screencast op + media block, then
 # SIGTERM (reproduction loop for a first record that never came, review of Task 3); the host gets PBH_STALL_SAMPLE
 # (its main-thread watchdog samples itself into the run dir at each stall).
+DISMISS_LOOP = int(os.environ.get("PBH_DISMISS_LOOP", "0") or 0)  # N rounds of the native dismiss block on fresh origins, nothing else
 MEDIA_STRESS = int(os.environ.get("PBH_MEDIA_STRESS", "0") or 0)
 class StressDone(Exception): pass
 
@@ -1165,6 +1166,47 @@ try:
         t = time.time(); h = req("hello", timeout=2)
         return h is not None and h.get("ok") and time.time() - t < 1.0
     def nstat(key): return req("stats")["result"].get(key)  # not `stat`: the module is imported
+    def dismiss_rounds(host):
+        m_d = mark()
+        req("tab.create", id="nd", url="http://%s:%d/native.html" % (host, PORT), w=800, h=600)
+        check(wait_event(ev("loading", "nd", loading="false"), m_d, timeout=15) is not None, "dismiss tab loaded")
+        req("viewer", "nd", attached="true"); req("geometry", "nd", w=800, h=600, x=100, y=100)
+        def ask_nd(since):
+            # The CDP user gesture reaches the renderer at once, the browser process learns of it over another pipe:
+            # under load the permission request can overtake it and the page gets SecurityError "User activation is
+            # required." with no prompt (nothing asked, nothing dismissed, no embargo). Ask again until it did not.
+            time.sleep(1.0)
+            for attempt in range(10):
+                page("__askFonts()", gesture=True, tab="nd")
+                end = time.time() + 5
+                while time.time() < end:
+                    e = wait_event(lambda e: e["event"] == "permission" and e.get("tab") == "nd", since, 0.15)
+                    if e is not None: return e
+                    if page("__perm()", tab="nd") != "pending": break
+                if page("__perm()", tab="nd") != "denied:SecurityError": return None
+                print("RETRY ask without browser-side activation (attempt %d)" % (attempt + 1))
+                time.sleep(0.3)
+            return None
+        asks = []
+        for i in range(4):
+            m_a = mark(); e = ask_nd(m_a); asks.append(e is not None)
+            if e is None:
+                print("DIAG dismiss ask %d: perm=%s" % (i + 1, page("__perm()", tab="nd")))
+                break
+            if i == 0:
+                r = req("answer", "nd", id=e["data"]["id"], dismiss="true", allow="false")
+                check(not r["ok"] and r.get("code") == "invalidRequest" and page("__perm()", tab="nd") == "pending",
+                      "dismiss with a second key refused, prompt kept %s" % r)
+            r = req("answer", "nd", id=e["data"]["id"], dismiss="true")
+            check(r["ok"] and r["result"]["applied"] == "true" and poll(lambda: page("__perm()", tab="nd") == "denied:empty"),
+                  "dismiss #%d dismisses the permission (%s)" % (i + 1, page("__perm()", tab="nd")))
+        check(asks[:3] == [True, True, True], "after a dismiss the origin asks again and reaches the host %s" % asks)
+        print("MEASURED fourth ask after three dismissals reached the host:", len(asks) == 4 and asks[3],
+              "page:", page("__perm()", tab="nd"))
+        req("tab.destroy", "nd")
+    if DISMISS_LOOP:
+        for n in range(DISMISS_LOOP): dismiss_rounds("d%d.localhost" % n)
+        raise StressDone()
     def held(): return nstat("select_held") == "1"
     def onscreen(): return [w for w in tj("bounds", p.pid) if w["onscreen"]]
     def open_select(tab="n1"):
@@ -1446,29 +1488,7 @@ try:
     # with a second key is invalidRequest and keeps the prompt; after a dismiss the origin asks again and reaches the host.
     # MEASURED (CEF 156): the third dismissal of an origin's kind embargoes it (Chromium's own auto-block, every dismiss
     # counts, also the daemon's): the fourth ask never reaches the host and the page sees denied.
-    m_d = mark()
-    req("tab.create", id="nd", url="http://localhost:%d/native.html" % PORT, w=800, h=600)
-    check(wait_event(ev("loading", "nd", loading="false"), m_d, timeout=15) is not None, "dismiss tab loaded")
-    req("viewer", "nd", attached="true"); req("geometry", "nd", w=800, h=600, x=100, y=100)
-    def ask_nd(since):
-        time.sleep(1.0)
-        page("__askFonts()", gesture=True, tab="nd")
-        return wait_event(lambda e: e["event"] == "permission" and e.get("tab") == "nd", since, 5)
-    asks = []
-    for i in range(4):
-        m_a = mark(); e = ask_nd(m_a); asks.append(e is not None)
-        if e is None: break
-        if i == 0:
-            r = req("answer", "nd", id=e["data"]["id"], dismiss="true", allow="false")
-            check(not r["ok"] and r.get("code") == "invalidRequest" and page("__perm()", tab="nd") == "pending",
-                  "dismiss with a second key refused, prompt kept %s" % r)
-        r = req("answer", "nd", id=e["data"]["id"], dismiss="true")
-        check(r["ok"] and r["result"]["applied"] == "true" and poll(lambda: page("__perm()", tab="nd") == "denied:empty"),
-              "dismiss #%d dismisses the permission (%s)" % (i + 1, page("__perm()", tab="nd")))
-    check(asks[:3] == [True, True, True], "after a dismiss the origin asks again and reaches the host %s" % asks)
-    print("MEASURED fourth ask after three dismissals reached the host:", len(asks) == 4 and asks[3],
-          "page:", page("__perm()", tab="nd"))
-    req("tab.destroy", "nd")
+    dismiss_rounds("localhost")
     # Leave a select held on n4 for the SIGTERM teardown below (checked there: no hard exit). Must be the block's last
     # statement: teardown signals right after it, well inside the 3 s native timeout.
     m_4 = mark()

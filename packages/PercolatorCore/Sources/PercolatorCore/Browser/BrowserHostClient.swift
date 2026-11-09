@@ -22,7 +22,7 @@ import Foundation
 /// stale build (a replacement reporting the build just replaced is kept, still `isStale`). With live tabs it is only reported.
 ///
 /// Idle: no tabs (last `destroyTab`, or a launch that ended with none) arms `idleTimeout`; then still no tabs and nothing
-/// pending → host terminated, `.stopped` (pending requests re-arm it). `createTab` disarms.
+/// pending → host terminated, `.stopped` (pending requests re-arm it). `createTab` disarms. The timer sleeps on the injected `clock`.
 ///
 /// `destroyTab` forgets the tab at once, waits out an in-flight launch/replay, then sends `tab.destroy` only if the current
 /// host created the tab (`live`), so replay never recreates a tab being destroyed and create always precedes destroy.
@@ -50,6 +50,8 @@ actor BrowserHostClient {
     private let requestTimeout: Duration
     private let killAfter: Duration
     private let writeTimeout: Duration
+    /// Idle teardown timer only (tests inject a `ManualClock`); other waits use real time.
+    private let clock: any Clock<Duration>
 
     private var connection: (any BrowserHostConnection)?
     private var generation = 0
@@ -85,7 +87,9 @@ actor BrowserHostClient {
 
     init(launcher: any BrowserHostLaunching, bundledBuild: @escaping @Sendable () -> String?, restartDelay: Duration = .seconds(1),
          healthyUptime: Duration = .seconds(60), idleTimeout: Duration = .seconds(60),
-         requestTimeout: Duration = .seconds(30), killAfter: Duration = .seconds(2), writeTimeout: Duration = .seconds(5)) {
+         requestTimeout: Duration = .seconds(30), killAfter: Duration = .seconds(2), writeTimeout: Duration = .seconds(5),
+         clock: any Clock<Duration> = ContinuousClock()) {
+        self.clock = clock
         self.launcher = launcher
         self.writeTimeout = writeTimeout
         self.bundledBuild = bundledBuild
@@ -99,9 +103,11 @@ actor BrowserHostClient {
     /// A fixed bundled build (tests).
     init(launcher: any BrowserHostLaunching, bundledBuild: String?, restartDelay: Duration = .seconds(1),
          healthyUptime: Duration = .seconds(60), idleTimeout: Duration = .seconds(60),
-         requestTimeout: Duration = .seconds(30), killAfter: Duration = .seconds(2), writeTimeout: Duration = .seconds(5)) {
+         requestTimeout: Duration = .seconds(30), killAfter: Duration = .seconds(2), writeTimeout: Duration = .seconds(5),
+         clock: any Clock<Duration> = ContinuousClock()) {
         self.init(launcher: launcher, bundledBuild: { bundledBuild }, restartDelay: restartDelay, healthyUptime: healthyUptime,
-                  idleTimeout: idleTimeout, requestTimeout: requestTimeout, killAfter: killAfter, writeTimeout: writeTimeout)
+                  idleTimeout: idleTimeout, requestTimeout: requestTimeout, killAfter: killAfter, writeTimeout: writeTimeout,
+                  clock: clock)
     }
 
     var status: BrowserHostStatus { state }
@@ -533,8 +539,9 @@ actor BrowserHostClient {
         idleTask?.cancel()
         let mine = generation
         let timeout = idleTimeout
+        let clock = clock
         idleTask = Task { [weak self] in
-            guard (try? await Task.sleep(for: timeout)) != nil else { return }
+            guard (try? await clock.sleep(for: timeout)) != nil else { return }
             await self?.idleExpired(generation: mine)
         }
     }

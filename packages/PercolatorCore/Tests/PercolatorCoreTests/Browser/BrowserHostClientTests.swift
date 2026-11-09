@@ -6,15 +6,17 @@ import Testing
 
 @Suite("BrowserHostClient", .timeLimit(.minutes(1)))
 struct BrowserHostClientTests {
-    private static let wait: Duration = .seconds(5)
+    /// Load-proof bound (a starved cooperative pool delayed a launch + send by > 5 s in the full lane, #375).
+    private static let wait: Duration = TestTiming.prompt
 
     private func makeClient(_ fake: FakeBrowserHost, bundledBuild: String? = nil,
                             restartDelay: Duration = .milliseconds(20), healthyUptime: Duration = .seconds(60),
                             idleTimeout: Duration = .seconds(60), requestTimeout: Duration = .seconds(5),
-                            killAfter: Duration = .milliseconds(20), writeTimeout: Duration = .seconds(5)) -> BrowserHostClient {
+                            killAfter: Duration = .milliseconds(20), writeTimeout: Duration = .seconds(5),
+                            clock: any Clock<Duration> = ContinuousClock()) -> BrowserHostClient {
         BrowserHostClient(launcher: fake, bundledBuild: bundledBuild, restartDelay: restartDelay, healthyUptime: healthyUptime,
                           idleTimeout: idleTimeout, requestTimeout: requestTimeout, killAfter: killAfter,
-                          writeTimeout: writeTimeout)
+                          writeTimeout: writeTimeout, clock: clock)
     }
 
     private func makeClient(_ fake: FakeBrowserHost, bundle: BundleOnDisk, healthyUptime: Duration = .seconds(60),
@@ -364,9 +366,12 @@ struct BrowserHostClientTests {
     // 8
     @Test func idleHostIsTerminatedAfterTheLastTabCloses() async throws {
         let fake = FakeBrowserHost()
-        let client = makeClient(fake, idleTimeout: .milliseconds(40))
+        let clock = ManualClock()
+        let client = makeClient(fake, idleTimeout: .seconds(40), clock: clock)
         try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
         try await client.destroyTab(id: "t1")
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(40))
         #expect(await eventually { await client.status == .stopped })
         #expect(fake.terminateOrder == [1])
 
@@ -374,21 +379,6 @@ struct BrowserHostClientTests {
         try await client.createTab(id: "t2", url: "https://a.example", width: 1, height: 1)
         #expect(fake.launchCount == 2)
         #expect(await client.status == .running)
-        await client.stop()
-    }
-
-    @Test func createTabBeforeIdleTimeoutCancelsTeardown() async throws {
-        let fake = FakeBrowserHost()
-        let client = makeClient(fake, idleTimeout: .seconds(1))
-        try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
-        #expect(await !client.idleArmed)
-        try await client.destroyTab(id: "t1")
-        #expect(await client.idleArmed)
-        try await client.createTab(id: "t2", url: "https://a.example", width: 1, height: 1)
-        #expect(await !client.idleArmed)
-        #expect(fake.terminations.isEmpty)
-        #expect(await client.status == .running)
-        #expect(fake.launchCount == 1)
         await client.stop()
     }
 
@@ -523,7 +513,8 @@ struct BrowserHostClientTests {
     @Test func healthyUptimeBeforeIdleTeardownResetsTheBudget() async throws {
         let fake = FakeBrowserHost()
         let healthyUptime: Duration = .milliseconds(40)
-        let client = makeClient(fake, healthyUptime: healthyUptime, idleTimeout: .milliseconds(20))
+        let clock = ManualClock()
+        let client = makeClient(fake, healthyUptime: healthyUptime, idleTimeout: .seconds(20), clock: clock)
         try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
         fake.crash()
         #expect(await eventually { await client.status == .restarting })
@@ -531,6 +522,8 @@ struct BrowserHostClientTests {
         #expect(fake.launchCount == 2)
         try await Task.sleep(for: healthyUptime * 2)
         try await client.destroyTab(id: "t1")
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(20))
         #expect(await eventually { await client.status == .stopped })
 
         try await client.createTab(id: "t2", url: "https://a.example", width: 1, height: 1)
@@ -575,8 +568,13 @@ struct BrowserHostClientTests {
 
     @Test func tabLessLaunchArmsIdleTeardown() async throws {
         let fake = FakeBrowserHost()
-        let client = makeClient(fake, idleTimeout: .milliseconds(40))
+        let clock = ManualClock()
+        let client = makeClient(fake, idleTimeout: .seconds(40), clock: clock)
         _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload))
+        await clock.waitForSleepers(1)
+        #expect(await client.status == .running)
+        #expect(fake.terminations.isEmpty)
+        clock.advance(by: .seconds(40))
         #expect(await eventually { await client.status == .stopped })
         #expect(fake.terminateOrder == [1])
         await client.stop()
@@ -584,20 +582,59 @@ struct BrowserHostClientTests {
 
     @Test func idleTeardownWaitsForPendingRequests() async throws {
         let fake = FakeBrowserHost()
-        let idleTimeout: Duration = .milliseconds(40)
-        let client = makeClient(fake, idleTimeout: idleTimeout)
+        let idleTimeout: Duration = .seconds(40)
+        let clock = ManualClock()
+        let client = makeClient(fake, idleTimeout: idleTimeout, clock: clock)
         fake.hang(BrowserHostOp.reload)
         let inFlight = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.reload)) }
         #expect(await eventually { fake.requests(op: BrowserHostOp.reload).count == 1 })
-        try await Task.sleep(for: idleTimeout * 4)
+        await clock.waitForSleepers(1)
+        // The timer fires while the request is pending: it re-arms instead of retiring the host.
+        clock.advance(by: idleTimeout)
+        await clock.waitForSleepers(1)
+        #expect(clock.sleeperCount == 1)
+        #expect(await client.idleArmed)
         #expect(fake.terminations.isEmpty)
         #expect(await client.status == .running)
         let id = try #require(fake.requests(op: BrowserHostOp.reload).first?.id)
         fake.sendReply(BrowserHostReply(id: id, ok: true))
         _ = try await inFlight.value
+        clock.advance(by: idleTimeout)
         #expect(await eventually { await client.status == .stopped })
         #expect(fake.terminateOrder == [1])
         await client.stop()
+    }
+
+    @Test func createTabWhileIdleTimerIsArmedCancelsIt() async throws {
+        let fake = FakeBrowserHost()
+        let clock = ManualClock()
+        let client = makeClient(fake, idleTimeout: .seconds(40), clock: clock)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
+        try await client.destroyTab(id: "t1")
+        await clock.waitForSleepers(1)
+        #expect(await client.idleArmed)
+        try await client.createTab(id: "t2", url: "https://a.example", width: 1, height: 1)
+        #expect(!(await client.idleArmed))
+        clock.advance(by: .seconds(80))
+        #expect(await client.status == .running)
+        #expect(fake.terminations.isEmpty)
+        #expect(fake.launchCount == 1)
+        await client.stop()
+    }
+
+    @Test func stopWithIdleTimerArmedLeavesNoSleeper() async throws {
+        let fake = FakeBrowserHost()
+        let clock = ManualClock()
+        let client = makeClient(fake, idleTimeout: .seconds(40), clock: clock)
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload))
+        await clock.waitForSleepers(1)
+        await client.stop()
+        #expect(!(await client.idleArmed))
+        #expect(await eventually { clock.sleeperCount == 0 })
+        let terminated = fake.terminations.count
+        clock.advance(by: .seconds(80))
+        #expect(await client.status == .stopped)
+        #expect(fake.terminations.count == terminated)
     }
 
     @Test func permanentlyStaleHostIsReplacedOnce() async throws {

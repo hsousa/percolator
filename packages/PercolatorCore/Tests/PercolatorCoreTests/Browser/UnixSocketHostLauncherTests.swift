@@ -47,8 +47,8 @@ struct UnixSocketHostLauncherTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         }
 
-        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = []) -> UnixSocketHostLauncher {
-            UnixSocketHostLauncher(appURL: app, socketURL: socket, profileURL: profile, connectTimeout: timeout, logURL: log, stuckWriteLimit: stuckWriteLimit, extraHostArguments: extraHostArguments)
+        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) -> UnixSocketHostLauncher {
+            UnixSocketHostLauncher(appURL: app, socketURL: socket, profileURL: profile, connectTimeout: timeout, logURL: log, stuckWriteLimit: stuckWriteLimit, extraHostArguments: extraHostArguments, now: now)
         }
 
         /// The fake host started directly (no launcher), as the launcher would.
@@ -85,6 +85,16 @@ struct UnixSocketHostLauncherTests {
 
         func remove() { temp.remove() }
     }
+
+    /// The launcher's deadline clock (`now` seam): real time plus an offset the test moves with `jump`, so a deadline
+    /// passes when the test says so, not when a loaded machine happens to be slow. Sleeps stay real.
+    final class TestNow: Sendable {
+        private let offset = Mutex<Duration>(.zero)
+        var now: @Sendable () -> ContinuousClock.Instant { { ContinuousClock.now + self.offset.withLock { $0 } } }
+        func jump(_ duration: Duration) { offset.withLock { $0 += duration } }
+    }
+
+    static func spawnCount(_ rig: Rig) -> Int { rig.text("spawns")?.split(separator: "\n").count ?? 0 }
 
     struct Host {
         let connection: UnixSocketHostConnection
@@ -547,11 +557,29 @@ struct UnixSocketHostLauncherTests {
     @Test func aLockAlwaysHeldEndsAsAlreadyRunning() async throws {
         let rig = try Rig(prelude: "exit 75")
         defer { rig.remove() }
-        await #expect(throws: BrowserHostError.unavailable("host already running")) {
-            // Long enough for 2 spawns under a full-package run (one took > 600 ms there: measured).
-            _ = try await rig.launcher(timeout: .seconds(4)).launch()
-        }
-        #expect((rig.text("spawns")?.split(separator: "\n").count ?? 0) >= 2, "respawned while the lock was held")
+        // The deadline passes only when the test jumps the clock, after the launcher respawned (however slow spawns are).
+        let clock = TestNow()
+        let launcher = rig.launcher(timeout: .seconds(30), now: clock.now)
+        let launching = Task { try await launcher.launch().terminate(killAfter: .seconds(2)) }
+        let respawned = await Self.eventually(within: .seconds(30)) { Self.spawnCount(rig) >= 2 }
+        clock.jump(.seconds(3600))
+        await #expect(throws: BrowserHostError.unavailable("host already running")) { try await launching.value }
+        #expect(respawned && Self.spawnCount(rig) >= 2, "respawned while the lock was held")
+    }
+
+    @Test func aClockJumpDuringTheLockRetryEndsAsAlreadyRunningAndLeavesNoProcess() async throws {
+        let rig = try Rig(prelude: "echo $$ > \"$OUT/early\"; exit 75")
+        defer { rig.remove() }
+        let clock = TestNow()
+        let launcher = rig.launcher(timeout: .seconds(30), now: clock.now)
+        let launching = Task { try await launcher.launch().terminate(killAfter: .seconds(2)) }
+        // Second spawn: the first one's exit 75 was seen (`contended`), so the deadline passing maps to "already running".
+        let spawned = await Self.eventually(within: .seconds(30)) { Self.spawnCount(rig) >= 2 }
+        clock.jump(.seconds(3600))
+        await #expect(throws: BrowserHostError.unavailable("host already running")) { try await launching.value }
+        #expect(spawned)
+        let early = try #require(rig.text("early").flatMap { pid_t($0) })
+        #expect(await Self.gone(early), "no process left")
     }
 
     @Test func exit64IsMisconfiguredAtOnce() async throws {
@@ -653,14 +681,20 @@ struct UnixSocketHostLauncherTests {
         case .silent: .silent
         }
         let serving = Self.serve(rig, auth: answer)
-        // One deadline covers spawn, connect and auth: a short one can expire before the script even starts under a
-        // full-package run (spawns > 1 s measured), the launch then ends "connect timed out" and the host is killed before
-        // it writes its pid. Only `silent` needs the deadline to pass; every other answer must fail long before it.
-        let timeout: Duration = rejection == .silent ? .seconds(5) : .seconds(30)
+        // One deadline covers spawn, connect and auth, so it is 30 s of real time for every kind; `silent` has the
+        // clock jumped past it once the test's end has read the auth line (the launcher is then waiting for the reply).
+        let clock = TestNow()
+        let jumper = Task {
+            guard rejection == .silent else { return }
+            _ = try? await serving.value
+            clock.jump(.seconds(3600))
+        }
+        defer { jumper.cancel() }
         let started = ContinuousClock.now
         await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) {
-            _ = try await rig.launcher(timeout: timeout).launch()
+            _ = try await rig.launcher(timeout: .seconds(30), now: clock.now).launch()
         }
+        await jumper.value
         if rejection != .silent { #expect(ContinuousClock.now - started < TestTiming.prompt, "rejected at once, not at the deadline") }
         let (listener, peer) = try await serving.value
         defer {

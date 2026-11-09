@@ -178,4 +178,148 @@ import Testing
             return
         }
     }
+
+    // MARK: Browser media (#317): shares the video id space, routed before simulator lanes
+
+    private static let tab = BrowserTabID(host: PortHarness.welcome.hostID, local: "b")
+
+    private func browserConfig(epoch: UInt32) -> SimulatorLaneMessage {
+        .config(codec: .h264, pixelWidth: 64, pixelHeight: 32, displayScale: 1, orientationDegrees: 0, epoch: epoch, parameterSets: [])
+    }
+
+    private func ended(_ h: PortHarness, _ id: UInt32, _ reason: BrowserMediaEndReason) async {
+        try? await h.serverEnd.send(Envelope.browserMediaEnded(BrowserMediaEnded(tabID: Self.tab, streamID: id, reason: reason)).frame())
+    }
+
+    private func lastState(_ lane: BrowserMediaLane) async -> BrowserMediaLaneState? {
+        var last: BrowserMediaLaneState?
+        for await state in lane.states { last = state }
+        return last
+    }
+
+    @Test func browserAndSimulatorLanesShareTheVideoIdSpace() async throws {
+        let h = try await PortHarness.start()
+        defer { Task { await h.stop() } }
+        let browserSink = RecordingFrameSink()
+        let simulatorSink = FakeLaneSink()
+        let browser = await h.client.openBrowserMediaLane(streamID: Self.a, epoch: 3, sink: browserSink)
+        let simulator = await h.client.openSimulatorLane(streamID: Self.b, sink: simulatorSink, maxLongSide: 0, codecPrefs: [.h264])
+        await browser.start()
+        await simulator.start()
+        #expect(await pollUntil { sentLane(h, Self.a) == [.start(version: SimulatorLaneMessage.laneVersion, epoch: 3, maxLongSide: 0, codecPrefs: [.h264])] })
+        await push(h, Self.a, browserConfig(epoch: 3))
+        await push(h, Self.a, laneFrame(0))
+        await push(h, Self.b, laneConfig(epoch: 1))
+        await push(h, Self.b, laneFrame(9))
+        await browserSink.waitFor(decodes: 1)
+        #expect(await browserSink.decodes.map(\.seq) == [0])
+        #expect(await pollUntil { simulatorSink.decoded == [9] })
+        #expect(await pollUntil { sentLane(h, Self.a).contains { if case .ack(3, 0, _) = $0 { true } else { false } } })
+        // Undecodable bytes on a browser id are dropped there, never handed to a simulator lane.
+        await h.out.data(Self.a, Data([0xEE]))
+        await push(h, Self.a, laneFrame(1, key: false))
+        await browserSink.waitFor(decodes: 2)
+        #expect(try await h.client.request(.portClose(PortCloseParams(streamID: 1))) == .accepted)
+    }
+
+    @Test func aBrowserLaneWinsItsIdOverASimulatorLane() async throws {
+        let h = try await PortHarness.start()
+        defer { Task { await h.stop() } }
+        let browserSink = RecordingFrameSink()
+        let simulatorSink = FakeLaneSink()
+        let simulator = await h.client.openSimulatorLane(streamID: Self.a, sink: simulatorSink, maxLongSide: 0, codecPrefs: [.h264])
+        await simulator.start()
+        let browser = await h.client.openBrowserMediaLane(streamID: Self.a, epoch: 1, sink: browserSink)
+        await browser.start()
+        await push(h, Self.a, browserConfig(epoch: 1))
+        await browserSink.waitFor(configures: 1)
+        #expect(simulatorSink.configs.isEmpty)
+    }
+
+    @Test func theEndedEnvelopeEndsTheLaneItNamesOnly() async throws {
+        let h = try await PortHarness.start()
+        defer { Task { await h.stop() } }
+        let sinkA = RecordingFrameSink()
+        let laneA = await h.client.openBrowserMediaLane(streamID: Self.a, epoch: 1, sink: sinkA)
+        let laneB = await h.client.openBrowserMediaLane(streamID: Self.b, epoch: 1, sink: RecordingFrameSink())
+        await laneA.start()
+        await laneB.start()
+        await push(h, Self.a, browserConfig(epoch: 1))
+        await push(h, Self.a, laneFrame(0))
+        await sinkA.waitFor(decodes: 1)
+        #expect(await pollUntil { sentLane(h, Self.a).contains { if case .ack = $0 { true } else { false } } })
+        await ended(h, Self.a, .tabGone)
+        await push(h, Self.a, laneFrame(1))              // after the end: unrouted, dropped
+        await ended(h, 0x4000_0099, .stalled)            // unknown id: ignored
+        #expect(await lastState(laneA) == .ended(.tabGone))
+        #expect(await h.client.browserMediaLanes[Self.a] == nil)
+        #expect(await h.client.browserMediaLanes[Self.b] === laneB)
+        #expect(laneB.currentState == .starting)
+        #expect(await sinkA.decodes.map(\.seq) == [0])
+        // Closing a lane the daemon already ended sends nothing. A marker on the id goes out after anything the close
+        // could have sent (one connection, in order): once it arrives, nothing came before it.
+        await h.client.closeBrowserMediaLane(laneA)
+        let marker = await h.client.openBrowserMediaLane(streamID: Self.a, epoch: 2, sink: RecordingFrameSink())
+        await marker.start()
+        let markerStart = SimulatorLaneMessage.start(version: SimulatorLaneMessage.laneVersion, epoch: 2, maxLongSide: 0,
+                                                     codecPrefs: [.h264])
+        #expect(await pollUntil { sentLane(h, Self.a).contains(markerStart) })
+        #expect(!sentLane(h, Self.a).contains(.stop(.normal)))
+        // A late frame for the ended id never acks: only frame 0 was acked.
+        #expect(sentLane(h, Self.a).filter { if case .ack = $0 { true } else { false } }.count == 1)
+    }
+
+    @Test func closeSendsStopOnlyForTheOwnerAndReopeningSupersedes() async throws {
+        let h = try await PortHarness.start()
+        defer { Task { await h.stop() } }
+        let first = await h.client.openBrowserMediaLane(streamID: Self.a, epoch: 1, sink: RecordingFrameSink())
+        await first.start()
+        let second = await h.client.openBrowserMediaLane(streamID: Self.a, epoch: 2, sink: RecordingFrameSink())
+        #expect(await lastState(first) == .superseded)
+        await h.client.closeBrowserMediaLane(first)       // not the owner: nothing sent
+        #expect(await h.client.browserMediaLanes[Self.a] === second)
+        await second.start()
+        await h.client.closeBrowserMediaLane(second)
+        #expect(await pollUntil { sentLane(h, Self.a).last == .stop(.normal) })
+        #expect(sentLane(h, Self.a).filter { $0 == .stop(.normal) }.count == 1)
+        #expect(await lastState(second) == .ended(.detached))
+        #expect(await h.client.browserMediaLanes.isEmpty)
+    }
+
+    @Test func connectionLossEndsBrowserLanesConnectionLost() async throws {
+        let h = try await PortHarness.start()
+        let lane = await h.client.openBrowserMediaLane(streamID: Self.a, epoch: 1, sink: RecordingFrameSink())
+        await lane.start()
+        await h.stop()
+        #expect(await lastState(lane) == .connectionLost)
+        let late = await h.client.openBrowserMediaLane(streamID: Self.b, epoch: 1, sink: RecordingFrameSink())
+        #expect(await lastState(late) == .connectionLost)
+    }
+
+    @Test func mediaRequestsMapTheirAnswers() async throws {
+        let h = try await PortHarness.start { _, request, _ in
+            switch request {
+            case .browserMediaAttach(let params) where params.maxFps == 30: .browserMedia(BrowserMediaAttached(streamID: Self.a, epoch: 4))
+            case .browserMediaAttach: .failure(ProtocolError(code: .notSubscribed, message: "sub first"))
+            case .browserMediaDetach: .accepted
+            case .browserInput(let params) where params.remote == .copy: .browserSelection(BrowserSelection(text: "hi"))
+            case .browserInput(let params) where params.remote == .cut: .browserViewport(BrowserViewport(w: 1, h: 1, scale: 1))
+            case .browserInput: .accepted
+            default: .accepted
+            }
+        }
+        defer { Task { await h.stop() } }
+        let attached = try await h.client.attachBrowserMedia(BrowserMediaAttachParams(tabID: Self.tab, maxPixels: 4096, maxFps: 30, codecs: [.h264]))
+        #expect(attached == BrowserMediaAttached(streamID: Self.a, epoch: 4))
+        await #expect(throws: ProtocolError.self) {
+            try await h.client.attachBrowserMedia(BrowserMediaAttachParams(tabID: Self.tab, maxPixels: 4096, maxFps: 60, codecs: [.h264]))
+        }
+        try await h.client.detachBrowserMedia(BrowserMediaDetachParams(tabID: Self.tab))
+        #expect(try await h.client.sendRemoteInput(BrowserInputParams(tabID: Self.tab, remote: .copy)) == BrowserSelection(text: "hi"))
+        #expect(try await h.client.sendRemoteInput(BrowserInputParams(tabID: Self.tab, remote: .text("x"))) == nil)
+        await #expect(throws: ClientError.unexpectedResponse) {
+            try await h.client.sendRemoteInput(BrowserInputParams(tabID: Self.tab, remote: .cut))
+        }
+        #expect(h.requests.contains(.browserMediaDetach(BrowserMediaDetachParams(tabID: Self.tab))))
+    }
 }

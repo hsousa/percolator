@@ -29,6 +29,51 @@
     if (e.isTrusted) document.getElementById('clicks').textContent = ++clicks;
   });
   window.__clicks = () => clicks;
+  // Remote input (#317, index.html?remote): observed without a cdp op (that would make the tab agent-driven): trusted
+  // mousedowns -> title "clicks N", #field input -> title "len N"; ?remote&big adds 1.2M chars of page text.
+  if (location.search.startsWith('?remote')) {
+    let n = 0;
+    document.addEventListener('mousedown', e => { if (e.isTrusted) document.title = 'clicks ' + ++n + (e.shiftKey ? ' shift' : '') + (e.altKey ? ' alt' : '') + (e.metaKey ? ' meta' : '') + (e.ctrlKey ? ' ctrl' : ''); });
+    const field = document.createElement('input');
+    field.id = 'field';
+    field.style.cssText = 'position:absolute;left:0;top:400px;width:300px;height:30px';
+    field.addEventListener('input', () => { document.title = 'len ' + field.value.length; });
+    const pw = document.createElement('input');
+    pw.id = 'pw';
+    pw.type = 'password';
+    pw.style.cssText = 'position:absolute;left:0;top:450px;width:300px;height:30px';
+    document.body.append(field, pw);
+    if (location.search.includes('big')) {
+      const big = document.createElement('div');
+      big.style.cssText = 'position:absolute;left:0;top:520px;width:10px;height:10px;overflow:hidden';
+      big.textContent = 'x'.repeat(1200000);
+      document.body.append(big);
+    }
+    // ?remote&keys: #ta textarea (CSS 400,100 300x100) + #after input (CSS 400,220) for the editing-key rows.
+    if (location.search.includes('keys')) {
+      const ta = document.createElement('textarea');
+      ta.id = 'ta';
+      ta.style.cssText = 'position:absolute;left:400px;top:100px;width:300px;height:100px;font:16px monospace';
+      const after = document.createElement('input');
+      after.id = 'after';
+      after.style.cssText = 'position:absolute;left:400px;top:220px;width:300px;height:30px';
+      document.body.append(ta, after);
+    }
+  }
+  // ?noise (#317 slow-consumer test): a full-page canvas of fresh random pixels each frame, so every encoded frame
+  // fills the bitrate (the counter alone stays far below it).
+  if (location.search.includes('noise')) {
+    const c = document.createElement('canvas');
+    c.width = 320; c.height = 200;
+    c.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;image-rendering:pixelated';
+    document.body.append(c);
+    const g = c.getContext('2d'), img = g.createImageData(c.width, c.height), px = new Uint32Array(img.data.buffer);
+    (function noise() {
+      for (let i = 0; i < px.length; i++) px[i] = (Math.random() * 0x1000000) | 0xff000000;
+      g.putImageData(img, 0, 0);
+      requestAnimationFrame(noise);
+    })();
+  }
 </script>
 </body>
 </html>

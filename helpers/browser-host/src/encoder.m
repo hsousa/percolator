@@ -4,6 +4,10 @@
 #import <QuartzCore/QuartzCore.h>
 #import <VideoToolbox/VideoToolbox.h>
 
+static double gRetryInterval = 1;
+
+void PBHEncoderSetRetryIntervalForTesting(double seconds) { gRetryInterval = seconds; }
+
 static uint64_t hostMicros(void) {
   return (uint64_t)(CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1e6);
 }
@@ -31,6 +35,10 @@ static uint64_t hostMicros(void) {
   BOOL _wantKey, _wantRefresh;
   BOOL _anyAcked;
   NSMutableArray<NSNumber *> *_acked;
+  // LTR tokens (+1, as in PBHFrameInfo.ltr) this session issued since its last start, oldest first, at most
+  // kIssuedCap (main queue only): an acknowledgement of anything else (a stale or made-up token) is ignored.
+  NSMutableOrderedSet<NSNumber *> *_issued;
+  uint64_t _gen;  // bumped on every start: output of an earlier session never lands in _issued
   PBHEncoderOutput _output;
   void *_box;
   CFAbsoluteTime _failedAt;
@@ -43,6 +51,7 @@ static uint64_t hostMicros(void) {
     _maxPixels = maxPixels;
     _output = [output copy];
     _acked = [NSMutableArray array];
+    _issued = [NSMutableOrderedSet orderedSet];
     _wantKey = YES;
   }
   return self;
@@ -89,15 +98,37 @@ static uint64_t hostMicros(void) {
   _wantKey = YES;
 }
 
+- (int)maxPixels {
+  return _maxPixels;
+}
+
+- (void)setMaxPixels:(int)maxPixels {
+  if (maxPixels == _maxPixels) return;
+  _maxPixels = maxPixels;
+  // The next frame starts a new session at the new size (start: clears the issued LTRs), as a keyframe.
+  [self invalidate];
+  _srcW = _srcH = 0;
+  _wantKey = YES;
+}
+
 - (void)requestRefresh {
   _wantRefresh = YES;
 }
 
-- (void)acknowledgeLTR:(NSArray<NSNumber *> *)tokens {
+- (NSUInteger)acknowledgeLTR:(NSArray<NSNumber *> *)tokens {
+  NSUInteger taken = 0;
   for (NSNumber *t in tokens) {
-    if ([t isKindOfClass:NSNumber.class] && t.unsignedLongLongValue > 0) [_acked addObject:@(t.unsignedLongLongValue - 1)];
+    if (![t isKindOfClass:NSNumber.class] || t.unsignedLongLongValue == 0) continue;
+    NSNumber *plus1 = @(t.unsignedLongLongValue);
+    if (![_issued containsObject:plus1]) continue;
+    [_issued removeObject:plus1];
+    [_acked addObject:@(t.unsignedLongLongValue - 1)];
+    taken++;
   }
+  return taken;
 }
+
+static const NSUInteger kIssuedCap = 64;
 
 enum { kRecoveryKey = 1, kRecoveryRefresh = 2 };
 
@@ -148,6 +179,7 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
   }
   if (_width < 2 || _height < 2) {
     _failedAt = CFAbsoluteTimeGetCurrent();
+    _startFailures++;
     return NO;
   }
   PBHEncoderBox *box = [PBHEncoderBox new];
@@ -158,10 +190,12 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
   if (s != noErr) {
     if (_failedAt == 0) PBHLogNS(@"encoder: VTCompressionSessionCreate %d (trying again each second)", (int)s);
     _failedAt = CFAbsoluteTimeGetCurrent();
+    _startFailures++;
     _session = NULL;
     return NO;
   }
   _failedAt = 0;
+  _startFailures = 0;
   _box = (__bridge_retained void *)box;
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
@@ -177,6 +211,8 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
   _ltrEnabled = VTSessionSetProperty(_session, kVTCompressionPropertyKey_EnableLTR, kCFBooleanTrue) == noErr;
   _anyAcked = NO;
   [_acked removeAllObjects];
+  [_issued removeAllObjects];
+  _gen++;
   VTCompressionSessionPrepareToEncodeFrames(_session);
   if (_width != _srcW || _height != _srcH) {
     VTPixelTransferSessionCreate(NULL, &_scaler);
@@ -194,7 +230,7 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
   int w = (int)CVPixelBufferGetWidth(buffer), h = (int)CVPixelBufferGetHeight(buffer);
   if (!_session || w != _srcW || h != _srcH) {
     // After a failure, a second before trying again (not every frame).
-    if (!_session && _failedAt > 0 && CFAbsoluteTimeGetCurrent() - _failedAt < 1 && w == _srcW && h == _srcH) return;
+    if (!_session && _failedAt > 0 && CFAbsoluteTimeGetCurrent() - _failedAt < gRetryInterval && w == _srcW && h == _srcH) return;
     if (![self start:w height:h]) return;
   }
   CVPixelBufferRef src = buffer, scaled = NULL;
@@ -286,7 +322,17 @@ static void appendNAL(NSMutableData *out, const void *bytes, size_t len) {
                         .height = dim.height,
                         .ltr = ltr};
   PBHEncoderOutput o = _output;
-  dispatch_async(dispatch_get_main_queue(), ^{ o(out, info); });
+  // _gen is only written by start: (main), after the previous session finished all its frames (invalidate).
+  uint64_t gen = _gen;
+  __weak PBHEncoder *weak = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    PBHEncoder *e = weak;
+    if (e && ltr && gen == e->_gen) {
+      [e->_issued addObject:@(ltr)];
+      if (e->_issued.count > kIssuedCap) [e->_issued removeObjectAtIndex:0];
+    }
+    o(out, info);
+  });
 }
 
 @end

@@ -90,3 +90,20 @@ extension DaemonServer {
         return try Envelope.stream(AgentStreamEvent(agentID: event.agentID, seq: event.seq, event: .truncated(notice))).frame()
     }
 }
+
+extension DaemonServer {
+    /// Sends a response, swapping in an error if it's too big for one frame (or for the transport's payload limit) so the requester isn't left waiting.
+    /// Returns false when it had to swap.
+    @discardableResult
+    static func send(_ response: Response, id: UInt64, on connection: any FrameTransport) async throws -> Bool {
+        var frame = try Envelope.response(id: id, response).frame()
+        // The swapped-in failure is a few hundred bytes: assumes every transport's limit is at least that.
+        let fits = FrameCodec.fits(frame) && frame.payload.count <= connection.maxPayloadLength
+        if !fits {
+            let failure = ProtocolError(code: .internalError, message: "Response exceeds the maximum frame size")
+            frame = try Envelope.response(id: id, .failure(failure)).frame()
+        }
+        try await connection.send(frame)
+        return fits
+    }
+}

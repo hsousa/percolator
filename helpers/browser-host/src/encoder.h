@@ -43,11 +43,18 @@ typedef void (^PBHEncoderOutput)(NSData *avcc, PBHFrameInfo info);
 - (void)encodePixelBuffer:(CVPixelBufferRef)buffer;
 - (void)requestKeyframe;
 - (void)requestRefresh;
-// Tokens (as in PBHFrameInfo.ltr) of LTR frames the viewer has.
-- (void)acknowledgeLTR:(NSArray<NSNumber *> *)tokens;
+// Tokens (as in PBHFrameInfo.ltr = token + 1) of LTR frames the viewer has. Only tokens this session issued since its
+// last (re)start count, each once (a stale, repeated or made-up token is ignored); returns how many were taken.
+- (NSUInteger)acknowledgeLTR:(NSArray<NSNumber *> *)tokens;
+// Pixel budget of the encoded frame (0 = source size). A change restarts the session on the next frame, as a keyframe
+// (frames in flight still come out first).
+@property(nonatomic) int maxPixels;
 @property(nonatomic) int bitrate;
 @property(nonatomic) int fps;
 @property(nonatomic, readonly) BOOL ltrEnabled;
+// Consecutive failed session starts (VTCompressionSessionCreate error, frame under 2x2); 0 once a start succeeds. A
+// failed start is retried on a frame at most once per retry interval (1 s).
+@property(nonatomic, readonly) int startFailures;
 // Finishes frames in flight (their output still comes), then tears down.
 - (void)invalidate;
 @end
@@ -61,3 +68,9 @@ typedef void (^PBHEncoderOutput)(NSData *avcc, PBHFrameInfo info);
 extern "C"
 #endif
 double PBHEncoderWarmUp(void);
+
+// Test seam: the retry interval after a failed start (default 1 s).
+#ifdef __cplusplus
+extern "C"
+#endif
+void PBHEncoderSetRetryIntervalForTesting(double seconds);

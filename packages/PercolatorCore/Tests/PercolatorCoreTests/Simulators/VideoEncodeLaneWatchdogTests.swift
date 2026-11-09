@@ -106,7 +106,7 @@ import Testing
         let messages = inbox.messages
         for (index, message) in messages.enumerated() {
             guard case .config = message else { continue }
-            guard index + 1 < messages.count, case let .frame(_, keyframe, _, _) = messages[index + 1], keyframe else { return false }
+            guard index + 1 < messages.count, case let .frame(_, keyframe, _, _, _, _) = messages[index + 1], keyframe else { return false }
         }
         return true
     }

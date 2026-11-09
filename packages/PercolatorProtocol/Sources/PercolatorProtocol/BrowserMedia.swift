@@ -1,0 +1,80 @@
+import Foundation
+
+/// `browser.media.attach` (#317, v74): a viewer asks for a tab as video. `maxPixels` = its pixel budget (encoded
+/// w x h <= it), `maxFps` its frame rate, `codecs` in preference order (unknown raw values dropped; v1 serves h264).
+public struct BrowserMediaAttachParams: Codable, Hashable, Sendable {
+    public static let maxPixelsRange = 4096...(4096 * 2304)
+    public static let fpsRange = 1...60
+    public var tabID: BrowserTabID
+    public var maxPixels: Int
+    public var maxFps: Int
+    public var codecs: [SimulatorCodec]
+
+    public init(tabID: BrowserTabID, maxPixels: Int, maxFps: Int, codecs: [SimulatorCodec]) {
+        self.tabID = tabID
+        self.maxPixels = maxPixels
+        self.maxFps = maxFps
+        self.codecs = codecs
+    }
+
+    private enum CodingKeys: String, CodingKey { case tabID, maxPixels, maxFps, codecs }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tabID = try c.decode(BrowserTabID.self, forKey: .tabID)
+        maxPixels = try c.decode(Int.self, forKey: .maxPixels)
+        maxFps = try c.decode(Int.self, forKey: .maxFps)
+        codecs = try c.decode([UInt8].self, forKey: .codecs).compactMap(SimulatorCodec.init(rawValue:))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(tabID, forKey: .tabID)
+        try c.encode(maxPixels, forKey: .maxPixels)
+        try c.encode(maxFps, forKey: .maxFps)
+        try c.encode(codecs.map(\.rawValue), forKey: .codecs)
+    }
+}
+
+public struct BrowserMediaDetachParams: Codable, Hashable, Sendable {
+    public var tabID: BrowserTabID
+    public init(tabID: BrowserTabID) { self.tabID = tabID }
+}
+
+/// Answer to `browser.media.attach`: the video stream (class 01, `SimulatorWire.isVideoStream`) and the epoch the
+/// client's lane `start` must carry.
+public struct BrowserMediaAttached: Codable, Hashable, Sendable {
+    public var streamID: UInt32
+    public var epoch: UInt32
+    public init(streamID: UInt32, epoch: UInt32) {
+        self.streamID = streamID
+        self.epoch = epoch
+    }
+}
+
+public enum BrowserMediaEndReason: String, Codable, Hashable, Sendable, CaseIterable {
+    case detached, unsubscribed, tabGone, hostUnavailable, stalled, stopped
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .stopped
+    }
+}
+
+/// The per-connection `browser.media.ended` envelope: the stream is gone (replaces a lane `stop`).
+public struct BrowserMediaEnded: Codable, Hashable, Sendable {
+    public var tabID: BrowserTabID
+    public var streamID: UInt32
+    public var reason: BrowserMediaEndReason
+    public init(tabID: BrowserTabID, streamID: UInt32, reason: BrowserMediaEndReason) {
+        self.tabID = tabID
+        self.streamID = streamID
+        self.reason = reason
+    }
+}
+
+/// Answer to a remote `copy`/`cut`: the page's selection (empty for none or a password field), <= `maxBytes` UTF-8.
+public struct BrowserSelection: Codable, Hashable, Sendable {
+    public static let maxBytes = 1 << 20
+    public var text: String
+    public init(text: String) { self.text = text }
+}

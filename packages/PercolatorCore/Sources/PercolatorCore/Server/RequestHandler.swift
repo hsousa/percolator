@@ -151,7 +151,8 @@ public struct RequestHandler: RequestHandling {
             case .layoutApply(let params):
                 return .session(try await manager.applyLayout(params))
             case .browserOpen, .browserUpdate, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
-                .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer:
+                .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
+                .browserMediaAttach, .browserMediaDetach:
                 return try await handleBrowser(request, isTool: isTool, connection: connection, isRemote: isRemote)
             case .agentPrompt(let params):
                 try await manager.prompt(params)
@@ -437,7 +438,23 @@ public struct RequestHandler: RequestHandling {
         case .browserForward(let target): try await browser.forward(target, origin: origin)
         case .browserReload(let target): try await browser.reload(target, origin: origin)
         case .browserGeometry(let params): return .browserViewport(try await browser.geometry(params))
-        case .browserInput(let params): try await browser.input(params)
+        case .browserInput(let params):
+            // Exactly one form (#317): local `args` or a viewer's `remote`.
+            guard params.args.isEmpty != (params.remote == nil) else {
+                return .failure(ProtocolError(code: .invalidRequest, message: "browser.input needs either args or remote input"))
+            }
+            if let remote = params.remote {
+                guard !isTool else { return .failure(ProtocolError(code: .invalidRequest, message: "Remote input is a viewer's")) }
+                if let selection = try await browser.remoteInput(params.tabID, remote) { return .browserSelection(selection) }
+            } else {
+                try await browser.input(params)
+            }
+        case .browserMediaAttach(let params):
+            guard let connection, !isTool else { return .failure(Self.viewersOnly(request)) }
+            return .browserMedia(try await browser.attachMedia(params, connection: connection))
+        case .browserMediaDetach(let params):
+            guard let connection, !isTool else { return .failure(Self.viewersOnly(request)) }
+            try await browser.detachMedia(params, connection: connection)
         case .browserZoom(let params): try await browser.zoom(params)
         case .browserControl(let target): try await browser.control(target)
         case .browserViewerAttach(let params):
@@ -463,6 +480,11 @@ public struct RequestHandler: RequestHandling {
         default:
             return try await handleBrowserLive(request, isTool: isTool, connection: connection, isRemote: isRemote)
         }
+    }
+
+    /// #317: browser video is a viewer's (a tool scope or a connection-less caller has no screen).
+    static func viewersOnly(_ request: Request) -> ProtocolError {
+        ProtocolError(code: .invalidRequest, message: "\(request.method) is for a viewer")
     }
 
     /// #344: native UI goes to a viewer on this Mac (a remote viewer would name files of another machine). Also refused for

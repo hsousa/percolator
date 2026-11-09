@@ -1,7 +1,7 @@
-// Screencast -> pixel buffers -> H.264, with measurements (spike #315 screencast.mm, #322). See cast.h.
-// Differences from the spike: no Annex B / summary files (PCEF_CAST_DIR); the summary goes to stop's callback and the
-// encoded frames to `onFrame` (unset until #317 delivers them to viewers); JPEG quality is settable.
-#import "cast.h"
+// Screencast -> pixel buffers -> H.264 sessions, with measurements (spike #315 screencast.mm, #322, #317). See
+// screencast.h. Differences from the spike: no Annex B / summary files (PCEF_CAST_DIR); the op's summary goes to stop's
+// callback; one cast fans out to per-viewer encoder sessions (#317); JPEG quality is settable.
+#import "screencast.h"
 
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
@@ -14,16 +14,19 @@
 #include <cmath>
 #include <vector>
 
+#include "args.h"
+#include "media_channel.h"
+
 static double cpuSeconds() {
   struct rusage r;
   getrusage(RUSAGE_SELF, &r);
-  return r.ru_utime.tv_sec + r.ru_utime.tv_usec / 1e6 + r.ru_stime.tv_sec + r.ru_stime.tv_usec / 1e6;
+  return (double)r.ru_utime.tv_sec + r.ru_utime.tv_usec / 1e6 + (double)r.ru_stime.tv_sec + r.ru_stime.tv_usec / 1e6;
 }
 
 static double pct(std::vector<double> v, double p) {
   if (v.empty()) return 0;
   std::sort(v.begin(), v.end());
-  size_t i = (size_t)std::min<double>(v.size() - 1, std::max(0.0, std::ceil(p * v.size()) - 1));
+  size_t i = (size_t)std::min<double>((double)(v.size() - 1), std::max(0.0, std::ceil(p * (double)v.size()) - 1));
   return v[i];
 }
 
@@ -72,13 +75,15 @@ struct Tally {
   }
 };
 
-// One cast, start to stop: its encoder and run totals. Frames still in flight when it stops land here, never in the
-// next cast (stop's summary holds this object until they are out).
+// One run of the `screencast` op, start to stop: its session (sid "op") and run totals. Frames still in flight when it
+// stops land here, never in the next run (stop's summary holds this object until they are out).
 @interface PBHCastRun : NSObject {
  @public
-  PBHEncoder *encoder;
+  PBHMediaSession *session;
   Tally run;
   int encW, encH;
+  int ticks;
+  int maxW, maxH;
 }
 @property(nonatomic, copy) NSString *label;
 @end
@@ -87,8 +92,8 @@ struct Tally {
 // Main queue (the encoder hops there).
 - (void)encoded:(NSData *)avcc info:(PBHFrameInfo)info {
   run.encoded++;
-  run.encodeMs += (info.encodedMicros - info.ptsMicros) / 1000.0;
-  run.encodedBytes += avcc.length;
+  run.encodeMs += (double)(info.encodedMicros - info.ptsMicros) / 1000.0;
+  run.encodedBytes += (double)avcc.length;
   if (info.keyframe) run.keyframes++;
   encW = info.width;
   encH = info.height;
@@ -96,14 +101,14 @@ struct Tally {
 @end
 
 @implementation PBHScreencast {
-  PBHDevTools *dt_;
+  id<PBHCastChannel> dt_;
   dispatch_queue_t queue_;
   // Decode queue only.
   CVPixelBufferPoolRef pool_;
   int poolW_, poolH_;
   // Main thread.
   NSSize px_;
-  int maxW_, maxH_;
+  int maxW_, maxH_;  // the live cast box
   CFTimeInterval lastAck_;
   BOOL decoding_;
   NSData *pending_;
@@ -111,9 +116,12 @@ struct Tally {
   CFTimeInterval lastEncode_;
   BOOL dirty_, scheduled_;
   NSTimer *ticker_;
-  int ticks_;
   Tally sec_;
-  PBHCastRun *cur_;  // nil when not casting
+  PBHCastRun *cur_;  // the op's run, nil when it is not running
+  NSMutableDictionary<NSString *, PBHMediaSession *> *sessions_;
+  pbh::CastSizer sizer_;
+  std::pair<int, int> opBox_;  // {0,0}: the op is not running
+  BOOL pageResized_;           // a restart is due for the page size even if the box stays
   int jpegW_, jpegH_, frameW_, frameH_;
   uint64_t restartGen_;
   // Bumped on every start and stop: a decode begun under another cast is dropped.
@@ -126,7 +134,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
   return gLiveCasts.load();
 }
 
-- (instancetype)initWithDevTools:(PBHDevTools *)devtools {
+- (instancetype)initWithDevTools:(id<PBHCastChannel>)devtools {
   if ((self = [super init])) {
     gLiveCasts++;
     dt_ = devtools;
@@ -134,6 +142,8 @@ static std::atomic<NSInteger> gLiveCasts{0};
     _bitrate = 4000000;
     _quality = 85;
     _label = @"cast";
+    _restartDelay = 0.15;
+    sessions_ = [NSMutableDictionary dictionary];
   }
   return self;
 }
@@ -142,7 +152,8 @@ static std::atomic<NSInteger> gLiveCasts{0};
   gLiveCasts--;
   if (frame_) CVPixelBufferRelease(frame_);
   if (pool_) CVPixelBufferPoolRelease(pool_);
-  if (cur_) [cur_->encoder invalidate];
+  for (PBHMediaSession *s in sessions_.allValues) [s invalidate];
+  if (cur_) [cur_->session invalidate];
 }
 
 - (void)sendStart {
@@ -171,36 +182,84 @@ static std::atomic<NSInteger> gLiveCasts{0};
       }];
 }
 
-- (void)startWithPixels:(NSSize)px maxW:(int)maxW maxH:(int)maxH {
-  px_ = px;
-  maxW_ = std::max(1, maxW);
-  maxH_ = std::max(1, maxH);
-  if (_casting) {
-    [dt_ send:@"Page.stopScreencast" params:nil];
-    [self sendStart];
-    return;
+#pragma mark Cast size
+
+- (std::vector<double>)budgets {
+  std::vector<double> b;
+  for (PBHMediaSession *s in sessions_.allValues) {
+    // maxPixels 0 = the cast's own size: as much as the encoder takes.
+    b.push_back(s.maxPixels > 0 ? s.maxPixels : pbh::kMaxCastArea);
   }
+  return b;
+}
+
+// The wanted box changed (sessions, op, page): start, stop, or restart (at once: `now`, else debounced).
+- (void)updateCast:(BOOL)now {
+  [self updateCast:now restartSame:now];
+}
+
+// restartSame: the box is unchanged but the caller wants a restart anyway (the op re-asking).
+- (void)updateCast:(BOOL)now restartSame:(BOOL)restartSame {
+  std::pair<int, int> box = pbh::CastBox([self budgets], opBox_, px_.width, px_.height);
+  switch (sizer_.Update(box)) {
+    case pbh::CastSizer::Act::Start:
+      [self beginCast];
+      break;
+    case pbh::CastSizer::Act::Stop:
+      [self endCast];
+      break;
+    case pbh::CastSizer::Act::Schedule:
+      if (now) {
+        [self fireRestart];
+      } else {
+        [self scheduleRestart];
+      }
+      break;
+    case pbh::CastSizer::Act::None:
+      if (restartSame && _casting) [self restartAt:sizer_.live()];
+      break;
+  }
+}
+
+- (void)scheduleRestart {
+  uint64_t gen = ++restartGen_;
+  __weak PBHScreencast *weak = self;
+  // Debounced: a live resize sends many sizes, sessions come and go in bursts.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(self.restartDelay * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   PBHScreencast *s = weak;
+                   if (!s || !s->_casting || s->restartGen_ != gen) return;
+                   [s fireRestart];
+                 });
+}
+
+- (void)fireRestart {
+  restartGen_++;
+  std::optional<std::pair<int, int>> box = sizer_.Fire();
+  if (box) {
+    [self restartAt:*box];
+  } else if (pageResized_ && _casting) {
+    [self restartAt:sizer_.live()];
+  }
+  pageResized_ = NO;
+}
+
+- (void)restartAt:(std::pair<int, int>)box {
+  maxW_ = box.first;
+  maxH_ = box.second;
+  [dt_ send:@"Page.stopScreencast" params:nil];
+  [self sendStart];
+}
+
+- (void)beginCast {
+  std::pair<int, int> box = sizer_.live();
+  maxW_ = box.first;
+  maxH_ = box.second;
   _casting = YES;
   castGen_++;
-  PBHCastRun *r = [PBHCastRun new];
-  r.label = self.label;
-  // Weak both ways: a screencast or run dropped without a stop is freed (the encoder holds this block).
-  __weak PBHScreencast *weak = self;
-  __weak PBHCastRun *wr = r;
-  r->encoder = [[PBHEncoder alloc] initWithBitrate:self.bitrate
-                                               fps:60
-                                         maxPixels:0
-                                            output:^(NSData *avcc, PBHFrameInfo info) {
-                                              PBHCastRun *run = wr;
-                                              if (!run) return;
-                                              [run encoded:avcc info:info];
-                                              PBHScreencast *s = weak;
-                                              if (s && s->cur_ == run) [s countEncoded:avcc info:info];
-                                            }];
-  cur_ = r;
-  ticks_ = 0;
+  pageResized_ = NO;
   sec_.reset();
-  r->run.reset();
+  __weak PBHScreencast *weak = self;
   ticker_ = [NSTimer scheduledTimerWithTimeInterval:1.0
                                             repeats:YES
                                               block:^(NSTimer *) {
@@ -209,23 +268,147 @@ static std::atomic<NSInteger> gLiveCasts{0};
   [self sendStart];
 }
 
-- (void)resize:(NSSize)px {
-  if (!_casting || NSEqualSizes(px, px_)) return;
+- (void)endCast {
+  _casting = NO;
+  castGen_++;
+  restartGen_++;
+  pageResized_ = NO;
+  [ticker_ invalidate];
+  ticker_ = nil;
+  [dt_ send:@"Page.stopScreencast" params:nil];
+  // Nothing of this cast may reach the next one: a decode in flight is dropped by castGen_, and the frame waiting for
+  // its encode slot goes.
+  dirty_ = NO;
+  pending_ = nil;
+  if (frame_) CVPixelBufferRelease(frame_);
+  frame_ = NULL;
+  PBHLogNS(@"cast %@ stopped (no session left)", self.label);
+}
+
+#pragma mark The op's run
+
+- (void)startWithPixels:(NSSize)px maxW:(int)maxW maxH:(int)maxH {
   px_ = px;
-  uint64_t gen = ++restartGen_;
-  __weak PBHScreencast *weak = self;
-  // Debounced: a live resize sends many sizes.
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    PBHScreencast *s = weak;
-    if (!s || !s->_casting || s->restartGen_ != gen) return;
-    [s startWithPixels:s->px_ maxW:s->maxW_ maxH:s->maxH_];
-  });
+  opBox_ = {std::max(1, maxW), std::max(1, maxH)};
+  BOOL fresh = !cur_;
+  if (fresh) {
+    PBHCastRun *r = [PBHCastRun new];
+    r.label = self.label;
+    // Weak both ways: a screencast or run dropped without a stop is freed (the encoder holds this block).
+    __weak PBHScreencast *weak = self;
+    __weak PBHCastRun *wr = r;
+    r->session = [[PBHMediaSession alloc] initWithSid:@"op"
+                                              bitrate:self.bitrate
+                                                  fps:60
+                                            maxPixels:0
+                                               output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
+                                                 PBHCastRun *run = wr;
+                                                 if (!run) return;
+                                                 [run encoded:avcc info:info];
+                                                 PBHScreencast *s = weak;
+                                                 if (s && s->cur_ == run) [s countEncoded:avcc info:info];
+                                               }];
+    r->run.reset();
+    cur_ = r;
+  }
+  cur_->maxW = opBox_.first;
+  cur_->maxH = opBox_.second;
+  BOOL was = _casting;
+  // The op asking again restarts the cast at once (as before #317) only while no media session watches it; with
+  // viewers only a changed cast box restarts it (at once), never the same box.
+  [self updateCast:YES restartSame:sessions_.count == 0];
+  // A still page sends no new frame: the run starts from the latest one.
+  if (fresh && was && frame_) [cur_->session encode:frame_];
+}
+
+- (void)resize:(NSSize)px {
+  if (NSEqualSizes(px, px_)) return;
+  px_ = px;
+  if (!_casting) return;
+  pageResized_ = YES;
+  std::pair<int, int> box = pbh::CastBox([self budgets], opBox_, px_.width, px_.height);
+  if (sizer_.Update(box) == pbh::CastSizer::Act::Stop) {  // cannot happen (a box is wanted while casting); be safe
+    [self endCast];
+    return;
+  }
+  [self scheduleRestart];
 }
 
 - (void)requestKeyframe {
   if (!cur_) return;
-  [cur_->encoder requestKeyframe];
+  [cur_->session requestKeyframe];
   PBHLogNS(@"cast %@ keyframe requested", self.label);
+}
+
+#pragma mark Media sessions
+
+- (NSUInteger)sessionCount {
+  return sessions_.count;
+}
+
+- (PBHMediaSession *)sessionNamed:(NSString *)sid {
+  return sid ? sessions_[sid] : nil;
+}
+
+- (void)addSession:(PBHMediaSession *)session pagePixels:(NSSize)px {
+  if (!session.sid) return;
+  if (px.width > 0 && px.height > 0) px_ = px;
+  PBHMediaSession *old = sessions_[session.sid];
+  if (old && old != session) [old invalidate];
+  sessions_[session.sid] = session;
+  BOOL was = _casting;
+  [self updateCast:NO];
+  if (was && frame_) [session encode:frame_];
+  PBHLogNS(@"cast %@ session %@ added (%lu, budget %d px)", self.label, session.sid, (unsigned long)sessions_.count,
+           session.maxPixels);
+}
+
+- (BOOL)removeSession:(NSString *)sid {
+  PBHMediaSession *s = sid ? sessions_[sid] : nil;
+  if (!s) return NO;
+  [s invalidate];
+  [sessions_ removeObjectForKey:sid];
+  [self updateCast:NO];
+  PBHLogNS(@"cast %@ session %@ removed (%lu left)", self.label, sid, (unsigned long)sessions_.count);
+  return YES;
+}
+
+// Paced like the fan-out (one frame per 1/60 s per session): control lines (keyframe/refresh/hold release) never push
+// a session past the encode limit. Too soon = one deferred re-encode at the session's next slot, skipped when a fan-out
+// frame reached the session first (it carried the request).
+- (BOOL)encodeLatestFor:(NSString *)sid {
+  PBHMediaSession *s = [self sessionNamed:sid];
+  if (!s || !frame_ || !_casting) return NO;
+  CFTimeInterval now = CACurrentMediaTime(), wait = s.lastEncodeAt + 1.0 / 60 - now;
+  if (wait <= 0) {
+    [s encode:frame_];
+    return YES;
+  }
+  if (s.latestPending) return YES;
+  s.latestPending = YES;
+  __weak PBHScreencast *weak = self;
+  __weak PBHMediaSession *ws = s;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    PBHScreencast *c = weak;
+    PBHMediaSession *m = ws;
+    if (!m) return;
+    m.latestPending = NO;
+    if (!c || c->sessions_[m.sid] != m || !c->frame_ || !c->_casting || m.lastEncodeAt > now) return;
+    [m encode:c->frame_];
+  });
+  return YES;
+}
+
+- (void)stopAll {
+  for (PBHMediaSession *s in sessions_.allValues) [s invalidate];
+  [sessions_ removeAllObjects];
+  if (cur_) {
+    [cur_->session invalidate];
+    cur_ = nil;
+  }
+  opBox_ = {0, 0};
+  if (_casting) [self endCast];
+  sizer_.Reset();
 }
 
 #pragma mark Frames
@@ -235,13 +418,13 @@ static std::atomic<NSInteger> gLiveCasts{0};
 - (void)ack:(NSNumber *)sid {
   CFTimeInterval now = CACurrentMediaTime(), at = std::max(now, lastAck_ + 1.0 / 60);
   lastAck_ = at;
-  PBHDevTools *dt = dt_;
+  id<PBHCastChannel> dt = dt_;
   // Never sent from here, even when due now: this runs inside CEF's DevTools observer callback, and sending from it
   // re-enters Chromium's observer list (logged as an observer_list.h reentrancy check failure).
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(std::max(0.0, at - now) * NSEC_PER_SEC)),
                  dispatch_get_main_queue(), ^{
-                   // Even if the screencast stopped since: Chromium counts unacked frames across a stop, and a
-                   // restarted screencast would wait on them.
+                   // Even if the screencast stopped since (kept from the spike; measured #317 review: skipping these
+                   // acks did not stall a restarted cast, so harmless either way).
                    [dt send:@"Page.screencastFrameAck" params:@{@"sessionId" : sid}];
                  });
 }
@@ -250,7 +433,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
   if (NSNumber *sid = sessionIdOf(raw)) [self ack:sid];
   if (!_casting) return;
   sec_.captured++;
-  cur_->run.captured++;
+  if (cur_) cur_->run.captured++;
   [self submit:raw];
 }
 
@@ -289,7 +472,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
           [s decoded:pb ms:took lag:lag bytes:bytes];
         } else {
           s->sec_.decodeErrors++;
-          s->cur_->run.decodeErrors++;
+          if (s->cur_) s->cur_->run.decodeErrors++;
         }
       }
       if (pb) CVPixelBufferRelease(pb);
@@ -337,7 +520,7 @@ static std::atomic<NSInteger> gLiveCasts{0};
   }
   CVPixelBufferLockBaseAddress(pb, 0);
   static CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef ctx = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(pb), w, h, 8, CVPixelBufferGetBytesPerRow(pb), cs,
+  CGContextRef ctx = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(pb), (size_t)w, (size_t)h, 8, CVPixelBufferGetBytesPerRow(pb), cs,
                                            (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little);
   if (ctx) {
     CGContextSetBlendMode(ctx, kCGBlendModeCopy);
@@ -359,10 +542,11 @@ static std::atomic<NSInteger> gLiveCasts{0};
   frame_ = CVPixelBufferRetain(pb);
   frameW_ = (int)CVPixelBufferGetWidth(pb);
   frameH_ = (int)CVPixelBufferGetHeight(pb);
-  for (Tally *t : {&sec_, &cur_->run}) {
+  for (Tally *t : {&sec_, cur_ ? &cur_->run : nullptr}) {
+    if (!t) continue;
     t->decoded++;
     t->decodeMs += ms;
-    t->jpegBytes += bytes;
+    t->jpegBytes += (double)bytes;
     if (lag >= 0) t->addLag(lag);
   }
   [self frameReady];
@@ -388,18 +572,20 @@ static std::atomic<NSInteger> gLiveCasts{0};
   });
 }
 
+// One decoded frame, every session's encoder (a held one only marks itself dirty).
 - (void)encode {
-  if (!frame_ || !cur_) return;
+  if (!frame_ || !_casting) return;
   dirty_ = NO;
   lastEncode_ = CACurrentMediaTime();
-  [cur_->encoder encodePixelBuffer:frame_];
+  for (PBHMediaSession *s in sessions_.allValues) [s encode:frame_];
+  if (cur_) [cur_->session encode:frame_];
 }
 
 // The current second's share of an encoded frame (the run counts its own), then the frame to its consumer.
 - (void)countEncoded:(NSData *)avcc info:(PBHFrameInfo)info {
   sec_.encoded++;
-  sec_.encodeMs += (info.encodedMicros - info.ptsMicros) / 1000.0;
-  sec_.encodedBytes += avcc.length;
+  sec_.encodeMs += (double)(info.encodedMicros - info.ptsMicros) / 1000.0;
+  sec_.encodedBytes += (double)avcc.length;
   if (info.keyframe) sec_.keyframes++;
   if (self.onFrame) self.onFrame(avcc, info);
 }
@@ -438,57 +624,48 @@ static NSDictionary *row(Tally &t, double secs, double cpu) {
 }
 
 - (void)tick {
+  if (!_casting) return;
   PBHCastRun *r = cur_;
-  if (!_casting || !r) return;
   double secs = CACurrentMediaTime() - sec_.since;
   NSDictionary *x = row(sec_, secs, cpuSeconds() - sec_.cpu0);
-  PBHLogNS(@"cast %@ t=%d cap=%@ dec=%@ enc=%@ jpeg=%@B decode=%@ms f2pb p50=%@ p99=%@ms encode=%@ms kbps=%@ cpu=%@%% "
+  // Per-second diagnostics only while the `screencast` op runs (a viewer's cast would log every second for hours).
+  if (r) PBHLogNS(@"cast %@ t=%d cap=%@ dec=%@ enc=%@ jpeg=%@B decode=%@ms f2pb p50=%@ p99=%@ms encode=%@ms kbps=%@ cpu=%@%% "
            @"frame=%dx%d enc=%dx%d key=%@",
-           r.label, ticks_ + 1, x[@"captured_fps"], x[@"decoded_fps"], x[@"delivered_fps"], x[@"jpeg_bytes_avg"],
+           self.label, r ? r->ticks + 1 : 0, x[@"captured_fps"], x[@"decoded_fps"], x[@"delivered_fps"], x[@"jpeg_bytes_avg"],
            x[@"decode_ms_avg"], x[@"f2pb_ms_p50"], x[@"f2pb_ms_p99"], x[@"encode_ms_avg"], x[@"bitrate_kbps"],
-           x[@"cpu_pct_one_core"], frameW_, frameH_, r->encW, r->encH, x[@"keyframes"]);
-  if (sec_.decodeErrors) PBHLogNS(@"cast %@ %d frames failed to decode in the last second", r.label, sec_.decodeErrors);
+           x[@"cpu_pct_one_core"], frameW_, frameH_, r ? r->encW : 0, r ? r->encH : 0, x[@"keyframes"]);
+  if (sec_.decodeErrors) PBHLogNS(@"cast %@ %d frames failed to decode in the last second", self.label, sec_.decodeErrors);
   sec_.reset();
   // The first second (screencast and encoder start-up) is left out of the run's summary.
-  if (++ticks_ == 1) r->run.reset();
+  if (r && ++r->ticks == 1) r->run.reset();
 }
 
 - (void)stop:(void (^)(NSDictionary *summary))done {
-  if (!_casting) {
+  PBHCastRun *r = cur_;
+  if (!r) {
     if (done) done(@{});
     return;
   }
-  _casting = NO;
-  castGen_++;
-  restartGen_++;
-  [ticker_ invalidate];
-  ticker_ = nil;
-  [dt_ send:@"Page.stopScreencast" params:nil];
-  // Nothing of this cast may reach the next one: a decode in flight is dropped by castGen_, and the frame waiting for
-  // its encode slot goes.
-  dirty_ = NO;
-  pending_ = nil;
-  if (frame_) CVPixelBufferRelease(frame_);
-  frame_ = NULL;
   // Everything the summary reads is taken now: a start handled before the block below runs starts a new run.
-  PBHCastRun *r = cur_;
   cur_ = nil;
+  opBox_ = {0, 0};
   double secs = CACurrentMediaTime() - r->run.since, cpu = cpuSeconds() - r->run.cpu0;
   NSString *frameSize = [NSString stringWithFormat:@"%dx%d", jpegW_, jpegH_];
-  NSString *limit = [NSString stringWithFormat:@"%dx%d", maxW_, maxH_];
+  NSString *limit = [NSString stringWithFormat:@"%dx%d", r->maxW, r->maxH];
   int bitrate = self.bitrate;
+  BOOL ltr = r->session.ltrEnabled;
   // Frames in flight come out first: their output is queued on main ahead of the block below (and lands in r, held by
   // the block).
-  [r->encoder invalidate];
+  [r->session finish];
+  [self updateCast:NO];  // the last user: the cast stops; else it goes on at the media sessions' box
   dispatch_async(dispatch_get_main_queue(), ^{
     NSMutableDictionary *sum = [row(r->run, secs, cpu) mutableCopy];
     sum[@"label"] = r.label;
     sum[@"frame_size"] = frameSize;
     sum[@"encoded_size"] = [NSString stringWithFormat:@"%dx%d", r->encW, r->encH];
     sum[@"limit"] = limit;
-    sum[@"ltr"] = @(r->encoder.ltrEnabled);
+    sum[@"ltr"] = @(ltr);
     sum[@"bitrate_target_kbps"] = @(bitrate / 1000);
-    r->encoder = nil;
     PBHLogNS(@"cast %@ stopped: %@ fps captured, %@ delivered, f2pb p50 %@ ms, cpu %@%%, %@ kbps, %@ frames encoded, %@ "
              @"decode errors",
              r.label, sum[@"captured_fps"], sum[@"delivered_fps"], sum[@"f2pb_ms_p50"], sum[@"cpu_pct_one_core"],

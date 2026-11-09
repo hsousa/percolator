@@ -77,10 +77,18 @@ enum BrowserLayerPlan {
     }
 }
 
-/// Which browser tab view a tab gets (#323): the daemon's host on this Mac only when opted in (`browserHostView` user
-/// default; `-browserHostView YES` launch args in UI tests); else the WKWebView tab until #320.
+/// Which browser tab view a tab gets: with the browser host opted in (`browserHostView` user default; `-browserHostView
+/// YES` launch args in UI tests) This Mac's tabs show the host's page itself (#323) and a remote host's tabs its video
+/// (#317); off, every tab is the WKWebView tab (until #320).
 enum BrowserBackend {
+    enum Kind: Equatable { case webView, localHost, remoteMedia }
+
     static let defaultsKey = "browserHostView"
 
-    static func usesHost(isLocal: Bool, enabled: Bool) -> Bool { isLocal && enabled }
+    static func kind(isLocal: Bool, enabled: Bool) -> Kind {
+        guard enabled else { return .webView }
+        return isLocal ? .localHost : .remoteMedia
+    }
+
+    static func usesHost(isLocal: Bool, enabled: Bool) -> Bool { kind(isLocal: isLocal, enabled: enabled) == .localHost }
 }

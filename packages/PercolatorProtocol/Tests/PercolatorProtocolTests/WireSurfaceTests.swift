@@ -56,6 +56,8 @@ import Testing
         case .browserControl: "browser.control"
         case .browserViewerAttach: "browser.viewer.attach"
         case .browserNativeAnswer: "browser.native.answer"
+        case .browserMediaAttach: "browser.media.attach"
+        case .browserMediaDetach: "browser.media.detach"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -173,6 +175,8 @@ import Testing
         case .simulatorTab: "simulatorTab"
         case .simulatorUITree: "simulatorUITree"
         case .browserViewport: "browserViewport"
+        case .browserMedia: "browserMedia"
+        case .browserSelection: "browserSelection"
         case .accepted: "accepted"
         case .conversation: "conversation"
         case .history: "history"
@@ -243,6 +247,7 @@ import Testing
         case .simulator: "simulator"
         case .notification: "notification"
         case .portClosed: "portClosed"
+        case .browserMediaEnded: "browser.media.ended"
         }
     }
 
@@ -432,6 +437,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         73: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        74: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -494,6 +501,7 @@ import Testing
         71: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         72: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         73: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        74: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -525,6 +533,7 @@ import Testing
         71: ["mac", "ios", "cli", "test", "tool"],
         72: ["mac", "ios", "cli", "test", "tool"],
         73: ["mac", "ios", "cli", "test", "tool"],
+        74: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     /// How `PercolatorJSON` encodes `Date(timeIntervalSince1970: 0.25)`; pinned from version 57 (earlier versions wrote
@@ -547,6 +556,7 @@ import Testing
         71: "1970-01-01T00:00:00.250Z",
         72: "1970-01-01T00:00:00.250Z",
         73: "1970-01-01T00:00:00.250Z",
+        74: "1970-01-01T00:00:00.250Z",
     ]
 
     @Test func currentVersionMatchesItsPinnedDateEncoding() throws {
@@ -582,6 +592,7 @@ import Testing
         71: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         72: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         73: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
+        74: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -721,6 +732,8 @@ import Testing
             .simulatorFold(SimulatorFoldParams(sessionID: session.id, udid: "U", angle: 90)),
             .browserViewerAttach(BrowserViewerAttachParams(tabID: browserTab, attached: true)),
             .browserNativeAnswer(BrowserNativeAnswerParams(tabID: browserTab, id: 1, answer: .index(0))),
+            .browserMediaAttach(BrowserMediaAttachParams(tabID: browserTab, maxPixels: 4096, maxFps: 30, codecs: [.h264])),
+            .browserMediaDetach(BrowserMediaDetachParams(tabID: browserTab)),
         ]
     }
 
@@ -750,6 +763,8 @@ import Testing
             .simulatorTab(simulatorTab),
             .simulatorUITree(SimulatorUITree(width: 1, height: 2, elements: [])),
             .browserViewport(BrowserViewport(w: 800, h: 600, scale: 2)),
+            .browserMedia(BrowserMediaAttached(streamID: SimulatorWire.streamFlag | 1, epoch: 1)),
+            .browserSelection(BrowserSelection(text: "")),
             .accepted,
             .conversation(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0)),
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
@@ -808,6 +823,7 @@ import Testing
             .simulator(SimulatorState(sessionID: session.id, devices: [], attached: [])),
             .portClosed(PortClosed(streamID: 0x8000_0001, reason: .eof)),
             .notification(NotificationsWireTests.sample),
+            .browserMediaEnded(BrowserMediaEnded(tabID: browserTab, streamID: SimulatorWire.streamFlag | 1, reason: .detached)),
         ]
     }
 
@@ -959,6 +975,10 @@ import Testing
         73: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
              "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "browserViewport", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        74: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree",
+             "browserViewport", "browserMedia", "browserSelection", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -1043,6 +1063,8 @@ import Testing
              "host.settings", "browser.tabState", "browser.viewer"],
         73: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
              "host.settings", "browser.tabState", "browser.viewer"],
+        74: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
+             "host.settings", "browser.tabState", "browser.viewer"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -1118,6 +1140,7 @@ import Testing
         71: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "portClosed", "notification"],
         72: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "portClosed", "notification"],
         73: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "portClosed", "notification"],
+        74: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "portClosed", "notification", "browser.media.ended"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1177,6 +1200,7 @@ import Testing
         71: [96, 96, 96],
         72: [96, 96, 96],
         73: [96, 96, 96],
+        74: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1235,6 +1259,7 @@ import Testing
         71: ["expired": 1, "used": 2, "invalid": 3],
         72: ["expired": 1, "used": 2, "invalid": 3],
         73: ["expired": 1, "used": 2, "invalid": 3],
+        74: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1355,6 +1380,7 @@ import Testing
         71: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         72: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         73: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
+        74: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1454,5 +1480,6 @@ extension WireSurfaceTests {
         71: [64, 96, 96],
         72: [64, 96, 96],
         73: [64, 96, 96],
+        74: [64, 96, 96],
     ]
 }

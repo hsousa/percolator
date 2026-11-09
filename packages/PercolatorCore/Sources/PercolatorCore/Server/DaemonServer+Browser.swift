@@ -21,6 +21,8 @@ extension Request {
         case .browserGeometry(let params): .tab(params.tabID)
         case .browserInput(let params): .tab(params.tabID)
         case .browserZoom(let params): .tab(params.tabID)
+        case .browserMediaAttach(let params): .tab(params.tabID)
+        case .browserMediaDetach(let params): .tab(params.tabID)
         default: nil
         }
     }
@@ -38,7 +40,8 @@ extension DaemonServer {
     /// Why a `browser.*` request is refused before it runs, or nil. Fails closed: one naming no target is
     /// `invalidRequest` for every connection. A remote connection needs the topic of the session it names, or of the
     /// session holding its tab (unknown tab `notFound`; no resolver `invalidRequest`). Native UI requests (#344) are
-    /// `invalidRequest` for a remote connection whatever its topics.
+    /// `invalidRequest` for a remote connection whatever its topics, and so is a `browser.input` with `args` or without
+    /// `remote` (#317).
     static func browserRefusal(
         _ request: Request, sessions: (any SessionResolving)?, kind: ConnectionKind, topics: Set<SessionID>
     ) async -> ProtocolError? {
@@ -60,6 +63,12 @@ extension DaemonServer {
             }
             owner = found
         }
-        return topics.contains(owner) ? nil : notSubscribed(owner)
+        guard topics.contains(owner) else { return notSubscribed(owner) }
+        // #317: a remote viewer's input is fractional (`remote`), never the host's raw `input` args (checked after the
+        // topic: an unknown or foreign tab answers as for every other request).
+        if case .browserInput(let params) = request, !params.args.isEmpty || params.remote == nil {
+            return ProtocolError(code: .invalidRequest, message: "Remote viewers send remote input (browser.input remote), not args")
+        }
+        return nil
     }
 }

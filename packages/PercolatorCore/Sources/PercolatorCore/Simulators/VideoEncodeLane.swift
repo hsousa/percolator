@@ -180,7 +180,7 @@ actor VideoEncodeLane {
     }
 
     private func apply(connection: UUID, message: SimulatorLaneMessage, streamID: UInt32, send: @escaping LaneSend) async {
-        guard case let .start(version, epoch, maxLongSide, codecPrefs) = message else { return }
+        guard case let .start(version, epoch, maxLongSide, codecPrefs, _) = message else { return }
         guard version == SimulatorLaneMessage.laneVersion, !codecPrefs.isEmpty else {
             LaneDelivery.stop(.unsupported, streamID: streamID, via: send)
             return

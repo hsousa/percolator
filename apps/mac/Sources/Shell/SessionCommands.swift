@@ -1,3 +1,4 @@
+import PercolatorClient
 import SwiftUI
 
 struct SessionCommands: Commands {
@@ -8,7 +9,12 @@ struct SessionCommands: Commands {
 
     /// Nil when no window is focused. Acts on the host the focused window shows.
     private var actions: SceneActions? {
-        scene.map { SceneActions(scene: $0, store: app.shownScope(for: $0.selectedHost).store) }
+        scene.map { scene in
+            let scope = app.shownScope(for: scene.selectedHost)
+            return SceneActions(scene: scene, store: scope.store, isRemote: scope.ref != .local) { [app] url in
+                if !app.options.isUITesting { NSWorkspace.shared.open(url) }
+            }
+        }
     }
 
     /// A browser tab has keyboard focus in the focused window.
@@ -60,23 +66,23 @@ struct SessionCommands: Commands {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(actions?.hasSession != true)
             Divider()
-            Button("Open Location") { actions?.focusedPage?.focusAddress() }
+            Button("Open Location") { actions?.openLocation() }
                 .keyboardShortcut("l")
                 .disabled(!browserFocused)
-            Button("Reload Page") { actions?.focusedPage?.reload() }
+            Button("Reload Page") { actions?.reloadPage() }
                 .keyboardShortcut("r")
                 .disabled(!browserFocused)
-            Button("Copy Page URL") { actions?.focusedPage?.copyURL() }
+            Button("Copy Page URL") { actions?.copyPageURL() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!browserFocused)
-            Button("Open Page in Default Browser") { actions?.focusedPage?.openInDefaultBrowser() }
+            Button("Open Page in Default Browser") { actions?.openPageInDefaultBrowser() }
                 .keyboardShortcut("o", modifiers: [.command, .option])
-                .disabled(!browserFocused)
+                .disabled(actions?.canOpenPageExternally != true)
             Toggle("Web Inspector", isOn: Binding(
                 get: { actions?.focusedPage?.isInspectorShown ?? false }, set: { _ in actions?.focusedPage?.toggleInspector() }
             ))
                 .keyboardShortcut("i", modifiers: [.command, .option])
-                .disabled(!browserFocused)
+                .disabled(actions?.canInspectPage != true)
             Divider()
             Button("Toggle Bottom Panel") { actions?.toggleBottom() }
                 .keyboardShortcut("j")

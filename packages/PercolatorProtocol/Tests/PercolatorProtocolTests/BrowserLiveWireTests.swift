@@ -115,7 +115,7 @@ import Testing
             #"{"id":1,"method":"browser.geometry","params":{"tabID":"h:b","w":"8","h":6},"type":"req"}"#,
             #"{"id":1,"method":"browser.geometry","params":{"tabID":"h:b","w":8.5,"h":6},"type":"req"}"#,
             #"{"id":1,"method":"browser.input","params":{"tabID":"h:b","args":{"x":1}},"type":"req"}"#,
-            #"{"id":1,"method":"browser.input","params":{"tabID":"h:b"},"type":"req"}"#,
+            #"{"id":1,"method":"browser.input","params":{"tabID":"h:b","remote":{"kind":"nope"}},"type":"req"}"#,
             #"{"id":1,"method":"browser.zoom","params":{"tabID":"h:b","level":"1"},"type":"req"}"#,
         ]
         for text in bad {

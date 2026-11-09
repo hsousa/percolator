@@ -22,6 +22,8 @@
 //   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code},
 //   menu, file, permission, native.cancelled (#344) (+ PageClient's popup, dialog, download.cancelled).
 // Ops naming a tab whose browser does not exist yet (CreateBrowser is asynchronous) wait for it, in order.
+// Media (#317, HandleMedia): control lines from the media connection drive per-viewer PBHMediaSessions on the tab's
+// PBHScreencast (screencast.h: one cast fanned out); records go out through MediaSink (EncodeMediaRecord).
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -49,6 +51,7 @@
 #include "page_rules.h"
 #include "policy.h"
 #include "rate_limiter.h"
+#include "remote_input.h"
 #import "shadow_window.h"
 #import "select_hook.h"
 #import "window_guard.h"
@@ -576,7 +579,8 @@ struct Tab final : PageObserver {
 
 class TabManagerImpl final : public TabManager {
  public:
-  TabManagerImpl(EventSink* sink, double native_timeout) : sink_(sink), broker_(native_timeout) {
+  TabManagerImpl(EventSink* sink, double native_timeout, MediaSink* media)
+      : sink_(sink), media_(media), broker_(native_timeout) {
     gManager = this;
     // Displays added, removed or moved: parked windows must stay off all of them.
     screens_ = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
@@ -633,10 +637,14 @@ class TabManagerImpl final : public TabManager {
     if (it == tabs_.end()) return reply(OpReply::Error(kCodeUnknownTab, "no tab " + req.tab));
     Tab* t = it->second.get();
     const StringMap& a = req.args;
+    // #317 remote viewer input: a person's input, so before (and never part of) the agent-control rule below; the tab
+    // origin is left as it is.
+    if (req.op == "remoteinput") return RemoteInputOp(t, a, std::move(reply));
     // An agent drives the page over cdp: Agent from now on, whatever the call (refused, malformed, queued).
     if (GivesAgentControl(req.op)) t->client->AgentControl();
     if (req.op == "tab.destroy") {
       Log("tab %s: destroy", t->id.c_str());
+      EndTabMedia(t);
       std::unique_ptr<Tab> owned = std::move(it->second);
       tabs_.erase(it);
       Tab* raw = owned.get();
@@ -681,6 +689,7 @@ class TabManagerImpl final : public TabManager {
     std::vector<Tab*> all;
     for (auto& [id, t] : tabs_) all.push_back(t.get());
     for (auto& [raw, t] : closing_) all.push_back(raw);
+    for (Tab* t : all) EndTabMedia(t);
     for (auto& [id, t] : tabs_) closing_[t.get()] = std::move(t);
     tabs_.clear();
     for (Tab* t : all) t->Close();
@@ -693,6 +702,7 @@ class TabManagerImpl final : public TabManager {
             {"closing", std::to_string(closing_.size())},
             {"devtools", std::to_string(static_cast<long>(PBHDevTools.liveCount))},
             {"screencasts", std::to_string(static_cast<long>(PBHScreencast.liveCount))},
+            {"media_sessions", std::to_string(static_cast<long>(PBHMediaSession.liveCount))},
             {"resources_blocked", std::to_string(blocked)},
             {"cdp_audited", std::to_string(cdp_audited_)},
             {"cdp_rate_limited", std::to_string(cdp_rate_limited_)},
@@ -710,6 +720,7 @@ class TabManagerImpl final : public TabManager {
       // Closed without tab.destroy (cannot happen with our clients: Chromium closes only on request). Forget it.
       for (auto i = tabs_.begin(); i != tabs_.end(); ++i) {
         if (i->second.get() == t) {
+          EndTabMedia(t);  // still live under its id (a destroyed tab's id may already name a new tab: not there)
           closing_[t] = std::move(i->second);
           tabs_.erase(i);
           break;
@@ -726,6 +737,234 @@ class TabManagerImpl final : public TabManager {
     });
   }
 
+#pragma mark Media (#317)
+
+  void HandleMedia(const MediaControl& c) override {
+    if (quitting_) return;
+    if (c.kind == MediaControl::Kind::Encode) return MediaEncode(c);
+    if (c.kind == MediaControl::Kind::Stop) {
+      std::string tab;
+      if (!sids_.End(c.sid, &tab)) {
+        Log("media: stop for unknown sid %s ignored", c.sid.c_str());
+        return;
+      }
+      pending_media_.erase(c.sid);
+      if (Tab* t = FindTab(tab)) [t->cast removeSession:NS(c.sid)];
+      media_->Forget(c.sid);  // retired: this sid never sends again on this connection
+      return;
+    }
+    const std::string* tab = sids_.TabOf(c.sid);
+    auto pending = pending_media_.find(c.sid);
+    if (tab && pending != pending_media_.end()) {
+      // Waiting for its tab's page: rate and hold apply when it starts (it starts with a keyframe anyway).
+      if (c.kind == MediaControl::Kind::Rate) {
+        pending->second.c.bitrate = c.bitrate;
+        pending->second.c.fps = c.fps;
+      } else if (c.kind == MediaControl::Kind::Hold) {
+        pending->second.held = c.on;
+      }
+      return;
+    }
+    Tab* t = tab ? FindTab(*tab) : nullptr;
+    NSString* sid = NS(c.sid);
+    PBHMediaSession* s = t ? [t->cast sessionNamed:sid] : nil;
+    if (!s) {
+      Log("media: op for unknown sid %s ignored", c.sid.c_str());
+      return;
+    }
+    switch (c.kind) {
+      case MediaControl::Kind::Rate:
+        [s setRate:static_cast<int>(c.bitrate) fps:static_cast<int>(c.fps)];
+        break;
+      case MediaControl::Kind::Keyframe:
+        [s requestKeyframe];
+        [t->cast encodeLatestFor:sid];  // a still page sends no new frame
+        break;
+      case MediaControl::Kind::Refresh:
+        [s requestRefresh];
+        [t->cast encodeLatestFor:sid];
+        break;
+      case MediaControl::Kind::Ltr: {
+        NSMutableArray<NSNumber*>* tokens = [NSMutableArray arrayWithCapacity:c.tokens.size()];
+        for (uint64_t v : c.tokens) [tokens addObject:@(v)];
+        [s acknowledgeLTR:tokens];
+        break;
+      }
+      case MediaControl::Kind::Hold:
+        s.held = c.on;
+        if (!c.on && s.dirty) [t->cast encodeLatestFor:sid];  // frames came while held: the latest now
+        break;
+      case MediaControl::Kind::Encode:
+      case MediaControl::Kind::Stop:
+        break;
+    }
+  }
+
+  void MediaLost() override {
+    pending_media_.clear();
+    std::vector<std::pair<std::string, std::string>> all = sids_.Lost();
+    for (const auto& [sid, tab] : all) {
+      if (Tab* t = FindTab(tab)) [t->cast removeSession:NS(sid)];
+    }
+    if (!all.empty()) Log("media: connection lost, %zu sessions ended", all.size());
+  }
+
+  // Tab destroyed / closed / crashed / quit: each of its sessions gets an ended record, then goes (cast stops).
+  void EndTabMedia(Tab* t) {
+    for (const std::string& sid : sids_.EndTab(t->id)) {
+      pending_media_.erase(sid);
+      [t->cast removeSession:NS(sid)];
+      SendEnded(sid, kMediaEndedTabClosed);
+    }
+  }
+
+  // An encoded frame of a live session -> one record. The session is current (an invalidated one never calls).
+  void SendFrame(const std::string& sid, NSData* avcc, const PBHFrameInfo& info) {
+    MediaRecord r;
+    r.sid = sid;
+    r.flags = static_cast<uint8_t>((info.keyframe ? kMediaKeyframe : 0) | (info.refresh ? kMediaRefresh : 0));
+    r.pts_us = info.ptsMicros;
+    r.w = static_cast<uint16_t>(std::clamp(info.width, 0, 65535));
+    r.h = static_cast<uint16_t>(std::clamp(info.height, 0, 65535));
+    r.ltr = info.ltr;
+    std::optional<std::string> rec =
+        EncodeMediaRecord(r, std::string_view(static_cast<const char*>(avcc.bytes), avcc.length));
+    PBHMediaSession* s = SessionFor(sid);
+    if (!rec) {
+      Log("media: %s frame of %lu bytes over the record limit dropped", sid.c_str(), static_cast<unsigned long>(avcc.length));
+      // A keyframe asked again would be as big: a keyframe over the limit halves the session's pixel budget (the
+      // encoder restarts smaller, as a keyframe); a P frame asks a keyframe.
+      if (info.keyframe) {
+        s.maxPixels = static_cast<int>(ShrunkMediaBudget(info.width, info.height));
+      } else {
+        [s requestKeyframe];
+      }
+      return;
+    }
+    if (media_->Send(sid, std::move(*rec), info.keyframe) == MediaSink::Result::Lost) [s requestKeyframe];
+  }
+
+ private:
+  struct PendingMedia {
+    MediaControl c;
+    bool held = false;
+    uint64_t gen = 0;
+  };
+
+  Tab* FindTab(const std::string& id) {
+    auto it = tabs_.find(id);
+    return it == tabs_.end() ? nullptr : it->second.get();
+  }
+
+  PBHMediaSession* SessionFor(const std::string& sid) {
+    const std::string* tab = sids_.TabOf(sid);
+    Tab* t = tab ? FindTab(*tab) : nullptr;
+    return t ? [t->cast sessionNamed:NS(sid)] : nil;
+  }
+
+  void SendEnded(const std::string& sid, const std::string& why) {
+    MediaRecord r;
+    r.sid = sid;
+    r.flags = kMediaEnded;
+    std::optional<std::string> rec = EncodeMediaRecord(r, why);
+    // keyframe: admitted on a lost sid too (the daemon must learn the session ended).
+    if (rec && media_->Send(sid, std::move(*rec), true) != MediaSink::Result::Queued) {
+      Log("media: ended record for %s (%s) not queued", sid.c_str(), why.c_str());
+    }
+    Log("media: session %s ended (%s)", sid.c_str(), why.c_str());
+  }
+
+  void MediaEncode(const MediaControl& c) {
+    std::string old;
+    uint64_t gen = 0;
+    MediaSids::Verdict verdict = sids_.Encode(c.sid, c.tab, &old, &gen);
+    switch (verdict) {
+      case MediaSids::Verdict::Retired:
+        Log("media: encode reuses retired sid %s, refused", c.sid.c_str());
+        SendEnded(c.sid, kCodeInvalidRequest);
+        return;
+      case MediaSids::Verdict::Full:
+        Log("media: encode %s past %zu sids on this connection, refused", c.sid.c_str(), kMaxMediaSids);
+        SendEnded(c.sid, kCodeInvalidRequest);
+        return;
+      case MediaSids::Verdict::TooMany: {
+        Log("media: encode %s past %zu sessions per tab / %zu in all, refused", c.sid.c_str(), kMaxMediaSessionsPerTab,
+            kMaxMediaSessions);
+        // A live sid that would move onto a full tab: its old session ends too (the daemon learns one ending).
+        std::string ignored;
+        if (!old.empty() && sids_.End(c.sid, &ignored)) {
+          pending_media_.erase(c.sid);
+          if (Tab* o = FindTab(old)) [o->cast removeSession:NS(c.sid)];
+        }
+        SendEnded(c.sid, kCodeInvalidRequest);
+        return;
+      }
+      case MediaSids::Verdict::Replace:
+      case MediaSids::Verdict::Create:
+        break;
+    }
+    Tab* t = FindTab(c.tab);
+    if (verdict == MediaSids::Verdict::Replace) {
+      // Replace = same stream (not forgotten). On the same live tab addSession swaps the session in place (the cast
+      // keeps running, its cached frame feeds the new one); otherwise the old session goes first.
+      pending_media_.erase(c.sid);
+      bool in_place = old == c.tab && t && !t->closing && t->cast;
+      if (!in_place) {
+        if (Tab* o = FindTab(old)) [o->cast removeSession:NS(c.sid)];
+      }
+      Log("media: encode replaces session %s%s", c.sid.c_str(), in_place ? " in place" : "");
+    }
+    std::string ignored;
+    if (!t || t->closing) {
+      sids_.End(c.sid, &ignored);
+      SendEnded(c.sid, kCodeUnknownTab);
+      return;
+    }
+    if (t->cast) return StartSession(t, c, false, gen);
+    if (!t->CanQueue()) {
+      sids_.End(c.sid, &ignored);
+      SendEnded(c.sid, kCodeInvalidRequest);
+      return;
+    }
+    pending_media_[c.sid] = PendingMedia{c, false, gen};
+    std::string sid = c.sid;
+    // Tab::Close drops pending ops without running them; EndTabMedia ends this sid then.
+    t->WhenReady(nullptr, [this, t, sid, gen] {
+      auto p = pending_media_.find(sid);
+      if (p == pending_media_.end() || p->second.gen != gen || !sids_.Current(sid, gen)) return;
+      PendingMedia pm = p->second;
+      pending_media_.erase(p);
+      StartSession(t, pm.c, pm.held, gen);
+    });
+  }
+
+  // The session's encoder failed kPBHMaxEncoderStartFailures starts in a row: it ends (`encoderFailed`, retired).
+  void MediaEncoderFailed(const std::string& sid, uint64_t gen) {
+    std::string tab;
+    if (!sids_.Current(sid, gen) || !sids_.End(sid, &tab)) return;
+    if (Tab* t = FindTab(tab)) [t->cast removeSession:NS(sid)];
+    SendEnded(sid, kMediaEndedEncoderFailed);
+  }
+
+  void StartSession(Tab* t, const MediaControl& c, bool held, uint64_t gen) {
+    std::string sid = c.sid;
+    PBHMediaSession* s = [[PBHMediaSession alloc] initWithSid:NS(sid)
+                                                      bitrate:static_cast<int>(c.bitrate)
+                                                          fps:static_cast<int>(c.fps)
+                                                    maxPixels:static_cast<int>(c.max_pixels)
+                                                       output:^(NSString*, NSData* avcc, PBHFrameInfo info) {
+                                                         if (gManager) gManager->SendFrame(sid, avcc, info);
+                                                       }];
+    s.held = held;
+    s.onFailed = ^{
+      if (gManager) gManager->MediaEncoderFailed(sid, gen);
+    };
+    [t->cast addSession:s pagePixels:t->Pixels()];
+    Log("tab %s: media session %s (%.0f bit/s, %.0f fps, %.0f px)", t->id.c_str(), sid.c_str(), c.bitrate, c.fps,
+        c.max_pixels);
+  }
+
+ public:
   void EnsurePoller() {
     if (poller_ || quitting_) return;
     // Chromium's context id changes when the GPU process recreates the surface (navigation, resize to a new size
@@ -1020,6 +1259,108 @@ class TabManagerImpl final : public TabManager {
     Send(t, method, params, session, std::move(reply));
   }
 
+  // #317: a remote viewer's input (person origin) as CDP Input.* over the tab's own DevTools channel, never through
+  // CdpGate or the agent's cdpEvents flag. Positions arrive as page fractions; mapped to CSS px with the pane size and
+  // the page zoom. copy/cut read (and cut deletes) the selection with the fixed SelectionScript.
+  void RemoteInputOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    @try {
+      if (!t->browser || !t->devtools || !t->window) {
+        input_refused_++;
+        return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+      }
+      NSSize pane = t->window.contentView.bounds.size;
+      std::optional<RemoteInputDesc> d =
+          ParseRemoteInput(a, pane.width, pane.height, t->browser->GetHost()->GetZoomLevel());
+      if (!d) {
+        input_refused_++;
+        return reply(OpReply::Error(kCodeInvalidRequest, "malformed remote input"));
+      }
+      if (t->devtools.pendingCount >= kPBHMaxPendingCalls) {
+        return reply(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
+      }
+      using K = RemoteInputDesc::Kind;
+      NSString* method = nil;
+      NSMutableDictionary* p = [NSMutableDictionary dictionary];
+      auto str = [](const std::string& s) {
+        // Byte-exact (NS() stops at a NUL; text may hold one).
+        return [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSUTF8StringEncoding] ?: @"";
+      };
+      switch (d->kind) {
+        case K::Mouse:
+          method = @"Input.dispatchMouseEvent";
+          [p addEntriesFromDictionary:@{
+            @"type" : str(d->type), @"x" : @(d->x), @"y" : @(d->y), @"button" : str(d->button),
+            @"clickCount" : @(d->clicks), @"modifiers" : @(d->modifiers)
+          }];
+          break;
+        case K::Wheel:
+          method = @"Input.dispatchMouseEvent";
+          [p addEntriesFromDictionary:@{
+            @"type" : @"mouseWheel", @"x" : @(d->x), @"y" : @(d->y), @"deltaX" : @(d->dx), @"deltaY" : @(d->dy),
+            @"modifiers" : @(d->modifiers)
+          }];
+          break;
+        case K::Key: {
+          method = @"Input.dispatchKeyEvent";
+          [p addEntriesFromDictionary:@{
+            @"type" : str(d->type), @"windowsVirtualKeyCode" : @(d->vk), @"code" : str(d->code), @"key" : str(d->key),
+            @"modifiers" : @(d->modifiers)
+          }];
+          if (!d->text.empty()) p[@"text"] = str(d->text);
+          if (!d->commands.empty()) {
+            NSMutableArray* cmds = [NSMutableArray array];
+            for (const std::string& c : d->commands) [cmds addObject:str(c)];
+            p[@"commands"] = cmds;
+          }
+          break;
+        }
+        case K::Text:
+          method = @"Input.insertText";
+          p[@"text"] = str(d->text);
+          break;
+        case K::Compose:
+          method = @"Input.imeSetComposition";
+          [p addEntriesFromDictionary:@{
+            @"text" : str(d->text), @"selectionStart" : @(d->start), @"selectionEnd" : @(d->end)
+          }];
+          break;
+        case K::Copy:
+        case K::Cut:
+          method = @"Runtime.evaluate";
+          [p addEntriesFromDictionary:@{
+            @"expression" : NS(SelectionScript(d->kind == K::Cut)), @"returnByValue" : @YES
+          }];
+          break;
+      }
+      const bool selection = d->kind == K::Copy || d->kind == K::Cut;
+      ReplyFn r = reply;
+      int mid = [t->devtools send:method
+                           params:p
+                        sessionId:nil
+                             then:^(BOOL ok, NSData* json) {
+                               if (!ok) return r(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
+                               if (!selection) return r(OpReply::Ok());
+                               r(OpReply::Ok({{"text", SelectionText(json)}}));
+                             }];
+      if (!mid) reply(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
+    } @catch (NSException* e) {
+      Log("tab %s: remote input exception %s", t->id.c_str(), e.reason.UTF8String ?: "");
+      reply(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
+    }
+  }
+
+  // Runtime.evaluate result -> result.value when a string, else ""; capped at kMaxSelectionBytes UTF-8 bytes.
+  static std::string SelectionText(NSData* json) {
+    id parsed = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
+    NSDictionary* top = [parsed isKindOfClass:NSDictionary.class] ? parsed : nil;
+    NSDictionary* res = [top[@"result"] isKindOfClass:NSDictionary.class] ? top[@"result"] : nil;
+    NSString* value = JStr(res[@"value"]);
+    if (!value || top[@"exceptionDetails"]) return "";
+    NSData* utf8 = [value dataUsingEncoding:NSUTF8StringEncoding];  // nil for a lone surrogate
+    if (!utf8) return "";
+    return TruncateUtf8(std::string(static_cast<const char*>(utf8.bytes), utf8.length), kMaxSelectionBytes);
+  }
+
   void Send(Tab* t, NSString* method, id params, NSString* session, ReplyFn reply) {
     if (!t->devtools) {
       if (t->browser) return CdpReplyJson(reply, @{@"code" : @(-32000), @"message" : @"no DevTools channel"});
@@ -1043,6 +1384,9 @@ class TabManagerImpl final : public TabManager {
   }
 
   EventSink* sink_;
+  MediaSink* media_;
+  MediaSids sids_;
+  std::map<std::string, PendingMedia> pending_media_;  // encodes waiting for their tab's page, by sid
   NativeUiBroker broker_;
   uint64_t cdp_audited_ = 0, cdp_rate_limited_ = 0, input_refused_ = 0;  // stats
   std::map<std::string, std::unique_ptr<Tab>> tabs_;
@@ -1063,7 +1407,7 @@ void Tab::Close() {
   for (PendingOp& p : pending)
     if (p.reply) p.reply(OpReply::Error(kCodeUnknownTab, "tab " + id + " closed"));
   pending.clear();
-  [cast stop:nil];
+  [cast stopAll];
   if (browser) browser->GetHost()->CloseBrowser(true);
 }
 
@@ -1097,7 +1441,7 @@ bool Tab::DoClose(CefRefPtr<CefBrowser> b) {
 
 void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
   Log("tab %s: browser closed", id.c_str());
-  [cast stop:nil];
+  [cast stopAll];
   [devtools close];
   cast = nil;
   devtools = nil;
@@ -1181,6 +1525,7 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
                                     const CefString&) {
   if (closing) return;
   Cancel(mgr->broker().CancelTab(id), true);  // #344: the page is gone
+  mgr->EndTabMedia(this);                     // #317: ended (tabClosed); the daemon restarts after its reload
   // The daemon drops the tab's context on a crash; the next poll must re-emit ctx even if Chromium kept the id
   // (measured CEF 156: a new id after crash + reload, so this is defensive).
   lastCtx = 0;
@@ -1627,8 +1972,8 @@ NSPoint ParkedOriginFor(NSSize size) {
 
 }  // namespace
 
-std::unique_ptr<TabManager> MakeTabManager(EventSink* sink, double native_timeout) {
-  return std::make_unique<TabManagerImpl>(sink, native_timeout);
+std::unique_ptr<TabManager> MakeTabManager(EventSink* sink, double native_timeout, MediaSink* media) {
+  return std::make_unique<TabManagerImpl>(sink, native_timeout, media);
 }
 
 }  // namespace pbh

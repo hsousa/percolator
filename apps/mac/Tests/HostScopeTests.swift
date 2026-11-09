@@ -121,6 +121,30 @@ import Testing
         model.local.browserTabs.release(key)
     }
 
+    @Test func browserMediaSessionsAreSharedPerTabWithTheirDecoderAndBudget() {
+        let model = AppModel(options: F.options(), hosts: F.hosts())
+        let host = HostID(rawValue: "h")
+        let key = BrowserTabKey(session: SessionID(host: host, local: "s"), tab: BrowserTabID(host: host, local: "b"))
+        let scope = model.local
+        scope.browserMediaDecoders.setBudget(5000, for: key)
+        let first = scope.browserMedia.acquire(key)
+        let decoder = scope.browserMediaDecoders.decoder(for: key)
+        #expect(decoder != nil)
+        // The budget is taken by the session that was made; a second view shares it and its decoder.
+        #expect(scope.browserMediaDecoders.takeBudget(key) == BrowserMediaDecoders.defaultMaxPixels)
+        #expect(scope.browserMedia.acquire(key) === first)
+        #expect(scope.browserMediaDecoders.decoder(for: key) === decoder)
+        scope.browserMedia.release(key)
+        scope.browserMedia.release(key)
+        #expect(scope.browserMedia.existing(key) == nil, "no warm capacity")
+        scope.browserMediaDecoders.forget(key)
+        #expect(scope.browserMediaDecoders.decoder(for: key) == nil)
+        let next = scope.browserMedia.acquire(key)
+        #expect(next !== first)
+        #expect(scope.browserMediaDecoders.decoder(for: key) !== decoder, "a new session gets a new decoder")
+        scope.browserMedia.release(key)
+    }
+
     @Test func nilAndLocalResolveToThisMac() {
         let model = AppModel(options: F.options(), hosts: F.hosts())
         #expect(model.scope(for: nil) === model.local)

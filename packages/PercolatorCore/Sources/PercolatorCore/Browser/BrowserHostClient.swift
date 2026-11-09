@@ -43,7 +43,8 @@ actor BrowserHostClient {
     private let launcher: any BrowserHostLaunching
     /// The bundle's current build (production: `BrowserHostLocation.buildProvider`), evaluated at each staleness decision.
     private let bundledBuild: @Sendable () -> String?
-    private let restartDelay: Duration
+    /// Read by `BrowserService.installMedia` (#317: the media's relaunch kick after a crash waits the same delay).
+    let restartDelay: Duration
     private let healthyUptime: Duration
     private let idleTimeout: Duration
     private let requestTimeout: Duration
@@ -228,6 +229,24 @@ actor BrowserHostClient {
               let tab = request.tab, live.contains(tab) else { return nil }
         return try await perform(request)
     }
+
+    /// A new media connection (#317) to the host of launch `launch` while it is running; nil (nothing opened) otherwise.
+    /// Never launches, never waits for a launch. The host's refusal is thrown; it is not a crash.
+    func openMedia(launch: Int) async throws -> (any BrowserHostMediaConnection)? {
+        try precheck()
+        guard launch == launchCount, state == .running, let connection else { return nil }
+        return try await connection.openMedia()
+    }
+
+    /// Runs the host (launch/relaunch + replay as any request would, after `restartDelay` when restarting), sends nothing
+    /// (#317: the media's relaunch kick after a crash with started video, so the video comes back without a request).
+    func ensureHost() async throws {
+        try precheck()
+        try await ensureRunning()
+    }
+
+    /// The host is running or a relaunch is due (`restarting`): a later `ready` may come without `recover()` (#317).
+    var mayRecover: Bool { !closed && (state == .running || state == .restarting) }
 
     /// Clears the fuse; the next request relaunches.
     func recover() {

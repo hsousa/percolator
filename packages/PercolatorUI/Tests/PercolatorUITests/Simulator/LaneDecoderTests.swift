@@ -275,7 +275,7 @@ struct LaneDecoderTests {
             }
         }
         let starts = sent.withLock { $0.compactMap { message -> UInt32? in
-            if case let .start(_, epoch, _, _) = message { epoch } else { nil }
+            if case let .start(_, epoch, _, _, _) = message { epoch } else { nil }
         } }
         #expect(starts.prefix(2) == [1, 2], "restarted with epoch + 1: \(starts)")
     }
@@ -293,7 +293,7 @@ struct LaneDecoderTests {
                                    epoch: 1, parameterSets: config.parameterSets))
         let bad = try await failingFrames(stream)
         func starts() -> [UInt32] {
-            sent.withLock { $0.compactMap { if case let .start(_, epoch, _, _) = $0 { epoch } else { nil } } }
+            sent.withLock { $0.compactMap { if case let .start(_, epoch, _, _, _) = $0 { epoch } else { nil } } }
         }
         var seq: UInt32 = 0
         for _ in 0 ..< 40 where starts().count < 2 {

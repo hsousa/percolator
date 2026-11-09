@@ -12,7 +12,7 @@ actor SimulatorLanes {
         var sessions: Set<SessionID>
     }
 
-    static let maxStreamCounter: UInt32 = 0x3FFF_FFFF
+    static let maxStreamCounter: UInt32 = VideoStreamIDs.maxCounter
 
     /// Makes the lane for an attached udid with a ring; nil = no lane (unattached, no ring): `start` → `stop(.unsupported)`.
     private let makeLane: @Sendable (String) async -> VideoEncodeLane?
@@ -22,10 +22,12 @@ actor SimulatorLanes {
     /// Detaches in flight per udid: no lane is made or registered meanwhile (its ring is being torn down).
     private var detaching: [String: Int] = [:]
     private var streams: [UUID: [UInt32: Stream]] = [:]
-    private var counters: [UUID: UInt32] = [:]
+    /// Shared with browser media (#317): one id space per connection, so a data frame routes to exactly one owner.
+    let ids: VideoStreamIDs
 
-    init(makeLane: @escaping @Sendable (String) async -> VideoEncodeLane?) {
+    init(makeLane: @escaping @Sendable (String) async -> VideoEncodeLane?, ids: VideoStreamIDs = VideoStreamIDs()) {
         self.makeLane = makeLane
+        self.ids = ids
     }
 
     /// `connection`'s stream for `udid`: the same id every time (re-attach), `SimulatorWire.streamFlag` | 1…0x3FFF_FFFF.
@@ -37,13 +39,7 @@ actor SimulatorLanes {
             streams[connection] = owned
             return id
         }
-        var counter = counters[connection] ?? 0
-        var id: UInt32
-        repeat {
-            counter = counter >= Self.maxStreamCounter ? 1 : counter + 1
-            id = SimulatorWire.streamFlag | counter
-        } while owned[id] != nil
-        counters[connection] = counter
+        let id = ids.allocate(connection: connection, owner: .simulator)
         owned[id] = Stream(udid: udid, sessions: [sessionID])
         streams[connection] = owned
         return id
@@ -116,11 +112,14 @@ actor SimulatorLanes {
     }
 
     /// Test seam: the next allocation for `connection` uses `value + 1` (wrap tests).
-    func setCounter(_ value: UInt32, connection: UUID) { counters[connection] = value }
+    func setCounter(_ value: UInt32, connection: UUID) { ids.setCounter(value, connection: connection) }
 
+    /// The ids go with the streams; the shared counter is reset by `VideoStreamIDs.connectionEnded` (the server, once
+    /// both owners ran).
     func connectionEnded(_ connection: UUID) async {
-        let udids = Set((streams.removeValue(forKey: connection) ?? [:]).values.map(\.udid))
-        counters[connection] = nil
+        let owned = streams.removeValue(forKey: connection) ?? [:]
+        for id in owned.keys { ids.release(connection: connection, id: id) }
+        let udids = Set(owned.values.map(\.udid))
         for udid in udids { await lanes[udid]?.connectionEnded(connection) }
     }
 
@@ -141,6 +140,7 @@ actor SimulatorLanes {
             return
         }
         owned[id] = nil
+        ids.release(connection: connection, id: id)
         streams[connection] = owned.isEmpty ? nil : owned
         await lanes[udid]?.unsubscribe(connection)
     }

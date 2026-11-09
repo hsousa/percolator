@@ -53,6 +53,8 @@ actor BrowserService {
     /// The client's `launchCount` of the host whose events are being folded (set at its `ready`, nil after `host.lost`):
     /// refusals and answers go only to that host (`sendToRunningHost`), never launching one (#344).
     private var hostLaunch: Int?
+    /// Browser video (#317); nil without a client. Installed by `make` (an actor can't hand `self` out before init ends).
+    private(set) var media: BrowserMedia?
     /// Refusal sends, serial (test seam `refusalsSent`).
     private var refusals: Task<Void, Never>?
     private var follows: [Task<Void, Never>] = []
@@ -88,13 +90,25 @@ actor BrowserService {
     /// The daemon's service for the host app at `appURL` (`BrowserHostLocation.locate()`), nil = not installed: launcher
     /// under `home` (the daemon's `paths.root`: socket, profile, log, pid file), build read per decision, orphans reaped
     /// from that pid file at `start`.
-    static func make(store: StateStore, hub: EventHub, home: URL, appURL: URL?) -> BrowserService {
+    static func make(
+        store: StateStore, hub: EventHub, home: URL, appURL: URL?, mediaIDs: VideoStreamIDs = VideoStreamIDs(),
+        mediaClock: any Clock<Duration> = ContinuousClock()
+    ) async -> BrowserService {
         guard let appURL else { return BrowserService(store: store, hub: hub, client: nil) }
         let launcher = UnixSocketHostLauncher.standard(home: home, appURL: appURL)
         let client = BrowserHostClient(launcher: launcher, bundledBuild: launcher.bundledBuild)
         let pidFile = launcher.pidFileURL
-        return BrowserService(store: store, hub: hub, client: client, reap: { _ = await BrowserHostReaper.reap(pidFile: pidFile) },
-                              hostFiles: HostFiles(socket: launcher.socketURL, pidFile: pidFile))
+        let service = BrowserService(store: store, hub: hub, client: client, reap: { _ = await BrowserHostReaper.reap(pidFile: pidFile) },
+                                     hostFiles: HostFiles(socket: launcher.socketURL, pidFile: pidFile))
+        await service.installMedia(ids: mediaIDs, clock: mediaClock)
+        return service
+    }
+
+    /// Gives a service with a client its `BrowserMedia` (`make`; tests call it on their rig's service).
+    func installMedia(ids: VideoStreamIDs, clock: any Clock<Duration> = ContinuousClock(), stallTimeout: Duration = .seconds(5)) {
+        guard client != nil, media == nil else { return }
+        media = BrowserMedia(host: ServiceMediaHost(service: self), ids: ids, clock: clock, stallTimeout: stallTimeout,
+                             relaunchDelay: client?.restartDelay ?? .seconds(1))
     }
 
     struct HostFiles: Equatable, Sendable {
@@ -180,7 +194,10 @@ actor BrowserService {
     /// Final: host stopped (its tabs with it), follows cancelled; later requests `browserUnavailable`.
     func stop() async {
         guard !stopped else { return }
+        // Set before the first await: a second `stop` (or a request) during `media.stop` sees the service stopped.
         stopped = true
+        // Viewers get `stopped` while the media connection still runs.
+        await media?.stop()
         for task in follows { task.cancel() }
         follows = []
         for task in creating.values { task.cancel() }
@@ -263,6 +280,9 @@ actor BrowserService {
     }
 
     func input(_ params: BrowserInputParams) async throws {
+        guard params.remote == nil else {
+            throw ProtocolError(code: .invalidRequest, message: "Remote input goes through remoteInput")
+        }
         let input: BrowserHostInput
         do { input = try BrowserHostInput(args: params.args) } catch { throw Self.wireError(error) }
         let request = BrowserHostRequest.input(tab: params.tabID.local, input)
@@ -281,6 +301,58 @@ actor BrowserService {
         try await perform(params.tabID, origin: .person, takesOver: false, needsHostTab: true) { client, _ in
             try await client.send(request)
         }
+    }
+
+    /// Remote viewer input (#317): validated (`BrowserRemoteInput.validated`), sent as `remoteinput` (person origin: the
+    /// host never flips the tab's origin); copy/cut return the selection. Takes the tab over like a local person's input,
+    /// except copy (reads only). Needs the host tab (`invalidRequest` "isn't loaded yet").
+    func remoteInput(_ tab: BrowserTabID, _ input: BrowserRemoteInput) async throws -> BrowserSelection? {
+        let checked: BrowserRemoteInput
+        do { checked = try input.validated() } catch { throw ProtocolError(code: .invalidRequest, message: error.message) }
+        let request = BrowserHostRequest.remoteInput(tab: tab.local, checked)
+        let reply = try await perform(tab, origin: .person, takesOver: checked.takesOver, needsHostTab: true) { client, _ in
+            try await client.send(request)
+        }
+        guard checked.readsSelection else { return nil }
+        return BrowserSelection(hostText: reply?.result?["text"] ?? "")
+    }
+
+    /// A viewer takes the tab as video (#317): the tab must be live; its host tab is made if needed (`BrowserMedia`).
+    func attachMedia(_ params: BrowserMediaAttachParams, connection: UUID) async throws -> BrowserMediaAttached {
+        guard !stopped, client != nil, let media else { throw Self.unavailable }
+        let (session, _) = try await liveTab(params.tabID)
+        return try await media.attach(params, connection: connection, session: session.id)
+    }
+
+    func detachMedia(_ params: BrowserMediaDetachParams, connection: UUID) async throws {
+        guard !stopped, client != nil, let media else { throw Self.unavailable }
+        await media.detach(params, connection: connection)
+    }
+
+    /// `BrowserMediaHost.prepare`: the host tab (made if needed, person origin, no takeover), else the request's error.
+    func prepareMediaTab(_ tab: BrowserTabID) async throws -> String {
+        try await perform(tab, origin: .person, takesOver: false) { _, _ in nil }
+        return tab.local
+    }
+
+    /// `BrowserMediaHost.openMedia`: the running host's media connection, nil when none runs (never launches).
+    func openHostMedia() async throws -> (any BrowserHostMediaConnection)? {
+        guard !stopped, let client else { return nil }
+        return try await client.openMedia(launch: client.launchCount)
+    }
+
+    func hasHostTab(_ tab: BrowserTabID) -> Bool { hostTabs[tab] != nil }
+
+    /// `BrowserMediaHost.relaunch`: the host runs again (relaunch + replay), nothing else sent.
+    func relaunchHost() async throws {
+        guard !stopped, let client else { throw Self.unavailable }
+        try await client.ensureHost()
+    }
+
+    /// `BrowserMediaHost.mayRecover`: the client is running or restarting (not fused, stopped or absent).
+    func hostMayRecover() async -> Bool {
+        guard !stopped, let client else { return false }
+        return await client.mayRecover
     }
 
     /// The person takes the tab over (nothing reaches the host).
@@ -560,6 +632,14 @@ actor BrowserService {
             let open = pendingNative
             pendingNative = [:]
             for (id, prompts) in open { if let session = hostTabs[id] { await publishCancelled(prompts, tab: id, session: session) } }
+            // Media (#317): a new host = new media connection and every session restarted; a lost one = media closed,
+            // sessions kept for the next `ready` (`restarting`) or ended `hostUnavailable` (`fused`: no `ready` until
+            // `recover()`).
+            if event.event == BrowserHostEventName.ready {
+                await media?.hostRestarted()
+            } else {
+                await media?.hostLost(fused: event.data["status"] == "fused")
+            }
             return
         }
         guard let hostID = event.tab, let id = byHostID[hostID] else { return }
@@ -577,6 +657,8 @@ actor BrowserService {
         case BrowserHostEventName.ctx:
             let context = event.data["id"].flatMap(UInt32.init)
             if context != nil { viewerBlocked.remove(id) }
+            // The page is back (after a renderer crash): parked video sessions restart (#317).
+            if context != nil { await media?.pageReady(id) }
             // The layer's backing scale (screen change): a known viewport follows it; a bad one is ignored.
             let scale = event.data["scale"].flatMap(Double.init).flatMap { $0.isFinite && Self.scales.contains($0) ? $0 : nil }
             await store.setBrowserLive(id) { live in
@@ -585,6 +667,8 @@ actor BrowserService {
             }
         case BrowserHostEventName.tabCrashed:
             viewerBlocked.insert(id)
+            // Its video's `tabClosed` may come before or after the page's next `ctx` (#317).
+            await media?.pageCrashed(id)
             await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil }
         case BrowserHostEventName.tabDropped:
             // The client forgot it already (replay refused it): the next request makes it again.
@@ -701,8 +785,31 @@ actor BrowserService {
             destroying[id] = task
             pending = task
         }
+        // Its video ends `tabGone` (#317; after `destroying` is set: no await before it). A host `tabClosed` racing this
+        // finds the host tab gone (`isLive` false) and ends the same way.
+        await media?.tabGone(id)
         if let prompts { await publishCancelled(prompts, tab: id, session: session) }
         await store.setBrowserLive(id) { $0 = .none }
         await pending?.value
     }
+}
+
+/// `BrowserMedia`'s view of the service (#317). Weak: the service owns its media (no cycle); a gone service = no host.
+struct ServiceMediaHost: BrowserMediaHost {
+    weak let service: BrowserService?
+
+    func prepare(tab: BrowserTabID) async throws -> String {
+        guard let service else { throw ProtocolError(code: .browserUnavailable, message: "The browser isn't available") }
+        return try await service.prepareMediaTab(tab)
+    }
+
+    func openMedia() async throws -> (any BrowserHostMediaConnection)? { try await service?.openHostMedia() }
+    func isLive(tab: BrowserTabID) async -> Bool { await service?.hasHostTab(tab) ?? false }
+
+    func relaunch() async throws {
+        guard let service else { throw ProtocolError(code: .browserUnavailable, message: "The browser isn't available") }
+        try await service.relaunchHost()
+    }
+
+    func mayRecover() async -> Bool { await service?.hostMayRecover() ?? false }
 }

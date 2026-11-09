@@ -175,7 +175,7 @@ public actor SimulatorLane {
             awaitingKeyframe = true
             keyframeRequested = false
             setState(.streaming)
-        case let .frame(seq, keyframe, ptsUs, payload):
+        case let .frame(seq, keyframe, ptsUs, payload, _, _):
             await receiveFrame(SimulatorEncodedFrame(seq: seq, keyframe: keyframe, ptsUs: ptsUs, payload: payload))
         case let .stop(reason):
             guard acceptsTraffic else { return }

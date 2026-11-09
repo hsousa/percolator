@@ -122,4 +122,63 @@ import Testing
         let config: [UInt8] = [0x02, 9, 0, 1, 0, 1, 0x3F, 0x80, 0, 0, 0, 0, 0, 0, 0, 1, 0]
         #expect(decode(frame(body: config)) == nil)
     }
+
+    @Test func frameFlagsRoundTripAndGolden() {
+        roundTrip(.frame(seq: 2, keyframe: false, ptsUs: 3, payload: Data([9]), refresh: true))
+        roundTrip(.frame(seq: 2, keyframe: true, ptsUs: 3, payload: Data([9, 8]),
+                         region: LaneRegion(x: 1, y: 2, w: 0xFFFF, h: 0x8000)))
+        let header: [UInt8] = [0x40, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0]
+        // tag 3, seq u32, flags u8 (bit0 key, bit1 refresh, bit3 region), pts u64, [region 4 x u16], payload
+        let refresh = SimulatorLaneMessage.frame(seq: 1, keyframe: false, ptsUs: 2, payload: Data([0xAA]), refresh: true)
+        #expect(Array(refresh.frame(streamID: Self.sid).payload) == header + [3, 0, 0, 0, 1, 0x02, 0, 0, 0, 0, 0, 0, 0, 2, 0xAA])
+        let region = SimulatorLaneMessage.frame(seq: 1, keyframe: true, ptsUs: 2, payload: Data([0xAA]),
+                                                region: LaneRegion(x: 1, y: 2, w: 3, h: 4))
+        #expect(Array(region.frame(streamID: Self.sid).payload)
+            == header + [3, 0, 0, 0, 1, 0x09, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 2, 0, 3, 0, 4, 0xAA])
+    }
+
+    @Test func unknownFrameFlagBitsAreIgnoredAndRegionBoundsChecked() {
+        // bit2 (hevc, reserved) and bits 4-7 ignored; payload starts right after pts.
+        #expect(decode(frame(body: [3, 0, 0, 0, 1, 0xF4, 0, 0, 0, 0, 0, 0, 0, 2, 7]))
+            == .frame(seq: 1, keyframe: false, ptsUs: 2, payload: Data([7])))
+        // bit3 set with fewer than 8 bytes left: garbage, nil.
+        #expect(decode(frame(body: [3, 0, 0, 0, 1, 0x08, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0])) == nil)
+        // bit3 with exactly the region and an empty payload is valid.
+        #expect(decode(frame(body: [3, 0, 0, 0, 1, 0x08, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 2, 0, 3, 0, 4]))
+            == .frame(seq: 1, keyframe: false, ptsUs: 2, payload: Data(), region: LaneRegion(x: 1, y: 2, w: 3, h: 4)))
+        // truncated before pts completes: nil.
+        #expect(decode(frame(body: [3, 0, 0, 0, 1, 0x01, 0, 0, 0])) == nil)
+    }
+
+    @Test func startOptionsRoundTripAndOldStartsStillDecode() {
+        roundTrip(.start(version: 1, epoch: 3, maxLongSide: 0, codecPrefs: [.h264]))
+        roundTrip(.start(version: 1, epoch: 3, maxLongSide: 0, codecPrefs: [.h264],
+                         options: LaneStartOptions(region: LaneRegion(x: 0, y: 0, w: 100, h: 100), outputWidth: 640, outputHeight: 360)))
+        roundTrip(.start(version: 1, epoch: 3, maxLongSide: 0, codecPrefs: [.h264],
+                         options: LaneStartOptions(region: LaneRegion(x: 5, y: 6, w: 7, h: 8))))
+        let header: [UInt8] = [0x40, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0]
+        // after codecs: u8 option bits (bit0 region, bit1 output size), region 4 x u16, size 2 x u16
+        let start = SimulatorLaneMessage.start(version: 1, epoch: 1, maxLongSide: 0, codecPrefs: [.h264],
+                                               options: LaneStartOptions(region: nil, outputWidth: 640, outputHeight: 360))
+        #expect(Array(start.frame(streamID: Self.sid).payload) == header + [1, 1, 0, 0, 0, 1, 0, 0, 1, 2, 0x02, 0x02, 0x80, 0x01, 0x68])
+        // No option byte = v73 layout, still decodes with options nil.
+        #expect(decode(frame(body: [1, 1, 0, 0, 0, 1, 0, 0, 1, 2])) == .start(version: 1, epoch: 1, maxLongSide: 0, codecPrefs: [.h264]))
+        // Option bits claiming more than present, unknown option bits with trailing bytes: nil.
+        #expect(decode(frame(body: [1, 1, 0, 0, 0, 1, 0, 0, 1, 2, 0x01, 0, 0])) == nil)
+        #expect(decode(frame(body: [1, 1, 0, 0, 0, 1, 0, 0, 1, 2, 0x04, 9])) == nil)
+        // Option byte 0 = options nil (canonical encode omits it).
+        #expect(decode(frame(body: [1, 1, 0, 0, 0, 1, 0, 0, 1, 2, 0x00])) == .start(version: 1, epoch: 1, maxLongSide: 0, codecPrefs: [.h264]))
+        // Trailing bytes after a complete option set: nil.
+        #expect(decode(frame(body: [1, 1, 0, 0, 0, 1, 0, 0, 1, 2, 0x02, 0x02, 0x80, 0x01, 0x68, 0])) == nil)
+        // Size bit with only a width: nil.
+        #expect(decode(frame(body: [1, 1, 0, 0, 0, 1, 0, 0, 1, 2, 0x02, 0x02, 0x80])) == nil)
+        // All reserved bits with no payload: nil.
+        #expect(decode(frame(body: [1, 1, 0, 0, 0, 1, 0, 0, 1, 2, 0xFF])) == nil)
+    }
+
+    @Test func emptyStartOptionsEncodeLikeNil() {
+        let empty = SimulatorLaneMessage.start(version: 1, epoch: 1, maxLongSide: 0, codecPrefs: [.h264], options: LaneStartOptions())
+        let none = SimulatorLaneMessage.start(version: 1, epoch: 1, maxLongSide: 0, codecPrefs: [.h264])
+        #expect(empty.frame(streamID: Self.sid).payload == none.frame(streamID: Self.sid).payload)
+    }
 }

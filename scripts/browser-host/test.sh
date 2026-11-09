@@ -2,8 +2,10 @@
 # Build and run the browser host's unit tests. No CEF needed. ASan + UBSan, -Werror.
 #   policy    src/policy.cc                                       tests/policy_tests.cc
 #   protocol  src/protocol.cc                                     tests/protocol_tests.cc
-#   units     args, page_rules, cdp_policy, event_limiter, output_budget, nav_policy, rate_limiter, input_policy, launch_switches, activity_counter, native_ui, tab_manager (+ policy, protocol, log)   tests/units_tests.cc
-#   socket    src/socket_server.mm (+ args.cc for SocketDirIsOurs; Foundation + dispatch, real sockets; fake PeerVerifier, never peer_verify.mm) tests/socket_server_tests.mm
+#   units     args, page_rules, cdp_policy, event_limiter, output_budget, nav_policy, rate_limiter, input_policy, launch_switches, activity_counter, stall_watch, native_ui, remote_input, tab_manager (+ policy, protocol, log)   tests/units_tests.cc
+#   media     src/media_channel.cc (+ protocol, args, policy, log)  tests/media_tests.cc
+#   socket    src/socket_server.mm (+ media_channel.cc, args.cc for SocketDirIsOurs; Foundation + dispatch, real sockets; fake PeerVerifier, never peer_verify.mm) tests/socket_server_tests.mm
+#   media_session  src/media_session.mm, src/screencast.mm, src/encoder.m (+ media_channel, args, policy, protocol, log; Foundation, VideoToolbox, real encoder, fake DevTools channel) tests/media_session_tests.mm
 #   peer_verify  src/peer_verify.mm (+ log.cc; Foundation + Security, real AF_UNIX connection to itself) tests/peer_verify_tests.mm
 # Usage: scripts/browser-host/test.sh   (CXX overrides the compiler, default clang++)
 set -euo pipefail
@@ -30,11 +32,27 @@ run() {
 }
 build policy "$src/policy.cc" "$host/tests/policy_tests.cc" && run policy
 build protocol "$src/protocol.cc" "$host/tests/protocol_tests.cc" && run protocol
-build units "$src/args.cc" "$src/page_rules.cc" "$src/cdp_policy.cc" "$src/event_limiter.cc" "$src/output_budget.cc" "$src/nav_policy.cc" "$src/rate_limiter.cc" "$src/input_policy.cc" "$src/launch_switches.cc" "$src/activity_counter.cc" "$src/native_ui.cc" "$src/protocol.cc" "$src/tab_manager.cc" \
+build units "$src/args.cc" "$src/page_rules.cc" "$src/cdp_policy.cc" "$src/event_limiter.cc" "$src/output_budget.cc" "$src/nav_policy.cc" "$src/rate_limiter.cc" "$src/input_policy.cc" "$src/launch_switches.cc" "$src/activity_counter.cc" "$src/stall_watch.cc" "$src/native_ui.cc" "$src/remote_input.cc" "$src/protocol.cc" "$src/tab_manager.cc" \
   "$src/policy.cc" "$src/log.cc" "$host/tests/units_tests.cc" && run units
+build media "$src/media_channel.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" "$src/log.cc" "$host/tests/media_tests.cc" && run media
 # Objective-C++ (ARC, blocks), Foundation only.
 build socket -fobjc-arc -x objective-c++ "$src/socket_server.mm" "$host/tests/socket_server_tests.mm" -x none \
-  "$src/protocol.cc" "$src/output_budget.cc" "$src/log.cc" "$src/args.cc" "$src/policy.cc" -framework Foundation && run socket
+  "$src/protocol.cc" "$src/output_budget.cc" "$src/media_channel.cc" "$src/log.cc" "$src/args.cc" "$src/policy.cc" -framework Foundation && run socket
+# Real VideoToolbox encoder sessions + screencast fan-out over a fake DevTools channel; spins the main run loop.
+# encoder.m is Objective-C (not ++): compiled alone, without -std=c++20.
+# A compile failure here fails the run (status=1), never skips the suite silently.
+encoder_o() {
+  echo "== browser-host encoder.o"
+  if ! "$cxx" -fobjc-arc -x objective-c -O1 -g -Wall -Wextra -Wpedantic -Wshadow -Werror -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -c "$src/encoder.m" -o "$out/encoder.o"; then
+    status=1
+    return 1
+  fi
+}
+encoder_o && build media_session -fobjc-arc -x objective-c++ "$src/media_session.mm" "$src/screencast.mm" \
+  "$host/tests/media_session_tests.mm" -x none "$out/encoder.o" "$src/media_channel.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" \
+  "$src/log.cc" -framework Foundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo \
+  -framework CoreGraphics -framework ImageIO -framework QuartzCore && run media_session
 # Real PeerVerifier (Security), separate so the socket suite never links it. The linker's ad-hoc signature gives the
 # binary identifier peer_verify_tests (asserted by the suite).
 build peer_verify -fobjc-arc -x objective-c++ "$src/peer_verify.mm" "$host/tests/peer_verify_tests.mm" -x none \

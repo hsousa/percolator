@@ -50,15 +50,44 @@ public enum SimulatorLaneStopReason: UInt8, Sendable {
     case detached = 4
 }
 
+/// A source region, normalised 0...65535 per axis (#317/#332 generic lane fields; browser v1 sends none).
+public struct LaneRegion: Equatable, Hashable, Sendable {
+    public var x: UInt16
+    public var y: UInt16
+    public var w: UInt16
+    public var h: UInt16
+    public init(x: UInt16, y: UInt16, w: UInt16, h: UInt16) {
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+    }
+}
+
+/// Optional `start` tail: a region request and/or a fixed output size (both sizes or neither). Encoded only when non-nil
+/// and not empty: u8 bits (bit0 region, bit1 size) + region 4 x u16 + size 2 x u16.
+public struct LaneStartOptions: Equatable, Hashable, Sendable {
+    public var region: LaneRegion?
+    public var outputWidth: UInt16?
+    public var outputHeight: UInt16?
+    public init(region: LaneRegion? = nil, outputWidth: UInt16? = nil, outputHeight: UInt16? = nil) {
+        self.region = region
+        self.outputWidth = outputWidth
+        self.outputHeight = outputHeight
+    }
+
+    var isEmpty: Bool { region == nil && outputWidth == nil && outputHeight == nil }
+}
+
 /// One message on a simulator video stream (#289): a `FrameKind.data` frame whose `TerminalData` header (offset 0) is
 /// followed by a tag byte and a big-endian body. Decoding is bounds-checked and never traps. Encoding traps
 /// (`precondition`) on more than 255 `codecPrefs` or `parameterSets`, or a parameter set over 65535 bytes: dropping
 /// one would still decode but yield a broken stream, so fail loudly.
 public enum SimulatorLaneMessage: Equatable, Sendable {
-    case start(version: UInt8, epoch: UInt32, maxLongSide: UInt16, codecPrefs: [SimulatorCodec])
+    case start(version: UInt8, epoch: UInt32, maxLongSide: UInt16, codecPrefs: [SimulatorCodec], options: LaneStartOptions? = nil)
     case config(codec: SimulatorCodec, pixelWidth: UInt16, pixelHeight: UInt16, displayScale: Float,
                 orientationDegrees: UInt16, epoch: UInt32, parameterSets: [Data])
-    case frame(seq: UInt32, keyframe: Bool, ptsUs: UInt64, payload: Data)
+    case frame(seq: UInt32, keyframe: Bool, ptsUs: UInt64, payload: Data, refresh: Bool = false, region: LaneRegion? = nil)
     /// `epoch` = the stream's `start` epoch: an ack of an older stream never credits a newer one.
     case ack(epoch: UInt32, seq: UInt32, receiptUs: UInt64)
     case keyframeRequest
@@ -73,7 +102,7 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
     public func frame(streamID: UInt32) -> Frame {
         var body = Data()
         switch self {
-        case let .start(version, epoch, maxLongSide, codecPrefs):
+        case let .start(version, epoch, maxLongSide, codecPrefs, options):
             body.append(Tag.start.rawValue)
             body.append(version)
             body.appendBE(epoch)
@@ -81,6 +110,16 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
             precondition(codecPrefs.count <= 255, "lane start: more than 255 codec prefs")
             body.append(UInt8(codecPrefs.count))
             for codec in codecPrefs { body.append(codec.rawValue) }
+            if let options, !options.isEmpty {
+                precondition((options.outputWidth == nil) == (options.outputHeight == nil),
+                             "lane start: output width and height go together")
+                body.append((options.region != nil ? 1 : 0) | (options.outputWidth != nil ? 2 : 0))
+                if let region = options.region { body.appendRegion(region) }
+                if let width = options.outputWidth, let height = options.outputHeight {
+                    body.appendBE(width)
+                    body.appendBE(height)
+                }
+            }
         case let .config(codec, width, height, scale, orientation, epoch, sets):
             body.append(Tag.config.rawValue)
             body.append(codec.rawValue)
@@ -96,11 +135,12 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
                 body.appendBE(UInt16(set.count))
                 body.append(set)
             }
-        case let .frame(seq, keyframe, ptsUs, payload):
+        case let .frame(seq, keyframe, ptsUs, payload, refresh, region):
             body.append(Tag.frame.rawValue)
             body.appendBE(seq)
-            body.append(keyframe ? 1 : 0)
+            body.append((keyframe ? 1 : 0) | (refresh ? 2 : 0) | (region != nil ? 8 : 0))
             body.appendBE(ptsUs)
+            if let region { body.appendRegion(region) }
             body.append(payload)
         case let .ack(epoch, seq, receiptUs):
             body.append(Tag.ack.rawValue)
@@ -131,9 +171,25 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
         switch tag {
         case .start:
             guard let version = reader.u8(), let epoch = reader.u32(), let side = reader.u16(),
-                  let count = reader.u8(), let raw = reader.bytes(Int(count)), reader.isAtEnd else { return nil }
+                  let count = reader.u8(), let raw = reader.bytes(Int(count)) else { return nil }
+            var options: LaneStartOptions?
+            if !reader.isAtEnd {
+                guard let bits = reader.u8(), bits & ~0x03 == 0 else { return nil }
+                var parsed = LaneStartOptions()
+                if bits & 1 != 0 {
+                    guard let region = reader.region() else { return nil }
+                    parsed.region = region
+                }
+                if bits & 2 != 0 {
+                    guard let width = reader.u16(), let height = reader.u16() else { return nil }
+                    parsed.outputWidth = width
+                    parsed.outputHeight = height
+                }
+                guard reader.isAtEnd else { return nil }
+                options = parsed.isEmpty ? nil : parsed
+            }
             self = .start(version: version, epoch: epoch, maxLongSide: side,
-                          codecPrefs: raw.compactMap { SimulatorCodec(rawValue: $0) })
+                          codecPrefs: raw.compactMap { SimulatorCodec(rawValue: $0) }, options: options)
         case .config:
             guard let codecRaw = reader.u8(), let codec = SimulatorCodec(rawValue: codecRaw),
                   let width = reader.u16(), let height = reader.u16(), let scale = reader.u32(),
@@ -148,7 +204,13 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
                            orientationDegrees: orientation, epoch: epoch, parameterSets: sets)
         case .frame:
             guard let seq = reader.u32(), let flags = reader.u8(), let pts = reader.u64() else { return nil }
-            self = .frame(seq: seq, keyframe: flags & 1 != 0, ptsUs: pts, payload: Data(reader.rest()))
+            var region: LaneRegion?
+            if flags & 8 != 0 {
+                guard let parsed = reader.region() else { return nil }
+                region = parsed
+            }
+            self = .frame(seq: seq, keyframe: flags & 1 != 0, ptsUs: pts, payload: Data(reader.rest()),
+                          refresh: flags & 2 != 0, region: region)
         case .ack:
             guard let epoch = reader.u32(), let seq = reader.u32(), let receipt = reader.u64(), reader.isAtEnd else { return nil }
             self = .ack(epoch: epoch, seq: seq, receiptUs: receipt)
@@ -192,9 +254,21 @@ private struct LaneByteReader {
     mutating func u32() -> UInt32? { bytes(4)?.reduce(0) { $0 << 8 | UInt32($1) } }
 
     mutating func u64() -> UInt64? { bytes(8)?.reduce(0) { $0 << 8 | UInt64($1) } }
+
+    mutating func region() -> LaneRegion? {
+        guard let x = u16(), let y = u16(), let w = u16(), let h = u16() else { return nil }
+        return LaneRegion(x: x, y: y, w: w, h: h)
+    }
 }
 
 private extension Data {
+    mutating func appendRegion(_ region: LaneRegion) {
+        appendBE(region.x)
+        appendBE(region.y)
+        appendBE(region.w)
+        appendBE(region.h)
+    }
+
     mutating func appendBE<T: FixedWidthInteger>(_ value: T) {
         Swift.withUnsafeBytes(of: value.bigEndian) { append(contentsOf: $0) }
     }

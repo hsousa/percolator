@@ -90,6 +90,8 @@ public enum BrowserHostCodec {
 public enum BrowserHostOp {
     /// First line on a new connection (`args.token`), sent and answered inside `UnixSocketHostLauncher.launch()`.
     public static let auth = "auth"
+    /// Second line on a media connection (#317, after `auth`), answered `result.media = "ready"`; see `HostMediaConnection`.
+    public static let media = "media"
     public static let hello = "hello"
     public static let tabCreate = "tab.create"
     public static let tabDestroy = "tab.destroy"
@@ -106,6 +108,9 @@ public enum BrowserHostOp {
     public static let viewer = "viewer"
     /// `answer{id, index|paths|allow}` (#344): the viewer's answer to a `menu`/`file`/`permission` request.
     public static let answer = "answer"
+    /// `remoteinput{type,…}` (#317): a remote viewer's input, person origin (never flips the tab's origin); copy/cut
+    /// answer `result.text`. Args: `BrowserRemoteInput.hostArgs()`.
+    public static let remoteInput = "remoteinput"
 }
 
 public enum BrowserHostEventName {

@@ -29,6 +29,10 @@ final class HostScope {
     let simulatorSessions: SimulatorSessionRegistry
     /// Local browser host tabs' models (#323), one per tab while shown.
     let browserTabs: BrowserTabModelRegistry
+    /// Remote tabs' media views (#317), one session per tab while shown (no warm capacity); each session's decoder and
+    /// pixel budget come from `browserMediaDecoders`.
+    let browserMedia: BrowserMediaSessionRegistry
+    let browserMediaDecoders: BrowserMediaDecoders
     /// One `TerminalSession` per terminal, shared by every window showing it.
     let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for this host's sessions that need you, and clears unread for what a window is showing.
@@ -102,6 +106,9 @@ final class HostScope {
         self.portsSessions = portsSessions
         simulatorSessions = SimulatorSessionRegistry(store: store)
         browserTabs = BrowserTabModelRegistry(store: store)
+        let decoders = BrowserMediaDecoders()
+        browserMediaDecoders = decoders
+        browserMedia = BrowserMediaSessionRegistry(store: store, decoders: decoders)
         terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         let ref = connection.ref
         // The name when the scope was built: a remote's title never reads as This Mac's, even without its connection.

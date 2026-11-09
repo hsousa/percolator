@@ -71,6 +71,8 @@ public actor DaemonClient {
     var simulatorLanes: [UInt32: SimulatorLane] = [:]
     /// The last epoch of the lane last closed on each id: a lane opened later continues after it.
     var simulatorLaneEpochs: [UInt32: UInt32] = [:]
+    /// Browser media lanes by stream id (`DaemonClient+BrowserMedia.swift`, #317); routed before simulator lanes.
+    var browserMediaLanes: [UInt32: BrowserMediaLane] = [:]
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -774,7 +776,7 @@ public actor DaemonClient {
                     // Terminal output is binary; it never goes through the JSON envelope.
                     if frame.kind == .data {
                         guard let data = TerminalData(frame: frame) else { continue }
-                        if SimulatorWire.isVideoStream(data.streamID) { await self?.deliverSimulatorLane(data); continue }
+                        if SimulatorWire.isVideoStream(data.streamID) { await self?.deliverVideo(data); continue }
                         // The top stream-id bit splits port bytes from terminal output.
                         if PortWire.isPortStream(data.streamID) { await self?.deliverPortTunnel(data) } else { await self?.deliverTerminal(data) }
                         continue
@@ -831,6 +833,7 @@ public actor DaemonClient {
         case let .portClosed(closed): receivePortClosed(closed)
         case let .notification(notification): deliverNotification(notification)
         case let .simulator(state): deliverSimulator(state)
+        case let .browserMediaEnded(ended): endBrowserMedia(ended)
         case .request: break
         }
     }
@@ -899,6 +902,7 @@ public actor DaemonClient {
         finishNotificationStream()
         finishPortTunnels()
         finishSimulatorLanes()
+        finishBrowserMediaLanes()
         let terminals = terminalStreams.values
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()

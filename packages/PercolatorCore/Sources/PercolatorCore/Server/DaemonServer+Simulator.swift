@@ -73,3 +73,30 @@ extension DaemonServer {
         await states.unsubscribe(subscription.id)
     }
 }
+
+extension DaemonServer.Served {
+    /// One video data frame (#289, #317): the id's owner (`VideoStreamIDs`, one space per connection) takes it, browser
+    /// media or the simulator lanes. Admission (remote: the stream's session topic) and garbage handling are theirs;
+    /// nothing here drops the connection.
+    func routeVideo(_ input: TerminalData, topics: Set<SessionID>, send: @escaping LaneSend) async {
+        if videoStreams?.owner(connection: connectionID, id: input.streamID) == .browser {
+            await browserMedia?.route(connection: connectionID, data: input, isRemote: kind.isRemote, topics: topics, send: send)
+        } else {
+            await simulatorLanes?.route(connection: connectionID, data: input, isRemote: kind.isRemote, topics: topics, send: send)
+        }
+    }
+
+    /// A remote connection left `session`'s topic (`topics` = the ones it keeps): its lane subscriptions end, its browser
+    /// video ends `browser.media.ended{unsubscribed}`.
+    func videoSessionUnsubscribed(_ session: SessionID, topics: Set<SessionID>) async {
+        await simulatorLanes?.sessionUnsubscribed(connection: connectionID, session: session, topics: topics)
+        await browserMedia?.sessionUnsubscribed(connection: connectionID, session: session)
+    }
+
+    /// Both owners end the connection's streams, then its id space goes.
+    func videoConnectionEnded() async {
+        await simulatorLanes?.connectionEnded(connectionID)
+        await browserMedia?.connectionEnded(connectionID)
+        videoStreams?.connectionEnded(connectionID)
+    }
+}

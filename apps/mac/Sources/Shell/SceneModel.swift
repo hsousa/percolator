@@ -83,6 +83,14 @@ final class SceneModel {
     var diffSelections: [SessionID: String] = [:]
     /// This window's browser pages (#255); observed, since the tab strip reads a page's favicon.
     private var browserPages: [BrowserTabID: BrowserPage] = [:]
+    /// Remote media tabs (#317) on screen in this window, counted per tab (a tab moved between regions appears in the
+    /// new place before it leaves the old one).
+    private var shownMediaTabs: [BrowserTabID: Int] = [:]
+    /// Session-menu Open Location for a daemon-toolbar tab (host/media: no `BrowserPage`): bumped per request, the
+    /// tab's `BrowserHostToolbar` focuses its address field on a change.
+    private(set) var browserAddressFocusRequests: [BrowserTabID: Int] = [:]
+    /// Reload asked for a remote media tab (#317, toolbar/menu/Session menu): its view restarts an ended video session.
+    private(set) var browserMediaRestartRequests: [BrowserTabID: Int] = [:]
 
     // MARK: Tab drag (#265)
 
@@ -637,10 +645,22 @@ final class SceneModel {
         }
     }
 
-    /// One of `session`'s browser pages is on screen in this window (its container is in a window).
+    /// One of `session`'s browser pages is on screen in this window: a WKWebView page whose container is in a window,
+    /// or a remote media tab (#317) shown here (it shows its own Reconnecting… over the last picture).
     func holdsShownBrowserPage(in session: Session?) -> Bool {
-        (session?.browserTabs ?? []).contains { browserPages[$0.id]?.isInWindow == true }
+        (session?.browserTabs ?? []).contains { browserPages[$0.id]?.isInWindow == true || shownMediaTabs[$0.id, default: 0] > 0 }
     }
+
+    func mediaTabAppeared(_ tab: BrowserTabID) { shownMediaTabs[tab, default: 0] += 1 }
+
+    func mediaTabDisappeared(_ tab: BrowserTabID) {
+        let count = shownMediaTabs[tab, default: 0] - 1
+        shownMediaTabs[tab] = count > 0 ? count : nil
+    }
+
+    func requestAddressFocus(_ tab: BrowserTabID) { browserAddressFocusRequests[tab, default: 0] += 1 }
+
+    func requestMediaRestart(_ tab: BrowserTabID) { browserMediaRestartRequests[tab, default: 0] += 1 }
 
     /// Drops the pages of tabs no longer in the shown host's sessions (closed here or elsewhere). Each dropped page is
     /// closed: its inspector now, its forward leases (#259) as soon as they are given back.

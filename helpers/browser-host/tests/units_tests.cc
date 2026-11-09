@@ -1,7 +1,7 @@
 // Tests for the host's small pure units: args.h (incl. ReadToken, LockInstance, tab op ranges: create w/h, geometry,
 // zoom, screencast), tab_manager.h TabLimitReached (17th tab), peer_verify.h (Team ID), page_rules.h, cdp_policy.h (incl.
 // CdpGate: refusal before rate limit, -32000), event_limiter.h, output_budget.h, nav_policy.h, rate_limiter.h,
-// input_policy.h, activity_counter.h, native_ui.h.
+// input_policy.h, activity_counter.h, native_ui.h, remote_input.h.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -28,6 +28,8 @@
 #include "../src/output_budget.h"
 #include "../src/page_rules.h"
 #include "../src/rate_limiter.h"
+#include "../src/remote_input.h"
+#include "../src/stall_watch.h"
 #include "../src/protocol.h"
 #include "../src/tab_manager.h"
 #include "test_main.h"
@@ -1529,9 +1531,240 @@ void TestNativeAnswerLines() {
   CHECK(a && a->dismiss);
 }
 
+void TestStallWatch() {
+  using K = pbh::StallWatch::Report::Kind;
+  pbh::StallWatch w(1.0, 5.0);
+  CHECK(w.Check(100).kind == K::None);  // no beat yet: nothing to watch
+  w.Beat(10);
+  CHECK(w.Check(10.5).kind == K::None);
+  CHECK(w.Check(11.0).kind == K::None);  // exactly the threshold: not yet
+  pbh::StallWatch::Report r = w.Check(11.2);
+  CHECK(r.kind == K::Stalled && std::fabs(r.seconds - 1.2) < 1e-9 && w.stalled());
+  CHECK(w.Check(12).kind == K::None);  // reported once
+  r = w.Check(16.3);
+  CHECK(r.kind == K::Still && std::fabs(r.seconds - 6.3) < 1e-9);
+  CHECK(w.Check(17).kind == K::None);
+  CHECK(w.Check(21.3).kind == K::Still);
+  w.Beat(22);
+  r = w.Check(22.1);
+  CHECK(r.kind == K::Recovered && std::fabs(r.seconds - 12) < 1e-9 && !w.stalled());
+  CHECK(w.Check(22.5).kind == K::None);
+  // A second stall is reported again.
+  CHECK(w.Check(23.5).kind == K::Stalled);
+  w.Beat(23.6);
+  CHECK(w.Check(23.7).kind == K::Recovered);
+  // Regular beats: never a report.
+  pbh::StallWatch b(1.0, 5.0);
+  bool any = false;
+  for (int i = 0; i < 100; i++) {
+    b.Beat(i * 0.25);
+    any = any || b.Check(i * 0.25 + 0.2).kind != K::None;
+  }
+  CHECK(!any);
+}
+
+void TestRemoteInput() {
+  using pbh::ParseRemoteInput;
+  using pbh::RemoteInputDesc;
+  using pbh::SelectionScript;
+  using K = RemoteInputDesc::Kind;
+  auto m = ParseRemoteInput({{"type", "mouse"}, {"phase", "down"}, {"button", "left"}, {"x", "0.5"}, {"y", "0.25"}, {"clicks", "1"}, {"mods", "0"}},
+                            800, 600, 0);
+  CHECK(m && m->kind == K::Mouse && m->type == "mousePressed" && m->x == 400 && m->y == 150 && m->clicks == 1);
+  // Page zoom 1 level = factor 1.2: CSS px = points / 1.2.
+  auto z = ParseRemoteInput({{"type", "mouse"}, {"phase", "move"}, {"button", "none"}, {"x", "0.6"}, {"y", "0.6"}, {"clicks", "0"}, {"mods", "0"}},
+                            1200, 600, 1);
+  CHECK(z && std::abs(z->x - 600) < 1e-9 && std::abs(z->y - 300) < 1e-9 && z->type == "mouseMoved");
+  // Fractions outside 0...1, non-decimal, missing/extra keys, unknown type: refused (the daemon clamps first).
+  CHECK(!ParseRemoteInput({{"type", "mouse"}, {"phase", "down"}, {"button", "left"}, {"x", "1.5"}, {"y", "0"}, {"clicks", "1"}, {"mods", "0"}}, 800, 600, 0));
+  CHECK(!ParseRemoteInput({{"type", "mouse"}, {"phase", "down"}, {"button", "left"}, {"x", "nan"}, {"y", "0"}, {"clicks", "1"}, {"mods", "0"}}, 800, 600, 0));
+  CHECK(!ParseRemoteInput({{"type", "mouse"}, {"phase", "down"}, {"button", "left"}, {"x", "0"}, {"y", "0"}, {"clicks", "1"}}, 800, 600, 0));
+  CHECK(!ParseRemoteInput({{"type", "drag"}}, 800, 600, 0));
+  auto w = ParseRemoteInput({{"type", "wheel"}, {"x", "0"}, {"y", "1"}, {"dx", "0"}, {"dy", "-0.5"}, {"mods", "0"}}, 800, 600, 0);
+  CHECK(w && w->kind == K::Wheel && w->dy == -300 && w->y == 600);
+  CHECK(!ParseRemoteInput({{"type", "wheel"}, {"x", "0"}, {"y", "1"}, {"dx", "0"}, {"dy", "11"}, {"mods", "0"}}, 800, 600, 0));
+  auto k = ParseRemoteInput({{"type", "key"}, {"phase", "down"}, {"vk", "65"}, {"code", "KeyA"}, {"key", "a"}, {"text", "a"}, {"mods", "0"}, {"commands", ""}}, 800, 600, 0);
+  CHECK(k && k->type == "keyDown" && k->text == "a");
+  auto raw = ParseRemoteInput({{"type", "key"}, {"phase", "down"}, {"vk", "37"}, {"code", "ArrowLeft"}, {"key", "ArrowLeft"}, {"text", ""}, {"mods", "0"}, {"commands", ""}}, 800, 600, 0);
+  CHECK(raw && raw->type == "rawKeyDown");
+  auto cmd = ParseRemoteInput({{"type", "key"}, {"phase", "down"}, {"vk", "65"}, {"code", "KeyA"}, {"key", "a"}, {"text", ""}, {"mods", "8"}, {"commands", "selectAll"}}, 800, 600, 0);
+  CHECK(cmd && cmd->commands == std::vector<std::string>{"selectAll"} && cmd->modifiers == 4);  // command -> Meta
+  CHECK(!ParseRemoteInput({{"type", "key"}, {"phase", "down"}, {"vk", "67"}, {"code", "KeyC"}, {"key", "c"}, {"text", ""}, {"mods", "4"}, {"commands", "copy"}}, 800, 600, 0));
+  CHECK(!ParseRemoteInput({{"type", "key"}, {"phase", "down"}, {"vk", "256"}, {"code", ""}, {"key", ""}, {"text", ""}, {"mods", "0"}, {"commands", ""}}, 800, 600, 0));
+  CHECK(!ParseRemoteInput({{"type", "key"}, {"phase", "char"}, {"vk", "0"}, {"code", ""}, {"key", ""}, {"text", std::string(17, 'a')}, {"mods", "0"}, {"commands", ""}}, 800, 600, 0));
+  auto t = ParseRemoteInput({{"type", "text"}, {"text", "pasted"}}, 800, 600, 0);
+  CHECK(t && t->kind == K::Text);
+  CHECK(!ParseRemoteInput({{"type", "text"}, {"text", std::string((16 << 10) + 1, 'a')}}, 800, 600, 0));
+  auto c = ParseRemoteInput({{"type", "compose"}, {"text", "ab"}, {"start", "1"}, {"end", "2"}}, 800, 600, 0);
+  CHECK(c && c->start == 1 && c->end == 2);
+  CHECK(!ParseRemoteInput({{"type", "compose"}, {"text", "ab"}, {"start", "2"}, {"end", "1"}}, 800, 600, 0));
+  CHECK(!ParseRemoteInput({{"type", "compose"}, {"text", "ab"}, {"start", "0"}, {"end", "3"}}, 800, 600, 0));
+  CHECK(ParseRemoteInput({{"type", "copy"}}, 800, 600, 0)->kind == K::Copy);
+  CHECK(!ParseRemoteInput({{"type", "copy"}, {"x", "1"}}, 800, 600, 0));
+  CHECK(SelectionScript(true).find("password") != std::string::npos);
+  CHECK(SelectionScript(false) != SelectionScript(true));
+
+  // Edge rows beyond the plan's.
+  using pbh::ArgMap;
+  auto mouse = [](const char* phase, const char* button, const char* x, const char* y, const char* clicks, const char* mods) {
+    return ArgMap{{"type", "mouse"}, {"phase", phase}, {"button", button}, {"x", x}, {"y", y}, {"clicks", clicks}, {"mods", mods}};
+  };
+  auto ok = [](const ArgMap& a) { return ParseRemoteInput(a, 800, 600, 0).has_value(); };
+  CHECK(ok(mouse("up", "right", "1", "0", "3", "15")));
+  CHECK(ParseRemoteInput(mouse("up", "middle", "0", "0", "2", "8"), 800, 600, 0)->type == "mouseReleased");
+  CHECK(ParseRemoteInput(mouse("up", "middle", "0", "0", "2", "8"), 800, 600, 0)->button == "middle");
+  CHECK(ParseRemoteInput(mouse("up", "middle", "0", "0", "2", "8"), 800, 600, 0)->modifiers == 4);
+  CHECK(ok(mouse("move", "left", "0", "0", "0", "0")));       // move: any button, clicks 0
+  CHECK(!ok(mouse("move", "none", "0", "0", "1", "0")));      // move with clicks
+  CHECK(!ok(mouse("down", "none", "0", "0", "1", "0")));      // down without a button
+  CHECK(!ok(mouse("down", "left", "0", "0", "0", "0")));      // down with 0 clicks
+  CHECK(!ok(mouse("down", "left", "0", "0", "4", "0")));      // > 3 clicks
+  CHECK(!ok(mouse("down", "left", "0", "0", "1.5", "0")));    // non-integral clicks
+  CHECK(!ok(mouse("down", "left", "0", "0", "1", "16")));     // mods > 15
+  CHECK(!ok(mouse("down", "left", "0", "0", "1", "-1")));     // negative mods
+  CHECK(!ok(mouse("down", "left", "0", "0", "1", "0.5")));    // non-integral mods
+  CHECK(!ok(mouse("drag", "left", "0", "0", "1", "0")));      // drags refused
+  CHECK(!ok(mouse("Down", "left", "0", "0", "1", "0")));      // exact case
+  CHECK(!ok(mouse("down", "back", "0", "0", "1", "0")));      // unknown button
+  CHECK(!ok(mouse("down", "left", "-0.01", "0", "1", "0")));  // below 0
+  CHECK(!ok(mouse("down", "left", "0", "1.0001", "1", "0")));
+  CHECK(!ok(mouse("down", "left", "inf", "0", "1", "0")));
+  CHECK(!ok(mouse("down", "left", "0x1", "0", "1", "0")));    // hex
+  CHECK(!ok(mouse("down", "left", " 0", "0", "1", "0")));     // whitespace
+  CHECK(!ok(mouse("down", "left", "", "0", "1", "0")));       // empty number
+  CHECK(!ok(mouse("down", "left", "1e999", "0", "1", "0")));  // overflow = inf
+  CHECK(ok(mouse("move", "none", "1e-05", "0", "0", "0")));  // Swift's own spelling of small doubles
+  ArgMap extra = mouse("down", "left", "0", "0", "1", "0");
+  extra["origin"] = "agent";  // no origin key on this op: an extra key is refused
+  CHECK(!ok(extra));
+  CHECK(!ok({}));
+  CHECK(!ok({{"type", ""}}));
+  CHECK(!ok({{"type", "event"}}));
+  // Zoom mapping: negative levels enlarge CSS px, absurd levels refused (Chromium's zoom op range is +-10).
+  auto zn = ParseRemoteInput(mouse("move", "none", "0.5", "0.5", "0", "0"), 1000, 500, -1);
+  CHECK(zn && std::abs(zn->x - 500 * 1.2) < 1e-9 && std::abs(zn->y - 250 * 1.2) < 1e-9);
+  auto z2 = ParseRemoteInput(mouse("move", "none", "1", "1", "0", "0"), 1440, 720, 2);
+  CHECK(z2 && std::abs(z2->x - 1000) < 1e-9 && std::abs(z2->y - 500) < 1e-9);
+  CHECK(!ParseRemoteInput(mouse("move", "none", "0", "0", "0", "0"), 800, 600, 11));
+  CHECK(!ParseRemoteInput(mouse("move", "none", "0", "0", "0", "0"), 800, 600, std::nan("")));
+  CHECK(!ParseRemoteInput(mouse("move", "none", "0", "0", "0", "0"), -1, 600, 0));
+  CHECK(!ParseRemoteInput(mouse("move", "none", "0", "0", "0", "0"), 800, INFINITY, 0));
+  // Wheel: deltas scale with the pane and zoom; +-10 inclusive; missing/extra keys refused.
+  auto wz = ParseRemoteInput({{"type", "wheel"}, {"x", "0.5"}, {"y", "0.5"}, {"dx", "10"}, {"dy", "-10"}, {"mods", "2"}}, 120, 60, 1);
+  CHECK(wz && std::abs(wz->dx - 1000) < 1e-9 && std::abs(wz->dy + 500) < 1e-9 && wz->modifiers == 2 && wz->type.empty());
+  CHECK(!ok({{"type", "wheel"}, {"x", "0"}, {"y", "0"}, {"dx", "-10.5"}, {"dy", "0"}, {"mods", "0"}}));
+  CHECK(!ok({{"type", "wheel"}, {"x", "0"}, {"y", "0"}, {"dx", "0"}, {"mods", "0"}}));
+  CHECK(!ok({{"type", "wheel"}, {"x", "0"}, {"y", "0"}, {"dx", "0"}, {"dy", "0"}, {"mods", "0"}, {"clicks", "0"}}));
+  // Key: phases, commands allowlist (exact case, <= kMaxRemoteCommands, unique, no empty item), names, text, vk.
+  auto key = [](const char* phase, const char* vk, std::string code, std::string name, std::string text, const char* mods,
+                const char* commands) {
+    return ArgMap{{"type", "key"}, {"phase", phase}, {"vk", vk}, {"code", code}, {"key", name}, {"text", text}, {"mods", mods}, {"commands", commands}};
+  };
+  CHECK(ParseRemoteInput(key("up", "65", "KeyA", "a", "a", "0", ""), 800, 600, 0)->type == "keyUp");
+  CHECK(ParseRemoteInput(key("char", "0", "", "", "a", "0", ""), 800, 600, 0)->type == "char");
+  auto all3 = ParseRemoteInput(key("down", "90", "KeyZ", "z", "", "12", "selectAll,undo,redo"), 800, 600, 0);
+  CHECK(all3 && all3->commands == (std::vector<std::string>{"selectAll", "undo", "redo"}) && all3->vk == 90 && all3->modifiers == 5);
+  for (const char* bad : {"paste", "cut", "SelectAll", "selectall", "undo,undo", "selectAll,", ",undo", "undo,,redo",
+                          "selectAll,undo,redo,undo", "insertText", " undo"}) {
+    CHECK_CTX(!ok(key("down", "65", "KeyA", "a", "", "4", bad)), bad);
+  }
+  // Task 9b: editing/navigation commands (measured: ⌘-arrows, ⌘⌫ do nothing bare); clipboard, kill ring, text
+  // insertion (insertTab types a tab where bare Tab moves focus), wrong case, selector colon refused.
+  auto left = ParseRemoteInput(key("down", "37", "ArrowLeft", "ArrowLeft", "", "9", "moveToLeftEndOfLineAndModifySelection"), 800, 600, 0);
+  CHECK(left && left->commands == std::vector<std::string>{"moveToLeftEndOfLineAndModifySelection"} && left->modifiers == 12);
+  for (const char* good : {"moveToLeftEndOfLine", "moveToRightEndOfLine", "moveToBeginningOfDocument", "moveToEndOfDocument",
+                           "deleteToBeginningOfLine", "deleteBackward", "deleteForward", "deleteWordBackward", "moveWordLeft",
+                           "moveRightAndModifySelection", "moveParagraphBackwardAndModifySelection", "pageDown",
+                           "scrollToEndOfDocument", "moveLeft,deleteBackward,moveUp,moveDown,moveRight,undo,redo,selectAll"}) {
+    CHECK_CTX(ok(key("down", "37", "ArrowLeft", "ArrowLeft", "", "8", good)), good);
+  }
+  for (const char* bad : {"copy", "pasteAndMatchStyle", "pasteAsPlainText", "yank", "insertTab", "insertBacktab", "insertNewline",
+                          "transpose", "moveLeft:", "MoveLeft", "moveleft", "moveLeft,moveLeft", "moveLeft,paste",
+                          "moveLeft,deleteBackward,moveUp,moveDown,moveRight,undo,redo,selectAll,deleteForward"}) {
+    CHECK_CTX(!ok(key("down", "37", "ArrowLeft", "ArrowLeft", "", "8", bad)), bad);
+  }
+  // Every remote command is a host editing command (exact) or undo/redo, and fits a name.
+  for (std::string_view name : pbh::RemoteCommands()) {
+    std::string s(name);
+    CHECK_CTX(s == "undo" || s == "redo" || pbh::IsAllowedEditingCommand(s, true), s.c_str());
+    CHECK_CTX(pbh::IsAllowedRemoteCommand(s), s.c_str());
+  }
+  CHECK(!pbh::IsAllowedRemoteCommand("") && !pbh::IsAllowedRemoteCommand("paste") && !pbh::IsAllowedRemoteCommand("insertTab"));
+  CHECK(!ok(key("press", "65", "KeyA", "a", "", "0", "")));
+  CHECK(!ok(key("down", "-1", "KeyA", "a", "", "0", "")));
+  CHECK(!ok(key("down", "65.5", "KeyA", "a", "", "0", "")));
+  CHECK(ok(key("down", "255", "", "", "", "0", "")));
+  CHECK(ok(key("down", "65", std::string(32, 'K'), std::string(32, 'k'), std::string(16, 'a'), "0", "")));
+  CHECK(!ok(key("down", "65", std::string(33, 'K'), "a", "", "0", "")));
+  CHECK(!ok(key("down", "65", "KeyA", std::string(33, 'k'), "", "0", "")));
+  CHECK(!ok(key("down", "65", "Key\nA", "a", "", "0", "")));     // C0 in code
+  CHECK(!ok(key("down", "65", "KeyA", std::string("a\x7f"), "", "0", "")));  // DEL in key
+  CHECK(!ok(key("down", "65", "KeyA", std::string("a\0", 2), "", "0", "")));  // NUL in key
+  CHECK(!ok(key("down", "65", "KeyA", "a", "\xc3", "0", "")));  // invalid UTF-8 text
+  CHECK(ok(key("down", "13", "Enter", "Enter", "\r", "0", "")));  // Enter's text is \r (control allowed in text)
+  ArgMap nokey = key("down", "65", "KeyA", "a", "", "0", "");
+  nokey.erase("commands");
+  CHECK(!ok(nokey));
+  // Text: <= 16 KiB inclusive, empty allowed, valid UTF-8 only.
+  CHECK(ok({{"type", "text"}, {"text", std::string(16 << 10, 'a')}}));
+  CHECK(ok({{"type", "text"}, {"text", ""}}));
+  CHECK(!ok({{"type", "text"}, {"text", "\xff"}}));
+  CHECK(!ok({{"type", "text"}}));
+  CHECK(!ok({{"type", "text"}, {"text", "a"}, {"mods", "0"}}));
+  // Compose: offsets in UTF-16 units (an astral char counts 2), <= 4 KiB, integral, non-negative.
+  CHECK(ok({{"type", "compose"}, {"text", "\xf0\x9f\x98\x80"}, {"start", "0"}, {"end", "2"}}));
+  CHECK(!ok({{"type", "compose"}, {"text", "\xf0\x9f\x98\x80"}, {"start", "0"}, {"end", "3"}}));
+  CHECK(ok({{"type", "compose"}, {"text", ""}, {"start", "0"}, {"end", "0"}}));
+  CHECK(!ok({{"type", "compose"}, {"text", "ab"}, {"start", "-1"}, {"end", "1"}}));
+  CHECK(!ok({{"type", "compose"}, {"text", "ab"}, {"start", "0.5"}, {"end", "1"}}));
+  CHECK(ok({{"type", "compose"}, {"text", std::string(4 << 10, 'a')}, {"start", "0"}, {"end", "4096"}}));
+  CHECK(!ok({{"type", "compose"}, {"text", std::string((4 << 10) + 1, 'a')}, {"start", "0"}, {"end", "0"}}));
+  CHECK(!ok({{"type", "compose"}, {"text", "\xed\xa0\x80"}, {"start", "0"}, {"end", "0"}}));  // surrogate = invalid
+  // Copy/cut: payload-less.
+  CHECK(ParseRemoteInput({{"type", "cut"}}, 800, 600, 0)->kind == K::Cut);
+  CHECK(!ok({{"type", "cut"}, {"text", ""}}));
+  CHECK(!ok({{"type", "Copy"}}));
+  // Selection script: fixed text, cut only adds the deletions, result capped at 1 MiB UTF-16 units in the page.
+  std::string copy = SelectionScript(false), cut = SelectionScript(true);
+  CHECK(copy.find("setRangeText") == std::string::npos && copy.find("execCommand") == std::string::npos);
+  CHECK(cut.find("setRangeText") != std::string::npos && cut.find("execCommand('delete')") != std::string::npos);
+  CHECK(copy.find("slice(0,L)") != std::string::npos && copy.find("password") != std::string::npos);
+  CHECK(cut.find("if(t.length>L)return ''") != std::string::npos && copy.find("toWellFormed()") != std::string::npos &&
+        cut.find("toWellFormed()") != std::string::npos && copy.find("const L=1048576") != std::string::npos);
+  // Cut returns '' on an oversize selection BEFORE any deletion (both branches).
+  CHECK(cut.find("if(t.length>L)return '';if(t&&!a.readOnly") != std::string::npos);
+  CHECK(cut.find("if(t.length>L)return '';if(t&&a&&a.isContentEditable)") != std::string::npos);
+  CHECK(cut.find("setRangeText") > cut.find("if(t.length>L)return ''"));
+  // Modifiers: wire order (shift 1, control 2, option 4, command 8) -> CDP (Alt 1, Ctrl 2, Meta 4, Shift 8), every bit and combination.
+  CHECK(pbh::CdpModifiers(0) == 0 && pbh::CdpModifiers(1) == 8 && pbh::CdpModifiers(2) == 2 && pbh::CdpModifiers(4) == 1 &&
+        pbh::CdpModifiers(8) == 4 && pbh::CdpModifiers(3) == 10 && pbh::CdpModifiers(5) == 9 && pbh::CdpModifiers(9) == 12 &&
+        pbh::CdpModifiers(6) == 3 && pbh::CdpModifiers(10) == 6 && pbh::CdpModifiers(12) == 5 && pbh::CdpModifiers(15) == 15);
+  for (int wire = 0; wire <= 15; ++wire) {
+    std::string ws = std::to_string(wire);
+    auto mm = ParseRemoteInput(mouse("down", "left", "0", "0", "1", ws.c_str()), 800, 600, 0);
+    auto ww = ParseRemoteInput({{"type", "wheel"}, {"x", "0"}, {"y", "0"}, {"dx", "0"}, {"dy", "0"}, {"mods", ws}}, 800, 600, 0);
+    auto kk = ParseRemoteInput({{"type", "key"}, {"phase", "up"}, {"vk", "65"}, {"code", "KeyA"}, {"key", "a"}, {"text", ""}, {"mods", ws}, {"commands", ""}}, 800, 600, 0);
+    CHECK(mm && mm->modifiers == pbh::CdpModifiers(wire) && ww && ww->modifiers == pbh::CdpModifiers(wire) && kk &&
+          kk->modifiers == pbh::CdpModifiers(wire));
+  }
+  CHECK(!ok(mouse("down", "left", "0", "0", "1", "16")) && !ok(mouse("down", "left", "0", "0", "1", "-1")));
+  // Utf16Length / TruncateUtf8 (host-side 1 MiB byte cap of the reply text).
+  CHECK(pbh::Utf16Length("a\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80") == std::optional<size_t>(5));
+  CHECK(!pbh::Utf16Length("\xc0\x80"));  // overlong
+  CHECK(pbh::TruncateUtf8("abc", 3) == "abc");
+  CHECK(pbh::TruncateUtf8("abc", 2) == "ab");
+  CHECK(pbh::TruncateUtf8("a\xe2\x82\xac", 3) == "a");  // never splits a code point
+  CHECK(pbh::TruncateUtf8("a\xe2\x82\xac", 4) == "a\xe2\x82\xac");
+  std::string big(pbh::kMaxSelectionBytes - 1, 'a');
+  big += "\xc3\xa9";
+  CHECK(pbh::TruncateUtf8(big, pbh::kMaxSelectionBytes).size() == pbh::kMaxSelectionBytes - 1);
+}
+
 void TestTabOps() {
+  // remoteinput (#317) is a tab op but never gives agent control (person origin): only cdp does.
+  CHECK(!pbh::GivesAgentControl("remoteinput"));
   for (const char* op : {"tab.create", "tab.destroy", "nav", "back", "forward", "reload", "geometry", "input", "zoom",
-                         "screencast", "cdp", "viewer", "answer"}) {
+                         "screencast", "cdp", "viewer", "answer", "remoteinput"}) {
     CHECK_CTX(pbh::IsTabOp(op), op);
   }
   for (const char* op : {"hello", "stats", "auth", "Viewer", ""}) CHECK_CTX(!pbh::IsTabOp(op), op);
@@ -1573,6 +1806,8 @@ int main() {
   TestNativeEvents();
   TestNativeAnswers();
   TestNativeAnswerLines();
+  TestRemoteInput();
   TestTabOps();
+  TestStallWatch();
   return pbh_test::TestExit("units");
 }

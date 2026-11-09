@@ -12,23 +12,16 @@ struct BrowserHostTabView: View {
     let session: Session
     let scene: SceneModel
     let host: HostScope
-    @Environment(AppModel.self) private var app
     @State private var lease: SessionLease<BrowserTabModel>?
-    @State private var address = ""
-    @State private var needsAddressFocus = false
-    @FocusState private var addressFocused: Bool
-
-    private var tab: BrowserTab? { session.browserTabs?.first { $0.id == tabID } }
-    private var pageURL: URL? { tab.flatMap { $0.url.isEmpty ? nil : URL(string: $0.url) } }
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
+            BrowserHostToolbar(tabID: tabID, session: session, scene: scene, host: host)
             Divider()
             ZStack {
                 if let model = lease?.session {
                     BrowserSurfaceHost(model: model, onFocus: focusHandler())
-                    BrowserHostOverlay(model: model) { reload() }
+                    BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                 } else {
                     Color.clear
                 }
@@ -38,18 +31,10 @@ struct BrowserHostTabView: View {
         .accessibilityIdentifier("browser-surface")
         .onAppear {
             if lease == nil { lease = SessionLease.acquire(BrowserTabKey(session: session.id, tab: tabID), from: host.browserTabs) }
-            address = tab?.url ?? ""
-            needsAddressFocus = tab?.url.isEmpty ?? true
         }
         .onDisappear {
             lease?.release()
             lease = nil
-        }
-        .onChange(of: tab?.url) { _, url in
-            if !addressFocused { address = url ?? "" }
-        }
-        .onChange(of: addressFocused) { _, focused in
-            if focused, let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
         }
     }
 
@@ -58,8 +43,28 @@ struct BrowserHostTabView: View {
         let sessionID = session.id
         return scene.browserFocusHandler(tabID) { [weak store] in store?.session(sessionID) }
     }
+}
 
-    private var toolbar: some View {
+/// The daemon-tab toolbar shared by the browser host views (#323 local, #317 remote): back, forward, reload, the host
+/// chip (remote), address field, Open in Default Browser and the ⋯ menu, all `browser.*` requests on the daemon's tab
+/// (refusal -> window alert). The Session menu's browser commands act on it through `SceneActions` (statics below,
+/// Open Location via `SceneModel.requestAddressFocus`).
+struct BrowserHostToolbar: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scene: SceneModel
+    let host: HostScope
+    @Environment(AppModel.self) private var app
+    @State private var address = ""
+    @State private var needsAddressFocus = false
+    @FocusState private var addressFocused: Bool
+
+    private var tab: BrowserTab? { session.browserTabs?.first { $0.id == tabID } }
+    private var pageURL: URL? { BrowserDaemonTabURL.page(tab) }
+    /// Nil for a remote host's localhost page (this Mac's browser can't reach it).
+    private var externalURL: URL? { BrowserDaemonTabURL.external(tab, isRemote: host.ref != .local) }
+
+    var body: some View {
         HStack(spacing: Spacing.s) {
             Button("Back", systemImage: "chevron.backward") { perform { [tabID] store in try await store.browserBack(tabID) } }
                 .disabled(tab?.canGoBack != true)
@@ -67,8 +72,20 @@ struct BrowserHostTabView: View {
             Button("Forward", systemImage: "chevron.forward") { perform { [tabID] store in try await store.browserForward(tabID) } }
                 .disabled(tab?.canGoForward != true)
                 .accessibilityIdentifier("browser-forward")
-            Button("Reload", systemImage: "arrow.clockwise") { reload() }
+            Button("Reload", systemImage: "arrow.clockwise") { Self.reload(tabID, host: host, scene: scene) }
                 .accessibilityIdentifier("browser-reload")
+            if let label = BrowserHostChip.label(ref: host.ref, name: host.connection.name) {
+                // Whose page this is (#259 / #317): a remote host's tab, its connection's current name.
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: Capsule())
+                    .help("Pages load on \(label)")
+                    .accessibilityLabel(label)
+                    .accessibilityIdentifier("browser-host-chip")
+            }
             TextField("Search or enter URL", text: $address)
                 .textFieldStyle(.roundedBorder)
                 .focused($addressFocused)
@@ -82,17 +99,17 @@ struct BrowserHostTabView: View {
                 .onSubmit { submitAddress() }
                 .accessibilityIdentifier("browser-url-field")
             Button("Open in Default Browser", systemImage: "arrow.up.forward.square") { openExternally() }
-                .disabled(pageURL == nil)
+                .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-open-external")
             Menu("More", systemImage: "ellipsis") {
                 Button("Copy URL") { copyURL() }
                     .disabled(pageURL == nil)
                     .accessibilityIdentifier("browser-menu-copy")
                 Button("Open in Default Browser") { openExternally() }
-                    .disabled(pageURL == nil)
+                    .disabled(externalURL == nil)
                     .accessibilityIdentifier("browser-menu-open")
                 Divider()
-                Button("Reload") { reload() }
+                Button("Reload") { Self.reload(tabID, host: host, scene: scene) }
                     .accessibilityIdentifier("browser-menu-reload")
                 Divider()
                 Button("Close Tab") {
@@ -108,18 +125,36 @@ struct BrowserHostTabView: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.xs)
+        .onAppear {
+            address = tab?.url ?? ""
+            needsAddressFocus = tab?.url.isEmpty ?? true
+        }
+        .onChange(of: tab?.url) { _, url in
+            if !addressFocused { address = url ?? "" }
+        }
+        .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
+        .onChange(of: addressFocused) { _, focused in
+            if focused, let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
+        }
     }
 
     /// A daemon request; its refusal shows in the window's alert.
     private func perform(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) {
+        Self.perform(request, host: host, scene: scene)
+    }
+
+    private static func perform(_ request: @escaping @MainActor (DaemonStore) async throws -> Void, host: HostScope, scene: SceneModel) {
         let store = host.store
-        let scene = scene
         Task {
             do { try await request(store) } catch { scene.errorMessage = UserMessage.text(for: error) }
         }
     }
 
-    private func reload() { perform { [tabID] store in try await store.browserReload(tabID) } }
+    /// Also restarts a remote media tab's ended video (`.ended(.tabGone)` after the host dropped its page, a failure).
+    static func reload(_ tabID: BrowserTabID, host: HostScope, scene: SceneModel) {
+        scene.requestMediaRestart(tabID)
+        perform({ store in try await store.browserReload(tabID) }, host: host, scene: scene)
+    }
 
     private func submitAddress() {
         guard let url = BrowserURL.normalize(address) else {
@@ -130,16 +165,19 @@ struct BrowserHostTabView: View {
         perform { [tabID] store in try await store.navigateBrowser(tabID, to: url.absoluteString) }
     }
 
-    private func copyURL() {
-        guard let url = pageURL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-    }
+    private func copyURL() { Self.copyURL(of: tab) }
 
     /// Never under UI tests (the page belongs to the test).
     private func openExternally() {
-        guard let url = pageURL, !app.options.isUITesting else { return }
+        guard let url = externalURL, !app.options.isUITesting else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// The tab's URL (as the daemon keeps it) to `pasteboard`; nothing for a blank tab.
+    static func copyURL(of tab: BrowserTab?, to pasteboard: NSPasteboard = .general) {
+        guard let url = BrowserDaemonTabURL.page(tab) else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(url.absoluteString, forType: .string)
     }
 }
 

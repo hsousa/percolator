@@ -159,7 +159,10 @@ struct RealBrowserHostTests {
             #expect(Self.mode(host.socket.deletingLastPathComponent().path) == 0o700)
             let fd = try #require(Self.rawConnect(host.socket.path))
             defer { close(fd) }
-            #expect(Self.closedByPeer(fd, within: .seconds(3)), "a second connection is closed")
+            // A second connection pends as the media candidate (#317); a wrong token closes it at once: no second owner.
+            let wrongAuth = Array(("{\"id\":0,\"op\":\"auth\",\"args\":{\"token\":\"" + String(repeating: "0", count: 64) + "\"}}\n").utf8)
+            #expect(write(fd, wrongAuth, wrongAuth.count) == wrongAuth.count)
+            #expect(Self.closedByPeer(fd, within: .seconds(3)), "a second connection with a wrong token is closed")
             // A second launcher on the live socket (#341): leaves it alone, spawns nothing, ends "already running".
             let other = try TempDir()
             defer { other.remove() }

@@ -12,7 +12,9 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <spawn.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <time.h>
@@ -37,9 +39,11 @@
 #include "host_app.h"
 #include "launch_switches.h"
 #include "log.h"
+#include "media_channel.h"
 #include "peer_verify.h"
 #include "protocol.h"
 #include "socket_server.h"
+#include "stall_watch.h"
 #include "tab_manager.h"
 
 namespace {
@@ -49,6 +53,65 @@ using pbh::Log;
 constexpr int64_t kOwnerWait = 30;     // s without an owner connection -> quit
 constexpr int64_t kShutdownLimit = 5;  // s from quit to forced exit
 constexpr int64_t kFlushLimit = 2;     // s to wait for the cookie flush
+
+#pragma mark - Main-thread stall watchdog
+
+// stall_watch.h: the main queue beats every 0.25 s, a global-queue timer checks; > 1 s without a beat = a stall line in
+// the host log (again every 5 s while it lasts, then its length). PBH_STALL_SAMPLE=<dir> (debugging, drive_host.py)
+// also runs `sample <pid> 3` into that dir at each stall start, so the stuck main thread's stack is kept.
+double UptimeSeconds() { return static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9; }
+
+pbh::StallWatch gStallWatch(1.0, 5.0);
+dispatch_source_t gBeatTimer, gStallTimer;
+
+void SampleMainThread() {
+  const char* dir = getenv("PBH_STALL_SAMPLE");
+  if (!dir || !*dir) return;
+  static int n = 0;
+  std::string pid = std::to_string(getpid());
+  std::string file = std::string(dir) + "/stall-" + pid + "-" + std::to_string(++n) + ".txt";
+  const char* argv[] = {"/usr/bin/sample", pid.c_str(), "3", "-file", file.c_str(), nullptr};
+  pid_t child = 0;
+  // Reaped on a global queue: the checker queue must keep checking meanwhile.
+  if (posix_spawn(&child, argv[0], nullptr, nullptr, const_cast<char* const*>(argv), nullptr) == 0) {
+    Log("main thread stall: sampling into %s", file.c_str());
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      int st = 0;
+      waitpid(child, &st, 0);
+    });
+  }
+}
+
+void StartStallWatch() {
+  gStallWatch.Beat(UptimeSeconds());
+  gBeatTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  dispatch_source_set_timer(gBeatTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 4, NSEC_PER_SEC / 50);
+  dispatch_source_set_event_handler(gBeatTimer, ^{
+    gStallWatch.Beat(UptimeSeconds());
+  });
+  dispatch_resume(gBeatTimer);
+  gStallTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                       dispatch_queue_create("dev.percolator.browser-host.stall", DISPATCH_QUEUE_SERIAL));
+  dispatch_source_set_timer(gStallTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 4, NSEC_PER_SEC / 50);
+  dispatch_source_set_event_handler(gStallTimer, ^{
+    pbh::StallWatch::Report r = gStallWatch.Check(UptimeSeconds());
+    switch (r.kind) {
+      case pbh::StallWatch::Report::Kind::Stalled:
+        Log("main thread stall: no beat for %.2f s", r.seconds);
+        SampleMainThread();
+        break;
+      case pbh::StallWatch::Report::Kind::Still:
+        Log("main thread stall: still no beat after %.2f s", r.seconds);
+        break;
+      case pbh::StallWatch::Report::Kind::Recovered:
+        Log("main thread stall ended after %.2f s", r.seconds);
+        break;
+      case pbh::StallWatch::Report::Kind::None:
+        break;
+    }
+  });
+  dispatch_resume(gStallTimer);
+}
 
 #pragma mark - No notification centre
 
@@ -97,14 +160,34 @@ class FlushDone : public CefCompletionCallback {
 
 double Now() { return static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9; }
 
+// Media records out (#317): the tab manager's MediaSink over the socket's media connection. Any thread.
+class SocketMediaSink final : public pbh::MediaSink {
+ public:
+  explicit SocketMediaSink(pbh::SocketServer* server) : server_(server) {}
+  Result Send(const std::string& sid, std::string record, bool keyframe) override {
+    switch (server_->SendMedia(sid, std::move(record), keyframe)) {
+      case pbh::SocketServer::MediaSend::Queued: return Result::Queued;
+      case pbh::SocketServer::MediaSend::Dropped: return Result::Dropped;
+      case pbh::SocketServer::MediaSend::Lost: return Result::Lost;
+      case pbh::SocketServer::MediaSend::NoChannel: return Result::NoChannel;
+    }
+    return Result::NoChannel;
+  }
+  void Forget(const std::string& sid) override { server_->ForgetMediaSid(sid); }
+
+ private:
+  pbh::SocketServer* server_;
+};
+
 // Main (CEF UI) thread only, except Emit/Reply (thread-safe: the limiter is locked, the server queues).
 class Host final : public pbh::EventSink {
  public:
   Host(std::string token, pbh::PeerVerifier* verifier, double native_timeout)
       : server_(std::move(token), verifier),
+        media_sink_(&server_),
         version_(CEF_VERSION),
         build_(BuildId()),
-        tabs_(pbh::MakeTabManager(this, native_timeout)) {}
+        tabs_(pbh::MakeTabManager(this, native_timeout, &media_sink_)) {}
 
   pbh::SocketServer& server() { return server_; }
 
@@ -174,6 +257,22 @@ class Host final : public pbh::EventSink {
     }
   }
 
+  // Media connection (#317), main queue. A refused line is logged and dropped (the media direction carries no
+  // replies).
+  void OnMediaControl(const pbh::Request& req) {
+    std::optional<pbh::MediaControl> c = pbh::ParseMediaControl(req);
+    if (!c) {
+      Log("media: refused %s", req.op.c_str());
+      return;
+    }
+    tabs_->HandleMedia(*c);
+  }
+
+  void OnMediaLost(const char* why) {
+    Log("media: connection lost (%s)", why);
+    tabs_->MediaLost();
+  }
+
   void Quit(const char* why) {
     if (quitting_) return;
     quitting_ = true;
@@ -206,6 +305,7 @@ class Host final : public pbh::EventSink {
     m["events_shed"] = std::to_string(s.events_shed);
     m["accept_errors"] = std::to_string(s.accept_errors);
     m["auth_failures"] = std::to_string(s.auth_failures);
+    m["media"] = s.media ? "1" : "0";
     std::lock_guard<std::mutex> lock(limiter_mutex_);
     m["events_rate_dropped"] = std::to_string(limiter_.dropped_total());
     return m;
@@ -265,6 +365,7 @@ class Host final : public pbh::EventSink {
   }
 
   pbh::SocketServer server_;
+  SocketMediaSink media_sink_;  // after server_ (constructed from it)
   std::string version_, build_;
   std::unique_ptr<pbh::TabManager> tabs_;
   std::vector<pbh::Request> queued_;
@@ -401,6 +502,8 @@ int main(int argc, char* argv[]) {
       if (!gWarmed) Log("encoder warm-up still running after 5 s (VideoToolbox stuck?)");
     });
 
+    StartStallWatch();
+
     // SIGTERM/SIGINT: close browsers cleanly, flush cookies, leave the message loop.
     int sigs[2] = {SIGTERM, SIGINT};
     for (int i = 0; i < 2; i++) {
@@ -429,6 +532,9 @@ int main(int argc, char* argv[]) {
         .on_request = [](const pbh::Request& r) { gHost->OnRequest(r); },
         .on_owner_lost = [](const char* why) { gHost->Quit(why); },
         .on_auth_exhausted = [] { gHost->Quit("too many failed authentications"); },
+        .on_media_ready = [] { Log("media: connection ready"); },
+        .on_media_control = [](const pbh::Request& r) { gHost->OnMediaControl(r); },
+        .on_media_lost = [](const char* why) { gHost->OnMediaLost(why); },
     });
     gHost->ArmOwnerWait();
 

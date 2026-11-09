@@ -65,7 +65,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         let samples = Self.samples(rig)
         let browser = samples.filter { $0.method.hasPrefix("browser.") }
-        #expect(browser.count == 12)
+        #expect(browser.count == 14)
         for request in browser { #expect(request.browserTarget != nil, "\(request.method)") }
         for request in samples where !request.method.hasPrefix("browser.") { #expect(request.browserTarget == nil, "\(request.method)") }
     }
@@ -144,6 +144,18 @@ import PercolatorProtocol
         expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, args: magnify))))
         expectDenied(await scoped(rig, .browserGeometry(BrowserGeometryParams(tabID: tab, w: 8, h: 6, x: 1, y: 2, below: 3))))
         #expect(!rig.scope.admits(.browserViewer(BrowserViewerEvent(sessionID: rig.mine.id, tabID: tab, kind: .cursor(1)))))
+    }
+
+    /// #317: browser video and remote viewer input are a viewer's: denied to tools on their own session's tab too.
+    @Test func browserMediaAndRemoteInputAreDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let tab = try await openTab(rig, in: rig.mine)
+        expectDenied(await scoped(rig, .browserMediaAttach(BrowserMediaAttachParams(tabID: tab, maxPixels: 4096, maxFps: 30, codecs: [.h264]))))
+        expectDenied(await scoped(rig, .browserMediaDetach(BrowserMediaDetachParams(tabID: tab))))
+        for remote: BrowserRemoteInput in [.copy, .cut, .text("a"), .mouse(.init(type: .move, button: .none, x: 0, y: 0, clicks: 0, modifiers: 0))] {
+            expectDenied(await scoped(rig, .browserInput(BrowserInputParams(tabID: tab, remote: remote))))
+        }
     }
 
     @Test func readsOfItsOwnSessionPassTheScopeAndOtherSessionsDont() async throws {
@@ -403,7 +415,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab",
     ]
 
-    static let kindCount = 122
+    static let kindCount = 124
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -415,6 +427,8 @@ import PercolatorProtocol
             .browserZoom(BrowserZoomParams(tabID: tab, level: 1)), .browserControl(target),
             .browserViewerAttach(BrowserViewerAttachParams(tabID: tab, attached: true)),
             .browserNativeAnswer(BrowserNativeAnswerParams(tabID: tab, id: 1, answer: .index(-1))),
+            .browserMediaAttach(BrowserMediaAttachParams(tabID: tab, maxPixels: 4096, maxFps: 30, codecs: [.h264])),
+            .browserMediaDetach(BrowserMediaDetachParams(tabID: tab)),
         ]
     }
 
@@ -544,6 +558,8 @@ import PercolatorProtocol
         case .simulatorFold: 119
         case .browserViewerAttach: 120
         case .browserNativeAnswer: 121
+        case .browserMediaAttach: 122
+        case .browserMediaDetach: 123
         }
     }
 }

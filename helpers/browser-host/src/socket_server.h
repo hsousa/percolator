@@ -10,8 +10,8 @@
 //   line first, line over kMaxPreAuthLine, timeout, garbage then EOF): closed silently, nothing answered, counted in
 //   auth_failures; kMaxAuthFailures in the server's lifetime -> on_auth_exhausted once and every connection refused
 //   from then on. A connect + close with no byte sent (the launcher's liveness probe) is not a failure.
-//   While owned, or after the owner left, every other connection is accepted and closed at once; it never replaces the
-//   owner. accept() out of descriptors (EMFILE/ENFILE/ENOBUFS/ENOMEM): the accept source is suspended
+//   After the owner left every connection is accepted and closed at once; nothing ever replaces the owner.
+//   accept() out of descriptors (EMFILE/ENFILE/ENOBUFS/ENOMEM): the accept source is suspended
 //   kAcceptBackoffMs, then retried (no busy loop; the pending connection waits in the backlog).
 // - Owner I/O on a private serial queue: lines split there and parsed with pbh::ParseRequest; a refused line is
 //   logged, and answered `ok:false code=invalidRequest` when PeekRequestId finds its id; a line over max_line drops
@@ -20,6 +20,18 @@
 // - SendReply/SendEvent: thread-safe, non-blocking (queued, flushed when writable), budgeted by OutputBudget
 //   (output_budget.h): events are shed past event_cap (one `events.dropped{count,reason:"backlog"}` once the backlog
 //   drains to low_water), replies are never shed; past hard_cap the owner is dropped.
+// - Media connection (#317, spec 2026-11-09-browser-remote-media decision 1: a second binary connection, not NDJSON
+//   events): while owned, ONE more connection may pend (the media candidate; any other is accepted and closed at once,
+//   not counted). It authenticates like the owner (same uid, verifier, `auth` line, pre-auth timer, failures counted),
+//   gets `{"id":N,"ok":true}`, then its next line must be `media` with no args (else closed + counted) -> reply
+//   `{"id":M,"ok":true,"result":{"media":"ready"}}` -> on_media_ready. A newer media connection replaces the current
+//   one (old closed, on_media_lost("replaced")). Daemon -> host: NDJSON control lines (ParseRequest; refused = logged
+//   and dropped, never answered; line over kMaxMediaControlLine drops the media connection) -> on_media_control.
+//   Host -> daemon: binary records (media_channel.h) via SendMedia, written whole and in order, per-sid accounting
+//   by MediaBacklog (2 MiB per sid: drop, Lost once, readmit on a keyframe); past 64 MiB in all the media connection
+//   is dropped (on_media_lost("backlog")). A record flagged ended, once written whole, forgets its sid's accounting
+//   (the sid's last record: nothing of it is on the wire any more). Media EOF/error -> on_media_lost; the owner keeps running. `media` sent on
+//   the owner connection = invalidRequest (socket layer). Owner gone -> media closed (on_media_lost("owner lost")).
 // - Owner EOF/error/drop -> on_owner_lost on the main queue (the host quits).
 // - Close(): synchronous; closes everything and unlinks the socket only if the path is still our inode.
 #pragma once
@@ -48,14 +60,19 @@ class SocketServer {
   static constexpr int64_t kAcceptBackoffMs = 100;
   static constexpr size_t kMaxPending = 4;     // unauthenticated connections at once
   static constexpr int kMaxAuthFailures = 3;   // in the server's lifetime, then on_auth_exhausted
-  static constexpr double kPreAuthTimeout = 5;  // s from accept to a valid auth line
+  static constexpr double kPreAuthTimeout = 5;  // s from accept to a valid auth line (media: to the `media` line)
+  static constexpr size_t kMaxMediaControlLine = size_t{64} << 10;  // longer drops the media connection
 
   struct Callbacks {
     std::function<void()> on_owner_connected;            // main queue, after the auth reply
     std::function<void(const Request&)> on_request;      // main queue
     std::function<void(const char* why)> on_owner_lost;  // main queue, at most once
     std::function<void()> on_auth_exhausted;             // main queue, at most once (the host quits)
+    std::function<void()> on_media_ready;                     // main queue, media handshake answered
+    std::function<void(const Request&)> on_media_control;     // main queue, one parsed control line
+    std::function<void(const char* why)> on_media_lost;       // main queue, media connection gone (owner keeps running)
   };
+  enum class MediaSend { Queued, Dropped, Lost, NoChannel };
   struct Stats {
     uint64_t events_shed = 0;    // events dropped by the output budget, all time
     uint64_t accept_errors = 0;  // accept() failures for lack of descriptors/memory
@@ -63,6 +80,10 @@ class SocketServer {
     size_t pending = 0;          // unauthenticated connections now
     size_t queued = 0;           // unsent bytes
     bool owner = false;
+    bool media = false;         // a media connection is live
+    size_t media_queued = 0;    // unsent media record bytes (MediaBacklog::Total)
+    uint64_t media_dropped = 0;  // records refused by SendMedia (Dropped + Lost), all time
+    size_t media_sids = 0;       // sids with backlog state (an ended sid's goes once its ended record is written)
   };
 
   // token: 64 lowercase hex (ReadToken). verifier: borrowed, outlives the server; nullptr = no signature check.
@@ -81,6 +102,12 @@ class SocketServer {
   // Any thread. One JSON line without its newline; dropped when there is no owner.
   void SendReply(std::string line);
   void SendEvent(std::string line);
+  // Any thread. One encoded record (EncodeMediaRecord). Lost: this sid crossed kMediaLostAt (its frames drop until a
+  // keyframe is admitted): the caller asks that session's encoder for a keyframe. Dropped also when this record took
+  // the connection past kMediaDropConnectionAt (the connection is dropped). Never blocks on the socket.
+  MediaSend SendMedia(const std::string& sid, std::string record, bool keyframe);
+  // Any thread; a stopped session's accounting and its records not yet started on the socket.
+  void ForgetMediaSid(const std::string& sid);
   // Any thread except the server's own queue; idempotent.
   void Close();
   // Any thread except the server's own queue.

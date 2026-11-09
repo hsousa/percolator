@@ -289,7 +289,10 @@ public final class Daemon: Sendable {
         let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
             simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory, pollInterval: simulatorStatePollInterval)
         // Under this daemon's home (never `PercolatorHome.root()`): its reap must never reach another home's host.
-        let browser = BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp())
+        // One video stream id space per connection for simulator lanes and browser media (#317).
+        let videoStreams = lanes.ids
+        let browser = await BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp(), mediaIDs: videoStreams)
+        let browserMedia = await browser.media
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
@@ -329,7 +332,8 @@ public final class Daemon: Sendable {
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
             ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots, notifications: notifier,
-            remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, simulatorStates: simulatorStates, gate: gate, toolTokens: toolTokens
+            remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, simulatorStates: simulatorStates,
+            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, toolTokens: toolTokens
         )
         self.attachmentStore = attachmentService.store
         self.server = server

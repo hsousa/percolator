@@ -40,6 +40,12 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
         var log: [String] = []
         var terminations: [Termination] = []
         var connections: [FakeBrowserConnection] = []
+        var mediaFactory: @Sendable () throws -> any BrowserHostMediaConnection = {
+            throw BrowserHostError.unavailable("no media channel")
+        }
+        var medias: [FakeHostMedia] = []
+        /// `openMedia()` calls, per launch index.
+        var mediaOpens: [Int] = []
     }
 
     private let state = Mutex(State())
@@ -68,6 +74,20 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
     /// `terminate` records but keeps `incoming` open (a host that ignores SIGTERM for a while).
     func setZombieOnTerminate(_ zombie: Bool) { state.withLock { $0.zombie = zombie } }
 
+    /// What a connection's `openMedia()` returns (default: throws `.unavailable("no media channel")`).
+    var mediaFactory: @Sendable () throws -> any BrowserHostMediaConnection {
+        get { state.withLock { $0.mediaFactory } }
+        set { state.withLock { $0.mediaFactory = newValue } }
+    }
+    /// Every `openMedia()` makes a fresh `FakeHostMedia`, recorded in `medias`.
+    func useFakeMedia() {
+        mediaFactory = { [weak self] in
+            let media = FakeHostMedia()
+            self?.state.withLock { $0.medias.append(media) }
+            return media
+        }
+    }
+
     // MARK: Drive
 
     /// The newest connection's process dies: its `incoming` finishes.
@@ -91,6 +111,8 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
     /// "launch#n", "ready#n", "<op>#n" in the order they happened.
     var log: [String] { state.withLock { $0.log } }
     var terminations: [Termination] { state.withLock { $0.terminations } }
+    var medias: [FakeHostMedia] { state.withLock { $0.medias } }
+    var mediaOpens: [Int] { state.withLock { $0.mediaOpens } }
     /// Launch indices in the order they were terminated.
     var terminateOrder: [Int] { terminations.map(\.launch) }
 
@@ -152,6 +174,14 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
         }
     }
 
+    fileprivate func openMedia(launch: Int) throws -> any BrowserHostMediaConnection {
+        let factory = state.withLock { state in
+            state.mediaOpens.append(launch)
+            return state.mediaFactory
+        }
+        return try factory()
+    }
+
     /// Records the termination; true when `incoming` should finish.
     fileprivate func terminated(_ launch: Int, killAfter: Duration) -> Bool {
         state.withLock { state in
@@ -193,6 +223,11 @@ final class FakeBrowserConnection: BrowserHostConnection {
         }
         guard let reply = host.handle(request, launch: index) else { return }
         yield(try JSONEncoder().encode(reply))
+    }
+
+    func openMedia() async throws -> any BrowserHostMediaConnection {
+        if closed.withLock({ $0 }) { throw BrowserHostError.unavailable("host gone") }
+        return try host.openMedia(launch: index)
     }
 
     func terminate(killAfter: Duration) async {

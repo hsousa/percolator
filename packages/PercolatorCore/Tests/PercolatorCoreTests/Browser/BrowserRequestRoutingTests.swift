@@ -220,6 +220,37 @@ import PercolatorProtocol
         }
     }
 
+    /// #317 through the handler: `browser.input` carries exactly one of `args`/`remote`; remote copy answers
+    /// `browserSelection`; media attach/detach need a connection (a bare call has no viewer); remote input and media are
+    /// a viewer's, never a tool's.
+    @Test func mediaAndRemoteInputGoThroughTheHandler() async throws {
+        try await withRig { rig in
+            await rig.service.installMedia(ids: VideoStreamIDs())
+            #expect(await rig.person(.browserReload(rig.target)) == .accepted)
+            let raw = ["type": "focus", "on": "true"]
+            expectFailure(.invalidRequest, await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab))))
+            expectFailure(.invalidRequest, await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, args: raw, remote: .copy))))
+            rig.fake.reply(for: BrowserHostOp.remoteInput, ok: true, result: ["text": "sel"])
+            #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, remote: .copy))) == .browserSelection(BrowserSelection(text: "sel")))
+            #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, remote: .text("a")))) == .accepted)
+            #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, args: raw))) == .accepted)
+            let attach = Request.browserMediaAttach(BrowserMediaAttachParams(tabID: rig.tab, maxPixels: 4096, maxFps: 30, codecs: [.h264]))
+            let detach = Request.browserMediaDetach(BrowserMediaDetachParams(tabID: rig.tab))
+            for request in [attach, detach, .browserInput(BrowserInputParams(tabID: rig.tab, remote: .copy))] {
+                expectFailure(.invalidRequest, await rig.scoped(request))
+            }
+            expectFailure(.invalidRequest, await rig.handler.handle(attach))
+            expectFailure(.invalidRequest, await rig.handler.handle(detach))
+            guard case .browserMedia(let attached) = await rig.person(attach) else {
+                Issue.record("attach refused"); return
+            }
+            #expect(SimulatorWire.isVideoStream(attached.streamID) && attached.epoch == 1)
+            #expect(await rig.person(detach) == .accepted)
+            let remoteSent = rig.fake.requests(op: BrowserHostOp.remoteInput).count
+            #expect(remoteSent == 2, "the tool's remote input never reached the host")
+        }
+    }
+
     /// The handler's answer guard with a real open prompt: the viewer's own connection id used by a tool scope, over remote
     /// access, or no connection at all is refused and the prompt stays open; the local viewer's answer then goes through.
     @Test func anOpenPromptIsAnsweredOnlyByTheLocalViewer() async throws {
@@ -269,7 +300,7 @@ import PercolatorProtocol
     /// A service without a host app (`make(appURL: nil)`, as the test daemon has) answers `browserUnavailable`.
     @Test func aServiceWithoutAHostAppIsUnavailable() async throws {
         let f = try await ManagerFixture.make()
-        let service = BrowserService.make(store: f.store, hub: f.hub, home: f.temp.url, appURL: nil)
+        let service = await BrowserService.make(store: f.store, hub: f.hub, home: f.temp.url, appURL: nil)
         await service.start()
         let handler = RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test, browser: service

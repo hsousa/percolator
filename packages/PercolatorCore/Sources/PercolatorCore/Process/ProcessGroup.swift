@@ -100,6 +100,9 @@ final class ProcessGroup: Sendable {
         }
     }
 
+    /// Test seam: callers parked in `waitForExit()`.
+    var waiterCount: Int { state.withLock { $0.waiters.count } }
+
     func waitForExit() async -> Termination {
         await withCheckedContinuation { continuation in
             let finished = state.withLock { state -> Termination? in

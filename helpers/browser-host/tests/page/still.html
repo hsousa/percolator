@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Real-host still page (#317): nothing animates, so Chromium's screencast sends a frame only when something changes. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Percolator Browser Host Still</title>
+<style>body { font: 16px -apple-system, sans-serif; margin: 0; padding: 16px; background: #fec; }</style>
+</head>
+<body><p>still page</p>
+<!-- Each trusted mousedown repaints once (RealBrowserHostTests click-to-frame latency); title "clicks N". -->
+<script>
+  let n = 0;
+  document.addEventListener('mousedown', e => {
+    if (!e.isTrusted) return;
+    n++;
+    document.body.style.background = n % 2 ? '#cef' : '#fec';
+    document.title = 'clicks ' + n;
+  });
+</script>
+</body>
+</html>

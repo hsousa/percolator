@@ -866,4 +866,54 @@ struct BrowserHostClientTests {
         #expect(try await client.sendToRunningHost(answer, launch: 2) != nil)
         await client.stop()
     }
+
+    /// `openMedia(launch:)` (#317): only the running host of that launch; never launches, never waits for a launch.
+    @Test func openMediaIsGatedOnTheRunningLaunch() async throws {
+        let fake = FakeBrowserHost()
+        fake.useFakeMedia()
+        let client = makeClient(fake)
+        #expect(try await client.openMedia(launch: 0) == nil, "nothing running")
+        #expect(try await client.openMedia(launch: 1) == nil)
+        #expect(fake.launchCount == 0 && fake.mediaOpens.isEmpty)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600)
+        #expect(try await client.openMedia(launch: 0) == nil, "launch 0 never ran")
+        let first = try await client.openMedia(launch: 1)
+        #expect(first != nil && fake.medias.count == 1 && fake.mediaOpens == [1])
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        #expect(try await client.openMedia(launch: 1) == nil, "crashed host")
+        #expect(fake.launchCount == 1, "not relaunched for media")
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1"))
+        #expect(await client.launchCount == 2)
+        #expect(try await client.openMedia(launch: 1) == nil, "stale launch number")
+        #expect(try await client.openMedia(launch: 2) != nil)
+        #expect(fake.mediaOpens == [1, 2])
+        await client.stop()
+        #expect(await hostError { _ = try await client.openMedia(launch: 2) } != nil, "stopped: refused like every request")
+        #expect(fake.mediaOpens == [1, 2])
+    }
+
+    @Test func openMediaPassesTheHostsRefusalThrough() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake)
+        try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600)
+        #expect(await hostError { _ = try await client.openMedia(launch: 1) } == .unavailable("no media channel"))
+        #expect(await client.status == .running, "a refused media channel is not a crash")
+        await client.stop()
+    }
+
+    @Test func openMediaWaitsOutNoLaunchInFlight() async throws {
+        let fake = FakeBrowserHost()
+        fake.useFakeMedia()
+        fake.setNeverReady(true)
+        let client = makeClient(fake, requestTimeout: .seconds(30))
+        let creating = Task { try await client.createTab(id: "t1", url: "https://a.example", width: 800, height: 600) }
+        #expect(await eventually { fake.launchCount == 1 })
+        // The launch is in flight (no ready): answered at once, nothing opened.
+        #expect(try await client.openMedia(launch: 1) == nil)
+        #expect(fake.mediaOpens.isEmpty)
+        creating.cancel()
+        await client.stop()
+        _ = try? await creating.value
+    }
 }

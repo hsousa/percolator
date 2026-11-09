@@ -10,7 +10,12 @@
 # agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
 # rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, modifier key code, NaN, unknown arg -> invalidRequest + stats input_refused), geometry, zoom, screencast, event rate limits
 # (dialog drop + events.dropped, title coalescing), malformed line with id, tab limit, renderer crash, leak check
-# (stats devtools/screencasts back to 0), SIGTERM teardown.
+# (stats devtools/screencasts back to 0), SIGTERM teardown. Remote input (#317, `remoteinput`, tab ri on index.html?remote):
+# trusted click, text/selectAll/copy/cut on a field, password copy "", page selection, refusals + input_refused, origin
+# stays person (loopback reload loads, no cdp events), editing keys + commands (tab rk, PBH_REMOTE_KEYS=1 alone), 1 MiB selection cap, no page yet / destroyed / unknown tab. Media (#317): second connection handshake, per-viewer
+# keyframes within each budget, keyframe asks paced, retired sid / unknown tab / destroyed tab / renderer crash ended
+# records, queued encode, still page (tests/page/still.html: keyframe, again after stop + restart, second viewer), media
+# connection closed while frames flow (cast stops, reconnect works). PBH_MEDIA_STRESS=N: only the media rounds, N times.
 # Native UI (#344, host run with --native-timeout 3, page tests/page/native.html): select hook engaged (stats
 # select_hook), parked window (off all displays, invisible, sharing none, AX-hidden when pbhtool is trusted, ctx +
 # screencast flow), no viewer = policy for menu/select/file/permission with no event, date/time/colour pickers never
@@ -90,7 +95,7 @@ def pids(pat=""):
 
 t0 = time.time()
 p = subprocess.Popen([EXE, "--socket", sock, "--profile", prof, "--token-fd", "3", "--native-timeout", "3"], stdout=out, stderr=err,
-                     env={"HOME": os.environ["HOME"]}, cwd="/", pass_fds=(3,))
+                     env={"HOME": os.environ["HOME"], "PBH_STALL_SAMPLE": base}, cwd="/", pass_fds=(3,))
 os.close(tok_r)
 replies, events = {}, queue.Queue()
 allev = []
@@ -143,8 +148,298 @@ def cdp(tab, method, **params):
     r = req("cdp", tab, m=json.dumps({"method": method, "params": params}))
     return r, (json.loads(r["result"]["m"]) if r and r.get("ok") else None)
 
+# Remote editing keys (#317 Task 9b): one row per key = (name, vk, code, key, text, wire mods, AppKit selector the Mac
+# viewer's doCommand(by:) gets, command the viewer sends ("" = selector not allowed: insert* stay bare), field,
+# expected (value, selStart, selEnd, activeElement id; None = any)). Start: field value KEYS_VALUE, caret 6 (after
+# "hello "). Each row measured three ways: remoteinput without commands (what Chromium does from the bare synthetic
+# key), the agent cdp Input.dispatchKeyEvent with the AppKit selector as command (Chromium's own behaviour, outside our
+# allowlist), remoteinput with the sent command (the fixed path; checked against expected).
+# Measured CEF 156 (AGENTS.md Remote input): bare works for every row but the ⌘ rows (nothing happens); insertTab /
+# insertBacktab as commands type a tab instead of moving focus (so the viewer never sends them).
+# PBH_REMOTE_KEYS=1: only ready + t1 + this block (measurement loop).
+REMOTE_KEYS = os.environ.get("PBH_REMOTE_KEYS") == "1"
+KEYS_VALUE = "hello world\nsecond line"
+KEY_ROWS = [
+    ("Backspace", 8, "Backspace", "Backspace", "", 0, "deleteBackward", "deleteBackward", "ta", ("helloworld\nsecond line", 5, 5, "ta")),
+    ("Delete", 46, "Delete", "Delete", "", 0, "deleteForward", "deleteForward", "ta", ("hello orld\nsecond line", 6, 6, "ta")),
+    ("ArrowLeft", 37, "ArrowLeft", "ArrowLeft", "", 0, "moveLeft", "moveLeft", "ta", (KEYS_VALUE, 5, 5, "ta")),
+    ("ArrowRight", 39, "ArrowRight", "ArrowRight", "", 0, "moveRight", "moveRight", "ta", (KEYS_VALUE, 7, 7, "ta")),
+    ("ArrowUp", 38, "ArrowUp", "ArrowUp", "", 0, "moveUp", "moveUp", "ta", (KEYS_VALUE, 0, 0, "ta")),
+    ("ArrowDown", 40, "ArrowDown", "ArrowDown", "", 0, "moveDown", "moveDown", "ta", (KEYS_VALUE, 18, 18, "ta")),
+    ("Home", 36, "Home", "Home", "", 0, "scrollToBeginningOfDocument", "scrollToBeginningOfDocument", "ta", (KEYS_VALUE, 0, 0, "ta")),
+    ("End", 35, "End", "End", "", 0, "scrollToEndOfDocument", "scrollToEndOfDocument", "ta", (KEYS_VALUE, 11, 11, "ta")),
+    ("Option+ArrowLeft", 37, "ArrowLeft", "ArrowLeft", "", 4, "moveWordLeft", "moveWordLeft", "ta", (KEYS_VALUE, 0, 0, "ta")),
+    ("Option+ArrowRight", 39, "ArrowRight", "ArrowRight", "", 4, "moveWordRight", "moveWordRight", "ta", (KEYS_VALUE, 11, 11, "ta")),
+    ("Cmd+ArrowLeft", 37, "ArrowLeft", "ArrowLeft", "", 8, "moveToLeftEndOfLine", "moveToLeftEndOfLine", "ta", (KEYS_VALUE, 0, 0, "ta")),
+    ("Cmd+ArrowRight", 39, "ArrowRight", "ArrowRight", "", 8, "moveToRightEndOfLine", "moveToRightEndOfLine", "ta", (KEYS_VALUE, 11, 11, "ta")),
+    ("Cmd+ArrowUp", 38, "ArrowUp", "ArrowUp", "", 8, "moveToBeginningOfDocument", "moveToBeginningOfDocument", "ta", (KEYS_VALUE, 0, 0, "ta")),
+    ("Cmd+ArrowDown", 40, "ArrowDown", "ArrowDown", "", 8, "moveToEndOfDocument", "moveToEndOfDocument", "ta", (KEYS_VALUE, 23, 23, "ta")),
+    ("Shift+Cmd+ArrowLeft", 37, "ArrowLeft", "ArrowLeft", "", 9, "moveToLeftEndOfLineAndModifySelection",
+     "moveToLeftEndOfLineAndModifySelection", "ta", (KEYS_VALUE, 0, 6, "ta")),
+    ("Shift+ArrowRight", 39, "ArrowRight", "ArrowRight", "", 1, "moveRightAndModifySelection", "moveRightAndModifySelection", "ta", (KEYS_VALUE, 6, 7, "ta")),
+    ("Shift+ArrowLeft", 37, "ArrowLeft", "ArrowLeft", "", 1, "moveLeftAndModifySelection", "moveLeftAndModifySelection", "ta", (KEYS_VALUE, 5, 6, "ta")),
+    ("Option+Backspace", 8, "Backspace", "Backspace", "", 4, "deleteWordBackward", "deleteWordBackward", "ta", ("world\nsecond line", 0, 0, "ta")),
+    ("Option+Delete", 46, "Delete", "Delete", "", 4, "deleteWordForward", "deleteWordForward", "ta", ("hello \nsecond line", 6, 6, "ta")),
+    ("Cmd+Backspace", 8, "Backspace", "Backspace", "", 8, "deleteToBeginningOfLine", "deleteToBeginningOfLine", "ta", ("world\nsecond line", 0, 0, "ta")),
+    ("Return (textarea)", 13, "Enter", "Enter", "\r", 0, "insertNewline", "", "ta", ("hello \nworld\nsecond line", 7, 7, "ta")),
+    ("Tab (textarea)", 9, "Tab", "Tab", "", 0, "insertTab", "", "ta", ("", 0, 0, "after")),
+    ("Shift+Tab (input)", 9, "Tab", "Tab", "", 1, "insertBacktab", "", "after", (None, None, None, "ta")),
+]
+
+def remote_keys():
+    m_rk = mark()
+    req("tab.create", id="rk", url=ORIGIN + "/index.html?remote&keys", w=800, h=600)
+    check(wait_event(ev("loading", "rk", loading="false"), m_rk, timeout=15) is not None, "remote keys page loaded")
+    time.sleep(0.3)
+    def rk(**a): return req("remoteinput", "rk", **a)
+    def evaluate(**p):  # Runtime.evaluate is rate limited per tab (20 burst, 10/s): wait out a refusal
+        for _ in range(20):
+            r, m = cdp("rk", "Runtime.evaluate", **p)
+            if not (m and "error" in m): return r, m
+            time.sleep(0.15)
+        return r, m
+    def focus(field):
+        y = "0.25" if field == "ta" else "0.392"  # #ta CSS 100...200, #after 220...250 of 600
+        for ph in ("down", "up"): rk(type="mouse", phase=ph, button="left", x="0.6", y=y, clicks=1, mods=0)
+        evaluate(expression="(()=>{for(const id of ['ta','after'])document.getElementById(id).value='';"
+                 "const f=document.getElementById(%s);f.value=%s;f.setSelectionRange(6,6);})()"
+                 % (json.dumps(field), json.dumps(KEYS_VALUE)))
+    def state():
+        _, m = evaluate(returnByValue=True, expression=
+                   "(()=>{const a=document.activeElement;const f=a&&a.value!==undefined?a:document.getElementById('ta');"
+                   "return JSON.stringify([f.value,f.selectionStart,f.selectionEnd,a?a.id:'']);})()")
+        try: return tuple(json.loads(m["result"]["result"]["value"]))
+        except Exception: return ("?", m)
+    def via_remote(row, cmd):
+        name, vk, code, key, text, mods, _, _, field, _ = row
+        focus(field)
+        rs = [rk(type="key", phase=ph, vk=vk, code=code, key=key, text=text if ph == "down" else "", mods=mods,
+                 commands=cmd if ph == "down" else "") for ph in ("down", "up")]
+        time.sleep(0.05)
+        return state(), all(r and r["ok"] for r in rs), rs
+    def via_cdp(row):
+        name, vk, code, key, text, mods, selector, _, field, _ = row
+        focus(field)
+        cdpm = ((mods & 1) and 8) | ((mods & 2) and 2) | ((mods & 4) and 1) | ((mods & 8) and 4)
+        for ph in ("down", "up"):
+            p = dict(type=("keyDown" if text else "rawKeyDown") if ph == "down" else "keyUp", windowsVirtualKeyCode=vk,
+                     code=code, key=key, modifiers=cdpm)
+            if text and ph == "down": p["text"] = text
+            if ph == "down": p["commands"] = [selector]
+            cdp("rk", "Input.dispatchKeyEvent", **p)
+        time.sleep(0.05)
+        return state()
+    def matches(got, want): return len(got) == 4 and all(w is None or g == w for g, w in zip(got, want))
+    print("MEASURED remote editing keys (start %r caret 6): name | bare remoteinput | cdp + AppKit selector | remoteinput + sent command" % KEYS_VALUE)
+    for row in KEY_ROWS:
+        bare, _, _ = via_remote(row, "")
+        with_cdp = via_cdp(row)
+        fixed, ok, rs = via_remote(row, row[7])
+        print("MEASURED key %-20s sel %-38s bare %-8s cdp %-8s sent %-38s %s %r%s" % (
+            row[0], row[6], "edits" if matches(bare, row[9]) else "NOTHING" if bare[:3] == (KEYS_VALUE, 6, 6) else "other",
+            "edits" if matches(with_cdp, row[9]) else "other", row[7] or "-", "ok" if matches(fixed, row[9]) else "FAIL", fixed,
+            "" if ok else " REFUSED %s" % [r for r in rs if not (r and r["ok"])][:1]))
+        check(ok and matches(fixed, row[9]), "remote %s (+ %r) -> %r (%r)" % (row[0], row[7], row[9], fixed))
+    # Refused even for a key: clipboard, insertion, a duplicate, more than 8.
+    st_a = req("stats")["result"]
+    bad = ["paste", "insertTab", "moveLeft,moveLeft", "moveLeft:", "MoveLeft", ",".join(["moveLeft", "moveRight", "moveUp", "moveDown",
+           "deleteBackward", "deleteForward", "selectAll", "undo", "redo"])]
+    for cmd in bad:
+        r = rk(type="key", phase="down", vk=37, code="ArrowLeft", key="ArrowLeft", text="", mods=8, commands=cmd)
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "remoteinput commands %r -> invalidRequest %s" % (cmd, r))
+    st_b = req("stats")["result"]
+    check(int(st_b["input_refused"]) - int(st_a["input_refused"]) == len(bad), "refused commands counted in input_refused")
+    req("tab.destroy", "rk")
+
 def windows():
     return int(subprocess.run([TOOL, "windows", str(p.pid)], capture_output=True, text=True).stdout.strip() or -1)
+
+# Media (#317) helpers. PBH_MEDIA_STRESS=N: only ready + t1, then N rounds of the screencast op + media block, then
+# SIGTERM (reproduction loop for a first record that never came, review of Task 3); the host gets PBH_STALL_SAMPLE
+# (its main-thread watchdog samples itself into the run dir at each stall).
+MEDIA_STRESS = int(os.environ.get("PBH_MEDIA_STRESS", "0") or 0)
+class StressDone(Exception): pass
+
+def host_log_tail(n=25):
+    try: return open(errp).read().splitlines()[-n:]
+    except Exception as e: return [repr(e)]
+
+def media_diag(what):
+    # A media wait failed: is the main thread alive (hello/stats on short timeouts), and keep its stack (sample).
+    t = time.time(); h = req("hello", timeout=2); th = time.time() - t
+    t = time.time(); st = req("stats", timeout=2); ts = time.time() - t
+    out = os.path.join(base, "sample-%d.txt" % int(time.time() * 1000))
+    smp = subprocess.Popen(["/usr/bin/sample", str(p.pid), "3", "-file", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("DIAG %s: hello %s in %.2fs, stats %s in %.2fs, sample -> %s" % (what, h and h.get("ok"), th, st and st.get("result"), ts, out))
+    try: smp.wait(10)
+    except Exception: pass
+    for l in host_log_tail(): print("DIAG log:", l)
+
+def media_sessions_settle(want, timeout=1.5):
+    end = time.time() + timeout
+    while True:
+        got = req("stats")["result"].get("media_sessions")
+        if got == want or time.time() > end: return got == want
+        time.sleep(0.05)
+
+class Media:
+    """One media connection (auth, then `media`) and its binary records."""
+    def __init__(self):
+        self.mc = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); self.mc.connect(sock); self.mc.settimeout(10)
+        self.mc.sendall((json.dumps({"id": 1, "op": "auth", "args": {"token": TOKEN}}) + "\n").encode())
+        self.mc.sendall((json.dumps({"id": 2, "op": "media"}) + "\n").encode())
+        buf = b""
+        while buf.count(b"\n") < 2: buf += self.mc.recv(4096)
+        lines = buf.split(b"\n")
+        self.auth, self.ready, self.buf = json.loads(lines[0]), json.loads(lines[1]), b"\n".join(lines[2:])
+        self.recs = []
+    def ok(self): return self.auth.get("ok") is True and self.ready.get("result", {}).get("media") == "ready"
+    def recv(self, pred, timeout=8, diag=None):
+        end = time.time() + timeout
+        while True:
+            for r in self.recs:
+                if pred(r): self.recs.remove(r); return r
+            if time.time() > end:
+                if diag: media_diag(diag)
+                return None
+            self.mc.settimeout(max(0.05, end - time.time()))
+            try: d = self.mc.recv(1 << 20)
+            except socket.timeout: d = None
+            if d == b"": return None
+            if d: self.buf += d
+            b = self.buf
+            while len(b) >= 4 and len(b) >= 4 + int.from_bytes(b[:4], "big"):
+                n = int.from_bytes(b[:4], "big"); body = b[4:4 + n]; b = b[4 + n:]
+                sl = body[0]; sid = body[1:1 + sl].decode(); o = 1 + sl
+                flags = body[o]; w = int.from_bytes(body[o + 9:o + 11], "big"); h = int.from_bytes(body[o + 11:o + 13], "big")
+                ltr = int.from_bytes(body[o + 13:o + 21], "big"); o += 21 + (8 if flags & 8 else 0)
+                self.recs.append({"sid": sid, "flags": flags, "w": w, "h": h, "ltr": ltr, "payload": body[o:], "at": time.time()})
+            self.buf = b
+    def ctl(self, op, **args):
+        self.mc.sendall((json.dumps({"id": 0, "op": op, "args": {k: str(v) for k, v in args.items()}}) + "\n").encode())
+    def close(self): self.mc.close()
+
+def media_rounds(n):
+    for i in range(n):
+        if n > 1: print("== media round %d/%d" % (i + 1, n), flush=True)
+        media_round("" if n == 1 else "_%d" % i, 3 if n == 1 else 2)
+
+def media_round(x, op_secs):
+    r = req("screencast", "t1", on="true", maxw=1280, maxh=800)
+    check(r["ok"], "screencast on %s" % r)
+    time.sleep(op_secs)
+    st = req("screencast", "t1")
+    print("screencast stats:", st)
+    r = req("screencast", "t1", on="false")
+    print("screencast summary:", r)
+    check(r["ok"] and int(r["result"].get("frames_encoded", "0")) > 0, "screencast encoded frames (%s, %s fps)" % (r["result"].get("frames_encoded"), r["result"].get("delivered_fps")))
+
+    # Second connection (auth, then `media`), per-viewer encoder sessions on one cast, binary records.
+    m = Media()
+    check(m.ok(), "media handshake %s %s" % (m.auth, m.ready))
+    check(req("stats")["result"].get("media") == "1", "stats media 1 with a media connection")
+    v1, v2, v3, v4, v5 = ("v%d%s" % (k, x) for k in range(1, 6))
+    m.ctl("encode", tab="t1", sid=v1, bitrate=2000000, fps=30, maxPixels=1280 * 720)
+    r1 = m.recv(lambda r: r["sid"] == v1, diag="first record of " + v1)
+    check(r1 and r1["flags"] & 1 and 0 < r1["w"] * r1["h"] <= 1280 * 720 and r1["payload"][:4] != b"\0\0\0\0",
+          "media v1 first record is a keyframe within its budget %s" % ((r1 and (r1["flags"], r1["w"], r1["h"], len(r1["payload"]))),))
+    # A second, smaller viewer on the same cast: its own keyframe at its own budget.
+    m.ctl("encode", tab="t1", sid=v2, bitrate=300000, fps=30, maxPixels=320 * 180)
+    r2 = m.recv(lambda r: r["sid"] == v2, diag="first record of " + v2)
+    check(r2 and r2["flags"] & 1 and 0 < r2["w"] * r2["h"] <= 320 * 180, "media v2 keyframe at its smaller budget %s" % ((r2 and (r2["w"], r2["h"])),))
+    check(req("stats")["result"].get("media_sessions") == "2", "stats media_sessions 2")
+    m.recs.clear()
+    m.ctl("keyframe", sid=v1)
+    rk = m.recv(lambda r: r["sid"] == v1 and r["flags"] & 1, diag="keyframe of " + v1)
+    check(rk is not None, "media keyframe request answered")
+    m.ctl("hold", sid=v2, on="true"); m.ctl("rate", sid=v2, bitrate=400000, fps=15); m.ctl("ltr", sid=v2, tokens="1,2")
+    m.ctl("hold", sid=v2, on="false"); m.ctl("refresh", sid=v2); m.ctl("bogus", sid=v2); m.ctl("keyframe", sid="nobody")
+    check(req("hello")["ok"], "hello after hold/rate/ltr/refresh/bogus/unknown sid")
+    # Keyframe requests are paced like frames (at most fps a second per session): 50 asks in a burst, far fewer keyframes.
+    m.recs.clear()
+    for _ in range(50): m.ctl("keyframe", sid=v1)
+    time.sleep(1.0); m.recv(lambda r: False, timeout=0.3)
+    keys = [r for r in m.recs if r["sid"] == v1 and r["flags"] & 1]
+    check(1 <= len(keys) <= 40, "50 keyframe asks in a burst stay paced (%d keyframes in ~1.3 s)" % len(keys))
+    # Replace on the same tab (encode naming a live sid): swapped in place, the cast keeps running, a keyframe follows.
+    log0 = len(host_log_tail(100000))
+    m.recs.clear()
+    m.ctl("encode", tab="t1", sid=v1, bitrate=1500000, fps=30, maxPixels=640 * 360)
+    rr = m.recv(lambda r: r["sid"] == v1 and r["flags"] & 1 and r["w"] * r["h"] <= 640 * 360, diag="replaced " + v1)
+    after = open(errp).read().splitlines()[log0:]
+    check(rr is not None and any("replaces session %s in place" % v1 in l for l in after) and not any("stopped (no session left)" in l for l in after)
+          and media_sessions_settle("2"), "media replace on the same tab: in place, cast kept, keyframe at the new budget")
+    m.ctl("stop", sid=v1)
+    time.sleep(0.3); m.recv(lambda r: False, timeout=0.1); m.recs.clear()
+    m.ctl("encode", tab="t1", sid=v1, bitrate=2000000, fps=30, maxPixels=1280 * 720)
+    re_ = m.recv(lambda r: r["sid"] == v1)
+    check(re_ and re_["flags"] == 0x80 and re_["payload"] == b"invalidRequest", "media stopped sid never reused (ended invalidRequest) %s" % ((re_ and (re_["flags"], re_["payload"])),))
+    m.ctl("encode", tab="nope", sid=v3, bitrate=2000000, fps=30, maxPixels=1280 * 720)
+    r3 = m.recv(lambda r: r["sid"] == v3)
+    check(r3 and r3["flags"] == 0x80 and r3["payload"] == b"unknownTab", "media encode on an unknown tab ended unknownTab %s" % ((r3 and r3["payload"]),))
+    # Encode before the page exists (queued), then the tab goes: keyframe, then ended tabClosed.
+    mt = "mt" + x
+    req("tab.create", id=mt, url=ORIGIN + "/index.html", w=400, h=300)
+    m.ctl("encode", tab=mt, sid=v4, bitrate=1000000, fps=30, maxPixels=400 * 300 * 4)
+    r4 = m.recv(lambda r: r["sid"] == v4, timeout=10, diag="first record of queued " + v4)
+    check(r4 and r4["flags"] & 1, "media encode queued until the page exists, then a keyframe %s" % ((r4 and r4["flags"]),))
+    req("tab.destroy", mt)
+    r4e = m.recv(lambda r: r["sid"] == v4 and r["flags"] == 0x80)
+    check(r4e and r4e["payload"] == b"tabClosed", "media session of a destroyed tab ended tabClosed %s" % ((r4e and r4e["payload"]),))
+    media_still(m, x)
+    # The media connection goes while v2's frames flow (t1 animates): every session ends, the cast stops, and a new
+    # connection (the daemon reconnecting) works.
+    m.recs.clear()
+    m.recv(lambda r: False, timeout=0.5)
+    flowing = sum(1 for r in m.recs if r["sid"] == v2 and not r["flags"] & 0x80)
+    check(flowing >= 3, "v2 frames flowing before the media connection closes (%d in 0.5 s)" % flowing)
+    log0 = len(host_log_tail(100000))
+    m.close()
+    time.sleep(0.5)
+    st = req("stats")["result"]
+    check(st.get("media") == "0" and st.get("media_sessions") == "0", "media connection closed with frames in flight: no session left %s" % {k: st.get(k) for k in ("media", "media_sessions")})
+    after = open(errp).read().splitlines()[log0:]
+    check(any("stopped (no session left)" in l for l in after), "media connection lost: the cast stopped (log)")
+    m = Media()
+    check(m.ok(), "media reconnect after a loss: handshake")
+    m.ctl("encode", tab="t1", sid=v5, bitrate=1000000, fps=30, maxPixels=640 * 360)
+    r5 = m.recv(lambda r: r["sid"] == v5, diag="first record after reconnect " + v5)
+    check(r5 and r5["flags"] & 1, "media reconnect: a new session gets a keyframe %s" % ((r5 and r5["flags"]),))
+    m.close()
+    time.sleep(0.5)
+    st = req("stats")["result"]
+    check(st.get("media") == "0" and st.get("media_sessions") == "0", "media connection closed: no session left %s" % {k: st.get(k) for k in ("media", "media_sessions")})
+
+def media_still(m, x):
+    # A still page (tests/page/still.html, nothing animates): Chromium casts on change only. The first session gets a
+    # keyframe; after its stop (the cast stops) a new session (the cast starts again) must get a frame too, and so must
+    # a second viewer added to the running cast.
+    ms = "ms" + x
+    mk = mark()
+    req("tab.create", id=ms, url=ORIGIN + "/still.html", w=400, h=300)
+    check(wait_event(ev("loading", ms, loading="false"), mk, timeout=15) is not None, "still page loaded")
+    time.sleep(0.5)
+    s1, s2, s3 = ("s%d%s" % (k, x) for k in range(1, 4))
+    m.ctl("encode", tab=ms, sid=s1, bitrate=1000000, fps=30, maxPixels=400 * 300 * 4)
+    a = m.recv(lambda r: r["sid"] == s1, diag="still page first record " + s1)
+    check(a and a["flags"] & 1, "still page: first session gets a keyframe %s" % ((a and a["flags"]),))
+    time.sleep(0.5); m.recv(lambda r: False, timeout=0.1)
+    more = [r for r in m.recs if r["sid"] == s1]
+    print("MEASURED still page: %d more records for %s in 0.6 s after its keyframe" % (len(more), s1))
+    m.ctl("stop", sid=s1)
+    time.sleep(0.4); m.recv(lambda r: False, timeout=0.1); m.recs.clear()
+    m.ctl("encode", tab=ms, sid=s2, bitrate=1000000, fps=30, maxPixels=400 * 300 * 4)
+    t = time.time()
+    b = m.recv(lambda r: r["sid"] == s2, timeout=5, diag="still page record after a stop/start " + s2)
+    print("MEASURED still page after stop + start: first record of %s %s in %.2f s" % (s2, b and b["flags"], time.time() - t))
+    check(b and b["flags"] & 1, "still page: a new session after the cast stopped and restarted gets a keyframe %s" % ((b and b["flags"]),))
+    m.ctl("encode", tab=ms, sid=s3, bitrate=300000, fps=30, maxPixels=200 * 150)
+    c = m.recv(lambda r: r["sid"] == s3, timeout=5, diag="still page second viewer " + s3)
+    check(c and c["flags"] & 1, "still page: a second viewer on the running cast gets a keyframe %s" % ((c and c["flags"]),))
+    req("tab.destroy", ms)
+    ends = [m.recv(lambda r, sid=sid: r["sid"] == sid and r["flags"] == 0x80) for sid in (s2, s3)]
+    check(all(e and e["payload"] == b"tabClosed" for e in ends), "still page tab destroyed: both sessions ended tabClosed")
+
 
 try:
     while not os.path.exists(sock):
@@ -191,6 +486,12 @@ try:
     check(wait_event(ev("url", "t1"), m0) is not None, "url event")
     w1 = windows(); print("windows with t1:", w1)
     check(w1 == w0 + 1, "one window per tab (%d -> %d)" % (w0, w1))
+    if MEDIA_STRESS:
+        media_rounds(MEDIA_STRESS)
+        raise StressDone()
+    if REMOTE_KEYS:
+        remote_keys()
+        raise StressDone()
 
     r = req("tab.create", id="t1", url="about:blank")
     check(r and not r["ok"] and r["code"] == "tabExists", "duplicate id -> tabExists %s" % r)
@@ -568,6 +869,155 @@ try:
               % (what, [r for r in rs if not (r and r["ok"])][:2], before, after, sc))
     req("tab.destroy", "hp")
 
+    # Remote input (#317): `remoteinput` = a remote viewer's input as CDP Input.* (fractions of the pane -> CSS px),
+    # person origin. Everything here is observed through title events and copy replies, never a cdp op on "ri" (any cdp
+    # op would flip its origin to agent).
+    r = req("tab.create", id="ri0", url=ORIGIN + "/index.html", w=800, h=600)
+    # Pipelined right after create. Measured (CEF 156): the browser + DevTools channel already exist when tab.create
+    # replies (OnAfterCreated runs inside CreateBrowser), so this copy runs on the initial page (ok, ""); the
+    # no-browser refusal ("tab has no page yet") is not reachable from the socket. Either way: answered, never hung.
+    r0 = req("remoteinput", "ri0", type="copy")
+    check(r and r["ok"] and r0 and ((r0["ok"] and r0["result"].get("text") == "") or r0.get("code") == "invalidRequest"),
+          "remoteinput right after tab.create answered (ok empty or invalidRequest) %s" % r0)
+    print("MEASURED remoteinput copy pipelined after tab.create:", r0)
+    req("tab.destroy", "ri0")
+    r = req("remoteinput", "ri0", type="copy")
+    check(r and not r["ok"] and r["code"] == "unknownTab", "remoteinput on a destroyed tab -> unknownTab %s" % r)
+    r = req("remoteinput", "nope", type="copy")
+    check(r and not r["ok"] and r["code"] == "unknownTab", "remoteinput on an unknown tab -> unknownTab %s" % r)
+    m_ri = mark()
+    req("tab.create", id="ri", url=ORIGIN + "/index.html?remote", w=800, h=600)
+    check(wait_event(ev("loading", "ri", loading="false"), m_ri, timeout=15) is not None, "remote input page loaded")
+    def ri(**a): return req("remoteinput", "ri", **a)
+    def ri_click(x, y):
+        return [ri(type="mouse", phase=ph, button="left", x=x, y=y, clicks=1, mods=0) for ph in ("down", "up")]
+    def ri_key(vk, code, key, text="", mods=0, commands=""):
+        return [ri(type="key", phase=ph, vk=vk, code=code, key=key, text=text if ph == "down" else "", mods=mods, commands=commands if ph == "down" else "")
+                for ph in ("down", "up")]
+    def ri_title(title, since, timeout=5): return wait_event(ev("title", "ri", title=title), since, timeout=timeout)
+    def ri_copy(kind="copy"):
+        r = ri(type=kind)
+        return r["result"].get("text") if r and r["ok"] else r
+    time.sleep(0.3)
+    mk = mark()
+    rs = ri_click("0.1", "0.1") + [ri(type="mouse", phase="move", button="none", x="0.2", y="0.2", clicks=0, mods=0)]
+    check(all(r and r["ok"] for r in rs) and ri_title("clicks 1", mk) is not None,
+          "remote click -> trusted mousedown (title clicks 1) %s" % [r for r in rs if not (r and r["ok"])][:2])
+    # Focus #field (top 400 px, 30 high; pane 800x600) with a remote click, type, select all (command), copy.
+    mk = mark()
+    ri_click("0.1", "0.6917")
+    r = ri(type="text", text="hello remote")
+    check(r and r["ok"] and ri_title("len 12", mk) is not None, "remote text into the focused field (title len 12) %s" % r)
+    rs = ri_key(65, "KeyA", "a", mods=8, commands="selectAll")
+    got = ri_copy()
+    check(all(r and r["ok"] for r in rs) and got == "hello remote", "selectAll command + copy on the field -> typed text (%r)" % got)
+    mk = mark()
+    got = ri_copy("cut")
+    check(got == "hello remote" and ri_title("len 0", mk) is not None, "cut returns the selection and empties the field (%r)" % got)
+    check(ri_copy() == "", "copy after cut: nothing selected -> empty")
+    rs = ri_key(66, "KeyB", "b", text="b")
+    r = ri(type="compose", text="ab", start=1, end=2)
+    check(all(r_ and r_["ok"] for r_ in rs) and r and r["ok"], "remote key with text + compose accepted %s" % (rs + [r]))
+    r = ri(type="text", text="x" * (16 << 10))
+    check(r and r["ok"], "16 KiB text accepted %s" % (r and r.get("code")))
+    # Password field: copy reads "" even with the whole value selected.
+    ri_click("0.1", "0.775")
+    ri(type="text", text="secret")
+    ri_key(65, "KeyA", "a", mods=8, commands="selectAll")
+    got = ri_copy()
+    check(got == "", "copy on a password field -> empty (%r)" % got)
+    check(ri_copy("cut") == "", "cut on a password field -> empty")
+    # No focused field: page selection (getSelection), then none.
+    ri_click("0.9", "0.9")  # blank body: focus leaves the fields
+    ri_key(65, "KeyA", "a", mods=8, commands="selectAll")
+    got = ri_copy()
+    check(isinstance(got, str) and "click target" in got and "secret" not in got, "selectAll + copy without a field reads the page selection (%r)" % (got or "")[:60])
+    ri_click("0.9", "0.9")  # collapses the selection
+    got = ri_copy()
+    check(got == "", "copy with no selection -> empty (%r)" % got)
+    r = ri(type="wheel", x="0.5", y="0.5", dx="0", dy="0.1", mods=0)
+    check(r and r["ok"], "remote wheel accepted %s" % r)
+    # Malformed / hostile: each invalidRequest + one stats input_refused.
+    st_a = req("stats")["result"]
+    base_m = dict(type="mouse", phase="down", button="left", x="0.1", y="0.1", clicks=1, mods=0)
+    bad = [("x=2", dict(base_m, x="2")), ("type=drag", dict(base_m, type="drag")), ("missing mods", {k: v for k, v in base_m.items() if k != "mods"}),
+           ("extra key", dict(base_m, origin="person")), ("x=nan", dict(base_m, x="nan")), ("drag phase", dict(base_m, phase="drag")),
+           ("clicks 1.5", dict(base_m, clicks="1.5")), ("command copy", dict(type="key", phase="down", vk=67, code="KeyC", key="c", text="", mods=8, commands="copy")),
+           ("command paste", dict(type="key", phase="down", vk=86, code="KeyV", key="v", text="", mods=8, commands="paste")),
+           ("text 16 KiB + 1", dict(type="text", text="x" * ((16 << 10) + 1))), ("wheel dy 11", dict(type="wheel", x=0, y=0, dx=0, dy=11, mods=0)),
+           ("copy with x", dict(type="copy", x=1)), ("no type", dict(x=0))]
+    for what, a in bad:
+        r = req("remoteinput", "ri", **a)
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "remoteinput %s -> invalidRequest %s" % (what, r))
+    st_b = req("stats")["result"]
+    check(int(st_b["input_refused"]) - int(st_a["input_refused"]) == len(bad),
+          "stats input_refused +1 per refused remoteinput (%s -> %s)" % (st_a["input_refused"], st_b["input_refused"]))
+    # Page zoom 1 (factor 1.2): #field (CSS 400...430) is drawn at 480...516 pt of the 600 pt pane, so fraction 0.83 hits
+    # it only with the zoom mapping (unmapped: CSS 498 = blank body, the cut would read the page selection or "").
+    req("zoom", "ri", level=1)
+    time.sleep(0.6)
+    ri_click("0.9", "0.9")
+    ri_click("0.1", "0.83")
+    ri_key(65, "KeyA", "a", mods=8, commands="selectAll")
+    mk = mark()
+    got = ri_copy("cut")
+    check(isinstance(got, str) and got != "" and "click target" not in got and ri_title("len 0", mk) is not None,
+          "zoom level 1: fraction 0.83 maps to CSS 415 = the field (cut %r)" % (got or "")[:20])
+    req("zoom", "ri", level=0)  # zoom is per origin: later loopback tabs expect level 0
+    time.sleep(0.3)
+    # Origin untouched: no cdp events forwarded for ri, and a reload keeping the tab origin still loads (agent = blocked).
+    check(not any(e["event"] == "cdp" and e.get("tab") == "ri" for e in allev[m_ri:]), "remoteinput forwards no cdp events (cdpEvents untouched)")
+    m_rl = mark()
+    r = req("reload", "ri")
+    loaded = wait_event(ev("loading", "ri", loading="false"), m_rl, timeout=10)
+    blocked = wait_event(ev("nav.blocked", "ri"), m_rl, timeout=0.5)
+    check(r and r["ok"] and loaded is not None and blocked is None, "tab origin stays person after remote input: loopback reload loads (blocked %s)" % blocked)
+    req("tab.destroy", "ri")
+    remote_keys()  # editing keys + commands (Task 9b), own tab: its cdp reads make that tab agent-driven
+    # Selection reply cap: 1.2M chars of page text -> exactly 1 MiB back.
+    m_rb = mark()
+    req("tab.create", id="rb", url=ORIGIN + "/index.html?remote&big", w=800, h=600)
+    check(wait_event(ev("loading", "rb", loading="false"), m_rb, timeout=15) is not None, "big selection page loaded")
+    time.sleep(0.3)
+    req("remoteinput", "rb", type="mouse", phase="down", button="left", x="0.9", y="0.9", clicks=1, mods=0)
+    req("remoteinput", "rb", type="mouse", phase="up", button="left", x="0.9", y="0.9", clicks=1, mods=0)
+    for ph in ("down", "up"):
+        req("remoteinput", "rb", type="key", phase=ph, vk=65, code="KeyA", key="a", text="", mods=8, commands="selectAll" if ph == "down" else "")
+    r = req("remoteinput", "rb", type="copy", timeout=30)
+    n = len(r["result"].get("text", "")) if r and r["ok"] else -1
+    check(n == 1 << 20, "copy of a 1.2M-char selection is capped at 1 MiB (%d)" % n)
+    # Cut over 1 MiB: returns "" and deletes nothing (the page text selection and a >1 MiB field both stay intact).
+    r = req("remoteinput", "rb", type="cut", timeout=30)
+    check(r and r["ok"] and r["result"].get("text", "x") == "", "cut of a 1.2M-char page selection returns '' %s" % (r and r.get("result") and len(r["result"].get("text", "?"))))
+    rc, mc = cdp("rb", "Runtime.evaluate", expression="document.body.lastElementChild.textContent.length + ',' + String(getSelection()).length")
+    print("MEASURED big page after cut:", mc and mc["result"]["result"].get("value"))
+    check(mc and mc["result"]["result"].get("value") and mc["result"]["result"].get("value").startswith("1200000,"), "oversize cut left the page text and selection intact")
+    cdp("rb", "Runtime.evaluate", expression="(()=>{const f=document.createElement('textarea');f.id='bigf';f.value='y'.repeat(1200000);document.body.append(f);f.focus();f.select();})()")
+    r = req("remoteinput", "rb", type="cut", timeout=30)
+    rc, mc = cdp("rb", "Runtime.evaluate", expression="document.getElementById('bigf').value.length")
+    check(r and r["ok"] and r["result"].get("text", "x") == "" and mc and mc["result"]["result"].get("value") == 1200000,
+          "cut from a >1 MiB field returns '' and leaves the field intact (%s)" % (mc and mc["result"]["result"].get("value")))
+    # Lone surrogate in page text: copy stays well-formed (toWellFormed -> U+FFFD).
+    cdp("rb", "Runtime.evaluate", expression="(()=>{document.activeElement.blur();const d=document.createElement('div');d.id='sur';d.textContent='a\\ud800b';document.body.append(d);getSelection().selectAllChildren(d);})()")
+    rc, mc = cdp("rb", "Runtime.evaluate", expression="document.activeElement.tagName + ' ' + String(getSelection()).length + ' ' + String(getSelection()).charCodeAt(1)")
+    print("MEASURED state before surrogate copy:", mc and mc["result"]["result"])
+    r = req("remoteinput", "rb", type="copy")
+    print("MEASURED copy of 'a\\ud800b':", r and r.get("result"))
+    check(r and r["ok"] and r["result"].get("text") == "a\ufffdb", "copy of page text with a lone surrogate -> well-formed 'a\\ufffdb' %s" % (r and r.get("result")))
+    req("tab.destroy", "rb")
+    # Wire modifiers (input-op order: shift 1, control 2, option 4, command 8) reach the page as the matching key flags.
+    m_rm = mark()
+    req("tab.create", id="rm", url=ORIGIN + "/index.html?remote", w=800, h=600)
+    check(wait_event(ev("loading", "rm", loading="false"), m_rm, timeout=15) is not None, "modifier page loaded")
+    time.sleep(0.3)
+    for n_, (wire, flag) in enumerate([(1, "shift"), (4, "alt"), (8, "meta"), (2, "ctrl")], 1):
+        mk = mark()
+        for ph in ("down", "up"):
+            req("remoteinput", "rm", type="mouse", phase=ph, button="left", x="0.1", y="0.1", clicks=1, mods=wire)
+        check(wait_event(ev("title", "rm", title="clicks %d %s" % (n_, flag)), mk, timeout=5) is not None,
+              "remote mouse mods=%d -> page sees only %sKey" % (wire, flag))
+    req("tab.destroy", "rm")
+
     r = req("geometry", "t1", w=801, h=601, scale=1)
     check(r["ok"] and r["result"]["w"] == "800" and r["result"]["h"] == "600", "geometry scale 1: even pixels %s" % r)
     r = req("geometry", "t1", w=900.4, h=700.6, scale=2)
@@ -583,14 +1033,7 @@ try:
     check(r["ok"] and m["result"]["result"]["value"] > dpr0, "zoom level 1 raises devicePixelRatio %s -> %s" % (dpr0, m["result"]["result"]["value"]))
     req("zoom", "t1", level=0)
 
-    r = req("screencast", "t1", on="true", maxw=1280, maxh=800)
-    check(r["ok"], "screencast on %s" % r)
-    time.sleep(3)
-    st = req("screencast", "t1")
-    print("screencast stats:", st)
-    r = req("screencast", "t1", on="false")
-    print("screencast summary:", r)
-    check(r["ok"] and int(r["result"].get("frames_encoded", "0")) > 0, "screencast encoded frames (%s, %s fps)" % (r["result"].get("frames_encoded"), r["result"].get("delivered_fps")))
+    media_rounds(1)
 
     # Subresources: person-origin page loads its own server's fetch/img/WebSocket; link-local is blocked for it,
     # directly and through a redirect. After a cdp call (origin agent) the same loads to loopback are blocked.
@@ -645,13 +1088,20 @@ try:
     wd = windows()
     check(wd == wn - 14, "destroying 14 tabs released 14 windows (%d -> %d)" % (wn, wd))
 
-    # Renderer crash: reported, no host-side recovery.
+    # Renderer crash: reported, no host-side recovery. A media session on the tab ends tabClosed (the daemon restarts
+    # it after its reload).
+    mcr = Media()
+    mcr.ctl("encode", tab="t1", sid="vc", bitrate=1000000, fps=30, maxPixels=640 * 360)
+    check(mcr.recv(lambda r: r["sid"] == "vc", diag="first record of vc") is not None, "media session before the renderer crash streams")
     m8 = mark()
     rend = pids("Percolator Browser Host Helper (Renderer)")
     print("renderer pids:", rend)
     for x in rend: os.kill(x, signal.SIGKILL)
     e = wait_event(ev("tab.crashed", "t1"), m8)
     check(e is not None, "renderer killed -> tab.crashed %s" % (e and e["data"]))
+    rc = mcr.recv(lambda r: r["sid"] == "vc" and r["flags"] == 0x80)
+    check(rc and rc["payload"] == b"tabClosed", "renderer crash: the tab's media session ended tabClosed %s" % ((rc and rc["payload"]),))
+    mcr.close()
     time.sleep(2)
     check(wait_event(ev("loading", "t1", loading="true"), m8, timeout=0) is None, "no host-side reload after the crash")
     m9 = mark()
@@ -1041,6 +1491,12 @@ try:
     check("UNEXPECTED" not in log, "never activated (no UNEXPECTED in log)")
     print("warm-up line:", [l for l in log.splitlines() if "warm-up" in l])
     print("flush line:", [l for l in log.splitlines() if "message loop" in l])
+except StressDone:
+    p.send_signal(signal.SIGTERM)
+    p.wait(10)
+    log = open(errp).read()
+    stalls = [l for l in log.splitlines() if "main thread stall" in l]
+    print("main thread stall lines:", stalls or "none")
 finally:
     if p.poll() is None: p.kill()
     for x in pids():

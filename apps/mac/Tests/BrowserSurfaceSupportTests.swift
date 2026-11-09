@@ -60,6 +60,10 @@ import Testing
         #expect(BrowserBackend.defaultsKey == "browserHostView")
         #expect(BrowserBackend.usesHost(isLocal: true, enabled: true))
         #expect(!BrowserBackend.usesHost(isLocal: true, enabled: false))
-        #expect(!BrowserBackend.usesHost(isLocal: false, enabled: true), "remote hosts keep the WKWebView path (#317)")
+        #expect(!BrowserBackend.usesHost(isLocal: false, enabled: true), "remote hosts get the media view, not the local host's")
+        #expect(BrowserBackend.kind(isLocal: false, enabled: true) == .remoteMedia)
+        #expect(BrowserBackend.kind(isLocal: false, enabled: false) == .webView)
+        #expect(BrowserBackend.kind(isLocal: true, enabled: true) == .localHost)
+        #expect(BrowserBackend.kind(isLocal: true, enabled: false) == .webView)
     }
 }

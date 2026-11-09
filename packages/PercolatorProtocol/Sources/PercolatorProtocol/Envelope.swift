@@ -55,6 +55,9 @@ public enum Request: Sendable, Equatable {
     case browserViewerAttach(BrowserViewerAttachParams)
     /// The viewer's answer to a native request (#344, 72). Local, non-tool only.
     case browserNativeAnswer(BrowserNativeAnswerParams)
+    /// A viewer takes a tab as a video stream / lets it go (#317, 74). Answer `.browserMedia` / `.accepted`.
+    case browserMediaAttach(BrowserMediaAttachParams)
+    case browserMediaDetach(BrowserMediaDetachParams)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -214,6 +217,8 @@ public enum Request: Sendable, Equatable {
         case .browserControl: "browser.control"
         case .browserViewerAttach: "browser.viewer.attach"
         case .browserNativeAnswer: "browser.native.answer"
+        case .browserMediaAttach: "browser.media.attach"
+        case .browserMediaDetach: "browser.media.detach"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -336,6 +341,8 @@ public enum Request: Sendable, Equatable {
             try container.encode(target, forKey: key)
         case .browserViewerAttach(let params): try container.encode(params, forKey: key)
         case .browserNativeAnswer(let params): try container.encode(params, forKey: key)
+        case .browserMediaAttach(let params): try container.encode(params, forKey: key)
+        case .browserMediaDetach(let params): try container.encode(params, forKey: key)
         case .browserGeometry(let params): try container.encode(params, forKey: key)
         case .browserInput(let params): try container.encode(params, forKey: key)
         case .browserZoom(let params): try container.encode(params, forKey: key)
@@ -449,6 +456,8 @@ public enum Request: Sendable, Equatable {
         case "browser.control": .browserControl(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.viewer.attach": .browserViewerAttach(try container.decode(BrowserViewerAttachParams.self, forKey: key))
         case "browser.native.answer": .browserNativeAnswer(try container.decode(BrowserNativeAnswerParams.self, forKey: key))
+        case "browser.media.attach": .browserMediaAttach(try container.decode(BrowserMediaAttachParams.self, forKey: key))
+        case "browser.media.detach": .browserMediaDetach(try container.decode(BrowserMediaDetachParams.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
@@ -586,6 +595,10 @@ public enum Response: Sendable, Equatable {
     case simulatorUITree(SimulatorUITree)
     /// browser.geometry's answer: the viewport the host applied. Added in 69 (#319).
     case browserViewport(BrowserViewport)
+    /// browser.media.attach's answer. Added in 74 (#317).
+    case browserMedia(BrowserMediaAttached)
+    /// A remote copy/cut's answer: the page's selection. Added in 74 (#317).
+    case browserSelection(BrowserSelection)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -657,6 +670,8 @@ public enum Response: Sendable, Equatable {
         case .simulatorTab(let value): try put("simulatorTab", value)
         case .simulatorUITree(let value): try put("simulatorUITree", value)
         case .browserViewport(let value): try put("browserViewport", value)
+        case .browserMedia(let value): try put("browserMedia", value)
+        case .browserSelection(let value): try put("browserSelection", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -714,6 +729,8 @@ public enum Response: Sendable, Equatable {
         case "simulatorTab": .simulatorTab(try container.decode(SimulatorTabID.self, forKey: key))
         case "simulatorUITree": .simulatorUITree(try container.decode(SimulatorUITree.self, forKey: key))
         case "browserViewport": .browserViewport(try container.decode(BrowserViewport.self, forKey: key))
+        case "browserMedia": .browserMedia(try container.decode(BrowserMediaAttached.self, forKey: key))
+        case "browserSelection": .browserSelection(try container.decode(BrowserSelection.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
@@ -909,6 +926,8 @@ public enum Envelope: Sendable, Equatable {
     case simulator(SimulatorState)
     /// A port stream the daemon ended on its own, pushed to the connection that owns it. Added in 56 (#259).
     case portClosed(PortClosed)
+    /// A browser media stream the daemon ended, pushed to the connection that owns it. Added in 74 (#317).
+    case browserMediaEnded(BrowserMediaEnded)
     /// A host notification, pushed to connections subscribed with `notifications.subscribe`. Added in 59 (#177).
     case notification(HostNotification)
 }
@@ -967,6 +986,8 @@ extension Envelope: Codable {
             self = .simulator(try container.decode(SimulatorState.self, forKey: .payload))
         case "portClosed":
             self = .portClosed(try container.decode(PortClosed.self, forKey: .payload))
+        case "browser.media.ended":
+            self = .browserMediaEnded(try container.decode(BrowserMediaEnded.self, forKey: .payload))
         case "notification":
             self = .notification(try container.decode(HostNotification.self, forKey: .payload))
         default:
@@ -1026,6 +1047,9 @@ extension Envelope: Codable {
         case let .portClosed(closed):
             try container.encode("portClosed", forKey: .type)
             try container.encode(closed, forKey: .payload)
+        case let .browserMediaEnded(ended):
+            try container.encode("browser.media.ended", forKey: .type)
+            try container.encode(ended, forKey: .payload)
         case let .notification(notification):
             try container.encode("notification", forKey: .type)
             try container.encode(notification, forKey: .payload)

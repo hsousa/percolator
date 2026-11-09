@@ -25,6 +25,10 @@ extension DaemonServer {
         let simulatorLanes: SimulatorLanes?
         /// Pushed simulator state (#290); nil: `simulator.subscribe` answers `simulatorUnavailable`.
         let simulatorStates: (any SimulatorStateSubscribing)?
+        /// Browser video (#317); nil: browser media data frames are ignored.
+        let browserMedia: BrowserMedia?
+        /// The connection's video stream ids (simulator lanes + browser media) and their owners.
+        let videoStreams: VideoStreamIDs?
         let connectionID: UUID
         let streamStopTimeout: Duration
         let kind: ConnectionKind

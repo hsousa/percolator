@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorClient
+import PercolatorProtocol
 
 /// The host chip of a remote host's browser tab (#259): the connection's current name; nothing for This Mac.
 enum BrowserHostChip {
@@ -20,5 +21,21 @@ enum BrowserHostBanner {
     static func message(_ state: HostStateModel) -> String? {
         guard state.isReconnecting, case .offline(_, let name) = state else { return nil }
         return "\(name) is offline. Reconnecting…"
+    }
+}
+
+/// The URL of a daemon-toolbar tab (#323 local host, #317 remote media: no `BrowserPage`), as the daemon keeps it.
+enum BrowserDaemonTabURL {
+    /// The tab's URL; nil when blank or unparseable.
+    static func page(_ tab: BrowserTab?) -> URL? {
+        guard let tab, !tab.url.isEmpty else { return nil }
+        return URL(string: tab.url)
+    }
+
+    /// What Open in Default Browser hands THIS Mac: a web URL, except a remote host's loopback one (that is the host's
+    /// localhost; a remote media tab holds no forward, so this Mac's browser would load this Mac's port): nil.
+    static func external(_ tab: BrowserTab?, isRemote: Bool) -> URL? {
+        guard let url = page(tab), BrowserURL.isWeb(url.absoluteString) else { return nil }
+        return isRemote && BrowserURL.isLoopback(url.absoluteString) ? nil : url
     }
 }

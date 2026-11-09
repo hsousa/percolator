@@ -1,0 +1,52 @@
+// One remote viewer's encoder session (#317, spec 2026-11-09-browser-remote-media decision 1: one VideoToolbox session
+// per viewer). Owns one PBHEncoder; the daemon drives it through media control lines (tab.mm HandleMedia). Fed by the
+// tab's PBHScreencast (screencast.h), which fans one decoded frame out to every session. Foundation + VideoToolbox only
+// (no CEF): unit tested by tests/media_session_tests.mm. Main queue only.
+#pragma once
+#import <CoreVideo/CoreVideo.h>
+#import <Foundation/Foundation.h>
+
+#import "encoder.h"
+
+static const int kPBHMaxEncoderStartFailures = 3;
+
+typedef void (^PBHMediaOutput)(NSString *sid, NSData *avcc, PBHFrameInfo info);
+
+@interface PBHMediaSession : NSObject
+// maxPixels: the viewer's pixel budget (the encoder scales the cast down to it; 0 = cast size). output: every encoded
+// frame of this session, main queue, never after invalidate.
+- (instancetype)initWithSid:(NSString *)sid
+                    bitrate:(int)bitrate
+                        fps:(int)fps
+                  maxPixels:(int)maxPixels
+                     output:(PBHMediaOutput)output;
+@property(nonatomic, readonly, copy) NSString *sid;
+// A change restarts the encoder at the new size with a keyframe (PBHEncoder.maxPixels).
+@property(nonatomic) int maxPixels;
+@property(nonatomic, readonly) int bitrate, fps;
+@property(nonatomic, readonly) BOOL ltrEnabled;
+// Held (the daemon's viewer is backed up): frames are not encoded, the newest one is remembered as `dirty`.
+@property(nonatomic) BOOL held;
+// A frame was skipped while held: on release the caller re-encodes the latest frame (PBHScreencast encodeLatestFor:).
+@property(nonatomic, readonly) BOOL dirty;
+@property(nonatomic, readonly) BOOL invalidated;
+// CACurrentMediaTime of the last frame handed to the encoder (0 = none): PBHScreencast paces encodeLatestFor: by it.
+@property(nonatomic, readonly) CFTimeInterval lastEncodeAt;
+// PBHScreencast's deferred encodeLatestFor: is scheduled (one at a time per session).
+@property(nonatomic) BOOL latestPending;
+- (void)encode:(CVPixelBufferRef)pb;  // skipped (dirty) while held; nothing after invalidate
+- (void)requestKeyframe;
+- (void)requestRefresh;
+- (void)setRate:(int)bitrate fps:(int)fps;
+// Tokens as sent in records (LTR token + 1); only ones this session issued since its last restart count (encoder.h).
+- (NSUInteger)acknowledgeLTR:(NSArray<NSNumber *> *)tokens;
+// Silent at once: frames still in the encoder are dropped (a stopped or replaced sid never gets another record).
+- (void)invalidate;
+// Frames in flight still come out (queued on main ahead of anything the caller queues next), then silent.
+- (void)finish;
+// Called once (main queue, later turn) when the encoder failed kPBHMaxEncoderStartFailures starts in a row: the caller
+// ends the session (ended `encoderFailed`). Never after invalidate.
+@property(nonatomic, copy) void (^onFailed)(void);
+// Live instances (stats `media_sessions`; a leak shows as a count that never drops).
+@property(class, nonatomic, readonly) NSInteger liveCount;
+@end

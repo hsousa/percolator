@@ -13,6 +13,15 @@ protocol BrowserHostConnection: Sendable {
     func write(_ line: Data) async throws
     /// SIGTERM, then SIGKILL after `killAfter`; returns when the process is gone.
     func terminate(killAfter: Duration) async
+    /// A new media connection to this host (#317: auth with the launch token, then `media`). Each call opens a fresh one
+    /// (the host replaces the previous). Throws when the host refuses or can't be reached.
+    func openMedia() async throws -> any BrowserHostMediaConnection
+}
+
+extension BrowserHostConnection {
+    func openMedia() async throws -> any BrowserHostMediaConnection {
+        throw BrowserHostError.unavailable("no media channel")
+    }
 }
 
 /// Starts a browser host (production: the bundled app over a Unix socket; tests: `FakeBrowserHost`).
@@ -231,7 +240,8 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
                 throw error
             }
             return .connected(UnixSocketHostConnection(fd: fd, process: process, stuckWriteLimit: stuckWriteLimit,
-                                                       logDrained: logDrained, pending: pending))
+                                                       logDrained: logDrained, pending: pending,
+                                                       media: .init(socketPath: path, token: token)))
         } catch {
             await process.terminate(grace: Self.failedLaunchGrace)
             throw error
@@ -329,7 +339,14 @@ enum HostAuth {
         let rejected = BrowserHostError.unavailable("host rejected authentication")
         var request = BrowserHostRequest(op: BrowserHostOp.auth, args: ["token": token])
         request.id = requestID
-        let line = try BrowserHostCodec.encode(request)
+        try await writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: rejected)
+        let (reply, tail) = try await readReply(fd, after: Data(), deadline: deadline, or: rejected)
+        guard reply.id == requestID, reply.ok else { throw rejected }
+        return tail
+    }
+
+    /// Writes all of `line` on the non-blocking `fd` (≤ `deadline`, else `error`). Cancellable.
+    static func writeLine(_ line: Data, to fd: Int32, deadline: ContinuousClock.Instant, or rejected: BrowserHostError) async throws {
         var offset = 0
         while offset < line.count {
             let written = line.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + offset, $0.count - offset) }
@@ -340,14 +357,19 @@ enum HostAuth {
             guard written < 0, errno == EAGAIN || errno == EINTR else { throw rejected }
             try await wait(until: deadline, or: rejected)
         }
-        var received = Data()
+    }
+
+    /// Exactly one reply line from `fd` (`pending` = bytes already read), and the bytes after it. Not a reply, EOF,
+    /// > `maxReplyLine` without newline or the deadline = `rejected`. Cancellable.
+    static func readReply(
+        _ fd: Int32, after pending: Data, deadline: ContinuousClock.Instant, or rejected: BrowserHostError
+    ) async throws -> (BrowserHostReply, Data) {
+        var received = pending
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
             if let newline = received.firstIndex(of: 0x0A) {
-                guard case let .reply(reply)? = BrowserHostCodec.decode(received[..<newline]), reply.id == requestID, reply.ok else {
-                    throw rejected
-                }
-                return Data(received[received.index(after: newline)...])
+                guard case let .reply(reply)? = BrowserHostCodec.decode(received[..<newline]) else { throw rejected }
+                return (reply, Data(received[received.index(after: newline)...]))
             }
             guard received.count <= maxReplyLine else { throw rejected }
             let count = read(fd, &chunk, chunk.count)
@@ -574,13 +596,27 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     static let defaultStuckWriteLimit: Duration = .seconds(10)
     let stuckWriteLimit: Duration
 
+    /// Where and how a media connection reaches this host (#317). The token is the launch's (never logged).
+    struct MediaAccess: Sendable {
+        var socketPath: String
+        var token: String
+    }
+
+    private let media: MediaAccess?
+    /// The newest media connection's socket: shut down by the exit watcher above, or when a newer one replaces it. One
+    /// waiter per host, not per media connection.
+    private let mediaSlot = MediaSlot()
+    /// `openMedia()`: connect retries, auth and the `media` reply share one deadline this long.
+    static let mediaConnectTimeout: Duration = .seconds(5)
+
     /// `pending` = bytes already read from `fd` (after the auth reply), split before anything read later.
     /// `onReaderExit` (test seam) runs on the reader thread once it has closed the descriptor.
     init(
         fd: Int32, process: ManagedProcess, stuckWriteLimit: Duration = defaultStuckWriteLimit, logDrained: Task<Void, Never>? = nil,
-        pending: Data = Data(), onReaderExit: (@Sendable () -> Void)? = nil
+        pending: Data = Data(), media: MediaAccess? = nil, onReaderExit: (@Sendable () -> Void)? = nil
     ) {
         let socket = HostSocket(fd: fd)
+        self.media = media
         // Backpressure: the reader thread stops reading once a line's worth is waiting unread.
         let buffer = OutputBuffer(highWater: BrowserHostCodec.maxLine)
         self.socket = socket
@@ -599,9 +635,11 @@ final class UnixSocketHostConnection: BrowserHostConnection {
             onReaderExit?()
         }
         let group = process.group
+        let mediaSlot = self.mediaSlot
         Task.detached {
             _ = await group.waitForExit()
             socket.shutdown()
+            mediaSlot.finish()
         }
     }
 
@@ -615,6 +653,8 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     /// Test seams: bytes read and not yet taken from `incoming`; writers waiting behind the current one.
     var bufferedBytes: Int { buffer.bufferedBytes }
     var queuedWriters: Int { gate.waiterCount }
+    /// Test seam: callers parked on the host's exit (the watcher; media connections add none).
+    var waiterCountForTesting: Int { process.group.waiterCount }
 
     /// Returns once the host's exit and stderr tail are in the log (immediately without a log). Test seam.
     func logFlushed() async {
@@ -622,31 +662,48 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     }
 
     func write(_ line: Data) async throws {
-        guard !line.isEmpty else { return }
-        try await gate.acquire()
-        defer { gate.release() }
-        var offset = 0
-        var pause: Duration = .milliseconds(1)
-        var stalledSince: ContinuousClock.Instant?
+        try await socket.writeWhole(line, gate: gate, stuckWriteLimit: stuckWriteLimit)
+    }
+
+    func openMedia() async throws -> any BrowserHostMediaConnection {
+        try await openMedia(timeout: Self.mediaConnectTimeout)
+    }
+
+    /// `openMedia()` with its deadline (test seam): connect every `UnixSocketHostLauncher.pollInterval` (peer uid
+    /// checked), `auth` with the launch token, then `{"id":2,"op":"media","args":{}}` answered by exactly
+    /// `{"id":2,"ok":true,"result":{"media":"ready"}}` (else `.unavailable("host refused the media channel")`); bytes
+    /// after that reply are the first records. Cancellable; the socket is closed on any throw.
+    func openMedia(timeout: Duration) async throws -> UnixSocketMediaConnection {
+        guard let media else { throw BrowserHostError.unavailable("no media channel") }
+        // A host that has exited may have been relaunched on this socket path: never reach that one with this token.
+        let gone = BrowserHostError.unavailable("host exited")
+        if process.termination != nil { throw gone }
+        let deadline = ContinuousClock.now + timeout
+        var descriptor: Int32?
+        while descriptor == nil {
+            if process.termination != nil { throw gone }
+            descriptor = try HostSocketFiles.connect(media.socketPath)
+            if descriptor != nil { break }
+            let left = deadline - .now
+            if left <= .zero { throw BrowserHostError.unavailable("media connect timed out") }
+            try await Task.sleep(for: min(UnixSocketHostLauncher.pollInterval, left))
+        }
+        guard let fd = descriptor else { throw BrowserHostError.unavailable("media connect timed out") }
         do {
-            while offset < line.count {
-                try Task.checkCancellation()
-                let written = try socket.send(line, from: offset)
-                if written > 0 {
-                    offset += written
-                    pause = .milliseconds(1)
-                    stalledSince = nil
-                    continue
-                }
-                let now = ContinuousClock.now
-                if let stalledSince, now - stalledSince >= stuckWriteLimit { throw BrowserHostError.unavailable("write stalled") }
-                if stalledSince == nil { stalledSince = now }
-                try await Task.sleep(for: pause)
-                pause = min(pause * 2, .milliseconds(20))
-            }
+            if process.termination != nil { throw gone }
+            let afterAuth = try await HostAuth.authenticate(fd, token: media.token, deadline: deadline)
+            let refused = BrowserHostError.unavailable("host refused the media channel")
+            var request = BrowserHostRequest(op: BrowserHostOp.media)
+            request.id = UnixSocketMediaConnection.handshakeID
+            try await HostAuth.writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: refused)
+            let (reply, records) = try await HostAuth.readReply(fd, after: afterAuth, deadline: deadline, or: refused)
+            guard reply.id == UnixSocketMediaConnection.handshakeID, reply.ok, reply.result?["media"] == "ready" else { throw refused }
+            let connection = UnixSocketMediaConnection(fd: fd, pending: records, stuckWriteLimit: stuckWriteLimit)
+            // Registered after the exit check: a host that exited meanwhile shuts it right here.
+            mediaSlot.replace(with: connection.socket, hostGone: process.termination != nil)
+            return connection
         } catch {
-            // Half a line would corrupt every later one: the connection is over.
-            if offset > 0 { socket.shutdown() }
+            close(fd)
             throw error
         }
     }
@@ -666,9 +723,29 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     }
 }
 
+/// The current media socket of one host connection (#317).
+final class MediaSlot: Sendable {
+    private let state = Mutex<HostSocket?>(nil)
+
+    /// Makes `socket` current and shuts the one it replaces (the host replaces its old media connection too).
+    func replace(with socket: HostSocket, hostGone: Bool) {
+        let old = state.withLock { current -> HostSocket? in
+            defer { current = socket }
+            return current
+        }
+        old?.shutdown()
+        if hostGone { finish() }
+    }
+
+    /// Host exit: shuts the current one; later ones are shut on `replace`.
+    func finish() {
+        state.withLock { $0 }?.shutdown()
+    }
+}
+
 /// The socket descriptor. Only the reader thread closes it (after `shutdown` or EOF wakes it); writers use it under the
-/// lock and see -1 once closed.
-private final class HostSocket: Sendable {
+/// lock and see -1 once closed. Shared by the control and the media connection (#317).
+final class HostSocket: Sendable {
     private struct State {
         var fd: Int32
         var shutDown = false
@@ -693,6 +770,38 @@ private final class HostSocket: Sendable {
         }
     }
 
+    /// One whole line under `gate` (FIFO): non-blocking writes with backoff (1→20 ms), cancellable; no progress for
+    /// `stuckWriteLimit` → `.unavailable("write stalled")`; a failure after part of the line shuts the socket.
+    func writeWhole(_ line: Data, gate: LineGate, stuckWriteLimit: Duration) async throws {
+        guard !line.isEmpty else { return }
+        try await gate.acquire()
+        defer { gate.release() }
+        var offset = 0
+        var pause: Duration = .milliseconds(1)
+        var stalledSince: ContinuousClock.Instant?
+        do {
+            while offset < line.count {
+                try Task.checkCancellation()
+                let written = try send(line, from: offset)
+                if written > 0 {
+                    offset += written
+                    pause = .milliseconds(1)
+                    stalledSince = nil
+                    continue
+                }
+                let now = ContinuousClock.now
+                if let stalledSince, now - stalledSince >= stuckWriteLimit { throw BrowserHostError.unavailable("write stalled") }
+                if stalledSince == nil { stalledSince = now }
+                try await Task.sleep(for: pause)
+                pause = min(pause * 2, .milliseconds(20))
+            }
+        } catch {
+            // Half a line would corrupt every later one: the connection is over.
+            if offset > 0 { shutdown() }
+            throw error
+        }
+    }
+
     /// Wakes the reader (it then closes the descriptor); idempotent.
     func shutdown() {
         state.withLock { state in
@@ -702,22 +811,10 @@ private final class HostSocket: Sendable {
         }
     }
 
-    /// Reader thread: `pending` first, then blocks in `poll` for the connection's life.
-    func readLines(into buffer: OutputBuffer, pending: Data = Data()) {
-        let maxLine = BrowserHostCodec.maxLine
-        var splitter = LineSplitter(maxLineLength: maxLine)
-        var chunk = [UInt8](repeating: 0, count: 256 * 1024)
-        /// Bytes since the last newline: an endless line ends the stream without waiting for its newline.
-        var open = 0
-        /// False once the stream must end (oversize line).
-        func consume(_ bytes: Data) -> Bool {
-            for output in splitter.append(bytes) {
-                guard case .line = output else { return false }
-                buffer.push(output)
-            }
-            if let newline = bytes.lastIndex(of: 0x0A) { open = bytes.endIndex - newline - 1 } else { open += bytes.count }
-            return open <= maxLine
-        }
+    /// Reader thread: `consume(pending)` first, then each chunk read until `consume` returns false, EOF or an error; then
+    /// closes the descriptor. Blocks in `poll` for the connection's life.
+    func readLoop(pending: Data, chunkSize: Int = 256 * 1024, _ consume: (Data) -> Bool) {
+        var chunk = [UInt8](repeating: 0, count: chunkSize)
         var reading = pending.isEmpty || consume(pending)
         while reading {
             var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -739,12 +836,30 @@ private final class HostSocket: Sendable {
             state.fd = -1
             state.shutDown = true
         }
+    }
+
+    /// Reader thread: `pending` first, then blocks in `poll` for the connection's life.
+    func readLines(into buffer: OutputBuffer, pending: Data = Data()) {
+        let maxLine = BrowserHostCodec.maxLine
+        var splitter = LineSplitter(maxLineLength: maxLine)
+        /// Bytes since the last newline: an endless line ends the stream without waiting for its newline.
+        var open = 0
+        /// False once the stream must end (oversize line).
+        func consume(_ bytes: Data) -> Bool {
+            for output in splitter.append(bytes) {
+                guard case .line = output else { return false }
+                buffer.push(output)
+            }
+            if let newline = bytes.lastIndex(of: 0x0A) { open = bytes.endIndex - newline - 1 } else { open += bytes.count }
+            return open <= maxLine
+        }
+        readLoop(pending: pending, consume)
         buffer.finish()
     }
 }
 
 /// FIFO async mutex for whole-line writes; a waiter cancelled before its turn leaves with `CancellationError`.
-private final class LineGate: Sendable {
+final class LineGate: Sendable {
     private struct State {
         var held = false
         var next: UInt64 = 0

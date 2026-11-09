@@ -142,6 +142,20 @@ extension WireSurfaceTests {
             "BrowserMenuKind": ["context", "select"],
             "BrowserFileMode": ["open", "multiple", "folder", "save"],
         ],
+        74: [
+            "SimulatorSetting": [
+                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
+                "colorFilter", "liquidGlass", "locationSet", "locationClear",
+            ],
+            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
+            "SimulatorTouch.Phase": ["down", "move", "up"],
+            "SimulatorButton": ["home", "lock"],
+            "SimulatorAppAction": ["launch", "terminate", "openURL"],
+            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
+            "BrowserMenuKind": ["context", "select"],
+            "BrowserFileMode": ["open", "multiple", "folder", "save"],
+            "BrowserMediaEndReason": ["detached", "unsubscribed", "tabGone", "hostUnavailable", "stalled", "stopped"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {
@@ -154,6 +168,7 @@ extension WireSurfaceTests {
             "SimulatorAppAction": SimulatorAppAction.allCases.map(\.rawValue),
             "BrowserMenuKind": BrowserMenuKind.allCases.map(\.rawValue),
             "BrowserFileMode": BrowserFileMode.allCases.map(\.rawValue),
+            "BrowserMediaEndReason": BrowserMediaEndReason.allCases.map(\.rawValue),
         ]
         #expect(Self.simulatorRawValueSurfaces[ProtocolVersion.current] == current)
     }

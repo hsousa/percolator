@@ -27,9 +27,13 @@ import PercolatorProtocol
         }
     }
 
-    /// The requests a remote connection may send under the topic (every one but the native UI ones).
+    /// The requests a remote connection may send under the topic (every one but the native UI ones; input in its remote
+    /// form, #317).
     static func remoteRequests(session: SessionID, tab: BrowserTabID) -> [Request] {
-        requests(session: session, tab: tab).filter { !isNativeUI($0) }
+        requests(session: session, tab: tab).filter { !isNativeUI($0) }.map { request in
+            guard case .browserInput(let params) = request else { return request }
+            return .browserInput(BrowserInputParams(tabID: params.tabID, remote: .copy))
+        }
     }
 
     func peer(_ f: RemoteFixture) async throws -> Peer {
@@ -55,14 +59,36 @@ import PercolatorProtocol
         let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session, Self.otherTab: Self.other]))
         let peer = try await peer(f)
         let requests = Self.remoteRequests(session: Self.session, tab: Self.tab)
-        #expect(requests.count == 10)
+        #expect(requests.count == 12)
+        #expect(requests.contains { if case .browserMediaAttach = $0 { true } else { false } })
+        #expect(requests.contains { if case .browserMediaDetach = $0 { true } else { false } })
         for request in requests { try await expectRefused(peer, request, code: .notSubscribed) }
         #expect(try await peer.request(.sub(.session(Self.other))) == .accepted)
         for request in requests { try await expectRefused(peer, request, code: .notSubscribed) }
         #expect(await browserMethods(f).isEmpty)
         #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
         for request in requests { #expect(try await peer.request(request) == .accepted, "\(request.method)") }
-        #expect(await browserMethods(f).count == 10)
+        #expect(await browserMethods(f).count == 12)
+        await f.finish()
+    }
+
+    /// #317: a remote viewer sends `remote` input only: `args` (the host's raw `input`), both, or neither are refused under
+    /// the topic too, before any handler.
+    @Test func remoteConnectionsSendRemoteInputOnly() async throws {
+        let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session]))
+        let peer = try await peer(f)
+        #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
+        let raw = ["type": "mouse", "phase": "move", "x": "1", "y": "1"]
+        for params in [BrowserInputParams(tabID: Self.tab, args: raw), BrowserInputParams(tabID: Self.tab, args: raw, remote: .copy),
+                       BrowserInputParams(tabID: Self.tab)] {
+            guard case .failure(let error) = try await peer.request(.browserInput(params)) else {
+                Issue.record("accepted"); continue
+            }
+            #expect(error.code == .invalidRequest && error.message.contains("Remote viewers send remote input"))
+        }
+        #expect(await browserMethods(f).isEmpty)
+        #expect(try await peer.request(.browserInput(BrowserInputParams(tabID: Self.tab, remote: .text("a")))) == .accepted)
+        #expect(await browserMethods(f) == ["browser.input"])
         await f.finish()
     }
 
@@ -124,7 +150,7 @@ import PercolatorProtocol
         for request in Self.requests(session: Self.session, tab: Self.tab) {
             #expect(try await local.request(request) == .accepted, "\(request.method)")
         }
-        #expect(await browserMethods(f).count == 12)
+        #expect(await browserMethods(f).count == 14)
         await f.finish()
     }
 

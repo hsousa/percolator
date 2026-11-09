@@ -36,10 +36,10 @@ struct SurfaceBody: View {
         case .files?:
             FilesTab(session: session, scene: scene, host: host).id(session.id)
         case .browser(let id)?:
-            if BrowserBackend.usesHost(isLocal: host.ref == .local, enabled: browserHostView) {
-                BrowserHostTabView(tabID: id, session: session, scene: scene, host: host).id(id)
-            } else {
-                BrowserTabView(tabID: id, session: session, scene: scene, host: host).id(id)
+            switch BrowserBackend.kind(isLocal: host.ref == .local, enabled: browserHostView) {
+            case .localHost: BrowserHostTabView(tabID: id, session: session, scene: scene, host: host).id(id)
+            case .remoteMedia: BrowserRemoteTabView(tabID: id, session: session, scene: scene, host: host).id(id)
+            case .webView: BrowserTabView(tabID: id, session: session, scene: scene, host: host).id(id)
             }
         case .simulator(let id)?:
             SimulatorTab(tabID: id, session: session, scene: scene, host: host).id(id)

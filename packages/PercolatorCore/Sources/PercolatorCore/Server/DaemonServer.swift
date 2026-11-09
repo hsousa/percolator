@@ -50,6 +50,8 @@ public final class DaemonServer: @unchecked Sendable {
     private let portTunnel: PortTunnelConfiguration
     /// Simulator video lanes (#289); nil: lane data frames are ignored.
     private let simulatorLanes: SimulatorLanes?
+    private let browserMedia: BrowserMedia?
+    private let videoStreams: VideoStreamIDs?
     /// Pushed simulator state per session (#290); nil: `simulator.subscribe` answers `simulatorUnavailable`.
     private let simulatorStates: (any SimulatorStateSubscribing)?
     private let remote: RemoteService?
@@ -81,6 +83,7 @@ public final class DaemonServer: @unchecked Sendable {
          slots: (any SlotSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, remote: RemoteService? = nil,
          sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(),
          simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
+         browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          toolTokens: ToolTokenRegistry? = nil,
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
@@ -96,6 +99,8 @@ public final class DaemonServer: @unchecked Sendable {
         self.notifications = notifications
         self.portTunnel = portTunnel
         self.simulatorLanes = simulatorLanes
+        self.browserMedia = browserMedia
+        self.videoStreams = videoStreams ?? simulatorLanes?.ids
         self.simulatorStates = simulatorStates
         self.remote = remote
         self.sessions = sessions
@@ -193,11 +198,12 @@ public final class DaemonServer: @unchecked Sendable {
             guard !stopped else { return false }
             // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
             // swiftlint:disable:next line_length
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, portTunnel, simulatorLanes, simulatorStates, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, portTunnel, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
                     ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
-                    simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
+                    simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams,
+                    connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
@@ -253,21 +259,6 @@ public final class DaemonServer: @unchecked Sendable {
 
     /// Live connections, for tests.
     var connectionCount: Int { lock.withLock { connections.count } }
-
-    /// Sends a response, swapping in an error if it's too big for one frame (or for the transport's payload limit) so the requester isn't left waiting.
-    /// Returns false when it had to swap.
-    @discardableResult
-    static func send(_ response: Response, id: UInt64, on connection: any FrameTransport) async throws -> Bool {
-        var frame = try Envelope.response(id: id, response).frame()
-        // The swapped-in failure is a few hundred bytes: assumes every transport's limit is at least that.
-        let fits = FrameCodec.fits(frame) && frame.payload.count <= connection.maxPayloadLength
-        if !fits {
-            let failure = ProtocolError(code: .internalError, message: "Response exceeds the maximum frame size")
-            frame = try Envelope.response(id: id, .failure(failure)).frame()
-        }
-        try await connection.send(frame)
-        return fits
-    }
 
     /// Feeds one terminal stream to the client: the replay as contiguous data frames, then live output, then the end
     /// notice. Always detaches. A transport failure drops the connection; a slow consumer only loses its own stream
@@ -391,7 +382,8 @@ public final class DaemonServer: @unchecked Sendable {
         toolTokens: ToolTokenRegistry? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
         portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(), simulatorLanes: SimulatorLanes? = nil,
-        simulatorStates: (any SimulatorStateSubscribing)? = nil, connectionID: UUID = UUID(),
+        simulatorStates: (any SimulatorStateSubscribing)? = nil, browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
+        connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true },
         deviceID: @escaping @Sendable () -> String? = { nil }
@@ -399,7 +391,8 @@ public final class DaemonServer: @unchecked Sendable {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
             notifications: notifications, slots: slots, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
-            simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens,
+            simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
+            connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens,
             deviceID: deviceID
         )
         switch kind {
@@ -524,11 +517,9 @@ public final class DaemonServer: @unchecked Sendable {
                             await tunnel.receive(input)
                             continue
                         }
-                        // Top bits 01: a simulator video lane (#289). Admission (remote: the stream's session topic) and
-                        // garbage handling are the lanes'; nothing here drops the connection.
+                        // Top bits 01: a video stream, simulator lane (#289) or browser media (#317) (`Served.routeVideo`).
                         if SimulatorWire.isVideoStream(input.streamID) {
-                            await served.simulatorLanes?.route(connection: connectionID, data: input, isRemote: kind.isRemote, topics: topics,
-                                                               send: { try await connection.send($0) })
+                            await served.routeVideo(input, topics: topics, send: { try await connection.send($0) })
                             continue
                         }
                         guard let terminals else { continue }
@@ -660,8 +651,8 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.accepted, id: id, on: connection)
                             continue
                         }
-                        // Its video lane subscriptions end now (the lanes only stop encoders: nothing to wait for).
-                        await served.simulatorLanes?.sessionUnsubscribed(connection: connectionID, session: session, topics: topics)
+                        // Its video ends now (lanes and browser media only stop encoders: nothing to wait for).
+                        await served.videoSessionUnsubscribed(session, topics: topics)
                         // Stop this session's streams; the answer goes out once every one is done, so no push follows it.
                         // Agent and diff streams are replaced by stand-ins (a later subscribe takes over from them, like
                         // after an unsubscribe) and answered off the read loop: they may be mid-subscribe.
@@ -985,7 +976,7 @@ public final class DaemonServer: @unchecked Sendable {
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
         await tunnel.shutdown()
-        await served.simulatorLanes?.connectionEnded(connectionID)
+        await served.videoConnectionEnded()
         // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
         await handler.connectionEnded(connectionID)
     }

@@ -307,7 +307,7 @@ final class LaneInbox: @unchecked Sendable {
 
     var messages: [SimulatorLaneMessage] { lock.withLock { items } }
     var frames: [(seq: UInt32, keyframe: Bool, payload: Data)] {
-        messages.compactMap { if case let .frame(seq, key, _, payload) = $0 { (seq, key, payload) } else { nil } }
+        messages.compactMap { if case let .frame(seq, key, _, payload, _, _) = $0 { (seq, key, payload) } else { nil } }
     }
     var configs: [SimulatorLaneMessage] { messages.filter { if case .config = $0 { true } else { false } } }
     var stops: [SimulatorLaneStopReason] { messages.compactMap { if case .stop(let reason) = $0 { reason } else { nil } } }
@@ -341,7 +341,7 @@ final class LaneInbox: @unchecked Sendable {
                 items.append(message)
                 return acker
             }
-            if case let .frame(seq, _, _, _) = message, let ack { Task { await ack(seq) } }
+            if case let .frame(seq, _, _, _, _, _) = message, let ack { Task { await ack(seq) } }
         }
     }
 }

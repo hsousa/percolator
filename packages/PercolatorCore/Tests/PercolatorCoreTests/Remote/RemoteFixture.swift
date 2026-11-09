@@ -73,6 +73,7 @@ struct RemoteFixture {
         listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { [] },
         gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
         simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
+        browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
         serverHandler: (any RequestHandling)? = nil
     ) async throws {
         temp = try TempDir()
@@ -106,7 +107,8 @@ struct RemoteFixture {
         server = DaemonServer(
             socketPath: temp.url.appending(path: "d.sock"), handler: serverHandler ?? handler, hub: hub, conversations: conversations, terminals: terminals,
             diffs: diffs, files: files, ports: ports, slots: slots, notifications: notifications, remote: remote, sessions: sessions, attachments: attachments,
-            portTunnel: portTunnel, simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, gate: gate, beforeAdmission: seam
+            portTunnel: portTunnel, simulatorLanes: simulatorLanes, simulatorStates: simulatorStates,
+            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, beforeAdmission: seam
         )
     }
 

@@ -118,14 +118,26 @@ public struct BrowserGeometryParams: Codable, Hashable, Sendable {
     }
 }
 
-/// `browser.input` (#319): one person input description, `args` = the browser host's canonical `input` args
-/// (`type` key|mouse|scroll and its fields; the daemon validates them).
+/// `browser.input` (#319): one person input description. `args` = the browser host's canonical `input` args (local
+/// viewers; absent = empty), or (#317, v74) `remote` = a remote viewer's fractional input. Remote connections must send
+/// `remote` and no `args` (daemon rule).
 public struct BrowserInputParams: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
     public var args: [String: String]
-    public init(tabID: BrowserTabID, args: [String: String]) {
+    public var remote: BrowserRemoteInput?
+    public init(tabID: BrowserTabID, args: [String: String] = [:], remote: BrowserRemoteInput? = nil) {
         self.tabID = tabID
         self.args = args
+        self.remote = remote
+    }
+
+    private enum CodingKeys: String, CodingKey { case tabID, args, remote }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tabID = try c.decode(BrowserTabID.self, forKey: .tabID)
+        args = try c.decodeIfPresent([String: String].self, forKey: .args) ?? [:]
+        remote = try c.decodeIfPresent(BrowserRemoteInput.self, forKey: .remote)
     }
 }
 

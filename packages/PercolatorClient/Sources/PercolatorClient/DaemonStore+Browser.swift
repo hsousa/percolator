@@ -2,6 +2,9 @@ import Foundation
 import PercolatorProtocol
 
 extension DaemonStore {
+    /// The current connection as a browser media source (#317; nil without a connection).
+    public var browserMediaSource: (any BrowserMediaSource)? { client }
+
     /// `browser.open` (#255): a new tab (`url` empty) or the session's tab already on `url`, in `region` (nil: the
     /// daemon's default, side). Plain request: the tab arrives with the session's event; the answer is its id.
     public func openBrowser(session: SessionID, url: String, region: LayoutRegion?) async throws -> BrowserTabID {

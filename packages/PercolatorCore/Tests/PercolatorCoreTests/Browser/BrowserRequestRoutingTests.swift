@@ -297,6 +297,17 @@ import PercolatorProtocol
         f.temp.remove()
     }
 
+    /// Without a browser service `browser.cdp` still tells a person or remote caller it is the agent tools' only.
+    @Test func cdpWithoutAServiceIsStillTheAgentsOnly() async throws {
+        let f = try await ManagerFixture.make()
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
+        let call = Request.browserCdp(BrowserCdpParams(tabID: BrowserTabID(host: ManagerFixture.host, local: "b"), method: "Page.getLayoutMetrics"))
+        expectFailure(.invalidRequest, await handler.handle(call))
+        expectFailure(.invalidRequest, await handler.handle(call, connection: UUID(), isRemote: true))
+        await f.terminals.shutdown()
+        f.temp.remove()
+    }
+
     /// A service without a host app (`make(appURL: nil)`, as the test daemon has) answers `browserUnavailable`.
     @Test func aServiceWithoutAHostAppIsUnavailable() async throws {
         let f = try await ManagerFixture.make()
@@ -392,5 +403,21 @@ import PercolatorProtocol
         #expect(FileManager.default.fileExists(atPath: otherRecord.path))
         await daemon.stop()
         _ = await other.terminate(grace: .seconds(1))
+    }
+
+    // MARK: CDP (#318)
+
+    /// `browser.cdp` is the agent tools' only: a local person or a remote connection is refused before the service; the
+    /// tool scope reaches it as the agent.
+    @Test func cdpIsTheAgentsOnly() async throws {
+        try await withRig { rig in
+            rig.fake.reply(for: BrowserHostOp.cdp, ok: true, result: ["m": #"{"result":{}}"#])
+            let call = Request.browserCdp(BrowserCdpParams(tabID: rig.tab, method: "Page.getLayoutMetrics"))
+            expectFailure(.invalidRequest, await rig.person(call))
+            expectFailure(.invalidRequest, await rig.handler.handle(call, connection: UUID(), isRemote: true))
+            #expect(rig.fake.requests(op: BrowserHostOp.cdp).isEmpty)
+            #expect(await rig.scoped(call) == .browserCdp(BrowserCdpResult(result: .object([:]))))
+            #expect(rig.fake.requests(op: BrowserHostOp.tabCreate).first?.args["origin"] == "agent")
+        }
     }
 }

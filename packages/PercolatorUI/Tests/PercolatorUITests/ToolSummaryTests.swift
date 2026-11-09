@@ -89,6 +89,19 @@ import Testing
         #expect(ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .string("not a url")])).title == "Opened not a url")
     }
 
+    @Test func browserTitleValuesAreSingleLineAndCapped() {
+        func title(_ name: String, _ key: String, _ value: String) -> String {
+            ToolSummary(Self.tool("mcp__percolator__\(name)", [key: .string(value)])).title
+        }
+        #expect(title("browser_click", "ref", "e1\nSecond\u{7}line") == "Clicked e1 Second line")
+        #expect(title("browser_press_key", "key", "a\r\nb") == "Pressed a  b")
+        #expect(title("browser_navigate", "url", "bad\nurl\u{2028}x") == "Went to bad url x")
+        #expect(!title("browser_open", "url", "a\nb").contains("\n"))
+        let longHost = String(repeating: "h", count: 100)
+        let place = title("browser_open", "url", "http://\(longHost):3000/x")
+        #expect(place == "Opened " + String(repeating: "h", count: 60))
+    }
+
     @Test func aFailedBrowserToolShowsFailed() {
         let claude = ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .string("http://h/")], result: "boom", error: true))
         #expect(claude.status == .failure)
@@ -193,5 +206,113 @@ import Testing
         #expect(deleted.title == "Deleted task #2")
         #expect(ToolSummary(Self.tool("TaskList", [:])).title == "Listed tasks")
         #expect(ToolSummary(Self.tool("TaskGet", ["taskId": .string("5")])).title == "Read task #5")
+    }
+
+    // MARK: Percolator browser page tools (#318)
+
+    static let claudeTitles: [(String, [String: JSONValue], String)] = [
+        ("browser_snapshot", ["tab": .string("mac:b1")], "Read page"),
+        ("browser_click", ["tab": .string("mac:b1"), "ref": .string("e12")], "Clicked e12"),
+        ("browser_type", ["tab": .string("mac:b1"), "ref": .string("e3"), "text": .string("hi")], "Typed into e3"),
+        ("browser_press_key", ["tab": .string("mac:b1"), "key": .string("Enter")], "Pressed Enter"),
+        ("browser_scroll", ["tab": .string("mac:b1"), "dy": .number(400)], "Scrolled page"),
+        ("browser_wait_for", ["tab": .string("mac:b1"), "load": .bool(true)], "Waited for page"),
+        ("browser_navigate", ["tab": .string("mac:b1"), "url": .string("http://localhost:5173/x")], "Went to localhost:5173"),
+        ("browser_navigate", ["tab": .string("mac:b1")], "Went to page"),
+        ("browser_back", ["tab": .string("mac:b1")], "Went back"),
+        ("browser_forward", ["tab": .string("mac:b1")], "Went forward"),
+        ("browser_screenshot", ["tab": .string("mac:b1")], "Took screenshot"),
+        ("browser_close", ["tab": .string("mac:b1")], "Closed tab"),
+    ]
+
+    static func codex(_ name: String, server: String = "percolator", arguments: JSONValue? = nil) -> ToolSummary {
+        var input: [String: JSONValue] = ["server": .string(server), "tool": .string(name)]
+        if let arguments { input["arguments"] = arguments }
+        return ToolSummary(tool("mcpToolCall", input))
+    }
+
+    @Test func claudeBrowserPageToolsGetGlobeTitles() {
+        for (name, input, title) in Self.claudeTitles {
+            let summary = ToolSummary(Self.tool("mcp__percolator__\(name)", input, result: "ok"))
+            #expect(summary.symbol == "globe", "\(name)")
+            #expect(summary.title == title, "\(name)")
+            #expect(summary.trailing == nil, "\(name)")
+        }
+        let failed = ToolSummary(Self.tool("mcp__percolator__browser_click", ["ref": .string("e1")], result: "gone", error: true))
+        #expect(failed.trailing == "failed")
+        #expect(failed.status == .failure)
+    }
+
+    @Test func codexBrowserPageToolsGetTheSameTitles() {
+        for (name, input, title) in Self.claudeTitles {
+            let codex = Self.codex(name, arguments: .object(input))
+            #expect(codex.symbol == "globe", "\(name)")
+            #expect(codex.title == title, "\(name)")
+        }
+    }
+
+    @Test func anUnknownPercolatorToolIsNotMislabelled() {
+        let claude = ToolSummary(Self.tool("mcp__percolator__browser_teleport", [:]))
+        #expect(claude.symbol == "wrench.and.screwdriver")
+        #expect(claude.title == "mcp__percolator__browser_teleport")
+        let codex = Self.codex("browser_teleport")
+        #expect(codex.symbol == "puzzlepiece.extension")
+        #expect(codex.title == "percolator.browser_teleport")
+        // Not a tool at all: bare prefix, empty name, other casing.
+        for name in ["mcp__percolator__", "mcp__percolator__Browser_Click", "mcp__percolator__browser_click ", "browser_click"] {
+            let summary = ToolSummary(Self.tool(name, [:]))
+            #expect(summary.symbol == "wrench.and.screwdriver", "\(name)")
+            #expect(summary.title == name, "\(name)")
+        }
+    }
+
+    @Test func aNonPercolatorServersToolWithTheSameNameDoesNotMatch() {
+        let claude = ToolSummary(Self.tool("mcp__other__browser_click", ["ref": .string("e1")]))
+        #expect(claude.symbol == "wrench.and.screwdriver")
+        #expect(claude.title == "mcp__other__browser_click")
+        let codex = Self.codex("browser_click", server: "other", arguments: .object(["ref": .string("e1")]))
+        #expect(codex.symbol == "puzzlepiece.extension")
+        #expect(codex.title == "other.browser_click")
+        let lookalike = Self.codex("browser_click", server: "percolator2")
+        #expect(lookalike.symbol == "puzzlepiece.extension")
+        // A Codex item without a server or tool is generic too.
+        #expect(ToolSummary(Self.tool("mcpToolCall", ["tool": .string("browser_click")])).symbol == "puzzlepiece.extension")
+        #expect(ToolSummary(Self.tool("mcpToolCall", ["server": .string("percolator")])).symbol == "puzzlepiece.extension")
+        #expect(ToolSummary(Self.tool("mcpToolCall", ["server": .string("percolator"), "tool": .number(1)])).symbol == "puzzlepiece.extension")
+    }
+
+    @Test func missingOrMalformedArgumentsFallBackToBareTitles() {
+        let bare: [(String, String)] = [
+            ("browser_click", "Clicked"), ("browser_type", "Typed"), ("browser_press_key", "Pressed key"),
+            ("browser_navigate", "Went to page"), ("browser_open", "Opened page"),
+        ]
+        let wrong: [String: JSONValue] = ["ref": .number(3), "key": .bool(true), "url": .array([.string("x")])]
+        for (name, title) in bare {
+            #expect(ToolSummary(Self.tool("mcp__percolator__\(name)", [:])).title == title, "\(name) empty")
+            #expect(ToolSummary(Self.tool("mcp__percolator__\(name)", wrong)).title == title, "\(name) wrong types")
+            #expect(Self.codex(name).title == title, "\(name) codex no arguments")
+            #expect(Self.codex(name, arguments: .string("e1")).title == title, "\(name) codex string arguments")
+            #expect(Self.codex(name, arguments: .null).title == title, "\(name) codex null arguments")
+            #expect(Self.codex(name, arguments: .array([.string("e1")])).title == title, "\(name) codex array arguments")
+            #expect(Self.codex(name, arguments: .object(wrong)).title == title, "\(name) codex wrong types")
+        }
+        // The Codex ref is read from `arguments`, not from the item itself.
+        let item: [String: JSONValue] = ["server": .string("percolator"), "tool": .string("browser_click"), "arguments": .object([:]), "ref": .string("e9")]
+        #expect(ToolSummary(Self.tool("mcpToolCall", item)).title == "Clicked")
+    }
+
+    @Test func hugeArgumentsAreBounded() {
+        let huge = String(repeating: "r", count: 100_000)
+        let click = ToolSummary(Self.tool("mcp__percolator__browser_click", ["ref": .string(huge)]))
+        #expect(click.title == "Clicked " + String(repeating: "r", count: 20))
+        let type = Self.codex("browser_type", arguments: .object(["ref": .string(huge)]))
+        #expect(type.title == "Typed into " + String(repeating: "r", count: 20))
+        let key = ToolSummary(Self.tool("mcp__percolator__browser_press_key", ["key": .string(huge)]))
+        #expect(key.title == "Pressed " + String(repeating: "r", count: 20))
+        let url = ToolSummary(Self.tool("mcp__percolator__browser_navigate", ["url": .string(huge)]))
+        #expect(url.title.count < 100)
+        #expect(url.title.hasPrefix("Went to "))
+        let open = Self.codex("browser_open", arguments: .object(["url": .string(huge)]))
+        #expect(open.title.count < 100)
     }
 }

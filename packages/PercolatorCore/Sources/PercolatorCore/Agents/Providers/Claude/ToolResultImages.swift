@@ -1,0 +1,53 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import PercolatorProtocol
+
+/// Claude `tool_result` image blocks (#318) as `ToolResult.images`: each base64 block (`source.type == "base64"`, ≤
+/// `maxSourceBytes` decoded) becomes a JPEG thumbnail, long edge ≤ `ToolResultImage.maxLongEdge` (never enlarged), kept
+/// when ≤ `ToolResultImage.maxBytes`; at most `maxCount`. Undecodable, non-image or URL blocks are skipped. Declared size > `maxPixels`/`maxDimension` is skipped undecoded. Pure (ImageIO
+/// only), so live and rebuilt transcripts agree.
+enum ToolResultImages {
+    static let maxSourceBytes = 16 * 1024 * 1024
+    /// Declared-size caps, checked from the header before any pixel is decoded (a tiny PNG can declare 30000x30000 = GBs; 16-bit PNG at 64 Mi px was ~512 MB).
+    /// 16 megapixels (4096x4096): realistic retina screenshots are <= 15 MP; a 16-bit RGBA decode of 16 Mi px is ~128 MB.
+    static let maxPixels = 4096 * 4096
+    static let maxDimension = 32_768
+
+    static func isWithinPixelLimit(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= maxDimension && height <= maxDimension && width * height <= maxPixels
+    }
+
+    static func images(of content: JSONValue) -> [ToolResultImage]? {
+        guard case .array(let blocks) = content else { return nil }
+        var images: [ToolResultImage] = []
+        for block in blocks where block["type"]?.stringValue == "image" {
+            guard images.count < ToolResultImage.maxCount else { break }
+            guard block["source"]?["type"]?.stringValue == "base64", let base64 = block["source"]?["data"]?.stringValue,
+                  base64.utf8.count <= maxSourceBytes / 3 * 4 + 4, let data = Data(base64Encoded: base64),
+                  let thumbnail = thumbnail(data) else { continue }
+            images.append(thumbnail)
+        }
+        return images.isEmpty ? nil : images
+    }
+
+    static func thumbnail(_ data: Data) -> ToolResultImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              isWithinPixelLimit(width: width, height: height) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: min(ToolResultImage.maxLongEdge, max(width, height)),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary)
+        guard CGImageDestinationFinalize(destination), output.length <= ToolResultImage.maxBytes else { return nil }
+        return ToolResultImage(mimeType: "image/jpeg", data: output as Data, width: image.width, height: image.height)
+    }
+}

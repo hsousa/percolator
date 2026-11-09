@@ -35,6 +35,11 @@ struct UnavailableContext: ToolContext {
     func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab { throw ToolError(message) }
     func browserTabs() async throws -> [BrowserTab] { throw ToolError(message) }
     func closeBrowser(tab: BrowserTabID) async throws { throw ToolError(message) }
+    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
+        throw ToolError(message)
+    }
+    func navigateBrowser(tab: BrowserTabID, url: String) async throws { throw ToolError(message) }
+    func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws { throw ToolError(message) }
     func simulators() async throws -> [SimulatorDevice] { throw ToolError(message) }
     func openSimulator(udid: String) async throws -> SimulatorDevice { throw ToolError(message) }
     func closeSimulator(udid: String) async throws { throw ToolError(message) }

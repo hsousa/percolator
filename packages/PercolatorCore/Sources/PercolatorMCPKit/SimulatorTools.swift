@@ -81,14 +81,8 @@ public enum SimulatorTools {
         inputSchema: schema(["udid": udidProperty])
     ) { arguments, context in
         let udid = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
-        let captured = try await context.simulatorScreenshot(udid: udid)
-        let fitted = ScreenshotFitter.fitted(captured)
-        let png = fitted ?? captured
-        let size = SimulatorFormat.pngSize(png).map { " \($0.width)x\($0.height) pixels" } ?? ""
-        let scaled = fitted == nil ? "" : SimulatorFormat.pngSize(captured).map {
-            ", scaled down from \($0.width)x\($0.height) to fit the image size limit"
-        } ?? ", scaled down to fit the image size limit"
-        return ToolResult(text: "Screenshot of \(udid)\(size)\(scaled).", images: [ToolImage(data: png, mimeType: "image/png")])
+        let fit = ScreenshotFitter.fit(try await context.simulatorScreenshot(udid: udid))
+        return ToolResult(text: "Screenshot of \(udid)\(fit.note).", images: [ToolImage(data: fit.png, mimeType: "image/png")])
     }
 
     static let tap = ToolDefinition(
@@ -442,6 +436,12 @@ struct Arguments {
         guard let value = values[name] else { return nil }
         guard let string = value.stringValue else { throw ToolError("\(name) must be a string") }
         return string
+    }
+
+    func optionalBool(_ name: String) throws -> Bool? {
+        guard let value = values[name] else { return nil }
+        guard let bool = value.boolValue else { throw ToolError("\(name) must be true or false") }
+        return bool
     }
 
     func string(_ name: String) throws -> String {

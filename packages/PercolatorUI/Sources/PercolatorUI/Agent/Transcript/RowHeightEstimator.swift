@@ -110,8 +110,16 @@ enum RowHeightEstimator {
     }
 
     private static func toolBody(_ tool: ToolRow) -> Double {
-        let lines = EditDiff.lines(for: tool)?.count ?? 0
-        return Double(min(lines, maxBodyLines)) * codeLineHeight + codeBlockPadding
+        if let diff = EditDiff.lines(for: tool) {
+            return Double(min(diff.count, maxBodyLines)) * codeLineHeight + codeBlockPadding
+        }
+        // Result pictures (a screenshot row opens expanded): each draws up to `maxContentHeight`, over the result text.
+        guard let result = tool.result, let pictures = result.images, !pictures.isEmpty else {
+            return codeBlockPadding
+        }
+        let text = min(Double(result.content.split(separator: "\n", omittingEmptySubsequences: false).count) * codeLineHeight,
+                       ToolBodyMetrics.maxContentHeight)
+        return Double(pictures.count) * ToolBodyMetrics.maxContentHeight + text
     }
 
     /// Markdown text: paragraphs wrap by character count, table rows and fenced code count by line.

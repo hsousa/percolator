@@ -1,0 +1,91 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+@testable import PercolatorMCPKit
+
+/// The browser page tools' context over a real host (no daemon, #318): CDP straight to the client; the rest is unused.
+actor HostToolContext: ToolContext {
+    static let host = HostID(rawValue: "real")
+    static let unused = ToolError("not used by this test")
+    let client: BrowserHostClient
+
+    init(client: BrowserHostClient) { self.client = client }
+
+    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
+        let call = BrowserCdpParams(tabID: tab, method: method, params: params)
+        let reply = try await client.send(BrowserHostRequest(op: BrowserHostOp.cdp, tab: tab.local, args: ["m": try call.hostMessage()]))
+        return try BrowserCdpResult(hostAnswer: reply.result?["m"])
+    }
+    func navigateBrowser(tab: BrowserTabID, url: String) async throws { try await client.navigate(tab: tab.local, url: url, origin: .agent) }
+    func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws { throw Self.unused }
+    func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab { throw Self.unused }
+    func browserTabs() async throws -> [BrowserTab] { [] }
+    func closeBrowser(tab: BrowserTabID) async throws { throw Self.unused }
+    func simulators() async throws -> [SimulatorDevice] { throw Self.unused }
+    func openSimulator(udid: String) async throws -> SimulatorDevice { throw Self.unused }
+    func closeSimulator(udid: String) async throws { throw Self.unused }
+    func simulatorScreenshot(udid: String) async throws -> Data { throw Self.unused }
+    func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws { throw Self.unused }
+    func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws {
+        throw Self.unused
+    }
+    func simulatorText(udid: String, text: String, keys: [String]) async throws { throw Self.unused }
+    func simulatorButton(udid: String, name: SimulatorButton) async throws { throw Self.unused }
+    func simulatorFold(udid: String, angle: Double) async throws { throw Self.unused }
+    func simulatorUITree(udid: String) async throws -> SimulatorUITree { throw Self.unused }
+    func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws { throw Self.unused }
+    func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws { throw Self.unused }
+}
+
+extension RealBrowserHostTests {
+    /// The ref on the first snapshot line (trimmed) starting with `prefix`.
+    static func ref(of prefix: String, in text: String) -> String? {
+        text.split(separator: "\n")
+            .first { $0.trimmingCharacters(in: .whitespaces).hasPrefix(prefix) }
+            .flatMap { $0.firstMatch(of: /\[ref=(e\d+)\]/).map { String($0.1) } }
+    }
+
+    // 12 (#318)
+    @Test func agentToolsSnapshotClickAndTypeOnTheTestPage() async throws {
+        try await withHost { host in
+            let mark = host.mark
+            try await host.client.createTab(id: "a1", url: host.url("/agent.html"), width: 801, height: 601)
+            _ = try await host.event(BrowserHostEventName.title, tab: "a1", after: mark) { $0.data["title"] == "Agent Tools Test" }
+            let harness = MCPHarness(context: HostToolContext(client: host.client))
+            let tab = "\(HostToolContext.host.rawValue):a1"
+            let snapshot = await harness.callTool(id: 1, "browser_snapshot", arguments: #"{"tab": "\#(tab)"}"#)
+            let text = try #require(snapshot.text)
+            #expect(snapshot.isError == false, "\(text)")
+            #expect(text.hasPrefix(BrowserPage.untrustedLine))
+            #expect(text.contains(#"heading "Agent tools" level=1"#), "\(text)")
+            #expect(!text.contains("Hidden"), "\(text)")
+            let add = try #require(Self.ref(of: #"button "Add one""#, in: text), "\(text)")
+            let inner = try #require(Self.ref(of: #"button "Inner""#, in: text), "shadow root: \(text)")
+            let name = try #require(Self.ref(of: #"textbox "Name""#, in: text), "\(text)")
+
+            #expect(await harness.callTool(id: 2, "browser_click", arguments: #"{"tab": "\#(tab)", "ref": "\#(add)"}"#).isError == false)
+            #expect(try await host.evaluate("a1", "window.__adds") as? Int == 1)
+            #expect(await harness.callTool(id: 3, "browser_click", arguments: #"{"tab": "\#(tab)", "ref": "\#(inner)"}"#).isError == false)
+            #expect(try await host.evaluate("a1", "window.__inner") as? Int == 1)
+
+            let typed = mark
+            let type = await harness.callTool(id: 4, "browser_type", arguments: #"{"tab": "\#(tab)", "ref": "\#(name)", "text": "hello", "submit": true}"#)
+            #expect(type.isError == false, "\(type.text ?? "")")
+            _ = try await host.event(BrowserHostEventName.title, tab: "a1", after: typed) { $0.data["title"] == "submitted hello" }
+
+            let again = try #require(await harness.callTool(id: 5, "browser_snapshot", arguments: #"{"tab": "\#(tab)"}"#).text)
+            #expect(Self.ref(of: #"button "Add one""#, in: again) == add, "an element keeps its ref across snapshots")
+            #expect(again.contains(#"textbox "Name" [ref=\#(name)] value="hello""#), "\(again)")
+            // Empty text clears a field that has text (select + Backspace), then typing again gives exactly the new text.
+            #expect(try await host.evaluate("a1", "document.getElementById('name').value") as? String == "hello")
+            let cleared = await harness.callTool(id: 6, "browser_type", arguments: #"{"tab": "\#(tab)", "ref": "\#(name)", "text": ""}"#)
+            #expect(cleared.isError == false, "\(cleared.text ?? "")")
+            #expect(try await host.evaluate("a1", "document.getElementById('name').value") as? String == "")
+            let retyped = await harness.callTool(id: 7, "browser_type", arguments: #"{"tab": "\#(tab)", "ref": "\#(name)", "text": "x"}"#)
+            #expect(retyped.isError == false, "\(retyped.text ?? "")")
+            #expect(try await host.evaluate("a1", "document.getElementById('name').value") as? String == "x")
+            await harness.finish()
+        }
+    }
+}

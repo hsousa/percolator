@@ -84,7 +84,7 @@ public actor DaemonSession: ToolContext {
     /// `acceptsRefusalAfterRetry`: asked when the resend is refused; true turns the refusal into success (idempotent ops).
     /// `resend` false: never sent again after a lost connection (input-like); the error names `what` and says to look first.
     private func send(
-        _ request: Request, resend: Bool = true, what: String = "the request",
+        _ request: Request, resend: Bool = true, what: String = "the request", page: Bool = false,
         acceptsRefusalAfterRetry: ((isolated DaemonSession) -> Bool)? = nil
     ) async throws -> Response {
         var retried = false
@@ -97,7 +97,7 @@ public actor DaemonSession: ToolContext {
                 throw CancellationError()
             } catch {
                 drop(client)
-                if !resend { throw Self.lostInput(what, error) }
+                if !resend { throw Self.lostInput(what, error, page: page) }
                 if retried { throw Self.lost(error) }
                 retried = true
                 continue
@@ -146,8 +146,11 @@ public actor DaemonSession: ToolContext {
         eventsTask?.cancel()
         eventsTask = Task { [weak self] in
             for await sequenced in client.events {
-                guard case .sessionUpserted(let session) = sequenced.event else { continue }
-                await self?.apply(session, from: client)
+                switch sequenced.event {
+                case .sessionUpserted(let session): await self?.apply(session, from: client)
+                case .browserTabState(let state): await self?.apply(state, from: client)
+                default: continue
+                }
             }
         }
     }
@@ -155,6 +158,12 @@ public actor DaemonSession: ToolContext {
     private func apply(_ session: Session, from source: DaemonClient) {
         guard source === client, session.id == sessionID else { return }
         tabs = session.browserTabs ?? []
+    }
+
+    /// A tab's live state (#319: `agentActive`, loading, history): replaces the cached tab, if listed.
+    private func apply(_ state: BrowserTabState, from source: DaemonClient) {
+        guard source === client, state.sessionID == sessionID, let index = tabs.firstIndex(where: { $0.id == state.tab.id }) else { return }
+        tabs[index] = state.tab
     }
 
     private func drop(_ dropped: DaemonClient) {
@@ -175,10 +184,13 @@ public actor DaemonSession: ToolContext {
         ToolError("Percolator daemon unreachable: the connection was lost (\(error))")
     }
 
-    private static func lostInput(_ what: String, _ error: any Error) -> ToolError {
-        ToolError("""
+    /// `page`: a browser tab's input (#318), checked with the browser tools; else a simulator's.
+    private static func lostInput(_ what: String, _ error: any Error, page: Bool = false) -> ToolError {
+        let target = page ? "page" : "simulator"
+        let check = page ? "browser_snapshot or browser_screenshot" : "simulator_screenshot or simulator_ui_tree"
+        return ToolError("""
             The connection to Percolator was lost while sending \(what) (\(error)). It may or may not have reached the \
-            simulator, so it wasn't sent again: check with simulator_screenshot or simulator_ui_tree before retrying.
+            \(target), so it wasn't sent again: check with \(check) before retrying.
             """)
     }
 
@@ -194,6 +206,36 @@ public actor DaemonSession: ToolContext {
 
     private static func unexpected(_ response: Response) -> ToolError {
         ToolError("Unexpected answer from the Percolator daemon: \(response)")
+    }
+
+    // MARK: browser pages (#318)
+
+    public func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
+        let response = try await send(.browserCdp(BrowserCdpParams(tabID: tab, method: method, params: params)),
+                                      resend: resend, what: Self.cdpWhat(method), page: true)
+        guard case .browserCdp(let answer) = response else { throw Self.unexpected(response) }
+        return answer
+    }
+
+    public func navigateBrowser(tab: BrowserTabID, url: String) async throws {
+        _ = try await send(.browserNavigate(BrowserNavigateParams(tabID: tab, url: url)), resend: false, what: "the navigation", page: true)
+    }
+
+    public func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws {
+        let target = BrowserTabTarget(tabID: tab)
+        let request: Request = step == .back ? .browserBack(target) : .browserForward(target)
+        _ = try await send(request, resend: false, what: step == .back ? "going back" : "going forward", page: true)
+    }
+
+    /// How a lost-input error names a CDP call.
+    static func cdpWhat(_ method: String) -> String {
+        switch method {
+        case "Input.dispatchMouseEvent": "the mouse event"
+        case "Input.dispatchKeyEvent": "the key press"
+        case "Input.insertText": "the typing"
+        case "Runtime.evaluate", "Runtime.callFunctionOn": "the page script"
+        default: "the \(method) call"
+        }
     }
 
     // MARK: simulators (#291)

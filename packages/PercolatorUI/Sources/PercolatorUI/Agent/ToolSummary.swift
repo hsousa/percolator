@@ -27,7 +27,7 @@ public struct ToolSummary: Equatable, Sendable {
             self.symbol = "globe"
             self.title = Self.browserTitle(browser, input: input)
             self.trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
-            expandsByDefault = false
+            expandsByDefault = browser == "browser_screenshot" && result?.images?.isEmpty == false
             return
         }
         switch tool.name {
@@ -140,9 +140,16 @@ public struct ToolSummary: Equatable, Sendable {
         expandsByDefault = expands
     }
 
-    /// The percolator MCP server's browser tools: Claude names them `mcp__percolator__<tool>`, Codex reports an
-    /// `mcpToolCall` item with `server`/`tool`. Anything else (other servers, unknown tool names) is not one.
-    private static let browserTools: Set<String> = ["browser_open", "browser_list", "browser_close"]
+    /// The percolator MCP server's browser tools (#258, #318): Claude names them `mcp__percolator__<tool>`, Codex reports
+    /// an `mcpToolCall` item with `server`/`tool`. Anything else (other servers, unknown tool names) is not one.
+    private static let browserTools: Set<String> = [
+        "browser_open", "browser_list", "browser_close", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
+        "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_screenshot",
+    ]
+
+    /// Longest ref, key or place a title shows; the arguments are the model's, so unbounded.
+    private static let browserTitleLimit = 20
+    private static let browserPlaceLimit = 60
 
     private static func browserTool(_ tool: ToolRow) -> String? {
         let name: String
@@ -157,18 +164,41 @@ public struct ToolSummary: Equatable, Sendable {
         return browserTools.contains(name) ? name : nil
     }
 
+    /// A model-supplied value as one title line: control characters and line breaks become spaces, then capped.
+    private static func oneLine(_ value: String, limit: Int) -> String {
+        let flat = String(String.UnicodeScalarView(value.unicodeScalars.map {
+            $0.properties.generalCategory == .control || $0.properties.generalCategory == .lineSeparator
+                || $0.properties.generalCategory == .paragraphSeparator ? " " : $0
+        }))
+        return String(flat.prefix(limit))
+    }
+
     private static func browserTitle(_ tool: String, input: JSONValue) -> String {
+        // Codex's `mcpToolCall` nests the tool's arguments under `arguments`; Claude's input is the arguments.
+        let arguments = input["arguments"] ?? input
+        let ref = arguments["ref"]?.stringValue.map { oneLine($0, limit: browserTitleLimit) }
+        let place = arguments["url"]?.stringValue.map { oneLine(BrowserURL.hostAndPort($0) ?? $0, limit: browserPlaceLimit) }
         switch tool {
         case "browser_open":
-            // Codex's `mcpToolCall` nests the tool's arguments under `arguments`; Claude's input is the arguments.
-            let arguments = input["arguments"] ?? input
-            guard let url = arguments["url"]?.stringValue else { return String(localized: "Opened page", bundle: #bundle) }
-            let place = BrowserURL.hostAndPort(url) ?? url
-            return String(localized: "Opened \(place)", bundle: #bundle)
-        case "browser_list":
-            return String(localized: "Listed tabs", bundle: #bundle)
-        default:
-            return String(localized: "Closed tab", bundle: #bundle)
+            return place.map { String(localized: "Opened \($0)", bundle: #bundle) } ?? String(localized: "Opened page", bundle: #bundle)
+        case "browser_navigate":
+            return place.map { String(localized: "Went to \($0)", bundle: #bundle) } ?? String(localized: "Went to page", bundle: #bundle)
+        case "browser_list": return String(localized: "Listed tabs", bundle: #bundle)
+        case "browser_close": return String(localized: "Closed tab", bundle: #bundle)
+        case "browser_snapshot": return String(localized: "Read page", bundle: #bundle)
+        case "browser_click":
+            return ref.map { String(localized: "Clicked \($0)", bundle: #bundle) } ?? String(localized: "Clicked", bundle: #bundle)
+        case "browser_type":
+            return ref.map { String(localized: "Typed into \($0)", bundle: #bundle) } ?? String(localized: "Typed", bundle: #bundle)
+        case "browser_press_key":
+            let key = arguments["key"]?.stringValue.map { oneLine($0, limit: browserTitleLimit) }
+            return key.map { String(localized: "Pressed \($0)", bundle: #bundle) } ?? String(localized: "Pressed key", bundle: #bundle)
+        case "browser_scroll": return String(localized: "Scrolled page", bundle: #bundle)
+        case "browser_wait_for": return String(localized: "Waited for page", bundle: #bundle)
+        case "browser_back": return String(localized: "Went back", bundle: #bundle)
+        case "browser_forward": return String(localized: "Went forward", bundle: #bundle)
+        case "browser_screenshot": return String(localized: "Took screenshot", bundle: #bundle)
+        default: return tool
         }
     }
 

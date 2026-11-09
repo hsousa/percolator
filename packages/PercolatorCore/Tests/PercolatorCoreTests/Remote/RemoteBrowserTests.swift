@@ -59,7 +59,7 @@ import PercolatorProtocol
         let f = try await RemoteFixture(sessions: FakeSessions(browserTabs: [Self.tab: Self.session, Self.otherTab: Self.other]))
         let peer = try await peer(f)
         let requests = Self.remoteRequests(session: Self.session, tab: Self.tab)
-        #expect(requests.count == 12)
+        #expect(requests.count == 13)
         #expect(requests.contains { if case .browserMediaAttach = $0 { true } else { false } })
         #expect(requests.contains { if case .browserMediaDetach = $0 { true } else { false } })
         for request in requests { try await expectRefused(peer, request, code: .notSubscribed) }
@@ -68,7 +68,7 @@ import PercolatorProtocol
         #expect(await browserMethods(f).isEmpty)
         #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
         for request in requests { #expect(try await peer.request(request) == .accepted, "\(request.method)") }
-        #expect(await browserMethods(f).count == 12)
+        #expect(await browserMethods(f).count == 13)
         await f.finish()
     }
 
@@ -150,7 +150,7 @@ import PercolatorProtocol
         for request in Self.requests(session: Self.session, tab: Self.tab) {
             #expect(try await local.request(request) == .accepted, "\(request.method)")
         }
-        #expect(await browserMethods(f).count == 14)
+        #expect(await browserMethods(f).count == 15)
         await f.finish()
     }
 

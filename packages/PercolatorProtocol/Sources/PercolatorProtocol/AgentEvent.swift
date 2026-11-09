@@ -235,15 +235,57 @@ public struct ToolResult: Codable, Hashable, Sendable {
     public var content: String
     public var isError: Bool
     public var truncated: Bool
+    /// Thumbnails of the result's pictures (76, #318), made by the daemon; nil = none or an older daemon.
+    public var images: [ToolResultImage]?
 
     public static let maxContentLength = 32_768
 
-    public init(toolUseID: String, content: String, isError: Bool, truncated: Bool) {
+    public init(toolUseID: String, content: String, isError: Bool, truncated: Bool, images: [ToolResultImage]? = nil) {
         self.toolUseID = toolUseID
         self.content = content
         self.isError = isError
         self.truncated = truncated
+        self.images = images
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case toolUseID, content, isError, truncated, images
+    }
+
+    /// `images` is tolerant: a malformed list decodes as nil, pictures over `ToolResultImage.maxBytes` or with a width or height outside 1...`maxLongEdge` are dropped and
+    /// at most `maxCount` kept; an empty list is nil.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        toolUseID = try container.decode(String.self, forKey: .toolUseID)
+        content = try container.decode(String.self, forKey: .content)
+        isError = try container.decode(Bool.self, forKey: .isError)
+        truncated = try container.decode(Bool.self, forKey: .truncated)
+        let decoded = (try? container.decodeIfPresent([ToolResultImage].self, forKey: .images)) ?? nil
+        let kept = (decoded ?? []).filter { $0.data.count <= ToolResultImage.maxBytes && $0.hasValidSize }.prefix(ToolResultImage.maxCount)
+        images = kept.isEmpty ? nil : Array(kept)
+    }
+}
+
+/// A small picture of a tool result (76, #318): the daemon's thumbnail of an image block (e.g. `browser_screenshot`).
+public struct ToolResultImage: Codable, Hashable, Sendable {
+    public static let maxCount = 4
+    public static let maxBytes = 256 * 1024
+    public static let maxLongEdge = 640
+
+    public var mimeType: String
+    public var data: Data
+    public var width: Int
+    public var height: Int
+
+    public init(mimeType: String, data: Data, width: Int, height: Int) {
+        self.mimeType = mimeType
+        self.data = data
+        self.width = width
+        self.height = height
+    }
+
+    /// Both edges within 1...`maxLongEdge` (the daemon's thumbnail bound); decoding drops a picture failing this.
+    var hasValidSize: Bool { (1...Self.maxLongEdge).contains(width) && (1...Self.maxLongEdge).contains(height) }
 }
 
 public struct QuestionOption: Codable, Hashable, Sendable {

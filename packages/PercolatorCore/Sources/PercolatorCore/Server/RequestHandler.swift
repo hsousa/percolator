@@ -152,7 +152,7 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.applyLayout(params))
             case .browserOpen, .browserUpdate, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
-                .browserMediaAttach, .browserMediaDetach:
+                .browserMediaAttach, .browserMediaDetach, .browserCdp:
                 return try await handleBrowser(request, isTool: isTool, connection: connection, isRemote: isRemote)
             case .agentPrompt(let params):
                 try await manager.prompt(params)
@@ -296,13 +296,13 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// A scoped connection's `browser.*` (#319): `browser.open` in its session; navigate/back/forward/reload of a tab its
+    /// A scoped connection's `browser.*` (#319): `browser.open` in its session; navigate/back/forward/reload/cdp of a tab its
     /// session holds now (looked up per request). update, geometry, input, zoom and control are the person's: denied.
     private func allowsBrowser(_ request: Request, target: BrowserTarget, for scope: ToolScope) async -> Bool {
         switch request {
         case .browserOpen:
             return target == .session(scope.sessionID)
-        case .browserNavigate, .browserBack, .browserForward, .browserReload:
+        case .browserNavigate, .browserBack, .browserForward, .browserReload, .browserCdp:
             guard case .tab(let tab) = target else { return false }
             return await store.session(containingBrowserTab: tab)?.id == scope.sessionID
         default:
@@ -432,6 +432,9 @@ public struct RequestHandler: RequestHandling {
     /// Browser host tab requests (#319). A tool (scoped) connection is the agent (`allowsBrowser` let only
     /// navigate/back/forward/reload of its own session's tabs through); every other connection is the person.
     private func handleBrowserLive(_ request: Request, isTool: Bool, connection: UUID?, isRemote: Bool) async throws -> Response {
+        // #318: CDP is the agent browser tools'; a person or a remote viewer drives the page with input. First, so a caller
+        // that may never use it learns that (and not `browserUnavailable`) whether or not there is a browser service.
+        if case .browserCdp = request, !isTool { return .failure(Self.agentToolsOnly(request)) }
         guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
         let origin: BrowserNavigationOrigin = isTool ? .agent : .person
         switch request {
@@ -465,6 +468,7 @@ public struct RequestHandler: RequestHandling {
         case .browserNativeAnswer(let params):
             guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
             try await browser.answerNative(params, connection: connection)
+        case .browserCdp(let params): return .browserCdp(try await browser.cdp(params))
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a browser tab request"))
         }
         return .accepted
@@ -482,6 +486,11 @@ public struct RequestHandler: RequestHandling {
         default:
             return try await handleBrowserLive(request, isTool: isTool, connection: connection, isRemote: isRemote)
         }
+    }
+
+    /// #318: `browser.cdp` is for an agent's browser tools (a tool-scoped connection); every other connection is refused.
+    static func agentToolsOnly(_ request: Request) -> ProtocolError {
+        ProtocolError(code: .invalidRequest, message: "\(request.method) is for agent browser tools")
     }
 
     /// #317: browser video is a viewer's (a tool scope or a connection-less caller has no screen).

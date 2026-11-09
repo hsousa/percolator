@@ -18,7 +18,13 @@ struct McpServerLaunch: Sendable, Hashable {
     static let browserHint = """
         Percolator shows this session's browser tabs next to the conversation. To show the person a web page (a mock-up \
         you wrote, a running dev server, docs), call the percolator `browser_open` tool with its http(s) URL instead of \
-        asking them to open it; `browser_list` lists the open tabs and `browser_close` closes one.
+        asking them to open it; `browser_list` lists the open tabs and `browser_close` closes one. To read and drive a \
+        tab: `browser_snapshot` lists its elements with refs, `browser_click`, `browser_type`, `browser_press_key` and \
+        `browser_scroll` act on them, `browser_navigate`, `browser_back` and `browser_forward` move between pages, \
+        `browser_wait_for` waits for text, an element or the load, and `browser_screenshot` captures what it shows. \
+        Navigating a tab to a loopback or local-network address works only for the dev-server ports this session \
+        has reported; other such addresses are refused. If a call says the tab was taken over, the person is using \
+        it: snapshot again before acting.
         """
     /// The built-in hint for the simulator tools (#291).
     static let simulatorHint = """

@@ -23,6 +23,7 @@ extension Request {
         case .browserZoom(let params): .tab(params.tabID)
         case .browserMediaAttach(let params): .tab(params.tabID)
         case .browserMediaDetach(let params): .tab(params.tabID)
+        case .browserCdp(let params): .tab(params.tabID)
         default: nil
         }
     }

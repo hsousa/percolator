@@ -58,6 +58,8 @@ public enum Request: Sendable, Equatable {
     /// A viewer takes a tab as a video stream / lets it go (#317, 74). Answer `.browserMedia` / `.accepted`.
     case browserMediaAttach(BrowserMediaAttachParams)
     case browserMediaDetach(BrowserMediaDetachParams)
+    /// `browser.cdp`: one CDP call of an agent's browser tool (#318, 76); answers `.browserCdp`. Tool connections only.
+    case browserCdp(BrowserCdpParams)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -221,6 +223,7 @@ public enum Request: Sendable, Equatable {
         case .browserNativeAnswer: "browser.native.answer"
         case .browserMediaAttach: "browser.media.attach"
         case .browserMediaDetach: "browser.media.detach"
+        case .browserCdp: "browser.cdp"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -346,6 +349,7 @@ public enum Request: Sendable, Equatable {
         case .browserNativeAnswer(let params): try container.encode(params, forKey: key)
         case .browserMediaAttach(let params): try container.encode(params, forKey: key)
         case .browserMediaDetach(let params): try container.encode(params, forKey: key)
+        case .browserCdp(let params): try container.encode(params, forKey: key)
         case .browserGeometry(let params): try container.encode(params, forKey: key)
         case .browserInput(let params): try container.encode(params, forKey: key)
         case .browserZoom(let params): try container.encode(params, forKey: key)
@@ -462,6 +466,7 @@ public enum Request: Sendable, Equatable {
         case "browser.native.answer": .browserNativeAnswer(try container.decode(BrowserNativeAnswerParams.self, forKey: key))
         case "browser.media.attach": .browserMediaAttach(try container.decode(BrowserMediaAttachParams.self, forKey: key))
         case "browser.media.detach": .browserMediaDetach(try container.decode(BrowserMediaDetachParams.self, forKey: key))
+        case "browser.cdp": .browserCdp(try container.decode(BrowserCdpParams.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
@@ -606,6 +611,8 @@ public enum Response: Sendable, Equatable {
     case browserMedia(BrowserMediaAttached)
     /// A remote copy/cut's answer: the page's selection. Added in 74 (#317).
     case browserSelection(BrowserSelection)
+    /// `browser.cdp`'s answer (#318, 76).
+    case browserCdp(BrowserCdpResult)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -680,6 +687,7 @@ public enum Response: Sendable, Equatable {
         case .browserViewport(let value): try put("browserViewport", value)
         case .browserMedia(let value): try put("browserMedia", value)
         case .browserSelection(let value): try put("browserSelection", value)
+        case .browserCdp(let value): try put("browserCdp", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -740,6 +748,7 @@ public enum Response: Sendable, Equatable {
         case "browserViewport": .browserViewport(try container.decode(BrowserViewport.self, forKey: key))
         case "browserMedia": .browserMedia(try container.decode(BrowserMediaAttached.self, forKey: key))
         case "browserSelection": .browserSelection(try container.decode(BrowserSelection.self, forKey: key))
+        case "browserCdp": .browserCdp(try container.decode(BrowserCdpResult.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

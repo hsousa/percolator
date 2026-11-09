@@ -31,8 +31,8 @@ import PercolatorProtocol
         let harness = MCPHarness(context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         let names = tools.compactMap { $0["name"]?.stringValue }
-        #expect(names == ["browser_open", "browser_list", "browser_close"] + Self.simulatorToolNames)
-        #expect(Set(names).count == 15)
+        #expect(names == MCPServerTests.browserToolNames + Self.simulatorToolNames)
+        #expect(Set(names).count == MCPServerTests.browserToolNames.count + Self.simulatorToolNames.count)
         for tool in tools {
             let name = tool["name"]?.stringValue ?? "?"
             #expect((tool["description"]?.stringValue ?? "").count > 40, "\(name)")

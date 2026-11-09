@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Agent tools page (#318): RealBrowserHostTests' browser_snapshot / browser_click / browser_type rows. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Agent Tools Test</title>
+</head>
+<body>
+<main>
+  <h1>Agent tools</h1>
+  <button id="add" type="button">Add one</button>
+  <p>Count: <span id="count">0</span></p>
+  <form id="form">
+    <label for="name">Name</label>
+    <input id="name" type="text">
+    <button type="submit">Send</button>
+  </form>
+  <x-card></x-card>
+  <div style="display:none"><button type="button">Hidden</button></div>
+</main>
+<script>
+  window.__adds = 0;
+  window.__inner = 0;
+  document.getElementById('add').addEventListener('click', () => {
+    document.getElementById('count').textContent = String(++window.__adds);
+  });
+  document.getElementById('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    document.title = 'submitted ' + document.getElementById('name').value;
+  });
+  customElements.define('x-card', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Inner';
+      button.addEventListener('click', () => { window.__inner++; });
+      root.append(button);
+    }
+  });
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ actor BrowserService {
 
     private let store: StateStore
     private let hub: EventHub
-    private let client: BrowserHostClient?
+    let client: BrowserHostClient?
     private let reap: @Sendable () async -> Void
     private let hubCapacity: Int
     /// Tabs with a host tab, and the session holding each.
@@ -59,13 +59,24 @@ actor BrowserService {
     private var refusals: Task<Void, Never>?
     private var follows: [Task<Void, Never>] = []
     private var started = false
-    private var stopped = false
+    private(set) var stopped = false
     /// Test seam: hub subscriptions made (1 + one per overflow).
     private(set) var hubSubscriptions = 0
     /// Test seam: requests waiting on another request's create.
     private(set) var createWaiters = 0
     /// Test seam: requests waiting on a destroy of the same id before creating it again.
     private(set) var destroyWaiters = 0
+    /// Minimum gap between an agent's CDP calls on one tab (#318), measured from the previous call's end.
+    static let defaultAgentPacing: Duration = .milliseconds(150)
+    let agentPacing: Duration
+    let clock: any Clock<Duration>
+    /// Per tab: the call holding its CDP lane (present = busy or cooling down) and the FIFO of calls waiting (#318).
+    var cdpLanes: [BrowserTabID: BrowserCdpLane] = [:]
+    var nextCdpWaiter = 0
+    var nextCdpLane = 0
+    var nextCdpCooldown = 0
+    /// Test seam: runs in `cdp` after the tab check and before it enters its lane.
+    var cdpAfterLiveTab: (@Sendable () async -> Void)?
     /// Test seam: waits until the tab's viewer-state sends so far are done.
     func viewerSynced(_ id: BrowserTabID) async { await viewerSync[id]?.task.value }
     /// Test seam: waits until the refusals queued so far were sent (or skipped: no current host).
@@ -77,7 +88,8 @@ actor BrowserService {
 
     init(
         store: StateStore, hub: EventHub, client: BrowserHostClient?, reap: @escaping @Sendable () async -> Void = {},
-        hubCapacity: Int = EventHub.defaultCapacity, hostFiles: HostFiles? = nil
+        hubCapacity: Int = EventHub.defaultCapacity, hostFiles: HostFiles? = nil,
+        agentPacing: Duration = BrowserService.defaultAgentPacing, clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.store = store
         self.hub = hub
@@ -85,6 +97,8 @@ actor BrowserService {
         self.reap = reap
         self.hubCapacity = hubCapacity
         self.hostFiles = hostFiles
+        self.agentPacing = agentPacing
+        self.clock = clock
     }
 
     /// The daemon's service for the host app at `appURL` (`BrowserHostLocation.locate()`), nil = not installed: launcher
@@ -196,6 +210,7 @@ actor BrowserService {
         guard !stopped else { return }
         // Set before the first await: a second `stop` (or a request) during `media.stop` sees the service stopped.
         stopped = true
+        failAllCdpLanes()
         // Viewers get `stopped` while the media connection still runs.
         await media?.stop()
         for task in follows { task.cancel() }
@@ -474,7 +489,7 @@ actor BrowserService {
 
     // MARK: Request plumbing
 
-    private static let unavailable = ProtocolError(code: .browserUnavailable, message: "The browser isn't available")
+    static let unavailable = ProtocolError(code: .browserUnavailable, message: "The browser isn't available")
 
     private func history(_ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin) async throws {
         let request = BrowserHostRequest(op: op, tab: tab.local, args: ["origin": origin.rawValue])
@@ -482,10 +497,10 @@ actor BrowserService {
     }
 
     /// The tab (a session holding it, not archived), else `notFound` / `invalidRequest`.
-    private func liveTab(_ id: BrowserTabID) async throws -> (session: Session, tab: BrowserTab) {
+    func liveTab(_ id: BrowserTabID) async throws -> (session: Session, tab: BrowserTab) {
         guard let session = await store.session(containingBrowserTab: id),
               let tab = session.browserTabs?.first(where: { $0.id == id }) else {
-            throw ProtocolError(code: .notFound, message: "No such browser tab \(id)")
+            throw Self.noSuchTab(id)
         }
         guard session.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived") }
         return (session, tab)
@@ -496,7 +511,7 @@ actor BrowserService {
     ///   - takesOver: A person's op on a tab the agent drives takes it over (false: geometry, zoom).
     ///   - needsHostTab: Refused (`invalidRequest`) while the tab has no host tab (input, zoom: nothing to act on yet).
     @discardableResult
-    private func perform(
+    func perform(
         _ id: BrowserTabID, origin: BrowserNavigationOrigin, takesOver: Bool = true, needsHostTab: Bool = false,
         createURL: String? = nil, size: (Int, Int)? = nil,
         _ body: (BrowserHostClient, Bool) async throws -> BrowserHostReply?
@@ -507,7 +522,7 @@ actor BrowserService {
             throw ProtocolError(code: .invalidRequest, message: "This browser tab isn't loaded yet; navigate or reload it first")
         }
         if origin == .agent, takenOver.remove(id) != nil {
-            throw ProtocolError(code: .browserTaken, message: "The person took this tab over; read the page again, then retry")
+            throw ProtocolError(code: .browserTaken, message: "The browser tab was taken over, re-read the page and retry")
         }
         let takeover = takeovers[id]
         if origin == .person, takesOver { await takeOverIfAgentDrives(id) }
@@ -744,6 +759,7 @@ actor BrowserService {
             if (try? await liveTab(id)) == nil { await forget(id, destroy: true) }
         }
         await dropGoneViewers()
+        await dropGoneCdpLanes()
     }
 
     private func reconcile() async {
@@ -752,6 +768,7 @@ actor BrowserService {
             if (try? await liveTab(id)) == nil { await forget(id, destroy: true) }
         }
         await dropGoneViewers()
+        await dropGoneCdpLanes()
     }
 
     /// Viewers of tabs without a host tab that left their session (#344; `forget` drops those with one).
@@ -761,11 +778,20 @@ actor BrowserService {
         }
     }
 
+    /// Queued CDP calls of tabs without a host tab that left their session or were archived (#318; `forget` fails those
+    /// with one): `notFound` now, not at their turn.
+    private func dropGoneCdpLanes() async {
+        for id in Array(cdpLanes.keys) where hostTabs[id] == nil {
+            if (try? await liveTab(id)) == nil { failCdpLane(id, with: Self.noSuchTab(id)) }
+        }
+    }
+
     /// Drops the host tab (destroying it on the host when `destroy`), its control state and its live state. Live state is
     /// cleared before the destroy finishes: a request making the host tab again waits for the destroy (`destroying`), so
     /// the clear never hits the new host tab's state.
     private func forget(_ id: BrowserTabID, destroy: Bool) async {
         guard let session = hostTabs.removeValue(forKey: id) else { return }
+        if destroy { failCdpLane(id, with: Self.noSuchTab(id)) }
         // Open prompts died with the host tab (#344); published below, after the synchronous cleanup (no await before
         // `destroying` is set: a create of the same id must wait for the destroy).
         let prompts = pendingNative.removeValue(forKey: id)

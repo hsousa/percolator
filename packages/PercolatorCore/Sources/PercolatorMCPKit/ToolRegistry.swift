@@ -7,6 +7,13 @@ public protocol ToolContext: Sendable {
     func browserTabs() async throws -> [BrowserTab]
     func closeBrowser(tab: BrowserTabID) async throws
 
+    // Browser page tools (#318): one CDP call on a tab this session holds (the daemon checks the method allowlist,
+    // takeover and pacing; a page-side CDP error is the answer's `error`), and the tab's navigation. `resend` false:
+    // never sent again after a lost connection (it may have reached the page).
+    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult
+    func navigateBrowser(tab: BrowserTabID, url: String) async throws
+    func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws
+
     // Simulator tools (#291): every call names its device; `udid` resolution happens in `SimulatorTools`.
     func simulators() async throws -> [SimulatorDevice]
     /// Boots the device if needed (waiting until booted), holds it, and shows it in the session's simulator tab.
@@ -31,6 +38,11 @@ public protocol ToolContext: Sendable {
 
 /// How a gesture waits between its batches (tests pass a recorder).
 public typealias SimulatorSleeper = @Sendable (Duration) async throws -> Void
+
+/// `browser_back` / `browser_forward` (#318).
+public enum BrowserHistoryStep: String, Sendable {
+    case back, forward
+}
 
 /// A failure meant for the agent: its `message` becomes the tool result's text (`isError`).
 public struct ToolError: Error, Sendable, Equatable, CustomStringConvertible {

@@ -16,6 +16,8 @@ import PercolatorClient
         let tokens: ToolTokenRegistry
         let mine: Session
         let other: Session
+        /// Set by `rig(browserHost:)` (#318): the daemon's browser over that fake host.
+        let browser: BrowserService?
 
         func scope(of session: Session) throws -> ToolScope {
             ToolScope(sessionID: session.id, agentID: try #require(session.agents.first?.id))
@@ -23,21 +25,35 @@ import PercolatorClient
 
         func teardown() async {
             await server.stop()
+            await browser?.stop()
             await f.terminals.shutdown()
             f.temp.remove()
         }
     }
 
-    static func rig() async throws -> Rig {
+    /// `browserHost`: also run a `BrowserService` over it (default: no browser, browser tab requests `browserUnavailable`);
+    /// `agentPacing`: its gap between an agent's CDP calls on a tab (zero: these tests don't pay the real 150 ms; pacing itself
+    /// is covered by `BrowserServiceCdpTests` on a `ManualClock`).
+    static func rig(browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero) async throws -> Rig {
         let f = try await ManagerFixture.make()
-        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
+        var browser: BrowserService?
+        if let browserHost {
+            let client = BrowserHostClient(launcher: browserHost, bundledBuild: "build-1", restartDelay: .milliseconds(10))
+            let service = BrowserService(store: f.store, hub: f.hub, client: client, agentPacing: agentPacing)
+            await service.start()
+            browser = service
+        }
+        let handler = RequestHandler(
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test,
+            browser: browser
+        )
         let mine = try await f.rootSession(named: "mine")
         let other = try await f.rootSession(named: "other")
         let socket = f.temp.url.appending(path: "d.sock")
         let tokens = ToolTokenRegistry()
         let server = DaemonServer(socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals, gate: .test, toolTokens: tokens)
         try await server.start()
-        return Rig(f: f, handler: handler, server: server, socket: socket, tokens: tokens, mine: mine, other: other)
+        return Rig(f: f, handler: handler, server: server, socket: socket, tokens: tokens, mine: mine, other: other, browser: browser)
     }
 
     /// A client that has sent `hello` with `kind`/`token` and the response it got.

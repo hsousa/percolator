@@ -65,18 +65,18 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         let samples = Self.samples(rig)
         let browser = samples.filter { $0.method.hasPrefix("browser.") }
-        #expect(browser.count == 14)
+        #expect(browser.count == 15)
         for request in browser { #expect(request.browserTarget != nil, "\(request.method)") }
         for request in samples where !request.method.hasPrefix("browser.") { #expect(request.browserTarget == nil, "\(request.method)") }
     }
 
-    /// #319: a tool may navigate/back/forward/reload a tab its own session holds now; geometry, input, zoom, control
+    /// #319/#318: a tool may navigate/back/forward/reload/cdp a tab its own session holds now; geometry, input, zoom, control
     /// and update are the person's. No browser service in this rig: allowed ones fail as unavailable, not as denied.
     @Test func ownTabHistoryRequestsPassTheScopeTheRestAreDenied() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let tab = try await openTab(rig, in: rig.mine)
-        let allowed: Set<String> = ["browser.navigate", "browser.back", "browser.forward", "browser.reload"]
+        let allowed: Set<String> = ["browser.navigate", "browser.back", "browser.forward", "browser.reload", "browser.cdp"]
         for request in Self.browserTabSamples(tab) + [.browserUpdate(BrowserUpdateParams(tabID: tab, url: "http://localhost:1/"))] {
             let response = await scoped(rig, request)
             if allowed.contains(request.method) {
@@ -416,7 +416,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 125
+    static let kindCount = 126
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -430,6 +430,7 @@ import PercolatorProtocol
             .browserNativeAnswer(BrowserNativeAnswerParams(tabID: tab, id: 1, answer: .index(-1))),
             .browserMediaAttach(BrowserMediaAttachParams(tabID: tab, maxPixels: 4096, maxFps: 30, codecs: [.h264])),
             .browserMediaDetach(BrowserMediaDetachParams(tabID: tab)),
+            .browserCdp(BrowserCdpParams(tabID: tab, method: "Runtime.evaluate", params: .object(["expression": .string("1")]))),
         ]
     }
 
@@ -562,6 +563,7 @@ import PercolatorProtocol
         case .browserMediaAttach: 122
         case .browserMediaDetach: 123
         case .simulatorFrameImage: 124
+        case .browserCdp: 125
         }
     }
 }

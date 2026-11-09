@@ -299,6 +299,12 @@ enum FakeLine {
         #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(toolUseID)","content":"\#(content)","is_error":false}]},"parent_tool_use_id":null}"#
     }
 
+    /// A `tool_result` whose content is a list (#318): a text block, then an image block of `png` (base64), as Claude
+    /// records an MCP tool's image answer (`browser_screenshot`, `simulator_screenshot`).
+    static func imageToolResult(toolUseID: String, text: String, png: Data, isError: Bool = false) -> String {
+        #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(toolUseID)","content":[{"type":"text","text":"\#(text)"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"\#(png.base64EncodedString())"}}],"is_error":\#(isError)}]},"parent_tool_use_id":null}"#
+    }
+
     static func result(_ text: String) -> String {
         #"{"type":"result","subtype":"success","is_error":false,"result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#
     }

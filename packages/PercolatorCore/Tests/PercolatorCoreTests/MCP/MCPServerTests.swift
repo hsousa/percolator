@@ -31,6 +31,19 @@ import PercolatorMCPKit
         await harness.finish()
     }
 
+    /// #318: a tab the agent drives says so; one a person took over (or never driven) doesn't.
+    @Test(.timeLimit(.minutes(1)))
+    func browserListMarksTheTabsTheAgentDrives() async throws {
+        let host = FakeToolContext.host
+        let context = FakeToolContext(tabs: [
+            BrowserTab(id: BrowserTabID(host: host, local: "a"), url: "https://a.test/", title: "A", agentActive: true),
+            BrowserTab(id: BrowserTabID(host: host, local: "b"), url: "https://b.test/", agentActive: false),
+        ])
+        let harness = MCPHarness(context: context)
+        #expect(await harness.callTool(id: 1, "browser_list").text == "mac:a https://a.test/ [agent] A\nmac:b https://b.test/")
+        await harness.finish()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func notificationsGetNoAnswerAndPingAnswersEmpty() async {
         let harness = MCPHarness(context: FakeToolContext())
@@ -93,11 +106,33 @@ import PercolatorMCPKit
 
     // MARK: tools/list
 
+    static let browserToolNames = [
+        "browser_open", "browser_list", "browser_close", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
+        "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_screenshot",
+    ]
+
+    /// Each browser tool's properties and their JSON schema types: string unless noted.
+    static let browserPropertyTypes: [String: [String: String]] = [
+        "browser_open": ["url": "string", "region": "string"],
+        "browser_list": [:],
+        "browser_close": ["tab": "string"],
+        "browser_snapshot": ["tab": "string"],
+        "browser_click": ["tab": "string", "ref": "string"],
+        "browser_type": ["tab": "string", "ref": "string", "text": "string", "submit": "boolean"],
+        "browser_press_key": ["tab": "string", "key": "string"],
+        "browser_scroll": ["tab": "string", "ref": "string", "dx": "number", "dy": "number"],
+        "browser_wait_for": ["tab": "string", "ref": "string", "text": "string", "load": "boolean", "timeoutMs": "integer"],
+        "browser_navigate": ["tab": "string", "url": "string"],
+        "browser_back": ["tab": "string"],
+        "browser_forward": ["tab": "string"],
+        "browser_screenshot": ["tab": "string"],
+    ]
+
     @Test(.timeLimit(.minutes(1)))
-    func toolsListHasTheThreeBrowserToolsWithObjectSchemas() async throws {
+    func toolsListHasTheBrowserToolsWithObjectSchemas() async throws {
         let harness = MCPHarness(registry: .browser(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
-        #expect(tools.compactMap { $0["name"]?.stringValue } == ["browser_open", "browser_list", "browser_close"])
+        #expect(tools.compactMap { $0["name"]?.stringValue } == Self.browserToolNames)
         for tool in tools {
             let name = tool["name"]?.stringValue ?? "?"
             let description = tool["description"]?.stringValue ?? ""
@@ -105,8 +140,10 @@ import PercolatorMCPKit
             let schema = try #require(tool["inputSchema"], "\(name)")
             #expect(schema["type"] == .string("object"), "\(name)")
             let properties = try #require(schema["properties"]?.objectValue, "\(name)")
+            let expected = Self.browserPropertyTypes[name] ?? [:]
+            #expect(Set(properties.keys) == Set(expected.keys), "\(name)")
             for (key, property) in properties {
-                #expect(property["type"] == .string("string"), "\(name).\(key)")
+                #expect(property["type"]?.stringValue == expected[key], "\(name).\(key)")
             }
             let required = schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? []
             #expect(Set(required).isSubset(of: properties.keys), "\(name)")
@@ -172,9 +209,9 @@ import PercolatorMCPKit
     @Test(.timeLimit(.minutes(1)))
     func unknownOrUnnamedToolIsInvalidParams() async {
         let harness = MCPHarness(context: FakeToolContext())
-        let unknown = await harness.call(id: 1, method: "tools/call", params: #"{"name": "browser_click", "arguments": {}}"#)
+        let unknown = await harness.call(id: 1, method: "tools/call", params: #"{"name": "browser_hover", "arguments": {}}"#)
         #expect(unknown?["error"]?["code"] == .number(Double(JSONRPC.invalidParams)))
-        #expect(unknown?["error"]?["message"]?.stringValue?.contains("browser_click") == true)
+        #expect(unknown?["error"]?["message"]?.stringValue?.contains("browser_hover") == true)
         for params in [#"{"arguments": {}}"#, #"{"name": 3}"#, #""browser_list""#] {
             let response = await harness.call(id: 2, method: "tools/call", params: params)
             #expect(response?["error"]?["code"] == .number(Double(JSONRPC.invalidParams)), "\(params)")

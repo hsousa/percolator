@@ -60,6 +60,12 @@ public struct ToolLine: View {
     }
 }
 
+/// Sizes of an expanded tool body shared with `RowHeightEstimator` so the estimate cannot drift from the view.
+enum ToolBodyMetrics {
+    /// Tallest a result picture or the result text may draw, points.
+    static let maxContentHeight = 240.0
+}
+
 /// What a tool shows when expanded.
 struct ToolBody: View {
     let tool: ToolRow
@@ -68,11 +74,18 @@ struct ToolBody: View {
         if let diff = EditDiff.lines(for: tool) {
             InlineDiffView(lines: diff, language: Languages.canonical(Self.fileExtension(of: tool)))
         } else if let result = tool.result {
+            let pictures = ToolResultPictures.images(of: result)
+            ForEach(pictures.indices, id: \.self) { index in
+                Image(pictures[index], scale: 2, label: Text("Screenshot", bundle: .module))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: ToolBodyMetrics.maxContentHeight, alignment: .leading)
+            }
             ScrollView(.vertical) {
                 Text(verbatim: result.content).font(.callout.monospaced()).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 240)
+            .frame(maxHeight: ToolBodyMetrics.maxContentHeight)
             if result.truncated { Text("Output truncated", bundle: .module).font(.caption).foregroundStyle(.secondary) }
         } else if tool.input != .null {
             // Unknown tools: raw JSON.

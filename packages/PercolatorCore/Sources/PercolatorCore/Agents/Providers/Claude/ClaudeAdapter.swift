@@ -332,9 +332,11 @@ struct ClaudeAdapter {
                     previousText = ""
                 case "tool_result":
                     guard let toolUseID = block["tool_use_id"]?.stringValue else { continue }
-                    let (content, truncated) = Self.truncated(Self.text(of: block["content"] ?? .null))
+                    let resultContent = block["content"] ?? .null
+                    let (content, truncated) = Self.truncated(Self.text(of: resultContent))
                     events.append(.toolResult(ToolResult(
-                        toolUseID: toolUseID, content: content, isError: block["is_error"]?.boolValue ?? false, truncated: truncated
+                        toolUseID: toolUseID, content: content, isError: block["is_error"]?.boolValue ?? false, truncated: truncated,
+                        images: ToolResultImages.images(of: resultContent)
                     )))
                 default:
                     continue

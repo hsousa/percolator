@@ -1,0 +1,1 @@
+INTERNAL: Let agents read and drive browser tabs: snapshot, click, type, navigate, screenshot (protocol 76). (#318)

@@ -19,7 +19,9 @@ import PercolatorProtocol
         let session: Session
         let tab: BrowserTabID
 
-        static func make(url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity) async throws -> Rig {
+        static func make(
+            url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity, clock: any Clock<Duration> = ContinuousClock()
+        ) async throws -> Rig {
             let temp = try TempDir()
             let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
             try paths.createDirectories()
@@ -35,7 +37,7 @@ import PercolatorProtocol
             let tab = try await store.openBrowserTab(url: url, region: .side, in: session.id, newID: BrowserTabID(host: host, local: "b"))
             let fake = FakeBrowserHost()
             let client = BrowserHostClient(launcher: fake, bundledBuild: "build-1", restartDelay: .milliseconds(10))
-            let service = BrowserService(store: store, hub: hub, client: client, hubCapacity: hubCapacity)
+            let service = BrowserService(store: store, hub: hub, client: client, hubCapacity: hubCapacity, clock: clock)
             await service.start()
             return Rig(temp: temp, hub: hub, store: store, fake: fake, client: client, service: service, session: session, tab: tab)
         }

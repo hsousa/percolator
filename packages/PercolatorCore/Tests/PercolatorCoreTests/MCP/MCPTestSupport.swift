@@ -48,6 +48,51 @@ actor FakeToolContext: ToolContext {
         tabs.removeAll { $0.id == tab }
     }
 
+    // MARK: browser pages (#318)
+
+    struct CdpCall: Equatable, Sendable {
+        var tab: BrowserTabID
+        var method: String
+        var params: JSONValue?
+        var resend: Bool
+    }
+
+    enum PageCall: Equatable, Sendable {
+        case navigate(BrowserTabID, String), back(BrowserTabID), forward(BrowserTabID)
+    }
+
+    var cdpCalls: [CdpCall] = []
+    var pageCalls: [PageCall] = []
+    private var cdpResponder: @Sendable (CdpCall) throws -> BrowserCdpResult = { _ in BrowserCdpResult(result: .object([:])) }
+
+    func respondToCDP(_ responder: @escaping @Sendable (CdpCall) throws -> BrowserCdpResult) { cdpResponder = responder }
+    func setTabs(_ tabs: [BrowserTab]) { self.tabs = tabs }
+
+    func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
+        let call = CdpCall(tab: tab, method: method, params: params, resend: resend)
+        cdpCalls.append(call)
+        if let failure { throw failure }
+        return try cdpResponder(call)
+    }
+
+    /// Thrown once by the next navigate/back/forward (after it is recorded, or instead of failing every call).
+    private var nextPageFailure: (any Error)?
+    func failNextPageCall(_ error: any Error) { nextPageFailure = error }
+
+    func navigateBrowser(tab: BrowserTabID, url: String) async throws {
+        pageCalls.append(.navigate(tab, url))
+        if let once = nextPageFailure {
+            nextPageFailure = nil
+            throw once
+        }
+        if let failure { throw failure }
+    }
+
+    func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws {
+        pageCalls.append(step == .back ? .back(tab) : .forward(tab))
+        if let failure { throw failure }
+    }
+
     // MARK: simulators
 
     /// One simulator call, as recorded.

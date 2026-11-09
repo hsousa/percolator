@@ -82,6 +82,19 @@ import Testing
         #expect(estimate(tool("Bash"), 300) == estimate(tool("Bash"), 1200))
     }
 
+    @Test func aScreenshotRowWithAPictureIsEstimatedWithItsPicture() {
+        let picture = ToolResultImage(mimeType: "image/jpeg", data: Data([1]), width: 640, height: 400)
+        func screenshot(_ images: [ToolResultImage]?) -> TranscriptItem {
+            let result = ToolResult(toolUseID: "k", content: "Screenshot of mac:b1.\n[image]", isError: false, truncated: false, images: images)
+            return .row(.tool(ToolRow(id: "k", name: "mcp__percolator__browser_screenshot", input: .object([:]), result: result, children: [])))
+        }
+        let with = estimate(screenshot([picture]))
+        let without = estimate(screenshot(nil))
+        #expect(without == RowHeightEstimator.toolLineHeight)
+        #expect(with >= RowHeightEstimator.toolLineHeight + ToolBodyMetrics.maxContentHeight)
+        #expect(estimate(screenshot([picture, picture])) == with + ToolBodyMetrics.maxContentHeight)
+    }
+
     @Test func expandedByDefaultToolIsTallerThanCollapsed() {
         let edit: JSONValue = .object([
             "file_path": .string("/a.swift"),

@@ -1,14 +1,17 @@
 import Foundation
 import PercolatorProtocol
 
-/// The browser tools (#258): open, list and close the session's browser tabs. No page automation. Arguments are
+/// The browser tools (#258): open, list and close the session's browser tabs; page tools in BrowserPageTools/BrowserNavigationTools (#318). Arguments are
 /// checked here (a bad one never reaches the daemon); the daemon still validates addresses (http/https only) and tab
 /// ownership, and its refusal comes back as the tool's error text.
 public enum BrowserTools {
-    public static let all: [ToolDefinition] = [open, list, close]
+    public static let all: [ToolDefinition] = [open, list, close] + BrowserPageTools.all + BrowserNavigationTools.all
 
     /// Longest tab id accepted from an agent (ids the daemon mints are far shorter).
     static let maxTabIDLength = 200
+
+    /// The `tab` argument every tab tool takes.
+    static let tabProperty: JSONValue = .object(["type": .string("string"), "description": .string("The tab id, as browser_list shows it.")])
 
     static let open = ToolDefinition(
         name: "browser_open",
@@ -45,7 +48,7 @@ public enum BrowserTools {
 
     static let list = ToolDefinition(
         name: "browser_list",
-        description: "List this Percolator session's browser tabs, one per line: tab id, address, title.",
+        description: "List this Percolator session's browser tabs, one per line: tab id, address, [agent] when you are driving it (a person who takes a tab over clears it), title.",
         inputSchema: .object([
             "type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(false),
         ])
@@ -61,7 +64,7 @@ public enum BrowserTools {
         inputSchema: .object([
             "type": .string("object"),
             "properties": .object([
-                "tab": .object(["type": .string("string"), "description": .string("The tab id, as browser_list shows it.")]),
+                "tab": tabProperty,
             ]),
             "required": .array([.string("tab")]),
             "additionalProperties": .bool(false),
@@ -92,9 +95,11 @@ public enum BrowserTools {
         return id
     }
 
-    /// `<id> <url> <title>`; a blank tab shows `about:blank`; the title on one line.
+    /// `<id> <url> [agent] <title>`; a blank tab shows `about:blank`; `[agent]` while the agent drives it (#318); the
+    /// title on one line.
     static func line(for tab: BrowserTab) -> String {
         var parts = ["\(tab.id)", tab.url.isEmpty ? "about:blank" : tab.url]
+        if tab.agentActive == true { parts.append("[agent]") }
         if let title = tab.title?.split(whereSeparator: \.isNewline).joined(separator: " "), !title.isEmpty {
             parts.append(title)
         }

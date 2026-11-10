@@ -1,0 +1,1 @@
+INTERNAL: The exit-127 hand-off test no longer waits out a whole poll for a write to a terminal that already exited, so it stays inside its time limit under load. (#420)

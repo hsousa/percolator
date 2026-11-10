@@ -434,8 +434,13 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         await f.manager.endOperation(on: idle.session.id)
         let second = try await handOff(f, idle.agent)
         try FileManager.default.removeItem(at: f.fake.executable)
-        // The executable is gone, so the terminal may already have failed with 127 by itself before this write.
-        _ = await eventually { await f.terminals.write(Data("exit 127\n".utf8), to: second.id) }
+        // The executable is gone, so the terminal may already have failed with 127 by itself before this write: then the
+        // write never lands and waiting for it would wait out the whole `eventually` (#420). Write until it lands or the
+        // hand-off is over.
+        #expect(await eventually {
+            if await f.terminals.write(Data("exit 127\n".utf8), to: second.id) { return true }
+            return await f.store.session(idle.session.id)?.agents[0].mode == .rendered
+        })
         #expect(await eventually { await f.store.session(idle.session.id)?.agents[0].mode == .rendered })
         let missing = try #require(await f.store.session(idle.session.id)?.agents[0].lastExit)
         #expect(missing.message?.contains("claude.binaryPath") == true)

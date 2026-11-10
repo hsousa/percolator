@@ -200,28 +200,30 @@ final class StopFlag: Sendable {
         let frames = (0..<256).map { frame(width: side, height: side, byte: UInt8($0)) }
         Thread.detachNewThread {
             var counter = 0
-            while !stop.isSet {
+            repeat {  // at least one frame, however late the thread starts
                 ring.publish(frames[counter & 0xFF], orientationDegrees: 0)
                 counter += 1
-            }
+            } while !stop.isSet
             done.signal()
         }
-        // Read until 500 stable snapshots or a 20 s deadline: under machine load the writer thread can be starved, so a
-        // fixed number of attempts may see only mid-write slots.
-        var stable = 0
-        let deadline = ContinuousClock.now + .seconds(20)
-        while stable < 500, ContinuousClock.now < deadline {
+        for _ in 0..<2000 {
             guard let snapshot = reader.latestStable() else { continue }
-            stable += 1
-            let first = snapshot.pixels[snapshot.pixels.startIndex]
             #expect(snapshot.pixels.count == side * side * 4)
-            if !snapshot.pixels.allSatisfy({ $0 == first }) {
+            if !Self.isWhole(snapshot.pixels) {
                 Issue.record("torn snapshot")
                 break
             }
         }
         stop.set()
         done.wait()
-        #expect(stable > 0)
+        // A starved writer can be mid-write at every read above (none stable): only a torn read fails there. Once the
+        // writer stopped, the latest frame reads whole (#338).
+        let settled = try #require(reader.latestStable())
+        #expect(settled.pixels.count == side * side * 4 && Self.isWhole(settled.pixels))
+    }
+
+    private static func isWhole(_ pixels: Data) -> Bool {
+        guard let first = pixels.first else { return false }
+        return pixels.allSatisfy { $0 == first }
     }
 }

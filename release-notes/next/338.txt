@@ -1,0 +1,1 @@
+INTERNAL: Frame ring torn-read tests no longer need a stable read while the writer is starved. (#338)

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 import Synchronization
 
-/// Per-connection stream bookkeeping types of `DaemonServer`, and the agent event forwarder.
+/// Per-connection stream bookkeeping types of `DaemonServer`, an agent stream's `follow` and `settle`, and the agent event forwarder.
 extension DaemonServer {
     /// Set by a terminal forwarder once it has delivered `.closed` (the terminal was removed). The connection loop sweeps
     /// marked streams away on its next frame, so a long-lived connection doesn't keep entries for terminals that are gone.
@@ -59,6 +59,76 @@ extension DaemonServer {
                 }
                 if isOpen { waiter.resume() }
             }
+        }
+    }
+
+    /// One `agent.subscribe`: subscribes (off the read loop), retires the stream it replaces, answers with the snapshot,
+    /// then forwards events. A failed subscribe answers with its error, leaves the previous stream running and stands in
+    /// for it: cancelling this task cancels that one, and this task ends when it does. Opens `subscribed` once past its
+    /// subscribe and the replaced stream's.
+    static func follow(
+        _ agent: AgentID, requestID: UInt64, replacing previous: AgentStream?, subscribed: Latch,
+        conversations: any ConversationSubscribing, on connection: any FrameTransport, stopTimeout: Duration,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) async {
+        defer { subscribed.open() }
+        await withTaskCancellationHandler {
+            let subscription: (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
+            do {
+                subscription = try await conversations.subscribe(agent)
+            } catch {
+                await previous?.subscribed.wait()
+                subscribed.open()
+                let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
+                do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }
+                // Repeated failing resubscribes chain stand-ins, each awaiting the one before, down to the live stream.
+                await previous?.task.value
+                return
+            }
+            await previous?.subscribed.wait()
+            subscribed.open()
+            // The replaced stream must be fully done (no send in flight) before the snapshot goes out, or one of its stale
+            // events could land after it. A waiter cancelled by a newer request still answers this one (the replaced
+            // stream has ended either way); a timeout has cancelled the connection.
+            previous?.task.cancel()
+            guard await settle(previous?.task, within: stopTimeout, clock: clock, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
+            do {
+                // A snapshot too big for a frame went out as an error: nothing to follow.
+                guard try await send(.conversation(subscription.snapshot), id: requestID, on: connection) else { return }
+            } catch {
+                connection.cancel()
+                return
+            }
+            // Superseded while subscribing: the snapshot answered the request, but a newer request owns the agent now.
+            guard !Task.isCancelled else { return }
+            await forward(subscription.events, of: agent, after: subscription.snapshot.seq, on: connection)
+        } onCancel: {
+            previous?.task.cancel()
+        }
+    }
+
+    /// Waits for `task` (a replaced agent stream) to finish and returns true when it did within `timeout`. After `timeout`
+    /// it runs `onTimeout` (the server cancels the connection, which fails a send stuck on a peer that stopped reading) and
+    /// returns false. If the waiting task is cancelled, the timeout is abandoned (`onTimeout` doesn't run) and it returns
+    /// false, unless the task finished first. Either way it returns only once the task has ended. `clock` times `timeout`.
+    static func settle(
+        _ task: Task<Void, Never>?, within timeout: Duration, clock: any Clock<Duration> = ContinuousClock(),
+        onTimeout: @escaping @Sendable () -> Void
+    ) async -> Bool {
+        guard let task else { return true }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await task.value
+                return true
+            }
+            group.addTask {
+                do { try await clock.sleep(for: timeout) } catch { return false }
+                onTimeout()
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
         }
     }
 

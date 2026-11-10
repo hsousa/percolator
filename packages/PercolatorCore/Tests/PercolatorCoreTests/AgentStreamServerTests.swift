@@ -12,11 +12,14 @@ struct StreamServerRig {
     let server: DaemonServer
     var socket: URL { temp.url.appending(path: "d.sock") }
 
-    static func start(conversations: ScriptedConversations?, streamStopTimeout: Duration = DaemonServer.streamStopTimeout) async throws -> StreamServerRig {
+    static func start(
+        conversations: ScriptedConversations?, streamStopTimeout: Duration = DaemonServer.streamStopTimeout,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) async throws -> StreamServerRig {
         let temp = try TempDir()
         let server = DaemonServer(
             socketPath: temp.url.appending(path: "d.sock"), handler: GatedHandler(), hub: EventHub(),
-            conversations: conversations, streamStopTimeout: streamStopTimeout
+            conversations: conversations, streamStopTimeout: streamStopTimeout, clock: clock
         )
         try await server.start()
         return StreamServerRig(temp: temp, server: server)
@@ -293,10 +296,15 @@ final class StalledPeer: @unchecked Sendable {
         let (unstick, unstickFeed) = AsyncStream.makeStream(of: Void.self)
         let stuck = Task { for await _ in unstick { return } }
         let fired = Mutex(0)
-        let finished = await DaemonServer.settle(stuck, within: .milliseconds(50)) {
+        let clock = ManualClock()
+        async let settled = DaemonServer.settle(stuck, within: .milliseconds(50), clock: clock) {
             fired.withLock { $0 += 1 }
             unstickFeed.yield()
         }
+        await clock.waitForSleepers(1)
+        #expect(fired.withLock { $0 } == 0)
+        clock.advance(by: .milliseconds(50))
+        let finished = await settled
         #expect(!finished)
         #expect(fired.withLock { $0 } == 1)
     }
@@ -304,8 +312,8 @@ final class StalledPeer: @unchecked Sendable {
     @Test(.timeLimit(.minutes(1)))
     func settleReturnsOnceATaskEnds() async {
         let done = Task {}
-        #expect(await DaemonServer.settle(done, within: .seconds(5)) { Issue.record("timed out") })
-        #expect(await DaemonServer.settle(nil, within: .seconds(5)) { Issue.record("timed out") })
+        #expect(await DaemonServer.settle(done, within: .seconds(5), clock: ManualClock()) { Issue.record("timed out") })
+        #expect(await DaemonServer.settle(nil, within: .seconds(5), clock: ManualClock()) { Issue.record("timed out") })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -314,7 +322,7 @@ final class StalledPeer: @unchecked Sendable {
         let stuck = Task { for await _ in unstick { return } }
         let fired = Mutex(0)
         let waiter = Task {
-            await DaemonServer.settle(stuck, within: .seconds(30)) { fired.withLock { $0 += 1 } }
+            await DaemonServer.settle(stuck, within: .seconds(30), clock: ManualClock()) { fired.withLock { $0 += 1 } }
         }
         waiter.cancel()
         try await Task.sleep(for: .milliseconds(100))
@@ -329,10 +337,10 @@ final class StalledPeer: @unchecked Sendable {
         let (events, feed) = AsyncStream.makeStream(of: AgentStreamEvent.self)
         await conversations.enqueue(.stream(Self.snapshot(seq: 2), events))
         await conversations.hold()
-        // The timeout starts once the subscribe has finished and gives the cancelled stream that long to wind down, so it
-        // is generous (a loaded machine, a UI-test VM beside the run, can take a second or more); the hold below only has
-        // to outlast it.
-        let rig = try await StreamServerRig.start(conversations: conversations, streamStopTimeout: .seconds(3))
+        // The stop timeout runs on a `ManualClock` (#405): the test moves it past the timeout while the subscribe is still
+        // rebuilding, and never again, so the cancelled stream's wind-down can't time out however loaded the machine.
+        let clock = ManualClock()
+        let rig = try await StreamServerRig.start(conversations: conversations, streamStopTimeout: .seconds(3), clock: clock)
         defer { rig.temp.remove() }
         defer { await rig.server.stop() }
         var client = try await EnvelopeClient.connect(to: rig.socket)
@@ -341,8 +349,12 @@ final class StalledPeer: @unchecked Sendable {
         try await client.send(1, .agentSubscribe(Self.target))
         await conversations.waitForCalls(1)
         try await client.send(2, .agentUnsubscribe(Self.target))
-        // Past the stop timeout while the subscribe is still rebuilding.
-        try await Task.sleep(for: .seconds(4))
+        // The read loop has handled the unsubscribe once a later request is answered.
+        try await client.send(3, .projectAdd(ProjectAddParams(path: "/p")))
+        guard case .response(3, .project(_))? = try await client.next() else { Issue.record("expected the project"); return }
+        // Past the stop timeout while the subscribe is still rebuilding: a timeout already running would fire now.
+        #expect(clock.sleeperCount == 0)
+        clock.advance(by: .seconds(4))
         await conversations.release()
 
         // The superseded subscribe still answers, then the unsubscribe; nothing is forwarded.
@@ -350,8 +362,8 @@ final class StalledPeer: @unchecked Sendable {
         let second = try await client.next()
         guard case .response(2, .accepted)? = second else { Issue.record("expected accepted, got \(String(describing: second))"); return }
         feed.yield(Self.event(3))
-        try await client.send(3, .projectAdd(ProjectAddParams(path: "/p")))
-        guard case .response(3, .project(_))? = try await client.next() else { Issue.record("expected no stream events"); return }
+        try await client.send(4, .projectAdd(ProjectAddParams(path: "/p")))
+        guard case .response(4, .project(_))? = try await client.next() else { Issue.record("expected no stream events"); return }
         feed.finish()
     }
 

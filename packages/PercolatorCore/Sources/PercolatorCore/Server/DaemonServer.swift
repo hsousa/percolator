@@ -61,6 +61,8 @@ public final class DaemonServer: @unchecked Sendable {
     /// Validates `.tool` hellos; nil: every `.tool` hello is refused.
     private let toolTokens: ToolTokenRegistry?
     private let streamStopTimeout: Duration
+    /// Times `streamStopTimeout` (tests drive it).
+    private let clock: any Clock<Duration>
     /// Test seam: runs before a remote connection's device is recorded on it (see `serveRemote`).
     private let beforeAdmission: (@Sendable (String) async -> Void)?
     private let queue = DispatchQueue(label: "percolator.daemon-server")
@@ -85,7 +87,8 @@ public final class DaemonServer: @unchecked Sendable {
          browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          toolTokens: ToolTokenRegistry? = nil,
-         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
+         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, clock: any Clock<Duration> = ContinuousClock(),
+         beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
@@ -106,6 +109,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.gate = gate
         self.toolTokens = toolTokens
         self.streamStopTimeout = streamStopTimeout
+        self.clock = clock
         self.beforeAdmission = beforeAdmission
         remote?.onDisconnect { [weak self] deviceID in self?.disconnect(deviceID: deviceID) }
         remote?.onDisconnectAll { [weak self] in self?.disconnectRemote() }
@@ -196,12 +200,12 @@ public final class DaemonServer: @unchecked Sendable {
             guard !stopped else { return false }
             // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
             // swiftlint:disable:next line_length
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, streamStopTimeout, clock, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
                     ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments,
                     simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams,
-                    connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
+                    connectionID: id, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
@@ -294,72 +298,6 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
-    /// One `agent.subscribe`: subscribes (off the read loop), retires the stream it replaces, answers with the snapshot,
-    /// then forwards events. A failed subscribe answers with its error, leaves the previous stream running and stands in
-    /// for it: cancelling this task cancels that one, and this task ends when it does. Opens `subscribed` once past its
-    /// subscribe and the replaced stream's.
-    static func follow(
-        _ agent: AgentID, requestID: UInt64, replacing previous: AgentStream?, subscribed: Latch,
-        conversations: any ConversationSubscribing, on connection: any FrameTransport, stopTimeout: Duration
-    ) async {
-        defer { subscribed.open() }
-        await withTaskCancellationHandler {
-            let subscription: (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
-            do {
-                subscription = try await conversations.subscribe(agent)
-            } catch {
-                await previous?.subscribed.wait()
-                subscribed.open()
-                let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
-                do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }
-                // Repeated failing resubscribes chain stand-ins, each awaiting the one before, down to the live stream.
-                await previous?.task.value
-                return
-            }
-            await previous?.subscribed.wait()
-            subscribed.open()
-            // The replaced stream must be fully done (no send in flight) before the snapshot goes out, or one of its stale
-            // events could land after it. A waiter cancelled by a newer request still answers this one (the replaced
-            // stream has ended either way); a timeout has cancelled the connection.
-            previous?.task.cancel()
-            guard await settle(previous?.task, within: stopTimeout, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
-            do {
-                // A snapshot too big for a frame went out as an error: nothing to follow.
-                guard try await send(.conversation(subscription.snapshot), id: requestID, on: connection) else { return }
-            } catch {
-                connection.cancel()
-                return
-            }
-            // Superseded while subscribing: the snapshot answered the request, but a newer request owns the agent now.
-            guard !Task.isCancelled else { return }
-            await forward(subscription.events, of: agent, after: subscription.snapshot.seq, on: connection)
-        } onCancel: {
-            previous?.task.cancel()
-        }
-    }
-
-    /// Waits for `task` (a replaced agent stream) to finish and returns true when it did within `timeout`. After `timeout`
-    /// it runs `onTimeout` (the server cancels the connection, which fails a send stuck on a peer that stopped reading) and
-    /// returns false. If the waiting task is cancelled, the timeout is abandoned (`onTimeout` doesn't run) and it returns
-    /// false, unless the task finished first. Either way it returns only once the task has ended.
-    static func settle(_ task: Task<Void, Never>?, within timeout: Duration, onTimeout: @escaping @Sendable () -> Void) async -> Bool {
-        guard let task else { return true }
-        return await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                await task.value
-                return true
-            }
-            group.addTask {
-                do { try await Task.sleep(for: timeout) } catch { return false }
-                onTimeout()
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
-    }
-
     /// `hello`, `terminal.subscribe`/`terminal.unsubscribe` and terminal input data frames are handled inline in the
     /// connection loop because the event feed and terminal streams (and their input ordering) belong to the connection.
     /// `agent.subscribe`/`agent.unsubscribe` each start a per-agent task that takes over from the previous one (`follow`),
@@ -382,7 +320,8 @@ public final class DaemonServer: @unchecked Sendable {
         simulatorLanes: SimulatorLanes? = nil,
         simulatorStates: (any SimulatorStateSubscribing)? = nil, browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
         connectionID: UUID = UUID(),
-        streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
+        streamStopTimeout: Duration = DaemonServer.streamStopTimeout, clock: any Clock<Duration> = ContinuousClock(),
+        kind: ConnectionKind = .local, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true },
         deviceID: @escaping @Sendable () -> String? = { nil }
     ) async {
@@ -390,7 +329,7 @@ public final class DaemonServer: @unchecked Sendable {
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
             notifications: notifications, slots: slots, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
-            connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens,
+            connectionID: connectionID, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, toolTokens: toolTokens,
             deviceID: deviceID
         )
         switch kind {
@@ -425,6 +364,7 @@ public final class DaemonServer: @unchecked Sendable {
     ) async {
         let handler = served.handler, hub = served.hub, conversations = served.conversations, terminals = served.terminals
         let diffs = served.diffs, sessions = served.sessions, connectionID = served.connectionID, streamStopTimeout = served.streamStopTimeout
+        let clock = served.clock
         let files = served.files, ports = served.ports, kind = served.kind, slots = served.slots, attachments = served.attachments
         // This connection's attachment uploads; chunks are written inline by the read loop, so they land in order.
         var uploads = ConnectionUploads()
@@ -671,7 +611,7 @@ public final class DaemonServer: @unchecked Sendable {
                                 defer { subscribed.open() }
                                 await previous.subscribed.wait()
                                 subscribed.open()
-                                _ = await settle(previous.task, within: streamStopTimeout, onTimeout: { connection.cancel() })
+                                _ = await settle(previous.task, within: streamStopTimeout, clock: clock, onTimeout: { connection.cancel() })
                             }
                             streams[agent] = AgentStream(task: standIn, subscribed: subscribed)
                             stopping.append(standIn)
@@ -688,7 +628,7 @@ public final class DaemonServer: @unchecked Sendable {
                             for old in retired where old.terminal == terminal { latched.remove(old.stream) }
                             retired.removeAll { $0.terminal == terminal }
                             for stream in removed.values { stream.task.cancel() }
-                            for stream in removed.values { _ = await settle(stream.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) }
+                            for stream in removed.values { _ = await settle(stream.task, within: streamStopTimeout, clock: clock, onTimeout: { connection.cancel() }) }
                         }
                         Task {
                             for task in stopping { await task.value }
@@ -716,7 +656,7 @@ public final class DaemonServer: @unchecked Sendable {
                         streams[target.agentID] = AgentStream(task: Task {
                             await follow(
                                 target.agentID, requestID: id, replacing: previous, subscribed: subscribed,
-                                conversations: conversations, on: connection, stopTimeout: streamStopTimeout
+                                conversations: conversations, on: connection, stopTimeout: streamStopTimeout, clock: clock
                             )
                         }, subscribed: subscribed)
                         continue
@@ -730,7 +670,7 @@ public final class DaemonServer: @unchecked Sendable {
                             subscribed.open()
                             // Answered once the old stream is done, so none of its events follows the answer. A waiter cancelled
                             // by a newer request still answers (the old stream has ended); a timeout has cancelled the connection.
-                            guard await settle(previous?.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
+                            guard await settle(previous?.task, within: streamStopTimeout, clock: clock, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
                             _ = try? await send(.accepted, id: id, on: connection)
                         }, subscribed: subscribed)
                         continue
@@ -777,7 +717,7 @@ public final class DaemonServer: @unchecked Sendable {
                             }
                         }
                         for stream in replaced.values { stream.task.cancel() }
-                        for stream in replaced.values { _ = await settle(stream.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) }
+                        for stream in replaced.values { _ = await settle(stream.task, within: streamStopTimeout, clock: clock, onTimeout: { connection.cancel() }) }
                         let subscription = TerminalSubscription(
                             terminalID: target.terminalID, streamID: target.streamID,
                             replayStart: attachment.replayStart, replayEnd: attachment.replayEnd,
@@ -804,7 +744,7 @@ public final class DaemonServer: @unchecked Sendable {
                         for old in retired where old.terminal == target.terminalID { latched.remove(old.stream) }
                         retired.removeAll { $0.terminal == target.terminalID }
                         for stream in removed.values { stream.task.cancel() }
-                        for stream in removed.values { _ = await settle(stream.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) }
+                        for stream in removed.values { _ = await settle(stream.task, within: streamStopTimeout, clock: clock, onTimeout: { connection.cancel() }) }
                         try await send(.accepted, id: id, on: connection)
                         continue
                     case .diffSubscribe(let target):

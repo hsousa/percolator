@@ -29,6 +29,8 @@ extension DaemonServer {
         let videoStreams: VideoStreamIDs?
         let connectionID: UUID
         let streamStopTimeout: Duration
+        /// Times `streamStopTimeout` (tests drive it).
+        let clock: any Clock<Duration>
         let kind: ConnectionKind
         /// Where a remote connection's welcome gets its `routes`.
         let remote: RemoteService?

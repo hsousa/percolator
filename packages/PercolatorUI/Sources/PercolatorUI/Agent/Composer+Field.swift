@@ -20,7 +20,8 @@ extension Composer {
     }
 
     /// `slashAnchor`: the model UTF-16 offset of the popover's token `/` while it shows (the field reports where it is, #280).
-    func field(slashAnchor: Int?) -> some View {
+    @ViewBuilder func field(slashAnchor: Int?) -> some View {
+        #if os(macOS)
         ComposerTextView(
             text: $text, selection: $selection,
             placeholder: Self.placeholder(for: disabled),
@@ -35,8 +36,13 @@ extension Composer {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
             .background { pasteMonitor }
             .task(id: chipThumbnailKey) { await loadChipThumbnails() }
+        #else
+        // iOS field: the UITextView composer twin (#437).
+        EmptyView()
+        #endif
     }
 
+    #if os(macOS)
     private var chipThumbnailKey: [ComposerChipThumbnails.Key] {
         guard let input = attachmentsInput else { return [] }
         return ComposerChipThumbnails.key(items: attachments.items) { input.draft.uploads.source(of: $0) }
@@ -58,6 +64,7 @@ extension Composer {
         }
         chipThumbnails = loaded
     }
+    #endif
 }
 
 /// A decoded thumbnail handed from the decoding task to the main actor (`CGImage` is `Sendable`).

@@ -48,7 +48,7 @@ struct ComposerNoticeView: View {
                 .font(.caption).foregroundStyle(.secondary)
                 if let onOpenTerminal {
                     Button(action: onOpenTerminal) { Text("Open in terminal", bundle: .module) }
-                        .buttonStyle(.link).font(.caption)
+                        .linkButtonStyle().font(.caption)
                         .accessibilityIdentifier("composer-open-terminal")
                 }
             }

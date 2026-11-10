@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import PercolatorClient
 import UniformTypeIdentifiers
@@ -38,3 +39,4 @@ struct AttachmentPasteboard {
         return !types.contains(where: { [.string, .rtf, .rtfd, .html].contains($0) })
     }
 }
+#endif

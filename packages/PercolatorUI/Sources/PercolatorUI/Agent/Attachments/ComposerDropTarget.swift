@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import PercolatorClient
 import SwiftUI
@@ -156,3 +157,4 @@ struct ComposerDropTarget: NSViewRepresentable {
         }
     }
 }
+#endif

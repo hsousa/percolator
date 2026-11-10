@@ -4,7 +4,10 @@
 # Usage:
 #   scripts/test.sh                              all packages, then the browser host's C++ tests (not with extra args)
 #   scripts/test.sh PercolatorCore                   one package
-#   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test`
+#   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test` (and skip the iOS build below)
+#
+# PercolatorProtocol, PercolatorClient and PercolatorUI also build for generic/platform=iOS after their tests, in the same
+# ticket (scripts/test-package.sh, ADR 0002); a failing iOS build fails the run.
 #   scripts/test.sh BrowserHost                  only the browser host's C++ tests (scripts/browser-host/test.sh);
 #                                                `--host` is the same. Queued like a package (weight 1).
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
@@ -166,6 +169,8 @@ if [[ $# -gt 0 && ( "$1" == "BrowserHost" || "$1" == "--host" ) ]]; then
   exit $?
 fi
 packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI)
+# Shared with the iOS app (ADR 0002): each lane also builds the package for iOS.
+ios_packages=(PercolatorProtocol PercolatorClient PercolatorUI)
 host_tests=1
 if [[ $# -gt 0 && "$1" != -* ]]; then
   packages=("$1")
@@ -194,7 +199,10 @@ for package in "${packages[@]}"; do
   # One slot per package, so other jobs can interleave between packages.
   rc=0
   limit_for "$package"
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test $package" -- swift test --package-path "$dir" "$@" || rc=$?
+  ios=()
+  [[ $# -eq 0 && " ${ios_packages[*]} " == *" $package "* ]] && ios=(--ios)
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test $package" -- \
+    "$root/scripts/test-package.sh" ${ios[@]+"${ios[@]}"} "$dir" "$@" || rc=$?
   if [[ $rc -eq 75 ]]; then
     echo "test.sh: queue full (xcslot exit 75), stopping" >&2
     exit 75

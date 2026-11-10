@@ -116,7 +116,7 @@ struct AttachmentTile: View {
     private func documentGlyph(symbol: String) -> some View {
         let label = Self.extensionLabel(for: name)
         return RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(Color(nsColor: .textBackgroundColor))
+            .fill(Color.platformTextBackground)
             .overlay { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.separator, lineWidth: 0.5) }
             .overlay {
                 if symbol == Self.warningSymbol {
@@ -159,7 +159,7 @@ struct AttachmentTile: View {
 
     private var badgeBackground: Color {
         switch badgeStyle {
-        case .plain: Color(nsColor: .windowBackgroundColor).opacity(0.85)
+        case .plain: Color.platformWindowBackground.opacity(0.85)
         case .detached: .statusWaiting
         case .error: .statusError
         }

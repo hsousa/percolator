@@ -1,0 +1,1 @@
+INTERNAL: Protocol, Client and UI build for iOS; scripts/test.sh builds them for generic/platform=iOS and fails on breakage. (#426)

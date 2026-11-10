@@ -100,7 +100,7 @@ struct SimulatorScreenshotToast: View {
                 Toggle(isOn: SimulatorToastFullResolution.binding(toast: toast, perform: { actions.toastFullResolution($0) })) {
                     Text("Full resolution", bundle: #bundle)
                 }
-                .toggleStyle(.checkbox)
+                .checkboxToggleStyle()
                 .disabled(toast.fullState == .loading)
                 .accessibilityIdentifier("simulator-toast-fullres")
                 if toast.fullState == .loading { ProgressView().controlSize(.small).transition(.opacity) }
@@ -129,7 +129,14 @@ struct SimulatorScreenshotToast: View {
 
 extension SimulatorToastFullResolution {
     /// Read-only toggle binding: shows `useFull`, writes only go through `perform` (no local copy).
-    static func binding(toast: SimulatorScreenshotToastModel.Toast, perform: @escaping (Bool) -> Void) -> Binding<Bool> {
-        Binding(get: { toast.useFull }, set: { perform($0) })
+    /// The iOS SDK's `Binding(get:set:)` takes `@Sendable` closures: `perform` rides in a main-actor (Sendable) box.
+    @MainActor static func binding(toast: SimulatorScreenshotToastModel.Toast, perform: @escaping @MainActor (Bool) -> Void) -> Binding<Bool> {
+        let sink = Sink(perform: perform)
+        return Binding(get: { toast.useFull }, set: { value in MainActor.assumeIsolated { sink.perform(value) } })
+    }
+
+    @MainActor private final class Sink {
+        let perform: @MainActor (Bool) -> Void
+        init(perform: @escaping @MainActor (Bool) -> Void) { self.perform = perform }
     }
 }

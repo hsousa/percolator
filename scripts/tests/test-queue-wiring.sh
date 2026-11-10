@@ -36,7 +36,8 @@ if [[ -n "${FAKE_RC124_LABEL:-}" && "$label" == "$FAKE_RC124_LABEL" ]]; then
 fi
 exec "${cmd[@]}"
 STUB
-# swift fails for the package named in STUB_FAIL_PKG; xcodebuild exits STUB_XCODEBUILD_RC.
+# swift fails for the package named in STUB_FAIL_PKG; xcodebuild exits STUB_XCODEBUILD_RC, or 65 for the scheme named
+# in STUB_XCODEBUILD_FAIL_SCHEME, and logs its working directory.
 cat > "$work/bin/swift" << 'STUB'
 #!/usr/bin/env bash
 echo "swift $*" >> "$STUB_LOG"
@@ -46,6 +47,8 @@ STUB
 cat > "$work/bin/xcodebuild" << 'STUB'
 #!/usr/bin/env bash
 echo "xcodebuild $*" >> "$STUB_LOG"
+echo "xcodebuild-cwd $PWD" >> "$STUB_LOG"
+[[ -n "${STUB_XCODEBUILD_FAIL_SCHEME:-}" && " $* " == *" -scheme $STUB_XCODEBUILD_FAIL_SCHEME "* ]] && exit 65
 exit "${STUB_XCODEBUILD_RC:-0}"
 STUB
 printf '#!/usr/bin/env bash\necho "xcodegen $*" >> "$STUB_LOG"\n' > "$work/bin/xcodegen"
@@ -85,14 +88,46 @@ root=$(cd -- "$here/../.." &> /dev/null && pwd)
 
 run env "$test_sh"
 check "all packages: exits 0" $((status == 0 ? 0 : 1))
-for pkg in PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI; do
-  logged "^xcslot run --weight 1 --label test $pkg -- swift test --package-path $root/packages/$pkg\$"; check "package lane queues $pkg (weight 1, label 'test $pkg')" $?
+lane="$root/scripts/test-package.sh"
+for pkg in PercolatorSlots PercolatorCore; do
+  logged "^xcslot run --weight 1 --label test $pkg -- $lane $root/packages/$pkg\$" && logged "^swift test --package-path $root/packages/$pkg\$"
+  check "package lane queues $pkg (weight 1, label 'test $pkg', no iOS build)" $?
+  ! logged "-scheme $pkg "; check "$pkg: no iOS build" $?
 done
+# ADR 0002: Protocol, Client and UI also build for iOS, inside the package's own ticket, right after its swift test.
+ios_build() { echo "^xcodebuild build -quiet -scheme $1 -destination generic/platform=iOS -skipPackagePluginValidation\$"; }
+for pkg in PercolatorProtocol PercolatorClient PercolatorUI; do
+  logged "^xcslot run --weight 1 --label test $pkg -- $lane --ios $root/packages/$pkg\$" && logged "^swift test --package-path $root/packages/$pkg\$"
+  check "package lane queues $pkg with its iOS build (weight 1, label 'test $pkg')" $?
+  logged "$(ios_build "$pkg")"; check "$pkg: builds for generic/platform=iOS" $?
+  swift_line=$(grep -n -m1 "^swift test --package-path $root/packages/$pkg\$" "$work/log" | cut -d: -f1)
+  ios_line=$(grep -n -m1 -e "$(ios_build "$pkg")" "$work/log" | cut -d: -f1)
+  next_ticket=$(awk -v from="$swift_line" 'NR > from && /^xcslot / { print NR; exit }' "$work/log")
+  [[ -n "$ios_line" && $ios_line -gt $swift_line && ( -z "$next_ticket" || $ios_line -lt $next_ticket ) ]]
+  check "$pkg: the iOS build runs after its swift test, in the same ticket" $?
+  [[ $(sed -n "$((ios_line + 1))p" "$work/log") == "xcodebuild-cwd $root/packages/$pkg" ]]; check "$pkg: the iOS build runs in the package dir" $?
+done
+
 
 logged "^xcslot run --weight 1 --label test BrowserHost -- $work/bin/browser-host-test\$" && logged '^browser-host-test $'
 check "all packages: the browser host tests queue too (weight 1, label 'test BrowserHost')" $?
 in_order() { [[ $(grep -n -m1 -e "$1" "$work/log" | cut -d: -f1) -lt $(grep -n -m1 -e "$2" "$work/log" | cut -d: -f1) ]]; }
 in_order 'label test PercolatorUI' 'label test BrowserHost'; check "all packages: the browser host tests run last" $?
+
+run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorClient "$test_sh"
+check "a failing iOS build makes the run exit 1" $((status == 1 ? 0 : 1))
+grep -q 'PercolatorClient does not build for iOS (xcodebuild exit 65)' "$work/out"; check "a failing iOS build names the package" $?
+[[ $(grep -c '^swift ' "$work/log") == 5 ]] && logged "$(ios_build PercolatorUI)"; check "a failing iOS build does not stop the others" $?
+run env STUB_FAIL_PKG=PercolatorUI "$test_sh" PercolatorUI
+check "failing tests with a passing iOS build exit 1" $((status == 1 ? 0 : 1))
+logged "$(ios_build PercolatorUI)"; check "failing tests still run the iOS build" $?
+run env "$test_sh" PercolatorClient
+check "one iOS package: exits 0" $((status == 0 ? 0 : 1))
+logged "$(ios_build PercolatorClient)"; check "one iOS package: builds for iOS too" $?
+run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorProtocol "$test_sh" PercolatorProtocol
+check "one iOS package: a failing iOS build exits 1" $((status == 1 ? 0 : 1))
+run env "$test_sh" PercolatorUI --filter Composer
+! logged '^xcodebuild'; check "extra args (a filtered run) skip the iOS build" $?
 
 run env STUB_HOST_RC=1 "$test_sh"
 check "failing browser host tests make the run exit 1" $((status == 1 ? 0 : 1))
@@ -112,7 +147,9 @@ run env FAKE_RC75_LABEL="test BrowserHost" "$test_sh"
 check "browser host queue full (75) exits 75" $((status == 75 ? 0 : 1))
 
 run env "$test_sh" PercolatorCore --filter Config
-logged "^xcslot run --weight 1 --label test PercolatorCore -- swift test --package-path $root/packages/PercolatorCore --filter Config\$"; check "one package: extra args reach swift test" $?
+logged "^xcslot run --weight 1 --label test PercolatorCore -- $lane $root/packages/PercolatorCore --filter Config\$" \
+  && logged "^swift test --package-path $root/packages/PercolatorCore --filter Config\$"
+check "one package: extra args reach swift test" $?
 [[ $(grep -c '^xcslot' "$work/log") == 1 ]]; check "one package: queues exactly once" $?
 run env "$test_sh" --filter Config
 ! logged 'BrowserHost'; check "all packages with extra args: no browser host tests" $?

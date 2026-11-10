@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import Foundation
 import ImageIO
@@ -95,3 +96,4 @@ enum AttachmentDropItem: Equatable {
         }
     }
 }
+#endif

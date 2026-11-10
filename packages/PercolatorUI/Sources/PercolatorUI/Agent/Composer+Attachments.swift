@@ -24,9 +24,11 @@ extension Composer {
         .disabled(isDisabled)
         .help(Text("Attach files or images", bundle: .module))
         .accessibilityIdentifier("composer-add")
+        #if os(macOS)
         // The pasteboard is read again as the pointer reaches the button, so the menu opens with a current Paste Image.
         .onHover { if $0 { canPasteImage = AttachmentPasteboard.system.hasAttachable } }
         .onAppear { canPasteImage = AttachmentPasteboard.system.hasAttachable }
+        #endif
         .background {
             // ⇧⌘A without opening the menu, only for the focused composer (one per window). A hidden view's shortcut
             // doesn't fire: zero size and transparent instead.
@@ -42,15 +44,21 @@ extension Composer {
 
     /// ⌘V while the field is focused (laid over the field: `ComposerPasteMonitor.takesPaste` checks it is this field's).
     @ViewBuilder var pasteMonitor: some View {
+        #if os(macOS)
         if attachmentsInput != nil {
             ComposerPasteMonitor(isActive: focus.wrappedValue && !isDisabled) { attach($0) }
                 .accessibilityHidden(true)
         }
+        #else
+        // iOS paste: the UIKit composer twin (#437).
+        EmptyView()
+        #endif
     }
 
     /// Files and images dropped anywhere on the composer, the field included (laid over the whole capsule; see
     /// `ComposerDropTarget` for why not `dropDestination`).
     @ViewBuilder var dropTarget: some View {
+        #if os(macOS)
         if attachmentsInput != nil {
             ComposerDropTarget(isEnabled: canAttach) { dropTargeted = $0 && canAttach } onDrop: { dropped in
                 let folders = dropped.skippedFolders ? String(localized: "Folders can't be attached.", bundle: .module) : nil
@@ -59,6 +67,10 @@ extension Composer {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        #else
+        // iOS drop: the UIKit composer twin (#437).
+        EmptyView()
+        #endif
     }
 
     /// The file picker and Quick Look.
@@ -79,7 +91,12 @@ extension Composer {
     }
 
     func pasteImage() {
+        #if os(macOS)
         let sources = AttachmentPasteboard.system.sources()
+        #else
+        // iOS pasteboard: the UIKit composer twin (#437).
+        let sources: [UploadSource] = []
+        #endif
         if sources.isEmpty {
             raise(.attachment(String(localized: "The clipboard has no image or file to attach.", bundle: .module)))
         } else {

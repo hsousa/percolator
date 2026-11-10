@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import PercolatorClient
 import SwiftUI
@@ -77,3 +78,4 @@ struct ComposerPasteMonitor: NSViewRepresentable {
         }
     }
 }
+#endif

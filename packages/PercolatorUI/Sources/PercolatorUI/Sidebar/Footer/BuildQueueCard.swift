@@ -62,7 +62,7 @@ public struct BuildQueueCard: View {
                         Button(action: onOpenSettings) {
                             Text("Slot settings…", bundle: #bundle).font(.caption)
                         }
-                        .buttonStyle(.link)
+                        .linkButtonStyle()
                         .accessibilityIdentifier("build-queue-settings")
                         .transition(.opacity)
                     }

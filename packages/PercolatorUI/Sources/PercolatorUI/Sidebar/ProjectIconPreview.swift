@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import PercolatorClient
 import PercolatorProtocol
@@ -60,3 +61,4 @@ public struct ProjectIconPreview: View {
         .accessibilityHidden(true)
     }
 }
+#endif

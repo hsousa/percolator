@@ -53,7 +53,9 @@ public struct DaemonClientLink: DaemonLink {
     }
 }
 
-/// Connects to the daemon's Unix socket (the Debug or Release one, by `PercolatorHome`).
+#if os(macOS)
+/// Connects to the daemon's Unix socket (the Debug or Release one, by `PercolatorHome`). macOS only: iOS has no local
+/// daemon (ADR 0002).
 public struct SocketConnector: DaemonConnecting {
     public let socket: URL
     public let clientKind: ClientKind
@@ -76,6 +78,7 @@ public struct SocketConnector: DaemonConnecting {
         }
     }
 }
+#endif
 
 /// `FramedConnectionError.socketPathTooLong` as a connect failure retrying can't fix (only a shorter `PERCOLATOR_HOME`
 /// does): `DaemonStore` goes `.blocked(reason:)` with this message instead of reconnecting forever.

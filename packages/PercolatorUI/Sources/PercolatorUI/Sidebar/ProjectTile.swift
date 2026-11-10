@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
@@ -85,7 +89,7 @@ public struct ProjectTileImage: Equatable, Sendable {
 /// decode are remembered too (bounded), so a bad image isn't decoded on every redraw.
 @MainActor
 enum ProjectIconImages {
-    private static let cache = NSCache<NSString, NSImage>()
+    private static let cache = NSCache<NSString, PlatformImage>()
     private static var undecodable: Set<String> = []
     private static let maxUndecodable = 256
 
@@ -96,23 +100,32 @@ enum ProjectIconImages {
     }
 
     /// The image already decoded for `token` of `project` at `pixels`, if any.
-    static func cached(project: ProjectID, token: String, pixels: Int = ProjectIconCache.tilePixels) -> NSImage? {
+    static func cached(project: ProjectID, token: String, pixels: Int = ProjectIconCache.tilePixels) -> PlatformImage? {
         cache.object(forKey: key(project: project, token: token, pixels: pixels) as NSString)
     }
 
     /// The image for `token` of `project`, decoded from `data` on first use; nil when the bytes don't decode (PDF and
     /// SVG included).
-    static func image(project: ProjectID, token: String, pixels: Int = ProjectIconCache.tilePixels, data: Data) -> NSImage? {
+    static func image(project: ProjectID, token: String, pixels: Int = ProjectIconCache.tilePixels, data: Data) -> PlatformImage? {
         let key = key(project: project, token: token, pixels: pixels)
         if let cached = cache.object(forKey: key as NSString) { return cached }
         guard !undecodable.contains(key) else { return nil }
-        guard let image = NSImage(data: data), image.isValid else {
+        guard let image = Self.decode(data) else {
             if undecodable.count >= maxUndecodable { undecodable.removeAll() }
             undecodable.insert(key)
             return nil
         }
         cache.setObject(image, forKey: key as NSString)
         return image
+    }
+
+    private static func decode(_ data: Data) -> PlatformImage? {
+        #if os(macOS)
+        guard let image = NSImage(data: data), image.isValid else { return nil }
+        return image
+        #else
+        UIImage(data: data)
+        #endif
     }
 }
 
@@ -121,7 +134,7 @@ enum ProjectIconImages {
 /// failed) an `.image` icon is the default tile. Decorative.
 public struct ProjectTile: View {
     private let style: ProjectTileStyle
-    private let image: NSImage?
+    private let image: PlatformImage?
     private let accessibilityID: String?
     private let accessibilityText: String
 
@@ -153,7 +166,7 @@ public struct ProjectTile: View {
     @ViewBuilder private var content: some View {
         if let image {
             // One scale: the thumbnail's pixels straight to the tile, high-quality downsampling.
-            Image(nsImage: image)
+            Image(platformImage: image)
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fill)

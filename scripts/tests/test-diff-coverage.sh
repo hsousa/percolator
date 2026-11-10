@@ -61,5 +61,88 @@ check "exit 0 when every changed executable line is covered" $?
 (cd "$repo" && "$script" --lcov "$work/cov.lcov" Missing) > "$work/out" 2>&1
 check "exit 2 for an unknown package" $([[ $? -eq 2 ]]; echo $?)
 
+# The coverage run itself (#411), with stubs: the repo's scripts/test.sh and scripts/xcslot, `swift` and `xcrun` on PATH.
+# Every stub logs to $work/log. test.sh writes one profraw next to LLVM_PROFILE_FILE (none with STUB_NO_PROFRAW) and
+# exits STUB_TEST_RC; xcrun llvm-cov prints $work/cov.lcov.
+mkdir -p "$repo/scripts" "$work/bin" "$work/products/PkgTests.xctest/Contents/MacOS"
+touch "$work/products/PkgTests.xctest/Contents/MacOS/PkgTests"
+cat > "$repo/scripts/test.sh" << 'STUB'
+#!/usr/bin/env bash
+echo "test.sh $* PROFILE=${LLVM_PROFILE_FILE-unset}" >> "$STUB_LOG"
+[[ -n "${STUB_NO_PROFRAW:-}" ]] || touch "$(dirname "$LLVM_PROFILE_FILE")/1-2_0.profraw"
+exit "${STUB_TEST_RC:-0}"
+STUB
+cat > "$repo/scripts/xcslot" << 'STUB'
+#!/usr/bin/env bash
+ticket=()
+while [[ $# -gt 0 && "$1" != -- ]]; do ticket+=("$1"); shift; done
+shift
+echo "xcslot ${ticket[*]} -- $1 MAX_RUN=${XCSLOT_MAX_RUN-unset}" >> "$STUB_LOG"
+exec "$@"
+STUB
+cat > "$work/bin/swift" << 'STUB'
+#!/usr/bin/env bash
+echo "$STUB_BIN"
+STUB
+cat > "$work/bin/xcrun" << 'STUB'
+#!/usr/bin/env bash
+echo "xcrun $*" >> "$STUB_LOG"
+case "$1" in
+  llvm-profdata) while [[ $# -gt 0 && "$1" != -o ]]; do shift; done; touch "$2" ;;
+  llvm-cov) cat "$STUB_LCOV"; exit "${STUB_EXPORT_RC:-0}" ;;
+esac
+STUB
+chmod +x "$repo/scripts/test.sh" "$repo/scripts/xcslot" "$work/bin/"*
+covrun() { # covrun <env assignments...> -- <diff-coverage args>; sets $rc, log in $work/log
+  : > "$work/log"
+  local assignments=()
+  while [[ "$1" != -- ]]; do assignments+=("$1"); shift; done
+  shift
+  (cd "$repo" && env -u XCSLOT_MAX_RUN PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" STUB_BIN="$work/products" \
+    STUB_LCOV="$work/cov.lcov" ${assignments[@]+"${assignments[@]}"} "$script" --base "$base" "$@" Pkg) > "$work/out" 2>&1
+  rc=$?
+}
+logged() { grep -q -- "$1" "$work/log"; }
+covdir="$repo/packages/Pkg/.build/diff-coverage"
+
+covrun --
+check "run: exit 0 when the export covers every changed line" $([[ $rc -eq 0 ]]; echo $?)
+logged "^test.sh Pkg -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping PROFILE=$covdir/raw/%p-%m.profraw\$"
+check "run: tests instrument through compiler flags, profiles into .build/diff-coverage/raw" $?
+! logged 'enable-code-coverage'; check "run: never --enable-code-coverage (SwiftPM's unbounded JSON export)" $?
+logged "^xcslot run --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$"
+check "run: merge + export queue through xcslot (weight 1, label 'coverage Pkg', 10m cap)" $?
+[[ $(grep -c '^xcslot' "$work/log") == 1 ]]; check "run: one ticket for merge + export" $?
+logged "^xcrun llvm-profdata merge -sparse -o $covdir/coverage.profdata $covdir/raw\$"; check "run: merges the raw profiles" $?
+logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata .*$work/products/PkgTests.xctest/Contents/MacOS/PkgTests\$"
+check "run: lcov export of the merged profile over the test bundles" $?
+
+covrun -- --no-run
+check "--no-run: exit 0 from the last run's profile" $([[ $rc -eq 0 ]]; echo $?)
+! logged '^test.sh'; check "--no-run: runs no tests" $?
+! logged 'llvm-profdata'; check "--no-run: merges nothing" $?
+logged "^xcslot run --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$" \
+  && logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata "
+check "--no-run: the export of the kept profile still queues" $?
+
+touch "$covdir/raw/stale.profraw"
+covrun STUB_TEST_RC=1 --
+check "run: failing tests exit 2" $([[ $rc -eq 2 ]]; echo $?)
+! logged '^xcslot'; check "run: failing tests export nothing" $?
+[[ ! -e "$covdir/raw/stale.profraw" ]]; check "run: starts from an empty profile folder" $?
+
+covrun STUB_NO_PROFRAW=1 --
+check "run: no profile written exits 2" $([[ $rc -eq 2 ]]; echo $?)
+! logged '^xcslot'; check "run: no profile written exports nothing" $?
+
+covrun STUB_EXPORT_RC=1 --
+check "run: a failed export exits 2" $([[ $rc -eq 2 ]]; echo $?)
+grep -q 'merging or exporting the coverage failed (exit 1;' "$work/out"; check "run: a failed export names its exit status" $?
+
+rm -rf "$covdir"
+covrun -- --no-run
+check "--no-run without a profile exits 2" $([[ $rc -eq 2 ]]; echo $?)
+! logged '^xcslot'; check "--no-run without a profile queues nothing" $?
+
 echo "diff-coverage: $failures failures"
 [[ $failures -eq 0 ]]

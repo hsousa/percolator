@@ -36,20 +36,30 @@ dir="$root/packages/$package"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Instrumented through compiler flags, never `swift test --enable-code-coverage`: SwiftPM then runs its own JSON export
+# of the whole binary (dependencies included), which passed 5 GB in 3 s for PercolatorUI (#411). The lcov export here
+# streams, queued with a run cap. Measured peak RSS 2026-11-10: merge 49 MB (Core) / 22 MB (UI), export ≤ 68 MB both.
+covdir="$dir/.build/diff-coverage"
+profdata="$covdir/coverage.profdata"
+raw=""
 if [[ $run -eq 1 ]]; then
   log="$dir/.build/diff-coverage-test.log"
-  mkdir -p "$dir/.build"
+  rm -rf "$covdir"
+  mkdir -p "$covdir/raw"
   echo "diff-coverage: running $package tests with coverage (log: ${log#"$root"/})" >&2
-  if ! "$root/scripts/test.sh" "$package" --enable-code-coverage > "$log" 2>&1; then
+  if ! LLVM_PROFILE_FILE="$covdir/raw/%p-%m.profraw" "$root/scripts/test.sh" "$package" \
+    -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping > "$log" 2>&1; then
     echo "diff-coverage: $package tests failed; coverage would be partial. See ${log#"$root"/}" >&2
     exit 2
   fi
+  compgen -G "$covdir/raw/*.profraw" > /dev/null \
+    || { echo "diff-coverage: the tests wrote no profile into ${covdir#"$root"/}/raw" >&2; exit 2; }
+  raw="$covdir/raw"
 fi
 
 if [[ -z "$lcov" ]]; then
+  [[ -n "$raw" || -f "$profdata" ]] || { echo "diff-coverage: no ${profdata#"$root"/} (run without --no-run)" >&2; exit 2; }
   bin=$(swift build --package-path "$dir" --show-bin-path)
-  profdata="$bin/codecov/default.profdata"
-  [[ -f "$profdata" ]] || { echo "diff-coverage: no $profdata (run without --no-run)" >&2; exit 2; }
   objects=()
   for bundle in "$bin"/*.xctest; do
     [[ -d "$bundle" ]] || continue
@@ -59,8 +69,19 @@ if [[ -z "$lcov" ]]; then
   done
   [[ ${#objects[@]} -gt 0 ]] || { echo "diff-coverage: no test bundle in $bin" >&2; exit 2; }
   lcov="$work/coverage.lcov"
-  xcrun llvm-cov export -format=lcov --skip-functions -instr-profile "$profdata" \
-    -ignore-filename-regex '(/Tests/|/\.build/)' "${objects[@]}" > "$lcov"
+  # One ticket for merge + export. Cap via env, not --max-run: an older xcslot on PATH rejects the flag.
+  # shellcheck disable=SC2016
+  rc=0
+  XCSLOT_MAX_RUN=10m "$root/scripts/xcslot" run --weight 1 --label "coverage $package" -- bash -c '
+      set -e
+      [[ -z "$1" ]] || xcrun llvm-profdata merge -sparse -o "$2" "$1"
+      shift
+      exec xcrun llvm-cov export -format=lcov --skip-functions -instr-profile "$@"' _ "$raw" "$profdata" \
+    -ignore-filename-regex '(/Tests/|/\.build/)' "${objects[@]}" > "$lcov" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    echo "diff-coverage: merging or exporting the coverage failed (exit $rc; 124 = xcslot killed it, 75 = queue full)" >&2
+    exit 2
+  fi
 fi
 
 # Added lines per file, as `<absolute path>:<line>`.

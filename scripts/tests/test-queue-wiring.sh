@@ -117,6 +117,14 @@ logged "^xcslot run --weight 1 --label test PercolatorCore -- swift test --packa
 run env "$test_sh" --filter Config
 ! logged 'BrowserHost'; check "all packages with extra args: no browser host tests" $?
 
+# SwiftPM's own coverage JSON export (PercolatorUI: >5 GB in 3 s, unbounded) must never run (#411).
+run env "$test_sh" PercolatorUI --enable-code-coverage
+check "--enable-code-coverage is refused (exit 2)" $((status == 2 ? 0 : 1))
+! logged '^xcslot'; check "--enable-code-coverage queues nothing" $?
+grep -q 'diff-coverage.sh' "$work/out"; check "--enable-code-coverage points to diff-coverage.sh" $?
+run env "$test_sh" --filter X --enable-code-coverage
+check "--enable-code-coverage is refused for all packages too" $((status == 2 ? 0 : 1))
+
 run env STUB_FAIL_PKG=PercolatorCore "$test_sh"
 check "a failing package makes the run exit 1" $((status == 1 ? 0 : 1))
 [[ $(grep -c '^swift ' "$work/log") == 5 ]]; check "a failing package does not stop the others" $?

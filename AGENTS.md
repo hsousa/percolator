@@ -31,7 +31,7 @@ scripts/test.sh 2>&1 | xcsift -f toon -E                      # all packages + b
 scripts/test.sh PercolatorCore 2>&1 | xcsift -f toon -E           # one package
 scripts/test.sh --host            # browser host C++ tests only (= BrowserHost; scripts/browser-host/test.sh, queued weight 1); plain text, not for xcsift (reports "incomplete"): read the `<suite>: N checks, M failures` lines + exit code
 scripts/test.sh PercolatorCore --filter Config 2>&1 | xcsift -f toon -E
-scripts/diff-coverage.sh PercolatorCore   # changed lines (vs merge-base origin/main, incl. working tree) no test executes; full package run, exit 1 = uncovered; tests: scripts/tests/test-diff-coverage.sh
+scripts/diff-coverage.sh PercolatorCore   # changed lines (vs merge-base origin/main, incl. working tree) no test executes; full package run, exit 1 = uncovered; tests: scripts/tests/test-diff-coverage.sh. Instruments via -Xswiftc flags; lcov export queued ("coverage <pkg>", 10m cap), peak RSS <100 MB (#411). Never `swift test --enable-code-coverage` (test.sh refuses): SwiftPM's own JSON export of PercolatorUI passes 5 GB in 3 s, unbounded
 swift build --package-path packages/PercolatorCore && swift run --package-path packages/PercolatorCore percolatord   # run daemon; also builds percolator-pty-helper (terminals need it next to percolatord)
 scripts/build.sh [--release]      # Mac app
 scripts/test.sh --mac             # unit tests hosted by Debug app (Debug only)

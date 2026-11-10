@@ -172,6 +172,14 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
   host_tests=0
   shift
 fi
+# --enable-code-coverage makes SwiftPM run its own whole-binary JSON export, unbounded: PercolatorUI's passes 5 GB in
+# 3 s (#411). diff-coverage.sh instruments through -Xswiftc flags instead.
+for argument in "$@"; do
+  if [[ "$argument" == --enable-code-coverage ]]; then
+    echo "test.sh: --enable-code-coverage is refused (SwiftPM's coverage export has no memory bound); use scripts/diff-coverage.sh" >&2
+    exit 2
+  fi
+done
 # Extra args scope the swift test run (e.g. --filter), so they skip the browser host tests too.
 [[ $# -gt 0 ]] && host_tests=0
 # An invalid cap refuses the whole run before anything is queued.

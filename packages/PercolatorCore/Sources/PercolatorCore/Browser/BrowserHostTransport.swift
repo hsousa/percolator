@@ -43,6 +43,15 @@ enum BrowserHostError: Error, Equatable, Sendable {
     /// The host answered code "blocked" (page policy).
     case blocked(String)
     case host(code: String, message: String)
+
+    /// The host doesn't know the tab (or surface) named.
+    var isUnknownTab: Bool {
+        switch self {
+        case .unknownTab: true
+        case .host(let code, _): code == "unknownTab"
+        default: false
+        }
+    }
 }
 
 struct BrowserHostTabInfo: Sendable, Equatable {

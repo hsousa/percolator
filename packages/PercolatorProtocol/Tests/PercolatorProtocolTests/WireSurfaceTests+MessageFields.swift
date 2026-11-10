@@ -1360,6 +1360,7 @@ extension WireSurfaceTests {
         81: messageFieldSurfaces81,
         82: messageFieldSurfaces82,
         83: messageFieldSurfaces83,
+        84: messageFieldSurfaces84,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1486,17 +1487,7 @@ extension WireSurfaceTests {
             "SidebarEntry.project": keys(SidebarEntry.project(Self.project.id)),
             "SidebarEntry.group": keys(SidebarEntry.group(SidebarGroup(id: Self.sidebarGroup, name: "g"))),
         ]
-        let added = try [Self.messageFields76(), Self.messageFields77(), Self.messageFields78(), Self.messageFields79(), Self.messageFields80(), Self.messageFields81(), Self.messageFields82(), Self.messageFields83()]
+        let added = try [Self.messageFields76(), Self.messageFields77(), Self.messageFields78(), Self.messageFields79(), Self.messageFields80(), Self.messageFields81(), Self.messageFields82(), Self.messageFields83(), Self.messageFields84()]
         #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == added.reduce(current) { $0.merging($1) { _, new in new } })
     }
-
-    /// Every field set (67, #290).
-    static let simulatorDeviceState = SimulatorDeviceState(
-        udid: "U", status: .running, capabilities: ["hid"], orientationDegrees: 90,
-        settings: SimulatorSettingValues(
-            appearance: "dark", contentSize: "large", increaseContrast: "on", reduceMotion: "on", reduceTransparency: "off",
-            buttonShapes: "off", voiceOver: "off", colorFilter: "none", location: "1,2"
-        ),
-        axReason: "r", foldable: true, hinge: 90, frames: [simulatorFrame], litScreen: .inner
-    )
 }

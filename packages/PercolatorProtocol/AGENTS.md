@@ -2,7 +2,7 @@
 
 Wire models, envelopes, frame codec, transport, Noise. No deps. Version bump rule: root `AGENTS.md`.
 
-Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new version's entries to every per-version table in `WireSurfaceTests` (request/response/event/envelope/errorCode/messageField/simulatorRawValue/promptFirstField/projectAndSnapshotFields; tables of untouched kinds = copy of previous, `+MessageFieldsNN.swift` files hold large ones); add `<Feature>WireTests` with golden JSON/bytes. New fields optional with tolerant decode (malformed -> nil) unless the feature is meaningless without it. Enum with unknown wire value: decode to a sentinel case, never fail the envelope. `session:`-scoped requests need a session-id accessor (`Request.simulatorSessionID`-style) so the daemon demands `sub session:<id>`.
+Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new version's entries to every per-version table in `WireSurfaceTests` (request/response/event/envelope/errorCode/messageField/simulatorRawValue/promptFirstField/projectAndSnapshotFields; tables of untouched kinds = copy of previous, `+MessageFieldsNN.swift` files hold large ones); add `<Feature>WireTests` with golden JSON/bytes. New fields optional with tolerant decode (malformed -> nil) unless the feature is meaningless without it. Enum with unknown wire value: decode to a sentinel case, never fail the envelope (requests may fail instead: `appearance`, `surface`). `session:`-scoped requests need a session-id accessor (`Request.simulatorSessionID`-style) so the daemon demands `sub session:<id>`.
 
 ## Transport / limits
 
@@ -45,6 +45,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 ## Browser
 
 - `BrowserTab` live fields tolerant (`id`/`url` required). `contextID` local non-tool only. `browser.tabState` carries the full tab, newest wins. Errors `browserUnavailable`, `browserTaken`.
+- Inspector (84, #416): `browser.inspector.open|close{tabID}` -> `.accepted`; live `BrowserTab.inspector{contextID?}` (contextID local only). Optional `surface` (`BrowserSurface` page|inspector, nil = page, omitted) on geometry/input/viewer.attach/media.attach (unknown fails the request) and `browser.viewer` (unknown -> nil). `BrowserInspectorWireTests`.
 - `BrowserTab.appearance` (79) persisted light/dark override, nil = system; unknown/malformed decodes nil.
 - `BrowserTab.favicon` (80, #398) persisted PNG `Data` (base64), rides `session.upserted`/`browser.tabState` to every client incl. remote; decodes nil unless `BrowserFavicon.isValid` (PNG signature + body, <= `maxBytes` 16 KiB = host `kMaxFaviconPngBytes`). `browser.setAppearance{tabID, appearance?}` (nil clears) -> `.accepted`; unknown value fails decode; person-only.
 - `PublicSuffix` (public `site(forURL:|forHost:)`; `PublicSuffixData.swift` GENERATED, never edit): rules + regeneration in Core `Browser/AGENTS.md`.

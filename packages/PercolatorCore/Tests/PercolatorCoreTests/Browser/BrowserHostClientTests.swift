@@ -886,6 +886,11 @@ struct BrowserHostClientTests {
         #expect(try await client.sendToRunningHost(answer, launch: 1) != nil)
         #expect(try await client.sendToRunningHost(BrowserHostRequest.answer(tab: "t2", id: 3, .allow(false)), launch: 1) == nil, "no such host tab")
         #expect(fake.requests(op: BrowserHostOp.answer).count == 1)
+        // #416: an inspector surface goes when its owner tab is live, never for another tab's or a malformed id.
+        #expect(try await client.sendToRunningHost(.viewer(tab: "t1#inspector", attached: true), launch: 1) != nil)
+        #expect(try await client.sendToRunningHost(.viewer(tab: "t2#inspector", attached: true), launch: 1) == nil)
+        #expect(try await client.sendToRunningHost(.viewer(tab: "#inspector", attached: true), launch: 1) == nil)
+        #expect(fake.requests(op: BrowserHostOp.viewer).map(\.tab) == ["t1#inspector"])
         fake.crash()
         #expect(await eventually { await client.status == .restarting })
         #expect(try await client.sendToRunningHost(answer, launch: 1) == nil)

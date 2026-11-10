@@ -9,6 +9,8 @@ struct BrowserLiveState: Hashable, Sendable {
     var contextID: UInt32?
     var viewport: BrowserViewport?
     var agentActive: Bool?
+    /// The open inspector (#416).
+    var inspector: BrowserInspector?
 
     static let none = BrowserLiveState()
 }
@@ -18,7 +20,7 @@ extension BrowserTab {
         get {
             BrowserLiveState(
                 loading: loading, canGoBack: canGoBack, canGoForward: canGoForward, contextID: contextID,
-                viewport: viewport, agentActive: agentActive
+                viewport: viewport, agentActive: agentActive, inspector: inspector
             )
         }
         set {
@@ -28,6 +30,7 @@ extension BrowserTab {
             contextID = newValue.contextID
             viewport = newValue.viewport
             agentActive = newValue.agentActive
+            inspector = newValue.inspector
         }
     }
 
@@ -38,18 +41,21 @@ extension BrowserTab {
         return tab
     }
 
-    /// What a remote or tool connection sees: `contextID` names a layer context on this Mac.
+    /// What a remote or tool connection sees: `contextID` (the page's and the inspector's) names a layer context on this Mac.
     var withoutContext: BrowserTab {
         var tab = self
         tab.contextID = nil
+        tab.inspector?.contextID = nil
         return tab
     }
+
+    var hasContext: Bool { contextID != nil || inspector?.contextID != nil }
 }
 
 extension Session {
     /// The session as a remote or tool connection sees it: no tab's `contextID`.
     var withoutBrowserContext: Session {
-        guard browserTabs?.contains(where: { $0.contextID != nil }) == true else { return self }
+        guard browserTabs?.contains(where: \.hasContext) == true else { return self }
         var session = self
         session.browserTabs = browserTabs?.map(\.withoutContext)
         return session

@@ -171,4 +171,20 @@ import PercolatorProtocol
                               canGoForward: false, contextID: 3, viewport: BrowserViewport(w: 1, h: 2, scale: 2), agentActive: true)
         #expect(full.withoutLive == BrowserTab(id: full.id, url: "u", title: "t"))
     }
+
+    /// #416: the inspector is live (never saved) and its context id is local-only like the page's.
+    @Test func theInspectorIsLiveAndItsContextIsStripped() {
+        let id = BrowserTabID(host: Self.host, local: "b")
+        let open = BrowserTab(id: id, url: "u", inspector: BrowserInspector(contextID: 4))
+        #expect(open.withoutLive == BrowserTab(id: id, url: "u"))
+        #expect(open.withoutContext == BrowserTab(id: id, url: "u", inspector: BrowserInspector()))
+        var session = Session(
+            id: SessionID(host: Self.host, local: "s"), projectID: ProjectID(host: Self.host, local: "p"), name: "s", workspace: .root,
+            status: .idle, agents: [], createdAt: Date(timeIntervalSince1970: 1), lastActivityAt: Date(timeIntervalSince1970: 1)
+        )
+        session.browserTabs = [open]
+        #expect(session.withoutBrowserContext.browserTabs == [BrowserTab(id: id, url: "u", inspector: BrowserInspector())])
+        let event = DaemonServer.withoutBrowserContext(.browserTabState(BrowserTabState(sessionID: session.id, tab: open)))
+        #expect(event == .browserTabState(BrowserTabState(sessionID: session.id, tab: BrowserTab(id: id, url: "u", inspector: BrowserInspector()))))
+    }
 }

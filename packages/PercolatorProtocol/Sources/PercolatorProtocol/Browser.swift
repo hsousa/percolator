@@ -5,6 +5,7 @@ import Foundation
 /// `appearance` (v79): persisted light/dark override, nil = follow the system.
 /// Live fields (#319, protocol 69): the browser host's state of the tab, in daemon memory only (never saved; nil while
 /// the host has no tab for it). `contextID` reaches local viewers only (stripped for remote and tool connections).
+/// `inspector` (v83, #416): live too, present while the person's DevTools inspector of the tab is open.
 public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var id: BrowserTabID
     /// The last main-frame URL a client or the browser host reported; empty for a new tab that hasn't loaded a page.
@@ -24,12 +25,15 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     /// The page's favicon (v80, #398) as the browser host re-encoded it: a PNG `BrowserFavicon.isValid` accepts. Persisted;
     /// nil = none reported (clients show the globe).
     public var favicon: Data?
+    /// The tab's open inspector (live), nil = none.
+    public var inspector: BrowserInspector?
 
     public init(
         id: BrowserTabID, url: String, title: String? = nil, loading: Bool? = nil, canGoBack: Bool? = nil,
         canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil,
-        appearance: BrowserAppearance? = nil, favicon: Data? = nil
+        appearance: BrowserAppearance? = nil, favicon: Data? = nil, inspector: BrowserInspector? = nil
     ) {
+        self.inspector = inspector
         self.appearance = appearance
         self.favicon = favicon
         self.id = id
@@ -44,7 +48,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance, favicon
+        case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance, favicon, inspector
     }
 
     /// `id`/`url` required as before; a malformed live field reads as nil (never fails the tab).
@@ -61,6 +65,29 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         agentActive = (try? container.decodeIfPresent(Bool.self, forKey: .agentActive)) ?? nil
         appearance = (try? container.decodeIfPresent(BrowserAppearance.self, forKey: .appearance)) ?? nil
         favicon = ((try? container.decodeIfPresent(Data.self, forKey: .favicon)) ?? nil).flatMap { BrowserFavicon.isValid($0) ? $0 : nil }
+        inspector = (try? container.decodeIfPresent(BrowserInspector.self, forKey: .inspector)) ?? nil
+    }
+}
+
+/// Which view of a browser tab a request or viewer event is about (v83, #416): the page, or its DevTools inspector (a
+/// surface of its own, never a `BrowserTab`). nil on the wire = `page`. A request naming an unknown surface fails decoding
+/// (never lands on the page); an event's unknown surface reads nil.
+public enum BrowserSurface: String, Codable, CaseIterable, Hashable, Sendable {
+    case page, inspector
+}
+
+/// A tab's open inspector (v83, #416; live, never saved). `contextID`: the inspector surface's `CALayerHost` context
+/// (local viewers only, like `BrowserTab.contextID`); nil until the host reported one. Malformed fields read nil.
+public struct BrowserInspector: Codable, Hashable, Sendable {
+    public var contextID: UInt32?
+
+    public init(contextID: UInt32? = nil) { self.contextID = contextID }
+
+    private enum CodingKeys: String, CodingKey { case contextID }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        contextID = (try? container.decodeIfPresent(UInt32.self, forKey: .contextID)) ?? nil
     }
 }
 
@@ -128,8 +155,14 @@ public struct BrowserGeometryParams: Codable, Hashable, Sendable {
     public var x: Double?
     public var y: Double?
     public var below: Int?
+    /// v83 (#416): nil = the page.
+    public var surface: BrowserSurface?
 
-    public init(tabID: BrowserTabID, w: Int, h: Int, scale: Double? = nil, x: Double? = nil, y: Double? = nil, below: Int? = nil) {
+    public init(
+        tabID: BrowserTabID, w: Int, h: Int, scale: Double? = nil, x: Double? = nil, y: Double? = nil, below: Int? = nil,
+        surface: BrowserSurface? = nil
+    ) {
+        self.surface = surface
         self.tabID = tabID
         self.w = w
         self.h = h
@@ -147,19 +180,23 @@ public struct BrowserInputParams: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
     public var args: [String: String]
     public var remote: BrowserRemoteInput?
-    public init(tabID: BrowserTabID, args: [String: String] = [:], remote: BrowserRemoteInput? = nil) {
+    /// v83 (#416): nil = the page.
+    public var surface: BrowserSurface?
+    public init(tabID: BrowserTabID, args: [String: String] = [:], remote: BrowserRemoteInput? = nil, surface: BrowserSurface? = nil) {
         self.tabID = tabID
         self.args = args
         self.remote = remote
+        self.surface = surface
     }
 
-    private enum CodingKeys: String, CodingKey { case tabID, args, remote }
+    private enum CodingKeys: String, CodingKey { case tabID, args, remote, surface }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tabID = try c.decode(BrowserTabID.self, forKey: .tabID)
         args = try c.decodeIfPresent([String: String].self, forKey: .args) ?? [:]
         remote = try c.decodeIfPresent(BrowserRemoteInput.self, forKey: .remote)
+        surface = try c.decodeIfPresent(BrowserSurface.self, forKey: .surface)
     }
 }
 
@@ -320,10 +357,13 @@ public struct BrowserPermission: Codable, Hashable, Sendable {
 public struct BrowserViewerAttachParams: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
     public var attached: Bool
+    /// v83 (#416): nil = the page. The inspector surface has no native UI: attaching places it only.
+    public var surface: BrowserSurface?
 
-    public init(tabID: BrowserTabID, attached: Bool) {
+    public init(tabID: BrowserTabID, attached: Bool, surface: BrowserSurface? = nil) {
         self.tabID = tabID
         self.attached = attached
+        self.surface = surface
     }
 }
 
@@ -402,19 +442,25 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var tabID: BrowserTabID
     public var kind: BrowserViewerKind
+    /// v83 (#416): the surface the cursor/caret/key is from; nil = the page (native UI is always the page's).
+    public var surface: BrowserSurface?
 
-    public init(sessionID: SessionID, tabID: BrowserTabID, kind: BrowserViewerKind) {
+    public init(sessionID: SessionID, tabID: BrowserTabID, kind: BrowserViewerKind, surface: BrowserSurface? = nil) {
         self.sessionID = sessionID
         self.tabID = tabID
         self.kind = kind
+        self.surface = surface
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, tabID, kind, cursor, caret, keyUnhandled, menu, fileChooser, permission, nativeCancelled }
+    private enum CodingKeys: String, CodingKey {
+        case sessionID, tabID, kind, surface, cursor, caret, keyUnhandled, menu, fileChooser, permission, nativeCancelled
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sessionID = try container.decode(SessionID.self, forKey: .sessionID)
         tabID = try container.decode(BrowserTabID.self, forKey: .tabID)
+        surface = (try? container.decodeIfPresent(BrowserSurface.self, forKey: .surface)) ?? nil
         switch try container.decode(String.self, forKey: .kind) {
         case "cursor": kind = .cursor(try container.decode(Int.self, forKey: .cursor))
         case "caret": kind = .caret(try container.decode(BrowserCaret.self, forKey: .caret))
@@ -432,6 +478,7 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(sessionID, forKey: .sessionID)
         try container.encode(tabID, forKey: .tabID)
+        try container.encodeIfPresent(surface, forKey: .surface)
         switch kind {
         case .cursor(let type):
             try container.encode("cursor", forKey: .kind)

@@ -49,14 +49,14 @@ extension DaemonServer {
         }
     }
 
-    /// `BrowserTab.contextID` (#319) names a `CALayerHost` context on this Mac: remote and tool connections get the
-    /// event without it.
+    /// `BrowserTab.contextID` (#319) and its inspector's (#416) name `CALayerHost` contexts on this Mac: remote and tool
+    /// connections get the event without them.
     static func withoutBrowserContext(_ event: Event) -> Event {
         switch event {
         case .sessionUpserted(let session):
             return .sessionUpserted(session.withoutBrowserContext)
         case .browserTabState(var state):
-            state.tab.contextID = nil
+            state.tab = state.tab.withoutContext
             return .browserTabState(state)
         default:
             return event

@@ -228,11 +228,12 @@ actor BrowserHostClient {
 
     /// Sends `request` (naming a tab) only to the host of launch `launch` while it is running and created the tab; nil
     /// (nothing sent) otherwise. Never launches, never waits for a launch (#344: refusals and answers of a host's native
-    /// requests mean nothing to another host, whose ids start again at 1).
+    /// requests mean nothing to another host, whose ids start again at 1). An inspector surface id (#416) counts as its
+    /// owner tab (the host answers `unknownTab` when the surface is gone).
     func sendToRunningHost(_ request: BrowserHostRequest, launch: Int) async throws -> BrowserHostReply? {
         try precheck()
         guard launch == launchCount, state == .running, connection != nil,
-              let tab = request.tab, live.contains(tab) else { return nil }
+              let tab = request.tab, live.contains(BrowserHostSurface.inspectorOwner(tab) ?? tab) else { return nil }
         return try await perform(request)
     }
 

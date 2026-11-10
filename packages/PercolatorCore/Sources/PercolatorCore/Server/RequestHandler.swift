@@ -161,7 +161,7 @@ public struct RequestHandler: RequestHandling {
             case .layoutReveal(let params): return .session(try await manager.revealTab(params))
             case .browserOpen, .browserSetAppearance, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
-                .browserMediaAttach, .browserMediaDetach, .browserCdp:
+                .browserMediaAttach, .browserMediaDetach, .browserCdp, .browserInspectorOpen, .browserInspectorClose:
                 return try await handleBrowser(request, isTool: isTool, connection: connection, isRemote: isRemote)
             case .browserSitesList, .browserSitesRevoke, .browserSitesAnswer, .browserSitesClear:
                 return try await handleBrowserSites(request, isTool: isTool)
@@ -516,6 +516,8 @@ public struct RequestHandler: RequestHandling {
         // #318: CDP is the agent browser tools'; a person or a remote viewer drives the page with input. First, so a caller
         // that may never use it learns that (and not `browserUnavailable`) whether or not there is a browser service.
         if case .browserCdp = request, !isTool { return .failure(Self.agentToolsOnly(request)) }
+        // #416: the inspector is the person's (the allowlist already denies a tool scope; this is the second line).
+        if request.isBrowserInspector, isTool { return .failure(Self.personOnly(request)) }
         guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
         let origin: BrowserNavigationOrigin = isTool ? .agent : .person
         switch request {
@@ -531,7 +533,7 @@ public struct RequestHandler: RequestHandling {
             }
             if let remote = params.remote {
                 guard !isTool else { return .failure(ProtocolError(code: .invalidRequest, message: "Remote input is a viewer's")) }
-                if let selection = try await browser.remoteInput(params.tabID, remote) { return .browserSelection(selection) }
+                if let selection = try await browser.remoteInput(params.tabID, remote, surface: params.surface) { return .browserSelection(selection) }
             } else {
                 try await browser.input(params)
             }
@@ -550,6 +552,8 @@ public struct RequestHandler: RequestHandling {
             guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
             try await browser.answerNative(params, connection: connection)
         case .browserCdp(let params): return .browserCdp(try await browser.cdp(params))
+        case .browserInspectorOpen(let target): try await browser.openInspector(target)
+        case .browserInspectorClose(let target): try await browser.closeInspector(target)
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a browser tab request"))
         }
         return .accepted

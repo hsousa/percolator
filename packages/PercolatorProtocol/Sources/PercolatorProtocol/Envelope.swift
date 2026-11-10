@@ -67,6 +67,10 @@ public enum Request: Sendable, Equatable {
     case browserSitesRevoke(BrowserSitesRevokeParams)
     case browserSitesAnswer(BrowserSitesAnswerParams)
     case browserSitesClear(BrowserSitesClearParams)
+    /// The person's DevTools inspector of a tab (#416, 83): open (idempotent) / close, `.accepted`; the state rides
+    /// `BrowserTab.inspector`. Person-only (tool scope refused).
+    case browserInspectorOpen(BrowserTabTarget)
+    case browserInspectorClose(BrowserTabTarget)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -236,6 +240,8 @@ public enum Request: Sendable, Equatable {
         case .browserSitesRevoke: "browserSites.revoke"
         case .browserSitesAnswer: "browserSites.answer"
         case .browserSitesClear: "browserSites.clear"
+        case .browserInspectorOpen: "browser.inspector.open"
+        case .browserInspectorClose: "browser.inspector.close"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -367,6 +373,7 @@ public enum Request: Sendable, Equatable {
         case .browserSitesRevoke(let params): try container.encode(params, forKey: key)
         case .browserSitesAnswer(let params): try container.encode(params, forKey: key)
         case .browserSitesClear(let params): try container.encode(params, forKey: key)
+        case .browserInspectorOpen(let target), .browserInspectorClose(let target): try container.encode(target, forKey: key)
         case .browserGeometry(let params): try container.encode(params, forKey: key)
         case .browserInput(let params): try container.encode(params, forKey: key)
         case .browserZoom(let params): try container.encode(params, forKey: key)
@@ -489,6 +496,8 @@ public enum Request: Sendable, Equatable {
         case "browserSites.revoke": .browserSitesRevoke(try container.decode(BrowserSitesRevokeParams.self, forKey: key))
         case "browserSites.answer": .browserSitesAnswer(try container.decode(BrowserSitesAnswerParams.self, forKey: key))
         case "browserSites.clear": .browserSitesClear(try container.decode(BrowserSitesClearParams.self, forKey: key))
+        case "browser.inspector.open": .browserInspectorOpen(try container.decode(BrowserTabTarget.self, forKey: key))
+        case "browser.inspector.close": .browserInspectorClose(try container.decode(BrowserTabTarget.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))

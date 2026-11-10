@@ -24,7 +24,16 @@ extension Request {
         case .browserMediaAttach(let params): .tab(params.tabID)
         case .browserMediaDetach(let params): .tab(params.tabID)
         case .browserCdp(let params): .tab(params.tabID)
+        case .browserInspectorOpen(let target), .browserInspectorClose(let target): .tab(target.tabID)
         default: nil
+        }
+    }
+
+    /// `browser.inspector.open|close` (#416): the person's, never a tool connection's.
+    var isBrowserInspector: Bool {
+        switch self {
+        case .browserInspectorOpen, .browserInspectorClose: true
+        default: false
         }
     }
 

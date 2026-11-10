@@ -129,4 +129,14 @@ extension WireSurfaceTests {
         id: "f", screen: .main, imageWidth: 430, imageHeight: 900,
         screenRect: SimulatorFrameRect(x: 20, y: 20, width: 390, height: 860), screenCornerRadius: 55
     )
+
+    /// Every field set (67, #290).
+    static let simulatorDeviceState = SimulatorDeviceState(
+        udid: "U", status: .running, capabilities: ["hid"], orientationDegrees: 90,
+        settings: SimulatorSettingValues(
+            appearance: "dark", contentSize: "large", increaseContrast: "on", reduceMotion: "on", reduceTransparency: "off",
+            buttonShapes: "off", voiceOver: "off", colorFilter: "none", location: "1,2"
+        ),
+        axReason: "r", foldable: true, hinge: 90, frames: [simulatorFrame], litScreen: .inner
+    )
 }

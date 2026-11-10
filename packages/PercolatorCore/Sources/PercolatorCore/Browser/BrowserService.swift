@@ -52,7 +52,7 @@ actor BrowserService {
     private(set) var viewerSyncsWaiting = 0
     /// The client's `launchCount` of the host whose events are being folded (set at its `ready`, nil after `host.lost`):
     /// refusals and answers go only to that host (`sendToRunningHost`), never launching one (#344).
-    private var hostLaunch: Int?
+    private(set) var hostLaunch: Int?
     /// Browser video (#317); nil without a client. Installed by `make` (an actor can't hand `self` out before init ends).
     private(set) var media: BrowserMedia?
     /// Refusal sends, serial (test seam `refusalsSent`).
@@ -85,6 +85,19 @@ actor BrowserService {
     var nextCdpCooldown = 0
     /// Test seam: runs in `cdp` after the tab check and before it enters its lane.
     var cdpAfterLiveTab: (@Sendable () async -> Void)?
+    /// Inspectors open or opening per tab (#416, `BrowserService+Inspector`).
+    var inspectors: [BrowserTabID: InspectorState] = [:]
+    var nextInspectorEpoch = 0
+    /// Per tab, the newest inspector close still going out; an open waits for it.
+    var inspectorCloses: [BrowserTabID: (token: Int, task: Task<Void, Never>)] = [:]
+    var nextInspectorClose = 0
+    /// Test seam: opens waiting for a close of their tab.
+    var inspectorReopenWaiters = 0
+    /// Connections showing each tab's inspector surface, and the serial chain of its host `viewer` sends.
+    var surfaceViewers: [BrowserTabID: Set<UUID>] = [:]
+    var surfaceViewerSync: [BrowserTabID: Task<Void, Never>] = [:]
+    /// The host's page crashes that cleared an inspector: the host's `inspector.closed{crashed}` for it is still to come.
+    var crashClosesPending: Set<BrowserTabID> = []
     /// Test seam: waits until the tab's viewer-state sends so far are done.
     func viewerSynced(_ id: BrowserTabID) async { await viewerSync[id]?.task.value }
     /// Test seam: waits until the refusals queued so far were sent (or skipped: no current host).
@@ -236,6 +249,13 @@ actor BrowserService {
         appearanceTails = [:]
         for entry in viewerSync.values { entry.task.cancel() }
         viewerSync = [:]
+        inspectors = [:]
+        crashClosesPending = []
+        surfaceViewers = [:]
+        for task in surfaceViewerSync.values { task.cancel() }
+        surfaceViewerSync = [:]
+        for entry in inspectorCloses.values { entry.task.cancel() }
+        inspectorCloses = [:]
         await client?.stop()
     }
 
@@ -291,18 +311,28 @@ actor BrowserService {
             }
             args["below"] = String(below)
         }
+        if params.surface == .inspector {
+            // The inspector pane's layout (#416): its own size, never the page's viewport.
+            let reply = try await performSurface(params.tabID) { BrowserHostRequest(op: BrowserHostOp.geometry, tab: $0, args: args) }
+            return Self.viewport(reply, params)
+        }
         let request = BrowserHostRequest(op: BrowserHostOp.geometry, tab: params.tabID.local, args: args)
         // A pane's layout (also its first) is no person driving the page: the agent keeps the tab.
         let reply = try await perform(params.tabID, origin: .person, takesOver: false, size: (params.w, params.h)) { client, _ in
             try await client.send(request)
         }
+        let viewport = Self.viewport(reply, params)
+        await store.setBrowserLive(params.tabID) { $0.viewport = viewport }
+        return viewport
+    }
+
+    /// What the host applied (`EvenPoints`), else what was asked.
+    private static func viewport(_ reply: BrowserHostReply?, _ params: BrowserGeometryParams) -> BrowserViewport {
         let result = reply?.result ?? [:]
-        let viewport = BrowserViewport(
+        return BrowserViewport(
             w: result["w"].flatMap(Int.init) ?? params.w, h: result["h"].flatMap(Int.init) ?? params.h,
             scale: result["backing"].flatMap(Double.init) ?? params.scale ?? 1
         )
-        await store.setBrowserLive(params.tabID) { $0.viewport = viewport }
-        return viewport
     }
 
     func input(_ params: BrowserInputParams) async throws {
@@ -311,6 +341,11 @@ actor BrowserService {
         }
         let input: BrowserHostInput
         do { input = try BrowserHostInput(args: params.args) } catch { throw Self.wireError(error) }
+        if params.surface == .inspector {
+            // The person in DevTools (#416): no takeover, the agent keeps driving the page.
+            _ = try await performSurface(params.tabID) { .input(tab: $0, input) }
+            return
+        }
         let request = BrowserHostRequest.input(tab: params.tabID.local, input)
         // Focus follows the viewer's key window (#323), no person driving the page: the agent keeps the tab.
         try await perform(params.tabID, origin: .person, takesOver: !input.isFocus, needsHostTab: true) { client, _ in
@@ -331,13 +366,19 @@ actor BrowserService {
 
     /// Remote viewer input (#317): validated (`BrowserRemoteInput.validated`), sent as `remoteinput` (person origin: the
     /// host never flips the tab's origin); copy/cut return the selection. Takes the tab over like a local person's input,
-    /// except copy (reads only). Needs the host tab (`invalidRequest` "isn't loaded yet").
-    func remoteInput(_ tab: BrowserTabID, _ input: BrowserRemoteInput) async throws -> BrowserSelection? {
+    /// except copy (reads only). Needs the host tab (`invalidRequest` "isn't loaded yet"). To the inspector surface (#416):
+    /// never a takeover, needs the open inspector.
+    func remoteInput(_ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil) async throws -> BrowserSelection? {
         let checked: BrowserRemoteInput
         do { checked = try input.validated() } catch { throw ProtocolError(code: .invalidRequest, message: error.message) }
-        let request = BrowserHostRequest.remoteInput(tab: tab.local, checked)
-        let reply = try await perform(tab, origin: .person, takesOver: checked.takesOver, needsHostTab: true) { client, _ in
-            try await client.send(request)
+        let reply: BrowserHostReply?
+        if surface == .inspector {
+            reply = try await performSurface(tab) { .remoteInput(tab: $0, checked) }
+        } else {
+            let request = BrowserHostRequest.remoteInput(tab: tab.local, checked)
+            reply = try await perform(tab, origin: .person, takesOver: checked.takesOver, needsHostTab: true) { client, _ in
+                try await client.send(request)
+            }
         }
         guard checked.readsSelection else { return nil }
         return BrowserSelection(hostText: reply?.result?["text"] ?? "")
@@ -347,6 +388,9 @@ actor BrowserService {
     func attachMedia(_ params: BrowserMediaAttachParams, connection: UUID) async throws -> BrowserMediaAttached {
         guard !stopped, client != nil, let media else { throw Self.unavailable }
         let (session, _) = try await liveTab(params.tabID)
+        guard params.surface != .inspector else {
+            throw ProtocolError(code: .invalidRequest, message: "The inspector can't be streamed as video yet")
+        }
         return try await media.attach(params, connection: connection, session: session.id)
     }
 
@@ -392,6 +436,9 @@ actor BrowserService {
     /// `invalidRequest`); a detach of a gone tab is fine. Never makes a host tab: one made later is told at its create.
     func attachViewer(_ params: BrowserViewerAttachParams, connection: UUID) async throws {
         guard !stopped, client != nil else { throw Self.unavailable }
+        if params.surface == .inspector {
+            return try await attachSurfaceViewer(params.tabID, connection: connection, attached: params.attached)
+        }
         if params.attached { _ = try await liveTab(params.tabID) }
         guard !stopped else { throw Self.unavailable }
         await setViewing(params.tabID, connection: connection, attached: params.attached)
@@ -434,6 +481,9 @@ actor BrowserService {
     func connectionEnded(_ connection: UUID) async {
         for id in Array(viewers.keys) where viewers[id]?.contains(connection) == true {
             await setViewing(id, connection: connection, attached: false)
+        }
+        for id in Array(surfaceViewers.keys) where surfaceViewers[id]?.contains(connection) == true {
+            setSurfaceViewing(id, connection: connection, attached: false)
         }
     }
 
@@ -543,9 +593,7 @@ actor BrowserService {
             let created = try await ensureHostTab(tab, in: session.id, client: client, url: createURL, origin: origin, size: size)
             reply = try await body(client, created)
         } catch {
-            // `stop` cancels in-flight creates and host requests: the caller sees the browser gone, not a cancellation.
-            if stopped || error is CancellationError { throw Self.unavailable }
-            throw Self.wireError(error)
+            throw hostFailure(error)
         }
         // A person may have taken the tab over while this op was in flight (even if a later agent op already got its
         // `browserTaken`): it stays theirs.
@@ -625,6 +673,13 @@ actor BrowserService {
 
     // MARK: Errors
 
+    /// A failed host request as the caller sees it: `stop` cancels in-flight creates and requests, so then (or on a
+    /// cancellation) the browser is gone, not cancelled; else `wireError`.
+    func hostFailure(_ error: any Error) -> any Error {
+        if stopped || error is CancellationError { return Self.unavailable }
+        return Self.wireError(error)
+    }
+
     /// Wire error for a host-layer error (`BrowserHostError`, `BrowserHostInputError`); anything else unchanged.
     static func wireError(_ error: any Error) -> any Error {
         switch error {
@@ -655,7 +710,16 @@ actor BrowserService {
             // context ids and loading state are the old host's.
             viewerBlocked.formUnion(hostTabs.keys)
             // Events folded from here on are the new host's (after `ready`) or nobody's (after `host.lost`).
+            // Inspectors (#416) end with their host, never reopened: `host.lost` those of the lost host (the last ready one)
+            // and older, `ready` those before it.
+            let lost = hostLaunch
             if event.event == BrowserHostEventName.ready { hostLaunch = await client?.launchCount } else { hostLaunch = nil }
+            crashClosesPending = []
+            if event.event == BrowserHostEventName.ready {
+                await clearInspectors(through: hostLaunch.map { $0 - 1 })
+            } else {
+                await clearInspectors(through: lost)
+            }
             for id in Array(hostTabs.keys) { await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil } }
             // Every open native request died with the old host (#344): viewers dismiss their UI.
             let open = pendingNative
@@ -669,6 +733,11 @@ actor BrowserService {
             } else {
                 await media?.hostLost(fused: event.data["status"] == "fused")
             }
+            return
+        }
+        // An inspector surface's event (#416) is never the page's.
+        if let hostID = event.tab, let owner = BrowserHostSurface.inspectorOwner(hostID) {
+            if let id = byHostID[owner] { await foldSurface(event, tab: id) }
             return
         }
         guard let hostID = event.tab, let id = byHostID[hostID] else { return }
@@ -709,6 +778,9 @@ actor BrowserService {
             }
         case BrowserHostEventName.tabCrashed:
             viewerBlocked.insert(id)
+            // The host ends the inspector with the page (#416); its `inspector.closed{crashed}` follows (swallowed).
+            if inspectors[id] != nil { crashClosesPending.insert(id) }
+            await clearInspector(id)
             // Its video's `tabClosed` may come before or after the page's next `ctx` (#317).
             await media?.pageCrashed(id)
             await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil }
@@ -833,6 +905,8 @@ actor BrowserService {
         byHostID[id.local] = nil
         viewerBlocked.remove(id)
         takenOver.remove(id)
+        dropInspector(id)
+        crashClosesPending.remove(id)
         // Values never repeat (`nextTakeover`): dropping the entry can't make an older capture match a later takeover.
         takeovers[id] = nil
         var pending: Task<Void, Never>?

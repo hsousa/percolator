@@ -147,6 +147,27 @@ import PercolatorProtocol
         }
     }
 
+    /// #416: the person opens and closes the inspector and drives its surface; a tool connection reaches none of it.
+    @Test func theInspectorIsThePersonsOnly() async throws {
+        try await withRig { rig in
+            #expect(await rig.person(.browserReload(rig.target)) == .accepted)
+            for request in [Request.browserInspectorOpen(rig.target), .browserInspectorClose(rig.target),
+                            .browserGeometry(BrowserGeometryParams(tabID: rig.tab, w: 10, h: 10, surface: .inspector))] {
+                guard case .failure(let error) = await rig.scoped(request) else { Issue.record("expected \(request.method) denied"); continue }
+                #expect(error.message.contains("not allowed for this tool"), "\(error.message)")
+            }
+            #expect(rig.fake.requests(op: BrowserHostOp.inspectorOpen).isEmpty)
+            #expect(await rig.person(.browserInspectorOpen(rig.target)) == .accepted)
+            #expect(rig.fake.requests(op: BrowserHostOp.inspectorOpen).count == 1)
+            #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.first?.inspector == BrowserInspector())
+            let response = await rig.person(.browserGeometry(BrowserGeometryParams(tabID: rig.tab, w: 10, h: 10, surface: .inspector)))
+            #expect(response == .browserViewport(BrowserViewport(w: 10, h: 10, scale: 1)))
+            #expect(rig.fake.requests(op: BrowserHostOp.geometry).last?.tab == BrowserHostSurface.inspector(of: rig.tab.local))
+            #expect(await rig.person(.browserInspectorClose(rig.target)) == .accepted)
+            #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.first?.inspector == nil)
+        }
+    }
+
     // MARK: Validation and races
 
     /// Bad input never reaches the host: the handler answers `invalidRequest`.

@@ -1,6 +1,7 @@
 import AppKit
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 import Synchronization
 import Testing

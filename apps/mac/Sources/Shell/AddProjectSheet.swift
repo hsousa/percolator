@@ -212,7 +212,7 @@ struct AddProjectSheet: View {
             ContentUnavailableView {
                 Label("Can't Open This Folder", systemImage: "exclamationmark.triangle")
             } description: {
-                Text(UserMessage.folderText(for: error, hostName: host.connection.name))
+                Text(ErrorMessage.folderText(for: error, hostName: host.connection.name))
             } actions: {
                 HStack {
                     Button("Try Again") { Task { await model.retry() } }
@@ -332,7 +332,7 @@ struct AddProjectSheet: View {
                 onChoose(project)
                 dismiss()
             } catch {
-                addError = UserMessage.text(for: error)
+                addError = ErrorMessage.text(for: error)
             }
         }
     }

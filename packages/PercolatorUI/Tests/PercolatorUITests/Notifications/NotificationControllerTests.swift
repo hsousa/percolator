@@ -2,45 +2,10 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
-import PercolatorUI
 import Synchronization
 import UserNotifications
 import Testing
-@testable import Percolator_Dev
-
-final class FakeCenter: NotificationPosting, Sendable {
-    private struct State {
-        var posted: [NotificationContent] = []
-        var removed: [HostSession] = []
-        var pairings: [PairingNotificationContent] = []
-        var removedPairings: [String] = []
-        var removedHosts: [HostRef] = []
-        var removedIdentifiers: [[String]] = []
-        var scanned: [HostSession] = []
-    }
-
-    private let state = Mutex(State())
-    var posted: [NotificationContent] { state.withLock { $0.posted } }
-    var removed: [HostSession] { state.withLock { $0.removed } }
-    var pairings: [PairingNotificationContent] { state.withLock { $0.pairings } }
-    var removedPairings: [String] { state.withLock { $0.removedPairings } }
-    var removedHosts: [HostRef] { state.withLock { $0.removedHosts } }
-    var removedIdentifiers: [[String]] { state.withLock { $0.removedIdentifiers } }
-    /// Sessions whose delivered list was scanned for terminal notifications (the fetch the read path must avoid).
-    var scanned: [HostSession] { state.withLock { $0.scanned } }
-
-    func post(_ content: NotificationContent) async { state.withLock { $0.posted.append(content) } }
-    func removeDelivered(host: HostRef, session: SessionID) async {
-        state.withLock { $0.removed.append(HostSession(host: host, session: session)) }
-    }
-    func removeDelivered(identifiers: [String]) { state.withLock { $0.removedIdentifiers.append(identifiers) } }
-    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {
-        state.withLock { $0.scanned.append(HostSession(host: host, session: session)) }
-    }
-    func removeAllDelivered(host: HostRef) async { state.withLock { $0.removedHosts.append(host) } }
-    func postPairing(_ content: PairingNotificationContent) async { state.withLock { $0.pairings.append(content) } }
-    func removePairing(id: String) async { state.withLock { $0.removedPairings.append(id) } }
-}
+@testable import PercolatorUI
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct NotificationControllerTests {
     static let host = HostID(rawValue: "h")
@@ -104,13 +69,13 @@ final class FakeCenter: NotificationPosting, Sendable {
         let (events, continuation) = AsyncStream.makeStream(of: SessionNotification.self)
         rig.follow(events)
         continuation.yield(Self.notification(.waiting))
-        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 1 })
+        #expect(await HostFixtures.eventually { rig.center.posted.count == 1 })
         #expect(rig.center.posted[0].sessionID == Self.id)
         #expect(rig.center.posted[0].title == "demo · main")
         #expect(rig.center.posted[0].body == "Waiting for you.")
         // Nothing else arrives: one event, one post.
         continuation.yield(Self.notification(.finished))
-        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 2 })
+        #expect(await HostFixtures.eventually { rig.center.posted.count == 2 })
         #expect(rig.center.posted.map(\.body) == ["Waiting for you.", "Finished."])
         rig.controller.stop()
     }
@@ -119,18 +84,18 @@ final class FakeCenter: NotificationPosting, Sendable {
         let rig = Rig()
         rig.viewing = [Self.id]
         rig.follow(AsyncStream { _ in })
-        #expect(await HostScopeFixtures.eventually { rig.filters == [Rig.Filter(kinds: Self.allKinds, viewing: [Self.id])] })
+        #expect(await HostFixtures.eventually { rig.filters == [Rig.Filter(kinds: Self.allKinds, viewing: [Self.id])] })
         rig.viewing = []
-        #expect(await HostScopeFixtures.eventually { rig.filters.last == Rig.Filter(kinds: Self.allKinds, viewing: []) })
+        #expect(await HostFixtures.eventually { rig.filters.last == Rig.Filter(kinds: Self.allKinds, viewing: []) })
         rig.viewing = [Self.id, Self.otherID]
-        #expect(await HostScopeFixtures.eventually { rig.filters.last?.viewing == [Self.id, Self.otherID] })
+        #expect(await HostFixtures.eventually { rig.filters.last?.viewing == [Self.id, Self.otherID] })
         #expect(rig.controller.isSendingFilter)
         rig.controller.stop()
         #expect(!rig.controller.isSendingFilter)
         // Stopped: a change sends nothing, not even after a while.
         let sent = rig.filters.count
         rig.viewing = []
-        #expect(await !HostScopeFixtures.eventually(timeout: .milliseconds(200)) { rig.filters.count != sent })
+        #expect(await !HostFixtures.eventually(timeout: .milliseconds(200)) { rig.filters.count != sent })
     }
 
     @Test func theFilterLoopEndsOnceItsTargetIsGone() async {
@@ -141,9 +106,9 @@ final class FakeCenter: NotificationPosting, Sendable {
             // The store is gone: no more filters.
             return false
         }
-        #expect(await HostScopeFixtures.eventually { calls.withLock { $0 } == 1 })
+        #expect(await HostFixtures.eventually { calls.withLock { $0 } == 1 })
         rig.viewing = [Self.id]
-        #expect(await HostScopeFixtures.eventually { !rig.controller.isSendingFilter })
+        #expect(await HostFixtures.eventually { !rig.controller.isSendingFilter })
         #expect(calls.withLock { $0 } == 1)
         rig.controller.stop()
     }
@@ -152,21 +117,12 @@ final class FakeCenter: NotificationPosting, Sendable {
         let rig = Rig()
         rig.kinds = [.waiting, .finished]
         rig.follow(AsyncStream { _ in })
-        #expect(await HostScopeFixtures.eventually { rig.filters.first?.kinds == [.waiting, .finished] })
+        #expect(await HostFixtures.eventually { rig.filters.first?.kinds == [.waiting, .finished] })
         // Turned off (the system's setting): none asked for.
         rig.kinds = []
-        #expect(await HostScopeFixtures.eventually { rig.filters.last?.kinds == [] })
+        #expect(await HostFixtures.eventually { rig.filters.last?.kinds == [] })
         #expect(!rig.filters.contains { $0.kinds.contains(.stopped) })
         rig.controller.stop()
-    }
-
-    @Test func theSettingsAskForEveryKindOnlyWhileTheSystemAllowsNotifications() {
-        let settings = NotificationSettings(allowed: false)
-        #expect(settings.kinds.isEmpty)
-        settings.update(allowed: true)
-        #expect(settings.kinds == Self.allKinds)
-        settings.update(allowed: false)
-        #expect(settings.kinds.isEmpty)
     }
 
     @Test func aSessionBeingViewedIsNotPostedAndItsUnreadIsClearedInstead() async {
@@ -213,11 +169,11 @@ final class FakeCenter: NotificationPosting, Sendable {
         rig.follow(events)
         #expect(rig.controller.isFollowingEvents)
         continuation.yield(Self.notification(.waiting))
-        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 1 })
+        #expect(await HostFixtures.eventually { rig.center.posted.count == 1 })
         rig.controller.stop()
         #expect(!rig.controller.isFollowingEvents)
         // The iterator was cancelled: the stream terminated (no consumer left parked on it).
-        #expect(await HostScopeFixtures.eventually { ended.withLock { $0 } })
+        #expect(await HostFixtures.eventually { ended.withLock { $0 } })
         // Never a second iterator, not even after stop.
         rig.follow(AsyncStream { _ in })
         #expect(!rig.controller.isFollowingEvents)
@@ -231,7 +187,7 @@ final class FakeCenter: NotificationPosting, Sendable {
         rig.follow(second)
         secondContinuation.yield(Self.notification(.stopped))
         firstContinuation.yield(Self.notification(.finished))
-        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 1 })
+        #expect(await HostFixtures.eventually { rig.center.posted.count == 1 })
         #expect(rig.center.posted.map(\.body) == ["Finished."])
         rig.controller.stop()
     }
@@ -846,9 +802,9 @@ final class FakeCenter: NotificationPosting, Sendable {
         rig.controller.observe(slots: queue)
         #expect(rig.controller.isObservingSlots)
         queue.start()
-        #expect(await HostScopeFixtures.eventually { queue.isLive })
+        #expect(await HostFixtures.eventually { queue.isLive })
         source.push(SlotSnapshot(revision: 2, pools: [], jobs: []))
-        #expect(await HostScopeFixtures.eventually { !rig.center.posted.isEmpty })
+        #expect(await HostFixtures.eventually { !rig.center.posted.isEmpty })
         #expect(rig.center.posted.first?.identifier == "local|h:s|slot")
         rig.controller.stop()
         #expect(!rig.controller.isObservingSlots)

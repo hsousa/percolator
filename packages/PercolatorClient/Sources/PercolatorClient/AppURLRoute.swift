@@ -1,24 +1,19 @@
 import Foundation
 import PercolatorProtocol
 
-/// What a URL opened with the app asks for (#110): a session of This Mac (`<scheme>://session?id=<host:local>`, the
-/// menu bar helper's rows), or anything else, which goes to Add Host as before (it shows a pairing link, or why the
-/// link can't be used). Pure.
-enum AppURLRoute: Equatable {
+/// What a URL opened with the app asks for (#110): a session of this device's local host
+/// (`<scheme>://session?id=<host:local>`, the Mac menu bar helper's rows), or anything else, which goes to Add Host (it
+/// shows a pairing link, or why the link can't be used). Pure. `scheme` is the app's own (`PairingLink.debugScheme` or
+/// `.releaseScheme`, chosen by the app's configuration).
+public enum AppURLRoute: Equatable, Sendable {
     case session(SessionID)
     case addHost(String)
     case ignored
 
-    #if DEBUG
-    static let scheme = PairingLink.debugScheme
-    #else
-    static let scheme = PairingLink.releaseScheme
-    #endif
-
     /// The longest session id a link may carry: real ids are far shorter, and a hostile link gets no further.
-    static let maxIDLength = 256
+    public static let maxIDLength = 256
 
-    static func sessionURL(_ id: SessionID, scheme: String = AppURLRoute.scheme) -> URL {
+    public static func sessionURL(_ id: SessionID, scheme: String) -> URL {
         var components = URLComponents()
         components.scheme = scheme
         components.host = "session"
@@ -27,9 +22,9 @@ enum AppURLRoute: Equatable {
         return components.url!
     }
 
-    /// `localHost` is This Mac's daemon's host id once known; another host's session is ignored. Before the daemon
-    /// answered (nil) the id is taken as given (`takePendingSelection` resolves it against This Mac).
-    static func parse(_ url: URL, localHost: HostID?, scheme: String = AppURLRoute.scheme) -> AppURLRoute {
+    /// `localHost` is the local daemon's host id once known; another host's session is ignored. Before the daemon
+    /// answered (nil) the id is taken as given (`PendingRoutes.takeSelection` resolves it against known hosts).
+    public static func parse(_ url: URL, localHost: HostID?, scheme: String) -> AppURLRoute {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.host?.lowercased() == "session" else { return .addHost(url.absoluteString) }
         guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,

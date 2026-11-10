@@ -11,6 +11,11 @@ Tokens + components both apps use (ADR 0002). UI-test ids/suites: `apps/mac/UITe
 - Icon-only buttons: `.help` + `.accessibilityLabel`. Row/control ids set inside the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view (two matches).
 - Provider names in strings: `ProviderDisplay.name(for:)`/`home(for:)`, never a "Claude" literal.
 
+## App logic both apps share (ADR 0002)
+- `HostScope/`: one `HostScope` per host (registries, `NotificationController`, link previews, icons, slots, uploads). New host-bound registry: add here, close in `stop()`, observers hold store/self weakly. `warmSessions` 8 keeps agent/terminal leases across tab moves (#265). App wiring (reconcile, scope lookup) stays in each app.
+- `Notifications/`: `NotificationController` = the ONE `notificationEvents` consumer per host; identifiers `<host>|<session>[|slot|site|terminal|<id>]`, `pairing-<id>` (never change: delivered ones must still match). `NotificationPosting` is the system-centre seam (apps own `UNUserNotificationCenter` posting); `NullNotificationCenter` for tests/UI tests.
+- `Messages/`: `ErrorMessage` (error -> alert text; named so it never shadows Protocol `UserMessage`), `RunningWorkMessage`, `DaemonActionPrompt`, `RemoveProjectConfirmation`. Counts: explicit `count == 1` branches (no catalog plurals here).
+
 ## Transcript (`Agent/Transcript/`)
 - `TranscriptTable` = NSTableView, one `NSHostingController` view per cell (cells are hosting roots: any environment value/closure a row needs must be passed via `TranscriptTable.Input` -> `TranscriptCellContent`; table refreshes cells only when it changes, closures compare by `revision`/`!==`). AppKit-free shared: `TranscriptItem(Diff)`, `RowHeightEstimator`, `RowHeightCache`, `TranscriptRowState`, `TranscriptScroller`.
 - Row state surviving cell reuse (expansion etc.) lives in `TranscriptRowState`, never row `@State`. Hover/confirmation flashes are local `@State`.

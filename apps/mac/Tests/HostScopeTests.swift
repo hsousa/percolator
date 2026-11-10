@@ -85,66 +85,6 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct HostScopeTests {
     typealias F = HostScopeFixtures
 
-    /// Uploads are pruned to the host's agents only while connected: a dropped link (sessions not current) keeps them all.
-    @Test func attachmentUploadsArePrunedOnlyWhileConnected() {
-        let host = HostID(rawValue: "h")
-        let agent = AgentID(host: host, local: "a")
-        let session = Session(
-            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main",
-            workspace: .root, status: .idle, agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
-            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
-        #expect(HostScope.agentsToKeep(sessions: [session], connection: .connected(daemonVersion: "1")) == [agent])
-        #expect(HostScope.agentsToKeep(sessions: [], connection: .connected(daemonVersion: "1")) == [])
-        #expect(HostScope.agentsToKeep(sessions: [], connection: .reconnecting(attempt: 1)) == nil)
-        #expect(HostScope.agentsToKeep(sessions: [session], connection: .connecting) == nil)
-    }
-
-    @Test func eachScopeHasItsOwnAttachmentPreviewsAndUploads() {
-        let model = AppModel(options: F.options(), hosts: F.hosts())
-        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
-        #expect(model.local.attachmentUploads.uploads(for: agent) === model.local.attachmentUploads.uploads(for: agent))
-    }
-
-    /// #323: one `BrowserTabModel` per tab while shown, none kept warm after the last release.
-    @Test func browserTabModelsAreSharedPerTabAndNotKeptWarm() {
-        let model = AppModel(options: F.options(), hosts: F.hosts())
-        let host = HostID(rawValue: "h")
-        let key = BrowserTabKey(session: SessionID(host: host, local: "s"), tab: BrowserTabID(host: host, local: "b"))
-        let first = model.local.browserTabs.acquire(key)
-        #expect(model.local.browserTabs.acquire(key) === first)
-        model.local.browserTabs.release(key)
-        #expect(model.local.browserTabs.existing(key) === first)
-        model.local.browserTabs.release(key)
-        #expect(model.local.browserTabs.existing(key) == nil, "no warm capacity")
-        let next = model.local.browserTabs.acquire(key)
-        #expect(next !== first)
-        model.local.browserTabs.release(key)
-    }
-
-    @Test func browserMediaSessionsAreSharedPerTabWithTheirDecoderAndBudget() {
-        let model = AppModel(options: F.options(), hosts: F.hosts())
-        let host = HostID(rawValue: "h")
-        let key = BrowserTabKey(session: SessionID(host: host, local: "s"), tab: BrowserTabID(host: host, local: "b"))
-        let scope = model.local
-        scope.browserMediaDecoders.setBudget(5000, for: key)
-        let first = scope.browserMedia.acquire(key)
-        let decoder = scope.browserMediaDecoders.decoder(for: key)
-        #expect(decoder != nil)
-        // The budget is taken by the session that was made; a second view shares it and its decoder.
-        #expect(scope.browserMediaDecoders.takeBudget(key) == BrowserMediaDecoders.defaultMaxPixels)
-        #expect(scope.browserMedia.acquire(key) === first)
-        #expect(scope.browserMediaDecoders.decoder(for: key) === decoder)
-        scope.browserMedia.release(key)
-        scope.browserMedia.release(key)
-        #expect(scope.browserMedia.existing(key) == nil, "no warm capacity")
-        scope.browserMediaDecoders.forget(key)
-        #expect(scope.browserMediaDecoders.decoder(for: key) == nil)
-        let next = scope.browserMedia.acquire(key)
-        #expect(next !== first)
-        #expect(scope.browserMediaDecoders.decoder(for: key) !== decoder, "a new session gets a new decoder")
-        scope.browserMedia.release(key)
-    }
-
     @Test func nilAndLocalResolveToThisMac() {
         let model = AppModel(options: F.options(), hosts: F.hosts())
         #expect(model.scope(for: nil) === model.local)
@@ -260,21 +200,6 @@ import Testing
         await hosts.stopAll()
     }
 
-    /// `stop()` is for good: observing again follows neither the sessions nor the events.
-    @Test func observingAfterStopDoesNothing() async throws {
-        let hosts = F.hosts(local: F.Connects(host: "this-mac"))
-        let model = AppModel(options: F.options(started: true), hosts: hosts)
-        let scope = model.local
-        scope.start()
-        #expect(scope.notifications.isObserving)
-        scope.stop()
-        #expect(!scope.notifications.isObserving)
-        scope.notifications.observe(scope.store)
-        #expect(!scope.notifications.isObserving)
-        #expect(!scope.notifications.isFollowingEvents)
-        await hosts.stopAll()
-    }
-
     @Test func aStartedScopeFollowsItsQueueAndARemovedOrReplacedOneStops() async throws {
         let hosts = F.hosts(local: F.Connects(host: "this-mac"))
         let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
@@ -301,20 +226,19 @@ import Testing
         await hosts.stopAll()
     }
 
-    @Test func aStartedScopeDroppedWithoutStopLetsGoOfItselfAndItsQueue() async throws {
-        let hosts = F.hosts(local: F.Connects(host: "this-mac"))
-        weak var weakScope: HostScope?
-        weak var weakSlots: SlotQueue?
-        do {
-            let scope = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
-            scope.start()
-            #expect(scope.slots.isFollowing)
-            #expect(scope.notifications.isObservingSlots)
-            weakScope = scope
-            weakSlots = scope.slots
-        }
-        #expect(await F.eventually { weakScope == nil && weakSlots == nil })
-        await hosts.stopAll()
+    @Test func aRebuiltScopeHasDistinctRegistries() async throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let model = AppModel(options: F.options(), hosts: hosts)
+        let before = try #require(model.scope(for: remote.ref))
+        try await hosts.updateHost(remote.remote!.id, url: F.url("studio-2"))
+        #expect(await F.eventually { model.scope(for: remote.ref) !== before })
+        let after = try #require(model.scope(for: remote.ref))
+
+        #expect(ObjectIdentifier(before) != ObjectIdentifier(after))
+        #expect(before.agentSessions !== after.agentSessions)
+        #expect(before.diffSessions !== after.diffSessions)
+        #expect(before.terminalSessions !== after.terminalSessions)
     }
 
     @Test func aRenameKeepsTheScope() async throws {
@@ -502,37 +426,6 @@ import Testing
     }
 
     static var fastBackoff: Backoff { Backoff(initial: .milliseconds(10), maximum: .milliseconds(10)) }
-
-    /// A started scope reports the Welcome's list and every `providers` event; `stop()` ends the watch.
-    @Test(.timeLimit(.minutes(1)))
-    func aStartedScopeReportsEveryProviderListUntilStopped() async throws {
-        let link = ProvidersLink(providers: [Self.claude, Self.codexUp])
-        let hosts = F.hosts(local: SequenceConnector([link]))
-        let scope = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
-        let recorder = Recorder()
-        scope.onProviders = { ref, list, projects, _ in
-            #expect(ref == .local)
-            #expect(projects == [Self.project])
-            recorder.lists.append(list)
-        }
-        scope.onProvidersReset = { _ in recorder.resets += 1 }
-        hosts.local.store.start()
-        scope.start()
-        #expect(await F.eventually { recorder.lists == [[Self.claude, Self.codexUp]] })
-        #expect(recorder.resets == 1)
-
-        link.send(.providersUpdated([Self.claude, Self.codexDown]))
-        #expect(await F.eventually { recorder.lists.count == 2 })
-        #expect(recorder.lists.last == [Self.claude, Self.codexDown])
-        #expect(recorder.resets == 1)
-
-        scope.stop()
-        link.send(.providersUpdated([Self.claude, Self.codexUp]))
-        #expect(await F.eventually { hosts.local.store.lastSeq == 2 })
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(recorder.lists.count == 2)
-        await hosts.stopAll()
-    }
 
     /// A restarted daemon's first Welcome may list a provider unavailable (its shell environment isn't captured yet):
     /// that list is a new baseline, never a loss. A later flip on the new connection still is one.

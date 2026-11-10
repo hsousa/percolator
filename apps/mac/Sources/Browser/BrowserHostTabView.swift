@@ -249,7 +249,7 @@ struct BrowserHostToolbar: View {
     private static func perform(_ request: @escaping @MainActor (DaemonStore) async throws -> Void, host: HostScope, scene: SceneModel) {
         let store = host.store
         Task {
-            do { try await request(store) } catch { scene.errorMessage = UserMessage.text(for: error) }
+            do { try await request(store) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
         }
     }
 
@@ -331,7 +331,7 @@ private struct BrowserHostOverlay: View {
                 ContentUnavailableView {
                     Label("Browser Unavailable", systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text(UserMessage.text(for: failure))
+                    Text(ErrorMessage.text(for: failure))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor))

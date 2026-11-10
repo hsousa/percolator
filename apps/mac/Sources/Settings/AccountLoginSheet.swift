@@ -204,7 +204,7 @@ struct AccountLoginSheet: View {
             account = created
             createdAccount = true
         } catch {
-            nameError = UserMessage.text(for: error)
+            nameError = ErrorMessage.text(for: error)
             phase = .naming
             return
         }
@@ -231,7 +231,7 @@ struct AccountLoginSheet: View {
                 // Whatever the daemon started has nobody to finish it.
                 try? await host.store.cancelAccountLogin(account)
             } else {
-                phase = .failed(UserMessage.text(for: error))
+                phase = .failed(ErrorMessage.text(for: error))
             }
         }
     }
@@ -353,7 +353,7 @@ private struct LoginCodeSection: View {
                 // Ready for another code if the CLI asks again.
                 self.code = ""
             } catch {
-                codeError = UserMessage.text(for: error)
+                codeError = ErrorMessage.text(for: error)
             }
             isSubmitting = false
         }

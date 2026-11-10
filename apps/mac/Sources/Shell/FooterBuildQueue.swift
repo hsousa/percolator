@@ -22,7 +22,7 @@ final class FooterQueueModel {
 
     func runNext(_ job: SlotJob) async {
         guard let session = job.sessionID else { return }
-        do { try await slots.prioritize(session) } catch { scene.errorMessage = UserMessage.text(for: error) }
+        do { try await slots.prioritize(session) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
     }
 
     func requestCancel(_ job: SlotJob) async {
@@ -44,7 +44,7 @@ final class FooterQueueModel {
     }
 
     private func cancel(_ job: SlotJob) async {
-        do { try await slots.cancel(job) } catch { scene.errorMessage = UserMessage.text(for: error) }
+        do { try await slots.cancel(job) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
     }
 }
 

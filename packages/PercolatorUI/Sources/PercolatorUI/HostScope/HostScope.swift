@@ -1,76 +1,80 @@
-import AppKit
 import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
-import PercolatorUI
 
 /// Everything the app keeps per host: that host's `DaemonStore` and what follows it (trust, the shared agent, diff, files and
 /// terminal sessions, the notification controller). Views get the scope of the host their window shows as an explicit
 /// `host:` parameter.
 ///
 /// Built for one store: `store` is the connection's store when the scope was made. A host whose URL changes gets a new
-/// store, and `AppModel.reconcileScopes()` then builds a new scope, so nothing here follows a stopped store.
+/// store, and the app (Mac `AppModel.reconcileScopes()`) then builds a new scope, so nothing here follows a stopped store.
 @MainActor @Observable
-final class HostScope {
-    let connection: HostConnection
+public final class HostScope {
+    /// Agent and terminal sessions kept running after their last release: a tab moved between regions (#265)
+    /// re-acquires the same one. Never 0 without deferring release in the agent and terminal tabs.
+    public static let warmSessions = 8
+
+    public let connection: HostConnection
     /// The store the registries and the controller follow (the connection's store when this scope was built).
-    let store: DaemonStore
-    let trust: TrustCenter
+    public let store: DaemonStore
+    public let trust: TrustCenter
     /// One `AgentSession` per agent, shared by every window showing it.
-    let agentSessions: AgentSessionRegistry
-    let diffSessions: DiffSessionRegistry
+    public let agentSessions: AgentSessionRegistry
+    public let diffSessions: DiffSessionRegistry
     /// One `FilesSession` per session, shared by every window showing its Files tab.
-    let filesSessions: FilesSessionRegistry
-    let portsSessions: PortsSessionRegistry
+    public let filesSessions: FilesSessionRegistry
+    public let portsSessions: PortsSessionRegistry
     /// One `SimulatorSession` per (session, device), shared by every window showing it; no warm capacity: the last
     /// release detaches the device at once.
-    let simulatorSessions: SimulatorSessionRegistry
+    public let simulatorSessions: SimulatorSessionRegistry
     /// Local browser host tabs' models (#323), one per tab while shown.
-    let browserTabs: BrowserTabModelRegistry
+    public let browserTabs: BrowserTabModelRegistry
+    #if os(macOS)
     /// Remote tabs' media views (#317), one session per tab while shown (no warm capacity); each session's decoder and
-    /// pixel budget come from `browserMediaDecoders`.
-    let browserMedia: BrowserMediaSessionRegistry
-    let browserMediaDecoders: BrowserMediaDecoders
+    /// pixel budget come from `browserMediaDecoders`. macOS only until `LaneDecoder` has an iOS twin.
+    public let browserMedia: BrowserMediaSessionRegistry
+    public let browserMediaDecoders: BrowserMediaDecoders
+    #endif
     /// One `TerminalSession` per terminal, shared by every window showing it.
-    let terminalSessions: TerminalSessionRegistry
+    public let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for this host's sessions that need you, and clears unread for what a window is showing.
-    let notifications: NotificationController
+    public let notifications: NotificationController
     /// This host's link previews (asked of its daemon, kept for the client TTLs).
-    let linkPreviews: LinkPreviewCache
+    public let linkPreviews: LinkPreviewCache
     /// The link card's "via <name>" host for `linkPreviewer(scene:session:)`: nil on This Mac, else the connection's
     /// name when the scope was built.
-    let previewHostName: String?
+    public let previewHostName: String?
     /// This host's project icon images (#133), fetched on demand and kept per project token.
-    let projectIcons: ProjectIconCache
+    public let projectIcons: ProjectIconCache
     /// The host's machine-wide build/test queue (#192), followed from `start()` while the host is connected (it
     /// resubscribes after a reconnect on its own).
-    let slots: SlotQueue
+    public let slots: SlotQueue
     /// Stored attachments' bytes (composer and transcript thumbnails, Quick Look), asked of this host's daemon (#130).
-    let attachmentPreviews: AttachmentPreviews
+    public let attachmentPreviews: AttachmentPreviews
     /// One `AttachmentUploads` per agent, outliving the composer; an agent's go when it leaves the host's sessions.
-    let attachmentUploads: AttachmentUploadsRegistry
+    public let attachmentUploads: AttachmentUploadsRegistry
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
     @ObservationIgnored private var attachmentPruneWatch: Task<Void, Never>?
     @ObservationIgnored private var providersWatch: Task<Void, Never>?
-    /// Told every provider list the store reports, with its projects and sessions at that moment (`AppModel` diffs them
+    /// Told every provider list the store reports, with its projects and sessions at that moment (the app diffs them
     /// for losses, #235). Set before `start()`.
-    @ObservationIgnored var onProviders: (@MainActor (HostRef, [ProviderInfo], [Project], [Session]) -> Void)?
+    @ObservationIgnored public var onProviders: (@MainActor (HostRef, [ProviderInfo], [Project], [Session]) -> Void)?
     /// Told before each connection's first `onProviders` (the scope's first included): that list is a new baseline, not
-    /// a change (`AppModel` forgets the host's last list). Set before `start()`.
-    @ObservationIgnored var onProvidersReset: (@MainActor (HostRef) -> Void)?
+    /// a change (the app forgets the host's last list). Set before `start()`.
+    @ObservationIgnored public var onProvidersReset: (@MainActor (HostRef) -> Void)?
 
     /// Under UI tests no link opens a real browser (`AccountLoginFlow.opensInBrowser`).
-    let isUITesting: Bool
+    public let isUITesting: Bool
 
-    var ref: HostRef { connection.ref }
+    public var ref: HostRef { connection.ref }
 
     /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
-    /// another host's, whose session ids may be equal) and `kinds` the notification kinds the person wants
-    /// (`NotificationSettings`); both are observed: a change re-sends the store's notification filter. Notifications
-    /// stay unposted until the app gives the controller a centre (`notifications.useCenter`). `isUITesting`: a clicked
-    /// link never opens a real browser.
-    init(
+    /// another host's, whose session ids may be equal) and `kinds` the notification kinds the person wants (the app's
+    /// notification settings); both are observed: a change re-sends the store's notification filter. Notifications stay
+    /// unposted until the app gives the controller a centre (`notifications.useCenter`). `isUITesting`: a clicked link
+    /// never opens a real browser.
+    public init(
         connection: HostConnection, isUITesting: Bool,
         viewing: @escaping @MainActor () -> Set<SessionID>,
         kinds: @escaping @MainActor () -> Set<NotificationKind> = { Set(NotificationKind.allCases) }
@@ -80,16 +84,18 @@ final class HostScope {
         let store = connection.store
         self.store = store
         trust = TrustCenter(store: store)
-        agentSessions = AgentSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
+        agentSessions = AgentSessionRegistry(store: store, warmCapacity: Self.warmSessions)
         diffSessions = DiffSessionRegistry(store: store)
         filesSessions = FilesSessionRegistry(store: store)
         portsSessions = PortsSessionRegistry(store: store)
         simulatorSessions = SimulatorSessionRegistry(store: store)
         browserTabs = BrowserTabModelRegistry(store: store)
+        #if os(macOS)
         let decoders = BrowserMediaDecoders()
         browserMediaDecoders = decoders
         browserMedia = BrowserMediaSessionRegistry(store: store, decoders: decoders)
-        terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
+        #endif
+        terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: Self.warmSessions)
         let ref = connection.ref
         // The name when the scope was built: a remote's title never reads as This Mac's, even without its connection.
         let builtName = connection.name
@@ -118,7 +124,7 @@ final class HostScope {
     }
 
     /// Follows the host: its notifications (events, filter, reads) and its build/test queue. Once the app has started.
-    func start() {
+    public func start() {
         notifications.observe(store)
         slots.start()
         notifications.observe(slots: slots)
@@ -168,7 +174,7 @@ final class HostScope {
     }
 
     /// Stops following (the host was removed, or its store replaced).
-    func stop() {
+    public func stop() {
         notifications.stop()
         connectionWatch?.cancel()
         connectionWatch = nil
@@ -181,15 +187,15 @@ final class HostScope {
     }
 
     /// The agents whose uploads stay: every agent of the host's sessions while connected; nil (keep everything) otherwise.
-    static func agentsToKeep(sessions: [Session], connection: DaemonStore.Connection) -> Set<AgentID>? {
+    public static func agentsToKeep(sessions: [Session], connection: DaemonStore.Connection) -> Set<AgentID>? {
         guard case .connected = connection else { return nil }
         return Set(sessions.flatMap(\.agents).map(\.id))
     }
 
     /// Whether this scope still follows its connection's current store (false once the host's URL changed).
-    var isCurrent: Bool { store === connection.store }
+    public var isCurrent: Bool { store === connection.store }
 
-    static func isConnected(_ connection: DaemonStore.Connection) -> Bool {
+    public static func isConnected(_ connection: DaemonStore.Connection) -> Bool {
         if case .connected = connection { true } else { false }
     }
 }

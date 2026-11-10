@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 private let tail = "Archived history is deleted. The folder stays on disk."
 

@@ -104,7 +104,7 @@ struct TrustReviewSheet: View {
                 }
             } catch {
                 // Shown inside the sheet: an alert on the window under a presented sheet can be dropped.
-                failure = UserMessage.text(for: error)
+                failure = ErrorMessage.text(for: error)
                 isApproving = false
             }
         }

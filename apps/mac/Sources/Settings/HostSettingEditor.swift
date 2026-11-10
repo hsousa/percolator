@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PercolatorProtocol
+import PercolatorUI
 
 /// The write path of a host settings pane (Build queue, Session naming): one setting at a time to the host
 /// (`host.setSetting`), refused while the pane is read-only. A refusal keeps the message in `errorMessage` and bumps
@@ -33,7 +34,7 @@ final class HostSettingEditor {
             try await write(key, value)
             return true
         } catch {
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
             refreshToken += 1
             return false
         }

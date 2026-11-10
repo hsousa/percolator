@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
 /// What the provider-loss alert says (#235): the provider, the host's reason, the projects whose new sessions start on it
@@ -63,7 +64,7 @@ struct ProviderLossAlert: Equatable {
             do {
                 try await setter.setProjectDefault(project.id, provider: nil, accountID: nil)
             } catch {
-                let reason = UserMessage.text(for: error)
+                let reason = ErrorMessage.text(for: error)
                 lines.append(String(localized: "Couldn't reset \(project.name) to Claude: \(reason)"))
             }
         }

@@ -103,7 +103,7 @@ struct ForkSessionForm: Equatable {
         if let error = error as? ProtocolError, error.code == .worktreeMissing {
             errorMessage = String(localized: "This session's worktree was removed, so it can't be forked.")
         } else {
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
         }
         isForking = false
     }

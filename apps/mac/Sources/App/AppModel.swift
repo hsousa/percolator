@@ -10,9 +10,6 @@ import SwiftUI
 /// (its store, trust, shared sessions and notifications). The LaunchAgent launcher lives here too.
 @MainActor @Observable
 final class AppModel {
-    /// How many agents (and terminals) keep following after their tab goes away, so switching back among recent
-    /// sessions finds the conversation or terminal already loaded.
-    static let warmSessions = 8
     let options: LaunchOptions
     /// This Mac and the remote hosts, each with its own store and connection loop.
     let hosts: HostsStore
@@ -65,12 +62,11 @@ final class AppModel {
     }
     /// File > Add Host… asked for the Add Host sheet; the active window takes it (`takeAddHostRequest()`).
     var addHostRequest = false
+    /// What a notification click, a session link or an invitation link asked the windows to show (`PendingRoutes`).
+    let routes = PendingRoutes()
     /// An opened invitation URL (`percolator://pair`, `percolator-dev` in Debug); the active window takes it
-    /// (`takePendingInvitation()`) and shows Add Host in link mode with it, or Add Host open in Settings does. Never
-    /// connects by itself. Dropped after `pendingInvitationLifetime` if nothing took it (it carries a bearer token).
-    private(set) var pendingInvitation: String?
-    @ObservationIgnored var pendingInvitationLifetime: Duration = .seconds(60)
-    @ObservationIgnored private var pendingInvitationExpiry: Task<Void, Never>?
+    /// (`takePendingInvitation()`) and shows Add Host in link mode with it, or Add Host open in Settings does.
+    var pendingInvitation: String? { routes.invitation }
     /// Add Host is open in Settings (no window): an opened link goes into that sheet, not a second one in a window.
     var detachedAddHostOpen = false
     /// Opens a main window when none is left. Captured at launch by `SessionCommands` (the menu bar exists with no
@@ -397,31 +393,14 @@ final class AppModel {
             requestSelection(host: .local, session: id)
             bringAppForward()
         case .addHost(let text):
-            offerInvitation(text)
+            routes.offerInvitation(text)
         case .ignored:
             break
         }
     }
 
-    /// Holds an opened link for Add Host until a window (or Settings) takes it, or its lifetime ends.
-    private func offerInvitation(_ text: String) {
-        pendingInvitation = text
-        pendingInvitationExpiry?.cancel()
-        let lifetime = pendingInvitationLifetime
-        pendingInvitationExpiry = Task { [weak self] in
-            do { try await Task.sleep(for: lifetime) } catch { return }
-            guard let self, pendingInvitation == text else { return }
-            pendingInvitation = nil
-        }
-    }
-
     /// One-shot: the first active window (or Add Host in Settings) to take it shows the link.
-    func takePendingInvitation() -> String? {
-        pendingInvitationExpiry?.cancel()
-        pendingInvitationExpiry = nil
-        defer { pendingInvitation = nil }
-        return pendingInvitation
-    }
+    func takePendingInvitation() -> String? { routes.takeInvitation() }
 
     /// Re-runs `reconcileScopes()` whenever the remotes or one of their stores change, for the app's lifetime.
     private func followHosts() {
@@ -648,18 +627,14 @@ final class AppModel {
     }
 
     /// A host and session a notification or a session link asked to show; the active window takes it.
-    private(set) var pendingSelection: HostSession?
+    var pendingSelection: HostSession? { routes.selection }
 
     func requestSelection(host: HostRef, session: SessionID) {
-        pendingSelection = HostSession(host: host, session: session)
+        routes.requestSelection(HostSession(host: host, session: session))
     }
 
     /// One-shot: the first window to take it wins. A host that isn't known (any more) has nothing to show: dropped.
-    func takePendingSelection() -> HostSession? {
-        defer { pendingSelection = nil }
-        guard let selection = pendingSelection, scope(for: selection.host) != nil else { return nil }
-        return selection
-    }
+    func takePendingSelection() -> HostSession? { routes.takeSelection { scope(for: $0) != nil } }
 
     /// Providers seen going unavailable with projects or live sessions on them (#235), oldest first; the active window
     /// takes the first (`takeProviderLoss()`) and shows the alert.

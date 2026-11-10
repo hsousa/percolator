@@ -39,7 +39,7 @@ struct SettingsSurface: View {
 @MainActor
 private func perform(_ scene: SceneModel, _ work: @escaping @MainActor () async throws -> Void) {
     Task {
-        do { try await work() } catch { scene.errorMessage = UserMessage.text(for: error) }
+        do { try await work() } catch { scene.errorMessage = ErrorMessage.text(for: error) }
     }
 }
 
@@ -198,7 +198,7 @@ private struct ProjectSettingsSection: View {
             baseline = committed // a blur right after Return doesn't send it again
             Task { [scene, store = host.store, id = project.id] in
                 do { _ = try await store.renameProject(id, name: committed) } catch {
-                    scene.errorMessage = UserMessage.text(for: error)
+                    scene.errorMessage = ErrorMessage.text(for: error)
                     baseline = previous
                     if name == committed { name = previous } // not over text typed since
                 }

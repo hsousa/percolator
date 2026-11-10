@@ -1,56 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%lld agents" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld agent"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld agents"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld tasks" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld tasks"
-          }
-        }
-      }
-    },
-    "%lld terminals" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld terminal"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld terminals"
-                }
-              }
-            }
           }
         }
       }
@@ -111,28 +67,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Daemon v%@ · protocol %lld"
-          }
-        }
-      }
-    },
-    "Kept %lld worktrees with changes" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Kept %lld worktree with changes"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Kept %lld worktrees with changes"
-                }
-              }
-            }
           }
         }
       }

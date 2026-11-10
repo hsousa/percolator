@@ -110,7 +110,7 @@ struct TintPicker: View {
         let write = SettingWrite.pick(hex.map { .string($0) }, key: .tint, in: project.settings)
         Task {
             do { try await host.store.updateProjectSetting(project.id, write) } catch {
-                scene.errorMessage = UserMessage.text(for: error)
+                scene.errorMessage = ErrorMessage.text(for: error)
             }
         }
     }

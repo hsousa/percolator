@@ -10,6 +10,7 @@ import Testing
     static let id = SessionID(host: HostID(rawValue: "h"), local: "s")
 
     static let here = HostSession(host: .local, session: id)
+    static let otherID = SessionID(host: HostID(rawValue: "h"), local: "s2")
 
     @Test func aRequestedSelectionIsTakenExactlyOnce() {
         let model = AppModel()
@@ -86,7 +87,7 @@ import Testing
         model.setViewing(UUID(), Self.here)
         // Every host re-read (This Mac's, then the remote's): only This Mac's is read.
         await model.viewingRead?.value
-        #expect(center.removed == [HostSession(host: .local, session: NotificationControllerTests.id)])
+        #expect(center.removed == [HostSession(host: .local, session: Self.id)])
         // Each host's controller (and so its store's filter) sees only what windows show on that host.
         #expect(model.viewingSessions == [Self.here])
     }
@@ -95,9 +96,9 @@ import Testing
         let viewing = ViewingWindows()
         let studio = HostRef.remote("h-studio")
         viewing.set(UUID(), Self.here)
-        viewing.set(UUID(), HostSession(host: studio, session: NotificationControllerTests.otherID))
-        #expect(viewing.sessions(on: .local) == [NotificationControllerTests.id])
-        #expect(viewing.sessions(on: studio) == [NotificationControllerTests.otherID])
+        viewing.set(UUID(), HostSession(host: studio, session: Self.otherID))
+        #expect(viewing.sessions(on: .local) == [Self.id])
+        #expect(viewing.sessions(on: studio) == [Self.otherID])
     }
 
     /// Hosted unit tests have no real centre: nothing would be posted, so no host is asked for any kind.

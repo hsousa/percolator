@@ -695,16 +695,6 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         #expect(BrowserRemoteOverlayContent.of(phase: .startTimedOut, hasVideo: false).offersRetry)
         #expect(!BrowserRemoteOverlayContent.of(phase: .reconnecting, hasVideo: false).offersRetry)
     }
-
-    @Test func budgetIsTheBackingPixelsClamped() {
-        let range = BrowserMediaAttachParams.maxPixelsRange
-        #expect(BrowserMediaDecoders.maxPixels(size: CGSize(width: 800, height: 600), scale: 2) == 1600 * 1200)
-        #expect(BrowserMediaDecoders.maxPixels(size: CGSize(width: 10, height: 10), scale: 1) == range.lowerBound)
-        #expect(BrowserMediaDecoders.maxPixels(size: CGSize(width: 10000, height: 10000), scale: 2) == range.upperBound)
-        #expect(BrowserMediaDecoders.maxPixels(size: .zero, scale: 2) == BrowserMediaDecoders.defaultMaxPixels)
-        #expect(BrowserMediaDecoders.maxPixels(size: CGSize(width: CGFloat.infinity, height: 1), scale: 2) == BrowserMediaDecoders.defaultMaxPixels)
-        #expect(BrowserMediaDecoders.maxPixels(size: CGSize(width: 800, height: 600), scale: .nan) == 800 * 600)
-    }
 }
 
 /// `.ended(.tabGone)` with the tab still in its session restarts the video, bounded; a stream resets the count.

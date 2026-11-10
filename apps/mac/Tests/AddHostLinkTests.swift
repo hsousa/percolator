@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -381,7 +382,7 @@ import Testing
         try hosts.addHost(name: "Other", url: URL(string: "ws://studio.local:7420")!)
         let model = try Self.model()
         #expect(model.submit(hosts: hosts) == nil)
-        #expect(model.phase == .failed(UserMessage.text(for: HostRegistryError.duplicateURL)))
+        #expect(model.phase == .failed(ErrorMessage.text(for: HostRegistryError.duplicateURL)))
         #expect(hosts.remotes.count == 1)
     }
 
@@ -514,28 +515,6 @@ import Testing
         #expect(!scene.takeInvitation(from: app, active: true), "the open sheet takes it, no second Add Host")
         #expect(!scene.showsAddHost)
         #expect(app.takePendingInvitation() != nil)
-    }
-
-    @Test func anInvitationNobodyTakesIsDropped() async throws {
-        let app = AppModel(options: F.options(), hosts: F.hosts())
-        app.pendingInvitationLifetime = .milliseconds(50)
-        app.openURL(try #require(URL(string: try Self.text())))
-        #expect(app.pendingInvitation != nil)
-        #expect(await F.eventually { app.pendingInvitation == nil })
-        #expect(app.takePendingInvitation() == nil)
-    }
-
-    @Test func aTakenInvitationIsNotDroppedLater() async throws {
-        let app = AppModel(options: F.options(), hosts: F.hosts())
-        app.pendingInvitationLifetime = .milliseconds(50)
-        let first = try #require(URL(string: try Self.text()))
-        app.openURL(first)
-        #expect(app.takePendingInvitation() == first.absoluteString)
-        // A second link opened later keeps its own full lifetime (the first one's timer is gone).
-        app.pendingInvitationLifetime = .seconds(60)
-        app.openURL(first)
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(app.pendingInvitation == first.absoluteString)
     }
 
     @Test func theDelegateKeepsURLsUntilTheAppIsAttachedThenPassesThemOn() throws {

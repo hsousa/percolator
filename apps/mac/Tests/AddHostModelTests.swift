@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -110,7 +111,7 @@ import Testing
         try hosts.addHost(name: "Existing", url: URL(string: "wss://studio.example.com/percolator")!)
         let model = Self.filled()
         #expect(model.submit(hosts: hosts) == nil)
-        #expect(model.phase == .failed(UserMessage.text(for: HostRegistryError.duplicateURL)))
+        #expect(model.phase == .failed(ErrorMessage.text(for: HostRegistryError.duplicateURL)))
         #expect(model.showsForm)
         #expect(hosts.remotes.count == 1)
     }

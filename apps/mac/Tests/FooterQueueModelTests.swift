@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
@@ -47,7 +48,7 @@ import Testing
         let model = FooterQueueModel(slots: SlotQueue(source: { source }), scene: scene)
         await model.runNext(Self.job(2, .waiting, session: SessionID(host: HostID(rawValue: "h"), local: "s")))
         #expect(source.prioritized.count == 1)
-        #expect(scene.errorMessage == UserMessage.text(for: failure))
+        #expect(scene.errorMessage == ErrorMessage.text(for: failure))
     }
 
     @Test func runNextNeedsASession() async {

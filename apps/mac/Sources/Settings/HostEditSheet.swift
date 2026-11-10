@@ -65,7 +65,7 @@ final class HostEditModel {
             let newURL = parsed.url == prefilledURL ? nil : parsed.url
             try await hosts.updateHost(id, name: parsed.name, url: newURL, headers: newHeaders)
         } catch {
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
             return false
         }
         errorMessage = nil

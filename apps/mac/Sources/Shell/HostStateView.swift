@@ -243,14 +243,14 @@ struct HostStateView: View {
     private func remove() {
         guard let id = connection.remote?.id else { return }
         Task {
-            do { try await app.hosts.removeHost(id) } catch { errorMessage = UserMessage.text(for: error) }
+            do { try await app.hosts.removeHost(id) } catch { errorMessage = ErrorMessage.text(for: error) }
         }
     }
 
     private func retrust() {
         guard let id = connection.remote?.id else { return }
         Task {
-            do { try await app.hosts.retrust(id) } catch { errorMessage = UserMessage.text(for: error) }
+            do { try await app.hosts.retrust(id) } catch { errorMessage = ErrorMessage.text(for: error) }
         }
     }
 }

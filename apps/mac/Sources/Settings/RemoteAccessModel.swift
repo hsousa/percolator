@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// What Settings > Devices' Remote access section shows and writes: the reach (This Mac only, or the local network /
 /// VPN on one address or on all interfaces), the port, the status and whether a device can be paired now. Pure: the
@@ -361,7 +362,7 @@ final class RemoteAccessFlow {
         do {
             try await store.configureRemote(params)
         } catch {
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
         }
         inFlight = false
         if let port = queuedPort {

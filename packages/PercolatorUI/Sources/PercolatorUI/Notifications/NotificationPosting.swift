@@ -1,0 +1,33 @@
+import PercolatorClient
+import PercolatorProtocol
+
+/// What the controller needs from the system's notification centre. `UserNotificationCenter` is the real one.
+public protocol NotificationPosting: Sendable {
+    /// One notification per session per host at a time: a later one for the same session replaces the earlier (a slot
+    /// notice replaces only a slot notice, a terminal's only that terminal's).
+    func post(_ content: NotificationContent) async
+    /// Removes the session's turn notification (every form) and its slot notice; never a terminal's (cheap: no scan).
+    func removeDelivered(host: HostRef, session: SessionID) async
+    /// Removes the delivered notifications with exactly these identifiers; fire-and-forget (no delivered-list fetch).
+    func removeDelivered(identifiers: [String])
+    /// Removes every delivered terminal notification of the session by scanning the delivered list (ids not tracked:
+    /// a gone session, or ones from an earlier process).
+    func removeDeliveredTerminals(host: HostRef, session: SessionID) async
+    /// Removes every delivered session notification of `host` (the host was removed).
+    func removeAllDelivered(host: HostRef) async
+    /// One notification per pairing request; clicking it shows the pairing prompt.
+    func postPairing(_ content: PairingNotificationContent) async
+    func removePairing(id: String) async
+}
+
+/// Used under UI tests and hosted unit tests: no permission prompts, nothing posted.
+public struct NullNotificationCenter: NotificationPosting {
+    public init() {}
+    public func post(_ content: NotificationContent) async {}
+    public func removeDelivered(host: HostRef, session: SessionID) async {}
+    public func removeDelivered(identifiers: [String]) {}
+    public func removeDeliveredTerminals(host: HostRef, session: SessionID) async {}
+    public func removeAllDelivered(host: HostRef) async {}
+    public func postPairing(_ content: PairingNotificationContent) async {}
+    public func removePairing(id: String) async {}
+}

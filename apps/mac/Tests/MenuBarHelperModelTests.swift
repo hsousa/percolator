@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev

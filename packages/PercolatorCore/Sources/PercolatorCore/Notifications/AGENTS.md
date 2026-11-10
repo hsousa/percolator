@@ -1,6 +1,6 @@
 # Notifications (#177)
 
-Daemon decides host notifications (pushed to subscribed connections), each client app posts them (Mac `NotificationController`); a session a connection reports as `viewing` is never notified for it. Wire models in `PercolatorProtocol/Notifications.swift`.
+Daemon decides host notifications (pushed to subscribed connections), each client app posts them (PercolatorUI `NotificationController`); a session a connection reports as `viewing` is never notified for it. Wire models in `PercolatorProtocol/Notifications.swift`.
 
 - `NotificationPolicy.notifications(from:at:to:now:id:)` (pure): previous → current per session, sorted by session id. Absent in previous = baseline; archived skipped. Checks, first wins: `waiting` (status becomes waiting, or a different approval id while waiting; `approval` only when `Session.firstPendingRequest` is `.approval`, a question carries none), `limitReached` (`activeLimit(at: now)` appears; `limitKind`/`resetsAt`), `finished` (`unread` false→true, no active limit), `stopped`, `limitReset` (an agent's limit in force at `previousAt` now nil on that same agent, no turn active, `lastActivityAt` not advanced; carries the cleared `limitKind`).
 - `Session.firstPendingRequest` / `activeLimit(at:)`: PercolatorProtocol `SessionState.swift` (shared with the client).

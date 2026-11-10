@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorUI
 
 /// `AccountsPane`'s decisions, apart from the view so the unit tests can pin them.
 enum AccountsPaneModel {

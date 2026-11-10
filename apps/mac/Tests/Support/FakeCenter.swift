@@ -1,0 +1,39 @@
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import Synchronization
+
+/// Records what a notification controller asks the system centre for.
+final class FakeCenter: NotificationPosting, Sendable {
+    private struct State {
+        var posted: [NotificationContent] = []
+        var removed: [HostSession] = []
+        var pairings: [PairingNotificationContent] = []
+        var removedPairings: [String] = []
+        var removedHosts: [HostRef] = []
+        var removedIdentifiers: [[String]] = []
+        var scanned: [HostSession] = []
+    }
+
+    private let state = Mutex(State())
+    var posted: [NotificationContent] { state.withLock { $0.posted } }
+    var removed: [HostSession] { state.withLock { $0.removed } }
+    var pairings: [PairingNotificationContent] { state.withLock { $0.pairings } }
+    var removedPairings: [String] { state.withLock { $0.removedPairings } }
+    var removedHosts: [HostRef] { state.withLock { $0.removedHosts } }
+    var removedIdentifiers: [[String]] { state.withLock { $0.removedIdentifiers } }
+    /// Sessions whose delivered list was scanned for terminal notifications (the fetch the read path must avoid).
+    var scanned: [HostSession] { state.withLock { $0.scanned } }
+
+    func post(_ content: NotificationContent) async { state.withLock { $0.posted.append(content) } }
+    func removeDelivered(host: HostRef, session: SessionID) async {
+        state.withLock { $0.removed.append(HostSession(host: host, session: session)) }
+    }
+    func removeDelivered(identifiers: [String]) { state.withLock { $0.removedIdentifiers.append(identifiers) } }
+    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {
+        state.withLock { $0.scanned.append(HostSession(host: host, session: session)) }
+    }
+    func removeAllDelivered(host: HostRef) async { state.withLock { $0.removedHosts.append(host) } }
+    func postPairing(_ content: PairingNotificationContent) async { state.withLock { $0.pairings.append(content) } }
+    func removePairing(id: String) async { state.withLock { $0.removedPairings.append(id) } }
+}

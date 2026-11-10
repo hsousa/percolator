@@ -1,6 +1,7 @@
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// The Pair a device sheet's create / cancel / close logic. The invitation itself lives in `DaemonStore`.
 ///
@@ -40,7 +41,7 @@ final class PairingFlow {
                 // The sheet went away while this was in flight: nobody will show or use it.
                 if isClosed { try? await store.cancelInvitation(invitation.id) }
             } catch {
-                if !isClosed { createError = UserMessage.text(for: error) }
+                if !isClosed { createError = ErrorMessage.text(for: error) }
             }
             isCreating = false
         }

@@ -1,0 +1,84 @@
+import PercolatorClient
+import PercolatorProtocol
+import Testing
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PendingRoutesTests {
+    static let id = SessionID(host: HostID(rawValue: "h"), local: "s")
+    static let here = HostSession(host: .local, session: id)
+    static let link = "percolator-dev://pair?v=1"
+
+    @Test func aRequestedSelectionIsTakenExactlyOnce() {
+        let routes = PendingRoutes()
+        routes.requestSelection(Self.here)
+        #expect(routes.takeSelection { _ in true } == Self.here)
+        #expect(routes.takeSelection { _ in true } == nil)
+    }
+
+    @Test func aNewRequestReplacesAnUntakenOne() {
+        let routes = PendingRoutes()
+        let other = HostSession(host: .local, session: SessionID(host: HostID(rawValue: "h"), local: "t"))
+        routes.requestSelection(Self.here)
+        routes.requestSelection(other)
+        #expect(routes.takeSelection { _ in true } == other)
+    }
+
+    @Test func aSelectionForAnUnknownHostIsDroppedNotKept() {
+        let routes = PendingRoutes()
+        routes.requestSelection(HostSession(host: .remote("h-gone"), session: Self.id))
+        #expect(routes.takeSelection { $0 == .local } == nil)
+        #expect(routes.selection == nil)
+    }
+
+    @Test func anInvitationIsTakenExactlyOnce() {
+        let routes = PendingRoutes(clock: ManualClock())
+        routes.offerInvitation(Self.link)
+        #expect(routes.invitation == Self.link)
+        #expect(routes.takeInvitation() == Self.link)
+        #expect(routes.takeInvitation() == nil)
+    }
+
+    @Test func anInvitationNobodyTakesIsDroppedAfterItsLifetime() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        routes.offerInvitation(Self.link)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(59))
+        #expect(routes.invitation == Self.link)
+        clock.advance(by: .seconds(1))
+        while routes.invitation != nil, !Task.isCancelled { await Task.yield() }
+        #expect(routes.invitation == nil)
+        #expect(routes.takeInvitation() == nil)
+    }
+
+    @Test func aTakenInvitationsTimerNeverDropsALaterOne() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        routes.offerInvitation(Self.link)
+        await clock.waitForSleepers(1)
+        #expect(routes.takeInvitation() == Self.link)
+        #expect(clock.sleeperCount == 0, "taking cancels the expiry")
+        clock.advance(by: .seconds(30))
+        // A second link opened later keeps its own full lifetime.
+        routes.offerInvitation(Self.link)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(59))
+        await Task.yield()
+        #expect(routes.invitation == Self.link)
+        clock.advance(by: .seconds(1))
+        while routes.invitation != nil, !Task.isCancelled { await Task.yield() }
+        #expect(routes.invitation == nil)
+    }
+
+    @Test func aNewerLinkRestartsTheLifetimeAndTheOlderTimerLeavesItAlone() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        routes.offerInvitation("percolator-dev://pair?v=1&k=a")
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(30))
+        routes.offerInvitation(Self.link)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(30))
+        await Task.yield()
+        #expect(routes.invitation == Self.link)
+    }
+}

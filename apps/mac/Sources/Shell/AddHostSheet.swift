@@ -155,7 +155,7 @@ final class AddHostModel {
         do {
             connection = try hosts.addHost(name: parsed.name, url: parsed.url, headers: parsed.headers)
         } catch {
-            phase = .failed(UserMessage.text(for: error))
+            phase = .failed(ErrorMessage.text(for: error))
             return nil
         }
         attempt += 1
@@ -295,7 +295,7 @@ final class AddHostModel {
         do {
             connection = try hosts.addHost(link: preview.link, name: newName)
         } catch {
-            phase = .failed(UserMessage.text(for: error))
+            phase = .failed(ErrorMessage.text(for: error))
             return nil
         }
         let isNew = !before.contains(connection.ref)
@@ -405,7 +405,7 @@ final class AddHostModel {
         do { try await hosts.removeHost(id) } catch HostRegistryError.unknownHost {
             return nil
         } catch {
-            return UserMessage.text(for: error)
+            return ErrorMessage.text(for: error)
         }
         return nil
     }

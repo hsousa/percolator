@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PercolatorProtocol
+import PercolatorUI
 
 /// Settings > Browser sites for one host (#321): the picked project's site grants, with revoke and clear-data actions.
 /// Every request goes through injected closures (`DaemonStore.browserSiteGrants`/`revokeBrowserSite`/`clearBrowserSiteData`).
@@ -116,7 +117,7 @@ final class BrowserSitesPaneModel {
         } catch {
             guard id == loadID, path == selected else { return }
             if case .loaded = phase, !grants.isEmpty { return }  // keep what shows through a blip
-            phase = .failed(UserMessage.text(for: error))
+            phase = .failed(ErrorMessage.text(for: error))
         }
     }
 
@@ -131,7 +132,7 @@ final class BrowserSitesPaneModel {
             try await revokeAction(path, site)
         } catch {
             if path == selected { grants = before }
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
         }
         if path == selected { await reload() }
     }
@@ -149,7 +150,7 @@ final class BrowserSitesPaneModel {
             try await clearAction(path, site)
             if path == selected { clearOutcomes[site] = .cleared }
         } catch {
-            if path == selected { clearOutcomes[site] = .failed(UserMessage.text(for: error)) }
+            if path == selected { clearOutcomes[site] = .failed(ErrorMessage.text(for: error)) }
         }
     }
 

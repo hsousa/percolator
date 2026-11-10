@@ -72,7 +72,7 @@ extension WorkspaceActions {
                     try await store.navigateBrowser(tab, to: url.absoluteString)
                 } catch {
                     if LinkOpening.holds(tab, in: store.session(sessionID)) {
-                        scene.errorMessage = UserMessage.text(for: error)
+                        scene.errorMessage = ErrorMessage.text(for: error)
                     } else {
                         await openNewTab(url, in: sessionID, isUITesting: isUITesting, openExternally: openExternally)
                     }
@@ -105,7 +105,7 @@ extension WorkspaceActions {
             do {
                 target = try await store.applyLayout(.setCollapsed(region, false), to: session.id)
             } catch {
-                scene.errorMessage = UserMessage.text(for: error)
+                scene.errorMessage = ErrorMessage.text(for: error)
                 return
             }
         }

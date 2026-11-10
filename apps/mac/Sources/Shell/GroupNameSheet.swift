@@ -179,7 +179,7 @@ struct GroupNameSheet: View {
                 }
                 dismiss()
             } catch {
-                errorMessage = UserMessage.text(for: error)
+                errorMessage = ErrorMessage.text(for: error)
             }
         }
     }
@@ -248,7 +248,7 @@ struct RenameProjectSheet: View {
                 _ = try await host.store.renameProject(project.id, name: trimmed)
                 dismiss()
             } catch {
-                errorMessage = UserMessage.text(for: error)
+                errorMessage = ErrorMessage.text(for: error)
             }
         }
     }

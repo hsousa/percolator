@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// Turns a view's intent into daemon calls, selecting what it opened and reporting errors in the window's alert.
 /// Nothing is applied locally: the layout only ever changes through the daemon's `session.upserted`.
@@ -17,7 +18,7 @@ struct WorkspaceActions {
             let updated = try await store.applyLayout(.setCollapsed(.bottom, false), to: session.id)
             scene.didOpenTerminal(opened.id, in: updated)
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 
@@ -33,7 +34,7 @@ struct WorkspaceActions {
         } catch let error as ProtocolError where error.code == .turnActive {
             scene.handoffConfirmation = agent
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 
@@ -41,7 +42,7 @@ struct WorkspaceActions {
         do {
             _ = try await store.returnAgentToRendered(agent)
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 
@@ -67,7 +68,7 @@ struct WorkspaceActions {
             scene.willOpen(.browser(id), in: placed, session: session.id)
             return id
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
             return nil
         }
     }
@@ -83,7 +84,7 @@ struct WorkspaceActions {
             scene.willOpen(.simulator(id), in: placed, session: session.id)
             return id
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
             return nil
         }
     }
@@ -94,7 +95,7 @@ struct WorkspaceActions {
         do {
             try await store.setSimulatorTabDevice(tab, udid: udid, session: session.id)
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 
@@ -122,7 +123,7 @@ struct WorkspaceActions {
                 target = try await store.applyLayout(ops, to: session.id)
             } catch {
                 // Nothing was opened, so the task is not selected either.
-                scene.errorMessage = UserMessage.text(for: error)
+                scene.errorMessage = ErrorMessage.text(for: error)
                 return
             }
         }
@@ -152,7 +153,7 @@ struct WorkspaceActions {
             scene.selectedSessionID = restored.id
             return nil
         } catch {
-            return UserMessage.text(for: error)
+            return ErrorMessage.text(for: error)
         }
     }
 
@@ -164,7 +165,7 @@ struct WorkspaceActions {
             do {
                 target = try await store.applyLayout(ops, to: session.id)
             } catch {
-                scene.errorMessage = UserMessage.text(for: error)
+                scene.errorMessage = ErrorMessage.text(for: error)
                 return
             }
         }
@@ -180,7 +181,7 @@ struct WorkspaceActions {
         } catch let error as ProtocolError where error.code == .workspaceDirty {
             scene.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: removeWorktree)
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 
@@ -209,7 +210,7 @@ struct WorkspaceActions {
             }
             scene.confirmingRemoveProject = RemoveProjectConfirmation(project: project, sessions: store.sessions, afterBusy: true)
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 
@@ -230,7 +231,7 @@ struct WorkspaceActions {
                 _ = try await store.applyLayout(ops, to: session.id)
             }
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 
@@ -248,7 +249,7 @@ struct WorkspaceActions {
             scene.select(surface, in: updated)
             return updated
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
             return nil
         }
     }
@@ -271,7 +272,7 @@ struct WorkspaceActions {
             _ = try await store.restartTerminal(terminal)
             return true
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
             return false
         }
     }
@@ -283,7 +284,7 @@ struct WorkspaceActions {
             if let surface { scene.select(surface, in: updated) }
             return updated
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
             return nil
         }
     }

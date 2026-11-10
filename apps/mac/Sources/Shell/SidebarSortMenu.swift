@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
 /// The sidebar toolbar's sort menu (#304, `sidebar-sort-menu`), beside the Add menu: Projects Manual / Alphabetical,
@@ -37,7 +38,7 @@ struct SidebarSortMenu: View {
         let store = host.store
         Task {
             do { _ = try await store.applySidebar([op]) } catch {
-                scene.errorMessage = UserMessage.text(for: error)
+                scene.errorMessage = ErrorMessage.text(for: error)
             }
         }
     }

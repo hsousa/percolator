@@ -1,6 +1,7 @@
 import AppKit
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
 /// What the menu commands can do in a window. The focused value is the window's `SceneModel` (a reference type, so it
@@ -93,7 +94,7 @@ struct SceneActions {
         let scene = scene
         scene.requestMediaRestart(id)  // a remote media tab's ended video starts again (#317)
         Task { [store] in
-            do { try await store.browserReload(id) } catch { scene.errorMessage = UserMessage.text(for: error) }
+            do { try await store.browserReload(id) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
         }
     }
 

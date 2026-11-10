@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorUI
 import SwiftUI
 
 struct DetailView: View {

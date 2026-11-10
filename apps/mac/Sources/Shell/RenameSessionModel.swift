@@ -1,4 +1,5 @@
 import PercolatorProtocol
+import PercolatorUI
 
 /// The Rename Session sheet's rules (#209), pure. It diffs against the name and branch the session had when the sheet
 /// opened and never re-reads the session: if the daemon's namer renames it meanwhile, what is sent is what the person
@@ -67,10 +68,10 @@ struct RenameSessionModel: Equatable {
     /// A failed save keeps the sheet open with the error and Save enabled again.
     mutating func fail(_ error: any Error) {
         isSaving = false
-        errorMessage = (error as? ProtocolError).flatMap(Self.errorText(for:)) ?? UserMessage.text(for: error)
+        errorMessage = (error as? ProtocolError).flatMap(Self.errorText(for:)) ?? ErrorMessage.text(for: error)
     }
 
-    /// Inline text for the refusals the person can fix in the sheet; nil falls back to `UserMessage` (which keeps the
+    /// Inline text for the refusals the person can fix in the sheet; nil falls back to `ErrorMessage` (which keeps the
     /// daemon's detail, so `invalidRequest` and the rest are not mapped here).
     static func errorText(for error: ProtocolError) -> String? {
         switch error.code {

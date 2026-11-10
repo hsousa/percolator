@@ -147,7 +147,7 @@ final class PairingPromptModel {
             try await action(info.id)
             decided(info.id)
         } catch {
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
         }
     }
 

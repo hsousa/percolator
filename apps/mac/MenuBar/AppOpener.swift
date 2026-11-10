@@ -1,5 +1,6 @@
 import AppKit
 import os
+import PercolatorClient
 import PercolatorProtocol
 
 /// Opens the app this helper is embedded in (never another copy), or one of its sessions through

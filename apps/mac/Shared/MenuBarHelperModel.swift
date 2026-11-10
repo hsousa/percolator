@@ -76,7 +76,7 @@ final class MenuBarHelperModel {
         do {
             try await slots.prioritize(session)
         } catch {
-            effects.showFailure(UserMessage.text(for: error))
+            effects.showFailure(ErrorMessage.text(for: error))
         }
     }
 
@@ -128,7 +128,7 @@ final class MenuBarHelperModel {
             // The daemon publishes its quit notice before it writes the answer: handled first, the notice quits the
             // helper, whose stop closes the link under the request. The quit happened; nothing to report.
             if isQuitting || store.connection == .stopped { return }
-            effects.showFailure(UserMessage.text(for: error))
+            effects.showFailure(ErrorMessage.text(for: error))
         }
     }
 

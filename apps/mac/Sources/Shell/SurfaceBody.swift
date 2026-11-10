@@ -242,7 +242,7 @@ enum StatusBarPicks {
         do {
             try await store.setAgentSettings(agentID, settings)
         } catch {
-            scene.errorMessage = UserMessage.text(for: error)
+            scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 }

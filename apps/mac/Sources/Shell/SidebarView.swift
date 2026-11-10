@@ -525,7 +525,7 @@ struct SidebarView: View {
         let store = host.store
         Task {
             do { _ = try await store.applySidebar(ops) } catch {
-                scene.errorMessage = UserMessage.text(for: error)
+                scene.errorMessage = ErrorMessage.text(for: error)
             }
         }
     }
@@ -629,7 +629,7 @@ struct SidebarView: View {
             Button("Revoke Trust", role: .destructive) {
                 Task {
                     do { try await host.trust.revoke(section.id) } catch {
-                        scene.errorMessage = UserMessage.text(for: error)
+                        scene.errorMessage = ErrorMessage.text(for: error)
                     }
                 }
             }
@@ -659,7 +659,7 @@ struct SidebarView: View {
             set: { id in
                 Task {
                     do { try await store.setProjectDefaultAccount(project.id, accountID: id) } catch {
-                        scene.errorMessage = UserMessage.text(for: error)
+                        scene.errorMessage = ErrorMessage.text(for: error)
                     }
                 }
             }
@@ -735,7 +735,7 @@ struct SidebarView: View {
         return { decision in
             Task {
                 do { try await store.respondToPending(session: session, requestID: requestID, decision: decision) } catch {
-                    scene.errorMessage = UserMessage.text(for: error)
+                    scene.errorMessage = ErrorMessage.text(for: error)
                 }
             }
         }

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 private let restartStops =
     " Restarting the daemon stops them: terminals restart with a new shell and agents lose the turn in progress."

@@ -2,37 +2,8 @@ import Foundation
 import os
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import UserNotifications
-
-/// What a notification response asks for, read from its action id and userInfo. Pure, so it is tested without a centre.
-enum NotificationAction: Equatable, Sendable {
-    case open(NotificationClick)
-    case respond(host: HostRef, session: SessionID, agent: AgentID, request: String, allow: Bool)
-
-    static let approvalCategory = "approval"
-    static let allowIdentifier = "approval.allow"
-    static let denyIdentifier = "approval.deny"
-    static let agentKey = "agent"
-    static let requestKey = "request"
-
-    /// nil for a dismissal, an unknown action id, or a response missing what it needs.
-    init?(userInfo: [AnyHashable: Any], actionIdentifier: String) {
-        switch actionIdentifier {
-        case UNNotificationDefaultActionIdentifier:
-            guard let click = NotificationClick(userInfo: userInfo) else { return nil }
-            self = .open(click)
-        case Self.allowIdentifier, Self.denyIdentifier:
-            guard case .session(let target)? = NotificationClick(userInfo: userInfo),
-                  let agent = (userInfo[Self.agentKey] as? String).flatMap(AgentID.init(string:)),
-                  let request = userInfo[Self.requestKey] as? String, !request.isEmpty else { return nil }
-            self = .respond(
-                host: target.host, session: target.session, agent: agent, request: request,
-                allow: actionIdentifier == Self.allowIdentifier)
-        default:
-            return nil
-        }
-    }
-}
 
 /// The real notification centre, shared by every host's controller. Clicking a notification asks the app to show its
 /// host and session, or a pairing's prompt (`NotificationClick`).
@@ -173,15 +144,4 @@ extension UserNotificationCenter: UNUserNotificationCenterDelegate {
         case nil: break
         }
     }
-}
-
-/// Used under UI tests and hosted unit tests: no permission prompts, nothing posted.
-struct NullNotificationCenter: NotificationPosting {
-    func post(_ content: NotificationContent) async {}
-    func removeDelivered(host: HostRef, session: SessionID) async {}
-    func removeDelivered(identifiers: [String]) {}
-    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {}
-    func removeAllDelivered(host: HostRef) async {}
-    func postPairing(_ content: PairingNotificationContent) async {}
-    func removePairing(id: String) async {}
 }

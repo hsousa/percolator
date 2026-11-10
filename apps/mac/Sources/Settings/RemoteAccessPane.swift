@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorUI
 import SwiftUI
 
 /// Settings > Remote access for the picked host: the remote listener's section (`RemoteAccessSection`) on its own pane.

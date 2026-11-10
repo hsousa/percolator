@@ -117,6 +117,6 @@ import Testing
         #expect(form.errorMessage == "A branch with that name already exists.")
         #expect(!form.isForking && form.canFork)
         form.failed(ProtocolError(code: .forkPointNotFound, message: ""))
-        #expect(form.errorMessage == UserMessage.text(for: ProtocolError(code: .forkPointNotFound, message: "")))
+        #expect(form.errorMessage == ErrorMessage.text(for: ProtocolError(code: .forkPointNotFound, message: "")))
     }
 }

@@ -245,7 +245,7 @@ import Testing
         #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
         let model = SceneModel()
         let failure = await WorkspaceActions(store: store, scene: model).restore(Self.session.id)
-        #expect(failure == UserMessage.text(for: ProtocolError(code: .worktreeMissing, message: "gone")))
+        #expect(failure == ErrorMessage.text(for: ProtocolError(code: .worktreeMissing, message: "gone")))
         // Inline on Home, never the window's alert.
         #expect(model.errorMessage == nil)
         #expect(model.selectedSessionID == nil)
@@ -840,9 +840,9 @@ import Testing
     }
 
     @Test func errorsReadAsSentencesNotDebugDumps() {
-        let text = UserMessage.text(for: ProtocolError(code: .gitFailed, message: "boom"))
+        let text = ErrorMessage.text(for: ProtocolError(code: .gitFailed, message: "boom"))
         #expect(text == "Git failed. (boom)")
-        #expect(!UserMessage.text(for: ClientError.connectionClosed).contains("connectionClosed"))
+        #expect(!ErrorMessage.text(for: ClientError.connectionClosed).contains("connectionClosed"))
     }
 
     @Test func aDraggedFractionAppliesUntilTheDaemonAgrees() {
@@ -1050,7 +1050,7 @@ import Testing
         model.didCreate(created, prompt: prompt)
         #expect(model.selectedSessionID == created.session.id)
         #expect(model.state.draft(for: agent) == prompt)
-        #expect(model.startErrors[agent] == UserMessage.text(for: error))
+        #expect(model.startErrors[agent] == ErrorMessage.text(for: error))
         model.clearStartError(agent)
         #expect(model.startErrors[agent] == nil)
         // The draft stays until the person sends or edits it.
@@ -1065,7 +1065,7 @@ import Testing
         let (created, agent) = Self.created(promptError: error)
         model.didCreate(created, prompt: nil)
         #expect(model.state.draft(for: agent) == "")
-        #expect(model.startErrors[agent] == UserMessage.text(for: error))
+        #expect(model.startErrors[agent] == ErrorMessage.text(for: error))
         var noAgent = created
         noAgent.session.agents = []
         let other = SceneModel()
@@ -1119,7 +1119,7 @@ import Testing
         model.didCreate(created, prompt: "Fix it")
         model.startErrors[other] = "kept"
         let slot = model.startErrorSlot(for: agent)
-        #expect(slot.message == UserMessage.text(for: error))
+        #expect(slot.message == ErrorMessage.text(for: error))
         slot.onSent()
         #expect(model.startErrors[agent] == nil)
         #expect(model.startErrorSlot(for: agent).message == nil)

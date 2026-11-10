@@ -20,7 +20,7 @@
 4. Pushed stream: register the stream BEFORE the subscribe request (refused -> drop stream), `bufferingNewest(n)`, second follow of one session ends the first, unfollowed pushes ignored, `finishStreams` finishes all. Unsubscribe from an unstructured task.
 
 ## Recipe: new per-session model (`AgentSession`, `TerminalSession`, `DiffSession`, `FilesSession`, `PortsSession`, `SimulatorSession`, `BrowserTabModel`, `BrowserMediaSession`)
-- Shared via `*Registry(store:)` (`RefCountedSessions`; last release stops + unsubscribes; some no warm capacity); registries live in the app's host scope (Mac `HostScope`).
+- Shared via `*Registry(store:)` (`RefCountedSessions`; last release stops + unsubscribes; some no warm capacity); registries live in the app's host scope (PercolatorUI `HostScope`).
 - Take `topic: SessionTopic?`, hold via `TopicHold`: `join()` before each subscribe, `notSubscribed` -> `rejoin()` + backoff, `stop()` -> unsubscribe then `leave()` (root: never `sub` by hand). `DaemonStore` topic requests chained per session (`topicTails`); `followSession` counted. `joinsTopics: false` for stores on the local socket (This Mac, menu bar helper). `resendTopics` runs before a new link is exposed.
 - Run loop (`PortsSession`): follow -> phase `loading`/`live`/`reconnecting`/`.unavailable`. Subscribe `notFound`/`invalidRequest` -> `.unavailable`, no retry. Other failure/ended stream -> `.reconnecting` + `Backoff`; a stream that ended with no batch counts toward `maxQuietResubscribes` (3) before backoff, a batch resets it. Hold the model weakly in the loop.
 - Stale answers: generation/sequence counters (`readID`, `attachSeq`, per-folder); apply only if still newest.
@@ -30,7 +30,7 @@
 - `FileTreeModel`: one per Files tab instance. `selection` is a file only (folder/truncation row select = no-op). Truncation note row path is NUL-prefixed, never an entry. Reveal loads expanded children parents-first; a relisted shown folder reveals only children (never re-loads itself: no retry loop). Reads: `ClientError` is never shown (re-read on next `Change`); `readID` drops stale answers. `stop` never cancels spawned tasks (a folder load may be shared). View entry points `choose`/`chooseResult`/`toggleNow` use `Task.immediate`.
 
 ## Notifications (#177)
-- `follow(notifications:)` ONE stream registered before subscribe; `updateNotifications` keeps it (empty kinds unsubscribes). `DaemonStore.syncNotifications` runs after each `adopt` (before the connect-time remote refresh, on purpose) and on filter change, chained so newest wins; a filter already sent on this link isn't re-sent. `notificationEvents` has exactly ONE long-lived consumer (Mac `NotificationController`): two concurrent iterators crash; it must not retain the store. No client-side policy.
+- `follow(notifications:)` ONE stream registered before subscribe; `updateNotifications` keeps it (empty kinds unsubscribes). `DaemonStore.syncNotifications` runs after each `adopt` (before the connect-time remote refresh, on purpose) and on filter change, chained so newest wins; a filter already sent on this link isn't re-sent. `notificationEvents` has exactly ONE long-lived consumer (PercolatorUI `NotificationController`): two concurrent iterators crash; it must not retain the store. No client-side policy.
 
 ## Browser (#255, #319, #323, #344)
 - `DaemonStore` browser requests bracket the tab's session topic per call (counted). A tab model holds `SessionTopic` for the tab's lifetime (input/geometry add no sub/unsub). `linkGeneration` +1 per adopted link (a new link views no tab).
@@ -57,6 +57,9 @@
 - `AttachmentPreviews`: LRU 64 entries / 64 MiB, keyed (agent, id); `.missing`/`.tooLarge` cached, `.unavailable` not; `noteStored` drops that agent's `.missing`.
 - `ComposerAttachments.tokenRegex` = the one token rule (`[Image #n]`/`[File #n]`; PercolatorUI uses it). <=20 items; numbers only grow.
 - Image sizes (#271): `start(_:imageSize:)` measures an image at every preset on first run (`images`, off main), sends the preset's bytes; `resize(token,to:)` re-runs from the source (false once forgotten). `runs[token]` generation: a replaced/cancelled run writes nothing but still `leaveIfIdle()` (else the topic leaks). Default = `ImageSizePolicy.effective` (project `attachments.imageSize` over the client's). `Item.imageSize`/`sourceID` persist with the draft; `beginResize`/`endResize` (stale answer ignored, nil restores). `DaemonStore.deriveAttachment` holds the session topic per call.
+
+## App routing (ADR 0002)
+- `PendingRoutes`: app-wide one-shot selection (`HostSession`) + invitation link (bearer token: dropped after `invitationLifetime`, never persisted, never connects). `AppURLRoute` takes the app's scheme (never a package `#if DEBUG`). `SessionLease` releases to the registry it came from (survives a host scope swap).
 
 ## Slots
 - `SlotNotificationPolicy.finished`: caller MUST reset its baseline to nil when `SlotQueue.isLive` goes false (disconnect is not "finished"). `SlotQueue.snapshot` is `.empty` whenever not live.

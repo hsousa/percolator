@@ -494,7 +494,7 @@ final class SceneModel {
         selectedSessionID = created.session.id
         guard let error = created.promptError, let agent = created.session.coreAgentID else { return }
         if let prompt { seedDraft(prompt, for: agent) }
-        startErrors[agent] = UserMessage.text(for: error)
+        startErrors[agent] = ErrorMessage.text(for: error)
     }
 
     /// New Session's sheet for `project` made `created`: opened like a created session only while that sheet is still the

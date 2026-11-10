@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
@@ -179,7 +180,7 @@ import Testing
         _ = model.beginSave()
         let failure = error(.gitFailed, "boom")
         model.fail(failure)
-        #expect(model.errorMessage == UserMessage.text(for: failure))
+        #expect(model.errorMessage == ErrorMessage.text(for: failure))
     }
 
     @Test func editingClearsTheError() {

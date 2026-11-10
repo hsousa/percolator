@@ -171,7 +171,7 @@ final class SimulatorTabController {
         guard let device else { return }
         let report = hooks.report
         Task {
-            do { try await work(device) } catch { report(UserMessage.text(for: error)) }
+            do { try await work(device) } catch { report(ErrorMessage.text(for: error)) }
         }
     }
 
@@ -187,7 +187,7 @@ final class SimulatorTabController {
                 do {
                     try await device.boot(udid: udid)
                 } catch {
-                    report(UserMessage.text(for: error))
+                    report(ErrorMessage.text(for: error))
                     return
                 }
                 await setDevice(udid)
@@ -208,7 +208,7 @@ final class SimulatorTabController {
         do {
             shot = try await device.screenshot(attachTo: nil, imageSize: nil)
         } catch {
-            hooks.report(UserMessage.text(for: error))
+            hooks.report(ErrorMessage.text(for: error))
             return
         }
         var saved: URL?
@@ -216,7 +216,7 @@ final class SimulatorTabController {
             do {
                 saved = try screenshots.saveDirectly(shot.png, now: now())
             } catch {
-                hooks.report(UserMessage.text(for: error))
+                hooks.report(ErrorMessage.text(for: error))
                 return
             }
         }
@@ -265,7 +265,7 @@ final class SimulatorTabController {
                 $0.attach = .attached
             }
         } catch {
-            update(id) { $0.attach = .failed(UserMessage.text(for: error)) }
+            update(id) { $0.attach = .failed(ErrorMessage.text(for: error)) }
         }
     }
 
@@ -278,7 +278,7 @@ final class SimulatorTabController {
                 guard let url = try await screenshots.saveWithPanel(shown.savePNG, now: now()) else { return }
                 update(shown.id) { $0.savedURL = url }
             } catch {
-                hooks.report(UserMessage.text(for: error))
+                hooks.report(ErrorMessage.text(for: error))
             }
         }
     }
@@ -323,7 +323,7 @@ final class SimulatorTabController {
         } catch {
             update(id) {
                 $0.useFull = false
-                $0.fullState = .failed(UserMessage.text(for: error))
+                $0.fullState = .failed(ErrorMessage.text(for: error))
             }
         }
     }

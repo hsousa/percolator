@@ -115,7 +115,7 @@ final class DeviceRevokeFlow {
             errorMessage = String(localized: "\(device.name) was already removed.")
             try? await store.refreshRemote()
         } catch {
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
         }
     }
 }

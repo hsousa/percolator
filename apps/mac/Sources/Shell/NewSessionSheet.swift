@@ -295,7 +295,7 @@ struct NewSessionSheet: View {
                 onCreated(created, sent)
                 dismiss()
             } catch {
-                errorMessage = UserMessage.text(for: error)
+                errorMessage = ErrorMessage.text(for: error)
                 isCreating = false
             }
         }

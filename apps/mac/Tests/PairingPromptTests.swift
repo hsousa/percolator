@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -344,7 +345,7 @@ enum PairingFixtures {
         let model = rig.model()
         await model.approve()
         #expect(rig.decided.isEmpty)
-        #expect(model.errorMessage == UserMessage.text(for: P.failure))
+        #expect(model.errorMessage == ErrorMessage.text(for: P.failure))
         #expect(!model.isWorking)
         #expect(model.canAct(now: P.expires.addingTimeInterval(-10)))
     }
@@ -522,7 +523,7 @@ enum PairingFixtures {
         #expect(await F.eventually { model.pairingModel != nil })
         model.pairingModel?.markShown(at: .distantPast)
         await model.pairingModel?.approve()
-        #expect(model.pairingModel?.errorMessage == UserMessage.text(for: P.failure))
+        #expect(model.pairingModel?.errorMessage == ErrorMessage.text(for: P.failure))
         #expect(model.pairingPrompt == P.first)
         await model.hosts.stopAll()
     }

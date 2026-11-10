@@ -166,7 +166,7 @@ final class HostsPaneFlow {
                 return
             }
         } catch {
-            errorMessage = UserMessage.text(for: error)
+            errorMessage = ErrorMessage.text(for: error)
         }
     }
 }

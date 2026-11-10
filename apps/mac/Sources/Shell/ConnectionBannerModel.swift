@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// What `ConnectionBanner` shows for This Mac's connection: why the window may be stale or empty, and what the person
 /// can do about it. Pure: the banner renders it.

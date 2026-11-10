@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// The host chip of a remote host's browser tab (#259): the connection's current name; nothing for This Mac.
 enum BrowserHostChip {
@@ -119,7 +120,7 @@ final class BrowserSiteClearModel {
             try await action()
             notice = .cleared(site: site)
         } catch {
-            notice = .failed(UserMessage.text(for: error))
+            notice = .failed(ErrorMessage.text(for: error))
         }
     }
 

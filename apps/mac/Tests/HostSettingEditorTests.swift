@@ -1,4 +1,5 @@
 import PercolatorProtocol
+import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
@@ -44,7 +45,7 @@ import Testing
         recorder.failure = error
         let editor = editor(recorder)
         await editor.set(BuildQueuePaneModel.shimsKey, .bool(false), readOnly: false)
-        #expect(editor.errorMessage == UserMessage.text(for: error))
+        #expect(editor.errorMessage == ErrorMessage.text(for: error))
         #expect(editor.errorMessage?.isEmpty == false)
         #expect(editor.refreshToken == 1)
         // A later success leaves the unread alert alone.

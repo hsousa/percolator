@@ -65,7 +65,7 @@ struct SessionAccountMenu: View {
     private static func send(_ id: AccountID?, for sessionID: SessionID, restart: Bool, store: DaemonStore, scene: SceneModel) {
         Task {
             do { try await store.setSessionAccount(sessionID, accountID: id, restart: restart) } catch {
-                scene.errorMessage = UserMessage.text(for: error)
+                scene.errorMessage = ErrorMessage.text(for: error)
             }
         }
     }

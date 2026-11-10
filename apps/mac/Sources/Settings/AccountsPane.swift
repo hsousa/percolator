@@ -170,7 +170,7 @@ struct AccountsPane: View {
     private func setDefault(_ id: AccountID?, provider: ProviderID? = nil) {
         Task {
             do { try await host.store.setDefaultAccount(id, provider: provider) } catch {
-                errorMessage = UserMessage.text(for: error)
+                errorMessage = ErrorMessage.text(for: error)
             }
         }
     }
@@ -180,7 +180,7 @@ struct AccountsPane: View {
         guard AccountsPaneModel.canEdit(readOnly: readOnly) else { return }
         Task {
             do { try await host.store.renameAccount(id, label: label) } catch {
-                errorMessage = UserMessage.text(for: error)
+                errorMessage = ErrorMessage.text(for: error)
             }
         }
     }
@@ -188,7 +188,7 @@ struct AccountsPane: View {
     private func refresh(_ id: AccountID) {
         Task {
             do { try await host.store.refreshAccount(id) } catch {
-                errorMessage = UserMessage.text(for: error)
+                errorMessage = ErrorMessage.text(for: error)
             }
         }
     }
@@ -200,10 +200,10 @@ struct AccountsPane: View {
             do {
                 try await host.store.removeAccount(account.id, force: force)
             } catch {
-                if !force, let message = UserMessage.pinnedAccountRefusal(error) {
+                if !force, let message = ErrorMessage.pinnedAccountRefusal(error) {
                     pinnedRemoval = PinnedRemoval(account: account, message: message)
                 } else {
-                    errorMessage = UserMessage.text(for: error)
+                    errorMessage = ErrorMessage.text(for: error)
                 }
             }
         }

@@ -1,19 +1,11 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
-@testable import Percolator_Dev
 
 @Suite(.timeLimit(.minutes(1))) struct AppURLRouteTests {
     static let here = HostID(rawValue: "mac")
     static let session = SessionID(host: here, local: "3f2c-11")
-
-    @Test func theSchemeIsThisConfigurations() {
-        #if DEBUG
-        #expect(AppURLRoute.scheme == "percolator-dev")
-        #else
-        #expect(AppURLRoute.scheme == "percolator")
-        #endif
-    }
 
     @Test func aSessionURLRoundTrips() {
         let url = AppURLRoute.sessionURL(Self.session, scheme: "percolator-dev")
@@ -21,9 +13,10 @@ import Testing
         #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: "percolator-dev") == .session(Self.session))
     }
 
-    @Test func aRealSessionIDRoundTripsWithTheDefaultScheme() {
+    @Test func aRealSessionIDRoundTrips() {
         let id = SessionID(host: Self.here)
-        #expect(AppURLRoute.parse(AppURLRoute.sessionURL(id), localHost: Self.here) == .session(id))
+        let url = AppURLRoute.sessionURL(id, scheme: PairingLink.releaseScheme)
+        #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: PairingLink.releaseScheme) == .session(id))
     }
 
     @Test func beforeTheDaemonAnswersAnyHostIsTaken() {

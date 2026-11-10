@@ -387,9 +387,13 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if case .bottom = item { return Self.edgeInset }
         let width = width
         if let measured = cache.height(forID: item.id, version: versions[index], width: width) { return measured }
-        if let estimate = estimates.height(forID: item.id, version: versions[index], width: width) { return estimate }
-        let estimate = RowHeightEstimator.height(for: item, width: width)
-        estimates.store(estimate, forID: item.id, version: versions[index], width: width)
+        // Keyed by the width the content wraps at, so the widths the table passes through on its way to its frame (zero
+        // first: estimated at the conversation column) and any above the column share one estimate.
+        let contentWidth = RowHeightEstimator.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation))
+        if let estimate = estimates.height(forID: item.id, version: versions[index], width: contentWidth) { return estimate }
+        counters.estimates += 1
+        let estimate = RowHeightEstimator.height(for: item, contentWidth: contentWidth)
+        estimates.store(estimate, forID: item.id, version: versions[index], width: contentWidth)
         return estimate
     }
 
@@ -936,6 +940,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var heightAnimations = 0, lastHeightAnimationDuration = 0.0
         /// Rows a width pass told the table about.
         var widthNotedRows = 0
+        /// Height estimates computed (not served from the estimate cache).
+        var estimates = 0
     }
     var counters = Counters()
 

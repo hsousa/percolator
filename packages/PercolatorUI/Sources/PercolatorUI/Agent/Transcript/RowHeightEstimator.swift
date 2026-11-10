@@ -51,13 +51,22 @@ enum RowHeightEstimator {
 
     /// Top-level prompts, replies and queued prompts include the action strip (`messageStrip`): the estimator only sees top-level items.
     static func height(for item: TranscriptItem, width: Double) -> Double {
+        height(for: item, contentWidth: contentWidth(forColumn: width))
+    }
+
+    /// The width a row's content wraps at in a column `width` wide: every column at least as wide as the conversation
+    /// column gives the same one, so an estimate keyed by it survives those width changes.
+    static func contentWidth(forColumn width: Double) -> Double {
         // A cell's content is capped at the conversation column (`TranscriptCellContent`), its padding inside it.
         let usable = min(width.isFinite ? width : defaultWidth, Double(ContentWidth.conversation))
-        let content = max(usable - horizontalPadding, minimumWidth)
+        return max(usable - horizontalPadding, minimumWidth)
+    }
+
+    static func height(for item: TranscriptItem, contentWidth: Double) -> Double {
         switch item {
         case .loadEarlier: return loadEarlierHeight
         case .bottom: return bottomHeight
-        case .row(let row): return height(for: row, contentWidth: content)
+        case .row(let row): return height(for: row, contentWidth: contentWidth)
         }
     }
 
@@ -76,7 +85,7 @@ enum RowHeightEstimator {
         case .tool(let tool):
             if let entries = AnsweredQuestions.entries(for: tool) { return answeredQuestions(entries, contentWidth: contentWidth) }
             var height = toolLineHeight
-            if ToolSummary(tool).expandsByDefault { height += toolBody(tool) }
+            if ToolSummary.opensExpanded(tool) { height += toolBody(tool) }
             return height
         case .turn:
             return turnFooterHeight

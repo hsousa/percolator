@@ -138,6 +138,23 @@ public struct ToolSummary: Equatable, Sendable {
         expandsByDefault = expands
     }
 
+    /// `expandsByDefault` alone, without the rest of the summary: the height estimator asks it of every row on a
+    /// transcript's open (#456), so a large edit is ruled out by counting lines, never by diffing it.
+    static func opensExpanded(_ tool: ToolRow) -> Bool {
+        if let name = percolatorTool(tool) {
+            if browserTools.contains(name) { return name == "browser_screenshot" && tool.result?.images?.isEmpty == false }
+            if workspaceTools.contains(name) { return false }
+        }
+        switch tool.name {
+        case "Edit", "MultiEdit", "Write":
+            guard EditDiff.minimumLineCount(for: tool, cap: smallEditLineLimit + 1) <= smallEditLineLimit,
+                  let diff = EditDiff.lines(for: tool) else { return false }
+            return diff.count <= smallEditLineLimit
+        default:
+            return false
+        }
+    }
+
     /// The percolator MCP server's browser tools (#258, #318): Claude names them `mcp__percolator__<tool>`, Codex reports
     /// an `mcpToolCall` item with `server`/`tool`. Anything else (other servers, unknown tool names) is not one.
     private static let browserTools: Set<String> = [

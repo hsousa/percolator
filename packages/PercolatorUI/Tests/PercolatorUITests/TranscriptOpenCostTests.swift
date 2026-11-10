@@ -1,0 +1,55 @@
+import AppKit
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// Opening a transcript (a session switch builds a fresh table) costs the viewport, not the conversation (#456): rows are
+/// measured only around the viewport, and each row's height estimate is computed once, not again per width the table
+/// passes through on its way to its frame.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptOpenCostTests {
+    typealias Probe = TranscriptRenderTests.Probe
+    typealias Model = TranscriptRenderTests.Model
+
+    static func counters(_ probe: Probe) throws -> TranscriptTableCoordinator.Counters {
+        try #require(probe.coordinator).counters
+    }
+
+    @Test func openingALongTranscriptMeasuresNoMoreRowsThanAShortOne() throws {
+        let short = try Self.counters(Probe(Model(TranscriptOpenBenchmark.rows(turns: 2), hasMore: false)))
+        let long = try Self.counters(Probe(Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: true)))
+        #expect(long.measurements <= short.measurements + 2, "long \(long.measurements), short \(short.measurements)")
+        #expect(long.cellsMade <= short.cellsMade + 2, "long \(long.cellsMade), short \(short.cellsMade)")
+    }
+
+    @Test func openingEstimatesEachRowOnce() throws {
+        let rows = TranscriptOpenBenchmark.rows(turns: 40)
+        let probe = Probe(Model(rows, hasMore: true))
+        let estimates = try Self.counters(probe).estimates
+        // Every row plus Load earlier; the bottom spacer is never estimated.
+        #expect(estimates <= rows.count + 1, "\(estimates) estimates for \(rows.count) rows")
+    }
+
+    @Test func aWidthChangeAboveTheColumnKeepsTheEstimates() throws {
+        let model = Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: false)
+        let probe = Probe(model)
+        let before = try Self.counters(probe).estimates
+        model.width = ContentWidth.conversation + 40
+        probe.settle()
+        #expect(try Self.counters(probe).estimates == before)
+    }
+
+    @Test func aWidthChangeBelowTheColumnEstimatesAgain() throws {
+        let rows = TranscriptOpenBenchmark.rows(turns: 10)
+        let model = Model(rows, hasMore: false)
+        let probe = Probe(model)
+        let before = try Self.counters(probe).estimates
+        model.width = 500
+        probe.settle()
+        let after = try Self.counters(probe).estimates
+        // Rows measured at the new width need no estimate; the rest do.
+        #expect(after > before + rows.count / 2, "\(after - before) new estimates for \(rows.count) rows")
+        probe.expectPinnedAndDrawn()
+    }
+}

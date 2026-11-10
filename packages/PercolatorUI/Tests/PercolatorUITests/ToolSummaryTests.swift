@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -34,6 +35,37 @@ import Testing
         let big = String(repeating: "x\n", count: 30)
         let large = ToolSummary(Self.tool("Edit", ["file_path": .string("/a"), "old_string": .string(""), "new_string": .string(big)], result: "ok"))
         #expect(!large.expandsByDefault)
+    }
+
+    /// The estimator and the tool line ask only whether a row opens expanded (#456): same answer as the full summary,
+    /// for small and large edits, writes, multi-edits, malformed input and other tools.
+    @Test(arguments: [
+        tool("Edit", ["old_string": .string("a\nb"), "new_string": .string("a\nc\nd")]),
+        tool("Edit", ["old_string": .string(String(repeating: "x\n", count: 7)), "new_string": .string(String(repeating: "y\n", count: 7))]),
+        tool("Edit", ["old_string": .string(String(repeating: "x\n", count: 8)), "new_string": .string(String(repeating: "y\n", count: 8))]),
+        tool("Edit", ["old_string": .string(""), "new_string": .string(String(repeating: "x\n", count: 15))]),
+        tool("Edit", ["old_string": .string(""), "new_string": .string(String(repeating: "x\n", count: 14))]),
+        tool("Edit", ["old_string": .string(String(repeating: "same\n", count: 40)), "new_string": .string(String(repeating: "same\n", count: 40))]),
+        tool("Edit", ["new_string": .string("a")]),
+        tool("Write", ["content": .string("one\ntwo")]),
+        tool("Write", ["content": .string(String(repeating: "line\n", count: 300))]),
+        tool("Write", ["content": .number(3)]),
+        tool("MultiEdit", ["edits": .array([
+            .object(["old_string": .string("a"), "new_string": .string("b")]),
+            .object(["old_string": .string("c\nd"), "new_string": .string("e")]),
+        ])]),
+        tool("MultiEdit", ["edits": .array((0 ..< 9).map { _ in .object(["old_string": .string("a"), "new_string": .string("b")]) })]),
+        tool("MultiEdit", ["edits": .string("nope")]),
+        tool("Read", ["file_path": .string("/a")], result: String(repeating: "x\n", count: 400)),
+        tool("Bash", ["command": .string("ls")], result: "a"),
+        ToolRow(id: "s", name: "mcp__percolator__browser_screenshot", input: .object([:]), result: ToolResult(
+            toolUseID: "s", content: "", isError: false, truncated: false,
+            images: [ToolResultImage(mimeType: "image/png", data: Data([1]), width: 1, height: 1)]), children: []),
+        ToolRow(id: "s", name: "mcp__percolator__browser_screenshot", input: .object([:]), result: nil, children: []),
+        ToolRow(id: "w", name: "mcp__percolator__workspace_open", input: .object([:]), result: nil, children: []),
+    ])
+    func expandsByDefaultMatchesTheFullSummary(_ tool: ToolRow) {
+        #expect(ToolSummary.opensExpanded(tool) == ToolSummary(tool).expandsByDefault, "\(tool.name) \(tool.input)")
     }
 
     @Test func grepGlobAndUnknownToolsGetGenericTiles() {

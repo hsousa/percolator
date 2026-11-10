@@ -11,16 +11,16 @@ public struct ToolLine: View {
 
     public init(tool: ToolRow) {
         self.tool = tool
-        _localExpanded = State(initialValue: ToolSummary(tool).expandsByDefault)
+        _localExpanded = State(initialValue: ToolSummary.opensExpanded(tool))
     }
 
     private var expanded: Bool {
-        rowState?.isExpanded(tool.id, default: ToolSummary(tool).expandsByDefault) ?? localExpanded
+        rowState?.isExpanded(tool.id, default: ToolSummary.opensExpanded(tool)) ?? localExpanded
     }
 
     private func toggle() {
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
-            if let rowState { rowState.toggle(tool.id, default: ToolSummary(tool).expandsByDefault) } else { localExpanded.toggle() }
+            if let rowState { rowState.toggle(tool.id, default: ToolSummary.opensExpanded(tool)) } else { localExpanded.toggle() }
         }
     }
 

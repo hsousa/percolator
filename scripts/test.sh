@@ -86,7 +86,7 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   if [[ "$mode" == "--ui" && -z "${PERCOLATOR_UI_IN_VM:-}" ]]; then
     ui_lane=${PERCOLATOR_UI:-auto}
     if [[ "$ui_lane" == local && -z "${PERCOLATOR_ALLOW_LOCAL:-}" ]]; then
-      echo "test.sh: PERCOLATOR_UI=local takes over this Mac's screen; only the person decides that. Set PERCOLATOR_ALLOW_LOCAL=1 as well to run it (see AGENTS.md, UI-test run policy)." >&2
+      echo "test.sh: PERCOLATOR_UI=local takes over this Mac's screen; only the person decides that. Set PERCOLATOR_ALLOW_LOCAL=1 as well to run it (see apps/mac/UITests/AGENTS.md, run policy)." >&2
       exit 2
     fi
     tart=${TART:-tart}

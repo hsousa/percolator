@@ -1,13 +1,10 @@
 # Remote (daemon listener, pairing, invitations)
 
-Files: `RemoteListener`, `RemoteService`, `DeviceStore`, `HostKeyStore`, `PairingCoordinator`, `ConnectionLimiter`, `RemoteConfigWriter`, `RemoteConfigValidator`, `InterfaceLister`, `InvitationCoordinator`.
-
 ## Config / lifecycle
 - `remote {enabled, bind[], port}` global-only (repo layers ignored with an issue). Off by default; never binds all interfaces implicitly. Bind/host-key failure never stops the local daemon (shows in `remote.status`; first bind retries with backoff).
 - `remote.configure` (paired devices too; only present fields change): `RemoteConfigValidator` (bind = IP literals; port 1-65535; wildcard bind in any spelling incl. `::ffff:0.0.0.0` needs `allInterfaces`; enabling needs >=1 bind); `RemoteConfigWriter` writes global `config.json` as plain JSON 0600 (comments lost; unparseable file/non-object `remote` -> refused, untouched; serialized with `GlobalConfigWrites`); applied via `RemoteListener.reconfigure`. Disable or bind/port change closes remote connections (caller's included) and cancels the open invitation; paired devices kept. Host key created lazily on enable, kept when disabled.
 - `remote.invitationOnly` global-only: uninvited unknown device -> `notPaired`. `remote.interfaces` via `getifaddrs`.
 - `remote.status` event (`RemoteService.publishStatus`: serialized, skipped when equal) follows configure, invitation changes, pairing notices, listener snapshots, and `connectionsChanged()`. `RemoteStatus.invitation` holds the secret and goes to every connection (paired = full authority).
-- `remote/` dir 0700; secrets 0600 from creation (`PrivateFile`).
 
 ## Connection
 - WebSocket (upgrade with `Origin` refused) + Noise. Host key `<home>/remote/host.key`, never replaced (new key unpairs every device).
@@ -21,12 +18,11 @@ Files: `RemoteListener`, `RemoteService`, `DeviceStore`, `HostKeyStore`, `Pairin
 
 ## Pairing code (`PairingCode`, Protocol)
 - Initiator nonce commitment (`SHA256(n)` msg 1, `n` msg 3) stops offline grinding of the hash; each end derives the code from its own handshake hash. Client pins a first-contact host key only after the code matches (mismatch -> permanent `RemoteTrustError.pairingCodeMismatch`).
-- Still 20 bits online: a relay gets one 2^-20 guess per completed handshake; bounded by `ConnectionLimiter` and device hello timeout (#162). Invited pairing doesn't use the code.
+- Still 20 bits online (one 2^-20 guess per completed handshake; bounded by `ConnectionLimiter`, hello timeout, #162). Invited pairing skips the code.
 
 ## Invitations (`InvitationCoordinator`)
 - `invitation.create`/`cancel` (paired devices too); one open at a time, 5 min, single use, in memory; tombstones answer reused/expired links with `invitationUsed`/`invitationExpired`. `invitation.create` -> `remoteUnavailable` with no address or while a configure moving addresses is in progress.
 - Link `percolator://pair?…` (`percolator-dev` Debug); `PairingLink`, `InvitationProofs` in Protocol. Routes only from `InvitationURLs.build`; wildcard binds use `InterfaceLister.addresses()` of own family (seam `RemoteService(interfaceAddresses:)`).
-- Joiner checks the handshake host key against the link's before sending anything (no Hello until match); sends `Hello.invitation` = `HMAC(token, "percolator-invite/1" || handshakeHash)`. `DaemonServer.pendingPairing` checks it first: valid -> add device, normal welcome, pending slot unused; else `invitationInvalid`. Invitation from an already-known key ignored.
+- `remote/` dir 0700; secrets 0600 from creation (`PrivateFile`).
+- Client side: `RemoteConnector.reach`. Joiner checks the handshake host key against the link's before sending anything (no Hello until match); sends `Hello.invitation` = `HMAC(token, "percolator-invite/1" || handshakeHash)`. `DaemonServer.pendingPairing` checks it first: valid -> add device, normal welcome, pending slot unused; else `invitationInvalid`. Invitation from an already-known key ignored.
 - PSK (#176): joiner uses `Noise_XXpsk0` (`SecureTransport(invitation:)`, `InvitedHandshake`), keyed by `InvitationProofs.psk(token:)`. Msg 1 = 16-byte invitation id + 80 bytes = 96 (plain XX: 64); responder picks variant by length via `InvitationCoordinator.pskLookup(idBytes:)` (never consumes; expiry on service clock). Refused id gets one cleartext `.control` byte (1 expired, 2 used, 3 invalid; `SecureTransportError.invitationRefused`). Only the handshake's `invitationID` redeems: `Hello.invitation` on a plain handshake or other id = `invitationInvalid`, invitation stays open.
-- Client side (`RemoteConnector.reach`): `packages/PercolatorClient/AGENTS.md`.
-- Tests: `RemotePortTests`, `RemoteHostSettingsTests` (also remote `remote.configure` disabling remote), `RemoteSlotsTests`, `RemoteNotificationsTests`.

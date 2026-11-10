@@ -53,7 +53,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 ## 5. Verify
 
 - Iterating: the touched package, filtered (`scripts/test.sh <Package> --filter <X> 2>&1 | xcsift -f toon -E`).
-- Once at the end: every touched package, `scripts/build.sh` (zero warnings), `scripts/test.sh --mac` if `apps/mac` changed, `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the AGENTS.md policy.
+- Once at the end: every touched package, `scripts/build.sh` (zero warnings), `scripts/test.sh --mac` if `apps/mac` changed, `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
 - No claim of passing without output from a run after the last edit. Failing target: fix the root cause; a failure that reproduces before your change → bisect, own bug issue, no retry loop.
 
 ## 6. Review

@@ -197,7 +197,7 @@ targets:
     platform: macOS
     sources:
       - path: UITests
-        excludes: [.swiftlint.yml]
+        excludes: [.swiftlint.yml, AGENTS.md, CLAUDE.md]
     dependencies:
       - target: Percolator
       - package: PercolatorProtocol

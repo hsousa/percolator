@@ -8,4 +8,4 @@ Design: `docs/adr/0002-ios-client-architecture.md`. Skeleton: target, flavors, s
 - Flavors never share state and pair only with daemons of the same flavor: Debug `com.butitworks.percolator.ios.debug` + App Group `group.com.butitworks.percolator.ios.debug`; Release `com.butitworks.percolator.ios` + `group.com.butitworks.percolator.ios`.
 - Device identity + host registry in the App Group and a shared keychain access group from the first build, `ThisDeviceOnly` (a new Noise key unpairs every host). Every extension needs App Group + keychain-sharing entitlements and a matching App ID.
 - Layout: daemon-owned; read and presented adaptively (compact: one surface switcher over all tabs; regular: main + one side region; a foldable switches at runtime); changed only via `layout.apply`. No per-client layout on the daemon.
-- UI tests: root AGENTS.md UI-test policy, iOS lane.
+- UI-test lane: iOS simulator app against a Mac-hosted TestDaemon; never takes the screen: any agent/worktree may run it locally, queued via xcslot. Scoping/run-once rules as `apps/mac/UITests/AGENTS.md`.

@@ -127,6 +127,9 @@ class PageClient : public CefClient,
   // refuses about:blank for Agent; it is not a navigation anyone asked for).
   void AllowInitialBlank() { initial_blank_ = true; }
   void DetachObserver() { observer_ = nullptr; }
+  // Give the BrowserRegistry count back before OnBeforeClose (site.clear whose browser never appeared or never
+  // closed); once: OnBeforeClose then does not count it again.
+  void ReleaseRegistry();
   uint64_t blocked_resources() const { return blocked_resources_; }
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -227,6 +230,7 @@ class PageClient : public CefClient,
   std::atomic<uint64_t> blocked_resources_{0};
   EventSink* sink_;
   PageObserver* observer_;
+  bool registry_released_ = false;  // UI thread
   IMPLEMENT_REFCOUNTING(PageClient);
 };
 

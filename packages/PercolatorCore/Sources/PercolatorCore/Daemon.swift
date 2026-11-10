@@ -297,6 +297,11 @@ public final class Daemon: Sendable {
         let videoStreams = lanes.ids
         let browser = await BrowserService.make(store: store, hub: hub, home: paths.root, appURL: browserApp(), mediaIDs: videoStreams)
         let browserMedia = await browser.media
+        let portDiscovery = Self.makePorts(agents: agents, terminals: terminals)
+        let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
+        await Self.installBrowserApprovals(
+            on: browser, store: store, paths: paths, ports: portDiscovery,
+            notify: { [weak notifier] request in await notifier?.browserApprovalNotification(request: request) })
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
@@ -331,11 +336,10 @@ public final class Daemon: Sendable {
         self.gitStatus = gitStatusService
         self.slots = slots
         self.remote = remote
-        let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
         self.notifier = notifier
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
-            ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots, notifications: notifier,
+            ports: portDiscovery, slots: slots, notifications: notifier,
             remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, simulatorStates: simulatorStates,
             browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, toolTokens: toolTokens
         )
@@ -416,6 +420,20 @@ public final class Daemon: Sendable {
             Task { await hub.nudge() }
         }
         return (simulators, lanes, hub)
+    }
+
+    /// Per-site browser approval (#321): one grant store under the daemon's home, prompts published to every connection.
+    /// `notify` raises the host notification (`HostNotifier.browserApprovalNotification`); loopback lookup: `BrowserApprovals.discoveredLoopback(via:)`.
+    private static func installBrowserApprovals(
+        on browser: BrowserService, store: StateStore, paths: PercolatorPaths, ports: any PortSubscribing,
+        notify: @escaping BrowserApprovals.Notify
+    ) async {
+        let grants = BrowserGrantStore(url: paths.browserGrantsFile)
+        let approvals = BrowserApprovals(
+            store: grants, publish: { await store.publishNotice($0) }, notify: notify,
+            discoveredLoopback: BrowserApprovals.discoveredLoopback(via: ports)
+        )
+        await browser.setApprovals(approvals, grants: grants)
     }
 
     /// Port discovery (#257) over every session's process roots: its terminals' and agents' live processes.

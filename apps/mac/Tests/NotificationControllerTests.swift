@@ -65,13 +65,16 @@ final class FakeCenter: NotificationPosting, Sendable {
         /// The store's mirror: one session by default.
         var sessions: [SessionID: Session] = NotificationControllerTests.session()
         var marked: [SessionID] = []
+        /// Sessions with a pending browser approval in the store.
+        var siteSessions: Set<SessionID> = []
         /// What the controller handed the store's filter, in order.
         var filters: [Filter] = []
         @ObservationIgnored lazy var controller = NotificationController(
             center: center, host: host, hostName: { [unowned self] in hostName },
             projects: { [NotificationControllerTests.project] }, sessions: { [unowned self] in sessions },
             viewing: { [unowned self] in viewing }, kinds: { [unowned self] in kinds },
-            markSeen: { [unowned self] in marked.append($0) }
+            markSeen: { [unowned self] in marked.append($0) },
+            siteSessions: { [unowned self] in siteSessions }
         )
 
         struct Filter: Equatable {
@@ -861,6 +864,79 @@ final class FakeCenter: NotificationPosting, Sendable {
         let read = NotificationContent.readIdentifiers(host: .local, session: Self.id)
         #expect(read.contains(turn.identifier))
         #expect(read.contains(slot.identifier))
+    }
+
+    // MARK: Browser site approval notifications (#321)
+
+    static func siteApproval(site: String? = "example.com") -> SessionNotification {
+        SessionNotification(
+            sessionID: id, kind: .browserApproval, sessionName: "main", projectName: "demo", detail: nil, title: site)
+    }
+
+    @Test func aSiteApprovalAsksToAllowTheSiteAndNamesSessionAndProject() {
+        let content = NotificationContent.make(from: Self.siteApproval(), host: .local, hostName: nil)
+        #expect(content.title == "Allow example.com?")
+        #expect(content.body == "main · demo")
+        #expect(content.approval == nil)
+        #expect(content.categoryIdentifier == nil)
+        let remote = NotificationContent.make(from: Self.siteApproval(), host: Self.studio, hostName: "Studio")
+        #expect(remote.title == "Studio · Allow example.com?")
+        #expect(remote.body == "Studio · main · demo")
+    }
+
+    @Test func aSiteApprovalHasItsOwnIdentifierAndIsRemovedWhenTheSessionIsRead() {
+        let turn = NotificationContent.make(from: Self.notification(.finished), host: .local, hostName: nil)
+        let site = NotificationContent.make(from: Self.siteApproval(), host: .local, hostName: nil)
+        #expect(site.identifier == "local|h:s|site")
+        #expect(site.identifier != turn.identifier)
+        #expect(site.staleIdentifiers.isEmpty)
+        #expect(!turn.staleIdentifiers.contains(site.identifier))
+        #expect(NotificationContent.readIdentifiers(host: .local, session: Self.id).contains(site.identifier))
+    }
+
+    @Test func aSiteApprovalIsPostedAndLeavesADeliveredApprovalAlone() async {
+        let rig = Rig()
+        await rig.controller.receive(Self.siteApproval())
+        #expect(rig.center.posted.map(\.title) == ["Allow example.com?"])
+    }
+
+    @Test func aViewedSessionGetsNoSiteBanner() async {
+        let rig = Rig()
+        rig.viewing = [Self.id]
+        await rig.controller.receive(Self.siteApproval())
+        #expect(rig.center.posted.isEmpty)
+    }
+
+    @Test func theSiteBannerIsRetractedOnceTheSessionHasNoPendingApproval() async {
+        let rig = Rig()
+        rig.siteSessions = [Self.id]
+        await rig.controller.receive(Self.siteApproval())
+        rig.controller.sitesChanged([Self.id])
+        #expect(rig.center.removedIdentifiers.isEmpty)
+        rig.controller.sitesChanged([])
+        #expect(rig.center.removedIdentifiers == [["local|h:s|site"]])
+        // Once: a later empty snapshot has nothing left to retract.
+        rig.controller.sitesChanged([])
+        #expect(rig.center.removedIdentifiers.count == 1)
+    }
+
+    @Test func aBannerWhoseRequestTheMirrorNeverShowedStays() async {
+        let rig = Rig()
+        await rig.controller.receive(Self.siteApproval())
+        rig.controller.sitesChanged([])
+        #expect(rig.center.removedIdentifiers.isEmpty)
+        rig.controller.sitesChanged([Self.id])
+        rig.controller.sitesChanged([])
+        #expect(rig.center.removedIdentifiers == [["local|h:s|site"]])
+    }
+
+    @Test func aSecondPendingSiteKeepsTheBannerUntilBothAreGone() async {
+        let rig = Rig()
+        rig.siteSessions = [Self.id]
+        await rig.controller.receive(Self.siteApproval())
+        rig.controller.sitesChanged([Self.id])
+        rig.controller.sitesChanged([Self.id])
+        #expect(rig.center.removedIdentifiers.isEmpty)
     }
 
     // MARK: Terminal notifications (#194)

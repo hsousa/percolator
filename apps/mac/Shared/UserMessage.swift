@@ -84,6 +84,8 @@ enum UserMessage {
         case .simulatorNotAttached: String(localized: "The simulator isn't attached here any more. Open it again.")
         case .browserUnavailable: String(localized: "The browser isn't available on that host.")
         case .browserTaken: String(localized: "The person took control of this browser tab. Read the page again, then retry.")
+        case .siteDenied: String(localized: "This site is blocked for the project.")
+        case .approvalRequired: String(localized: "This site needs your approval before an agent can use it.")
         }
     }
 

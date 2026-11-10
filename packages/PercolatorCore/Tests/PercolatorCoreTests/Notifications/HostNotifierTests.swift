@@ -365,4 +365,39 @@ actor Collected {
         // And after stop, nothing to deliver to.
         await rig.notifier.terminalNotification(session: a, terminal: TerminalID(host: Self.host, local: "t"), title: nil, body: "after stop")
     }
+
+    private static func approval(_ session: String, site: String = "example.com") -> BrowserApprovalRequest {
+        BrowserApprovalRequest(id: "r-\(session)", sessionID: SessionID(host: host, local: session), project: "/p", site: site)
+    }
+
+    @Test func aBrowserApprovalGoesToSubscribersNotViewingTheSession() async {
+        let rig = await Rig([Self.session("a"), Self.session("b")])
+        let a = SessionID(host: Self.host, local: "a")
+        let viewing = Collected.pump(await rig.notifier.subscribe(kinds: [.browserApproval], viewing: [a]))
+        let away = Collected.pump(await rig.notifier.subscribe(kinds: [.browserApproval], viewing: []))
+        let sentinel = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))
+        await rig.notifier.browserApprovalNotification(request: Self.approval("a"))
+        await rig.notifier.browserApprovalNotification(request: Self.approval("b", site: "other.org"))
+        let expected = [
+            HostNotification(id: "n1", sessionID: a, kind: .browserApproval, title: "example.com"),
+            HostNotification(id: "n2", sessionID: SessionID(host: Self.host, local: "b"), kind: .browserApproval, title: "other.org"),
+        ]
+        #expect(await items(sentinel, count: 2) == expected)
+        #expect(await items(away, count: 2) == expected)
+        // The viewer only gets the session it is not showing.
+        #expect(await items(viewing, count: 1) == [expected[1]])
+        await rig.notifier.stop()
+    }
+
+    @Test func aBrowserApprovalRespectsKinds() async {
+        let rig = await Rig([Self.session("a")])
+        let without = Collected.pump(await rig.notifier.subscribe(kinds: Self.all.subtracting([.browserApproval]), viewing: []))
+        let empty = Collected.pump(await rig.notifier.subscribe(kinds: [], viewing: []))
+        let sentinel = Collected.pump(await rig.notifier.subscribe(kinds: [.browserApproval], viewing: []))
+        await rig.notifier.browserApprovalNotification(request: Self.approval("a"))
+        #expect(await items(sentinel, count: 1).count == 1)
+        #expect(await without.items.isEmpty)
+        #expect(await empty.items.isEmpty)
+        await rig.notifier.stop()
+    }
 }

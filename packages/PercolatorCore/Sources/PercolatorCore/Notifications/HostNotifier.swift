@@ -105,6 +105,13 @@ actor HostNotifier: NotificationSubscribing {
         deliver(HostNotification(id: makeID(), sessionID: session, kind: .terminal, terminalID: terminal, title: title, body: body))
     }
 
+    /// A browser site approval is waiting (#321): `.browserApproval` for the request's session, `title` = the site (a
+    /// daemon-validated host), no body. Same `kinds`/`viewing` delivery as the others (a connection showing the session
+    /// has the sheet); never touches the baseline.
+    func browserApprovalNotification(request: BrowserApprovalRequest) {
+        deliver(HostNotification(id: makeID(), sessionID: request.sessionID, kind: .browserApproval, title: request.site))
+    }
+
     private func remove(_ id: UUID) {
         subscribers[id] = nil
     }

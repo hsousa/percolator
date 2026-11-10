@@ -407,6 +407,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case browserUnavailable
         /// Added in 69 (#319): a person took the tab over since the agent's last call; re-read the page, then retry.
         case browserTaken
+        /// Added in 77 (#321): the person denied this site for the project (or answered deny); the agent must not retry it.
+        case siteDenied
+        /// Added in 77 (#321): the site needs the person's approval and none could be asked (no viewing client) or it timed out.
+        case approvalRequired
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

@@ -30,6 +30,8 @@ final class AppModel {
     }
     /// The tab the Settings window shows (the host popover's "Manage" asks for Hosts).
     var settingsTab: SettingsTab = .accounts
+    /// The project (canonical path) Settings > Browser sites showed last, per host (in memory).
+    var browserSitesProject: [HostRef: String] = [:]
     /// The host the active main window shows (`RootView` reports it while its window is active): the Settings host
     /// picker starts there when nothing was picked yet.
     var mainWindowHost: HostRef?
@@ -712,7 +714,7 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable {
-    case general, hosts, accounts, devices, remoteAccess, buildQueue, sessionNaming
+    case general, hosts, accounts, devices, remoteAccess, buildQueue, sessionNaming, browserSites
 }
 
 /// Which host and session each window is showing, shared with the notification controllers (which are built before

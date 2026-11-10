@@ -29,6 +29,18 @@ import PercolatorProtocol
         NotificationEvent.map(event, sessions: Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) }), projects: projects)
     }
 
+    @Test func aBrowserApprovalMapsWithTheSiteAsTitleAndTheMirrorsNames() {
+        let session = Self.session()
+        let note = HostNotification(id: "n1", sessionID: session.id, kind: .browserApproval, title: "example.com")
+        #expect(map(note, [session]) == SessionNotification(
+            sessionID: session.id, kind: .browserApproval, sessionName: "main", projectName: "demo", detail: nil, title: "example.com"))
+    }
+
+    @Test func aBrowserApprovalForAnUnknownSessionMapsToNil() {
+        let note = HostNotification(id: "n1", sessionID: SessionID(host: Self.host, local: "gone"), kind: .browserApproval, title: "example.com")
+        #expect(map(note, [Self.session()]) == nil)
+    }
+
     @Test func anUnknownSessionMapsToNil() {
         #expect(map(Self.event(.finished, session: "gone"), [Self.session()]) == nil)
     }

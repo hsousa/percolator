@@ -60,6 +60,11 @@ public enum Request: Sendable, Equatable {
     case browserMediaDetach(BrowserMediaDetachParams)
     /// `browser.cdp`: one CDP call of an agent's browser tool (#318, 76); answers `.browserCdp`. Tool connections only.
     case browserCdp(BrowserCdpParams)
+    /// Per-project browser site approval (#321, 77): `browserSites.list` answers `.browserSiteGrants`, the rest `.accepted`.
+    case browserSitesList(BrowserSitesProject)
+    case browserSitesRevoke(BrowserSitesRevokeParams)
+    case browserSitesAnswer(BrowserSitesAnswerParams)
+    case browserSitesClear(BrowserSitesClearParams)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -224,6 +229,10 @@ public enum Request: Sendable, Equatable {
         case .browserMediaAttach: "browser.media.attach"
         case .browserMediaDetach: "browser.media.detach"
         case .browserCdp: "browser.cdp"
+        case .browserSitesList: "browserSites.list"
+        case .browserSitesRevoke: "browserSites.revoke"
+        case .browserSitesAnswer: "browserSites.answer"
+        case .browserSitesClear: "browserSites.clear"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -350,6 +359,10 @@ public enum Request: Sendable, Equatable {
         case .browserMediaAttach(let params): try container.encode(params, forKey: key)
         case .browserMediaDetach(let params): try container.encode(params, forKey: key)
         case .browserCdp(let params): try container.encode(params, forKey: key)
+        case .browserSitesList(let params): try container.encode(params, forKey: key)
+        case .browserSitesRevoke(let params): try container.encode(params, forKey: key)
+        case .browserSitesAnswer(let params): try container.encode(params, forKey: key)
+        case .browserSitesClear(let params): try container.encode(params, forKey: key)
         case .browserGeometry(let params): try container.encode(params, forKey: key)
         case .browserInput(let params): try container.encode(params, forKey: key)
         case .browserZoom(let params): try container.encode(params, forKey: key)
@@ -467,6 +480,10 @@ public enum Request: Sendable, Equatable {
         case "browser.media.attach": .browserMediaAttach(try container.decode(BrowserMediaAttachParams.self, forKey: key))
         case "browser.media.detach": .browserMediaDetach(try container.decode(BrowserMediaDetachParams.self, forKey: key))
         case "browser.cdp": .browserCdp(try container.decode(BrowserCdpParams.self, forKey: key))
+        case "browserSites.list": .browserSitesList(try container.decode(BrowserSitesProject.self, forKey: key))
+        case "browserSites.revoke": .browserSitesRevoke(try container.decode(BrowserSitesRevokeParams.self, forKey: key))
+        case "browserSites.answer": .browserSitesAnswer(try container.decode(BrowserSitesAnswerParams.self, forKey: key))
+        case "browserSites.clear": .browserSitesClear(try container.decode(BrowserSitesClearParams.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
@@ -613,6 +630,8 @@ public enum Response: Sendable, Equatable {
     case browserSelection(BrowserSelection)
     /// `browser.cdp`'s answer (#318, 76).
     case browserCdp(BrowserCdpResult)
+    /// `browserSites.list`'s answer: the project's grants (#321, 77).
+    case browserSiteGrants(BrowserSiteGrantList)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -688,6 +707,7 @@ public enum Response: Sendable, Equatable {
         case .browserMedia(let value): try put("browserMedia", value)
         case .browserSelection(let value): try put("browserSelection", value)
         case .browserCdp(let value): try put("browserCdp", value)
+        case .browserSiteGrants(let value): try put("browserSiteGrants", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -749,6 +769,7 @@ public enum Response: Sendable, Equatable {
         case "browserMedia": .browserMedia(try container.decode(BrowserMediaAttached.self, forKey: key))
         case "browserSelection": .browserSelection(try container.decode(BrowserSelection.self, forKey: key))
         case "browserCdp": .browserCdp(try container.decode(BrowserCdpResult.self, forKey: key))
+        case "browserSiteGrants": .browserSiteGrants(try container.decode(BrowserSiteGrantList.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
@@ -826,6 +847,10 @@ public enum Event: Sendable, Equatable {
     /// The browser host's cursor, caret or unhandled command-key for one tab's viewer. Carries no state; local, non-tool
     /// connections only. Added in 71 (#323).
     case browserViewer(BrowserViewerEvent)
+    /// An agent's browser tool needs the person's approval for a site; shown until `browserApprovalResolved`. Added in 77 (#321).
+    case browserApprovalRequested(BrowserApprovalRequest)
+    /// The approval with this request id was answered, cancelled or timed out; clients drop it. Added in 77 (#321).
+    case browserApprovalResolved(String)
 
     public var name: String {
         switch self {
@@ -851,6 +876,8 @@ public enum Event: Sendable, Equatable {
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
         case .browserViewer: "browser.viewer"
+        case .browserApprovalRequested: "browser.approval"
+        case .browserApprovalResolved: "browser.approval.resolved"
         }
     }
 
@@ -879,6 +906,8 @@ public enum Event: Sendable, Equatable {
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         case .browserTabState(let state): try container.encode(state, forKey: key)
         case .browserViewer(let event): try container.encode(event, forKey: key)
+        case .browserApprovalRequested(let request): try container.encode(request, forKey: key)
+        case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
         }
     }
 
@@ -906,6 +935,8 @@ public enum Event: Sendable, Equatable {
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))
         case "browser.viewer": .browserViewer(try container.decode(BrowserViewerEvent.self, forKey: key))
+        case "browser.approval": .browserApprovalRequested(try container.decode(BrowserApprovalRequest.self, forKey: key))
+        case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

@@ -19,6 +19,9 @@ public protocol RequestHandling: Sendable {
     /// that doesn't know scopes can't enforce one). Like `isRemote`, a handler wrapping another must implement this and
     /// forward `scope`, or a scoped requester reaches the inner handler unscoped.
     func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?) async -> Response
+    /// Events a connection that just said hello needs to catch up on, sent to it alone before the live stream (pending
+    /// browser approvals, #321). Taken after the welcome snapshot, so an end the snapshot reflects isn't replayed.
+    func pendingNotices(scope: ToolScope?) async -> [Event]
     /// The connection ended; every request it sent has returned.
     func connectionEnded(_ connection: UUID) async
 }
@@ -32,6 +35,7 @@ extension RequestHandling {
         guard scope == nil else { return .failure(ToolScope.denied(request)) }
         return await handle(request, connection: connection, isRemote: isRemote)
     }
+    public func pendingNotices(scope: ToolScope?) async -> [Event] { [] }
     public func connectionEnded(_ connection: UUID) async {}
 }
 
@@ -109,6 +113,11 @@ public struct RequestHandler: RequestHandling {
         return await route(request, connection: connection, isRemote: isRemote, isTool: scope != nil)
     }
 
+    public func pendingNotices(scope: ToolScope?) async -> [Event] {
+        guard scope == nil, let browser else { return [] }
+        return await browser.pendingApprovals().map { .browserApprovalRequested($0) }
+    }
+
     public func connectionEnded(_ connection: UUID) async {
         await accounts?.connectionEnded(connection)
         await simulators?.connectionEnded(connection)
@@ -154,6 +163,8 @@ public struct RequestHandler: RequestHandling {
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
                 .browserMediaAttach, .browserMediaDetach, .browserCdp:
                 return try await handleBrowser(request, isTool: isTool, connection: connection, isRemote: isRemote)
+            case .browserSitesList, .browserSitesRevoke, .browserSitesAnswer, .browserSitesClear:
+                return try await handleBrowserSites(request, isTool: isTool)
             case .agentPrompt(let params):
                 try await manager.prompt(params)
                 return .accepted
@@ -479,6 +490,8 @@ public struct RequestHandler: RequestHandling {
     private func handleBrowser(_ request: Request, isTool: Bool, connection: UUID?, isRemote: Bool) async throws -> Response {
         switch request {
         case .browserOpen(let params):
+            // An agent's URL is gated like any navigation (the person's `browser.open` never is).
+            if isTool { try await browser?.authorizeAgentOpen(session: params.sessionID, url: params.url) }
             return .browserTab(try await manager.openBrowser(params))
         case .browserUpdate(let params):
             try await manager.updateBrowser(params)
@@ -486,6 +499,33 @@ public struct RequestHandler: RequestHandling {
         default:
             return try await handleBrowserLive(request, isTool: isTool, connection: connection, isRemote: isRemote)
         }
+    }
+
+    /// `browserSites.*` (#321): the person's list/revoke/answer. A tool scope never reaches them (the allowlist denies them
+    /// first; this is the second line).
+    private func handleBrowserSites(_ request: Request, isTool: Bool) async throws -> Response {
+        guard !isTool else { return .failure(Self.personOnly(request)) }
+        guard let browser else { return .failure(BrowserService.unavailable) }
+        switch request {
+        case .browserSitesList(let params):
+            return .browserSiteGrants(await browser.listGrants(project: params.project))
+        case .browserSitesRevoke(let params):
+            await browser.revokeGrant(project: params.project, site: params.site)
+            return .accepted
+        case .browserSitesAnswer(let params):
+            try await browser.answerApproval(params)
+            return .accepted
+        case .browserSitesClear(let params):
+            try await browser.clearSiteData(project: params.project, site: params.site)
+            return .accepted
+        default:
+            return .failure(Self.personOnly(request))
+        }
+    }
+
+    /// #321: site approval is the person's (a tool scope is the agent being approved).
+    static func personOnly(_ request: Request) -> ProtocolError {
+        ProtocolError(code: .invalidRequest, message: "\(request.method) is for the person")
     }
 
     /// #318: `browser.cdp` is for an agent's browser tools (a tool-scoped connection); every other connection is refused.

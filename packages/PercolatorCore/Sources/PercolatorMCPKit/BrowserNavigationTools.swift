@@ -9,26 +9,31 @@ import PercolatorProtocol
 /// report the error page's URL or time out (live behaviour unverified).
 enum BrowserNavigationTools {
     static let loadTimeout: Duration = .seconds(15)
+    /// The whole tool call, from its start: under the 60 s MCP client tool timeout (Codex ignores cancellation, so a call past it
+    /// still navigates while the agent sees a timeout) with `BrowserApprovals.defaultTimeout` (30 s) for the one prompt a call may
+    /// hold: the navigate request's own site check. Everything after it (the load polls) gives up at this deadline.
+    static let toolDeadline: Duration = .seconds(50)
     static let all: [ToolDefinition] = make(clock: ContinuousClock())
 
     static func make(
-        clock: any Clock<Duration>, timeout: Duration = loadTimeout, interval: Duration = BrowserPageTools.pollInterval
+        clock: any Clock<Duration>, timeout: Duration = loadTimeout, interval: Duration = BrowserPageTools.pollInterval,
+        deadline: Duration = toolDeadline
     ) -> [ToolDefinition] {
         [
-            navigate(clock: clock, timeout: timeout, interval: interval),
-            history(.back, clock: clock, timeout: timeout, interval: interval),
-            history(.forward, clock: clock, timeout: timeout, interval: interval),
+            navigate(clock: clock, timeout: timeout, interval: interval, deadline: deadline),
+            history(.back, clock: clock, timeout: timeout, interval: interval, deadline: deadline),
+            history(.forward, clock: clock, timeout: timeout, interval: interval, deadline: deadline),
             screenshot,
         ]
     }
 
-    static func navigate(clock: any Clock<Duration>, timeout: Duration, interval: Duration) -> ToolDefinition {
+    static func navigate(clock: any Clock<Duration>, timeout: Duration, interval: Duration, deadline: Duration = toolDeadline) -> ToolDefinition {
         ToolDefinition(
             name: "browser_navigate",
             description: """
                 Load an http or https address in a browser tab of this Percolator session (replacing its page) and wait \
                 until it has loaded (up to 15 s). Old refs are gone afterwards: browser_snapshot again. Not repeated if \
-                the connection drops.
+                the connection drops. A site the person has not approved yet needs their answer in Percolator first.
                 """,
             inputSchema: SimulatorTools.schema([
                 "tab": BrowserTools.tabProperty,
@@ -39,13 +44,17 @@ enum BrowserNavigationTools {
             let tab = try BrowserTools.tabID(try args.string("tab"))
             let url = try args.string("url")
             guard !url.allSatisfy(\.isWhitespace), url.utf8.count <= 8192 else { throw ToolError("url must be an http or https address") }
-            try await BrowserPage.mark(context, tab: tab)
-            try await context.navigateBrowser(tab: tab, url: url)
-            return try await loaded(context, tab: tab, verb: "Loaded the page.", clock: clock, timeout: timeout, interval: interval)
+            return try await run(
+                context, tab: tab, verb: "Loaded the page.", clock: clock, timeout: timeout, interval: interval, deadline: deadline,
+                unchangedNote: "No new document loaded (a same-page navigation, or none happened).",
+                oldURL: { try await context.browserTabs().first { $0.id == tab }?.url },
+                send: { try await context.navigateBrowser(tab: tab, url: url) })
         }
     }
 
-    static func history(_ step: BrowserHistoryStep, clock: any Clock<Duration>, timeout: Duration, interval: Duration) -> ToolDefinition {
+    static func history(
+        _ step: BrowserHistoryStep, clock: any Clock<Duration>, timeout: Duration, interval: Duration, deadline: Duration = toolDeadline
+    ) -> ToolDefinition {
         let back = step == .back
         return ToolDefinition(
             name: back ? "browser_back" : "browser_forward",
@@ -58,29 +67,95 @@ enum BrowserNavigationTools {
                 throw ToolError("No browser tab \(tab) in this session: browser_list lists them.")
             }
             // `canGoBack`/`canGoForward` are an event-fed cache that can be stale right after a navigation: never a reason to refuse.
-            try await BrowserPage.mark(context, tab: tab)
-            try await context.browserHistory(tab: tab, step: step)
             let direction = back ? "back" : "forward"
-            return try await loaded(
+            return try await run(
                 context, tab: tab, verb: back ? "Went back." : "Went forward.", clock: clock, timeout: timeout, interval: interval,
-                unchangedNote: "No new document loaded: the tab may have no page to go \(direction) to (or the step stayed on the same page).")
+                deadline: deadline,
+                unchangedNote: "No new document loaded: the tab may have no page to go \(direction) to (or the step stayed on the same page).",
+                oldURL: { try await context.browserTabs().first { $0.id == tab }?.url },
+                send: { try await context.browserHistory(tab: tab, step: step) })
         }
     }
 
+    /// One navigation: mark the current page, `send` the wire op, wait for the new document, all inside `deadline` from now.
+    /// The mark is a cdp on the CURRENT page, which the daemon gates on that page's site: a gate refusal there (denied,
+    /// approval needed, too many prompts) must neither fail the call nor ask about the old site, so it means "no mark"; the new
+    /// document is then told apart by an address that changed from `oldURL` (a same-address reload waits out the timeout). The
+    /// `send` request itself is gated on the target. A tool call holds at most that one prompt.
+    static func run<C: Clock<Duration>>(
+        _ context: any ToolContext, tab: BrowserTabID, verb: String, clock: C, timeout: Duration, interval: Duration, deadline: Duration,
+        unchangedNote: String, oldURL: @escaping @Sendable () async throws -> String?, send: @escaping @Sendable () async throws -> Void
+    ) async throws -> ToolResult {
+        let limit = clock.now.advanced(by: deadline)
+        // The whole call races one watcher on `limit`: whatever is running (a prompt wait in `send`, a slow read) is cancelled
+        // when it fires, and the call ends with `deadlineLine`. The body wins otherwise and the watcher is cancelled.
+        return try await withThrowingTaskGroup(of: ToolResult.self) { group in
+            group.addTask {
+                var unmarkedURL: String??
+                do {
+                    try await BrowserPage.mark(context, tab: tab)
+                } catch let error as ToolError where error.gate != nil {
+                    unmarkedURL = .some(try? await oldURL())
+                }
+                try await send()
+                return try await loaded(
+                    context, tab: tab, verb: verb, clock: clock, timeout: timeout, interval: interval, unchangedNote: unchangedNote,
+                    limit: limit, unmarked: unmarkedURL)
+            }
+            group.addTask {
+                let left = clock.now.duration(to: limit)
+                if left > .zero { try await clock.sleep(for: left) }
+                return ToolResult(text: deadlineLine)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
+        }
+    }
+
+    /// What the agent reads when a site gate refusal reached the load polls: the page moved to a site the person has not allowed.
+    static func redirectLine(_ gate: ToolError.SiteGate) -> String {
+        switch gate {
+        case .approvalRequired(let site?):
+            "The page redirected to \(BrowserPage.safeLine(site)); approve it in Percolator, then call browser_snapshot."
+        case .denied(let site?):
+            "The page redirected to \(BrowserPage.safeLine(site)), which is blocked for this project; ask the user to allow it in Percolator, then call browser_snapshot."
+        case .approvalRequired(nil), .denied(nil):
+            "The page redirected to a site that needs approval; approve it in Percolator, then call browser_snapshot."
+        case .tooManyPending:
+            "The page redirected to a site that needs approval, and too many approvals are pending; answer or dismiss them in Percolator, then call browser_snapshot."
+        }
+    }
+
+    static let deadlineLine = "Stopped waiting before the page finished loading. If it redirected to a site that needs approval, approve it in Percolator, then call browser_snapshot."
+
     /// Polls until a new document has loaded; at the timeout a complete page (no new document: same-page navigation) is
     /// fine, one still loading is an error. Bounded by the poll count and by a deadline on `clock` (slow reads eat into the
-    /// timeout instead of stretching it).
+    /// timeout instead of stretching it), and by `limit` (the whole tool call; `run` cancels whatever still runs then and ends the call with
+    /// `deadlineLine`); a read the daemon's site gate refuses (a redirect to a site not allowed) ends it with
+    /// `redirectLine`, never an error and never the old page. `unmarked` (the old address, nil = unknown) = no mark was made:
+    /// only a changed address counts as a new document.
     static func loaded<C: Clock<Duration>>(
         _ context: any ToolContext, tab: BrowserTabID, verb: String, clock: C, timeout: Duration, interval: Duration,
-        unchangedNote: String = "No new document loaded (a same-page navigation, or none happened)."
+        unchangedNote: String = "No new document loaded (a same-page navigation, or none happened).",
+        limit: C.Instant? = nil, unmarked: String?? = nil
     ) async throws -> ToolResult {
         let sleeps = max(1, Int((timeout / interval).rounded(.up)))
-        let deadline = clock.now.advanced(by: timeout)
+        let limit = limit ?? clock.now.advanced(by: timeout)
+        let deadline = min(clock.now.advanced(by: timeout), limit)
         var last: JSONValue?
         for attempt in 0...sleeps {
-            if let state = try await BrowserPage.state(context, tab: tab) {
+            let state: JSONValue?
+            do {
+                state = try await BrowserPage.state(context, tab: tab)
+            } catch let error as ToolError {
+                if let gate = error.gate { return ToolResult(text: redirectLine(gate)) }
+                throw error
+            }
+            if let state {
                 last = state
-                if state["fresh"]?.boolValue == true, state["ready"]?.stringValue == "complete" {
+                let changed = unmarked.map { old in old == nil || state["url"]?.stringValue != old } ?? true
+                if state["fresh"]?.boolValue == true, changed, state["ready"]?.stringValue == "complete" {
                     return ToolResult(text: BrowserPage.loadedText(verb, state))
                 }
             }
@@ -88,6 +163,7 @@ enum BrowserNavigationTools {
             if attempt == sleeps || left <= .zero { break }
             try await clock.sleep(for: min(interval, left))
         }
+        if limit <= clock.now { return ToolResult(text: deadlineLine) }
         if let last, last["ready"]?.stringValue == "complete" {
             return ToolResult(text: BrowserPage.loadedText(verb, last, note: unchangedNote))
         }

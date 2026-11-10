@@ -593,6 +593,9 @@ public final class DaemonServer: @unchecked Sendable {
                             response = .welcome(welcome)
                         }
                         if kind.isRemote || scope != nil { response = Self.withoutBrowserContext(response) }
+                        // After the welcome's watermark: an end the snapshot reflects is never replayed as pending (#321).
+                        var catchUp: [Event] = []
+                        if case .welcome = response { catchUp = await handler.pendingNotices(scope: scope) }
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
@@ -600,6 +603,15 @@ public final class DaemonServer: @unchecked Sendable {
                             onWelcome()
                             let tokens = served.toolTokens
                             forwarding = Task {
+                                // To this connection alone, before the live stream (it dedupes a repeat by id).
+                                for event in catchUp {
+                                    do {
+                                        try await connection.send(Envelope.event(SequencedEvent(seq: welcome.seq, event: event)).frame())
+                                    } catch {
+                                        connection.cancel()
+                                        return
+                                    }
+                                }
                                 for await event in subscription where event.seq > welcome.seq {
                                     // The stopping notice is for people at the host only.
                                     if kind.isRemote, Self.isLocalOnly(event.event) { continue }

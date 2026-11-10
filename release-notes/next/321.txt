@@ -1,0 +1,1 @@
+NEW mac: Browser sites: agents ask before acting on a new site; manage grants in Settings > Browser sites. (#321)

@@ -28,6 +28,11 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - Host settings: `HostSettingValue` is an object with exactly one of `bool/int/string/strings/unset` (`unset` must be `true`). Key allowlist enforced by the daemon (Core `Config/AGENTS.md`). `Snapshot.hostSettings` malformed -> nil, never fails welcome. Pool budgets are not in it.
 - `PromptExcerpt.make`, `LiveWork`, `PercolatorHome`, `TintHex` are shared here so clients and daemon agree.
 
+## Browser site approval (77, #321, `BrowserSites.swift`)
+- `browserSites.list{project}` -> `.browserSiteGrants{grants:[{site, decision allow|deny}], persisted: Bool?}` (false = grants file unusable, decisions last the daemon run; nil/malformed = persisted); `browserSites.revoke|clear{project, site}`; `browserSites.answer{requestID, answer allow|allowOnce|deny}` (unknown answer fails decode) -> `.accepted`; unknown/answered id `notFound`. Errors `siteDenied`, `approvalRequired` (messages carry the site name only).
+- Events `browser.approval` (`BrowserApprovalRequest{id, sessionID, tabID?, project, site, url?, firstGrant}`; `url` scheme+host+port+path cut at 512 B, > `maxURLBytes` 2048 decodes nil; `firstGrant` missing = false) and `browser.approval.resolved` (id string). `NotificationKind.browserApproval`.
+- All four methods and both events are NOT `isLocalOnly` (remote connections get the events; no topic filter); `browserSites.*` are person-only (tool scope `invalidRequest`). `clear` wipes cookies/storage of the site in the shared profile for every project (`project` informational, grants untouched) via host op `site.clear`. Pinned `[77]` in `WireSurfaceTests`; `BrowserSitesWireTests`.
+
 ## Simulator
 
 - Ids are UDIDs, host from `sessionID`. Errors: `simulatorUnavailable`, `workerFuse`, `simulatorNotAttached` (connection holds no hold on the udid; re-attach + retry recovers; `percolator-mcp` matches the code, never the text).

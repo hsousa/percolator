@@ -52,6 +52,7 @@
 #include "policy.h"
 #include "rate_limiter.h"
 #include "remote_input.h"
+#include "site_clear.h"
 #import "shadow_window.h"
 #import "select_hook.h"
 #import "window_guard.h"
@@ -494,6 +495,27 @@ void SelectPopupEnded(id runner, HoldExit why);
 bool IsHostTabWindow(NSWindow* window);
 NSPoint ParkedOriginFor(NSSize size);
 
+// A tab's window: borderless, invisible, unreachable, ordered back only (see the AGENTS.md notes on PBHShadowWindow).
+PBHShadowWindow* MakeParkedWindow(NSPoint parked, double w, double h) {
+  PBHShadowWindow* win = [[PBHShadowWindow alloc] initWithContentRect:NSMakeRect(parked.x, parked.y, w, h)
+                                                            styleMask:NSWindowStyleMaskBorderless
+                                                              backing:NSBackingStoreBuffered
+                                                                defer:NO];
+  win.releasedWhenClosed = NO;
+  win.alphaValue = 0;
+  win.ignoresMouseEvents = YES;
+  win.hasShadow = NO;
+  win.opaque = NO;
+  win.sharingType = NSWindowSharingNone;
+  win.excludedFromWindowsMenu = YES;
+  [win setAccessibilityElement:NO];
+  win.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
+                           NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllSpaces;
+  win.contentView.wantsLayer = YES;
+  [win orderBack:nil];
+  return win;
+}
+
 struct Tab final : PageObserver {
   TabManagerImpl* mgr = nullptr;
   std::string id;
@@ -575,6 +597,47 @@ struct Tab final : PageObserver {
   void Replay(const StringMap& args, OpReply* r);
 };
 
+#pragma mark - site.clear (#321)
+
+// One `site.clear` run: an internal, parked, never-visible browser (about:blank, Agent origin) whose DevTools
+// connection (the host's own path: PBHDevTools, not the socket's CdpGate) clears the site's per-origin storage and its
+// cookies. A browser is needed because DevTools messages go through one; CefCookieManager's visitor has no completion
+// signal when there are no cookies. It is not a tab: never in tabs_/closing_, not in `stats` tabs. The reply goes out
+// only after OnBeforeClose, so the browser is gone when the daemon hears back, on every path (done, timeout, quit).
+struct SiteClearJob final : PageObserver, std::enable_shared_from_this<SiteClearJob> {
+  TabManagerImpl* mgr = nullptr;
+  std::string site;
+  ReplyFn reply;  // null once answered
+  CefRefPtr<PageClient> client;
+  CefRefPtr<CefBrowser> browser;
+  PBHShadowWindow* window = nil;
+  PBHDevTools* devtools = nil;
+  ClearLifecycle life;    // when to close, answer and release (site_clear.h); every path goes through it
+  std::string failure;    // ClearFailureMessage when the DevTools work failed
+  bool cookiesDone = false, cookiesOk = true, storageDone = false, storageOk = true;
+  int storagePending = 0;
+  struct Doomed {
+    std::string name, domain, path, partitionKey;  // partitionKey = raw JSON ("" none)
+  };
+  std::vector<Doomed> doomed;
+  size_t nextDelete = 0;
+  int deletesInFlight = 0;
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> b) override;
+  bool DoClose(CefRefPtr<CefBrowser> b) override;
+  void OnBeforeClose(CefRefPtr<CefBrowser> b) override;
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t, int, const CefString&) override;
+  void Run();
+  void ClearStorage();
+  void ClearCookies();
+  void PumpDeletes();
+  void Check();
+  // Do what the lifecycle decided (close the browser, answer, release the gate and registry, free the job).
+  void Apply(const ClearLifecycle::Actions& a);
+  OpReply Reply() const;
+  void Answer();
+};
+
 #pragma mark - Manager
 
 class TabManagerImpl final : public TabManager {
@@ -632,6 +695,7 @@ class TabManagerImpl final : public TabManager {
 
   void Handle(const Request& req, ReplyFn reply) override {
     if (req.op == "tab.create") return Create(req, std::move(reply));
+    if (req.op == "site.clear") return SiteClear(req, std::move(reply));  // host-level: no tab
     if (req.tab.empty()) return reply(OpReply::Error(kCodeInvalidRequest, req.op + " needs a tab"));
     auto it = tabs_.find(req.tab);
     if (it == tabs_.end()) return reply(OpReply::Error(kCodeUnknownTab, "no tab " + req.tab));
@@ -684,6 +748,7 @@ class TabManagerImpl final : public TabManager {
     [native_timer_ invalidate];
     native_timer_ = nil;
     quitting_ = true;
+    if (clear_) clear_->Apply(clear_->life.OnShutdown());
     [poller_ invalidate];
     poller_ = nil;
     std::vector<Tab*> all;
@@ -710,7 +775,8 @@ class TabManagerImpl final : public TabManager {
             {"native_pending", std::to_string(broker_.pending_count())},
             {"select_hook", SelectHookInstalled() ? "1" : "0"},
             {"select_held", SelectHeld() ? "1" : "0"},
-            {"windows_suppressed", std::to_string(WindowsSuppressed())}};
+            {"windows_suppressed", std::to_string(WindowsSuppressed())},
+            {"site_clear", clearGate_.busy() ? "1" : "0"}};
   }
 
   // OnBeforeClose: the browser is gone; the Tab is freed on the next turn (its PageClient is still in a callback).
@@ -984,11 +1050,96 @@ class TabManagerImpl final : public TabManager {
   }
 
  private:
-  void Create(const Request& req, ReplyFn reply) {
+  void InstallGuards() {
     static bool hooked = InstallSelectHook(&RunSelectPopup, &SelectPopupEnded, broker_.timeout() + kHoldGrace);
     (void)hooked;
     static bool guarded = InstallWindowGuard(&IsHostTabWindow, &ParkedOriginFor);
     (void)guarded;
+  }
+
+ public:
+  // OnBeforeClose of the site.clear browser: the gate opens, the job is freed next turn (its client is in a callback).
+  // The job's gate is released (answered, registry given back): a new site.clear may start. The job object stays alive
+  // while its browser may still call it (created late or closing): `lingering_` until ClearForgotten.
+  void ClearReleased(SiteClearJob* job) {
+    clearGate_.End();
+    if (clear_.get() != job) return;
+    std::shared_ptr<SiteClearJob> j = std::move(clear_);
+    clear_.reset();
+    if (job->life.closed()) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        (void)j;
+      });
+    } else {
+      lingering_.push_back(std::move(j));
+    }
+  }
+
+  // OnBeforeClose of the job's browser: free it (next turn: its client is in a callback).
+  void ClearForgotten(SiteClearJob* job) {
+    std::shared_ptr<SiteClearJob> doomed;
+    for (auto it = lingering_.begin(); it != lingering_.end(); ++it) {
+      if (it->get() != job) continue;
+      doomed = std::move(*it);
+      lingering_.erase(it);
+      break;
+    }
+    if (!doomed && clear_.get() == job) {
+      doomed = std::move(clear_);
+      clear_.reset();
+    }
+    if (doomed) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        (void)doomed;
+      });
+    }
+  }
+
+ private:
+  // site.clear{site} (#321): the person's "clear this site's data". Only the daemon's authenticated socket reaches it,
+  // and the daemon sends it only for a person-originated request; the agent `cdp` allowlist is unchanged.
+  void SiteClear(const Request& req, ReplyFn reply) {
+    std::optional<std::string> site = SiteArg(req.args);
+    if (!site) return reply(OpReply::Error(kCodeInvalidRequest, "site.clear needs exactly a canonical `site`"));
+    if (quitting_) return reply(OpReply::Error(kCodeShuttingDown, "host is quitting"));
+    if (!clearGate_.TryBegin()) return reply(OpReply::Error(kCodeInvalidRequest, "busy"));
+    InstallGuards();
+    auto job = std::make_shared<SiteClearJob>();
+    job->mgr = this;
+    job->site = *site;
+    job->reply = std::move(reply);
+    NSPoint parked = Parked(100, 100);
+    job->window = MakeParkedWindow(parked, 100, 100);
+    job->client = new PageClient("site.clear", Origin::Agent, sink_, job.get());
+    job->client->AllowInitialBlank();
+    CefWindowInfo info;
+    info.SetAsChild((__bridge CefWindowHandle)job->window.contentView, CefRect(0, 0, 100, 100));
+    info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+    CefBrowserSettings bs;
+    Log("site.clear: start (%zu byte site)", site->size());
+    if (!CefBrowserHost::CreateBrowser(info, job->client, "about:blank", bs, nullptr, nullptr)) {
+      job->client->DetachObserver();
+      [job->window orderOut:nil];
+      clearGate_.End();  // never counted in the registry
+      return job->reply(OpReply::Error(kCodeInvalidRequest, "CreateBrowser failed"));
+    }
+    BrowserRegistry::Added();  // until OnBeforeClose, like a tab's browser
+    clear_ = job;
+    std::weak_ptr<SiteClearJob> weak = job;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(kSiteClearTimeoutSeconds * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     if (std::shared_ptr<SiteClearJob> j = weak.lock()) j->Apply(j->life.OnTimeout());
+                   });
+    // Hard backstop: a browser that never reports closed (or never appears) must not hold the gate and the registry.
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>((kSiteClearTimeoutSeconds + kSiteClearBackstopSeconds) * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{
+          if (std::shared_ptr<SiteClearJob> j = weak.lock()) j->Apply(j->life.OnBackstop());
+        });
+  }
+
+  void Create(const Request& req, ReplyFn reply) {
+    InstallGuards();
     const StringMap& a = req.args;
     std::string id = Arg(a, "id") ? *Arg(a, "id") : req.tab;
     if (id.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "tab.create needs an id"));
@@ -1016,22 +1167,7 @@ class TabManagerImpl final : public TabManager {
     t->mgr = this;
     t->id = id;
     NSPoint parked = Parked(w, h);
-    PBHShadowWindow* win = [[PBHShadowWindow alloc] initWithContentRect:NSMakeRect(parked.x, parked.y, w, h)
-                                                              styleMask:NSWindowStyleMaskBorderless
-                                                                backing:NSBackingStoreBuffered
-                                                                  defer:NO];
-    win.releasedWhenClosed = NO;
-    win.alphaValue = 0;
-    win.ignoresMouseEvents = YES;
-    win.hasShadow = NO;
-    win.opaque = NO;
-    win.sharingType = NSWindowSharingNone;
-    win.excludedFromWindowsMenu = YES;
-    [win setAccessibilityElement:NO];
-    win.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
-                             NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllSpaces;
-    win.contentView.wantsLayer = YES;
-    [win orderBack:nil];
+    PBHShadowWindow* win = MakeParkedWindow(parked, w, h);
     t->window = win;
     t->client = new PageClient(id, origin, sink_, t.get());
     if (url == "about:blank") t->client->AllowInitialBlank();
@@ -1388,6 +1524,9 @@ class TabManagerImpl final : public TabManager {
   MediaSids sids_;
   std::map<std::string, PendingMedia> pending_media_;  // encodes waiting for their tab's page, by sid
   NativeUiBroker broker_;
+  SingleFlight clearGate_;                  // site.clear: one in flight (open until its browser closed)
+  std::shared_ptr<SiteClearJob> clear_;     // the running site.clear, if any
+  std::vector<std::shared_ptr<SiteClearJob>> lingering_;  // released jobs whose browser may still call back
   uint64_t cdp_audited_ = 0, cdp_rate_limited_ = 0, input_refused_ = 0;  // stats
   std::map<std::string, std::unique_ptr<Tab>> tabs_;
   std::map<Tab*, std::unique_ptr<Tab>> closing_;  // destroyed, waiting for OnBeforeClose
@@ -1396,6 +1535,167 @@ class TabManagerImpl final : public TabManager {
   NSTimer* native_timer_ = nil;
   id screens_ = nil;
 };
+
+#pragma mark - SiteClearJob
+
+void SiteClearJob::OnAfterCreated(CefRefPtr<CefBrowser> b) {
+  browser = b;
+  ClearLifecycle::Actions a = life.OnBrowserCreated();
+  if (a.close_browser) {  // late (already answered or decided): just close it
+    b->GetHost()->CloseBrowser(true);
+    return;
+  }
+  if (!a.run) return;
+  devtools = [[PBHDevTools alloc] initWithBrowser:b];
+  Run();
+}
+
+bool SiteClearJob::DoClose(CefRefPtr<CefBrowser> b) {
+  NSView* v = (__bridge NSView*)b->GetHost()->GetWindowHandle();
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [v removeFromSuperview];
+  });
+  return true;
+}
+
+void SiteClearJob::OnBeforeClose(CefRefPtr<CefBrowser>) {
+  [devtools close];  // calls still waiting get an error (ignored: finished)
+  devtools = nil;
+  browser = nullptr;
+  client->DetachObserver();
+  [window orderOut:nil];
+  [window close];
+  window = nil;
+  Log("site.clear: browser closed");
+  Apply(life.OnBrowserClosed());
+}
+
+void SiteClearJob::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t, int, const CefString&) {
+  Apply(life.OnCrash());
+}
+
+void SiteClearJob::Run() {
+  ClearStorage();
+  ClearCookies();
+}
+
+void SiteClearJob::ClearStorage() {
+  std::vector<std::string> origins = SiteOrigins(site);
+  storagePending = static_cast<int>(origins.size());
+  std::weak_ptr<SiteClearJob> weak = shared_from_this();
+  for (const std::string& o : origins) {
+    void (^then)(BOOL, NSData*) = ^(BOOL ok, NSData*) {
+      std::shared_ptr<SiteClearJob> j = weak.lock();
+      if (!j || j->life.finished()) return;
+      if (!ok) j->storageOk = false;
+      if (--j->storagePending == 0) {
+        j->storageDone = true;
+        j->Check();
+      }
+    };
+    int sent = [devtools send:@"Storage.clearDataForOrigin"
+                       params:@{@"origin" : NS(o), @"storageTypes" : @"all"}
+                    sessionId:nil
+                         then:then];
+    if (!sent) then(NO, nil);  // not sent (closed, pending cap): counts as failed
+  }
+}
+
+// Network.getAllCookies, then Network.deleteCookies for each cookie whose domain is the site or below it.
+void SiteClearJob::ClearCookies() {
+  std::weak_ptr<SiteClearJob> weak = shared_from_this();
+  void (^then)(BOOL, NSData*) = ^(BOOL ok, NSData* data) {
+    std::shared_ptr<SiteClearJob> j = weak.lock();
+    if (!j || j->life.finished()) return;
+    id parsed = ok && data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSArray* cookies = [parsed isKindOfClass:NSDictionary.class] ? parsed[@"cookies"] : nil;
+    if (![cookies isKindOfClass:NSArray.class]) {
+      j->cookiesOk = false;
+      j->cookiesDone = true;
+      return j->Check();
+    }
+    for (id c in cookies) {
+      if (![c isKindOfClass:NSDictionary.class]) continue;
+      NSString *name = c[@"name"], *domain = c[@"domain"], *path = c[@"path"];
+      if (![name isKindOfClass:NSString.class] || ![domain isKindOfClass:NSString.class]) continue;
+      if (!CookieDomainInSite(domain.UTF8String, j->site)) continue;
+      // A partitioned (CHIPS) cookie is only deleted when the call carries its partitionKey back (object or string).
+      std::string pk;
+      id key = c[@"partitionKey"];
+      if ([key isKindOfClass:NSDictionary.class] || [key isKindOfClass:NSString.class]) {
+        NSData* d = [NSJSONSerialization dataWithJSONObject:key options:NSJSONWritingFragmentsAllowed error:nil];
+        if (d) pk.assign(static_cast<const char*>(d.bytes), d.length);
+      }
+      j->doomed.push_back({name.UTF8String, domain.UTF8String, [path isKindOfClass:NSString.class] ? path.UTF8String : "/", pk});
+    }
+    j->PumpDeletes();
+  };
+  if (![devtools send:@"Network.getAllCookies" params:nil sessionId:nil then:then]) then(NO, nil);
+}
+
+void SiteClearJob::PumpDeletes() {
+  constexpr int kWindow = 32;  // below PBHDevTools' pending cap
+  std::weak_ptr<SiteClearJob> weak = shared_from_this();
+  while (!life.finished() && nextDelete < doomed.size() && deletesInFlight < kWindow) {
+    const Doomed& d = doomed[nextDelete++];
+    deletesInFlight++;
+    void (^then)(BOOL, NSData*) = ^(BOOL ok, NSData*) {
+      std::shared_ptr<SiteClearJob> j = weak.lock();
+      if (!j || j->life.finished()) return;
+      if (!ok) j->cookiesOk = false;
+      j->deletesInFlight--;
+      j->PumpDeletes();
+    };
+    std::string json = DeleteCookieParams(d.name, d.domain, d.path, d.partitionKey);
+    NSData* jd = [NSData dataWithBytes:json.data() length:json.size()];
+    id params = [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil];
+    int sent = [params isKindOfClass:NSDictionary.class] ? [devtools send:@"Network.deleteCookies"
+                                                                   params:params
+                                                                sessionId:nil
+                                                                     then:then]
+                                                         : 0;
+    if (!sent) then(NO, nil);
+  }
+  if (!life.finished() && nextDelete >= doomed.size() && deletesInFlight == 0 && !cookiesDone) {
+    cookiesDone = true;
+    Check();
+  }
+}
+
+void SiteClearJob::Check() {
+  if (life.finished() || !cookiesDone || !storageDone) return;
+  failure = ClearFailureMessage(cookiesOk, storageOk);
+  Apply(life.OnDevtoolsDone(failure.empty()));
+}
+
+OpReply SiteClearJob::Reply() const {
+  switch (life.outcome()) {
+    case ClearOutcome::Success: return OpReply::Ok();
+    case ClearOutcome::Failed: return OpReply::Error(kCodeInvalidRequest, failure);
+    case ClearOutcome::TimedOut: return OpReply::Error(kCodeInvalidRequest, "site.clear timed out");
+    case ClearOutcome::Shutdown: return OpReply::Error(kCodeShuttingDown, "host is quitting");
+    case ClearOutcome::Crashed: return OpReply::Error(kCodeInvalidRequest, "site.clear failed: renderer crashed");
+    case ClearOutcome::ClosedUnexpectedly:
+    case ClearOutcome::None: break;
+  }
+  return OpReply::Error(kCodeInvalidRequest, "site.clear failed: browser closed unexpectedly");
+}
+
+void SiteClearJob::Apply(const ClearLifecycle::Actions& a) {
+  std::shared_ptr<SiteClearJob> keep = shared_from_this();  // freed by the manager next turn, never mid-call
+  if (a.close_browser && browser) browser->GetHost()->CloseBrowser(true);
+  if (a.release_registry) client->ReleaseRegistry();
+  if (a.release_gate) mgr->ClearReleased(this);
+  if (a.answer) Answer();
+  if (a.forget_job) mgr->ClearForgotten(this);
+}
+
+void SiteClearJob::Answer() {
+  if (!reply) return;
+  ReplyFn r = std::move(reply);
+  reply = nullptr;
+  r(Reply());
+}
 
 #pragma mark - Tab implementation
 

@@ -111,6 +111,9 @@ public enum BrowserHostOp {
     /// `remoteinput{type,…}` (#317): a remote viewer's input, person origin (never flips the tab's origin); copy/cut
     /// answer `result.text`. Args: `BrowserRemoteInput.hostArgs()`.
     public static let remoteInput = "remoteinput"
+    /// `site.clear{site}` (#321): the host clears cookies (the site and its subdomains) and http/https storage of `<site>` and
+    /// `www.<site>` itself (its own DevTools path, not the agent's `cdp` gate). No tab. Sent only for a person's `browserSites.clear`.
+    public static let siteClear = "site.clear"
 }
 
 public enum BrowserHostEventName {

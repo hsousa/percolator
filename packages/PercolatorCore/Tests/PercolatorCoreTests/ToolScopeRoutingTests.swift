@@ -378,7 +378,7 @@ import PercolatorProtocol
             .portOpen(PortOpenParams(port: 80)),
             .portClose(PortCloseParams(streamID: 0x8000_0001)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
-        ] + simulatorSamples(rig.other.id, agent: nil) + browserTabSamples(BrowserTabID(host: host, local: "b"))
+        ] + simulatorSamples(rig.other.id, agent: nil) + browserTabSamples(BrowserTabID(host: host, local: "b")) + browserSitesSamples
     }
 
     /// Every `simulator.*` request kind once, naming `session` (`attachTo` = `agent`).
@@ -416,7 +416,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 126
+    static let kindCount = 130
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -433,6 +433,14 @@ import PercolatorProtocol
             .browserCdp(BrowserCdpParams(tabID: tab, method: "Runtime.evaluate", params: .object(["expression": .string("1")]))),
         ]
     }
+
+    /// `browserSites.*` (#321): the person's, name no tab or session, so no `browserTarget`; a tool is refused all four.
+    static let browserSitesSamples: [Request] = [
+        .browserSitesList(BrowserSitesProject(project: "/p")),
+        .browserSitesRevoke(BrowserSitesRevokeParams(project: "/p", site: "example.com")),
+        .browserSitesAnswer(BrowserSitesAnswerParams(requestID: "r", answer: .deny)),
+        .browserSitesClear(BrowserSitesClearParams(project: "/p", site: "example.com")),
+    ]
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -564,6 +572,10 @@ import PercolatorProtocol
         case .browserMediaDetach: 123
         case .simulatorFrameImage: 124
         case .browserCdp: 125
+        case .browserSitesList: 126
+        case .browserSitesRevoke: 127
+        case .browserSitesAnswer: 128
+        case .browserSitesClear: 129
         }
     }
 }

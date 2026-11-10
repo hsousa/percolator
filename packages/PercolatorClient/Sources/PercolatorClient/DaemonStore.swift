@@ -89,6 +89,14 @@ public final class DaemonStore {
     /// The pairing request waiting for the person, from `pairing.requested` or the connect-time `remote.status` (a client
     /// that connects late never saw the notice). Cleared by the matching `pairing.result`, by approve/deny and on every (re)connect.
     public private(set) var pendingPairing: PairingInfo?
+    /// Browser site approvals waiting for the person (#321), in arrival order: `browser.approval` appends (by request id),
+    /// `browser.approval.resolved` removes, `answerBrowserApproval` removes at once (restored on failure). Reset on every
+    /// (re)connect: the daemon replays what is still pending right after the Welcome (`DaemonStore+BrowserSites.swift`).
+    public internal(set) var pendingBrowserApprovals: [BrowserApprovalRequest] = []
+    /// Request ids with an `answerBrowserApproval` in flight whose row it removed (`DaemonStore+BrowserSites.swift`).
+    @ObservationIgnored var answeringApprovals: Set<String> = []
+    /// Of those, the ones a `browser.approval.resolved` ended meanwhile: a failed answer must not put their row back.
+    @ObservationIgnored var resolvedWhileAnswering: Set<String> = []
     /// Devices paired with this daemon (`device.list`, then `devices` events).
     public private(set) var devices: [Device] = [] {
         didSet { devicesRevision &+= 1 }
@@ -462,6 +470,7 @@ public final class DaemonStore {
         slashCommandsByProvider = welcome.snapshot.slashCommands
         slashCommandDetailsByProvider = welcome.snapshot.slashCommandDetails
         accountLogins = [:]
+        pendingBrowserApprovals = []
         pendingPairing = nil
         devices = []
         remoteStatus = nil
@@ -478,6 +487,12 @@ public final class DaemonStore {
     }
 
     private func apply(_ sequenced: SequencedEvent) {
+        // Before the seq guard: the daemon's hello replay of pending approvals carries the Welcome's own seq.
+        switch sequenced.event {
+        case .browserApprovalRequested(let request): noteBrowserApproval(request)
+        case .browserApprovalResolved(let id): noteBrowserApprovalResolved(id)
+        default: break
+        }
         guard sequenced.seq > lastSeq else { return }
         lastSeq = sequenced.seq
         switch sequenced.event {
@@ -518,6 +533,7 @@ public final class DaemonStore {
         case .hostSettingsUpdated(let settings): hostSettings = settings
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)
+        case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

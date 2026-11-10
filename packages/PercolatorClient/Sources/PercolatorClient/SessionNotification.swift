@@ -14,7 +14,7 @@ public struct ApprovalRef: Equatable, Hashable, Sendable {
 
 /// Something worth telling the person about a session: it needs them, finished, or stopped.
 public struct SessionNotification: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset, terminal }
+    public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset, terminal, browserApproval }
 
     public let sessionID: SessionID
     public let kind: Kind
@@ -34,6 +34,7 @@ public struct SessionNotification: Equatable, Sendable {
     /// For `.terminal`: the terminal that raised it (nil when the daemon sent none).
     public let terminalID: TerminalID?
     /// For `.terminal`: the daemon-sanitized text the terminal supplied (plain text, never markup); nil when it sent none.
+    /// For `.browserApproval`: `title` is the site host the agent wants to open.
     public let title: String?
     public let body: String?
 

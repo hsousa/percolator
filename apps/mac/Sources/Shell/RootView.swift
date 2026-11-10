@@ -42,6 +42,8 @@ struct RootView: View {
                 )
             case .addHost:
                 AddHostSheet(scene: scene)
+            case .browserApproval(let model):
+                BrowserApprovalSheet(model: model)
             }
         }
         .environment(scene)
@@ -205,7 +207,8 @@ struct RootView: View {
                 case .pairing: return pairing.map(WindowSheetItem.pairing)
                 case .trustReview: return scene.trustReview.map(WindowSheetItem.trustReview)
                 case .addHost: return .addHost
-                case nil: return nil
+                // Last: never over another sheet (it waits behind them, kept by `SceneSideEffects`).
+                case nil: return approvalItem
                 }
             },
             set: { item in
@@ -217,6 +220,18 @@ struct RootView: View {
                 }
             }
         )
+    }
+
+    /// The browser approval this window presents, if it is still pending on the host the window shows.
+    private var approvalItem: WindowSheetItem? {
+        guard let id = scene.browserApprovalID,
+              let request = host.store.pendingBrowserApprovals.first(where: { $0.id == id }) else { return nil }
+        let store = host.store
+        return .browserApproval(scene.approvalModel(for: request) {
+            BrowserApprovalSheetModel(
+                request: request, sessionName: store.session(request.sessionID)?.name ?? String(localized: "This session")
+            ) { id, answer in try await store.answerBrowserApproval(id, answer) }
+        })
     }
 
     private var handoffBinding: Binding<Bool> {
@@ -358,6 +373,10 @@ private struct SceneSideEffects: View {
             .onChange(of: app.providerLosses, initial: true) { consumeProviderLoss() }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
+            // The oldest pending browser approval of the viewed session, once nothing else is up (#321).
+            .onChange(of: approvalChoice, initial: true) { _, id in
+                if scene.browserApprovalID != id { scene.browserApprovalID = id }
+            }
             .onChange(of: pairingReport, initial: true) { _, report in
                 app.pairingWindowChanged(scene.id, active: report.active, canPresent: report.canPresent)
             }
@@ -376,6 +395,14 @@ private struct SceneSideEffects: View {
         SceneModel.viewed(
             active: appearsActive, host: host.ref, selected: scene.selectedSessionID,
             hostState: HostStateModel(host.connection)
+        )
+    }
+
+    /// The browser approval this window should present (`BrowserApprovalPresentation`).
+    private var approvalChoice: String? {
+        BrowserApprovalPresentation.choose(
+            pending: host.store.pendingBrowserApprovals, current: scene.browserApprovalID, viewing: viewed?.session,
+            eligible: scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) == nil && !scene.hasOtherPresentation
         )
     }
 
@@ -442,12 +469,14 @@ private enum WindowSheetItem: Identifiable {
     case pairing(PairingPromptModel)
     case trustReview(SceneModel.TrustReview)
     case addHost
+    case browserApproval(BrowserApprovalSheetModel)
 
     var id: String {
         switch self {
         case .pairing(let model): "pairing-\(model.info.id)"
         case .trustReview(let review): "trust-\(review.id.description)"
         case .addHost: "add-host"
+        case .browserApproval(let model): "browser-approval-\(model.request.id)"
         }
     }
 }

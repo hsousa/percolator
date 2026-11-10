@@ -41,6 +41,11 @@
 - `BrowserSync`: load the daemon URL only when it changed, differs from last commit and isn't one of this client's own reports awaiting echo (`unechoed` FIFO <= 8). Title is sent under `daemon.url` (daemon drops a titled update whose URL text differs). Page identity = `BrowserURL.isSamePage`.
 - `BrowserTabModel`: geometry one in flight, newest wins, epoch-guarded resends (resends fire only on context changes, never from a resend's own failure). Context change: drop queued input, queue closing edges for gestures already started, re-send focus. Input queue caps 256 (shed oldest motion) / 1024 hard (never shed an edge unless all are edges). Native UI refusal = `.dismiss` for every kind (never `.allow(false)`: DENY sticks to the origin; only the person's Deny).
 
+## Browser site approval (#321, `DaemonStore+BrowserSites.swift`)
+- `pendingBrowserApprovals` (arrival order) = `browser.approval` by request id (duplicate ignored) minus `browser.approval.resolved` (unknown id fine). `apply` handles both BEFORE the `seq > lastSeq` guard: the hello replay carries seq == welcome.seq; idempotent. `adopt` resets the list (new link's replay refills).
+- `answerBrowserApproval(id, answer)` removes the row at once, restores it at its index on failure, except `notFound` (stays removed); never restores when `linkGeneration` changed or a `resolved` for the id arrived meanwhile (`answeringApprovals`/`resolvedWhileAnswering`).
+- `browserSiteGrantList(project:)` returns `persisted` (false = daemon keeps decisions for its run only: UI must say so); `browserSiteGrants`, `revokeBrowserSite`, `clearBrowserSiteData` plain requests. `.browserApproval` notification -> `SessionNotification.Kind.browserApproval` (`title` = site).
+
 ## Browser media (#317; daemon side Core `Browser/AGENTS.md`)
 - `BrowserMediaSession`: holds the topic from first join to `stop`; `tabGone` is NOT "tab closed" (`tab.dropped` sends it): caller checks the tab. `startTimeout` 5 s; second timeout in a row -> `.startTimedOut`. `stop()` waits for in-flight attaches (<= `attachWaitLimit` 5 s) before ONE detach (daemon runs requests concurrently; a detach could overtake an attach); `BrowserMediaSuccession` stops an old session's late detach ending a newer session's attach.
 

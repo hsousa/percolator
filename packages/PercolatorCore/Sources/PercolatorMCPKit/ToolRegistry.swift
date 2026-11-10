@@ -46,10 +46,18 @@ public enum BrowserHistoryStep: String, Sendable {
 
 /// A failure meant for the agent: its `message` becomes the tool result's text (`isError`).
 public struct ToolError: Error, Sendable, Equatable, CustomStringConvertible {
-    public let message: String
+    /// Why the daemon's browser site gate (#321) refused a call; `site` is the daemon's site name (nil when its text had none).
+    public enum SiteGate: Sendable, Equatable {
+        case denied(site: String?), approvalRequired(site: String?), tooManyPending
+    }
 
-    public init(_ message: String) {
+    public let message: String
+    /// Set only for site-gate refusals; the navigation tools use it to tell "no mark" and "redirected to an unapproved site" from errors.
+    public let gate: SiteGate?
+
+    public init(_ message: String, gate: SiteGate? = nil) {
         self.message = message
+        self.gate = gate
     }
 
     public var description: String { message }

@@ -65,6 +65,10 @@ actor FakeToolContext: ToolContext {
     var pageCalls: [PageCall] = []
     private var cdpResponder: @Sendable (CdpCall) throws -> BrowserCdpResult = { _ in BrowserCdpResult(result: .object([:])) }
 
+    /// Awaited by every CDP call after it is recorded and before it is answered (a slow daemon: sleeps on a `ManualClock`).
+    private var cdpDelay: (@Sendable (CdpCall) async throws -> Void)?
+    func delayCDP(_ delay: @escaping @Sendable (CdpCall) async throws -> Void) { cdpDelay = delay }
+
     func respondToCDP(_ responder: @escaping @Sendable (CdpCall) throws -> BrowserCdpResult) { cdpResponder = responder }
     func setTabs(_ tabs: [BrowserTab]) { self.tabs = tabs }
 
@@ -72,6 +76,7 @@ actor FakeToolContext: ToolContext {
         let call = CdpCall(tab: tab, method: method, params: params, resend: resend)
         cdpCalls.append(call)
         if let failure { throw failure }
+        if let cdpDelay { try await cdpDelay(call) }
         return try cdpResponder(call)
     }
 

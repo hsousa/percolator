@@ -104,9 +104,31 @@ public actor DaemonSession: ToolContext {
             }
             if case .failure(let refusal) = response {
                 if retried, acceptsRefusalAfterRetry?(self) == true { return response }
-                throw ToolError(refusal.message)
+                throw Self.toolError(for: refusal)
             }
             return response
+        }
+    }
+
+    /// A daemon refusal as a tool error: the message verbatim, except the browser site gate (#321), whose text is fixed
+    /// advice around the site name (one `safeLine`; nothing else page-derived reaches the agent).
+    static func toolError(for refusal: ProtocolError) -> ToolError {
+        let line = BrowserPage.safeLine(refusal.message)
+        switch refusal.code {
+        case .siteDenied:
+            let suffix = " is blocked for this project"
+            let site = line.hasSuffix(suffix) ? String(line.dropLast(suffix.count)) : nil
+            return ToolError("\(line); ask the user to allow it in Percolator", gate: .denied(site: site))
+        case .approvalRequired:
+            if line.hasPrefix("Approve "), line.hasSuffix(" in Percolator") {
+                let site = String(line.dropFirst("Approve ".count).dropLast(" in Percolator".count))
+                return ToolError("\(line), then retry", gate: .approvalRequired(site: site))
+            }
+            return ToolError("\(line); approve it in Percolator, then retry", gate: .approvalRequired(site: nil))
+        case .invalidRequest where refusal.message.hasPrefix("Too many pending approvals"):
+            return ToolError(refusal.message, gate: .tooManyPending)
+        default:
+            return ToolError(refusal.message)
         }
     }
 
@@ -440,7 +462,7 @@ public actor DaemonSession: ToolContext {
                     guard reattach else { throw Self.detachedMidGesture }
                     continue
                 }
-                throw ToolError(refusal.message)
+                throw Self.toolError(for: refusal)
             }
             return response
         }
@@ -462,7 +484,7 @@ public actor DaemonSession: ToolContext {
         } catch {
             throw LostConnection(underlying: error)
         }
-        if case .failure(let refusal) = response { throw ToolError(refusal.message) }
+        if case .failure(let refusal) = response { throw Self.toolError(for: refusal) }
         guard case .simulatorAttached = response else { throw Self.unexpected(response) }
         if client === self.client, holds[udid] == nil { holds[udid] = 0 }
     }

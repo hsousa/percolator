@@ -30,10 +30,10 @@ import PercolatorProtocol
         MCPHarness(registry: ToolRegistry(BrowserNavigationTools.make(clock: clock, timeout: timeout)), context: context)
     }
 
-    /// Lets `count` poll sleeps elapse.
+    /// Lets `count` poll sleeps elapse (each call also has its deadline watcher asleep: two sleepers).
     static func tick(_ clock: ManualClock, _ count: Int) async {
         for _ in 0..<count {
-            await clock.waitForSleepers(1)
+            await clock.waitForSleepers(2)
             clock.advance(by: BrowserPageTools.pollInterval)
         }
     }
@@ -481,7 +481,7 @@ import PercolatorProtocol
     }
 }
 
-private final class NavCallCounter: Sendable {
+final class NavCallCounter: Sendable {
     private let count = Mutex(0)
     func next() -> Int { count.withLock { $0 += 1; return $0 } }
 }

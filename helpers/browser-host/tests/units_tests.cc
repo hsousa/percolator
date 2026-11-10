@@ -29,6 +29,7 @@
 #include "../src/page_rules.h"
 #include "../src/rate_limiter.h"
 #include "../src/remote_input.h"
+#include "../src/site_clear.h"
 #include "../src/stall_watch.h"
 #include "../src/protocol.h"
 #include "../src/tab_manager.h"
@@ -1764,10 +1765,179 @@ void TestTabOps() {
   // remoteinput (#317) is a tab op but never gives agent control (person origin): only cdp does.
   CHECK(!pbh::GivesAgentControl("remoteinput"));
   for (const char* op : {"tab.create", "tab.destroy", "nav", "back", "forward", "reload", "geometry", "input", "zoom",
-                         "screencast", "cdp", "viewer", "answer", "remoteinput"}) {
+                         "screencast", "cdp", "viewer", "answer", "remoteinput", "site.clear"}) {
     CHECK_CTX(pbh::IsTabOp(op), op);
   }
   for (const char* op : {"hello", "stats", "auth", "Viewer", ""}) CHECK_CTX(!pbh::IsTabOp(op), op);
+}
+
+void TestSiteClear() {
+  for (const char* ok : {"example.com", "a.b.co.uk", "127.0.0.1", "xn--bcher-kva.example", "a-b.c"}) {
+    CHECK_CTX(pbh::IsValidSite(ok), ok);
+  }
+  std::string longest(253, 'a');
+  CHECK(pbh::IsValidSite(longest));
+  CHECK(!pbh::IsValidSite(std::string(254, 'a')));
+  for (const char* bad : {"", "Example.com", "a..b", ".example.com", "example.com.", "example.com/", "evil.com@x",
+                          "a b.com", "a\tb.com", "b\xC3\xBC" "cher.de", "exa_mple.com", "[::1]", "a:80", "a.com\n"}) {
+    CHECK_CTX(!pbh::IsValidSite(bad), bad);
+  }
+  CHECK(pbh::SiteArg({{"site", "example.com"}}) == std::optional<std::string>("example.com"));
+  CHECK(!pbh::SiteArg({}));
+  CHECK(!pbh::SiteArg({{"site", "Example.com"}}));
+  CHECK(!pbh::SiteArg({{"site", "example.com"}, {"origin", "person"}}));
+  CHECK(!pbh::SiteArg({{"sites", "example.com"}}));
+  std::vector<std::string> origins = pbh::SiteOrigins("example.com");
+  CHECK(origins == (std::vector<std::string>{"https://example.com", "http://example.com", "https://www.example.com",
+                                             "http://www.example.com"}));
+  CHECK(pbh::CookieDomainInSite("example.com", "example.com"));
+  CHECK(pbh::CookieDomainInSite(".example.com", "example.com"));
+  CHECK(pbh::CookieDomainInSite("www.example.com", "example.com"));
+  CHECK(pbh::CookieDomainInSite(".A.B.Example.com", "example.com"));
+  CHECK(!pbh::CookieDomainInSite("badexample.com", "example.com"));
+  CHECK(!pbh::CookieDomainInSite(".badexample.com", "example.com"));
+  CHECK(!pbh::CookieDomainInSite("example.com.evil.com", "example.com"));
+  CHECK(!pbh::CookieDomainInSite("com", "example.com"));
+  CHECK(!pbh::CookieDomainInSite("", "example.com"));
+  CHECK(!pbh::CookieDomainInSite("..example.com", "example.com"));
+  pbh::SingleFlight gate;
+  CHECK(gate.TryBegin() && gate.busy());
+  CHECK(!gate.TryBegin());
+  gate.End();
+  CHECK(!gate.busy() && gate.TryBegin());
+  CHECK(pbh::ClearFailureMessage(true, true).empty());
+  CHECK(pbh::ClearFailureMessage(false, true) == "site.clear failed: cookies");
+  CHECK(pbh::ClearFailureMessage(true, false) == "site.clear failed: storage");
+  CHECK(pbh::ClearFailureMessage(false, false) == "site.clear failed: cookies, storage");
+  // The agent's cdp path must never reach site data: Storage.* / Network.* stay refused (site.clear is a host op).
+  for (const char* no : {"Storage.clearDataForOrigin", "Storage.getCookies", "Storage.clearCookies",
+                         "Network.getAllCookies", "Network.deleteCookies", "Network.clearBrowserCookies",
+                         "Network.getCookies", "Network.setCookies", "Network.setCookie"}) {
+    pbh::CdpCall call;
+    call.method = no;
+    std::optional<pbh::CdpError> err = pbh::CdpRefusal(call, Origin::Agent);
+    CHECK_CTX(err && err->code == -32601, no);
+  }
+}
+
+// ClearLifecycle (#321): the end-of-job state machine. Rows = event sequences; the checks are the actions each event
+// returns and the totals over the whole sequence (the gate, the registry and the reply each fire exactly once).
+void TestClearLifecycle() {
+  using pbh::ClearLifecycle;
+  using pbh::ClearOutcome;
+  enum Ev { Created, Closed, Done, DoneFail, Timeout, Shutdown, Crash, Backstop };
+  struct Row {
+    const char* name;
+    std::vector<Ev> events;
+    ClearOutcome outcome;
+    int answers, gates, registry, closes;  // totals over the sequence
+    bool run;                              // some event started the work
+    bool released;
+  };
+  const Row rows[] = {
+      {"normal", {Created, Done, Closed}, ClearOutcome::Success, 1, 1, 1, 1, true, true},
+      {"failed devtools", {Created, DoneFail, Closed}, ClearOutcome::Failed, 1, 1, 1, 1, true, true},
+      {"timeout before the browser exists", {Timeout}, ClearOutcome::TimedOut, 1, 1, 1, 0, false, true},
+      {"timeout before browser, late created closes it, late closed adds nothing", {Timeout, Created, Closed},
+       ClearOutcome::TimedOut, 1, 1, 1, 1, false, true},
+      {"timeout before browser, created never comes, backstop adds nothing", {Timeout, Backstop},
+       ClearOutcome::TimedOut, 1, 1, 1, 0, false, true},
+      {"timeout after the browser exists: close asked, reply after closed", {Created, Timeout, Closed},
+       ClearOutcome::TimedOut, 1, 1, 1, 1, true, true},
+      {"timeout, close never reported: backstop answers and releases", {Created, Timeout, Backstop},
+       ClearOutcome::TimedOut, 1, 1, 1, 2, true, true},
+      {"backstop then the late close adds nothing", {Created, Timeout, Backstop, Closed}, ClearOutcome::TimedOut, 1, 1,
+       1, 2, true, true},
+      {"quit before the browser exists", {Shutdown}, ClearOutcome::Shutdown, 1, 1, 1, 0, false, true},
+      {"quit during the job", {Created, Shutdown, Closed}, ClearOutcome::Shutdown, 1, 1, 1, 1, true, true},
+      {"renderer crash", {Created, Crash, Closed}, ClearOutcome::Crashed, 1, 1, 1, 1, true, true},
+      {"browser closed unexpectedly", {Created, Closed}, ClearOutcome::ClosedUnexpectedly, 1, 1, 1, 0, true, true},
+      {"closed before created", {Closed}, ClearOutcome::ClosedUnexpectedly, 1, 1, 1, 0, false, true},
+      {"duplicate created", {Created, Created, Done, Closed}, ClearOutcome::Success, 1, 1, 1, 1, true, true},
+      {"duplicate done and closed", {Created, Done, Done, Closed, Closed}, ClearOutcome::Success, 1, 1, 1, 1, true,
+       true},
+      {"first outcome wins", {Created, Done, Timeout, Crash, Shutdown, DoneFail, Closed}, ClearOutcome::Success, 1, 1,
+       1, 1, true, true},
+      {"timeout then done", {Created, Timeout, Done, Closed}, ClearOutcome::TimedOut, 1, 1, 1, 1, true, true},
+      {"duplicate timeouts", {Timeout, Timeout, Backstop, Backstop}, ClearOutcome::TimedOut, 1, 1, 1, 0, false, true},
+      {"done after release is ignored", {Timeout, Done, DoneFail}, ClearOutcome::TimedOut, 1, 1, 1, 0, false, true},
+  };
+  for (const Row& r : rows) {
+    ClearLifecycle l;
+    int answers = 0, gates = 0, registry = 0, closes = 0;
+    bool run = false;
+    for (Ev e : r.events) {
+      ClearLifecycle::Actions a;
+      switch (e) {
+        case Created: a = l.OnBrowserCreated(); break;
+        case Closed: a = l.OnBrowserClosed(); break;
+        case Done: a = l.OnDevtoolsDone(true); break;
+        case DoneFail: a = l.OnDevtoolsDone(false); break;
+        case Timeout: a = l.OnTimeout(); break;
+        case Shutdown: a = l.OnShutdown(); break;
+        case Crash: a = l.OnCrash(); break;
+        case Backstop: a = l.OnBackstop(); break;
+      }
+      answers += a.answer;
+      gates += a.release_gate;
+      registry += a.release_registry;
+      closes += a.close_browser;
+      run = run || a.run;
+    }
+    CHECK_CTX(l.outcome() == r.outcome, r.name);
+    CHECK_CTX(answers == r.answers, r.name);
+    CHECK_CTX(gates == r.gates, r.name);
+    CHECK_CTX(registry == r.registry, r.name);
+    CHECK_CTX(closes == r.closes, r.name);
+    CHECK_CTX(run == r.run, r.name);
+    CHECK_CTX(l.released() == r.released, r.name);
+  }
+  {  // timeout with the browser: nothing answered until it is closed
+    ClearLifecycle l;
+    CHECK(l.OnBrowserCreated().run);
+    ClearLifecycle::Actions t = l.OnTimeout();
+    CHECK(t.close_browser && !t.answer && !t.release_gate && !t.release_registry && !l.released());
+    ClearLifecycle::Actions c = l.OnBrowserClosed();
+    CHECK(c.answer && c.release_gate && c.release_registry && c.forget_job && l.released());
+  }
+  {  // timeout without a browser: released at once, the job must be kept for a late browser (no forget)
+    ClearLifecycle l;
+    ClearLifecycle::Actions t = l.OnTimeout();
+    CHECK(t.answer && t.release_gate && t.release_registry && !t.close_browser && !t.forget_job);
+    ClearLifecycle::Actions late = l.OnBrowserCreated();
+    CHECK(late.close_browser && !late.run && !late.answer && !late.release_gate && !late.release_registry);
+    ClearLifecycle::Actions closed = l.OnBrowserClosed();
+    CHECK(closed.forget_job && !closed.answer && !closed.release_gate && !closed.release_registry);
+  }
+  {  // second site.clear while one runs -> busy; accepted after the release (the gate follows release_gate)
+    pbh::SingleFlight gate;
+    ClearLifecycle first;
+    CHECK(gate.TryBegin());
+    CHECK(first.OnBrowserCreated().run);
+    CHECK(!gate.TryBegin());  // busy
+    CHECK(first.OnDevtoolsDone(true).close_browser);
+    CHECK(!gate.TryBegin());  // still busy until its browser is closed
+    if (first.OnBrowserClosed().release_gate) gate.End();
+    CHECK(gate.TryBegin());   // accepted
+    // a stuck first job (never created) is released by the timeout, the next one is accepted
+    pbh::SingleFlight g2;
+    ClearLifecycle stuck;
+    CHECK(g2.TryBegin() && !g2.TryBegin());
+    if (stuck.OnTimeout().release_gate) g2.End();
+    CHECK(g2.TryBegin());
+  }
+  CHECK(pbh::kSiteClearBackstopSeconds > 0);
+}
+
+// Network.deleteCookies params (#321): the partitionKey of a CHIPS cookie travels back verbatim.
+void TestDeleteCookieParams() {
+  CHECK(pbh::DeleteCookieParams("a", "example.com", "/", "") == R"({"name":"a","domain":"example.com","path":"/"})");
+  CHECK(pbh::DeleteCookieParams("a", ".example.com", "/p",
+                                R"({"topLevelSite":"https://top.test","hasCrossSiteAncestor":false})") ==
+        R"({"name":"a","domain":".example.com","path":"/p","partitionKey":{"topLevelSite":"https://top.test","hasCrossSiteAncestor":false}})");
+  CHECK(pbh::DeleteCookieParams("a", "example.com", "/", R"("https://top.test")") ==
+        R"({"name":"a","domain":"example.com","path":"/","partitionKey":"https://top.test"})");
+  CHECK(pbh::DeleteCookieParams("q\"x", "d", "/\n", "") == R"({"name":"q\"x","domain":"d","path":"/\n"})");
 }
 
 }  // namespace
@@ -1790,6 +1960,9 @@ int main() {
   TestRateLimiter();
   TestCdpGate();
   TestOpRanges();
+  TestSiteClear();
+  TestClearLifecycle();
+  TestDeleteCookieParams();
   TestInputPolicy();
   TestEventLimiter();
   TestOutputBudget();

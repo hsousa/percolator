@@ -167,6 +167,12 @@ bool PageClient::DoClose(CefRefPtr<CefBrowser> browser) { return observer_ ? obs
 
 void PageClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
   if (observer_) observer_->OnBeforeClose(browser);
+  ReleaseRegistry();
+}
+
+void PageClient::ReleaseRegistry() {
+  if (registry_released_) return;
+  registry_released_ = true;
   BrowserRegistry::Removed();
 }
 

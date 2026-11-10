@@ -19,7 +19,7 @@ enum NotificationEvent {
         let detail: String? = switch notification.kind {
         case .stopped: session.agents.lazy.compactMap { $0.lastExit?.message }.first
         case .waiting: pending?.detail
-        case .finished, .limitReached, .limitReset, .terminal: nil
+        case .finished, .limitReached, .limitReset, .terminal, .browserApproval: nil
         }
         return SessionNotification(
             sessionID: session.id, kind: Self.kind(notification.kind), sessionName: name, projectName: project?.name ?? "",
@@ -35,6 +35,7 @@ enum NotificationEvent {
         case .limitReached: .limitReached
         case .limitReset: .limitReset
         case .terminal: .terminal
+        case .browserApproval: .browserApproval
         }
     }
 }

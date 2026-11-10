@@ -62,7 +62,26 @@ extension BrowserService {
         _ = try await liveTab(params.tabID)
         await cdpAfterLiveTab?()
         let request = BrowserHostRequest(op: BrowserHostOp.cdp, tab: params.tabID.local, args: ["m": try params.hostMessage()])
-        let lane = try await enterCdpLane(params.tabID)
+        // Authorize the tab's current site (the wait for the person holds no lane), take the lane, then re-derive the
+        // site: a call that queued behind another may find the page redirected to a site nobody approved. Then the lane
+        // is released at once (no pacing gap) and the gate runs again, never waiting for a prompt while holding it.
+        var lane = 0
+        var attempts = 0
+        while true {
+            attempts += 1
+            guard attempts <= Self.maxCdpAuthorizations else {
+                throw ProtocolError(code: .approvalRequired, message: "The page keeps changing sites; try again once it settles")
+            }
+            let authorized = try await authorizeAgent(tab: params.tabID, targetURL: nil)
+            lane = try await enterCdpLane(params.tabID)
+            let current: String?
+            do { current = try await currentAgentOrigin(tab: params.tabID) } catch {
+                leaveCdpLane(params.tabID, lane: lane, cooldown: false)
+                throw error
+            }
+            if current == authorized { break }
+            leaveCdpLane(params.tabID, lane: lane, cooldown: false)
+        }
         do {
             let reply = try await perform(params.tabID, origin: .agent) { client, _ in try await client.send(request) }
             leaveCdpLane(params.tabID, lane: lane)
@@ -72,6 +91,8 @@ extension BrowserService {
             throw error
         }
     }
+
+    static var maxCdpAuthorizations: Int { 3 }
 
     func setCdpAfterLiveTab(_ hook: (@Sendable () async -> Void)?) { cdpAfterLiveTab = hook }
     /// Test seam: cooldowns started so far (a call leaving its lane starts one).
@@ -129,8 +150,12 @@ extension BrowserService {
 
     /// The call is done: the lane cools down for `agentPacing`, then goes to the next waiter (or away).
     /// A lane failed and recreated since the call entered (`lane` differs) is not this call's to cool down.
-    private func leaveCdpLane(_ id: BrowserTabID, lane laneID: Int) {
+    private func leaveCdpLane(_ id: BrowserTabID, lane laneID: Int, cooldown: Bool = true) {
         guard cdpLanes[id]?.id == laneID, !stopped else { return }
+        guard cooldown else {
+            handOffCdpLane(id)
+            return
+        }
         nextCdpCooldown += 1
         let token = nextCdpCooldown
         let clock = self.clock
@@ -144,7 +169,14 @@ extension BrowserService {
     }
 
     private func cooledDown(_ id: BrowserTabID, token: Int) {
-        guard var lane = cdpLanes[id], lane.cooldown?.token == token else { return }
+        guard cdpLanes[id]?.cooldown?.token == token else { return }
+        handOffCdpLane(id)
+    }
+
+    /// The lane goes to the next waiter (or away).
+    private func handOffCdpLane(_ id: BrowserTabID) {
+        guard var lane = cdpLanes[id] else { return }
+        lane.cooldown?.task.cancel()
         lane.cooldown = nil
         guard !lane.waiters.isEmpty else {
             cdpLanes[id] = nil

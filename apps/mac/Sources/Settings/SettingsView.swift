@@ -23,6 +23,7 @@ struct SettingsView: View {
                     row("Remote access", "antenna.radiowaves.left.and.right", .remoteAccess, id: "remote-access")
                     row("Build queue", "hammer", .buildQueue, id: "build-queue")
                     row("Session naming", "textformat", .sessionNaming, id: "session-naming")
+                    row("Browser sites", "globe", .browserSites, id: "browser-sites")
                 }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 240)
@@ -54,6 +55,7 @@ struct SettingsView: View {
         case .remoteAccess: HostPaneContainer { RemoteAccessPane(host: $0).id($0.ref) }
         case .buildQueue: HostPaneContainer { BuildQueuePane(host: $0).id($0.ref) }
         case .sessionNaming: HostPaneContainer { SessionNamingPane(host: $0).id($0.ref) }
+        case .browserSites: HostPaneContainer { BrowserSitesPane(host: $0).id($0.ref) }
         }
     }
 }

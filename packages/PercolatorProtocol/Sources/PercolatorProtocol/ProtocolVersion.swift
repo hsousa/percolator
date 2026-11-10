@@ -73,6 +73,7 @@
 /// 74: browser.media.attach/detach (BrowserMediaAttachParams/BrowserMediaDetachParams), the browserMedia result (BrowserMediaAttached), the browser.media.ended envelope (BrowserMediaEnded, BrowserMediaEndReason), BrowserInputParams.remote (BrowserRemoteInput) + the browserSelection result (BrowserSelection), lane frame flags refresh/region (LaneRegion) and start options (LaneStartOptions) (#317)
 /// 75: simulator.frameImage (SimulatorFrameImageParams, the simulatorFrameImage result SimulatorFrameImage), SimulatorDeviceState.frames (SimulatorFrame, SimulatorFrameScreen, SimulatorFrameRect, SimulatorFrameButton) (#351)
 /// 76: browser.cdp (BrowserCdpParams), the browserCdp result (BrowserCdpResult, BrowserCdpError), ToolResult.images (ToolResultImage) (#318)
+/// 77: browserSites.list|revoke|answer|clear, browser.approval + browser.approval.resolved events, browserSiteGrants result (BrowserSiteGrantList{grants, persisted?}), error codes siteDenied/approvalRequired, NotificationKind browserApproval (#321)
 public enum ProtocolVersion {
-    public static let current = 76
+    public static let current = 77
 }

@@ -21,7 +21,7 @@ actor BrowserService {
     static let maxPaths = 64
     static let maxPathBytes = 4096
 
-    private let store: StateStore
+    let store: StateStore
     private let hub: EventHub
     let client: BrowserHostClient?
     private let reap: @Sendable () async -> Void
@@ -58,6 +58,11 @@ actor BrowserService {
     /// Refusal sends, serial (test seam `refusalsSent`).
     private var refusals: Task<Void, Never>?
     private var follows: [Task<Void, Never>] = []
+    /// Site approval (#321); nil: the gate is open (tests that don't care).
+    var approvals: BrowserApprovals?
+    var grants: BrowserGrantStore?
+    /// Project root path per project, for cleanup after the store forgot a removed project.
+    var projectPaths: [ProjectID: String] = [:]
     private var started = false
     private(set) var stopped = false
     /// Test seam: hub subscriptions made (1 + one per overflow).
@@ -233,6 +238,7 @@ actor BrowserService {
 
     func navigate(_ params: BrowserNavigateParams, origin: BrowserNavigationOrigin) async throws {
         try BrowserTabs.validate(url: params.url, allowEmpty: false)
+        if origin == .agent { try await authorizeAgent(tab: params.tabID, targetURL: params.url) }
         try await perform(params.tabID, origin: origin, createURL: params.url) { client, created in
             // A tab made by this request already loads `url`.
             if !created { try await client.navigate(tab: params.tabID.local, url: params.url, origin: origin) }
@@ -492,6 +498,7 @@ actor BrowserService {
     static let unavailable = ProtocolError(code: .browserUnavailable, message: "The browser isn't available")
 
     private func history(_ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin) async throws {
+        if origin == .agent { try await authorizeAgent(tab: tab, targetURL: nil) }
         let request = BrowserHostRequest(op: op, tab: tab.local, args: ["origin": origin.rawValue])
         try await perform(tab, origin: origin) { client, _ in try await client.send(request) }
     }
@@ -737,11 +744,14 @@ actor BrowserService {
     private func followHub(_ first: AsyncStream<SequencedEvent>) async {
         var events = first
         while !Task.isCancelled, !stopped {
+            await rememberProjectPaths()
             await reconcile()
             for await event in events {
                 switch event.event {
                 case .sessionUpserted(let session): await upserted(session)
-                case .projectRemoved: await reconcile()
+                case .projectRemoved(let removal):
+                    await dropApprovals(ofRemoved: removal.projectID)
+                    await reconcile()
                 default: break
                 }
             }
@@ -754,7 +764,10 @@ actor BrowserService {
     /// tab made again since, an archive undone since). What to drop is read from the store, as `reconcile` does.
     private func upserted(_ session: Session) async {
         // Cleared before the destroys: after them (they wait on the host) it could wipe a tab already made again.
-        if await store.session(session.id)?.status == .archived { await store.clearBrowserLive(in: session.id) }
+        if await store.session(session.id)?.status == .archived {
+            await store.clearBrowserLive(in: session.id)
+            await dropApprovals(ofArchived: session.id)
+        }
         for id in hostTabs.filter({ $0.value == session.id }).map(\.key) where hostTabs[id] != nil {
             if (try? await liveTab(id)) == nil { await forget(id, destroy: true) }
         }

@@ -48,8 +48,8 @@ enum NotificationPolicy {
         case .limitReset:
             let cleared = clearedLimit(from: before, to: session, activeAt: previousAt)
             return HostNotification(id: id, sessionID: session.id, kind: kind, limitKind: cleared?.kind)
-        // `terminal` never comes from a session transition (`HostNotifier.terminalNotification`, #194).
-        case .finished, .stopped, .terminal:
+        // `terminal` and `browserApproval` never come from a session transition (`HostNotifier.terminalNotification`, #194; approvals #321).
+        case .finished, .stopped, .terminal, .browserApproval:
             return HostNotification(id: id, sessionID: session.id, kind: kind)
         }
     }

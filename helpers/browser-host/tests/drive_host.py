@@ -1122,6 +1122,43 @@ try:
     r = req("tab.create", id="t1", url=ORIGIN + "/index.html")
     check(r["ok"], "id reusable after destroy")
     time.sleep(1)
+    # site.clear (#321): the host's own clear (cookies of the site and below, http/https storage of the site), no tab.
+    # The agent cdp path still refuses Storage.* / Network.*. Origin 127.0.0.1 (a host-only cookie), default ports only.
+    mk = mark()
+    req("tab.create", id="sc", url=ORIGIN + "/index.html", w=300, h=200)
+    check(wait_event(ev("loading", "sc", loading="false"), mk, timeout=15) is not None, "site.clear page loaded")
+    time.sleep(0.3)
+    r, m = cdp("sc", "Runtime.evaluate", expression="document.cookie='scj=1; path=/'; document.cookie='scp=1; path=/; Secure; SameSite=None; Partitioned'; document.cookie", returnByValue=True)
+    check(m and "scj=1" in json.dumps(m), "site.clear: cookie set %s" % m)
+    print("INFO site.clear partitioned cookie visible to the page: %s" % ("scp=1" in json.dumps(m)))
+    for method in ("Storage.clearDataForOrigin", "Network.getAllCookies", "Storage.getCookies"):
+        r, m = cdp("sc", method, **({"origin": ORIGIN} if method.startswith("Storage.clear") else {}))
+        check(m and m.get("error", {}).get("code") == -32601, "site.clear: agent cdp %s still refused %s" % (method, m))
+    for bad in ({"site": "Example.com"}, {"site": ""}, {"site": "a..b"}, {"site": "a.com", "x": "y"}, {}):
+        r = req("site.clear", **bad)
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "site.clear refuses %s %s" % (bad, r))
+    r = req("site.clear", site="127.0.0.1")
+    check(r and r["ok"] and not r.get("result"), "site.clear 127.0.0.1 ok %s" % r)
+    time.sleep(0.2)
+    r, m = cdp("sc", "Runtime.evaluate", expression="document.cookie", returnByValue=True)
+    check(m and "scj" not in json.dumps(m), "site.clear: cookie gone %s" % m)
+    check(m and "scp" not in json.dumps(m), "site.clear: partitioned (CHIPS) cookie gone %s" % m)
+    st = req("stats")["result"]
+    check(st["site_clear"] == "0" and int(st["browsers"]) == int(st["tabs"]) + int(st["closing"]), "site.clear: gate open, its browser gone %s" % st)
+    # Two back to back: the second may be busy or ok, never lost; the browser is gone either way.
+    with send_lock:
+        ids = []
+        for site in ("one.test", "two.test"):
+            nid[0] += 1; ids.append(nid[0])
+            s.sendall((json.dumps({"id": nid[0], "op": "site.clear", "args": {"site": site}}) + "\n").encode())
+    with cv:
+        cv.wait_for(lambda: all(i in replies for i in ids), 15)
+    rs = [replies.get(i) for i in ids]
+    check(all(rs) and rs[0]["ok"] and (rs[1]["ok"] or rs[1].get("message") == "busy"), "site.clear concurrent %s" % rs)
+    time.sleep(0.3)
+    check(req("stats")["result"]["site_clear"] == "0", "site.clear: no job left")
+    req("tab.destroy", "sc")
+
     # Leak check: every DevTools channel and screencast is freed with its tab.
     r, m = cdp("t1", "Runtime.evaluate", expression="1")
     req("screencast", "t1", on="true", maxw=640, maxh=400); time.sleep(0.5); req("screencast", "t1", on="false")

@@ -317,6 +317,11 @@ extension WireSurfaceTests {
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
              "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "attachmentTooLarge", "attachmentNotFound", "portRefused", "portLimit", "simulatorUnavailable", "workerFuse", "simulatorNotAttached", "browserUnavailable", "browserTaken", "siteDenied", "approvalRequired"],
+        78: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "attachmentTooLarge", "attachmentNotFound", "portRefused", "portLimit", "simulatorUnavailable", "workerFuse", "simulatorNotAttached", "browserUnavailable", "browserTaken", "siteDenied", "approvalRequired"],
     ]
 }
 
@@ -1032,6 +1037,19 @@ extension WireSurfaceTests {
              "notifications.subscribe", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub", "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.control", "simulator.input", "simulator.screenshot",
              "simulator.subscribe", "simulator.unsubscribe", "simulator.recover", "simulator.button", "simulator.rotate", "simulator.erase", "simulator.openTab", "simulator.setTabDevice", "simulator.uiTree", "simulator.app", "simulator.text",
              "browser.navigate", "browser.back", "browser.forward", "browser.reload", "browser.geometry", "browser.input", "browser.zoom", "browser.control", "simulator.fold", "simulator.frameImage", "browser.viewer.attach", "browser.native.answer", "browser.media.attach", "browser.media.detach", "browser.cdp", "browserSites.list", "browserSites.revoke", "browserSites.answer", "browserSites.clear"],
+        78: ["hello", "project.add", "host.browse", "project.trust", "project.setTrust", "project.updateSetting", "project.branches", "project.iconImage", "project.importIcon", "project.iconCandidates", "link.preview", "project.rename", "project.remove", "sidebar.apply", "session.create", "session.fork", "session.previewWorkspace",
+             "session.archive", "session.unarchive", "session.rename",
+             "layout.apply", "session.markSeen", "browser.open", "browser.update", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "attachment.begin", "attachment.finish", "attachment.cancel", "attachment.read", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "files.list", "files.read", "files.search", "files.subscribe", "files.unsubscribe", "ports.subscribe", "ports.unsubscribe", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "host.setSetting", "port.open", "port.close",
+             "notifications.subscribe", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub", "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.control", "simulator.input", "simulator.screenshot",
+             "simulator.subscribe", "simulator.unsubscribe", "simulator.recover", "simulator.button", "simulator.rotate", "simulator.erase", "simulator.openTab", "simulator.setTabDevice", "simulator.uiTree", "simulator.app", "simulator.text",
+             "browser.navigate", "browser.back", "browser.forward", "browser.reload", "browser.geometry", "browser.input", "browser.zoom", "browser.control", "simulator.fold", "simulator.frameImage", "simulator.screenshot.read", "browser.viewer.attach", "browser.native.answer", "browser.media.attach", "browser.media.detach", "browser.cdp", "browserSites.list", "browserSites.revoke", "browserSites.answer", "browserSites.clear"],
     ]
 }
 
@@ -1437,6 +1455,16 @@ extension WireSurfaceTests {
             ],
         ],
         77: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        78: [
             "Project": [
                 "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
                 "trustedConfigHash", "userSettings",

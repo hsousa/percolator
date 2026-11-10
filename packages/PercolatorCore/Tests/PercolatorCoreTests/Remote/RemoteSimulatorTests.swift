@@ -61,6 +61,7 @@ import PercolatorProtocol
                 .simulatorControl(SimulatorControlParams(sessionID: session, udid: "B2", setting: .appearance, value: "dark")),
                 .simulatorInput(SimulatorInputParams(sessionID: session, udid: "B2", seq: 1, events: [])),
                 .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "B2", attachTo: nil)),
+                .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "B2", id: "x", offset: 0, length: 1)),
                 .simulatorRecover(device), .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "B2", button: .home)),
                 .simulatorRotate(device), .simulatorErase(device), .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: "B2")),
                 .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: Self.host, local: "tab"), udid: "B2")),
@@ -93,7 +94,7 @@ import PercolatorProtocol
             for request in rig.requests(for: rig.session) {
                 #expect(try await peer.request(request) == .accepted, "\(request.method)")
             }
-            #expect(await simulatorMethods(rig).count == 14)
+            #expect(await simulatorMethods(rig).count == 15)
         }
     }
 
@@ -112,5 +113,36 @@ import PercolatorProtocol
             #expect(try await peer.request(shot(Rig.agent)) == .accepted)
             #expect(await simulatorMethods(rig) == ["simulator.screenshot"])
         }
+    }
+
+    /// A remote peer never learns the daemon's temp path (`full.path == ""`), yet the capture is still read in chunks.
+    @Test func aRemoteConnectionsOversizedScreenshotCarriesNoPath() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let original = try SimulatorServiceTests.noisy()
+        let cache = ScreenshotCache()
+        let service = SimulatorService(simctl: FakeSimctl(responses: [original]), workerFactory: { _ in StubWorker() },
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose,
+                                       screenshotCache: cache)
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals,
+                                     hostID: ManagerFixture.host, gate: .test, simulators: service)
+        let session = Rig.session
+        let response = await handler.handle(
+            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "B2", attachTo: nil)),
+            connection: UUID(), isRemote: true)
+        guard case .simulatorScreenshot(let shot) = response, let full = shot.full else {
+            Issue.record("expected a full capture: \(response)")
+            await cache.removeAll()
+            return
+        }
+        #expect(full.path.isEmpty)
+        let reply = await handler.handle(
+            .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "B2", id: full.id, offset: 0, length: 16)),
+            connection: UUID(), isRemote: true)
+        if case .simulatorScreenshotChunk(let chunk) = reply {
+            #expect(chunk.data == original.prefix(16))
+            #expect(chunk.total == full.size)
+        } else { Issue.record("expected a chunk: \(reply)") }
+        await cache.removeAll()
     }
 }

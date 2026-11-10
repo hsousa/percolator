@@ -23,6 +23,8 @@ public struct SimulatorSurfaceActions {
     public var toastAttach: @MainActor () -> Void
     public var toastSave: @MainActor () -> Void
     public var toastReveal: @MainActor () -> Void
+    /// The toast's "Full resolution" toggle (true = fetch/use the full capture).
+    public var toastFullResolution: @MainActor (Bool) -> Void
     /// The client-local "Show device frame" toggle (#351; the host persists it, `ClientSceneState.simulatorShowsFrame`).
     public var setShowsFrame: @MainActor (Bool) -> Void
 
@@ -40,13 +42,15 @@ public struct SimulatorSurfaceActions {
         toastAttach: @escaping @MainActor () -> Void,
         toastSave: @escaping @MainActor () -> Void,
         toastReveal: @escaping @MainActor () -> Void,
+        toastFullResolution: @escaping @MainActor (Bool) -> Void,
         fold: @escaping @MainActor (Double) -> Void,
         setShowsFrame: @escaping @MainActor (Bool) -> Void = { _ in }
     ) {
         self.pick = pick; self.shutDown = shutDown; self.erase = erase; self.press = press; self.rotate = rotate
         self.screenshot = screenshot; self.control = control; self.recover = recover
         self.retryAccessibility = retryAccessibility; self.retryDecode = retryDecode
-        self.toastAttach = toastAttach; self.toastSave = toastSave; self.toastReveal = toastReveal; self.fold = fold
+        self.toastAttach = toastAttach; self.toastSave = toastSave; self.toastReveal = toastReveal
+        self.toastFullResolution = toastFullResolution; self.fold = fold
         self.setShowsFrame = setShowsFrame
     }
 }

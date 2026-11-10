@@ -11,6 +11,9 @@ import Foundation
 /// (defaults light / large / disabled) or writes, `location …` succeeds, `io … screenshot … <file>` writes a 1×1 PNG to
 /// the last argument, anything else exits 1 "unsupported".
 ///
+/// With `<home>/fake-sim/<udid>.largeshot` (`TestDaemon.enableLargeScreenshot`) the screenshot is the pre-written noise PNG
+/// `<home>/fake-sim/large.png` (> 8 MiB: the daemon downscales it and offers the full capture, #312).
+///
 /// The worker (argument 1 = udid) answers `hello` with `hid,rotation,keyboard` (plus `fold` for the Duo; `framebuffer`
 /// only when `<home>/fake-sim/<udid>.framebuffer` exists (`TestDaemon.enableFakeFramebuffer`, before the attach): then
 /// `ringStart` names a ring that does not exist (390x844), so the surface mounts its touch/key layer over a black picture;
@@ -92,7 +95,8 @@ enum FakeSimulator {
           location) ;;
           io)
             if [[ "$3" != screenshot ]]; then print -u2 -r -- "unsupported"; exit 1; fi
-            print -rn -- '\(pngBase64)' | /usr/bin/base64 -D > "${@[-1]}"
+            if [[ -e "$dir/$2.largeshot" && -r "$dir/large.png" ]]; then /bin/cp "$dir/large.png" "${@[-1]}"
+            else print -rn -- '\(pngBase64)' | /usr/bin/base64 -D > "${@[-1]}"; fi
             ;;
           *) print -u2 -r -- "unsupported"; exit 1 ;;
         esac

@@ -15,10 +15,21 @@ protocol SimulatorDeviceControl: AnyObject {
     func press(_ button: SimulatorButton) async throws
     func set(_ setting: SimulatorSetting, value: String) async throws
     func screenshot(attachTo agent: AgentID?) async throws -> SimulatorScreenshot
+    /// The full-resolution capture behind a downscaled screenshot (#312).
+    func fullScreenshot(_ full: SimulatorFullCapture) async throws -> Data
     func recover() async throws
 }
 
-extension SimulatorSession: SimulatorDeviceControl {}
+extension SimulatorSession: SimulatorDeviceControl {
+    func fullScreenshot(_ full: SimulatorFullCapture) async throws -> Data {
+        try await fullScreenshot(full, chunkBytes: SimulatorFullCapture.maxChunkBytes)
+    }
+}
+
+/// The full-resolution capture is gone or isn't the PNG the daemon announced.
+private struct FullScreenshotUnavailable: LocalizedError {
+    var errorDescription: String? { String(localized: "The full-resolution screenshot is no longer available") }
+}
 
 /// One simulator tab view's state (#290): the lease on the shared `SimulatorSession` for the shown device, this view's
 /// stream (and remote lane decoder), the screenshot toast and its auto-dismiss, and the surface's actions. The view
@@ -57,6 +68,7 @@ final class SimulatorTabController {
     @ObservationIgnored private let hooks: Hooks
     @ObservationIgnored private let screenshots: SimulatorScreenshotActions
     @ObservationIgnored private let control: @MainActor (SimulatorSession) -> any SimulatorDeviceControl
+    @ObservationIgnored private let readFile: @Sendable (URL, _ expectedSize: Int) async throws -> Data
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var shownKey: SimulatorKey?
@@ -69,6 +81,7 @@ final class SimulatorTabController {
         source: @escaping @MainActor () -> (any SimulatorSource)?, hooks: Hooks,
         screenshots: SimulatorScreenshotActions = SimulatorScreenshotActions(),
         control: @escaping @MainActor (SimulatorSession) -> any SimulatorDeviceControl = { $0 },
+        readFile: @escaping @Sendable (URL, _ expectedSize: Int) async throws -> Data = { try await LocalFullScreenshotReader.read($0, expectedSize: $1) },
         now: @escaping () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
@@ -79,6 +92,7 @@ final class SimulatorTabController {
         self.hooks = hooks
         self.screenshots = screenshots
         self.control = control
+        self.readFile = readFile
         self.now = now
         self.sleep = sleep
     }
@@ -136,6 +150,7 @@ final class SimulatorTabController {
             toastAttach: { [weak self] in self?.attachToMessage() },
             toastSave: { [weak self] in self?.saveWithPanel() },
             toastReveal: { [weak self] in self?.reveal() },
+            toastFullResolution: { [weak self] on in self?.setFullResolution(on) },
             fold: { [weak self] angle in self?.run { try await $0.fold(angle: angle) } },
             setShowsFrame: { [weak self] shows in self?.hooks.setShowsFrame(shows) }
         )
@@ -205,7 +220,7 @@ final class SimulatorTabController {
         }
         screenshots.copy(shot.png)
         flashes += 1
-        toast.show(png: shot.png)
+        toast.show(png: shot.png, full: shot.full)
         if let saved { toast.update { $0.savedURL = saved } }
         scheduleDismiss()
     }
@@ -239,6 +254,10 @@ final class SimulatorTabController {
             }
             update(id) {
                 $0.png = shot.png
+                $0.full = shot.full
+                $0.fullPNG = nil
+                $0.useFull = false
+                $0.fullState = .idle
                 $0.attach = .attached
             }
         } catch {
@@ -252,13 +271,79 @@ final class SimulatorTabController {
         Task {
             defer { endToastAction() }
             do {
-                guard let url = try await screenshots.saveWithPanel(shown.png, now: now()) else { return }
+                guard let url = try await screenshots.saveWithPanel(shown.savePNG, now: now()) else { return }
                 update(shown.id) { $0.savedURL = url }
             } catch {
                 hooks.report(UserMessage.text(for: error))
             }
         }
     }
+
+    /// The toast's full-resolution toggle: fire-and-forget `applyFullResolution`.
+    func setFullResolution(_ on: Bool) {
+        Task { await applyFullResolution(on) }
+    }
+
+    /// `setFullResolution`'s work, awaitable (tests). Turning it on copies the full PNG (read from the daemon's file on
+    /// This Mac, fetched in chunks otherwise; kept once loaded), turning it off copies the inline one back. A failure
+    /// leaves the inline image selected and says why on the toast.
+    func applyFullResolution(_ on: Bool) async {
+        guard let shown = toast.toast, let full = shown.full, shown.fullState != .loading else { return }
+        let id = shown.id
+        guard on else {
+            update(id) {
+                $0.useFull = false
+                $0.fullState = .idle
+            }
+            screenshots.copy(shown.png)
+            return
+        }
+        if let loaded = shown.fullPNG {
+            update(id) { $0.useFull = true }
+            screenshots.copy(loaded)
+            return
+        }
+        guard let device else { return }
+        update(id) { $0.fullState = .loading }
+        toastBusy += 1
+        defer { endToastAction() }
+        do {
+            let bytes = try await loadFull(full, device: device)
+            guard toast.toast?.id == id else { return }
+            update(id) {
+                $0.fullPNG = bytes
+                $0.useFull = true
+                $0.fullState = .idle
+            }
+            screenshots.copy(bytes)
+        } catch {
+            update(id) {
+                $0.useFull = false
+                $0.fullState = .failed(UserMessage.text(for: error))
+            }
+        }
+    }
+
+    /// This Mac reads the daemon's file (falling back to one fetch when the path isn't ours to read); a remote host
+    /// always fetches. The bytes must be the announced size and a PNG.
+    private func loadFull(_ full: SimulatorFullCapture, device: any SimulatorDeviceControl) async throws -> Data {
+        var bytes: Data
+        if isLocal {
+            do {
+                // An empty path (a daemon that withholds it) is a read failure like any other.
+                guard !full.path.isEmpty else { throw FullScreenshotUnavailable() }
+                bytes = try await readFile(URL(fileURLWithPath: full.path), full.size)
+            } catch {
+                bytes = try await device.fullScreenshot(full)
+            }
+        } else {
+            bytes = try await device.fullScreenshot(full)
+        }
+        guard bytes.count == full.size, bytes.starts(with: Self.pngSignature) else { throw FullScreenshotUnavailable() }
+        return bytes
+    }
+
+    private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
     /// Reveal in Finder: This Mac's files only.
     func reveal() {
@@ -289,5 +374,44 @@ final class SimulatorTabController {
             guard let self, self.toastBusy == 0, self.toast.toast?.id == id else { return }
             self.toast.dismiss()
         }
+    }
+}
+
+/// Reads the daemon-announced full screenshot file without trusting its path: a regular file (no symlink, FIFO,
+/// device, directory) of exactly `expectedSize` bytes (1...`SimulatorFullCapture.maxSize`), never more bytes than that
+/// read. Opened non-blocking so a FIFO cannot hang the open.
+enum LocalFullScreenshotReader {
+    struct Rejected: Error {}
+
+    /// Runs on the global executor, off the main actor.
+    @concurrent static func read(_ url: URL, expectedSize: Int) async throws -> Data {
+        try readSync(path: url.path, expectedSize: expectedSize)
+    }
+
+    static func readSync(path: String, expectedSize: Int) throws -> Data {
+        guard (1...SimulatorFullCapture.maxSize).contains(expectedSize) else { throw Rejected() }
+        let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw Rejected() }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int(info.st_size) == expectedSize else { throw Rejected() }
+        // One byte of room past the expected size: a file that grew after fstat is caught, never read whole.
+        var data = Data(count: expectedSize + 1)
+        var total = 0
+        let capacity = data.count
+        try data.withUnsafeMutableBytes { buffer in
+            while total < capacity {
+                let count = Darwin.read(fd, buffer.baseAddress! + total, capacity - total)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw Rejected()
+                }
+                if count == 0 { break }
+                total += count
+            }
+        }
+        guard total == expectedSize else { throw Rejected() }
+        data.removeLast()
+        return data
     }
 }

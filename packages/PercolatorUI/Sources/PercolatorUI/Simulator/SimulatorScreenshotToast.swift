@@ -35,6 +35,7 @@ struct SimulatorScreenshotToast: View {
     let canReveal: Bool
     let actions: SimulatorSurfaceActions
     let onDismiss: @MainActor () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(macOS)
     /// Decoded once per toast id (`.task(id:)`), never per render.
     @State private var image: NSImage?
@@ -71,6 +72,7 @@ struct SimulatorScreenshotToast: View {
                     }
                 }
                 .controlSize(.small)
+                if SimulatorToastFullResolution.isOffered(toast) { fullResolutionRow }
                 if let failure = attach.failure {
                     Label { Text(verbatim: failure) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
                         .font(.caption).foregroundStyle(.statusError)
@@ -92,6 +94,27 @@ struct SimulatorScreenshotToast: View {
         #endif
     }
 
+    private var fullResolutionRow: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
+                Toggle(isOn: SimulatorToastFullResolution.binding(toast: toast, perform: { actions.toastFullResolution($0) })) {
+                    Text("Full resolution", bundle: #bundle)
+                }
+                .toggleStyle(.checkbox)
+                .disabled(toast.fullState == .loading)
+                .accessibilityIdentifier("simulator-toast-fullres")
+                if toast.fullState == .loading { ProgressView().controlSize(.small).transition(.opacity) }
+            }
+            if let message = SimulatorToastFullResolution.errorText(toast) {
+                Text(verbatim: message).font(.caption).foregroundStyle(.statusError)
+                    .accessibilityIdentifier("simulator-toast-fullres-error")
+                    .transition(.opacity)
+            }
+        }
+        .controlSize(.small)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: toast.fullState)
+    }
+
     @ViewBuilder private var thumbnail: some View {
         #if os(macOS)
         if let image {
@@ -101,5 +124,12 @@ struct SimulatorScreenshotToast: View {
                 .accessibilityHidden(true)
         }
         #endif
+    }
+}
+
+extension SimulatorToastFullResolution {
+    /// Read-only toggle binding: shows `useFull`, writes only go through `perform` (no local copy).
+    static func binding(toast: SimulatorScreenshotToastModel.Toast, perform: @escaping (Bool) -> Void) -> Binding<Bool> {
+        Binding(get: { toast.useFull }, set: { perform($0) })
     }
 }

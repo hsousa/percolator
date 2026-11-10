@@ -1,7 +1,9 @@
 import Darwin
 import Foundation
+import ImageIO
 import PercolatorClient
 import PercolatorProtocol
+import UniformTypeIdentifiers
 
 enum HarnessError: Error, CustomStringConvertible {
     case missingDaemonBinary
@@ -208,6 +210,34 @@ final class TestDaemon: @unchecked Sendable {
     func enableFakeFramebuffer(_ udid: String) throws {
         let url = FakeSimulator.stateDirectory(in: home).appending(path: "\(udid).framebuffer")
         try Data().write(to: url)
+    }
+
+    /// Makes `io … screenshot` for `udid` write an incompressible noise PNG larger than 8 MiB (2600x1400 RGBA, ~14 MB;
+    /// generated once into `<home>/fake-sim/large.png`), so the daemon downscales it and offers the full capture (#312).
+    func enableLargeScreenshot(udid: String) throws {
+        let directory = FakeSimulator.stateDirectory(in: home)
+        let large = directory.appending(path: "large.png")
+        if !FileManager.default.fileExists(atPath: large.path) {
+            let width = 2600, height = 1400
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            var generator = SystemRandomNumberGenerator()
+            for index in stride(from: 0, to: pixels.count, by: 8) {
+                withUnsafeBytes(of: generator.next()) { bytes in
+                    for offset in 0..<8 { pixels[index + offset] = bytes[offset] }
+                }
+            }
+            let data = Data(pixels) as CFData
+            guard let provider = CGDataProvider(data: data),
+                  let image = CGImage(
+                    width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+                  let destination = CGImageDestinationCreateWithURL(large as CFURL, UTType.png.identifier as CFString, 1, nil)
+            else { throw CocoaError(.fileWriteUnknown) }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        try Data().write(to: directory.appending(path: "\(udid).largeshot"))
     }
 
     func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }

@@ -235,6 +235,43 @@ import Testing
         #expect(!SimulatorScreenshotFlow.canReveal(isLocalHost: true, saved: nil))
     }
 
+    @MainActor @Test func aToastWithAFullCaptureStartsOnTheInlineImage() {
+        let model = SimulatorScreenshotToastModel()
+        let capture = SimulatorFullCapture(id: "c1", size: 10, path: "/tmp/c1.png")
+        model.show(png: Data([1]), full: capture)
+        #expect(model.toast?.full == capture)
+        #expect(model.toast?.useFull == false)
+        #expect(model.toast?.fullState == .idle)
+        #expect(model.toast?.fullPNG == nil)
+        #expect(model.toast?.savePNG == Data([1]))
+    }
+
+    @MainActor @Test func savePNGFollowsTheToggleOnlyOnceTheFullBytesLoaded() {
+        let model = SimulatorScreenshotToastModel()
+        model.show(png: Data([1]), full: SimulatorFullCapture(id: "c", size: 3, path: "/p"))
+        model.update { $0.useFull = true } // toggled on, bytes not here yet: inline
+        #expect(model.toast?.savePNG == Data([1]))
+        model.update { $0.fullPNG = Data([9, 9, 9]) }
+        #expect(model.toast?.savePNG == Data([9, 9, 9]))
+        #expect(model.toast?.png == Data([1]), "the thumbnail keeps decoding the inline bytes")
+        model.update { $0.useFull = false }
+        #expect(model.toast?.savePNG == Data([1]))
+    }
+
+    @MainActor @Test func aNewToastDropsEveryFullResolutionState() {
+        let model = SimulatorScreenshotToastModel()
+        model.show(png: Data([1]), full: SimulatorFullCapture(id: "c", size: 3, path: "/p"))
+        let first = model.toast?.id
+        model.update { $0.fullPNG = Data([9]); $0.useFull = true; $0.fullState = .failed("x") }
+        model.show(png: Data([2]))
+        #expect(model.toast?.id != first)
+        #expect(model.toast?.full == nil)
+        #expect(model.toast?.fullPNG == nil)
+        #expect(model.toast?.useFull == false)
+        #expect(model.toast?.fullState == .idle)
+        #expect(model.toast?.savePNG == Data([2]))
+    }
+
     @MainActor @Test func aNewScreenshotReplacesTheToast() {
         let model = SimulatorScreenshotToastModel()
         #expect(model.toast == nil)

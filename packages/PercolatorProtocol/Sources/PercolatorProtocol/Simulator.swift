@@ -89,20 +89,59 @@ public struct SimulatorScreenshot: Codable, Hashable, Sendable {
     public var attachmentID: AttachmentID?
     /// The committed attachment's info, set with `attachmentID`. Added in 67 (#290).
     public var attachment: AttachmentInfo?
+    /// Set only when `png` is a downscaled copy: the full-resolution capture, read with `simulator.screenshot.read`. Added in 77 (#312).
+    public var full: SimulatorFullCapture?
 
-    public init(png: Data, attachmentID: AttachmentID?, attachment: AttachmentInfo? = nil) {
-        self.png = png; self.attachmentID = attachmentID; self.attachment = attachment
+    public init(png: Data, attachmentID: AttachmentID?, attachment: AttachmentInfo? = nil, full: SimulatorFullCapture? = nil) {
+        self.png = png; self.attachmentID = attachmentID; self.attachment = attachment; self.full = full
     }
 
-    private enum CodingKeys: String, CodingKey { case png, attachmentID, attachment }
+    private enum CodingKeys: String, CodingKey { case png, attachmentID, attachment, full }
 
-    /// Tolerant: a missing or malformed `attachment` decodes as nil.
+    /// Tolerant: a missing or malformed `attachment` or `full` decodes as nil.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         png = try container.decode(Data.self, forKey: .png)
         attachmentID = try container.decodeIfPresent(AttachmentID.self, forKey: .attachmentID)
         attachment = (try? container.decodeIfPresent(AttachmentInfo.self, forKey: .attachment)) ?? nil
+        full = (try? container.decodeIfPresent(SimulatorFullCapture.self, forKey: .full)) ?? nil
     }
+}
+
+/// A full-resolution capture the daemon holds for `simulator.screenshot.read`. Added in 77 (#312).
+public struct SimulatorFullCapture: Codable, Hashable, Sendable {
+    /// Largest `SimulatorScreenshotReadParams.length`.
+    public static let maxChunkBytes = 4 << 20
+    /// Largest full capture the daemon keeps (its simctl capture cap); clients refuse a larger `size`.
+    public static let maxSize = 64 << 20
+    /// Random, daemon-issued.
+    public var id: String
+    /// Bytes of the full PNG.
+    public var size: Int
+    /// Daemon-side absolute path; only meaningful on a local host ("" on a remote connection).
+    public var path: String
+    public init(id: String, size: Int, path: String) {
+        self.id = id; self.size = size; self.path = path
+    }
+}
+
+/// `simulator.screenshot.read`: bytes `offset..<offset+length` of a full capture. Added in 77 (#312).
+public struct SimulatorScreenshotReadParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var id: String
+    public var offset: Int
+    public var length: Int
+    public init(sessionID: SessionID, udid: String, id: String, offset: Int, length: Int) {
+        self.sessionID = sessionID; self.udid = udid; self.id = id; self.offset = offset; self.length = length
+    }
+}
+
+/// `simulator.screenshot.read`'s answer: `data` is at most `length` bytes, `total` the capture's size. Added in 77 (#312).
+public struct SimulatorScreenshotChunk: Codable, Hashable, Sendable {
+    public var data: Data
+    public var total: Int
+    public init(data: Data, total: Int) { self.data = data; self.total = total }
 }
 
 /// `simulator.attach`'s answer. Added in 64 (#289).

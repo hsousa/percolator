@@ -76,3 +76,49 @@ import Testing
         #expect(throws: DecodingError.self) { _ = try JSONDecoder().decode(SimulatorControlParams.self, from: Data(text.utf8)) }
     }
 }
+
+@Suite(.timeLimit(.minutes(1))) struct SimulatorFullCaptureWireTests {
+    private static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+
+    @Test func fullRoundTrips() throws {
+        let shot = SimulatorScreenshot(png: Data([1, 2, 3]), attachmentID: nil, full: SimulatorFullCapture(id: "a", size: 9, path: "/x"))
+        let decoded = try JSONDecoder().decode(SimulatorScreenshot.self, from: JSONEncoder().encode(shot))
+        #expect(decoded == shot)
+        #expect(decoded.full == SimulatorFullCapture(id: "a", size: 9, path: "/x"))
+    }
+
+    @Test func olderPayloadDecodesWithoutFull() throws {
+        let decoded = try JSONDecoder().decode(SimulatorScreenshot.self, from: Data(#"{"png":"AQID"}"#.utf8))
+        #expect(decoded.full == nil)
+        #expect(decoded.png == Data([1, 2, 3]))
+    }
+
+    @Test func hostileFullDecodesAsNil() throws {
+        for bad in [#"{"id":1}"#, #"{"id":"a","size":"x","path":"/x"}"#, #"[]"#, #"null"#, #""s""#, #"{}"#] {
+            let decoded = try JSONDecoder().decode(SimulatorScreenshot.self, from: Data(#"{"png":"AQID","full":\#(bad)}"#.utf8))
+            #expect(decoded.full == nil, "\(bad)")
+            #expect(decoded.png == Data([1, 2, 3]))
+        }
+    }
+
+    @Test func readRequestAndChunkResponseRoundTrip() throws {
+        let params = SimulatorScreenshotReadParams(sessionID: Self.session, udid: "U", id: "a", offset: 4, length: SimulatorFullCapture.maxChunkBytes)
+        let request = Request.simulatorScreenshotRead(params)
+        #expect(request.method == "simulator.screenshot.read")
+        let envelope = Envelope.request(id: 7, request)
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: PercolatorJSON.encoder().encode(envelope)) == envelope)
+
+        let response = Response.simulatorScreenshotChunk(SimulatorScreenshotChunk(data: Data([9, 8]), total: 10))
+        let raw = try PercolatorJSON.encoder().encode(Envelope.response(id: 7, response))
+        #expect(String(decoding: raw, as: UTF8.self).contains("\"simulatorScreenshotChunk\""))
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: raw) == .response(id: 7, response))
+    }
+
+    @Test func maxChunkIsFourMiB() {
+        #expect(SimulatorFullCapture.maxChunkBytes == 4 * 1024 * 1024)
+    }
+
+    @Test func maxSizeIs64MiB() {
+        #expect(SimulatorFullCapture.maxSize == 64 << 20)
+    }
+}

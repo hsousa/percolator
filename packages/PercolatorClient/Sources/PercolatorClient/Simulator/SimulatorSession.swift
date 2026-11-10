@@ -217,6 +217,34 @@ public final class SimulatorSession {
         return shot
     }
 
+    /// Bytes `offset..<offset+length` of a daemon-held full-resolution capture (#312).
+    public func screenshotChunk(id: String, offset: Int, length: Int) async throws -> SimulatorScreenshotChunk {
+        let params = try params
+        let request = Request.simulatorScreenshotRead(SimulatorScreenshotReadParams(
+            sessionID: params.sessionID, udid: params.udid, id: id, offset: offset, length: length))
+        guard case .simulatorScreenshotChunk(let chunk) = try await send(request) else { throw ClientError.unexpectedResponse }
+        return chunk
+    }
+
+    /// All of `full` in order; verifies chunk totals equal `full.size`, the result length equals `full.size`, and the PNG
+    /// signature (#312). `chunkBytes` is a test seam.
+    public func fullScreenshot(_ full: SimulatorFullCapture, chunkBytes: Int = SimulatorFullCapture.maxChunkBytes) async throws -> Data {
+        // `size` comes off the wire: bound it before reserving memory or sending anything.
+        guard (1...SimulatorFullCapture.maxSize).contains(full.size), chunkBytes > 0 else { throw ClientError.unexpectedResponse }
+        var data = Data()
+        data.reserveCapacity(full.size)
+        while data.count < full.size {
+            try Task.checkCancellation()
+            let chunk = try await screenshotChunk(id: full.id, offset: data.count, length: min(chunkBytes, full.size - data.count))
+            guard chunk.total == full.size, !chunk.data.isEmpty, data.count + chunk.data.count <= full.size else {
+                throw ClientError.unexpectedResponse
+            }
+            data.append(chunk.data)
+        }
+        guard data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) else { throw ClientError.unexpectedResponse }
+        return data
+    }
+
     /// The PNG of one of `deviceState.frames` (#351), nil when unavailable (no device, request failed or refused, frame
     /// no longer current). Cached per frame id (ids are content hashes) until the frame leaves `deviceState.frames`;
     /// callers of one id share one request; failures are not cached. The bytes are not validated (the UI decodes).

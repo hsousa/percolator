@@ -162,6 +162,45 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func anOversizedScreenshotIsReadBackInChunksAndHostileRangesAreRefused() async throws {
+        let original = try SimulatorServiceTests.noisy()
+        try await Self.run(FakeSimctl(script: [.success(original)])) { rig in
+        guard case .simulatorScreenshot(let shot) = try await rig.client.request(
+            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.session, udid: "B2", attachTo: nil))),
+            let full = shot.full else {
+            Issue.record("expected a full capture"); return
+        }
+        #expect(!full.path.isEmpty)
+        var out = Data()
+        while out.count < full.size {
+            guard case .simulatorScreenshotChunk(let chunk) = try await rig.client.request(.simulatorScreenshotRead(
+                SimulatorScreenshotReadParams(sessionID: rig.session, udid: "B2", id: full.id, offset: out.count,
+                                              length: SimulatorFullCapture.maxChunkBytes))) else {
+                Issue.record("chunk"); return
+            }
+            #expect(chunk.total == full.size)
+            if chunk.data.isEmpty { break }
+            out.append(chunk.data)
+        }
+        #expect(out == original)
+        for (offset, length) in [(-1, 10), (full.size + 1, 10), (0, 0), (0, SimulatorFullCapture.maxChunkBytes + 1)] {
+            guard case .failure(let error) = try await rig.client.request(.simulatorScreenshotRead(
+                SimulatorScreenshotReadParams(sessionID: rig.session, udid: "B2", id: full.id, offset: offset, length: length))) else {
+                Issue.record("expected failure for \(offset), \(length)"); return
+            }
+            #expect(error.code == .invalidRequest)
+        }
+        guard case .failure(let missing) = try await rig.client.request(.simulatorScreenshotRead(
+            SimulatorScreenshotReadParams(sessionID: rig.session, udid: "B2", id: "nope", offset: 0, length: 10))) else {
+            Issue.record("expected notFound"); return
+        }
+        #expect(missing.code == .notFound)
+        // The daemon's cache directory belongs to the rig's service, which this rig doesn't shut down.
+        try? FileManager.default.removeItem(at: URL(filePath: full.path).deletingLastPathComponent())
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aScreenshotForAnUnknownAgentIsRefusedBeforeAnythingIsCaptured() async throws {
         let simctl = FakeSimctl(script: [.success(Self.png)])
         try await Self.run(simctl) { rig in

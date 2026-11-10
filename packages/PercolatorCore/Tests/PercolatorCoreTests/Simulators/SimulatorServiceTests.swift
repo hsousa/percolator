@@ -35,9 +35,10 @@ final class FactoryCalls: @unchecked Sendable {
     static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
 
     private func make(simctl: FakeSimctl = FakeSimctl(responses: []), worker: StubWorker = StubWorker(),
-                      attach: RecordingAttacher = RecordingAttacher()) -> SimulatorService {
+                      attach: RecordingAttacher = RecordingAttacher(),
+                      cache: ScreenshotCache = ScreenshotCache()) -> SimulatorService {
         SimulatorService(simctl: simctl, workerFactory: { _ in worker }, attachments: attach,
-                         validator: SimulatorProvider.validateLoose)
+                         validator: SimulatorProvider.validateLoose, screenshotCache: cache)
     }
 
     private func device(_ udid: String = "A1") -> SimulatorDeviceParams { SimulatorDeviceParams(sessionID: session, udid: udid) }
@@ -412,7 +413,7 @@ final class FactoryCalls: @unchecked Sendable {
     }
 
     /// An opaque 2000x2000 PNG of incompressible noise: ~12 MB, over the 8 MiB inline cap, under simctl's 16 MiB output cap.
-    private static func noisyPNG(side: Int = 2000) throws -> Data {
+    static func noisyPNG(side: Int = 2000) throws -> Data {
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         for i in pixels.indices {
@@ -430,12 +431,24 @@ final class FactoryCalls: @unchecked Sendable {
         return out as Data
     }
 
+    private static let noisyFixture = Result { try noisyPNG() }
+    /// The 2000x2000 noise PNG, built once per process (it costs seconds of CPU).
+    static func noisy() throws -> Data { try noisyFixture.get() }
+
+    /// A fresh cache removed (awaited) when `body` ends, so no `percolator-sim-full-*` directory outlives the test.
+    private func withCache(_ body: (ScreenshotCache) async throws -> Void) async throws {
+        let cache = ScreenshotCache()
+        do { try await body(cache) } catch { await cache.removeAll(); throw error }
+        await cache.removeAll()
+    }
+
     @Test(.timeLimit(.minutes(1))) func anOversizedScreenshotIsDownscaledInlineButStoredInFull() async throws {
-        let original = try Self.noisyPNG()
+        let original = try Self.noisy()
         #expect(original.count > Int(AttachmentLimits.maxReadBytes))
         let attach = RecordingAttacher()
         let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
-        let result = try await make(simctl: FakeSimctl(responses: [original]), attach: attach).screenshot(
+        try await withCache { cache in
+        let result = try await make(simctl: FakeSimctl(responses: [original]), attach: attach, cache: cache).screenshot(
             SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent))
         #expect(result.png.count <= Int(AttachmentLimits.maxReadBytes))
         #expect(result.png.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
@@ -445,11 +458,87 @@ final class FactoryCalls: @unchecked Sendable {
         let item = try #require(await attach.ingested.first)
         #expect(item.data == original)
         #expect(result.attachmentID == attach.fixedID)
+        }
     }
 
     @Test func aScreenshotWithinTheCapIsReturnedUntouched() async throws {
         let result = try await make(simctl: FakeSimctl(responses: [Self.png])).screenshot(
             SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
         #expect(result.png == Self.png)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOversizedCaptureIsKeptInFullForChunkedReads() async throws {
+        let original = try Self.noisy()
+        try await withCache { cache in
+            let service = make(simctl: FakeSimctl(responses: [original]), cache: cache)
+            let result = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+            let full = try #require(result.full)
+            #expect(full.size == original.count)
+            #expect(try Data(contentsOf: URL(filePath: full.path)) == original)
+            #expect(result.png.count <= Int(AttachmentLimits.maxReadBytes))
+            let chunk = try await service.screenshotRead(
+                SimulatorScreenshotReadParams(sessionID: session, udid: "A1", id: full.id, offset: 0, length: 16))
+            #expect(chunk.data == original.prefix(16))
+            #expect(chunk.total == original.count)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aToolScopedCaptureIsNotKeptInTheCache() async throws {
+        let original = try Self.noisy()
+        try await withCache { cache in
+            let service = make(simctl: FakeSimctl(responses: [original, original]), cache: cache)
+            let params = SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil)
+            let tool = try await service.screenshot(params, keepsFullCapture: false)
+            #expect(tool.full == nil)
+            #expect(tool.png.count <= Int(AttachmentLimits.maxReadBytes))
+            #expect(await cache.entryCount == 0)
+            let user = try await service.screenshot(params)
+            #expect(user.full != nil)
+            #expect(await cache.entryCount == 1)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCaptureWithinTheCapHasNoFullAndCachesNothing() async throws {
+        let cache = ScreenshotCache()
+        let result = try await make(simctl: FakeSimctl(responses: [Self.png]), cache: cache).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+        #expect(result.full == nil)
+        #expect(await cache.entryCount == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedCaptureLeavesNoCacheEntry() async throws {
+        let cache = ScreenshotCache()
+        let service = make(simctl: FakeSimctl(failures: [SimctlError.timedOut]), cache: cache)
+        await #expect(throws: (any Error).self) {
+            _ = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+        }
+        #expect(await cache.entryCount == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func shutdownAllEmptiesTheScreenshotCache() async throws {
+        let png = try Self.noisy()
+        try await withCache { cache in
+            let service = make(simctl: FakeSimctl(responses: [png]), cache: cache)
+            let result = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+            let full = try #require(result.full)
+            await service.shutdownAll()
+            #expect(await cache.entryCount == 0)
+            #expect(FileManager.default.fileExists(atPath: full.path) == false)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aScreenshotReadChecksTheDeviceIdAndTheCachedOwner() async throws {
+        let png = try Self.noisy()
+        try await withCache { cache in
+            let service = make(simctl: FakeSimctl(responses: [png]), cache: cache)
+            let full = try #require(try await service.screenshot(
+                SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil)).full)
+            await #expect(throws: ProtocolError.self) {
+                _ = try await service.screenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "-bad", id: full.id, offset: 0, length: 1))
+            }
+            await #expect(throws: ProtocolError.self) {
+                _ = try await service.screenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "B2", id: full.id, offset: 0, length: 1))
+            }
+        }
     }
 }

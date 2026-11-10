@@ -463,6 +463,76 @@ final class SimulatorUITests: PercolatorUITestCase {
         XCTAssertTrue(erase.waitForEnabled(timeout: 10), "a shut down device can be erased")
         erase.click()
     }
+
+    // MARK: Full resolution (#312)
+
+    /// The clipboard's PNG size, 0 when it holds none.
+    private func clipboardPNGBytes() -> Int { NSPasteboard.general.data(forType: .png)?.count ?? 0 }
+
+    private func waitForClipboard(_ description: String, timeout: TimeInterval = 20, _ matches: (Int) -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if matches(clipboardPNGBytes()) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTFail("\(description): clipboard PNG is \(clipboardPNGBytes()) bytes")
+        return false
+    }
+
+    /// A native checkbox's `value` is the number 1/0 (our own accessibility value is ignored); nil when neither.
+    private func isOn(_ element: XCUIElement) -> Bool? {
+        switch element.value {
+        case let number as NSNumber: number.intValue == 1 ? true : number.intValue == 0 ? false : nil
+        case let text as String: text == "1" ? true : text == "0" ? false : nil
+        default: nil
+        }
+    }
+
+    private func waitForChecked(_ element: XCUIElement, _ expected: Bool, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if isOn(element) == expected { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return isOn(element) == expected
+    }
+
+    /// A screenshot above the inline limit (8 MiB) comes back downscaled; the toast offers "Full resolution", off by
+    /// default (clipboard = the downscaled copy). On loads the daemon's full capture and copies it; off copies the inline
+    /// one back.
+    func testAnOversizedScreenshotOffersFullResolutionForSaveAndCopy() async throws {
+        let limit = 8 << 20
+        try daemon.enableLargeScreenshot(udid: FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        NSPasteboard.general.clearContents()
+
+        element("simulator-screenshot").click()
+        XCTAssertTrue(element("simulator-toast").waitForExistence(timeout: 30), "a screenshot shows its toast")
+        let toggle = element("simulator-toast-fullres")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "an oversized screenshot offers full resolution")
+        XCTAssertTrue(waitForChecked(toggle, false, timeout: 5), "value: \(String(describing: toggle.value))")
+        XCTAssertTrue(waitForClipboard("the inline copy is on the clipboard") { $0 > 0 && $0 < limit })
+
+        toggle.click()
+        XCTAssertTrue(waitForChecked(toggle, true, timeout: 30), "value: \(String(describing: toggle.value))")
+        XCTAssertTrue(waitForClipboard("the full capture is on the clipboard") { $0 > limit })
+        XCTAssertFalse(element("simulator-toast-fullres-error").exists)
+
+        toggle.click()
+        XCTAssertTrue(waitForChecked(toggle, false, timeout: 10), "value: \(String(describing: toggle.value))")
+        XCTAssertTrue(waitForClipboard("the inline copy is back on the clipboard") { $0 > 0 && $0 < limit })
+    }
+
+    /// The default 1x1 fake screenshot is its own original: no toggle.
+    func testASmallScreenshotShowsNoFullResolutionToggle() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        element("simulator-screenshot").click()
+        XCTAssertTrue(element("simulator-toast").waitForExistence(timeout: 10), "a screenshot shows its toast")
+        XCTAssertTrue(element("simulator-toast-save").exists)
+        XCTAssertFalse(element("simulator-toast-fullres").exists, "a screenshot that was not downscaled has no toggle")
+    }
 }
 
 private extension XCUIElement {

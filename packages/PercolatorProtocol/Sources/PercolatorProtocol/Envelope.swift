@@ -176,6 +176,8 @@ public enum Request: Sendable, Equatable {
     case simulatorFold(SimulatorFoldParams)
     /// `simulator.frameImage`: a device frame's PNG by `frameID`; answers `.simulatorFrameImage`. Added in 74 (#351).
     case simulatorFrameImage(SimulatorFrameImageParams)
+    /// `simulator.screenshot.read`: one chunk of a full-resolution capture; answers `.simulatorScreenshotChunk`. Added in 77 (#312).
+    case simulatorScreenshotRead(SimulatorScreenshotReadParams)
     case simulatorSetTabDevice(SimulatorTabDeviceParams)
     /// `port.close`: end a port stream; answered `.accepted`. Added in 56 (#259).
     case portClose(PortCloseParams)
@@ -314,6 +316,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorText: "simulator.text"
         case .simulatorFold: "simulator.fold"
         case .simulatorFrameImage: "simulator.frameImage"
+        case .simulatorScreenshotRead: "simulator.screenshot.read"
         case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
@@ -432,6 +435,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorText(let params): try container.encode(params, forKey: key)
         case .simulatorFold(let params): try container.encode(params, forKey: key)
         case .simulatorFrameImage(let params): try container.encode(params, forKey: key)
+        case .simulatorScreenshotRead(let params): try container.encode(params, forKey: key)
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .portClose(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
@@ -565,6 +569,7 @@ public enum Request: Sendable, Equatable {
         case "simulator.text": .simulatorText(try container.decode(SimulatorTextParams.self, forKey: key))
         case "simulator.fold": .simulatorFold(try container.decode(SimulatorFoldParams.self, forKey: key))
         case "simulator.frameImage": .simulatorFrameImage(try container.decode(SimulatorFrameImageParams.self, forKey: key))
+        case "simulator.screenshot.read": .simulatorScreenshotRead(try container.decode(SimulatorScreenshotReadParams.self, forKey: key))
         case "simulator.setTabDevice": .simulatorSetTabDevice(try container.decode(SimulatorTabDeviceParams.self, forKey: key))
         case "port.close": .portClose(try container.decode(PortCloseParams.self, forKey: key))
         case "slots.subscribe": .slotsSubscribe
@@ -616,6 +621,8 @@ public enum Response: Sendable, Equatable {
     case simulatorScreenshot(SimulatorScreenshot)
     /// `simulator.frameImage`'s answer. Added in 74 (#351).
     case simulatorFrameImage(SimulatorFrameImage)
+    /// `simulator.screenshot.read`'s answer. Added in 77 (#312).
+    case simulatorScreenshotChunk(SimulatorScreenshotChunk)
     /// `simulator.attach`'s answer. Added in 64 (#289).
     case simulatorAttached(SimulatorAttached)
     /// `simulator.openTab`'s answer: the opened tab. Added in 67 (#290).
@@ -700,6 +707,7 @@ public enum Response: Sendable, Equatable {
         case .simulators(let value): try put("simulators", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
         case .simulatorFrameImage(let value): try put("simulatorFrameImage", value)
+        case .simulatorScreenshotChunk(let value): try put("simulatorScreenshotChunk", value)
         case .simulatorAttached(let value): try put("simulatorAttached", value)
         case .simulatorTab(let value): try put("simulatorTab", value)
         case .simulatorUITree(let value): try put("simulatorUITree", value)
@@ -762,6 +770,7 @@ public enum Response: Sendable, Equatable {
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
         case "simulatorFrameImage": .simulatorFrameImage(try container.decode(SimulatorFrameImage.self, forKey: key))
+        case "simulatorScreenshotChunk": .simulatorScreenshotChunk(try container.decode(SimulatorScreenshotChunk.self, forKey: key))
         case "simulatorAttached": .simulatorAttached(try container.decode(SimulatorAttached.self, forKey: key))
         case "simulatorTab": .simulatorTab(try container.decode(SimulatorTabID.self, forKey: key))
         case "simulatorUITree": .simulatorUITree(try container.decode(SimulatorUITree.self, forKey: key))

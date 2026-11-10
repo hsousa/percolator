@@ -32,6 +32,18 @@ private actor Gate {
     var failure: (any Error)?
     /// Attach captures wait for it.
     var attachGate: Gate?
+    /// What `fullScreenshot` answers, how often it was asked, and what makes it fail or wait.
+    var fullBytes = Data()
+    var fullCalls = 0
+    var fullFailure: (any Error)?
+    var fullGate: Gate?
+
+    func fullScreenshot(_ full: SimulatorFullCapture) async throws -> Data {
+        fullCalls += 1
+        await fullGate?.wait()
+        if let fullFailure { throw fullFailure }
+        return fullBytes
+    }
 
     func boot(udid: String) async throws { try record("boot \(udid)") }
     func shutdown() async throws { try record("shutdown") }
@@ -94,6 +106,7 @@ private actor Gate {
     private func controller(
         registry: SimulatorSessionRegistry? = nil, isLocal: Bool = true, box: Box = Box(), device: FakeDevice = FakeDevice(),
         screenshots: SimulatorScreenshotActions = SimulatorScreenshotActions(),
+        readFile: @escaping @Sendable (URL, Int) async throws -> Data = { url, _ in try Data(contentsOf: url) },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .seconds(3600)) }
     ) -> SimulatorTabController {
         let hooks = SimulatorTabController.Hooks(
@@ -107,7 +120,8 @@ private actor Gate {
         )
         return SimulatorTabController(
             sessionID: Self.session, isLocal: isLocal, registry: registry ?? self.registry(), source: { nil }, hooks: hooks,
-            screenshots: screenshots, control: { _ in device }, now: { Date(timeIntervalSince1970: 1_800_000_000) }, sleep: sleep)
+            screenshots: screenshots, control: { _ in device }, readFile: readFile,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }, sleep: sleep)
     }
 
     private func key(_ udid: String?) -> SimulatorKey { SimulatorKey(session: Self.session, udid: udid) }
@@ -418,5 +432,323 @@ private actor Gate {
         let frame = SimulatorFrame(id: "f", screen: .main, imageWidth: 10, imageHeight: 20,
                                    screenRect: .init(x: 1, y: 1, width: 8, height: 18), screenCornerRadius: 2)
         #expect(await tab.frameImage(for: frame) == nil)
+    }
+
+    // MARK: Full resolution (#312)
+
+    private static let inline = Data([1, 2])
+    private static let fullPath = "/tmp/x/f.png"
+
+    /// A PNG-signed blob of `count` bytes.
+    private static func png(_ count: Int) -> Data {
+        Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 7, count: count - 8)
+    }
+
+    private final class Reads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var paths: [String] = []
+        var result: Result<Data, any Error> = .success(Data())
+        var gate: Gate?
+        var read: [String] { lock.withLock { paths } }
+        func record(_ url: URL) { lock.withLock { paths.append(url.path) } }
+    }
+
+    private struct Rig {
+        var tab: SimulatorTabController
+        var device: FakeDevice
+        var board: NSPasteboard
+        var reads: Reads
+        var box: Box
+    }
+
+    /// A toast on a downscaled capture (`full` of `size` bytes), the clipboard holding the inline PNG.
+    private func fullRig(isLocal: Bool = true, size: Int = 100, hasFull: Bool = true, path: String = SimulatorTabControllerTests.fullPath,
+                         box: Box = Box()) async -> Rig {
+        let device = FakeDevice()
+        device.shot = SimulatorScreenshot(
+            png: Self.inline, attachmentID: nil, full: hasFull ? SimulatorFullCapture(id: "f", size: size, path: path) : nil)
+        device.fullBytes = Self.png(size)
+        let reads = Reads()
+        reads.result = .success(Self.png(size))
+        let board = pasteboard()
+        let tab = controller(
+            isLocal: isLocal, box: box, device: device, screenshots: SimulatorScreenshotActions(pasteboard: board),
+            readFile: { url, _ in
+                reads.record(url)
+                await reads.gate?.wait()
+                return try reads.result.get()
+            })
+        tab.show(udid: "A")
+        await tab.takeScreenshot(device, trigger: .copyAndToast)
+        return Rig(tab: tab, device: device, board: board, reads: reads, box: box)
+    }
+
+    @Test func aDownscaledScreenshotKeepsItsFullCaptureAndCopiesInline() async {
+        let rig = await fullRig()
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        #expect(rig.tab.toast.toast?.full == SimulatorFullCapture(id: "f", size: 100, path: Self.fullPath))
+        #expect(rig.tab.toast.toast?.useFull == false)
+        #expect(rig.board.data(forType: .png) == Self.inline)
+    }
+
+    @Test func onThisMacTheFullFileIsReadFromItsPath() async {
+        let rig = await fullRig(isLocal: true)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.reads.read == [Self.fullPath])
+        #expect(rig.device.fullCalls == 0)
+        #expect(rig.board.data(forType: .png) == Self.png(100))
+        #expect(rig.tab.toast.toast?.useFull == true)
+        #expect(rig.tab.toast.toast?.fullState == .idle)
+        #expect(rig.tab.toast.toast?.savePNG == Self.png(100))
+    }
+
+    @Test func anEmptyPathOnThisMacFallsBackToOneFetch() async {
+        let rig = await fullRig(isLocal: true, path: "")
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.reads.read.isEmpty)
+        #expect(rig.device.fullCalls == 1)
+        #expect(rig.board.data(forType: .png) == Self.png(100))
+        #expect(rig.tab.toast.toast?.useFull == true)
+    }
+
+    @Test func aRemoteHostFetchesTheFullCapture() async {
+        let rig = await fullRig(isLocal: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.device.fullCalls == 1)
+        #expect(rig.reads.read.isEmpty)
+        #expect(rig.board.data(forType: .png) == Self.png(100))
+        #expect(rig.tab.toast.toast?.useFull == true)
+    }
+
+    @Test func offReturnsToInlineAndOnAgainDoesNotRefetch() async {
+        let rig = await fullRig(isLocal: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        await rig.tab.applyFullResolution(true)
+        await rig.tab.applyFullResolution(false)
+        #expect(rig.board.data(forType: .png) == Self.inline)
+        #expect(rig.tab.toast.toast?.useFull == false)
+        #expect(rig.tab.toast.toast?.fullState == .idle)
+        #expect(rig.tab.toast.toast?.savePNG == Self.inline)
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.device.fullCalls == 1)
+        #expect(rig.board.data(forType: .png) == Self.png(100))
+        #expect(rig.tab.toast.toast?.useFull == true)
+    }
+
+    @Test func aFailedFetchKeepsTheInlineImageAndShowsWhy() async {
+        let rig = await fullRig(isLocal: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        rig.device.fullFailure = ProtocolError(code: .simulatorUnavailable, message: "Gone")
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.tab.toast.toast?.useFull == false)
+        guard case .failed(let text)? = rig.tab.toast.toast?.fullState else {
+            Issue.record("expected a failure, got \(String(describing: rig.tab.toast.toast?.fullState))")
+            return
+        }
+        #expect(!text.isEmpty)
+        #expect(rig.board.data(forType: .png) == Self.inline)
+        #expect(rig.tab.toast.toast?.savePNG == Self.inline)
+    }
+
+    @Test func aFailedLocalReadFallsBackToOneFetch() async {
+        let rig = await fullRig(isLocal: true)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        rig.reads.result = .failure(CocoaError(.fileReadNoSuchFile))
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.reads.read == [Self.fullPath])
+        #expect(rig.device.fullCalls == 1)
+        #expect(rig.tab.toast.toast?.useFull == true)
+        #expect(rig.board.data(forType: .png) == Self.png(100))
+    }
+
+    @Test func aLocalReadAndAFetchThatBothFailEndFailed() async {
+        let rig = await fullRig(isLocal: true)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        rig.reads.result = .failure(CocoaError(.fileReadNoSuchFile))
+        rig.device.fullFailure = ProtocolError(code: .simulatorUnavailable, message: "Gone")
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.device.fullCalls == 1)
+        guard case .failed? = rig.tab.toast.toast?.fullState else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(rig.tab.toast.toast?.useFull == false)
+        #expect(rig.board.data(forType: .png) == Self.inline)
+    }
+
+    @Test func wrongSizeOrNonPNGBytesFail() async {
+        let rig = await fullRig(isLocal: false, size: 100)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        rig.device.fullBytes = Self.png(99)
+        await rig.tab.applyFullResolution(true)
+        guard case .failed(let text)? = rig.tab.toast.toast?.fullState else {
+            Issue.record("expected a failure for the wrong size")
+            return
+        }
+        #expect(text == "The full-resolution screenshot is no longer available")
+        #expect(rig.board.data(forType: .png) == Self.inline)
+        rig.device.fullBytes = Data(repeating: 0, count: 100)
+        await rig.tab.applyFullResolution(true)
+        guard case .failed? = rig.tab.toast.toast?.fullState else {
+            Issue.record("expected a failure for non-PNG bytes")
+            return
+        }
+        #expect(rig.tab.toast.toast?.useFull == false)
+        #expect(rig.board.data(forType: .png) == Self.inline)
+    }
+
+    @Test func aNewScreenshotDuringTheFetchIsNotTouchedByTheOldResult() async {
+        let rig = await fullRig(isLocal: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        let gate = Gate()
+        rig.device.fullGate = gate
+        let fetching = Task { await rig.tab.applyFullResolution(true) }
+        #expect(await HostScopeFixtures.eventually { rig.tab.toast.toast?.fullState == .loading })
+        rig.device.shot = SimulatorScreenshot(png: Data([9]), attachmentID: nil)
+        await rig.tab.takeScreenshot(rig.device, trigger: .copyAndToast)
+        await gate.open()
+        await fetching.value
+        #expect(rig.tab.toast.toast?.png == Data([9]))
+        #expect(rig.tab.toast.toast?.full == nil)
+        #expect(rig.tab.toast.toast?.useFull == false)
+        #expect(rig.tab.toast.toast?.fullPNG == nil)
+        #expect(rig.tab.toast.toast?.fullState == .idle)
+        #expect(rig.board.data(forType: .png) == Data([9]))
+    }
+
+    @Test func dismissingTheToastDuringTheFetchWritesNothing() async {
+        let rig = await fullRig(isLocal: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        let gate = Gate()
+        rig.device.fullGate = gate
+        let fetching = Task { await rig.tab.applyFullResolution(true) }
+        #expect(await HostScopeFixtures.eventually { rig.tab.toast.toast?.fullState == .loading })
+        rig.tab.toast.dismiss()
+        await gate.open()
+        await fetching.value
+        #expect(rig.tab.toast.toast == nil)
+        #expect(rig.board.data(forType: .png) == Self.inline)
+    }
+
+    @Test func attachResetsTheFullResolutionState() async {
+        let box = Box()
+        let rig = await fullRig(isLocal: false, box: box)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        await rig.tab.applyFullResolution(true)
+        rig.device.attachedShot = SimulatorScreenshot(
+            png: Data([5]), attachmentID: Self.info.id, attachment: Self.info,
+            full: SimulatorFullCapture(id: "g", size: 50, path: "/tmp/x/g.png"))
+        await rig.tab.attach()
+        let toast = rig.tab.toast.toast
+        #expect(toast?.attach == .attached)
+        #expect(toast?.full == SimulatorFullCapture(id: "g", size: 50, path: "/tmp/x/g.png"))
+        #expect(toast?.fullPNG == nil)
+        #expect(toast?.useFull == false)
+        #expect(toast?.fullState == .idle)
+    }
+
+    @Test func togglingWithoutAFullCaptureDoesNothing() async {
+        let rig = await fullRig(hasFull: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.reads.read.isEmpty)
+        #expect(rig.device.fullCalls == 0)
+        #expect(rig.tab.toast.toast?.useFull == false)
+        #expect(rig.board.data(forType: .png) == Self.inline)
+    }
+
+    @Test func aToggleWhileLoadingIsIgnored() async {
+        let rig = await fullRig(isLocal: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        let gate = Gate()
+        rig.device.fullGate = gate
+        let fetching = Task { await rig.tab.applyFullResolution(true) }
+        #expect(await HostScopeFixtures.eventually { rig.tab.toast.toast?.fullState == .loading })
+        await rig.tab.applyFullResolution(false)
+        #expect(rig.tab.toast.toast?.fullState == .loading)
+        await gate.open()
+        await fetching.value
+        #expect(rig.device.fullCalls == 1)
+        #expect(rig.tab.toast.toast?.useFull == true)
+    }
+
+    @Test func theSavePanelWritesTheSelectedResolution() async {
+        let rig = await fullRig(isLocal: false)
+        defer { rig.board.releaseGlobally(); rig.tab.hide() }
+        #expect(rig.tab.toast.toast?.savePNG == Self.inline)
+        await rig.tab.applyFullResolution(true)
+        #expect(rig.tab.toast.toast?.savePNG == Self.png(100))
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct LocalFullScreenshotReaderTests {
+    private func directory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "reader-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func read(_ url: URL, _ size: Int) async throws -> Data {
+        try await LocalFullScreenshotReader.read(url, expectedSize: size)
+    }
+
+    @Test func aRegularFileOfTheExpectedSizeIsReturned() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = Data((0..<5000).map { UInt8($0 % 251) })
+        let file = dir.appending(path: "a.png")
+        try bytes.write(to: file)
+        #expect(try await read(file, bytes.count) == bytes)
+    }
+
+    @Test func aSizeMismatchOrAFileBiggerThanExpectedThrows() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "a.png")
+        try Data(count: 100).write(to: file)
+        await #expect(throws: (any Error).self) { try await read(file, 101) }
+        await #expect(throws: (any Error).self) { try await read(file, 99) }
+        await #expect(throws: (any Error).self) { try await read(file, 10) }
+    }
+
+    @Test func expectedSizeOutsideTheBoundsThrows() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "a.png")
+        try Data(count: 10).write(to: file)
+        await #expect(throws: (any Error).self) { try await read(file, 0) }
+        await #expect(throws: (any Error).self) { try await read(file, -1) }
+        await #expect(throws: (any Error).self) { try await read(file, SimulatorFullCapture.maxSize + 1) }
+    }
+
+    @Test func aDirectoryOrASymlinkThrows() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "a.png")
+        try Data(count: 10).write(to: file)
+        let link = dir.appending(path: "link.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        await #expect(throws: (any Error).self) { try await read(link, 10) }
+        await #expect(throws: (any Error).self) { try await read(dir, 10) }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFifoThrowsWithoutBlocking() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fifo = dir.appending(path: "fifo.png")
+        #expect(mkfifo(fifo.path, 0o600) == 0)
+        await #expect(throws: (any Error).self) { try await read(fifo, 10) }
+    }
+
+    @Test func aFailingPathDoesNotLeakDescriptors() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "a.png")
+        try Data(count: 10).write(to: file)
+        for _ in 0..<400 { _ = try? await read(file, 11) }
+        #expect(try await read(file, 10) == Data(count: 10))
     }
 }

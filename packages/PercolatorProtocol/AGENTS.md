@@ -41,6 +41,8 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - Frame `flags`: bit0 keyframe, bit1 refresh, bit3 region (4 x BE u16 after pts); bit2, 4-7 ignored. `start` optional tail after codecs: option byte (bit0 region, bit1 output w+h); unknown bits, short tail or trailing bytes make the whole message decode nil.
 - `SimulatorState` envelope is full replacement, newest-only. `SimulatorFoldParams.angle` 0...180 (daemon validates). `foldable`/`hinge`/`frames`/`litScreen` tolerant (nil = unknown/older daemon); UI picks screen by `hinge` when `litScreen` nil. `SimulatorFrame` rect in image-space points, top-left; PNG is 2x and draws buttons. UI-tree coords normalised 0-1 in displayed orientation. Placement/close via `layout.apply`.
 
+- Screenshot full capture (78, #312): `SimulatorScreenshot.full{id,size,path}` (tolerant: malformed -> nil) only when the inline PNG was downscaled; `path` = daemon temp file, "" for remote connections (only a local client reads it). `simulator.screenshot.read{sessionID,udid,id,offset,length}` -> `.simulatorScreenshotChunk{data,total}`: `length` <= `SimulatorFullCapture.maxChunkBytes` 4 MiB; clients refuse `size` > `SimulatorFullCapture.maxSize` 64 MiB (constant only); remote needs the session topic (`Request.simulatorSessionID`); denied to tools. Pinned: `WireSurfaceTests+MessageFields78.swift`, `SimulatorFullCaptureWireTests`.
+
 ## Browser
 
 - `BrowserTab` live fields tolerant (`id`/`url` required). `contextID` local non-tool connections only. Event `browser.tabState` carries the full tab, newest wins. Errors `browserUnavailable`, `browserTaken`.

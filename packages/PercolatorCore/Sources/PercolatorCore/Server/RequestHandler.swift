@@ -184,8 +184,8 @@ public struct RequestHandler: RequestHandling {
             case .slotsPrioritize, .slotsCancel:
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
-                .simulatorInput, .simulatorScreenshot, .simulatorRecover, .simulatorButton, .simulatorRotate, .simulatorErase,
-                .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage:
+                .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
+                .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
@@ -324,7 +324,8 @@ public struct RequestHandler: RequestHandling {
     /// A scoped connection's `simulator.*` (#291): list, boot, shutdown, attach, detach, input, button, control,
     /// screenshot, uiTree, app, text, fold, openTab, frameImage (read-only), each naming the scope's session. A screenshot's
     /// `attachTo` agent must be in that session too (tool connections skip the read loop's `simulatorRefusal`).
-    /// Subscribe/unsubscribe (server streams), recover, rotate, erase, setTabDevice stay denied.
+    /// Subscribe/unsubscribe (server streams), recover, rotate, erase, setTabDevice and `screenshot.read` (full-resolution
+    /// bytes are for UI clients; a tool gets the inline copy and the attachment) stay denied.
     private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
         guard request.simulatorSessionID == scope.sessionID else { return false }
         switch request {
@@ -364,7 +365,11 @@ public struct RequestHandler: RequestHandling {
         case .simulatorDetach(let params): try await simulators.release(params, holder: connection ?? SimulatorService.noConnection)
         case .simulatorControl(let params): try await simulators.control(params)
         case .simulatorInput(let params): try await simulators.input(params, connection: connection ?? SimulatorService.noConnection)
-        case .simulatorScreenshot(let params): return .simulatorScreenshot(try await simulators.screenshot(params))
+        case .simulatorScreenshot(let params):
+            var shot = try await simulators.screenshot(params, keepsFullCapture: !isTool)
+            // The daemon's temp path is for a local client only; remote peers read chunks (`path` stays a required String).
+            if isRemote { shot.full?.path = "" }
+            return .simulatorScreenshot(shot)
         // Button/rotate/recover need this connection's hold on a held device; erase drops every hold (device shut down).
         // Orientation reaches clients through the ring header / lane `config`, not this reply.
         case .simulatorButton(let params): try await simulators.button(params, connection: connection ?? SimulatorService.noConnection)
@@ -379,6 +384,7 @@ public struct RequestHandler: RequestHandling {
         case .simulatorApp(let params): try await simulators.app(params)
         // Read-only: the device must be attached (no hold check), the id one of its current frames.
         case .simulatorFrameImage(let params): return .simulatorFrameImage(try await simulators.frameImage(params))
+        case .simulatorScreenshotRead(let params): return .simulatorScreenshotChunk(try await simulators.screenshotRead(params))
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator request"))
         }
         return .accepted

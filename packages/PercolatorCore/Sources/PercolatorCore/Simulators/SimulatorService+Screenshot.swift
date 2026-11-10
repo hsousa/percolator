@@ -9,7 +9,8 @@ extension SimulatorService {
     /// is read back and removed. A display is always named: foldables (iPhone Duo) have two and simctl refuses to pick one
     /// ("Cannot choose between 2 displays"). `primary` (the main screen; a foldable's cover, 1398x2034), or `primary-1`
     /// (the inner 2007x2853) while the attached foldable's worker last reported the inner screen lit.
-    func screenshot(_ params: SimulatorScreenshotParams) async throws -> SimulatorScreenshot {
+    /// `keepsFullCapture: false` (agent tool calls) never adopts the original into the user's cache: `full` stays nil.
+    func screenshot(_ params: SimulatorScreenshotParams, keepsFullCapture: Bool = true) async throws -> SimulatorScreenshot {
         try validator(params.udid)
         let display = folds[params.udid]?.screenshotDisplay ?? "primary"
         let directory = try await Self.makePrivateDirectory()
@@ -32,11 +33,24 @@ extension SimulatorService {
             info = try await attachments.ingest(data: png, name: "Simulator \(Self.stamp(Date())).png", mimeType: "image/png",
                                                 agent: agent)
         }
-        return SimulatorScreenshot(png: try await Self.inlineCopy(of: png), attachmentID: info?.id, attachment: info)
+        let inline = try await Self.inlineCopy(of: png)
+        var full: SimulatorFullCapture?
+        if keepsFullCapture, inline.count != png.count {
+            // Downscaled: keep the original for a full-resolution fetch; a failed adopt just means no `full`.
+            full = try? await screenshotCache.adopt(target, size: png.count, session: params.sessionID, udid: params.udid)
+        }
+        return SimulatorScreenshot(png: inline, attachmentID: info?.id, attachment: info, full: full)
+    }
+
+    /// `simulator.screenshot.read`: a chunk of a kept full-resolution capture of this session's device.
+    func screenshotRead(_ params: SimulatorScreenshotReadParams) async throws -> SimulatorScreenshotChunk {
+        try validator(params.udid)
+        return try await screenshotCache.read(id: params.id, session: params.sessionID, udid: params.udid,
+                                              offset: params.offset, length: params.length)
     }
 
     /// Largest capture file read back (simctl's stdout cap was 16 MiB; a foldable's inner display PNG is well under this).
-    static let maxCaptureBytes = 64 << 20
+    static let maxCaptureBytes = SimulatorFullCapture.maxSize
 
     /// A fresh `percolator-sim-shot-<uuid>` directory in the temp dir, mode 0700 (created with it: never world-readable).
     @concurrent private static func makePrivateDirectory() async throws -> URL {

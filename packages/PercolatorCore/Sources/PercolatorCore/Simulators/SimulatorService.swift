@@ -11,6 +11,8 @@ actor SimulatorService {
     let simctl: any SimctlRunning
     private let workerFactory: @Sendable (String) -> any SimWorking
     let attachments: any SimulatorAttaching
+    /// Full-resolution copies of downscaled screenshots (`SimulatorService+Screenshot.swift`).
+    let screenshotCache: ScreenshotCache
     private let registry = WorkerRegistry()
     let validator: SimulatorIDValidator
     private var workerCapabilities: [String: Set<String>] = [:]
@@ -115,7 +117,9 @@ actor SimulatorService {
          axReadBudget: Duration = SimulatorReadback.axBudget, axRecheckDelay: Duration = .milliseconds(1500),
          axPendingTTL: Duration = .seconds(10), axReadClock: any Clock<Duration> = ContinuousClock(),
          warmGrace: Duration = SimulatorService.warmGrace, graceClock: any Clock<Duration> = ContinuousClock(),
-         chrome: any DeviceChromeResolving = NoDeviceChrome(), frameClock: any Clock<Duration> = ContinuousClock()) {
+         chrome: any DeviceChromeResolving = NoDeviceChrome(), frameClock: any Clock<Duration> = ContinuousClock(),
+         screenshotCache: ScreenshotCache = ScreenshotCache()) {
+        self.screenshotCache = screenshotCache
         self.chrome = chrome
         self.frameClock = frameClock
         self.warmGraceValue = warmGrace
@@ -990,5 +994,6 @@ actor SimulatorService {
         // No ringStop: stopping closes the worker's stdin, and it unlinks its rings on EOF.
         for worker in registry.removeAll() { await worker.stop() }
         for name in names { shm_unlink(name) }
+        await screenshotCache.removeAll()
     }
 }

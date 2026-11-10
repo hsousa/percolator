@@ -1,0 +1,1 @@
+NEW mac: Choose full resolution when saving or copying a simulator screenshot. (#312)

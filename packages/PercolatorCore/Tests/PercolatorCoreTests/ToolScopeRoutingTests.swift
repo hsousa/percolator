@@ -198,7 +198,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 21)
+        #expect(simulatorSamples.count == 22)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -406,6 +406,7 @@ import PercolatorProtocol
             .simulatorText(SimulatorTextParams(sessionID: session, udid: "UDID", text: "hi")),
             .simulatorFold(SimulatorFoldParams(sessionID: session, udid: "UDID", angle: 90)),
             .simulatorFrameImage(SimulatorFrameImageParams(sessionID: session, udid: "UDID", frameID: "f")),
+            .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "UDID", id: "a", offset: 0, length: 1)),
         ]
     }
 
@@ -416,7 +417,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 130
+    static let kindCount = 131
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -576,6 +577,7 @@ import PercolatorProtocol
         case .browserSitesRevoke: 127
         case .browserSitesAnswer: 128
         case .browserSitesClear: 129
+        case .simulatorScreenshotRead: 130
         }
     }
 }

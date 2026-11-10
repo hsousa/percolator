@@ -74,6 +74,7 @@
 /// 75: simulator.frameImage (SimulatorFrameImageParams, the simulatorFrameImage result SimulatorFrameImage), SimulatorDeviceState.frames (SimulatorFrame, SimulatorFrameScreen, SimulatorFrameRect, SimulatorFrameButton) (#351)
 /// 76: browser.cdp (BrowserCdpParams), the browserCdp result (BrowserCdpResult, BrowserCdpError), ToolResult.images (ToolResultImage) (#318)
 /// 77: browserSites.list|revoke|answer|clear, browser.approval + browser.approval.resolved events, browserSiteGrants result (BrowserSiteGrantList{grants, persisted?}), error codes siteDenied/approvalRequired, NotificationKind browserApproval (#321)
+/// 78: simulator.screenshot.read (SimulatorScreenshotReadParams), the simulatorScreenshotChunk result (SimulatorScreenshotChunk), SimulatorScreenshot.full (SimulatorFullCapture) (#312)
 public enum ProtocolVersion {
-    public static let current = 77
+    public static let current = 78
 }

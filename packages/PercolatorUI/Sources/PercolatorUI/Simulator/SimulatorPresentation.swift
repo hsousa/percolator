@@ -340,22 +340,39 @@ public enum SimulatorScreenshotFlow {
 public final class SimulatorScreenshotToastModel {
     public enum Attach: Equatable, Sendable { case idle, attaching, attached, failed(String) }
 
+    /// The full-resolution fetch behind the toast's toggle.
+    public enum FullState: Equatable, Sendable { case idle, loading, failed(String) }
+
     public struct Toast: Equatable, Identifiable, Sendable {
         public let id: UUID
+        /// The inline PNG: the thumbnail always decodes this, never `fullPNG`.
         public var png: Data
         public var savedURL: URL?
         public var attach: Attach
+        /// The daemon's full-resolution capture; nil = the inline image is the original (no toggle).
+        public var full: SimulatorFullCapture?
+        /// The loaded full-resolution bytes.
+        public var fullPNG: Data?
+        public var fullState: FullState
+        /// The toggle is on (Save…/clipboard use `fullPNG` once loaded).
+        public var useFull: Bool
 
-        public init(id: UUID = UUID(), png: Data, savedURL: URL? = nil, attach: Attach = .idle) {
+        public init(id: UUID = UUID(), png: Data, savedURL: URL? = nil, attach: Attach = .idle,
+                    full: SimulatorFullCapture? = nil, fullPNG: Data? = nil, fullState: FullState = .idle,
+                    useFull: Bool = false) {
             self.id = id; self.png = png; self.savedURL = savedURL; self.attach = attach
+            self.full = full; self.fullPNG = fullPNG; self.fullState = fullState; self.useFull = useFull
         }
+
+        /// What Save… and the clipboard use: the full bytes only when the toggle is on and they loaded.
+        public var savePNG: Data { useFull ? (fullPNG ?? png) : png }
     }
 
     public private(set) var toast: Toast?
 
     public init() {}
 
-    public func show(png: Data) { toast = Toast(png: png) }
+    public func show(png: Data, full: SimulatorFullCapture? = nil) { toast = Toast(png: png, full: full) }
 
     /// Changes the shown toast; nothing when none shows.
     public func update(_ change: (inout Toast) -> Void) {
@@ -365,4 +382,14 @@ public final class SimulatorScreenshotToastModel {
     }
 
     public func dismiss() { toast = nil }
+}
+
+/// The toast's "Full resolution" toggle rules (pure).
+enum SimulatorToastFullResolution {
+    /// Offered only when the daemon holds a full-resolution capture.
+    static func isOffered(_ toast: SimulatorScreenshotToastModel.Toast) -> Bool { toast.full != nil }
+    static func errorText(_ toast: SimulatorScreenshotToastModel.Toast) -> String? {
+        if case .failed(let message) = toast.fullState { return message }
+        return nil
+    }
 }

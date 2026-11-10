@@ -71,7 +71,7 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
 
     static let inert = SimulatorSurfaceActions(
         pick: { _ in }, shutDown: {}, erase: {}, press: { _ in }, rotate: {}, screenshot: { _ in }, control: { _, _ in },
-        recover: {}, retryAccessibility: {}, retryDecode: {}, toastAttach: {}, toastSave: {}, toastReveal: {}, fold: { _ in })
+        recover: {}, retryAccessibility: {}, retryDecode: {}, toastAttach: {}, toastSave: {}, toastReveal: {}, toastFullResolution: { _ in }, fold: { _ in })
 
     // MARK: Pure: overlay content
 
@@ -1069,6 +1069,66 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         #expect(size.height > 0)
         #expect(settledWidth(control, offered: 100) == size.width)
         #expect(folds.isEmpty)
+    }
+
+    @Test func theFullResolutionToggleIsOfferedOnlyWithAFullCapture() {
+        var toast = SimulatorScreenshotToastModel.Toast(png: Data())
+        #expect(!SimulatorToastFullResolution.isOffered(toast))
+        toast.full = SimulatorFullCapture(id: "c", size: 1, path: "/p")
+        #expect(SimulatorToastFullResolution.isOffered(toast))
+    }
+
+    @Test func theFullResolutionErrorShowsOnlyForAFailedState() {
+        var toast = SimulatorScreenshotToastModel.Toast(png: Data())
+        #expect(SimulatorToastFullResolution.errorText(toast) == nil)
+        toast.fullState = .loading
+        #expect(SimulatorToastFullResolution.errorText(toast) == nil)
+        toast.fullState = .failed("Too big")
+        #expect(SimulatorToastFullResolution.errorText(toast) == "Too big")
+    }
+
+    /// The extra row adds height, never width: a long failure wraps inside the offered width.
+    @Test(arguments: [SimulatorScreenshotToastModel.FullState.idle, .loading,
+                      .failed(String(repeating: "Too large to load. ", count: 8))])
+    func theToastRendersEveryFullResolutionState(_ state: SimulatorScreenshotToastModel.FullState) {
+        func fit(_ toast: SimulatorScreenshotToastModel.Toast) -> CGSize {
+            let view = SimulatorScreenshotToast(toast: toast, canReveal: false, actions: Self.inert, onDismiss: {})
+            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 200, height: 2000))
+        }
+        let base = SimulatorScreenshotToastModel.Toast(png: Data())
+        var toast = base
+        toast.full = SimulatorFullCapture(id: "c", size: 1, path: "/p")
+        toast.fullState = state
+        toast.useFull = state == .loading
+        let without = fit(base)
+        let with = fit(toast)
+        #expect(with.width.isFinite && with.height.isFinite)
+        #expect(with.width <= max(200, without.width), "\(with) vs \(without)")
+        #expect(with.width <= without.width)
+        #expect(with.height > without.height, "\(with) vs \(without)")
+        if case .failed = state {
+            var short = toast
+            short.fullState = .failed("No")
+            #expect(with.height > fit(short).height, "a long failure wraps")
+            #expect(with.width <= without.width)
+        }
+    }
+
+    @MainActor @Test func theFullResolutionBindingReadsUseFullAndWritesOnlyThroughTheAction() {
+        var toast = SimulatorScreenshotToastModel.Toast(png: Data())
+        var performed: [Bool] = []
+        var binding = SimulatorToastFullResolution.binding(toast: toast, perform: { performed.append($0) })
+        #expect(!binding.wrappedValue)
+        binding.wrappedValue = true
+        binding.wrappedValue = false
+        #expect(performed == [true, false])
+        #expect(!binding.wrappedValue, "no local state: the value still follows the toast")
+        toast.useFull = true
+        binding = SimulatorToastFullResolution.binding(toast: toast, perform: { performed.append($0) })
+        #expect(binding.wrappedValue)
+        binding.wrappedValue = false
+        #expect(binding.wrappedValue)
+        #expect(performed == [true, false, false])
     }
 
     @Test(arguments: [SimulatorScreenshotToastModel.Attach.idle, .attaching, .attached, .failed("No agent")])

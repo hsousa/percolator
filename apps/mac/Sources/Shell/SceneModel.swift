@@ -466,8 +466,12 @@ final class SceneModel {
     }
 
     /// Puts `text` in the agent's composer draft (the composer takes it when its tab appears): a first prompt that
-    /// couldn't start goes back where the person can send it again.
-    func seedDraft(_ text: String, for agent: AgentID) { setDraft(text, for: agent) }
+    /// couldn't start goes back where the person can send it again. A draft this window already made takes it too: the
+    /// composer starts from the draft's text (#395).
+    func seedDraft(_ text: String, for agent: AgentID) {
+        setDraft(text, for: agent)
+        composerDrafts[agent]?.setText(text)
+    }
 
     /// Why an agent's first prompt (sent by New Session) couldn't start, shown above its composer until the next send.
     /// Transient: never restored.

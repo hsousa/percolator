@@ -48,6 +48,11 @@ enum ComposerState {
     /// Nothing but whitespace: nothing a queued message's Edit would overwrite.
     static func isEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    /// The field's text when the composer appears (#395): the window's draft's when it has one (it mirrors every edit and
+    /// every stored attach; the host's stored text can be older, e.g. a pending screenshot applied as the draft was made,
+    /// after the host read it), else the stored text.
+    static func initialText(stored: String, draftText: String?) -> String { draftText ?? stored }
+
     /// The agent's own reported commands, only while its provider has slash commands (a provider without them may
     /// still report a list, which must not make its `/word`s prompts).
     static func liveCommands(_ live: [String], providerSlashCommands: Bool) -> [String] {
@@ -173,8 +178,9 @@ struct Composer: View {
         self.providerID = providerID
         self.providerSlashCommands = providerSlashCommands
         self.attachmentsInput = attachments
-        _text = State(initialValue: initialText)
-        _selection = State(initialValue: .end(of: initialText))
+        let start = ComposerState.initialText(stored: initialText, draftText: attachments?.draft.text)
+        _text = State(initialValue: start)
+        _selection = State(initialValue: .end(of: start))
     }
 
     /// The window's draft for this agent (attachments, kept press), outliving this view; nil without attachments.

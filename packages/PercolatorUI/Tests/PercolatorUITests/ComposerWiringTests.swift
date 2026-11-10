@@ -71,6 +71,19 @@ import Testing
         return ComposerDraft(text: text, attachments: ComposerAttachments(), uploads: uploads, hooks: DraftHost().hooks)
     }
 
+    /// #395: a composer made after its draft took a stored attach starts from the draft's text (the token placed, the
+    /// caret after it), not from the host's older stored text; without a draft the stored text is kept.
+    @Test func theComposerStartsFromItsDraftsText() {
+        let session = AgentSession(agent: Self.agent, source: { nil })
+        let draft = Self.draft(text: "look [Image #1]")
+        let input = ComposerAttachmentsInput(draft: draft, previews: nil, previewFile: { _, _ in nil })
+        let composer = Composer(session: session, isTurnActive: false, focus: .constant(false), initialText: "look", attachments: input)
+        #expect(composer.text == "look [Image #1]")
+        #expect(composer.selection == .end(of: "look [Image #1]"))
+        let plain = Composer(session: session, isTurnActive: false, focus: .constant(false), initialText: "look")
+        #expect(plain.text == "look")
+    }
+
     @Test func attachPutsTheTokenAtTheConvertedCaretAndTheCaretAfterIt() throws {
         let draft = Self.draft()
         let text = "🙂 look here"

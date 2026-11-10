@@ -23,6 +23,14 @@ import Testing
         #expect(ComposerState.draftAfterCommand(current: "/model opus and more", ranWith: "/model opus") == nil)
         #expect(ComposerState.draftAfterCommand(current: "", ranWith: "/clear") == nil)
     }
+
+    /// The window's draft mirrors every keystroke and every stored attach (#395); the stored text can be older (a pending
+    /// screenshot applied as the draft was made, after the host read it). Without a draft the stored text is all there is.
+    @Test func theComposerStartsFromTheDraftsTextWhenThereIsOne() {
+        #expect(ComposerState.initialText(stored: "", draftText: "[Image #1]") == "[Image #1]")
+        #expect(ComposerState.initialText(stored: "kept", draftText: "") == "")
+        #expect(ComposerState.initialText(stored: "kept", draftText: nil) == "kept")
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct TerminalModeControlsTests {

@@ -22,6 +22,8 @@ actor AgentSupervisor {
     private let knownEnvironment: KnownEnvironmentProvider
     /// The background capture `refreshProviders` starts when the known environment isn't current (one at a time).
     private var environmentCapture: Task<Void, Never>?
+    /// The periodic provider re-check (`startProviderRechecks`).
+    private var providerRechecks: Task<Void, Never>?
     /// Provider refreshes in start order: one that started before the last applied one is dropped, so an older
     /// computation never overwrites a newer one.
     private var providerRefreshesStarted = 0
@@ -329,21 +331,60 @@ actor AgentSupervisor {
     }
 
     /// The full environment, in the background: once it lands, the providers' info is recomputed in it and published.
+    /// A failed capture (the known environment then carries its `failure`) publishes its fallback, then waits
+    /// `captureRetryDelay` on `clock` and captures again until one succeeds (#455): without it nothing but a hello or a
+    /// create would capture again, and a connected app would show providers unavailable indefinitely. The task holds
+    /// `environmentCapture` through its waits, so a hello meanwhile starts no second capture; shutdown cancels it.
     private func startEnvironmentCapture() {
         guard environmentCapture == nil, !shuttingDown else { return }
-        let environment = environment
+        let environment = environment, knownEnvironment = knownEnvironment, clock = clock
         environmentCapture = Task { [weak self] in
-            let captured = await environment()
-            guard !Task.isCancelled else { return }
-            await self?.environmentCaptured(captured)
+            var attempt = 0
+            while true {
+                let captured = await environment()
+                guard !Task.isCancelled else { return }
+                let failure = await knownEnvironment().failure
+                guard let self, await self.environmentCaptured(captured, settled: failure == nil) else { return }
+                let delay = Self.captureRetryDelay(attempt: attempt)
+                Self.logger.notice(
+                    "Providers use the fallback PATH (login shell \(failure?.description ?? "failed", privacy: .public)); capturing again in \(delay, privacy: .public)")
+                attempt += 1
+                do { try await clock.sleep(for: delay) } catch { return }
+            }
         }
     }
 
-    private func environmentCaptured(_ base: [String: String]) async {
-        environmentCapture = nil
-        guard !shuttingDown else { return }
+    /// How long a failed login-shell capture waits before the next try: 30 s, doubling per failure, at most 5 min.
+    static func captureRetryDelay(attempt: Int) -> Duration {
+        min(.seconds(30 * (1 << min(attempt, 4))), .seconds(300))
+    }
+
+    /// Publishes the providers' info in `base`. `settled` (the capture succeeded) ends the capture task; returns whether
+    /// it should retry (not settled and not shutting down).
+    private func environmentCaptured(_ base: [String: String], settled: Bool) async -> Bool {
+        if settled || shuttingDown { environmentCapture = nil }
+        guard !shuttingDown else { return false }
         providerRefreshesStarted += 1
         await applyProviders(base: base, generation: providerRefreshesStarted, publish: true)
+        return !settled
+    }
+
+    /// How often `startProviderRechecks` re-reads the providers' availability.
+    static let providerRecheckInterval: Duration = .seconds(300)
+
+    /// Re-checks the providers every `providerRecheckInterval` on `clock` (`refreshProviders`: published only on change,
+    /// a stale environment captured in the background), so a CLI installed or a config `binaryPath` set while a client
+    /// stays connected shows up without a hello (#455). Once per daemon run; shutdown cancels it.
+    func startProviderRechecks() {
+        guard providerRechecks == nil, !shuttingDown else { return }
+        let clock = clock
+        providerRechecks = Task { [weak self] in
+            while true {
+                do { try await clock.sleep(for: Self.providerRecheckInterval) } catch { return }
+                guard let self else { return }
+                await self.refreshProviders()
+            }
+        }
     }
 
     func interrupt(_ agentID: AgentID) async throws {
@@ -386,6 +427,8 @@ actor AgentSupervisor {
         shuttingDown = true
         environmentCapture?.cancel()
         environmentCapture = nil
+        providerRechecks?.cancel()
+        providerRechecks = nil
         // Limits stay stored: the next start clears the ones that reset meanwhile (`restoreLimits`).
         for timer in limitTimers.values { timer.task.cancel() }
         limitTimers.removeAll()

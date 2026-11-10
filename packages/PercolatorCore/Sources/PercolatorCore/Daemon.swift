@@ -732,6 +732,7 @@ public final class Daemon: Sendable {
             // Before the first Welcome: which agent CLIs this host has and can run, from the environment known now (never
             // waiting on the login shell; a capture that changes it publishes once it lands).
             await agents.refreshProviders(publish: false)
+            await agents.startProviderRechecks()
             if let fullDiskAccess { await manager.store.restoreFullDiskAccess(fullDiskAccess.check()) }
             // Before the first Welcome, without an event: `Snapshot.hostSettings` is never nil once serving.
             await manager.store.restoreHostSettings(await hostSettings.current())

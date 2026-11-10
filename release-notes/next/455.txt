@@ -1,0 +1,1 @@
+FIXED: Agents no longer stay unavailable after a slow login shell; the daemon retries until it reads PATH. (#455)

@@ -1,10 +1,19 @@
 import Foundation
+import os
 
 /// An environment known without waiting on a login shell (`ShellEnvironment.known()`): `isCurrent` false means a capture
-/// is due (none yet, a stale one, or one in flight).
+/// is due (none yet, a stale one, or one in flight). `failure` is set while `environment` is the fallback a failed
+/// capture left (the supervisor then retries, #455).
 struct KnownEnvironment: Sendable {
     var environment: [String: String]
     var isCurrent: Bool
+    var failure: ShellEnvironment.CaptureFailure?
+
+    init(environment: [String: String], isCurrent: Bool, failure: ShellEnvironment.CaptureFailure? = nil) {
+        self.environment = environment
+        self.isCurrent = isCurrent
+        self.failure = failure
+    }
 }
 
 /// The user's login-shell environment, so agents get the same PATH and tools as a terminal. It is captured on first use
@@ -14,6 +23,35 @@ struct KnownEnvironment: Sendable {
 /// (or from inside Claude Code) has one that shouldn't leak into agents, so neither is used.
 actor ShellEnvironment {
     static let marker = "__PERCOLATOR_ENV__"
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "environment")
+
+    /// Why a capture produced no environment (logged with its duration; `KnownEnvironment.failure`).
+    enum CaptureFailure: Error, Equatable, Sendable, CustomStringConvertible {
+        /// The shell couldn't be spawned.
+        case launch(String)
+        /// The shell ended other than with status 0.
+        case exited(Termination)
+        /// No marked line before `timeout`.
+        case timedOut
+        /// The shell exited 0 without printing the marked line.
+        case noMarker
+        /// The marked line wasn't base64.
+        case undecodable
+        /// The capturing task was cancelled (shutdown); not logged as a failure.
+        case cancelled
+
+        var description: String {
+            switch self {
+            case let .launch(reason): "couldn't launch: \(reason)"
+            case let .exited(.exited(status)): "exited with status \(status)"
+            case let .exited(.signaled(signal)): "killed by signal \(signal)"
+            case .timedOut: "timed out"
+            case .noMarker: "printed no environment"
+            case .undecodable: "printed an undecodable environment"
+            case .cancelled: "cancelled"
+            }
+        }
+    }
 
     /// The files whose change invalidates a capture: the usual startup files of zsh, bash and fish.
     static func defaultStartupFiles(home: String = NSHomeDirectory()) -> [URL] {
@@ -26,7 +64,8 @@ actor ShellEnvironment {
         let environment: [String: String]
         let fingerprint: [String: Date?]
         let at: ContinuousClock.Instant
-        let failed: Bool
+        let failure: CaptureFailure?
+        var failed: Bool { failure != nil }
     }
 
     private let shell: String
@@ -74,7 +113,8 @@ actor ShellEnvironment {
     /// captures in the background.
     func known() -> KnownEnvironment {
         guard let cached else { return KnownEnvironment(environment: Self.fallback(), isCurrent: false) }
-        return KnownEnvironment(environment: cached.environment, isCurrent: inFlight == nil && isCurrent(cached))
+        return KnownEnvironment(
+            environment: cached.environment, isCurrent: inFlight == nil && isCurrent(cached), failure: cached.failure)
     }
 
     /// The captured environment, or `fallback()` if the shell failed or took longer than `timeout`. Captured again when a
@@ -87,8 +127,10 @@ actor ShellEnvironment {
         let before = fingerprint()
         let now = self.now
         let task = Task {
-            let captured = await self.capture()
-            return Capture(environment: captured ?? Self.fallback(), fingerprint: before, at: now(), failed: captured == nil)
+            switch await self.captureResult() {
+            case let .success(captured): Capture(environment: captured, fingerprint: before, at: now(), failure: nil)
+            case let .failure(failure): Capture(environment: Self.fallback(), fingerprint: before, at: now(), failure: failure)
+            }
         }
         inFlight = task
         let result = await task.value
@@ -97,27 +139,59 @@ actor ShellEnvironment {
         return result.environment
     }
 
-    /// Runs `<shell> -l -i -c` from a minimal environment and reads back `env -0`, base64-encoded on one
-    /// marked line so startup-file noise and multi-line values can't corrupt it.
+    /// `captureResult()`'s environment, nil on any failure.
     func capture() async -> [String: String]? {
+        try? await captureResult().get()
+    }
+
+    /// Runs `<shell> -l -i -c` from a minimal environment and reads back `env -0`, base64-encoded on one
+    /// marked line so startup-file noise and multi-line values can't corrupt it. A failure is logged with its kind and
+    /// how long the shell ran (a cancellation isn't).
+    func captureResult() async -> Result<[String: String], CaptureFailure> {
+        let started = ContinuousClock.now
+        let result = await runCapture()
+        let elapsed = ContinuousClock.now - started
+        switch result {
+        case .success:
+            Self.logger.info("Captured the login-shell environment of \(self.shell, privacy: .public) in \(elapsed, privacy: .public)")
+        case .failure(.cancelled):
+            break
+        case let .failure(failure):
+            Self.logger.error(
+                "Login-shell capture of \(self.shell, privacy: .public) failed after \(elapsed, privacy: .public): \(failure.description, privacy: .public)")
+        }
+        return result
+    }
+
+    private enum Read: Sendable {
+        case encoded(String)
+        case failed(CaptureFailure)
+    }
+
+    private func runCapture() async -> Result<[String: String], CaptureFailure> {
         let home = NSHomeDirectory()
         let seed = [
             "HOME": home, "USER": NSUserName(), "LOGNAME": NSUserName(), "SHELL": shell,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TERM": "dumb", "TMPDIR": NSTemporaryDirectory(),
         ]
         let command = "printf '\\n%s' \(Self.marker); /usr/bin/env -0 | /usr/bin/base64"
-        guard let process = try? ManagedProcess.launch(ProcessConfiguration(
-            executable: URL(fileURLWithPath: shell),
-            arguments: ["-l", "-i", "-c", command],
-            environment: seed,
-            currentDirectory: URL(fileURLWithPath: home, isDirectory: true)
-        )) else { return nil }
+        let process: ManagedProcess
+        do {
+            process = try ManagedProcess.launch(ProcessConfiguration(
+                executable: URL(fileURLWithPath: shell),
+                arguments: ["-l", "-i", "-c", command],
+                environment: seed,
+                currentDirectory: URL(fileURLWithPath: home, isDirectory: true)
+            ))
+        } catch {
+            return .failure(.launch(String(describing: error)))
+        }
         process.closeInput()
         // Race the whole capture against the deadline: a descendant that outlives the process group kill (a daemonizing
         // helper started by an rc file) keeps the pipe open, so the output stream alone may never end. The reader stops at
         // the marker line, so such a descendant can't discard a capture the shell already printed.
         let timeout = self.timeout, clock = self.clock
-        let captured = await withTaskGroup(of: String?.self) { group in
+        let read = await withTaskGroup(of: Read.self) { group in
             group.addTask {
                 var encoded: String?
                 for await output in process.output {
@@ -126,25 +200,39 @@ actor ShellEnvironment {
                     encoded = String(line[range.upperBound...])
                     break
                 }
-                guard let encoded, await process.waitForExit() == .exited(0) else { return nil }
-                return encoded
+                // Cancelled (the timeout won): the output loop ended without the shell exiting, and `waitForExit` isn't
+                // cancellable, so waiting here would hold the group until the shell ends on its own.
+                if Task.isCancelled { return .failed(.cancelled) }
+                let termination = await process.waitForExit()
+                guard termination == .exited(0) else { return .failed(.exited(termination)) }
+                guard let encoded else { return .failed(.noMarker) }
+                return .encoded(encoded)
             }
             group.addTask {
-                try? await clock.sleep(for: timeout)
-                return nil
+                do {
+                    try await clock.sleep(for: timeout)
+                    return .failed(.timedOut)
+                } catch {
+                    return .failed(.cancelled)
+                }
             }
-            let first = await group.next() ?? nil
+            let first = await group.next() ?? .failed(.cancelled)
             group.cancelAll()
             return first
         }
         // Always reap the group (it also holds any leftover descendant), even when this task was cancelled: an
         // unstructured task isn't cancelled with us, so the SIGKILL escalation still runs.
         _ = await Task { await process.terminate(grace: .seconds(1)) }.value
-        guard let encoded = captured, let data = Data(base64Encoded: encoded) else { return nil }
+        let encoded: String
+        switch read {
+        case let .failed(failure): return .failure(failure)
+        case let .encoded(value): encoded = value
+        }
+        guard let data = Data(base64Encoded: encoded) else { return .failure(.undecodable) }
         var environment = Self.parse(data)
         for junk in ["PWD", "OLDPWD", "SHLVL", "_"] { environment[junk] = nil }
         if environment["TERM"] == nil || environment["TERM"] == seed["TERM"] { environment["TERM"] = "xterm-256color" }
-        return environment
+        return .success(environment)
     }
 
     /// Parses `env -0` output: NUL-separated `KEY=value` entries.

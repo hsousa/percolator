@@ -24,7 +24,7 @@ In a **worktree**, `main` is checked out elsewhere: never `git switch main`, nev
 
 ## 3. Verify
 
-`scripts/test.sh 2>&1 | xcsift -f toon -E` and `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); add `scripts/test.sh --mac` if `apps/mac` changed. A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
+Skip when this session already ran `/ptr:issue`'s Verify step green with no code edits since (a release-note or commit-only change doesn't count): say "verified at <sha>, skipping". Otherwise: `scripts/test.sh 2>&1 | xcsift -f toon -E` and `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); add `scripts/test.sh --mac` if `apps/mac` changed. A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
 
 ## 4. Squash, then rebase
 
@@ -83,4 +83,4 @@ Delete a remote copy of the branch if one exists (`git push origin --delete "$BR
 
 ## 8. Report
 
-Issues closed, commits merged, push range (`old..new main -> main`), and the state of `main`. Hand-off notes (manual checks) from the issue's Phase G stay in the issue summary, not here.
+Issues closed, commits merged, push range (`old..new main -> main`), and the state of `main`. Hand-off notes (manual checks) from `/ptr:issue`'s summary stay in the issue summary, not here.

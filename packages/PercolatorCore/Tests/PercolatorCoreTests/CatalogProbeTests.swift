@@ -24,8 +24,10 @@ import Testing
             fake = try FakeClaude.make(in: temp.url)
         }
 
-        func probe(timeout: Duration = .seconds(10)) -> CatalogProbe {
-            CatalogProbe(timeout: timeout, registry: registry)
+        /// On a `ManualClock` by default (#404): never advanced, so no probe here ends at its timeout on a loaded machine;
+        /// the timeout tests advance theirs.
+        func probe(timeout: Duration = .seconds(10), clock: any Clock<Duration> = ManualClock()) -> CatalogProbe {
+            CatalogProbe(timeout: timeout, registry: registry, clock: clock)
         }
 
         var configuration: ProcessConfiguration {
@@ -213,7 +215,13 @@ import Testing
             "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro"),
             "#control-silent",
         ])
-        let result = await r.probe(timeout: .seconds(2)).run(r.configuration)
+        let clock = ManualClock()
+        async let probed = r.probe(timeout: .seconds(2), clock: clock).run(r.configuration)
+        // `get_usage` is written after `initialize`'s timer is cancelled: the one sleeper from then on is `get_usage`'s.
+        #expect(await waitFor { r.fake.stdinLines() == [Self.initializeLine, Self.usageLine] })
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(2))
+        let result = await probed
         #expect(result?.models == [Self.opus])
         #expect(result?.usage == nil)
         try Self.expectLaunchedOnceAndGone(r.fake)
@@ -225,12 +233,15 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(["#control-silent"])
-        let started = ContinuousClock.now
-        // Long enough for a loaded machine to start the fake (it logs its pid first). The bound is a hang guard: a probe that
-        // ignored its timeout would wait for stdin to close, i.e. forever.
-        #expect(await r.probe(timeout: .seconds(1)).run(r.configuration) == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
-        #expect(r.fake.stdinLines() == [Self.initializeLine], "the request reached it and went unanswered")
+        // The timeout fires once the request reached the fake: a probe that ignored it would wait for stdin to close, i.e.
+        // into the time limit.
+        let clock = ManualClock()
+        async let probed = r.probe(timeout: .seconds(1), clock: clock).run(r.configuration)
+        #expect(await waitFor { r.fake.stdinLines() == [Self.initializeLine] }, "the request reached it")
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(1))
+        #expect(await probed == nil)
+        #expect(r.fake.stdinLines() == [Self.initializeLine], "the request went unanswered")
         try Self.expectLaunchedOnceAndGone(r.fake)
         #expect(r.registry.live.isEmpty)
     }
@@ -249,10 +260,8 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(["#exit 3"])
-        let started = ContinuousClock.now
-        // A timeout far past the bound, so only failing on the exit (not at the timeout) passes, however loaded the machine.
-        #expect(await r.probe(timeout: .seconds(45)).run(r.configuration) == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt, "an exit fails at once, not at the timeout")
+        // The clock is never advanced: only the exit can end the probe before the time limit.
+        #expect(await r.probe().run(r.configuration) == nil)
         try Self.expectLaunchedOnceAndGone(r.fake)
     }
 
@@ -268,11 +277,19 @@ import Testing
 
     // MARK: The prober
 
+    /// A probe launch answering `initialize` with `response` and refusing `get_usage` (as a 429 does), so it ends on its
+    /// answers, never at the timeout (#404: a `get_usage` left unanswered cost each probe its whole 10 s timeout).
+    static func answered(_ response: String) -> [String] {
+        ["#control " + response, "#control-error usage unavailable"]
+    }
+
+    /// The probe timeout is far past the time limit (#404): every scenario here ends on its answers or exit, so a wrong
+    /// wait runs into the time limit instead of a loaded machine running into the timeout.
     func prober(_ r: Rig, accounts: AccountStore, cache: any HostCaching, enabled: Bool = true, binaryPath: String? = nil) -> CatalogProber {
         let fake = r.fake
         let base = ["PATH": "/usr/bin:/bin", "HOME": r.temp.url.path]
         return CatalogProber(
-            enabled: enabled, timeout: .seconds(10), registry: r.registry, accounts: accounts, hostCache: cache,
+            enabled: enabled, timeout: .seconds(3600), registry: r.registry, accounts: accounts, hostCache: cache,
             config: {
                 var config = CatalogProbeTests.emptyConfig
                 config.claudeBinaryPath = binaryPath ?? fake.executable.path
@@ -303,8 +320,8 @@ import Testing
         let stale = try await accounts.create(label: "Stale")
         _ = try await accounts.update(stale.id) { $0.needsReauth = true }
         let cache = RecordingHostCache()
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Max")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")))
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Max")))
         await prober(r, accounts: accounts, cache: cache).probeAll()
 
         #expect(r.fake.launchPIDs().count == 2, "the needsReauth account is skipped")
@@ -325,8 +342,8 @@ import Testing
         let codex = try await accounts.create(label: "Codex work", provider: .codex)
         let work = try await accounts.create(label: "Work")
         let cache = RecordingHostCache()
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Max")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")))
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Max")))
         let prober = prober(r, accounts: accounts, cache: cache)
         await prober.probeAll()
 
@@ -365,7 +382,7 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         let accounts = try await accounts(r)
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default")))
         let prober = prober(r, accounts: accounts, cache: RecordingHostCache(), enabled: false)
         await prober.startAtLaunch()
         await prober.probeAfterSignIn(Account.defaultID)
@@ -381,7 +398,7 @@ import Testing
         let accounts = try await accounts(r)
         let work = try await accounts.create(label: "Work")
         let cache = RecordingHostCache()
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Team")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Team")))
         let prober = prober(r, accounts: accounts, cache: cache)
         await prober.probeAfterSignIn(work.id)
         #expect(await TerminalProbe.eventually { await cache.plans.count == 1 })
@@ -401,7 +418,7 @@ import Testing
         // Default gives no answer: the stored account's catalog is the only one, so it is kept.
         let cache = RecordingHostCache()
         try r.fake.enqueue(["#exit 1"])
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.sonnet], mode: "default", plan: "Claude Max")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.sonnet], mode: "default", plan: "Claude Max")))
         await prober(r, accounts: accounts, cache: cache).probeAll()
         #expect(await cache.catalogs == [[Self.sonnet]])
         #expect(await cache.plans.map(\.account) == [work.id])
@@ -409,13 +426,13 @@ import Testing
         // A sign-in probe with a catalog already stored records the plan alone.
         let stocked = RecordingHostCache()
         await stocked.setStoredCatalog(true)
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.sonnet], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.sonnet], mode: "default", plan: "Claude Pro")))
         #expect(await prober(r, accounts: accounts, cache: stocked).probe(work.id))
         #expect(await stocked.catalogs.isEmpty)
         #expect(await stocked.plans.map(\.plan) == ["Claude Pro"])
 
         // The default account's catalog always replaces the stored one.
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default")))
         #expect(await prober(r, accounts: accounts, cache: stocked).probe(Account.defaultID))
         #expect(await stocked.catalogs == [[Self.opus]])
     }
@@ -427,24 +444,24 @@ import Testing
         let accounts = try await accounts(r)
         let work = try await accounts.create(label: "Work")
         let cache = RecordingHostCache()
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["compact"])])
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["compact"])))
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])))
         await prober(r, accounts: accounts, cache: cache).probeAll()
         // Default recorded its list; the stored account's was ignored because one was stored by then.
         #expect(await cache.commandLists == [["compact"]])
 
         // A stored account's probe with none stored records its list; with one stored it does not.
         let empty = RecordingHostCache()
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])))
         #expect(await prober(r, accounts: accounts, cache: empty).probe(work.id))
         #expect(await empty.commandLists == [["review"]])
         let stocked = RecordingHostCache()
         await stocked.setStoredCommands(true)
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])))
         #expect(await prober(r, accounts: accounts, cache: stocked).probe(work.id))
         #expect(await stocked.commandLists.isEmpty)
         // The default account's list always replaces.
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["init"])])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["init"])))
         #expect(await prober(r, accounts: accounts, cache: stocked).probe(Account.defaultID))
         #expect(await stocked.commandLists == [["init"]])
     }
@@ -458,6 +475,7 @@ import Testing
         let cache = RecordingHostCache()
         try r.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["compact"], details: [.init(name: "compact", description: "Compact")]),
+            "#control-error usage unavailable",
         ])
         #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
         #expect(await cache.detailRecords.map(\.provider) == [.claude])
@@ -467,6 +485,7 @@ import Testing
         await stocked.setStoredCommands(true)
         try r.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"], details: [.init(name: "review", description: "R")]),
+            "#control-error usage unavailable",
         ])
         #expect(await prober(r, accounts: accounts, cache: stocked).probe(work.id))
         #expect(await stocked.detailRecords.isEmpty)
@@ -486,6 +505,7 @@ import Testing
             "#control " + FakeLine.initializeResponse(
                 models: [Self.opus], mode: "default", commands: ["compact", "ptr:issue"], details: [.init(name: "ptr:issue", argumentHint: "<n>")]
             ),
+            "#control-error usage unavailable",
         ])
         #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
         #expect(await state.snapshot.slashCommandDetails == [.claude: [.init(name: "ptr:issue", argumentHint: "<n>")]])
@@ -506,7 +526,7 @@ import Testing
         let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
         await cache.load()
         await cache.recordSlashCommands(["compact"], provider: .claude)
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default")))
         #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
         #expect(await state.snapshot.claudeSlashCommands == ["compact"])
     }
@@ -522,7 +542,7 @@ import Testing
         let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
         await cache.load()
         await cache.recordPlan("Claude Pro", account: Account.defaultID, at: ManagerFixture.now)
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default")))
         #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
         #expect(await state.snapshot.usage[Account.defaultID] == nil, "a plan-only entry goes with its plan")
         #expect(await state.snapshot.claudeModelCatalog == [Self.opus])
@@ -545,7 +565,7 @@ import Testing
             environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
         }
 
-        func daemon(catalogProbe: Bool, probeTimeout: Duration = CatalogProber.defaultTimeout, systemAccountStatus: Bool = false) async throws -> Daemon {
+        func daemon(catalogProbe: Bool, probeTimeout: Duration = .seconds(3600), systemAccountStatus: Bool = false) async throws -> Daemon {
             let environment = environment
             return try await Daemon(
                 paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
@@ -583,7 +603,7 @@ import Testing
     func aDaemonWithTheProbeOnHasTheCatalogAndDefaultPlanBeforeAnyTurn() async throws {
         let r = try DaemonRig()
         defer { r.temp.remove() }
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")))
         let daemon = try await r.daemon(catalogProbe: true)
         try await daemon.start()
         // A fresh client's Welcome, once the probe has recorded both.
@@ -629,7 +649,7 @@ import Testing
         #expect(codex.launchCodexHomes() == [codexHome])
         #expect(r.fake.launchPIDs().isEmpty, "Claude never ran for the Codex account")
 
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")))
         await daemon.probeAfterSignIn(Account.defaultID, provider: .claude)
         #expect(await TerminalProbe.eventually { r.fake.launchPIDs().count == 1 })
         #expect(codex.launchPIDs().count == 1)
@@ -640,7 +660,7 @@ import Testing
     func aDaemonWithTheProbeOffStartsNoClaude() async throws {
         let r = try DaemonRig()
         defer { r.temp.remove() }
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")))
         let daemon = try await r.daemon(catalogProbe: false)
         try await daemon.start()
         let (client, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
@@ -685,7 +705,7 @@ import Testing
         let work = try await stored.create(label: "Work")
         _ = try await stored.update(work.id) { $0.needsReauth = true }
         // Launch 1: the startup probe of the default account.
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")))
         let daemon = try await r.daemon(catalogProbe: true)
         try await daemon.start()
         #expect(await TerminalProbe.eventually { r.fake.launchPIDs().count == 1 && r.fake.launchPIDs().allSatisfy(Self.isGone) })
@@ -693,7 +713,7 @@ import Testing
         // Launch 2: the sign-in; 3: the refresh's `claude auth status` (fails, so the config file is read); 4: the probe.
         try r.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
         try r.fake.enqueue(["#exit 1"])
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Team")])
+        try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Team")))
         guard case .accountLoginURL = try await client.request(.accountLogin(AccountLoginParams(accountID: work.id, isNewAccount: false))) else {
             Issue.record("expected a sign-in link"); await client.close(); await daemon.stop(); return
         }

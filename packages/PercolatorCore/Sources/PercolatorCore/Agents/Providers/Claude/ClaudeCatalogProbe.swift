@@ -14,10 +14,13 @@ struct CatalogProbe: Sendable {
 
     let timeout: Duration
     let registry: ProcessGroupRegistry
+    /// Times each request's `timeout` (tests drive it); the terminate grace stays on real time.
+    let clock: any Clock<Duration>
 
-    init(timeout: Duration = defaultTimeout, registry: ProcessGroupRegistry = .shared) {
+    init(timeout: Duration = defaultTimeout, registry: ProcessGroupRegistry = .shared, clock: any Clock<Duration> = ContinuousClock()) {
         self.timeout = timeout
         self.registry = registry
+        self.clock = clock
     }
 
     /// The launch: `ClaudeLaunch.streamArguments` only (no model, session or permission flags), the agent environment
@@ -43,7 +46,7 @@ struct CatalogProbe: Sendable {
             Self.logger.info("Couldn't start \(configuration.executable.path, privacy: .public): \(String(describing: error), privacy: .public)")
             return nil
         }
-        let channel = ControlChannel(timeout: timeout)
+        let channel = ControlChannel(timeout: timeout, clock: clock)
         let requestID = await channel.newRequestID()
         let reader = Task {
             var adapter = ClaudeAdapter()

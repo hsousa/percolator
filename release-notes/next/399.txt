@@ -1,0 +1,1 @@
+INTERNAL: Recorded the browser inspector transport decision (ADR 0003). (#399)

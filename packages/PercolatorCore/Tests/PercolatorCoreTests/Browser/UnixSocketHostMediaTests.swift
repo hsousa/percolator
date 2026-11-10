@@ -44,11 +44,16 @@ extension UnixSocketHostLauncherTests {
         }
     }
 
-    /// Opens the media channel against `answer`; the peer is closed by the caller.
+    /// Opens the media channel against `answer`; the peer is closed by the caller. Without a `timeout` the deadline is on
+    /// a frozen clock (`TestNow`): it never passes, so only `answer` decides, however long a loaded machine takes (#424).
+    /// A `timeout` is real time, for the tests of the deadline itself.
     static func openMedia(
-        _ host: Host, rig: Rig, timeout: Duration = .seconds(5), auth: AuthAnswer = .accept(), _ answer: MediaAnswer = .reply(mediaReady)
+        _ host: Host, rig: Rig, timeout: Duration? = nil, auth: AuthAnswer = .accept(), _ answer: MediaAnswer = .reply(mediaReady)
     ) async throws -> (any BrowserHostMediaConnection, TestPeer) {
-        let opening = Task { try await host.connection.openMedia(timeout: timeout) }
+        let opening = Task {
+            if let timeout { return try await host.connection.openMedia(timeout: timeout) }
+            return try await host.connection.openMedia(timeout: .seconds(5), now: TestNow().now)
+        }
         let peer: TestPeer
         do {
             peer = try await answerMedia(host, rig: rig, auth: auth, answer)
@@ -205,6 +210,21 @@ extension UnixSocketHostLauncherTests {
                 peer.close()
                 await media.close()
             }
+        }
+    }
+
+    /// The deadline is timed by `now` alone (#424): on a frozen clock a silent host is refused only once the clock jumps
+    /// past it, never by how long a loaded machine took.
+    @Test func theMediaDeadlineIsTimedByTheInjectedClock() async throws {
+        let rig = try Rig()
+        try await Self.withHost(rig) { host in
+            let clock = TestNow()
+            let opening = Task { try await host.connection.openMedia(timeout: .seconds(5), now: clock.now) }
+            defer { opening.cancel() }
+            let peer = try await Self.answerMedia(host, rig: rig, .silent)
+            defer { peer.close() }
+            clock.jump(.seconds(3600))
+            await Self.expectRefused(.unavailable("host refused the media channel")) { _ = try await opening.value }
         }
     }
 

@@ -683,31 +683,34 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     /// `openMedia()` with its deadline (test seam): connect every `UnixSocketHostLauncher.pollInterval` (peer uid
     /// checked), `auth` with the launch token, then `{"id":2,"op":"media","args":{}}` answered by exactly
     /// `{"id":2,"ok":true,"result":{"media":"ready"}}` (else `.unavailable("host refused the media channel")`); bytes
-    /// after that reply are the first records. Cancellable; the socket is closed on any throw.
-    func openMedia(timeout: Duration) async throws -> UnixSocketMediaConnection {
+    /// after that reply are the first records. Cancellable; the socket is closed on any throw. `now` (test seam) times the
+    /// deadline: a frozen one never passes, so a stalled test machine can't fail an open that is only slow (#424).
+    func openMedia(
+        timeout: Duration, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) async throws -> UnixSocketMediaConnection {
         guard let media else { throw BrowserHostError.unavailable("no media channel") }
         // A host that has exited may have been relaunched on this socket path: never reach that one with this token.
         let gone = BrowserHostError.unavailable("host exited")
         if process.termination != nil { throw gone }
-        let deadline = ContinuousClock.now + timeout
+        let deadline = now() + timeout
         var descriptor: Int32?
         while descriptor == nil {
             if process.termination != nil { throw gone }
             descriptor = try HostSocketFiles.connect(media.socketPath)
             if descriptor != nil { break }
-            let left = deadline - .now
+            let left = deadline - now()
             if left <= .zero { throw BrowserHostError.unavailable("media connect timed out") }
             try await Task.sleep(for: min(UnixSocketHostLauncher.pollInterval, left))
         }
         guard let fd = descriptor else { throw BrowserHostError.unavailable("media connect timed out") }
         do {
             if process.termination != nil { throw gone }
-            let afterAuth = try await HostAuth.authenticate(fd, token: media.token, deadline: deadline)
+            let afterAuth = try await HostAuth.authenticate(fd, token: media.token, deadline: deadline, now: now)
             let refused = BrowserHostError.unavailable("host refused the media channel")
             var request = BrowserHostRequest(op: BrowserHostOp.media)
             request.id = UnixSocketMediaConnection.handshakeID
-            try await HostAuth.writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: refused)
-            let (reply, records) = try await HostAuth.readReply(fd, after: afterAuth, deadline: deadline, or: refused)
+            try await HostAuth.writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: refused, now: now)
+            let (reply, records) = try await HostAuth.readReply(fd, after: afterAuth, deadline: deadline, or: refused, now: now)
             guard reply.id == UnixSocketMediaConnection.handshakeID, reply.ok, reply.result?["media"] == "ready" else { throw refused }
             let connection = UnixSocketMediaConnection(fd: fd, pending: records, stuckWriteLimit: stuckWriteLimit)
             // Registered after the exit check: a host that exited meanwhile shuts it right here.

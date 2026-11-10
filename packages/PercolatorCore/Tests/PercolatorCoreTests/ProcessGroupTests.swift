@@ -328,6 +328,8 @@ private struct Injected: Error {}
         // The stdin write end closes in ManagedProcess.deinit, which can run just after waitForExit returns (a reader thread may
         // hold the last reference), so poll; a genuinely leaked descriptor stays open and fails after the timeout.
         #expect(await TerminalProbe.eventually { fds.allSatisfy { $0.isClosed } })
-        #expect(registry.live.isEmpty)
+        // A group the kernel hasn't finished emptying when its leader is reaped is unregistered by the reaper's next
+        // recheck (`ProcessGroup.emptyRecheckInterval`), not at once.
+        #expect(await TerminalProbe.eventually { registry.live.isEmpty })
     }
 }

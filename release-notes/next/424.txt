@@ -1,0 +1,1 @@
+INTERNAL: Git and other short commands no longer hold a global-queue thread per output pipe or spawn under the spawn lock, so many concurrent commands can't starve each other's stdin writes and deadlock; browser host media opens take an injected clock in tests. (#424)

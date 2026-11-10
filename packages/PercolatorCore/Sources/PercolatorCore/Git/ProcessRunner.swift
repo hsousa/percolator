@@ -46,8 +46,10 @@ public struct CommandInputUnsupported: Error, Sendable, Equatable {}
 /// so a chatty process can't deadlock on a full pipe.
 ///
 /// Exit is observed via `terminationHandler` rather than `Process.waitUntilExit()`, which
-/// can block forever on a cooperative-pool thread even after the child has exited. The
-/// blocking pipe reads run on GCD threads so concurrent commands can't starve the pool.
+/// can block forever on a cooperative-pool thread even after the child has exited. What blocks
+/// (pipe setup under `SpawnGate`, the spawn, the stdin write) runs on a thread of its own and the
+/// pipe reads hold no thread at all (read sources), never the cooperative pool or a global queue,
+/// so concurrent commands can't starve either (#424).
 public struct ProcessRunner: CommandRunning {
     /// Times a run's `timeout` (tests drive it); the SIGTERM-to-SIGKILL grace stays on real time.
     let clock: any Clock<Duration>
@@ -78,12 +80,6 @@ public struct ProcessRunner: CommandRunning {
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectory
         if let environment { process.environment = environment }
-        let inPipe = input.map { _ in SpawnGate.makePipe() }
-        process.standardInput = inPipe ?? FileHandle.nullDevice
-        let outPipe = SpawnGate.makePipe()
-        let errPipe = SpawnGate.makePipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
 
         // Buffered so the status isn't lost if the process exits before we await it.
         let (exits, exit) = AsyncStream<Int32>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -94,12 +90,14 @@ public struct ProcessRunner: CommandRunning {
             exit.yield(finished.terminationStatus)
             exit.finish()
         }
+        let pipes: (input: Pipe?, output: Pipe, error: Pipe)
         do {
-            try SpawnGate.withLock { try process.run() }
+            pipes = try await Self.spawn(process, withInput: input != nil)
         } catch {
             exit.finish()
             throw error
         }
+        let (inPipe, outPipe, errPipe) = pipes
 
         let pid = process.processIdentifier
         if let input, let inPipe {
@@ -108,7 +106,9 @@ public struct ProcessRunner: CommandRunning {
             try? inPipe.fileHandleForReading.close()
             let writer = inPipe.fileHandleForWriting
             _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-            DispatchQueue.global().async {
+            // A thread of its own, never a global queue: once other blocking work there used up its threads, the write
+            // never ran, so the command never saw EOF and never exited (#424).
+            Thread.detachNewThread {
                 try? writer.write(contentsOf: input)
                 try? writer.close()
             }
@@ -180,16 +180,82 @@ public struct ProcessRunner: CommandRunning {
         return true
     }
 
-    /// How long a timed-out command has between SIGTERM and SIGKILL.
-    static let killGrace: Duration = .seconds(1)
-
-    private static func drain(_ handle: FileHandle) async throws -> Data {
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global().async {
-                continuation.resume(with: Result { try handle.readToEnd() ?? Data() })
+    /// Makes the pipes (under `SpawnGate`) and starts `process`, on a thread of its own (#424): both block, waiting for the
+    /// gate and in `posix_spawn`, which take seconds on a loaded machine (measured in full test runs: 12-15 of 19 cooperative
+    /// threads parked on the gate, 10 in `posix_spawn` at once), and the cooperative pool must keep running every other task
+    /// meanwhile. The spawn itself is outside the gate: `Process` gives the child stdio only, so it needs no exclusion from
+    /// descriptor setup (`SpawnGatePipeTests`).
+    private static func spawn(_ process: Process, withInput: Bool) async throws -> (input: Pipe?, output: Pipe, error: Pipe) {
+        try await withCheckedThrowingContinuation { continuation in
+            Thread.detachNewThread {
+                continuation.resume(with: Result {
+                    let inPipe = withInput ? SpawnGate.makePipe() : nil
+                    let outPipe = SpawnGate.makePipe()
+                    let errPipe = SpawnGate.makePipe()
+                    process.standardInput = inPipe ?? FileHandle.nullDevice
+                    process.standardOutput = outPipe
+                    process.standardError = errPipe
+                    try process.run()
+                    return (inPipe, outPipe, errPipe)
+                })
             }
         }
     }
+
+    /// How long a timed-out command has between SIGTERM and SIGKILL.
+    static let killGrace: Duration = .seconds(1)
+
+    /// Reads to EOF without holding a thread: a read source on a private queue takes each chunk as it arrives (#424). A
+    /// blocking read per pipe on a global queue held a thread for the command's whole life, and enough concurrent commands
+    /// (two reads each) used up every thread those queues may have (`kern.wq_max_constrained_threads`, 90 on an 18-core Mac):
+    /// all other work queued there stalled, this runner's stdin writes included, so `cat`/`check-ignore --stdin` never saw
+    /// EOF and never exited. A thread per read instead (thousands at once in a full test run) made GCD timers late: tests
+    /// bounded by them failed in most full runs.
+    private static func drain(_ handle: FileHandle) async throws -> Data {
+        let fd = handle.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+        return try await withCheckedThrowingContinuation { continuation in
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: drainQueue)
+            let state = DrainState()
+            source.setEventHandler {
+                if state.readAvailable(from: fd) { source.cancel() }
+            }
+            // After the last event handler; the handle (and so the descriptor) lives until then.
+            source.setCancelHandler { [handle] in
+                _ = handle
+                continuation.resume(with: state.outcome)
+            }
+            source.activate()
+        }
+    }
+
+    /// One drain's bytes. Only its source's handlers touch it, and a source never runs them concurrently.
+    private final class DrainState: @unchecked Sendable {
+        private var collected = Data()
+        private var failure: (any Error)?
+        private var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+
+        var outcome: Result<Data, any Error> { failure.map { .failure($0) } ?? .success(collected) }
+
+        /// Reads what is ready; true at EOF or on a read error.
+        func readAvailable(from fd: Int32) -> Bool {
+            while true {
+                let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+                if count > 0 {
+                    collected.append(contentsOf: chunk[0 ..< count])
+                    continue
+                }
+                if count == 0 { return true }
+                if errno == EAGAIN || errno == EINTR { return false }
+                failure = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                return true
+            }
+        }
+    }
+
+    /// Runs the read sources' handlers: each only copies what is ready, never waits.
+    private static let drainQueue = DispatchQueue(label: "percolator.process-runner.drain", attributes: .concurrent)
 }
 
 /// What `ProcessRunner.run` shares with its termination handler and timeout.

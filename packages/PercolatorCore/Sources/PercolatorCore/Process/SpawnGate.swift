@@ -1,9 +1,11 @@
 import Foundation
 import Synchronization
 
-/// Serialises "create descriptors, mark them CLOEXEC" in `ManagedProcess` (its three pipes) and `ProcessRunner` (its
-/// `Pipe`s via `makePipe`, and `Process.run()`), so a concurrent spawn can't inherit a half-configured descriptor.
-/// `PTYProcess` serialises its pty descriptor setup here as well.
+/// Serialises "create descriptors, mark them CLOEXEC" in `ManagedProcess` (its three pipes), `ProcessRunner` (its
+/// `Pipe`s via `makePipe`) and `PTYProcess` (its pty), so no spawn can inherit a half-configured descriptor. Held for
+/// descriptor setup only, never across a spawn: callers block a cooperative thread on it, and a spawn is slow under load
+/// (#424). Every spawn path gives the child stdio plus named descriptors only (`POSIX_SPAWN_CLOEXEC_DEFAULT`, or
+/// Foundation's `Process`), so spawns need no exclusion.
 enum SpawnGate {
     private static let lock = Mutex(())
 

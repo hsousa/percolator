@@ -352,6 +352,10 @@ actor AgentSupervisor {
     /// Whether the agent's runner is in a turn (claimed by a `startTurn`, not yet ended).
     func isInTurn(_ agentID: AgentID) async -> Bool { await runners[agentID]?.isInTurn ?? false }
 
+    /// Whether the agent's runner holds a provider process (tests: a process that exited on its own is released, e.g.
+    /// its MCP grant, before the runner handles the exit).
+    func holdsProcess(_ agentID: AgentID) async -> Bool { await runners[agentID]?.holdsProcess ?? false }
+
     /// Whether any of these agents is in a turn or waiting on a permission request.
     func isBusy(_ agentIDs: [AgentID]) async -> Bool {
         for id in agentIDs where await runners[id]?.isBusy == true { return true }

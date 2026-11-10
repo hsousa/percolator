@@ -337,6 +337,8 @@ actor AgentRunner {
     var startSettledWaiterCount: Int { startSettledWaiters.count }
     var isInTurn: Bool { inTurn }
     var isBusy: Bool { inTurn || !pending.isEmpty }
+    /// Whether the runner still holds a provider process: false once it handled that process's exit (tests).
+    var holdsProcess: Bool { process != nil }
     /// The live provider process's pid (port attribution, #257); nil when none runs or it has exited.
     var processID: Int32? {
         guard let process, process.termination == nil else { return nil }

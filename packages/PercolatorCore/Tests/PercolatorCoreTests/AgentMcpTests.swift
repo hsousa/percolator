@@ -105,6 +105,9 @@ import Testing
             // Gone with its process: the token and the file.
             #expect(await TerminalProbe.eventually { await rig.tokens.scope(for: firstToken) == nil })
             #expect(await TerminalProbe.eventually { !FileManager.default.fileExists(atPath: firstFile) })
+            // The grant goes before the runner handles the exit: a prompt in between would reach the exiting process
+            // (`launchFailed`, #378). Wait until the runner let it go, so the next prompt launches anew.
+            #expect(await waitFor { await !f.agents.holdsProcess(rig.agent) })
 
             try await f.manager.prompt(AgentPromptParams(agentID: rig.agent, text: "second"))
             _ = await events.statuses(of: rig.session.id, from: .idle, until: .idle)

@@ -82,7 +82,7 @@ private func runLoop(
         #expect(out.lines.first?["id"] as? Int == 0)
         #expect(out.lines.first?["ok"] as? Bool == false)
         #expect(out.lines.last?["id"] as? Int == 2)
-        #expect(out.logs.count == 1)
+        #expect(out.logs.count == 1, "\(out.logs)")
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -188,7 +188,7 @@ private func runLoop(
         let input = exact + "\n" + over + "\n{\"id\":3,\"op\":\"a\"}\n"
         let out = try await runLoop(Data(input.utf8), maxLineBytes: 256)
         #expect(out.lines.compactMap { $0["id"] as? Int } == [1, 3])
-        #expect(out.logs.count == 1)
+        #expect(out.logs.count == 1, "\(out.logs)")
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -204,7 +204,7 @@ private func runLoop(
         let input = "{\"id\":1,\"op\":\"\(big)\"}\n{\"id\":2,\"op\":\"a\"}\n"
         let out = try await runLoop(Data(input.utf8), maxLineBytes: 1024)
         #expect(out.lines.compactMap { $0["id"] as? Int } == [2])
-        #expect(out.logs.count == 1)
+        #expect(out.logs.count == 1, "\(out.logs)")
     }
 
     @Test func theLineCapIs32MiB() {

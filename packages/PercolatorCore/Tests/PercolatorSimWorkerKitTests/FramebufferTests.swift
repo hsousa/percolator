@@ -222,7 +222,8 @@ private let udid = "7E1A2B3C-0000-4000-8000-000000000001"
     @Test func dup2FailureThrowsAndLeavesStandardOutputUntouched() throws {
         let channel = Pipe()
         let stdoutStandIn = dup(channel.fileHandleForWriting.fileDescriptor)
-        defer { close(stdoutStandIn) }
+        // Closed once, below (the read needs EOF). No `defer` as well: the second close hit whatever a parallel test had
+        // reopened under that number, failing its pipe with EBADF (#419).
         do {
             _ = try ReplyChannel.redirect(standardOutput: stdoutStandIn, standardError: -1)
             Issue.record("expected dup2 to fail")

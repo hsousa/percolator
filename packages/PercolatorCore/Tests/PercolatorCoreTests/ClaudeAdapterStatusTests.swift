@@ -23,9 +23,10 @@ import PercolatorProtocol
     @Test func anAssistantLineCarriesItsContextUsageAfterItsContent() throws {
         var adapter = ClaudeAdapter()
         let outputs = adapter.decode(try fixtureLine("text-turn", 6))
-        try #require(outputs.count == 2)
+        try #require(outputs.count == 3)
         guard case .event(.assistantBlocks) = outputs[0] else { Issue.record("no blocks: \(outputs)"); return }
         #expect(outputs[1] == .contextUsage(usedTokens: 2 + 16797 + 13403 + 9))
+        #expect(outputs[2] == .cacheTTL(seconds: 3600), "the reply wrote the 1 h cache (#449)")
     }
 
     @Test func aSubagentsAssistantLineHasNoContextUsage() {

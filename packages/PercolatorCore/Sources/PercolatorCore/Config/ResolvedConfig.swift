@@ -51,6 +51,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `minimumIdleTimeoutSeconds`, so a tiny value can't make the daemon respawn Claude constantly.
     public var idleTimeoutSeconds: Int
     public static let minimumIdleTimeoutSeconds = 30
+    /// `agent.idleCompaction` (#449): compact an idle conversation before its prompt cache expires. Default on.
+    public var idleCompaction: Bool
     public var terminals: [TerminalConfig]
     public var env: [String: String]
     public var tint: String
@@ -83,6 +85,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         appendSystemPrompt = config.agent?.appendSystemPrompt
         agentEnv = config.agent?.env ?? [:]
         idleTimeoutSeconds = max(Self.minimumIdleTimeoutSeconds, config.agent?.idleTimeoutSeconds ?? 900)
+        idleCompaction = config.agent?.idleCompaction ?? true
         terminals = config.terminals ?? [TerminalConfig(name: "zsh", command: nil)]
         env = config.env ?? [:]
         tint = config.appearance?.tint ?? TintHex.builtInDefault

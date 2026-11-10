@@ -58,6 +58,10 @@ struct ClaudeAdapter {
     /// the next one, when `isSynthetic`, is the summary Claude Code continues from, not a prompt.
     private var awaitingCompactSummary = false
 
+    /// The turn being decoded is the daemon's idle compaction (#449, `ClaudeConnection.beginTurn`): its compaction notice
+    /// says "Compacted while idle".
+    var idleCompaction = false
+
     /// Tokens the context held after the last top-level assistant line of the thread (transcript mode).
     var transcriptContextUsage: Int? { mode == .transcript ? seen.contextUsage : nil }
 
@@ -66,6 +70,23 @@ struct ClaudeAdapter {
         guard let usage, usage.objectValue != nil else { return nil }
         let counts = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"].compactMap { usage[$0]?.intValue }
         return counts.isEmpty ? nil : counts.reduce(0, +)
+    }
+
+    /// What a main-thread assistant message's `usage` says: how full the context is, and the cache TTL it wrote with.
+    private static func usageOutputs(_ usage: JSONValue?) -> [ProviderOutput] {
+        var outputs: [ProviderOutput] = []
+        if let used = usedTokens(usage) { outputs.append(.contextUsage(usedTokens: used)) }
+        if let ttl = cacheTTL(usage) { outputs.append(.cacheTTL(seconds: ttl)) }
+        return outputs
+    }
+
+    /// The prompt cache TTL in seconds an assistant message's request wrote with (`usage.cache_creation`): 3600 when it
+    /// wrote any 1 h tokens, else 300 for 5 min ones; nil when it wrote none.
+    static func cacheTTL(_ usage: JSONValue?) -> Int? {
+        let creation = usage?["cache_creation"]
+        if (creation?["ephemeral_1h_input_tokens"]?.intValue ?? 0) > 0 { return 3600 }
+        if (creation?["ephemeral_5m_input_tokens"]?.intValue ?? 0) > 0 { return 300 }
+        return nil
     }
 
     /// The session info a rebuilt conversation shows, from the thread lines decoded so far (transcript mode): the last
@@ -156,7 +177,7 @@ struct ClaudeAdapter {
             // Only the main thread's last message says how full the context is; a subagent has a context of its own.
             if mode == .stream, parent == nil {
                 if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { lastAssistantModel = model }
-                if let used = Self.usedTokens(json["message"]?["usage"]) { outputs.append(.contextUsage(usedTokens: used)) }
+                outputs += Self.usageOutputs(json["message"]?["usage"])
             }
             return outputs
         case "user":
@@ -565,14 +586,19 @@ struct ClaudeAdapter {
     /// A main-thread `system`/`compact_boundary` line (#232) as an info notice, "Conversation compacted" or "Conversation
     /// auto-compacted" (`trigger` "auto"), with "· 27k → 8.1k tokens" when its metadata has both counts, neither negative (stream
     /// `compact_metadata.pre_tokens`/`post_tokens`, transcript `compactMetadata.preTokens`/`postTokens`); the count left
-    /// becomes the context usage. A subagent's compaction (`parent`) is its own context: nothing. Idle compaction never
-    /// reaches a `claude -p` agent (Claude Code runs it only in interactive sessions).
+    /// becomes the context usage. A subagent's compaction (`parent`) is its own context: nothing. Claude Code's own idle
+    /// compaction never reaches a `claude -p` agent (interactive sessions only); the daemon's (#449, `idleCompaction`)
+    /// says "Compacted while idle".
     private mutating func compactBoundary(_ json: JSONValue, parent: String?, sentAt: Date?) -> [ProviderOutput] {
         guard parent == nil else { return [] }
         let metadata = json["compact_metadata"] ?? json["compactMetadata"]
         let before = metadata?["pre_tokens"]?.intValue ?? metadata?["preTokens"]?.intValue
         let after = metadata?["post_tokens"]?.intValue ?? metadata?["postTokens"]?.intValue
-        var text = metadata?["trigger"]?.stringValue == "auto" ? "Conversation auto-compacted" : "Conversation compacted"
+        var text = if mode == .stream, idleCompaction {
+            Self.idleCompactionLabel
+        } else {
+            metadata?["trigger"]?.stringValue == "auto" ? "Conversation auto-compacted" : "Conversation compacted"
+        }
         var outputs: [ProviderOutput] = []
         if let before, let after, before >= 0, after >= 0 {
             text += " · \(TokenCountText.compact(before)) → \(TokenCountText.compact(after)) tokens"
@@ -581,6 +607,8 @@ struct ClaudeAdapter {
         if mode == .stream { awaitingCompactSummary = true }
         return [.event(.notice(AgentNotice(id: json["uuid"]?.stringValue, level: .info, text: text, sentAt: sentAt)))] + outputs
     }
+
+    static let idleCompactionLabel = "Compacted while idle"
 
     /// A `system`/`informational` line (e.g. "Unknown command: /celar. Did you mean /clear?") as a notice: `level` `warning`
     /// → warning, `error` → error, `notice`/absent/other → info; `text` capped like a payload string. Nil when `content`

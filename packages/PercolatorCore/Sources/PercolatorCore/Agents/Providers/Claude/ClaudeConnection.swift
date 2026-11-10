@@ -18,6 +18,10 @@ struct ClaudeConnection: ProviderConnection {
         adapter.decode(line)
     }
 
+    mutating func beginTurn(idleCompaction: Bool) {
+        adapter.idleCompaction = idleCompaction
+    }
+
     /// The user message; settings are applied live and Claude doesn't answer prompts, so the turn is sent as text, plus image blocks with attachments.
     func prompt(_ turn: TurnRequest) -> Data {
         ClaudeAdapter.userMessage(turn)

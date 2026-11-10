@@ -41,10 +41,17 @@ actor AgentSupervisor {
     /// internal only because an extension in another file can't reach a private property).
     var queues: [AgentID: PromptQueue] = [:]
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
-    var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool) async -> Void)?
+    var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?
     /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending
     /// (it settles, unsuccessfully) from an idle process going away or a launch failing (nothing settles).
     var agentsInTurn: Set<AgentID> = []
+    /// Agents whose turn in flight is housekeeping (`AgentRunnerUpdate.housekeeping`, #449): it changes none of the turn
+    /// state the person sees (turn, status, activity, unread, exit), so it notifies nothing.
+    private var silentTurns: Set<AgentID> = []
+    /// Per agent: the cache TTL its turn in flight (or its last one) wrote with, for arming `idleCompactor` at its end.
+    private var cacheTTLs: [AgentID: Int] = [:]
+    /// Compacts idle conversations before their prompt cache expires (#449); its handler is `SessionManager.idleCompact`.
+    let idleCompactor: IdleCompactor
     private let conversationIdleTimeout: Duration
     private let transcriptPollInterval: Duration
     private var runners: [AgentID: AgentRunner] = [:]
@@ -117,11 +124,14 @@ actor AgentSupervisor {
         self.environment = environment
         self.now = now
         self.clock = clock
+        idleCompactor = IdleCompactor(clock: clock, now: now)
     }
 
     /// Sends `text` to `agentID`, launching its provider's CLI if needed. Returns once the prompt is written.
     /// `SessionManager.prompt` calls this under the session's operation guard.
-    func startTurn(_ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project) async throws {
+    func startTurn(
+        _ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project, kind: TurnKind = .prompt
+    ) async throws {
         try ensureRunning()
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
@@ -129,7 +139,7 @@ actor AgentSupervisor {
         // An unregistered provider fails like a missing binary, before anything is written (and before any account's
         // overlay is worded: another provider's would be the wrong one).
         guard let provider = provider(for: agent) else {
-            throw await failedLaunch(Self.unregistered(Self.providerID(of: agent)), agent: agentID, session: session.id)
+            throw await failedLaunch(Self.unregistered(Self.providerID(of: agent)), agent: agentID, session: session.id, kind: kind)
         }
         var (resolved, location) = try await resolveAttachments(attachments, agent: agentID, in: session)
         resolved = await prepareTurnAttachments(resolved, provider: provider, location: location, agent: agentID)
@@ -139,7 +149,7 @@ actor AgentSupervisor {
         do {
             accountOverlay = try await self.accountOverlay(for: session.id, provider: provider)
         } catch let error as ProtocolError where error.code == .accountUnavailable {
-            throw await failedLaunch(error, agent: agentID, session: session.id)
+            throw await failedLaunch(error, agent: agentID, session: session.id, kind: kind)
         }
         let config = await configs.config(for: project)
         let shell = await environment()
@@ -203,7 +213,8 @@ actor AgentSupervisor {
             // Just before the start, after every refusal above: a refused start never stamps `sentAt`.
             if let location { await recordSent(resolved, in: location, agent: agentID) }
             try await runner(for: agentID, in: session, provider: provider).startTurn(
-                text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, launchWithSettings: launch
+                text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, kind: kind,
+                launchWithSettings: launch
             )
         } catch {
             if let mintedID {
@@ -378,6 +389,8 @@ actor AgentSupervisor {
         // Limits stay stored: the next start clears the ones that reset meanwhile (`restoreLimits`).
         for timer in limitTimers.values { timer.task.cancel() }
         limitTimers.removeAll()
+        // The next start re-arms them from the turn logs (`restoreIdleCompactions`).
+        await idleCompactor.cancelAll()
         let all = Array(runners.values)
         let running = Array(mirrors.values)
         mirrors.removeAll()
@@ -453,6 +466,8 @@ actor AgentSupervisor {
     func forget(_ agentIDs: [AgentID]) async {
         for id in agentIDs {
             limitTimers.removeValue(forKey: id)?.task.cancel()
+            await idleCompactor.cancel(id)
+            cacheTTLs[id] = nil
             mirrorRequests[id] = nil
             await mirrors.removeValue(forKey: id)?.stop()
             // A change in flight ends with the stop below (its control requests fail at once) and finds no runner after it.
@@ -461,6 +476,7 @@ actor AgentSupervisor {
             settingsBaselines[id] = nil
             await runners[id]?.stop()
             agentsInTurn.remove(id)
+            silentTurns.remove(id)
             runners[id] = nil
             books[id] = nil
             // Every token of the agent (its processes' own went as they ended; this also catches the hand-off's).
@@ -480,6 +496,8 @@ actor AgentSupervisor {
               let provider = provider(for: agent) else { return }
         let request = UUID()
         mirrorRequests[agentID] = request
+        // The TUI's own idle compaction governs the conversation now (#449).
+        await idleCompactor.cancel(agentID)
         let config = await configs.config(for: project)
         let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agentID, in: session))
         await loadConversation(of: agent, in: session, history: history)
@@ -557,6 +575,8 @@ actor AgentSupervisor {
     func finishClear(_ agentID: AgentID, in session: Session) {
         clearEpochs[agentID, default: 0] += 1
         pendingWindows[agentID] = nil
+        // An armed idle compaction finds no conversation and skips (`IdleCompactionRules`).
+        cacheTTLs[agentID] = nil
         turnLog(for: session)?.remove(agentID)
         // An evicted or never-built book is not loaded just to be cleared: its log is removed directly.
         if let book = books[agentID] { book.clear() } else { taskLog(for: session)?.remove(agentID) }
@@ -697,12 +717,19 @@ actor AgentSupervisor {
             await recordLimit(limit, agent: agentID, session: sessionID)
             return
         }
-        // Told to the handler once the store has it.
+        if case let .housekeeping(on) = update {
+            if on { silentTurns.insert(agentID) } else { silentTurns.remove(agentID) }
+            return
+        }
+        // Told to the handler once the store has it. A housekeeping turn's end, whatever its outcome, lets the prompts
+        // queued behind it go (#449).
+        let silent = silentTurns.contains(agentID)
         let settled = settlement(of: update, agent: agentID)
-        defer { if let settled { announceSettled(agentID, session: sessionID, succeeded: settled) } }
+        defer { if let settled { announceSettled(agentID, session: sessionID, succeeded: settled || silent, housekeeping: silent) } }
+        if silent, Self.isTurnState(update) { return }
         let timestamp = now()
         do {
-            try await store.updateSession(sessionID) { session in
+            let stored = try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
                 switch update {
                 case .turnStarted:
@@ -750,12 +777,14 @@ actor AgentSupervisor {
                     // A late summary after the turn ended or the process exited would outlive what it describes.
                     guard session.agents[index].turn != nil else { return }
                     session.agents[index].pendingRequest = summary
-                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective:
+                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
+                     .cacheTTL, .housekeeping:
                     break
                 }
             }
             // A new turn means the limit is gone (Claude would report it again), and so is its timer.
             if update == .turnStarted { limitTimers.removeValue(forKey: agentID)?.task.cancel() }
+            await armIdleCompaction(after: update, agent: agentID, at: timestamp, stored: stored)
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
@@ -945,21 +974,6 @@ actor AgentSupervisor {
                 } else {
                     await expireLimit(limit, agent: agent.id, session: session.id)
                 }
-            }
-        }
-    }
-
-    /// At startup: no task survives a restart (`TaskBook` loads running ones as stopped), so no stored count does either.
-    /// Archived sessions are left as they are.
-    func restoreRunningTasks() async {
-        for session in await store.snapshot.sessions where session.status != .archived
-            && session.agents.contains(where: { $0.runningTasks != nil }) {
-            do {
-                try await store.updateSession(session.id) { session in
-                    for index in session.agents.indices { session.agents[index].runningTasks = nil }
-                }
-            } catch {
-                Self.logger.error("Couldn't clear running tasks of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -1176,6 +1190,9 @@ extension AgentSupervisor {
             guard let session = await store.session(sessionID) else { return }
             let provider = session.agents.first { $0.id == agentID }?.resolvedProvider ?? .claude
             await store.mergeSlashCommandDetails(provider: provider, details)
+        case .cacheTTL(let seconds):
+            // Memory only: the turn's end arms the idle compaction with it (`armIdleCompaction`), its log entry keeps it.
+            cacheTTLs[agentID] = seconds
         case let .usageWindows(fiveHour, sevenDay):
             await hostCache.recordUsage(fiveHour, sevenDay, account: await usageAccount(agent: agentID, session: sessionID), at: now())
         case .plan(let plan):
@@ -1224,6 +1241,78 @@ extension AgentSupervisor {
         let agent = await store.session(sessionID)?.agents.first { $0.id == agentID }
         guard agent?.context?.windowTokens == nil, let model = agent?.effective?.model else { return nil }
         return await hostCache.contextWindow(for: model)
+    }
+}
+
+// MARK: - Startup, idle compaction (#449)
+
+// Outside the actor body to keep it short (same file: they reach its private state).
+extension AgentSupervisor {
+    /// At startup: no task survives a restart (`TaskBook` loads running ones as stopped), so no stored count does either.
+    /// Archived sessions are left as they are.
+    func restoreRunningTasks() async {
+        for session in await store.snapshot.sessions where session.status != .archived
+            && session.agents.contains(where: { $0.runningTasks != nil }) {
+            do {
+                try await store.updateSession(session.id) { session in
+                    for index in session.agents.indices { session.agents[index].runningTasks = nil }
+                }
+            } catch {
+                Self.logger.error("Couldn't clear running tasks of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Whether `agent`'s provider compacts idle conversations (`AgentProvider.idleCompactionPrompt`).
+    func hasIdleCompaction(_ agent: Agent) -> Bool {
+        provider(for: agent)?.idleCompactionPrompt != nil
+    }
+
+    /// Starts the agent's idle compaction: its provider's `idleCompactionPrompt` as a housekeeping turn
+    /// (`TurnKind.idleCompaction`). `SessionManager.idleCompact` calls this under the session's operation guard.
+    func startIdleCompaction(agent agentID: AgentID, in session: Session, project: Project) async throws {
+        guard let agent = session.agents.first(where: { $0.id == agentID }), let prompt = provider(for: agent)?.idleCompactionPrompt else {
+            throw ProtocolError(code: .invalidRequest, message: "This agent has no idle compaction")
+        }
+        try await startTurn(prompt, agent: agentID, in: session, project: project, kind: .idleCompaction)
+    }
+
+    /// The updates that change the turn state the person sees; a housekeeping turn's are dropped (`silentTurns`).
+    fileprivate static func isTurnState(_ update: AgentRunnerUpdate) -> Bool {
+        switch update {
+        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .exited, .pendingRequest: true
+        default: false
+        }
+    }
+
+    /// A turn starting or crashing drops the agent's idle compaction timer; one ending arms it from the TTL its replies
+    /// wrote with and the context it left (`IdleCompactor`). Never for a housekeeping turn (dropped before this).
+    fileprivate func armIdleCompaction(after update: AgentRunnerUpdate, agent agentID: AgentID, at timestamp: Date, stored: Session) async {
+        switch update {
+        case .turnStarted:
+            cacheTTLs[agentID] = nil
+            await idleCompactor.cancel(agentID)
+        case .turnEnded:
+            guard stored.status != .archived, let agent = stored.agents.first(where: { $0.id == agentID }) else { return }
+            await idleCompactor.arm(agentID, endedAt: timestamp, cacheTTL: cacheTTLs[agentID], contextTokens: agent.context?.usedTokens)
+        case .exited(.some):
+            await idleCompactor.cancel(agentID)
+        default:
+            break
+        }
+    }
+
+    /// At startup: arms the idle compaction of every agent whose last logged turn (`TurnLog`) qualifies and whose fire time
+    /// is still ahead (`IdleCompactor`), from the context stored on the agent. An idle compaction or nothing after the turn,
+    /// archived sessions, hand-offs and providers without one arm nothing. Reads only the logs of agents with enough context.
+    func restoreIdleCompactions() async {
+        for session in await store.snapshot.sessions where session.status != .archived {
+            for agent in session.agents where agent.mode == .rendered && hasIdleCompaction(agent) {
+                guard let used = agent.context?.usedTokens, used >= IdleCompactor.minimumContextTokens,
+                      let last = turnLog(for: session)?.lastTurn(agent.id) else { continue }
+                await idleCompactor.arm(agent.id, endedAt: last.at, cacheTTL: last.cacheTTL, contextTokens: used)
+            }
+        }
     }
 }
 
@@ -1287,7 +1376,9 @@ extension AgentSupervisor {
     }
 
     /// Records a launch that failed before the runner was asked (unless a process is still running) and returns `error`.
-    private func failedLaunch(_ error: ProtocolError, agent agentID: AgentID, session sessionID: SessionID) async -> ProtocolError {
+    private func failedLaunch(_ error: ProtocolError, agent agentID: AgentID, session sessionID: SessionID, kind: TurnKind) async -> ProtocolError {
+        // A housekeeping turn that never started leaves no exit (#449: a failure is only logged).
+        guard kind == .prompt else { return error }
         if await runners[agentID]?.isProcessRunning != true {
             await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: sessionID)
         }
@@ -1359,15 +1450,19 @@ extension AgentSupervisor {
         let sources = ids.map { ConversationForkSource(conversationID: $0, turnOpen: $0 == agent.conversationID && agent.turn != nil) }
         let fork = try await provider.forkConversation(from: sources, messageID: messageID, into: destination, context: history)
         if fork.sourceConversationID == agent.conversationID, let log = turnLog(for: session) {
-            let entries = log.read(agent.id).filter { entry in
+            let kept = { (at: Date) -> Bool in
                 switch fork.turnResults {
                 case .all: true
-                case .before(let cut): entry.at < cut
+                case .before(let cut): at < cut
                 case .none: false
                 }
             }
             do {
-                for entry in entries { try log.append(entry.result, at: entry.at, for: forkedAgent) }
+                for entry in log.read(agent.id) where kept(entry.at) { try log.append(entry, for: forkedAgent) }
+                // The fork's transcript keeps the lines' ids, so its idle compaction notices still match (#449).
+                for entry in log.readIdleCompactions(agent.id) where kept(entry.at) {
+                    try log.append(entry.compaction, at: entry.at, for: forkedAgent)
+                }
             } catch {
                 // Footers only: a fork without them is still the conversation.
                 log.remove(forkedAgent)

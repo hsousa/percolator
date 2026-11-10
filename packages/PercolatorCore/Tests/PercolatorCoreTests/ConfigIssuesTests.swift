@@ -153,7 +153,8 @@ import Testing
         ),
         worktrees: WorktreesConfig(directory: "~/w", baseRef: "main", branchPrefix: "p/"),
         agent: AgentConfig(
-            model: "m", effort: "high", permissionMode: "plan", appendSystemPrompt: "x", env: ["ANY": "1"], idleTimeoutSeconds: 60
+            model: "m", effort: "high", permissionMode: "plan", appendSystemPrompt: "x", env: ["ANY": "1"], idleTimeoutSeconds: 60,
+            idleCompaction: false
         ),
         terminals: [TerminalConfig(name: "t", command: "ls")],
         env: ["ANY": "1"],

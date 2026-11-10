@@ -1,0 +1,1 @@
+NEW: Idle Claude agents with large contexts are compacted quietly before their prompt cache expires. (#449)

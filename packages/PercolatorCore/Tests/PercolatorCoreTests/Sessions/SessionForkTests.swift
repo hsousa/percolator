@@ -100,7 +100,10 @@ import Testing
         // The fixture's three turns end at 20:12:08.08 (interrupted), 20:12:11.15 and 20:12:17.56.
         for (stamp, duration) in [("2026-10-16T20:12:08.090Z", 1), ("2026-10-16T20:12:11.500Z", 2), ("2026-10-16T20:12:18.000Z", 3)] {
             let at = try #require(ClaudeAdapter.timestamp(stamp))
-            try log.append(TurnResult(isError: false, subtype: "success", text: nil, durationMs: duration, costUSD: 0.5), at: at, for: source.agents[0].id)
+            try log.append(
+                TurnResult(isError: false, subtype: "success", text: nil, durationMs: duration, costUSD: 0.5), at: at,
+                cacheTTL: duration == 1 ? 3600 : nil, for: source.agents[0].id
+            )
         }
         func results(_ agent: AgentID) async throws -> [Int?] {
             let (snapshot, _) = try await f.agents.subscribe(agent)
@@ -108,10 +111,18 @@ import Testing
         }
         #expect(try await results(source.agents[0].id) == [1, 2, 3])
 
+        // Idle compactions (#449) before the cut come too; their cache TTLs with the results.
+        let compaction = TurnLog.IdleCompaction(notice: AgentNotice(id: "b1", level: .info, text: "Compacted while idle"), prompt: "/compact")
+        try log.append(compaction, at: try #require(ClaudeAdapter.timestamp("2026-10-16T20:12:09.000Z")), for: source.agents[0].id)
+        try log.append(compaction, at: try #require(ClaudeAdapter.timestamp("2026-10-16T20:12:19.000Z")), for: source.agents[0].id)
+
         let middle = try await f.fork(source).session
         #expect(try await results(middle.agents[0].id) == [1, 2])
+        #expect(log.readIdleCompactions(middle.agents[0].id).count == 1)
+        #expect(log.read(middle.agents[0].id).map(\.cacheTTL) == [3600, nil])
         let last = try await f.fork(source, at: ManagerFixture.lastReply, name: "last").session
         #expect(try await results(last.agents[0].id) == [1, 2, 3])
+        #expect(log.readIdleCompactions(last.agents[0].id).count == 2)
     }
 
     @Test func refusals() async throws {

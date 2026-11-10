@@ -177,4 +177,61 @@ import Testing
         #expect(texts.last == "newest")
         #expect(!texts.contains("old"))
     }
+
+    // MARK: Idle compaction (#449)
+
+    private static let idle = TurnLog.IdleCompaction(
+        notice: AgentNotice(id: "b1", level: .info, text: "Compacted while idle · 230k → 12k tokens"), prompt: "/compact"
+    )
+
+    @Test func aTurnKeepsItsCacheTTL() throws {
+        let (log, root) = makeLog()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try log.append(result("one"), at: Date(timeIntervalSince1970: 1_800_000_000), cacheTTL: 3600, for: agent())
+        try log.append(result("two"), at: Date(timeIntervalSince1970: 1_800_000_001), for: agent())
+        #expect(log.read(agent()).map(\.cacheTTL) == [3600, nil])
+    }
+
+    @Test func idleCompactionsReadApartFromTurns() throws {
+        let (log, root) = makeLog()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try log.append(result("one"), at: Date(timeIntervalSince1970: 1_800_000_000), cacheTTL: 3600, for: agent())
+        try log.append(Self.idle, at: Date(timeIntervalSince1970: 1_800_003_240), for: agent())
+        try log.append(result("two"), at: Date(timeIntervalSince1970: 1_800_004_000), for: agent())
+        #expect(log.read(agent()).map(\.result.text) == ["one", "two"])
+        let compactions = log.readIdleCompactions(agent())
+        #expect(compactions.map(\.compaction) == [Self.idle])
+        #expect(compactions.map { ($0.at.timeIntervalSince1970 * 1000).rounded() } == [1_800_003_240_000])
+    }
+
+    @Test func anOlderDaemonsLineReadsAsATurnWithNoTTL() throws {
+        let (log, root) = makeLog()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try #require(log.url(for: agent()))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"at":"2027-01-15T08:00:00.000Z","result":{"isError":false,"subtype":"success","text":"old"}}"#.utf8).write(to: url)
+        #expect(log.read(agent()).map(\.result.text) == ["old"])
+        #expect(log.read(agent()).map(\.cacheTTL) == [nil])
+        #expect(log.readIdleCompactions(agent()).isEmpty)
+    }
+
+    @Test func hostileLinesAreSkippedOrReadAsUnknown() throws {
+        let (log, root) = makeLog()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try #require(log.url(for: agent()))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let lines = [
+            // Neither a result nor a compaction: nothing.
+            #"{"at":"2027-01-15T08:00:00.000Z"}"#,
+            #"{"at":"2027-01-15T08:00:00.000Z","idleCompaction":{"notice":{"level":"info"}}}"#,
+            #"{"at":"2027-01-15T08:00:00.000Z","idleCompaction":"x"}"#,
+            // A TTL nothing writes with is unknown; a wrong-typed one drops the line.
+            #"{"at":"2027-01-15T08:00:01.000Z","result":{"isError":false,"subtype":"success","text":"neg"},"cacheTTL":-5}"#,
+            #"{"at":"2027-01-15T08:00:02.000Z","result":{"isError":false,"subtype":"success","text":"str"},"cacheTTL":"1h"}"#,
+        ]
+        try Data(lines.joined(separator: "\n").utf8).write(to: url)
+        #expect(log.read(agent()).map(\.result.text) == ["neg"])
+        #expect(log.read(agent()).map(\.cacheTTL) == [nil])
+        #expect(log.readIdleCompactions(agent()).isEmpty)
+    }
 }

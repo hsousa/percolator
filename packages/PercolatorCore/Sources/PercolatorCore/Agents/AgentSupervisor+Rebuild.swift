@@ -22,7 +22,10 @@ extension AgentSupervisor {
         }
         if let attachments { rebuilt = attachments.resolve(rebuilt) }
         // This check is the one that counts: `rebuild` merges the log's results only into a history that has none of its own.
-        return rebuild(rebuilt, turns: rebuilt.hasTurnResults ? [] : turnLog?.read(agent) ?? [])
+        return rebuild(
+            rebuilt, turns: rebuilt.hasTurnResults ? [] : turnLog?.read(agent) ?? [],
+            idleCompactions: turnLog?.readIdleCompactions(agent).map(\.compaction) ?? []
+        )
     }
 
     static func rebuildConversation(_ history: RebuiltHistory, turns: [TurnLog.Entry]) -> Conversation {
@@ -32,8 +35,33 @@ extension AgentSupervisor {
     /// Folds the history's records and, unless they carry their own (`hasTurnResults`), puts each recorded turn result
     /// (`turns`, oldest first) right after the last item whose record is no newer than it. A record without a timestamp
     /// counts as the previous record's time; results older than every timed record (a tail-cut transcript, or a
-    /// conversation before `/clear`) are left out, and results at the same position keep their order.
-    static func rebuild(_ history: RebuiltHistory, turns: [TurnLog.Entry]) -> RebuiltConversation {
+    /// conversation before `/clear`) are left out, and results at the same position keep their order. Then shows the
+    /// `idleCompactions` (`showIdleCompactions`).
+    static func rebuild(_ history: RebuiltHistory, turns: [TurnLog.Entry], idleCompactions: [TurnLog.IdleCompaction] = []) -> RebuiltConversation {
+        var rebuilt = mergeTurns(history, turns: turns)
+        showIdleCompactions(idleCompactions, in: &rebuilt.conversation)
+        return rebuilt
+    }
+
+    /// Each idle compaction (#449) shows as it did live: its notice (text and level; the history's time stays) in place of
+    /// the history's notice with the same id, and the prompt row right after that notice, when it is the compaction's
+    /// prompt, left out. A compaction whose notice isn't in the history (cut off, an id-less notice) changes nothing.
+    static func showIdleCompactions(_ compactions: [TurnLog.IdleCompaction], in conversation: inout Conversation) {
+        for compaction in compactions {
+            guard let id = compaction.notice.id, let index = conversation.items.firstIndex(where: {
+                if case let .notice(notice) = $0 { notice.id == id } else { false }
+            }), case var .notice(notice) = conversation.items[index] else { continue }
+            notice.text = compaction.notice.text
+            notice.level = compaction.notice.level
+            conversation.items[index] = .notice(notice)
+            let next = index + 1
+            if next < conversation.items.count, case let .user(message) = conversation.items[next], message.text == compaction.prompt {
+                conversation.items.remove(at: next)
+            }
+        }
+    }
+
+    private static func mergeTurns(_ history: RebuiltHistory, turns: [TurnLog.Entry]) -> RebuiltConversation {
         var conversation = Conversation()
         // Per timed record: the item count after it, and the earliest timestamp from it to the end (non-decreasing, so a
         // binary search finds the last record no newer than a result even if the CLI's timestamps aren't monotonic).

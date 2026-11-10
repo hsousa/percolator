@@ -184,8 +184,20 @@ import Testing
         #expect(config.branchPrefix == "")
         #expect(config.permissionMode == nil)
         #expect(config.idleTimeoutSeconds == 900)
+        #expect(config.idleCompaction, "idle compaction is on by default (#449)")
         #expect(config.tint == "#B3122E")
         #expect(config.terminals == [TerminalConfig(name: "zsh", command: nil)])
+    }
+
+    @Test func idleCompactionFollowsTheLaterLayer() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"agent": {"idleCompaction": false}}"#, to: f.global)
+        let (off, offIssues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(offIssues.isEmpty)
+        #expect(!off.idleCompaction)
+        try f.write(#"{"agent": {"idleCompaction": true}}"#, to: f.localFile)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo).0.idleCompaction)
     }
 
     @Test func laterLayersWin() throws {

@@ -36,7 +36,8 @@ extension AgentSupervisor {
     /// Installs who hears of each settled turn: `.turnEnded` (succeeded or not) and an `.exited` that ended a turn (never
     /// succeeded). Told after the store recorded the update, from a task of its own: a runner's `startTurn` waits for its
     /// updates to be recorded, so the handler (which may start a turn) is never awaited inside `record`.
-    func setTurnSettledHandler(_ handler: (@Sendable (AgentID, SessionID, _ succeeded: Bool) async -> Void)?) {
+    /// `housekeeping`: the turn was the daemon's own (#449), settling as succeeded whatever its outcome.
+    func setTurnSettledHandler(_ handler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?) {
         turnSettledHandler = handler
     }
 
@@ -57,9 +58,9 @@ extension AgentSupervisor {
         }
     }
 
-    func announceSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool) {
+    func announceSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) {
         guard let handler = turnSettledHandler else { return }
-        Task { await handler(agentID, sessionID, succeeded) }
+        Task { await handler(agentID, sessionID, succeeded, housekeeping) }
     }
 
     /// Appends `text` as a new queued prompt and returns its id; `invalidRequest` when the queue already holds

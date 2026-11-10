@@ -17,6 +17,9 @@ enum ProviderOutput: Equatable, Sendable {
     case liveTasks([LiveTask])
     /// Tokens the context held after a top-level assistant message: input + cache reads + cache writes + output.
     case contextUsage(usedTokens: Int)
+    /// The prompt cache TTL (seconds) a top-level assistant message's request wrote its cache with (Claude: 3600 or 300);
+    /// absent when it wrote none. Arms idle compaction (`IdleCompactor`, #449).
+    case cacheTTL(seconds: Int)
     /// The context window of the model that ran the turn (from the result's `modelUsage`).
     case contextWindow(Int, model: String?)
     /// The subscription windows a `rate_limit_event` reports (allowed events too); utilization is clamped to 0...1.
@@ -238,10 +241,15 @@ protocol ProviderConnection: Sendable {
     /// what the turn left open, published before the stop's result or the process exit (Codex: its still-open tool rows,
     /// which no `item/completed` will close). Called once per such end; the default closes nothing.
     mutating func processEnded(stopped: Bool) -> [AgentEvent]
+
+    /// A turn is about to be sent; `idleCompaction`: it is the daemon's idle compaction (#449, `AgentProvider.idleCompactionPrompt`),
+    /// whose compaction notice says so. Holds until the next call; the default does nothing.
+    mutating func beginTurn(idleCompaction: Bool)
 }
 
 extension ProviderConnection {
     mutating func processEnded(stopped: Bool) -> [AgentEvent] { [] }
+    mutating func beginTurn(idleCompaction: Bool) {}
     var hasAccountCheck: Bool { false }
     func accountCheck(requestID: String) -> Data? { nil }
     func accountCheckSaysSignedOut(_ response: ProviderResponse) -> Bool { false }

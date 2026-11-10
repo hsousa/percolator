@@ -15,8 +15,8 @@ actor SettleCounter {
     /// Routes the supervisor's settled turns to `manager`, counting each once handled.
     func install(on f: ManagerFixture) async {
         let manager = f.manager
-        await f.agents.setTurnSettledHandler { [self] agentID, sessionID, succeeded in
-            await manager.turnSettled(agentID, session: sessionID, succeeded: succeeded)
+        await f.agents.setTurnSettledHandler { [self] agentID, sessionID, succeeded, housekeeping in
+            await manager.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
             await bump()
         }
     }
@@ -249,7 +249,8 @@ actor SettleCounter {
 }
 
 /// A prompt started from inside a hook, awaited later.
-private actor PromptBox {
+/// A prompt started from inside a test hook, awaited later (also `IdleCompactionTests`).
+actor PromptBox {
     private var task: Task<Void, any Error>?
 
     func start(_ body: @escaping @Sendable () async throws -> Void) { task = Task { try await body() } }

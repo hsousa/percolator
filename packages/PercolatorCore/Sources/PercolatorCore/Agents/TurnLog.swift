@@ -5,11 +5,28 @@ import os
 
 /// One agent's persisted turn results (`TurnResult`s are not part of Claude's transcript, so a rebuilt conversation
 /// would lose them). Files live in `<project dir>/turns/<agent local id>.jsonl`: one JSON object per line,
-/// `{"at": <ISO8601 UTC, fractional seconds>, "result": <TurnResult>}`, append-only, newest `maxEntries` kept.
+/// `{"at": <ISO8601 UTC, fractional seconds>, "result": <TurnResult>, "cacheTTL": <seconds>?}`, or for an idle compaction
+/// (#449) `{"at", "idleCompaction": {"notice", "prompt"}}` (no `result`: an older daemon skips the line); append-only,
+/// newest `maxEntries` lines kept.
 struct TurnLog: Sendable {
     struct Entry: Sendable, Equatable {
         var at: Date
         var result: TurnResult
+        /// The prompt cache TTL (seconds) the turn's requests wrote with (`ProviderOutput.cacheTTL`); nil when unknown.
+        var cacheTTL: Int?
+    }
+
+    /// The daemon's idle compaction of the conversation (#449): what its rebuilt history shows in place of the provider's
+    /// plain compaction notice with the same id, and the prompt row it hides.
+    struct IdleCompaction: Codable, Sendable, Equatable {
+        var notice: AgentNotice
+        /// What the turn sent (Claude: `/compact`), shown by a rebuilt history as a prompt row right after the notice.
+        var prompt: String
+    }
+
+    struct IdleCompactionEntry: Sendable, Equatable {
+        var at: Date
+        var compaction: IdleCompaction
     }
 
     static let maxEntries = 500
@@ -20,7 +37,14 @@ struct TurnLog: Sendable {
 
     private struct Record: Codable {
         var at: String
-        var result: TurnResult
+        var result: TurnResult?
+        var cacheTTL: Int?
+        var idleCompaction: IdleCompaction?
+    }
+
+    private enum Line {
+        case turn(Entry)
+        case idleCompaction(IdleCompactionEntry)
     }
 
     let directory: URL
@@ -34,12 +58,27 @@ struct TurnLog: Sendable {
 
     /// A no-op for an id that has no file name. Appends and trims are serialized process-wide (`lock`); the line goes out as
     /// one `write` on an O_APPEND descriptor. A failed trim is logged and never fails the append.
-    func append(_ result: TurnResult, at: Date, for id: AgentID) throws {
-        guard let url = url(for: id) else { return }
-        // The style truncates to milliseconds, and a double like x.123 can sit just below it (printing .122): format the middle of the nearest millisecond.
+    func append(_ result: TurnResult, at: Date, cacheTTL: Int? = nil, for id: AgentID) throws {
+        try append(Record(at: Self.stamp(at), result: result, cacheTTL: cacheTTL), for: id)
+    }
+
+    func append(_ entry: Entry, for id: AgentID) throws {
+        try append(entry.result, at: entry.at, cacheTTL: entry.cacheTTL, for: id)
+    }
+
+    /// Records an idle compaction (#449) at `at`.
+    func append(_ compaction: IdleCompaction, at: Date, for id: AgentID) throws {
+        try append(Record(at: Self.stamp(at), idleCompaction: compaction), for: id)
+    }
+
+    /// The style truncates to milliseconds, and a double like x.123 can sit just below it (printing .122): format the middle of the nearest millisecond.
+    private static func stamp(_ at: Date) -> String {
         let milliseconds = (at.timeIntervalSince1970 * 1000).rounded()
-        let stamp = Date(timeIntervalSince1970: (milliseconds + 0.5) / 1000)
-        let record = Record(at: stamp.formatted(Self.format), result: result)
+        return Date(timeIntervalSince1970: (milliseconds + 0.5) / 1000).formatted(format)
+    }
+
+    private func append(_ record: Record, for id: AgentID) throws {
+        guard let url = url(for: id) else { return }
         var line = try PercolatorJSON.encoder().encode(record)
         line.append(0x0A)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -57,6 +96,20 @@ struct TurnLog: Sendable {
 
     /// Oldest first, at most the newest `maxEntries`; lines that don't decode are skipped. Lock-free: trims replace the file atomically.
     func read(_ id: AgentID) -> [Entry] {
+        readLines(id).compactMap { if case let .turn(entry) = $0 { entry } else { nil } }
+    }
+
+    /// The agent's recorded idle compactions (#449), oldest first, from the same newest `maxEntries` lines as `read`.
+    func readIdleCompactions(_ id: AgentID) -> [IdleCompactionEntry] {
+        readLines(id).compactMap { if case let .idleCompaction(entry) = $0 { entry } else { nil } }
+    }
+
+    /// The newest line when it is a turn; nil when it is an idle compaction (nothing happened since) or there is none.
+    func lastTurn(_ id: AgentID) -> Entry? {
+        if case let .turn(entry) = readLines(id).last { entry } else { nil }
+    }
+
+    private func readLines(_ id: AgentID) -> [Line] {
         guard let url = url(for: id), let data = Self.readTail(url) else { return [] }
         return Array(Self.decode(data).suffix(Self.maxEntries).map(\.entry))
     }
@@ -74,13 +127,21 @@ struct TurnLog: Sendable {
     private static let lock = Mutex<Void>(())
     private static let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
-    private static func decode(_ data: Data) -> [(line: Data, entry: Entry)] {
+    /// A line with a `result` is a turn (an `idleCompaction` beside it is ignored); one without is an idle compaction, or
+    /// nothing (skipped) when it has neither.
+    private static func decode(_ data: Data) -> [(line: Data, entry: Line)] {
         let decoder = PercolatorJSON.decoder()
         return data.split(separator: 0x0A).compactMap { slice in
             let line = Data(slice)
             guard let record = try? decoder.decode(Record.self, from: line),
                   let at = try? format.parse(record.at) else { return nil }
-            return (line, Entry(at: at, result: record.result))
+            if let result = record.result {
+                // A TTL no request writes with is a hand-edited or hostile line: unknown.
+                let ttl = record.cacheTTL.flatMap { $0 > 0 ? $0 : nil }
+                return (line, .turn(Entry(at: at, result: result, cacheTTL: ttl)))
+            }
+            guard let compaction = record.idleCompaction else { return nil }
+            return (line, .idleCompaction(IdleCompactionEntry(at: at, compaction: compaction)))
         }
     }
 

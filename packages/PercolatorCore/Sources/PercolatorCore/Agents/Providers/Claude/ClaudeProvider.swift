@@ -83,6 +83,9 @@ struct ClaudeProvider: AgentProvider {
     /// The daemon names Claude's sessions (`--session-id`).
     var mintsConversationID: Bool { true }
 
+    /// Claude Code's own idle compaction runs only in interactive sessions, so the daemon sends `/compact` itself (#449).
+    var idleCompactionPrompt: String? { "/compact" }
+
     /// `ClaudeLaunch.isValidSessionID`: a UUID.
     func isValidConversationID(_ id: String) -> Bool {
         ClaudeLaunch.isValidSessionID(id)

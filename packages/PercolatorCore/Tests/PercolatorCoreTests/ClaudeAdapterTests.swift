@@ -902,4 +902,66 @@ import PercolatorProtocol
         #expect(adapter.decode(sidechain).isEmpty)
         #expect(adapter.transcriptContextUsage == 11479)
     }
+
+    // MARK: Idle compaction (#449)
+
+    @Test func anIdleCompactionTurnSaysCompactedWhileIdle() throws {
+        let lines = try ClaudeFixtures.lines("compact-manual")
+        var connection = ClaudeConnection()
+        connection.beginTurn(idleCompaction: true)
+        let outputs = lines.flatMap { connection.decode(line: $0) }
+        #expect(notices(outputs).map(\.text) == ["Compacted while idle · 27k → 8.1k tokens"])
+        // The next turn is an ordinary one again.
+        connection.beginTurn(idleCompaction: false)
+        #expect(notices(connection.decode(line: boundary(#"{"trigger":"manual","pre_tokens":9000,"post_tokens":100}"#))).map(\.text)
+            == ["Conversation compacted · 9k → 100 tokens"])
+    }
+
+    @Test func anIdleCompactionWithoutCountsIsJustTheLabel() {
+        var connection = ClaudeConnection()
+        connection.beginTurn(idleCompaction: true)
+        #expect(notices(connection.decode(line: boundary("{}"))).map(\.text) == ["Compacted while idle"])
+    }
+
+    private func cacheTTLs(_ outputs: [ProviderOutput]) -> [Int] {
+        outputs.compactMap { if case let .cacheTTL(seconds) = $0 { seconds } else { nil } }
+    }
+
+    private func assistant(cacheCreation: String, parent: String = "null") -> Data {
+        Data(#"{"type":"assistant","message":{"id":"m1","model":"claude-test","role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":40,"cache_read_input_tokens":9,"output_tokens":2\#(cacheCreation)}},"parent_tool_use_id":\#(parent)}"#.utf8)
+    }
+
+    @Test func aReplyThatWroteTheHourCacheReportsItsTTL() {
+        var adapter = ClaudeAdapter()
+        let hour = adapter.decode(assistant(cacheCreation: #","cache_creation":{"ephemeral_1h_input_tokens":40,"ephemeral_5m_input_tokens":0}"#))
+        #expect(cacheTTLs(hour) == [3600])
+        let fiveMinutes = adapter.decode(assistant(cacheCreation: #","cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":40}"#))
+        #expect(cacheTTLs(fiveMinutes) == [300])
+        // Both written: the hour one is what the request asked for.
+        let both = adapter.decode(assistant(cacheCreation: #","cache_creation":{"ephemeral_1h_input_tokens":1,"ephemeral_5m_input_tokens":40}"#))
+        #expect(cacheTTLs(both) == [3600])
+    }
+
+    @Test(arguments: [
+        #""#, #","cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0}"#, #","cache_creation":null"#,
+        #","cache_creation":{"ephemeral_1h_input_tokens":"x"}"#,
+    ])
+    func aReplyThatWroteNoCacheSaysNothingOfItsTTL(_ cacheCreation: String) {
+        var adapter = ClaudeAdapter()
+        #expect(cacheTTLs(adapter.decode(assistant(cacheCreation: cacheCreation))).isEmpty, "\(cacheCreation)")
+    }
+
+    @Test func aSubagentOrTranscriptReplySaysNothingOfTheTTL() {
+        let hour = #","cache_creation":{"ephemeral_1h_input_tokens":40,"ephemeral_5m_input_tokens":0}"#
+        var stream = ClaudeAdapter()
+        #expect(cacheTTLs(stream.decode(assistant(cacheCreation: hour, parent: #""toolu_1""#))).isEmpty)
+        var transcript = ClaudeAdapter(mode: .transcript)
+        #expect(cacheTTLs(transcript.decode(assistant(cacheCreation: hour))).isEmpty)
+    }
+
+    @Test func recordedRepliesReportTheHourTTL() throws {
+        var adapter = ClaudeAdapter()
+        let outputs = try ClaudeFixtures.lines("text-turn").flatMap { adapter.decode($0) }
+        #expect(cacheTTLs(outputs).last == 3600)
+    }
 }

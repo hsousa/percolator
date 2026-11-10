@@ -114,6 +114,8 @@ protocol AgentProvider: Sendable {
     /// Whether the daemon names a new conversation (stored before the launch, `ConversationStart.new(id:)`); false: the
     /// provider names it and reports it (`.sessionIdentified`), and the agent has no conversation id until then.
     var mintsConversationID: Bool { get }
+    /// What compacts a conversation as a turn, for the daemon's idle compaction (#449); nil: never compacted while idle.
+    var idleCompactionPrompt: String? { get }
 
     // MARK: Hand-off
 
@@ -204,6 +206,10 @@ protocol AgentProvider: Sendable {
 }
 
 extension AgentProvider {
+    /// What compacts this provider's conversation as a turn (Claude: `/compact`), sent as the daemon's idle compaction
+    /// (#449, `IdleCompactor`); nil (the default): its agents are never compacted while idle.
+    var idleCompactionPrompt: String? { nil }
+
     func namingModel(catalog: [ModelInfo]) -> String? { nil }
 
     func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? { nil }

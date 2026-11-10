@@ -394,4 +394,21 @@ enum FakeLine {
     static func textTurn(sessionID: String = "@SESSION@", reply: String) -> [String] {
         ["#await", initialize(sessionID: sessionID), text(reply), result(reply)]
     }
+
+    /// An assistant text message whose request held `context` tokens and wrote `written` of them to the prompt cache with
+    /// `ttl` ("1h" or "5m"; `usage.cache_creation`, as Claude Code 2.1.316 reports it).
+    static func cachedReply(_ text: String = "hi", context: Int, ttl: String, written: Int = 1000, messageID: String = "msg_1") -> String {
+        let hour = ttl == "1h" ? written : 0
+        let fiveMinutes = ttl == "5m" ? written : 0
+        let usage = #"{"input_tokens":1,"cache_creation_input_tokens":\#(written),"cache_read_input_tokens":\#(context - written - 2),"output_tokens":1,"cache_creation":{"ephemeral_1h_input_tokens":\#(hour),"ephemeral_5m_input_tokens":\#(fiveMinutes)}}"#
+        return #"{"type":"assistant","message":{"id":"\#(messageID)","model":"claude-test","role":"assistant","content":[{"type":"text","text":"\#(text)"}],"usage":\#(usage)},"parent_tool_use_id":null}"#
+    }
+
+    /// A main-thread `compact_boundary` (`/compact`'s, `trigger` manual) from `pre` to `post` tokens.
+    static func compactBoundary(uuid: String, pre: Int, post: Int) -> String {
+        #"{"type":"system","subtype":"compact_boundary","session_id":"@SESSION@","uuid":"\#(uuid)","compact_metadata":{"trigger":"manual","pre_tokens":\#(pre),"post_tokens":\#(post)},"parent_tool_use_id":null}"#
+    }
+
+    /// The summary Claude Code continues from after a compaction (dropped by the adapter).
+    static let compactSummary = #"{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation."},"isSynthetic":true,"parent_tool_use_id":null}"#
 }

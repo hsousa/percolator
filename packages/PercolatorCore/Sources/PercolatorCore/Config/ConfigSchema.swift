@@ -112,7 +112,7 @@ extension WorktreesConfig: ConfigTable {
 extension AgentConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .model, .effort, .permissionMode, .appendSystemPrompt, .idleTimeoutSeconds: .value
+        case .model, .effort, .permissionMode, .appendSystemPrompt, .idleTimeoutSeconds, .idleCompaction: .value
         case .env: .userKeyed
         }
     }

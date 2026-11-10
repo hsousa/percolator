@@ -67,7 +67,7 @@ private struct Rig {
         let home = temp.url.path
         let path = try StubClaude.path(in: temp.url)
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: { ["PATH": path, "HOME": home] },
+            paths: paths, version: "test", environment: { CoverageEnvironment.adding(to: ["PATH": path, "HOME": home]) },
             terminalShell: shell.executable, registry: registry, protocolVersion: protocolVersion
         )
         try await daemon.start()

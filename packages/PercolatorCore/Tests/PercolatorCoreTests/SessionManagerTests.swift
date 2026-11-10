@@ -539,6 +539,20 @@ import PercolatorProtocol
         #expect(try await Git().run(["branch", "--list", "twin"], in: f.repo).contains("twin"))
     }
 
+    /// An instrumented run (`diff-coverage.sh`) builds `percolator-pty-helper` with profiling: without the run's
+    /// `LLVM_PROFILE_FILE` it creates `default.profraw` in its cwd at launch, dirtying the worktree archive checks (#421).
+    @Test func openingATerminalLeavesItsWorktreeClean() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "clean", workspace: .newWorktree(branch: nil, baseRef: nil))).session
+        guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        // Returns once the helper exec'd the shell: the profile runtime ran its launch-time file creation before that.
+        _ = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        #expect(try await Git().run(["status", "--porcelain"], in: URL(fileURLWithPath: path, isDirectory: true)) == "")
+        await f.terminals.shutdown()
+    }
+
     @Test func aRefusedArchiveAfterTheTerminalStopLeavesTheTerminalsListed() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

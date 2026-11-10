@@ -87,7 +87,7 @@ struct ManagerFixture {
         let terminals = TerminalSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: terminalEnvironment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            environment: terminalEnvironment ?? { CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin", "HOME": home]) },
             shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, flushMaxStaleness: flushMaxStaleness, subscriberPendingLimit: subscriberPendingLimit,
             now: { now }
         )

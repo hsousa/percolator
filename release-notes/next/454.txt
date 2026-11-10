@@ -1,0 +1,1 @@
+INTERNAL: /ptr:done resolves rebase conflicts itself instead of stopping. (#454)

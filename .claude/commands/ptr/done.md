@@ -42,7 +42,7 @@ One commit per issue: group commits by `(#N)` (fold obviously related untagged o
 git rebase origin/main
 ```
 
-Conflicts: stop and show the files; don't auto-resolve.
+Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Then re-run step 3's verify in full (resolution counts as a code edit), and only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort` and report the files and why.
 
 ## 5. Integrate and push
 

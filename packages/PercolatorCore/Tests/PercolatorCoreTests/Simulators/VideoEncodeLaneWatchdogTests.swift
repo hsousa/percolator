@@ -88,6 +88,15 @@ import Testing
             }
         }
 
+        /// Stages 1 and 2, each one's frame delivered before the next check: a stage-2 rebuild landing before the pump
+        /// sent stage 1's keyframe would fold both into one frame (#357).
+        func stallTwice(_ inbox: LaneInbox) async throws {
+            try await elapse()
+            try #require(await pollUntil { inbox.frames.count == 2 })
+            try await elapse()
+            try #require(await pollUntil { inbox.frames.count == 3 })
+        }
+
         /// Waits until `connection`'s subscriber has nothing in flight and nothing unacked (every frame delivered).
         func idle(_ connection: UUID) async -> Bool {
             await pollUntil {
@@ -179,8 +188,7 @@ import Testing
         let connection = UUID()
         let inbox = await rig.start(connection)
         try #require(await pollUntil { inbox.frames.count == 1 })
-        try await rig.elapse(2)
-        try #require(await pollUntil { inbox.frames.count == 3 })
+        try await rig.stallTwice(inbox)
         #expect(await rig.idle(connection))
         try await rig.elapse()
         try #require(await pollUntil { inbox.frames.count == 4 })
@@ -198,8 +206,7 @@ import Testing
         let connection = UUID()
         let inbox = await rig.start(connection)
         try #require(await pollUntil { inbox.frames.count == 1 })
-        try await rig.elapse(2)
-        try #require(await pollUntil { inbox.frames.count == 3 })
+        try await rig.stallTwice(inbox)
         #expect(await rig.idle(connection))
         try await rig.elapse(3)
         #expect(rig.ring.remapCalls == 1)

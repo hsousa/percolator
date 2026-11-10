@@ -47,7 +47,7 @@ struct UnixSocketHostLauncherTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         }
 
-        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) -> UnixSocketHostLauncher {
+        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = TestNow().now) -> UnixSocketHostLauncher {
             UnixSocketHostLauncher(appURL: app, socketURL: socket, profileURL: profile, connectTimeout: timeout, logURL: log, stuckWriteLimit: stuckWriteLimit, extraHostArguments: extraHostArguments, now: now)
         }
 
@@ -63,14 +63,10 @@ struct UnixSocketHostLauncherTests {
             (try? String(contentsOf: out.appending(path: name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        /// The script's pid, once it has written it.
-        func pid(within timeout: Duration = TestTiming.prompt) async -> pid_t? {
-            let deadline = ContinuousClock.now + timeout
-            while ContinuousClock.now < deadline {
-                if let text = text("pid"), let pid = pid_t(text) { return pid }
-                try? await Task.sleep(for: .milliseconds(20))
-            }
-            return nil
+        /// The script's pid, once it has written it (nil only when the test's time limit cancels the wait).
+        func pid() async -> pid_t? {
+            guard await waitFor({ text("pid").flatMap { pid_t($0) } != nil }) else { return nil }
+            return text("pid").flatMap { pid_t($0) }
         }
 
         /// Binds the host's listener only once the script runs: the launcher has prepared the run dir and removed any
@@ -86,11 +82,13 @@ struct UnixSocketHostLauncherTests {
         func remove() { temp.remove() }
     }
 
-    /// The launcher's deadline clock (`now` seam): real time plus an offset the test moves with `jump`, so a deadline
-    /// passes when the test says so, not when a loaded machine happens to be slow. Sleeps stay real.
+    /// The launcher's deadline clock (`now` seam): frozen at its creation and moved only by `jump`, so a deadline
+    /// passes when the test says so, never because a loaded machine was slow (#359). Every rig launcher uses one; sleeps
+    /// stay real.
     final class TestNow: Sendable {
+        private let base = ContinuousClock.now
         private let offset = Mutex<Duration>(.zero)
-        var now: @Sendable () -> ContinuousClock.Instant { { ContinuousClock.now + self.offset.withLock { $0 } } }
+        var now: @Sendable () -> ContinuousClock.Instant { { self.base + self.offset.withLock { $0 } } }
         func jump(_ duration: Duration) { offset.withLock { $0 += duration } }
     }
 
@@ -135,6 +133,12 @@ struct UnixSocketHostLauncherTests {
         }
     }
 
+    /// `task.value`, cancelling `task` when the caller is cancelled (the time limit): awaiting an unstructured task's
+    /// value alone ignores cancellation, so a wait inside it that never ends would hang the run.
+    static func value<T: Sendable>(of task: Task<T, any Error>) async throws -> T {
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
     /// The test's end of one launch: binds once the script started, accepts, answers `auth`.
     static func serve(_ rig: Rig, after delay: Duration = .zero, auth: AuthAnswer = .accept()) -> Task<(TestListener, TestPeer), any Error> {
         Task {
@@ -166,7 +170,7 @@ struct UnixSocketHostLauncherTests {
         do {
             let launched = try await (launcher ?? rig.launcher()).launch()
             connection = launched
-            let (listener, peer) = try await serving.value
+            let (listener, peer) = try await value(of: serving)
             try await body(Host(connection: try #require(launched as? UnixSocketHostConnection), listener: listener, peer: peer))
         } catch {
             await cleanUp(rig, serving, connection, removeRig: removeRig)
@@ -190,17 +194,13 @@ struct UnixSocketHostLauncherTests {
     }
 
     /// Waits for `pid` to be gone (reaped by the launcher's process group).
-    static func gone(_ pid: pid_t, within timeout: Duration = TestTiming.prompt) async -> Bool {
-        await eventually(within: timeout) { !alive(pid) }
+    static func gone(_ pid: pid_t) async -> Bool {
+        await eventually { !alive(pid) }
     }
 
-    static func eventually(within timeout: Duration = TestTiming.prompt, _ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return condition()
+    /// Bounded by the test's time limit, not wall time (`waitFor`).
+    static func eventually(_ condition: () -> Bool) async -> Bool {
+        await waitFor(condition)
     }
 
     static func expectUnavailable(_ body: () async throws -> Void) async {
@@ -334,19 +334,21 @@ struct UnixSocketHostLauncherTests {
     @Test func timesOutUnavailableWhenNothingListensAndLeavesNoProcess() async throws {
         let rig = try Rig()
         defer { rig.remove() }
-        let started = ContinuousClock.now
-        await Self.expectUnavailable { _ = try await rig.launcher(timeout: .milliseconds(400)).launch() }
-        #expect(ContinuousClock.now - started >= .milliseconds(400))
+        // The deadline passes when the test jumps the clock, once the host runs (a loaded machine may spawn it late).
+        let clock = TestNow()
+        let launcher = rig.launcher(timeout: .seconds(30), now: clock.now)
+        let launching = Task { try await launcher.launch() }
+        defer { launching.cancel() } // a failed `#require` never leaves it retrying
         let pid = try #require(await rig.pid())
+        clock.jump(.seconds(3600))
+        await #expect(throws: BrowserHostError.unavailable("connect timed out")) { _ = try await Self.value(of: launching) }
         #expect(await Self.gone(pid))
     }
 
     @Test func unavailableAtOnceWhenTheHostExitsBeforeListening() async throws {
         let rig = try Rig(body: "exit 3")
         defer { rig.remove() }
-        let started = ContinuousClock.now
         await Self.expectUnavailable { _ = try await rig.launcher(timeout: .seconds(30)).launch() }
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
     }
 
     @Test func unavailableWhenTheAppIsMissing() async throws {
@@ -451,11 +453,9 @@ struct UnixSocketHostLauncherTests {
         let listener = try TestListener.bind(rig.socket.path)
         defer { listener.close() }
         #expect(chmod(rig.socket.path, 0o000) == 0) // connect needs write permission on the socket file
-        let started = ContinuousClock.now
         await #expect(throws: BrowserHostError.unavailable("cannot probe \(rig.socket.path)")) {
             _ = try await rig.launcher(timeout: .seconds(5)).launch()
         }
-        #expect(ContinuousClock.now - started < .seconds(5), "refused at once, not retried")
         var info = stat()
         #expect(lstat(rig.socket.path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK)
         #expect(rig.text("spawns") == nil)
@@ -487,18 +487,22 @@ struct UnixSocketHostLauncherTests {
         defer { live.close() }
         let lock = holdsLock ? try InstanceLock(socket: rig.socket) : nil
         defer { lock?.release() }
-        let started = ContinuousClock.now
-        await #expect(throws: BrowserHostError.unavailable("host already running")) {
-            _ = try await rig.launcher(timeout: .milliseconds(500)).launch()
+        // The deadline passes only when the test jumps the clock, after two probes reached the listener (a retry).
+        let clock = TestNow()
+        let launcher = rig.launcher(timeout: .seconds(30), now: clock.now)
+        let launching = Task { try await launcher.launch() }
+        defer { launching.cancel() } // a failed `#require` never leaves it retrying
+        // Probes are connect + close, no byte.
+        for _ in 0 ..< 2 {
+            let probe = try #require(await live.accept())
+            #expect(await probe.readLine(within: .seconds(1)) == nil)
+            probe.close()
         }
-        #expect(ContinuousClock.now - started >= .milliseconds(500), "retried until connectTimeout")
+        clock.jump(.seconds(3600))
+        await #expect(throws: BrowserHostError.unavailable("host already running")) { _ = try await Self.value(of: launching) }
         #expect(rig.text("spawns") == nil)
         var info = stat()
         #expect(lstat(rig.socket.path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK)
-        // The listener is still bound to that file: probes reached it (connect + close, no byte).
-        let probe = try #require(await live.accept())
-        #expect(await probe.readLine(within: .seconds(1)) == nil)
-        probe.close()
     }
 
     @Test(arguments: [true, false])
@@ -534,9 +538,7 @@ struct UnixSocketHostLauncherTests {
             // The kernel closes a killed host's listener; its socket file stays behind.
             first.listener.closeKeepingFile()
             for name in ["pid", "token"] { try? FileManager.default.removeItem(at: rig.out.appending(path: name)) }
-            let started = ContinuousClock.now
             try await Self.withHost(rig, launcher: launcher, removeRig: false) { second in
-                #expect(ContinuousClock.now - started < .seconds(10))
                 #expect(try #require(await rig.pid()) != pid)
                 try await second.connection.write(Data("again\n".utf8))
                 #expect(await second.peer.readLine() == "again")
@@ -561,9 +563,9 @@ struct UnixSocketHostLauncherTests {
         let clock = TestNow()
         let launcher = rig.launcher(timeout: .seconds(30), now: clock.now)
         let launching = Task { try await launcher.launch().terminate(killAfter: .seconds(2)) }
-        let respawned = await Self.eventually(within: .seconds(30)) { Self.spawnCount(rig) >= 2 }
+        let respawned = await Self.eventually { Self.spawnCount(rig) >= 2 }
         clock.jump(.seconds(3600))
-        await #expect(throws: BrowserHostError.unavailable("host already running")) { try await launching.value }
+        await #expect(throws: BrowserHostError.unavailable("host already running")) { try await Self.value(of: launching) }
         #expect(respawned && Self.spawnCount(rig) >= 2, "respawned while the lock was held")
     }
 
@@ -574,9 +576,9 @@ struct UnixSocketHostLauncherTests {
         let launcher = rig.launcher(timeout: .seconds(30), now: clock.now)
         let launching = Task { try await launcher.launch().terminate(killAfter: .seconds(2)) }
         // Second spawn: the first one's exit 75 was seen (`contended`), so the deadline passing maps to "already running".
-        let spawned = await Self.eventually(within: .seconds(30)) { Self.spawnCount(rig) >= 2 }
+        let spawned = await Self.eventually { Self.spawnCount(rig) >= 2 }
         clock.jump(.seconds(3600))
-        await #expect(throws: BrowserHostError.unavailable("host already running")) { try await launching.value }
+        await #expect(throws: BrowserHostError.unavailable("host already running")) { try await Self.value(of: launching) }
         #expect(spawned)
         let early = try #require(rig.text("early").flatMap { pid_t($0) })
         #expect(await Self.gone(early), "no process left")
@@ -585,11 +587,9 @@ struct UnixSocketHostLauncherTests {
     @Test func exit64IsMisconfiguredAtOnce() async throws {
         let rig = try Rig(prelude: "exit 64")
         defer { rig.remove() }
-        let started = ContinuousClock.now
         await #expect(throws: BrowserHostError.unavailable("host misconfigured")) {
             _ = try await rig.launcher(timeout: .seconds(30)).launch()
         }
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(rig.text("spawns")?.split(separator: "\n").count == 1)
     }
 
@@ -629,24 +629,34 @@ struct UnixSocketHostLauncherTests {
         #expect(String(decoding: data, as: UTF8.self) == token + "\n")
     }
 
-    @Test func aTokenPipeWriteFailureFailsAndClosesBothEnds() throws {
-        let ends = Mutex<[(fd: Int32, device: dev_t, inode: ino_t)]>([])
+    /// Both ends closed, seen through a duplicate of the other end (never by fd number or inode: a parallel test can
+    /// reuse the number, and a new pipe can get a freed pipe's inode, #359): the read-end copy reads EOF only once every
+    /// write end is closed; the write-end copy fails EPIPE only once every read end is closed. Waited for (`waitFor`): a
+    /// parallel test's child forked meanwhile holds copies until its exec closes them (CLOEXEC); a leak never ends.
+    @Test func aTokenPipeWriteFailureFailsAndClosesBothEnds() async throws {
+        let readCopy = try #require(Self.failedTokenPipe { read, _ in fcntl(read, F_DUPFD_CLOEXEC, 0) })
+        defer { close(readCopy) }
+        #expect(fcntl(readCopy, F_SETFL, O_NONBLOCK) == 0)
+        var byte: UInt8 = 0
+        #expect(await waitFor { Darwin.read(readCopy, &byte, 1) == 0 }, "EOF: the write end is closed (EAGAIN while open)")
+
+        let writeCopy = try #require(Self.failedTokenPipe { _, write in fcntl(write, F_DUPFD_CLOEXEC, 0) })
+        defer { close(writeCopy) }
+        #expect(fcntl(writeCopy, F_SETNOSIGPIPE, 1) == 0)
+        #expect(await waitFor { Darwin.write(writeCopy, &byte, 1) == -1 && errno == EPIPE }, "the read end is closed")
+    }
+
+    /// Runs `HostToken.pipe` with a failing write; `copy` duplicates one of its ends first. Returns that duplicate.
+    private static func failedTokenPipe(copy: @escaping (_ read: Int32, _ write: Int32) -> Int32) -> Int32? {
+        let copied = Mutex<Int32?>(nil)
         #expect(throws: BrowserHostError.unavailable("token handoff failed")) {
             _ = try HostToken.pipe(String(repeating: "a", count: 64)) { _, read, write in
-                for fd in [read, write] {
-                    var info = stat()
-                    _ = fstat(fd, &info)
-                    ends.withLock { $0.append((fd, info.st_dev, info.st_ino)) }
-                }
+                let fd = copy(read, write)
+                copied.withLock { $0 = fd >= 0 ? fd : nil }
                 return false
             }
         }
-        // Closed: the descriptor is gone or now names something else (a parallel test may reuse the number).
-        for end in ends.withLock({ $0 }) {
-            var info = stat()
-            #expect(fstat(end.fd, &info) != 0 || info.st_ino != end.inode || info.st_dev != end.device)
-        }
-        #expect(ends.withLock { $0.count } == 2)
+        return copied.withLock { $0 }
     }
 
     @Test func aRandomSourceFailureFailsTheToken() {
@@ -681,22 +691,22 @@ struct UnixSocketHostLauncherTests {
         case .silent: .silent
         }
         let serving = Self.serve(rig, auth: answer)
-        // One deadline covers spawn, connect and auth, so it is 30 s of real time for every kind; `silent` has the
+        // One deadline covers spawn, connect and auth, on the frozen clock for every kind; `silent` has the
         // clock jumped past it once the test's end has read the auth line (the launcher is then waiting for the reply).
         let clock = TestNow()
         let jumper = Task {
             guard rejection == .silent else { return }
-            _ = try? await serving.value
+            _ = try? await Self.value(of: serving)
             clock.jump(.seconds(3600))
         }
         defer { jumper.cancel() }
-        let started = ContinuousClock.now
         await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) {
             _ = try await rig.launcher(timeout: .seconds(30), now: clock.now).launch()
         }
-        await jumper.value
-        if rejection != .silent { #expect(ContinuousClock.now - started < TestTiming.prompt, "rejected at once, not at the deadline") }
-        let (listener, peer) = try await serving.value
+        await withTaskCancellationHandler { await jumper.value } onCancel: { jumper.cancel() }
+        // Only `silent` reaches the deadline (jumped above); the others can't wait for it on the frozen clock, so they were
+        // rejected at once.
+        let (listener, peer) = try await Self.value(of: serving)
         defer {
             peer.close()
             listener.close()
@@ -740,19 +750,21 @@ struct UnixSocketHostLauncherTests {
     func authFailsWithoutAnOKReply(_ kind: String) async throws {
         let (fd, peer) = try Self.authPair()
         defer { close(fd); peer.close() }
-        let started = ContinuousClock.now
-        let deadline = started + .milliseconds(kind == "silent" ? 300 : 30_000)
-        let authenticating = Task { try await HostAuth.authenticate(fd, token: String(repeating: "0", count: 64), deadline: deadline) }
+        // Frozen deadline clock: `silent` ends only by the jump; eof/oversize must end without one (waiting for the
+        // deadline would hang to the time limit), never judged by wall time on a loaded machine.
+        let clock = TestNow()
+        let deadline = clock.now() + .seconds(30)
+        let authenticating = Task {
+            try await HostAuth.authenticate(fd, token: String(repeating: "0", count: 64), deadline: deadline, now: clock.now)
+        }
+        defer { authenticating.cancel() }
         _ = try #require(await peer.readLine())
         switch kind {
         case "eof": shutdown(peer.fd, SHUT_WR)
         case "oversize": peer.send(Data(repeating: 0x61, count: HostAuth.maxReplyLine + 1))
-        default: break
+        default: clock.jump(.seconds(3600))
         }
-        await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) { _ = try await authenticating.value }
-        if kind == "silent" { #expect(ContinuousClock.now - started >= .milliseconds(300)) } else {
-            #expect(ContinuousClock.now - started < TestTiming.prompt)
-        }
+        await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) { _ = try await Self.value(of: authenticating) }
     }
 
     // MARK: - Log
@@ -845,7 +857,7 @@ struct UnixSocketHostLauncherTests {
             peer.sendInBackground(lines)
             #expect(await Self.eventually { (connection?.bufferedBytes ?? 0) >= BrowserHostCodec.maxLine })
             connection = nil
-            #expect(await Self.eventually(within: .seconds(5)) { exited.isSet })
+            #expect(await Self.eventually { exited.isSet })
         }
         peer.close()
         await process.terminate(grace: .seconds(2))
@@ -1083,14 +1095,12 @@ final class TestListener: Sendable {
         return TestListener(fd: fd, path: path)
     }
 
-    /// Binds once the path is free and its directory exists, retrying every 20 ms.
-    static func bindEventually(_ path: String, within timeout: Duration = TestTiming.prompt) async throws -> TestListener {
-        let deadline = ContinuousClock.now + timeout
+    /// Binds once the path is free and its directory exists, retrying every 20 ms until the test's time limit cancels.
+    static func bindEventually(_ path: String) async throws -> TestListener {
         while true {
             do {
                 return try bind(path)
             } catch {
-                if ContinuousClock.now >= deadline { throw error }
                 try await Task.sleep(for: .milliseconds(20))
             }
         }

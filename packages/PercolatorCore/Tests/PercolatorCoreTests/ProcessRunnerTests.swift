@@ -182,9 +182,11 @@ import Testing
         #expect(result.stdout == "ok\n")
     }
 
+    // The stdin tests pass no timeout (not their subject; a loaded machine took > 10 s to run `cat`, #359): the suite's
+    // time limit bounds them (cancelling kills the command).
     @Test func feedsInputToTheCommandsStdin() async throws {
         let result = try await ProcessRunner().run(
-            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: .seconds(10),
+            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: nil,
             input: Data("a\0b\0".utf8)
         )
         #expect(result == CommandResult(status: 0, stdout: "a\0b\0", stderr: ""))
@@ -193,7 +195,7 @@ import Testing
     @Test func aLargeInputDoesNotDeadlockOnThePipeBuffer() async throws {
         let big = Data(repeating: 0x61, count: 4 << 20)
         let result = try await ProcessRunner().run(
-            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: .seconds(30),
+            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: nil,
             input: big
         )
         #expect(result.status == 0)
@@ -203,7 +205,7 @@ import Testing
     @Test func aCommandThatExitsBeforeReadingItsInputDoesNotKillTheCaller() async throws {
         // `true` never reads: the write hits a closed pipe and must fail quietly (EPIPE), not raise SIGPIPE.
         let result = try await ProcessRunner().run(
-            URL(fileURLWithPath: "/usr/bin/true"), arguments: [], currentDirectory: nil, environment: nil, timeout: .seconds(10),
+            URL(fileURLWithPath: "/usr/bin/true"), arguments: [], currentDirectory: nil, environment: nil, timeout: nil,
             input: Data(count: 1 << 20)
         )
         #expect(result.status == 0)

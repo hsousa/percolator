@@ -6,9 +6,6 @@ import Testing
 
 @Suite("BrowserHostClient", .timeLimit(.minutes(1)))
 struct BrowserHostClientTests {
-    /// Load-proof bound (a starved cooperative pool delayed a launch + send by > 5 s in the full lane, #375).
-    private static let wait: Duration = TestTiming.prompt
-
     private func makeClient(_ fake: FakeBrowserHost, bundledBuild: String? = nil,
                             restartDelay: Duration = .milliseconds(20), healthyUptime: Duration = .seconds(60),
                             idleTimeout: Duration = .seconds(60), requestTimeout: Duration = .seconds(5),
@@ -33,12 +30,9 @@ struct BrowserHostClientTests {
         func update(_ build: String?) { value.withLock { $0 = build } }
     }
 
+    /// Bounded by the test's time limit, not wall time (`waitFor`): a starved pool can delay a launch + send by > 5 s.
     private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
-        await TerminalProbe.eventually(timeout: Self.wait, condition)
-    }
-
-    private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
-        await TerminalProbe.eventually(timeout: Self.wait, condition)
+        await waitFor(condition)
     }
 
     private func error(_ body: () async throws -> Void) async -> (any Error)? {
@@ -661,12 +655,12 @@ struct BrowserHostClientTests {
         let cancelled = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.reload)) }
         #expect(await eventually { fake.launchCount == 1 })
         let other = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.back)) }
-        let cancelledAt = ContinuousClock.now
         cancelled.cancel()
         #expect(await error { _ = try await cancelled.value } is CancellationError)
-        #expect(ContinuousClock.now - cancelledAt < .seconds(2))
 
-        // The shared launch continues for the other caller.
+        // The shared launch continues for the other caller. It never readies before this, so a cancelled caller that
+        // kept waiting could only have returned once the launch failed: then `other` fails or relaunches below (no
+        // wall-clock bound, #359).
         fake.emit(BrowserHostEvent(event: BrowserHostEventName.ready, data: ["version": "1", "build": "build-1"]))
         _ = try await other.value
         #expect(fake.launchCount == 1)

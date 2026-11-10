@@ -60,25 +60,14 @@ import PercolatorProtocol
             fake.sendReply(BrowserHostReply(id: request.id, ok: ok, code: code, message: code.map { _ in "refused" }))
         }
 
-        /// Waits (bounded) for `condition` on the store.
+        /// Waits for `condition` on the store (bounded by the test's time limit, `waitFor`).
         func eventually(_ condition: @Sendable (BrowserTab?) -> Bool) async -> Bool {
-            let deadline = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < deadline {
-                if condition(await tabNow()) { return true }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            return condition(await tabNow())
+            await waitFor { condition(await tabNow()) }
         }
 
-        /// Waits (bounded) for `condition` on the fake host or the service.
+        /// Waits for `condition` on the fake host or the service (bounded by the test's time limit, `waitFor`).
         func until(_ condition: @Sendable () async -> Bool) async -> Bool {
-            // 30 s: a stalled cooperative pool under a loaded full run must not fail a condition that only needs scheduling (#337).
-            let deadline = ContinuousClock.now + .seconds(30)
-            while ContinuousClock.now < deadline {
-                if await condition() { return true }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            return await condition()
+            await waitFor(condition)
         }
     }
 
@@ -107,26 +96,15 @@ import PercolatorProtocol
         }
     }
 
-    /// Collects the next `count` `browser.viewer` events published on `events` (one iteration; at most 10 s).
+    /// Collects the next `count` `browser.viewer` events published on `events` (one iteration; fewer only when the test's
+    /// time limit cancels the wait).
     func viewers(_ events: AsyncStream<SequencedEvent>, count: Int) async -> [BrowserViewerEvent] {
-        await withTaskGroup(of: [BrowserViewerEvent]?.self) { group in
-            group.addTask {
-                var seen: [BrowserViewerEvent] = []
-                for await sequenced in events {
-                    if case .browserViewer(let viewer) = sequenced.event { seen.append(viewer) }
-                    if seen.count == count { return seen }
-                }
-                return seen
-            }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(10))
-                return nil
-            }
-            var result: [BrowserViewerEvent] = []
-            if let first = await group.next(), let seen = first { result = seen }
-            group.cancelAll()
-            return result
+        var seen: [BrowserViewerEvent] = []
+        for await sequenced in events {
+            if case .browserViewer(let viewer) = sequenced.event { seen.append(viewer) }
+            if seen.count == count { break }
         }
+        return seen
     }
 
     // MARK: Lifecycle

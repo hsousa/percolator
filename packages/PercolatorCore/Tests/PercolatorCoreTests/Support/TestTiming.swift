@@ -7,6 +7,16 @@ enum TestTiming {
     static let prompt: Duration = .seconds(15)
 }
 
+/// Re-checks `condition` (every 10 ms) until it holds. No wall-clock deadline: a condition that only needs scheduling
+/// must not fail because a loaded machine was slow (#381). The test's `.timeLimit` bounds it: once the task is
+/// cancelled it returns the condition's last answer. Never use it to assert that something does NOT happen.
+func waitFor(_ condition: () async throws -> Bool) async rethrows -> Bool {
+    while true {
+        if try await condition() { return true }
+        do { try await Task.sleep(for: .milliseconds(10)) } catch { return try await condition() }
+    }
+}
+
 /// The first `count` elements of `stream`, or nil when they don't all arrive within `timeout` (or it ends first): a
 /// broken push fails at the deadline instead of hanging until the test's time limit. Consumes the stream.
 func firstElements<Element: Sendable>(_ count: Int, of stream: AsyncStream<Element>, within timeout: Duration = TestTiming.prompt) async -> [Element]? {

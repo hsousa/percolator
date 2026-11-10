@@ -1,0 +1,1 @@
+INTERNAL: Browser test waits re-check their condition until the test's time limit instead of failing at a wall-clock deadline under load. (#381)

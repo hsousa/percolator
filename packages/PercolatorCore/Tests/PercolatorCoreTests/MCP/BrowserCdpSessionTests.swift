@@ -49,14 +49,9 @@ import PercolatorProtocol
         }
     }
 
-    /// Polls `condition` (bounded, 10 s): waits on the daemon's asynchronous events, never on time logic.
+    /// Polls `condition` until the test's time limit (`waitFor`): waits on the daemon's asynchronous events, never on time logic.
     static func eventually(_ condition: () async throws -> Bool) async rethrows -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
-            if try await condition() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return try await condition()
+        try await waitFor(condition)
     }
 
     static let evaluate: JSONValue = .object(["expression": .string("1+1"), "returnByValue": .bool(true)])

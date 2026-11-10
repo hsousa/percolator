@@ -291,14 +291,9 @@ enum PeerError: Error {
     case unexpected(String)
 }
 
-/// Polls `condition` (up to ~10 s).
+/// Polls `condition` until it holds or the test's time limit cancels the wait (`waitFor`).
 func pollUntil(_ condition: () async -> Bool) async -> Bool {
-    // A cancelled task (time limit) sleeps no more: stop instead of spinning through every try.
-    for _ in 0..<6000 where !Task.isCancelled {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return await condition()
+    await waitFor(condition)
 }
 
 // MARK: - Listener stand-ins

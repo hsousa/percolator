@@ -48,15 +48,9 @@ import PercolatorProtocol
             await handler.handle(request, connection: UUID(), isRemote: false)
         }
 
-        /// Waits (bounded) for `condition`.
+        /// Waits for `condition` (bounded by the test's time limit, `waitFor`).
         func until(_ condition: @Sendable () async -> Bool) async -> Bool {
-            // 30 s: a stalled cooperative pool under a loaded full run must not fail a condition that only needs scheduling (#337).
-            let deadline = ContinuousClock.now + .seconds(30)
-            while ContinuousClock.now < deadline {
-                if await condition() { return true }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            return await condition()
+            await waitFor(condition)
         }
     }
 

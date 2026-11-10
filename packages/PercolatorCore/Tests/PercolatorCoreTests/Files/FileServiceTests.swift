@@ -234,7 +234,7 @@ struct FileServiceRig {
         try "x".write(to: plain.appending(path: "a.txt"), atomically: true, encoding: .utf8)
         let spy = CheckIgnoreSpyRunner()
         let service = FileService(
-            store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
+            store: rig.f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
         )
         let session = try await rig.home(of: plain)
         #expect(try await service.list(session, path: "").entries.map(\.name) == ["a.txt"])
@@ -248,7 +248,7 @@ struct FileServiceRig {
             defer { rig.f.temp.remove() }
             let spy = CheckIgnoreSpyRunner(mode: mode)
             let service = FileService(
-            store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
+            store: rig.f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
         )
             let session = try await rig.home(of: rig.f.repo)
             let entries = try await service.list(session, path: "").entries
@@ -267,7 +267,7 @@ struct FileServiceRig {
         let spy = CheckIgnoreSpyRunner(mode: .gated)
         defer { spy.gate.openForever() }
         let service = FileService(
-            store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
+            store: rig.f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
         )
         let session = try await rig.home(of: rig.f.repo)
         let first = Task { try await service.list(session, path: "").entries }
@@ -370,7 +370,7 @@ struct FileServiceRig {
         try "x".write(to: rig.f.repo.appending(path: "run.log"), atomically: true, encoding: .utf8)
         let spy = CheckIgnoreSpyRunner(mode: .outlivesTimeout)
         let service = FileService(
-            store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)), timeout: 30, checkIgnoreTimeout: .milliseconds(50)
+            store: rig.f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: spy)), timeout: 30, checkIgnoreTimeout: .milliseconds(50)
         )
         let session = try await rig.home(of: rig.f.repo)
         let entries = try await service.list(session, path: "").entries

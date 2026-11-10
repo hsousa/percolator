@@ -49,6 +49,9 @@ actor FileService: FilesServing {
     private let store: StateStore
     private let computer: DiffComputer
     private let timeout: Double
+    /// Times each caller's deadline and `read`/`search`'s `Deadline` (tests drive it; `check-ignore` and the search's
+    /// `git` keep their runner's).
+    private let clock: any Clock<Duration>
     private let checkIgnoreTimeout: Duration
     private let maxListed: Int
     private let lister: @Sendable (URL) throws -> [DirectoryLister.Entry]
@@ -66,7 +69,8 @@ actor FileService: FilesServing {
     /// `checkIgnoreTimeout`, `maxListed`, `lister` and `reader` are test seams (slow git, a small cap, a hung volume); the
     /// defaults list through `DirectoryLister.listConfined` (no symlink in any component) and read through `FileReader`.
     init(
-        store: StateStore, computer: DiffComputer = DiffComputer(), watches: SessionWatches = SessionWatches(),
+        store: StateStore, clock: any Clock<Duration> = ContinuousClock(), computer: DiffComputer = DiffComputer(),
+        watches: SessionWatches = SessionWatches(),
         hub: EventHub? = nil, coalesce: Duration = .milliseconds(200), timeout: Double = FileService.timeoutSeconds,
         checkIgnoreTimeout: Duration = FileService.checkIgnoreTimeout, maxListed: Int = FileListing.maxEntries,
         lister: @escaping @Sendable (URL) throws -> [DirectoryLister.Entry] = { try DirectoryLister().listConfined($0) },
@@ -79,6 +83,7 @@ actor FileService: FilesServing {
         self.coalesce = coalesce
         self.hub = hub
         self.timeout = timeout
+        self.clock = clock
         self.checkIgnoreTimeout = checkIgnoreTimeout
         self.lister = lister
         self.reader = reader
@@ -107,8 +112,9 @@ actor FileService: FilesServing {
     /// Joins (or starts) `key`'s listing as waiter `id`.
     private func wait(_ key: String, _ id: UInt64, session sessionID: SessionID, path: String, timeout: Double) async throws -> FileListing {
         try await withCheckedThrowingContinuation { continuation in
+            let clock = clock
             let timer = Task {
-                do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+                do { try await clock.sleep(for: .seconds(timeout)) } catch { return }
                 self.expire(key, id, with: ProtocolError(code: .internalError, message: Self.timeoutMessage))
             }
             let waiter = Waiter(continuation: continuation, timer: timer)
@@ -244,7 +250,7 @@ actor FileService: FilesServing {
     func read(_ sessionID: SessionID, path: String) async throws -> FileContent {
         let workspace = try await resolve(sessionID)
         let reader = self.reader
-        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage) {
+        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
             try reader(try Confinement.resolve(relative: path, in: workspace.root), path)
         }
     }
@@ -272,11 +278,11 @@ actor FileService: FilesServing {
                 throw ProtocolError(code: .gitFailed, message: error.description)
             }
         } else {
-            candidates = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage) {
+            candidates = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
                 FileSearch.walk(root, limit: FileSearch.maxWalkEntries)
             }
         }
-        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage) {
+        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
             // Tracked files deleted from the working tree are still in the index: only what is on disk counts.
             var matches: [String] = []
             // A tier is sorted only when reached; later tiers stay unsorted once the cap is exceeded. A submodule's gitlink

@@ -4,7 +4,9 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-/// A `FileService` over a `ManagerFixture` (its `repo` is a git repository with `README.md`).
+/// A `FileService` over a `ManagerFixture` (its `repo` is a git repository with `README.md`). Every service here runs on a
+/// `ManualClock` (#403): one never advanced can't time a caller out, however loaded the machine (the time limit bounds a
+/// wrong wait); only the deadline tests advance theirs.
 struct FileServiceRig {
     let f: ManagerFixture
     let service: FileService
@@ -15,7 +17,7 @@ struct FileServiceRig {
 
     static func make() async throws -> FileServiceRig {
         let f = try await ManagerFixture.make()
-        return FileServiceRig(f: f, service: FileService(store: f.store, checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout))
+        return FileServiceRig(f: f, service: FileService(store: f.store, clock: ManualClock(), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout))
     }
 
     /// The home session of a project over `path`.
@@ -180,10 +182,10 @@ struct FileServiceRig {
         let lister: @Sendable (URL) throws -> [DirectoryLister.Entry] = { _ in
             names.map { DirectoryLister.Entry(name: $0, isDirectory: $0.hasSuffix("-dir"), isSymlink: false, size: 1, isReadable: true) }
         }
-        let capped = try await FileService(store: rig.f.store, maxListed: 3, lister: lister).list(session, path: "")
+        let capped = try await FileService(store: rig.f.store, clock: ManualClock(), maxListed: 3, lister: lister).list(session, path: "")
         #expect(capped.entries.map(\.name) == ["b-dir", "c-dir", "a.txt"])
         #expect(capped.truncated == true)
-        let exact = try await FileService(store: rig.f.store, maxListed: 5, lister: lister).list(session, path: "")
+        let exact = try await FileService(store: rig.f.store, clock: ManualClock(), maxListed: 5, lister: lister).list(session, path: "")
         #expect(exact.entries.count == 5)
         #expect(exact.truncated == nil)
     }
@@ -196,7 +198,7 @@ struct FileServiceRig {
         try "*.log\n".write(to: rig.f.repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
         try "x".write(to: rig.f.repo.appending(path: "a.log"), atomically: true, encoding: .utf8)
         try "x".write(to: rig.f.repo.appending(path: "z.log"), atomically: true, encoding: .utf8)
-        let listing = try await FileService(store: rig.f.store, checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout, maxListed: 2).list(session, path: "")
+        let listing = try await FileService(store: rig.f.store, clock: ManualClock(), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout, maxListed: 2).list(session, path: "")
         #expect(listing.entries.map(\.name) == [".gitignore", "a.log"])
         #expect(listing.entries.map(\.ignored) == [false, true])
         #expect(listing.truncated == true)
@@ -296,7 +298,7 @@ struct FileServiceRig {
         defer { rig.f.temp.remove() }
         let lister = GatedLister()
         defer { lister.release(10) }
-        let service = FileService(store: rig.f.store) { try lister.list($0) }
+        let service = FileService(store: rig.f.store, clock: ManualClock()) { try lister.list($0) }
         let session = try await rig.home(of: rig.f.repo)
         let first = Task { try await service.list(session, path: "").entries }
         try #require(await pollUntil { lister.calls == 1 })
@@ -315,11 +317,15 @@ struct FileServiceRig {
         defer { rig.f.temp.remove() }
         let lister = GatedLister()
         defer { lister.release(10) }
-        let service = FileService(store: rig.f.store) { try lister.list($0) }
+        let clock = ManualClock()
+        let service = FileService(store: rig.f.store, clock: clock) { try lister.list($0) }
         let session = try await rig.home(of: rig.f.repo)
         for _ in 0..<2 {
+            async let listing = service.list(session, path: "", timeout: 0.05)
+            await clock.waitForSleepers(1)
+            clock.advance(by: .milliseconds(50))
             do {
-                _ = try await service.list(session, path: "", timeout: 0.05).entries
+                _ = try await listing.entries
                 Issue.record("expected a timeout")
             } catch let error as ProtocolError {
                 #expect(error.code == .internalError)
@@ -339,7 +345,7 @@ struct FileServiceRig {
         defer { rig.f.temp.remove() }
         let lister = GatedLister()
         defer { lister.release(10) }
-        let service = FileService(store: rig.f.store) { try lister.list($0) }
+        let service = FileService(store: rig.f.store, clock: ManualClock()) { try lister.list($0) }
         let session = try await rig.home(of: rig.f.repo)
         let first = Task { try await service.list(session, path: "").entries }
         try #require(await pollUntil { lister.calls == 1 })
@@ -378,7 +384,7 @@ struct FileServiceRig {
         let rig = try await FileServiceRig.make()
         defer { rig.f.temp.remove() }
         let calls = Mutex(0)
-        let service = FileService(store: rig.f.store) { url in
+        let service = FileService(store: rig.f.store, clock: ManualClock()) { url in
             let call = calls.withLock { count -> Int in
                 count += 1
                 return count
@@ -400,7 +406,7 @@ struct FileServiceRig {
         try "x".write(to: rig.f.repo.appending(path: "src/a.swift"), atomically: true, encoding: .utf8)
         let lister = GatedLister()
         defer { lister.release(10) }
-        let service = FileService(store: rig.f.store) { try lister.list($0) }
+        let service = FileService(store: rig.f.store, clock: ManualClock()) { try lister.list($0) }
         let session = try await rig.home(of: rig.f.repo)
         let first = Task { try await service.list(session, path: "src").entries }
         try #require(await pollUntil { lister.calls == 1 })
@@ -431,7 +437,7 @@ struct FileServiceRig {
         let rig = try await FileServiceRig.make()
         defer { rig.f.temp.remove() }
         let session = try await rig.home(of: rig.f.repo)
-        let service = FileService(store: rig.f.store, timeout: 30)
+        let service = FileService(store: rig.f.store, clock: ManualClock(), timeout: 30)
         #expect(try await service.read(session, path: "README.md") == .text("hello\n", truncated: false, size: 6))
     }
 
@@ -441,13 +447,17 @@ struct FileServiceRig {
         defer { rig.f.temp.remove() }
         let hang = DispatchSemaphore(value: 0)
         defer { hang.signal() }
-        let service = FileService(store: rig.f.store, timeout: 0.05, reader: { _, _ in
+        let clock = ManualClock()
+        let service = FileService(store: rig.f.store, clock: clock, timeout: 0.05, reader: { _, _ in
             hang.wait()
             return .binary(size: 0)
         })
         let session = try await rig.home(of: rig.f.repo)
+        async let content = service.read(session, path: "README.md")
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(50))
         do {
-            _ = try await service.read(session, path: "README.md")
+            _ = try await content
             Issue.record("expected a timeout")
         } catch let error as ProtocolError {
             #expect(error.code == .internalError)

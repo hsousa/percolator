@@ -166,7 +166,7 @@ final class SearchSpyRunner: CommandRunning {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let spy = SearchSpyRunner()
-        let service = FileService(store: f.store, computer: DiffComputer(git: Git(runner: spy)))
+        let service = FileService(store: f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: spy)))
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try #require(project.homeSessionID)
         let before = spy.calls.withLock { $0 }
@@ -178,7 +178,7 @@ final class SearchSpyRunner: CommandRunning {
     func aGitTimeoutIsAnInternalError() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let service = FileService(store: f.store, computer: DiffComputer(git: Git(runner: SearchSpyRunner(mode: .timeout))))
+        let service = FileService(store: f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: SearchSpyRunner(mode: .timeout))))
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try #require(project.homeSessionID)
         let rig = FileServiceRig(f: f, service: service)
@@ -189,7 +189,7 @@ final class SearchSpyRunner: CommandRunning {
     func aGitFailureIsGitFailed() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let service = FileService(store: f.store, computer: DiffComputer(git: Git(runner: SearchSpyRunner(mode: .fail))))
+        let service = FileService(store: f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: SearchSpyRunner(mode: .fail))))
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try #require(project.homeSessionID)
         let rig = FileServiceRig(f: f, service: service)

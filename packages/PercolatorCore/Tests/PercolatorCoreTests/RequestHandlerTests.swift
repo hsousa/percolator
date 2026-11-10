@@ -370,7 +370,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try #require(project.homeSessionID)
         let handler = RequestHandler(
-            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store),
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store, clock: ManualClock()),
             hostID: ManagerFixture.host, gate: .test
         )
         guard case .fileListing(let listing) = await handler.handle(.filesList(FilePathParams(sessionID: session, path: ""))) else {

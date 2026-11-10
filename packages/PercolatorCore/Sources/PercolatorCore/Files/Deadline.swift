@@ -6,12 +6,15 @@ import Synchronization
 /// block a syscall indefinitely: the work keeps its thread until the call returns, but the answer doesn't wait for it.
 /// Each retry against a hung volume parks another GCD thread (no cap); a caller that retries often (#226) should coalesce.
 enum Deadline {
-    static func run<T: Sendable>(seconds: Double, timeoutMessage: String, _ work: @escaping @Sendable () throws -> T) async throws -> T {
+    /// `clock` times `seconds` (tests drive it).
+    static func run<T: Sendable>(
+        seconds: Double, timeoutMessage: String, clock: any Clock<Duration> = ContinuousClock(), _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             let once = Once(continuation)
             DispatchQueue.global(qos: .userInitiated).async { once.resume(with: Result { try work() }) }
             once.setTimer(Task {
-                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                do { try await clock.sleep(for: .seconds(seconds)) } catch { return }
                 once.resume(with: .failure(ProtocolError(code: .internalError, message: timeoutMessage)))
             })
         }

@@ -305,6 +305,8 @@ actor AgentRunner {
     /// What a start whose process ended before the prompt was published throws (set by `ended`).
     private var startFailure: ProtocolError?
     private var startSettledWaiters: [CheckedContinuation<Void, Never>] = []
+    /// `startTurn` calls waiting for an exited process's reader to run `ended()` before they claim the turn (#401).
+    private var endedProcessWaiters = 0
 
     /// How long an idle retirement waits after SIGTERM before SIGKILL (a test lengthens it to tell an expedited retirement from a waited-out one).
     private let retirementGrace: Duration
@@ -357,6 +359,10 @@ actor AgentRunner {
     var isProcessRunning: Bool { process != nil }
     /// Calls waiting for a turn start in flight to settle (for tests).
     var startSettledWaiterCount: Int { startSettledWaiters.count }
+    /// Prompts waiting for the exit of a process that ended on its own to be handled first (for tests).
+    var endedProcessWaiterCount: Int { endedProcessWaiters }
+    /// How many times `stop()` was called (for tests).
+    var stopCount: Int { stopGeneration }
     var isInTurn: Bool { inTurn }
     var isBusy: Bool { inTurn || !pending.isEmpty }
     /// Whether the runner still holds a provider process: false once it handled that process's exit (tests).
@@ -393,8 +399,23 @@ actor AgentRunner {
         _ text: String, attachments: [ResolvedAttachment] = [], idleTimeout: Duration, checksAccount: Bool = false, kind: TurnKind = .prompt,
         launchWithSettings launch: SettingsLauncher
     ) async throws {
+        let generation = stopGeneration
         guard !inTurn else {
             throw ProtocolError(code: .sessionBusy, message: "The agent is still working on the previous prompt")
+        }
+        // A process that exited on its own (an idle crash) is held until its reader runs `ended()` (after its grace and
+        // release). Wait for that before claiming the turn, so its exit is handled as the idle exit it was and this
+        // prompt relaunches instead of being sent to it (#401).
+        while let process, process.termination != nil, let reader {
+            endedProcessWaiters += 1
+            await reader.value
+            endedProcessWaiters -= 1
+            guard !inTurn else {
+                throw ProtocolError(code: .sessionBusy, message: "The agent is still working on the previous prompt")
+            }
+        }
+        guard generation == stopGeneration else {
+            throw ProtocolError(code: .launchFailed, message: "The agent was stopped while \(name) was starting")
         }
         // Claimed before any await so a concurrent call can't start a second turn.
         inTurn = true
@@ -414,7 +435,6 @@ actor AgentRunner {
         defer { finishStarting() }
         cancelIdleTimer()
         self.idleTimeout = idleTimeout
-        let generation = stopGeneration
         do {
             if process == nil { try await spawn(launch, generation: generation) }
         } catch {

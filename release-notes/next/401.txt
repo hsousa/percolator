@@ -1,0 +1,1 @@
+FIXED: A prompt sent just as an idle agent exited on its own now restarts the agent and runs, instead of failing with "exited before the prompt was sent". (#401)

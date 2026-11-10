@@ -120,6 +120,8 @@ import Testing
             #"{"type":"user","message":{"role":"user","content":"<my-note>x</my-note>"}}"#,
             #"{"type":"user","isSidechain":true,"message":{"role":"user","content":"sub"}}"#,
             #"{"type":"user","isMeta":true,"message":{"role":"user","content":"caveat"}}"#,
+            #"{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}"#,
+            #"{"type":"system","subtype":"compact_boundary","content":"Conversation compacted","compactMetadata":{"trigger":"manual"}}"#,
             #"{"type":"system","subtype":"local_command","content":"/plugin install x"}"#,
             #"{"type":"system","subtype":"local_command","content":"<local-command-stdout>ok</local-command-stdout>"}"#,
             #"{"type":"system","subtype":"local_command","isSidechain":true,"content":"/plugin"}"#,

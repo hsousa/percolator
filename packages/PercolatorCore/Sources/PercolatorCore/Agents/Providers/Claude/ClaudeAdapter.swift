@@ -54,6 +54,10 @@ struct ClaudeAdapter {
     /// The model of the last top-level assistant message (stream mode), which picks the result's `modelUsage` entry.
     private var lastAssistantModel: String?
 
+    /// A main-thread `compact_boundary` was the last thing seen and no top-level user line has come since (stream mode):
+    /// the next one, when `isSynthetic`, is the summary Claude Code continues from, not a prompt.
+    private var awaitingCompactSummary = false
+
     /// Tokens the context held after the last top-level assistant line of the thread (transcript mode).
     var transcriptContextUsage: Int? { mode == .transcript ? seen.contextUsage : nil }
 
@@ -128,23 +132,10 @@ struct ClaudeAdapter {
             return [.event(.unrecognized(.string(String(decoding: line.prefix(4096), as: UTF8.self))))]
         }
         if mode == .transcript {
-            if type == "system" {
-                guard json["isSidechain"]?.boolValue != true else { return [] }
-                switch json["subtype"]?.stringValue {
-                case "informational":
-                    return Self.informationalNotice(json, sentAt: sentAt()).map { [.event(.notice($0))] } ?? []
-                case "local_command":
-                    // An unavailable slash command has no `<command-name>` user line, only this bare `/name args` system
-                    // line (live, the daemon echoes what was typed).
-                    guard let command = json["content"]?.stringValue.flatMap(Self.bareSlashCommand) else { return [] }
-                    let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
-                    return [.event(.userMessage(UserMessage(id: id, text: command, parentToolUseID: nil, sentAt: sentAt())))]
-                default:
-                    return []
-                }
-            }
-            // Transcripts also hold subagent (sidechain) and injected (meta) lines that aren't part of the thread.
-            guard type == "user" || type == "assistant", json["isSidechain"]?.boolValue != true, json["isMeta"]?.boolValue != true else {
+            if type == "system" { return transcriptSystem(json, sentAt: sentAt()) }
+            // Transcripts also hold subagent (sidechain), injected (meta) and compaction summary lines that aren't part of the thread.
+            guard type == "user" || type == "assistant", json["isSidechain"]?.boolValue != true, json["isMeta"]?.boolValue != true,
+                  json["isCompactSummary"]?.boolValue != true else {
                 return []
             }
             noteSession(json, type: type)
@@ -156,6 +147,7 @@ struct ClaudeAdapter {
             if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] }
             if let output = Self.taskOutput(subtype: subtype, json) { return [output] }
             if subtype == "informational", let notice = Self.informationalNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
+            if subtype == "compact_boundary" { return compactBoundary(json, parent: parent, sentAt: sentAt()) }
             return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
@@ -168,6 +160,10 @@ struct ClaudeAdapter {
             }
             return outputs
         case "user":
+            if mode == .stream, parent == nil, awaitingCompactSummary {
+                awaitingCompactSummary = false
+                if json["isSynthetic"]?.boolValue == true { return [] }
+            }
             return (mode == .stream ? Self.backgroundOutput(json) : []) + user(json, parent: parent, sentAt: sentAt()).map { .event($0) }
         case "result":
             let result = TurnResult(
@@ -520,6 +516,45 @@ struct ClaudeAdapter {
             }
         }
         return []
+    }
+
+    /// A transcript `system` line: notices, compactions and unavailable slash commands; the rest is bookkeeping.
+    private mutating func transcriptSystem(_ json: JSONValue, sentAt: @autoclosure () -> Date?) -> [ProviderOutput] {
+        guard json["isSidechain"]?.boolValue != true else { return [] }
+        switch json["subtype"]?.stringValue {
+        case "informational":
+            return Self.informationalNotice(json, sentAt: sentAt()).map { [.event(.notice($0))] } ?? []
+        case "local_command":
+            // An unavailable slash command has no `<command-name>` user line, only this bare `/name args` system
+            // line (live, the daemon echoes what was typed).
+            guard let command = json["content"]?.stringValue.flatMap(Self.bareSlashCommand) else { return [] }
+            let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
+            return [.event(.userMessage(UserMessage(id: id, text: command, parentToolUseID: nil, sentAt: sentAt())))]
+        case "compact_boundary":
+            return compactBoundary(json, parent: nil, sentAt: sentAt())
+        default:
+            return []
+        }
+    }
+
+    /// A main-thread `system`/`compact_boundary` line (#232) as an info notice, "Conversation compacted" or "Conversation
+    /// auto-compacted" (`trigger` "auto"), with "· 27k → 8.1k tokens" when its metadata has both counts, neither negative (stream
+    /// `compact_metadata.pre_tokens`/`post_tokens`, transcript `compactMetadata.preTokens`/`postTokens`); the count left
+    /// becomes the context usage. A subagent's compaction (`parent`) is its own context: nothing. Idle compaction never
+    /// reaches a `claude -p` agent (Claude Code runs it only in interactive sessions).
+    private mutating func compactBoundary(_ json: JSONValue, parent: String?, sentAt: Date?) -> [ProviderOutput] {
+        guard parent == nil else { return [] }
+        let metadata = json["compact_metadata"] ?? json["compactMetadata"]
+        let before = metadata?["pre_tokens"]?.intValue ?? metadata?["preTokens"]?.intValue
+        let after = metadata?["post_tokens"]?.intValue ?? metadata?["postTokens"]?.intValue
+        var text = metadata?["trigger"]?.stringValue == "auto" ? "Conversation auto-compacted" : "Conversation compacted"
+        var outputs: [ProviderOutput] = []
+        if let before, let after, before >= 0, after >= 0 {
+            text += " · \(TokenCountText.compact(before)) → \(TokenCountText.compact(after)) tokens"
+            if mode == .stream { outputs.append(.contextUsage(usedTokens: after)) } else { seen.contextUsage = after }
+        }
+        if mode == .stream { awaitingCompactSummary = true }
+        return [.event(.notice(AgentNotice(id: json["uuid"]?.stringValue, level: .info, text: text, sentAt: sentAt)))] + outputs
     }
 
     /// A `system`/`informational` line (e.g. "Unknown command: /celar. Did you mean /clear?") as a notice: `level` `warning`

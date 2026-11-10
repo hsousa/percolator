@@ -1,0 +1,1 @@
+NEW: Conversation compactions now show as a notice with tokens before and after, not a summary prompt. (#232)

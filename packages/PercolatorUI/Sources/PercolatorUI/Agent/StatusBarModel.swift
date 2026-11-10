@@ -272,14 +272,7 @@ public struct StatusBarModel: Equatable, Sendable {
 
     /// "950", "1.5k", "119k", "1M", "1.5M".
     static func tokens(_ count: Int) -> String {
-        func compact(_ value: Double, _ suffix: String) -> String {
-            let rounded = value < 10 ? (value * 10).rounded() / 10 : value.rounded()
-            let text = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
-            return text + suffix
-        }
-        if count >= 1_000_000 { return compact(Double(count) / 1_000_000, "M") }
-        if count >= 1000 { return compact(Double(count) / 1000, "k") }
-        return String(count)
+        TokenCountText.compact(count)
     }
 
     /// "Resets in 3 hr 38 min" (minutes rounded up) under a day away, else "Resets Sat 5:00 AM"; "Reset at 4:10 PM" once

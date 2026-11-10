@@ -22,6 +22,7 @@ Codex: `Providers/Codex/AGENTS.md`. Session flows (hand-off, queue dispatch, pro
 
 ## Notices (#246, #361)
 - Claude `system`/`informational` -> notice; blank content -> stream `.unrecognized`, transcript `[]`. Transcript user text that is a task notification (`origin.kind == "task-notification"`) or exactly one whole `<task-notification>`/`<system-reminder>` element becomes an info notice (`ClaudeAdapter.injectedNotice`), local-command output checked first (dropped).
+- Compaction (#232): main-thread `system`/`compact_boundary` -> info notice (`TokenCountText` counts when pre+post both present; post = context usage); subagent's -> nothing. Its summary prompt is dropped: transcript `isCompactSummary` (fork `isRealPrompt` agrees), stream the `isSynthetic` user line right after the boundary. Idle compaction ("before the prompt cache expired") is interactive-only in Claude Code: never reaches `claude -p`.
 
 ## Settings and usage
 - `AgentSettings.resolved(agent:config:provider:)` per field: agent pick > config `agent.model/effort/permissionMode` > CLI default; a config field failing `validationError(for:)` for the agent's provider is dropped alone (never fails a launch). All resolution sites use it.

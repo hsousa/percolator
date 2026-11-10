@@ -410,8 +410,6 @@ import PercolatorProtocol
         var adapter = ClaudeAdapter()
         #expect(adapter.decode(Data("not json".utf8)) == [.event(.unrecognized(.string("not json")))])
         #expect(adapter.decode(Data(#"{"type":"hologram"}"#.utf8)) == [.event(.unrecognized(.object(["type": .string("hologram")])))])
-        let compact: JSONValue = .object(["type": .string("system"), "subtype": .string("compact_boundary")])
-        #expect(adapter.decode(Data(#"{"type":"system","subtype":"compact_boundary"}"#.utf8)) == [.event(.unrecognized(compact))])
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"status","status":"requesting"}"#.utf8)).isEmpty)
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"task_started","tool_use_id":"toolu_1"}"#.utf8))
             == [.event(.unrecognized(.object(["type": .string("system"), "subtype": .string("task_started"), "tool_use_id": .string("toolu_1")])))])
@@ -831,5 +829,79 @@ import PercolatorProtocol
         }
         // An unknown tag is not on the list: it stays the prompt it might be.
         #expect(texts(adapter.decode(userLine(#""<my-note>x</my-note>""#))) == ["<my-note>x</my-note>"])
+    }
+
+    // MARK: Compaction (#232)
+
+    private func usages(_ outputs: [ProviderOutput]) -> [Int] {
+        outputs.compactMap { if case let .contextUsage(used) = $0 { used } else { nil } }
+    }
+
+    @Test func aRecordedCompactIsOneNoticeWithItsTokensAndNoSummaryPrompt() throws {
+        let lines = try ClaudeFixtures.lines("compact-manual")
+        var adapter = ClaudeAdapter(mode: .stream)
+        let outputs = lines.flatMap { adapter.decode($0) }
+        let boundary = try #require(lines.compactMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+            .first { $0["subtype"]?.stringValue == "compact_boundary" })
+        #expect(notices(outputs) == [AgentNotice(
+            id: boundary["uuid"]?.stringValue, level: .info, text: "Conversation compacted · 27k → 8.1k tokens"
+        )])
+        #expect(texts(outputs).isEmpty, "the summary Claude Code sends itself isn't a prompt")
+        #expect(usages(outputs).last == 8066, "the context gauge drops to what is left after compacting")
+        #expect(!events(outputs).contains { if case .unrecognized = $0 { true } else { false } })
+    }
+
+    private func boundary(_ metadata: String, key: String = "compact_metadata", extra: String = "") -> Data {
+        Data(#"{"type":"system","subtype":"compact_boundary","uuid":"b1"\#(extra),"\#(key)":\#(metadata)}"#.utf8)
+    }
+
+    @Test func anAutoCompactSaysSo() {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(boundary(#"{"trigger":"auto","pre_tokens":190000,"post_tokens":1500}"#))
+        #expect(notices(outputs).map(\.text) == ["Conversation auto-compacted · 190k → 1.5k tokens"])
+        #expect(usages(outputs) == [1500])
+    }
+
+    @Test(arguments: [#"null"#, #"{}"#, #"{"trigger":7,"pre_tokens":"x"}"#, #"{"trigger":"manual","pre_tokens":100}"#, #"[1]"#,
+                      #"{"pre_tokens":-1,"post_tokens":5}"#, #"{"pre_tokens":9,"post_tokens":-5}"#])
+    func aBoundaryWithoutBothTokenCountsIsJustTheLabel(_ metadata: String) {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(boundary(metadata))
+        #expect(notices(outputs).map(\.text) == ["Conversation compacted"], "\(metadata)")
+        #expect(usages(outputs).isEmpty, "\(metadata)")
+    }
+
+    @Test func aSubagentsCompactIsNotTheConversations() {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(boundary(#"{"trigger":"auto","pre_tokens":9,"post_tokens":1}"#, extra: #","parent_tool_use_id":"toolu_1""#))
+        #expect(outputs.isEmpty)
+    }
+
+    @Test func onlyTheSyntheticLineRightAfterABoundaryIsDropped() {
+        var adapter = ClaudeAdapter()
+        let synthetic = Data(#"{"type":"user","uuid":"s1","isSynthetic":true,"message":{"role":"user","content":"summary"}}"#.utf8)
+        #expect(texts(adapter.decode(synthetic)) == ["summary"], "no boundary before it: left as it was")
+        _ = adapter.decode(boundary(#"{"trigger":"manual"}"#))
+        #expect(texts(adapter.decode(synthetic)).isEmpty)
+        #expect(texts(adapter.decode(synthetic)) == ["summary"], "only the first one after the boundary")
+        _ = adapter.decode(boundary(#"{"trigger":"manual"}"#))
+        #expect(texts(adapter.decode(userLine(#""typed""#))) == ["typed"], "a real prompt after a boundary stays")
+        #expect(texts(adapter.decode(synthetic)) == ["summary"], "the real prompt ended the wait")
+    }
+
+    @Test func aTranscriptCompactIsANoticeAndItsSummaryIsNoPrompt() throws {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-11-10T14:03:00.095Z"))
+        let line = boundary(
+            #"{"trigger":"manual","preTokens":27839,"postTokens":11479}"#, key: "compactMetadata",
+            extra: #","isSidechain":false,"content":"Conversation compacted","level":"info","timestamp":"2026-11-10T14:03:00.095Z""#
+        )
+        #expect(notices(adapter.decode(line)) == [AgentNotice(id: "b1", level: .info, text: "Conversation compacted · 28k → 11k tokens", sentAt: stamp)])
+        #expect(adapter.transcriptContextUsage == 11479)
+        let summary = Data(#"{"type":"user","uuid":"s1","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued"}}"#.utf8)
+        #expect(adapter.decode(summary).isEmpty)
+        let sidechain = boundary(#"{"trigger":"auto","preTokens":9,"postTokens":1}"#, key: "compactMetadata", extra: #","isSidechain":true"#)
+        #expect(adapter.decode(sidechain).isEmpty)
+        #expect(adapter.transcriptContextUsage == 11479)
     }
 }

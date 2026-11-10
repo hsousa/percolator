@@ -71,8 +71,8 @@ enum ClaudeTranscriptFork {
         return .keep(next)
     }
 
-    /// A line the transcript `ClaudeAdapter` shows as a top-level prompt row, by its rules: a non-sidechain, non-meta
-    /// user line whose content is a string, or an array with a text block anywhere (a `[tool_result, text]` line too),
+    /// A line the transcript `ClaudeAdapter` shows as a top-level prompt row, by its rules: a non-sidechain, non-meta,
+    /// non-compact-summary user line whose content is a string, or an array with a text block anywhere (a `[tool_result, text]` line too),
     /// that isn't local-command output or injected context (`ClaudeAdapter.injectedNotice`); or a non-sidechain `system`/`local_command` line holding a bare `/name args`
     /// (an unavailable slash command). The UI marks the reply before such a row as a fork point, so the cut must agree.
     static func isRealPrompt(_ object: [String: Any]) -> Bool {
@@ -81,7 +81,7 @@ enum ClaudeTranscriptFork {
             guard object["subtype"] as? String == "local_command", let content = object["content"] as? String else { return false }
             return ClaudeAdapter.bareSlashCommand(content) != nil
         }
-        guard object["type"] as? String == "user", object["isMeta"] as? Bool != true,
+        guard object["type"] as? String == "user", object["isMeta"] as? Bool != true, object["isCompactSummary"] as? Bool != true,
               let message = object["message"] as? [String: Any] else { return false }
         let taskNotification = (object["origin"] as? [String: Any])?["kind"] as? String == ClaudeAdapter.taskNotificationOrigin
         func isPrompt(_ text: String) -> Bool {

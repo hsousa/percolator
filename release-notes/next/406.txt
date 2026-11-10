@@ -1,0 +1,1 @@
+INTERNAL: The simulator renderer's stale lost-ring test no longer fails when a loaded machine stalls it past the stale interval. (#406)

@@ -630,12 +630,15 @@ private final class LastValue: Sendable {
         holder.renderer = nil
     }
 
+    /// The interval is out of reach so the successor (still until published) is never legitimately reported lost however
+    /// long the test is stalled (#406: 5 s was reached under full-suite load). The successor's first copy comes from a
+    /// later tick on the renderer's serial queue, so once it is seen the decision tick's delivery check has run.
     @Test func aRebindBetweenTheLostDecisionAndTheCallbackSuppressesIt() async throws {
         let successor = try TestRing()
         defer { successor.close() }
         let lost = Instants()
         let renderer = RingRenderer(ringName: TestRing.makeName(), layer: CALayer(), retryInterval: .milliseconds(30),
-                                    staleReopenInterval: .seconds(5), onRingLost: { lost.record() })
+                                    staleReopenInterval: .seconds(3600), onRingLost: { lost.record() })
         defer { renderer.stop() }
         let decided = Counter()
         renderer.beforeCallbackDelivery = {
@@ -645,7 +648,8 @@ private final class LastValue: Sendable {
         renderer.start()
         #expect(await waitUntil { decided.count >= 1 })
         successor.publish(byte: 1)
-        try await Task.sleep(for: .milliseconds(150))
+        #expect(await waitUntil { renderer.stats.copies >= 1 })
+        #expect(decided.count == 1, "only the stale decision was made")
         #expect(lost.count == 0, "stale decision dropped")
     }
 }

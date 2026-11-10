@@ -230,11 +230,13 @@ import Testing
     func aHangingShellFallsBackAfterTheTimeout() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let shell = try fakeShell(in: temp, body: "sleep 30")
-        let start = ContinuousClock.now
-        let environment = await ShellEnvironment(shell: shell, timeout: .milliseconds(300)).environment()
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
-        #expect(environment == ShellEnvironment.fallback())
+        // Only the timeout (advanced below) can end the capture before the time limit (#402).
+        let shell = try fakeShell(in: temp, body: "sleep 600")
+        let clock = ManualClock()
+        async let environment = ShellEnvironment(shell: shell, timeout: .milliseconds(300), clock: clock).environment()
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(300))
+        #expect(await environment == ShellEnvironment.fallback())
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -251,10 +253,12 @@ import Testing
             if let text = try? String(contentsOfFile: pidFile, encoding: .utf8),
                let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { kill(pid, SIGKILL) }
         }
-        let start = ContinuousClock.now
-        let environment = await ShellEnvironment(shell: shell, timeout: .milliseconds(500)).environment()
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
-        #expect(environment == ShellEnvironment.fallback())
+        // The holder outlives the output's end: only the timeout (advanced below) ends the capture (#402).
+        let clock = ManualClock()
+        async let environment = ShellEnvironment(shell: shell, timeout: .milliseconds(500), clock: clock).environment()
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(500))
+        #expect(await environment == ShellEnvironment.fallback())
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -308,11 +312,11 @@ extension ShellEnvironmentTests {
     func aDescendantHoldingStdoutDoesNotDiscardAGoodCapture() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let shell = try fakeShell(in: temp, body: #"export FROM_RC=yes; sleep 20 & eval "$4"; exit 0"#)
-        let start = ContinuousClock.now
-        let environment = await ShellEnvironment(shell: shell, timeout: .seconds(15)).capture()
+        // The descendant outlives the time limit and the timeout never fires (frozen clock): a capture that waited for the
+        // output to end runs into the time limit (#402).
+        let shell = try fakeShell(in: temp, body: #"export FROM_RC=yes; sleep 600 & eval "$4"; exit 0"#)
+        let environment = await ShellEnvironment(shell: shell, clock: ManualClock()).capture()
         #expect(environment?["FROM_RC"] == "yes")
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     @Test(.timeLimit(.minutes(1)))

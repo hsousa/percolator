@@ -715,9 +715,7 @@ struct UnixSocketHostLauncherTests {
         #expect(await Self.gone(pid), "the host is terminated")
         if rejection != .closed {
             // The launcher closed its end (no leaked descriptor): the test's end reads EOF, not a timeout.
-            let reading = ContinuousClock.now
-            #expect(await peer.readLine(within: .seconds(5)) == nil)
-            #expect(ContinuousClock.now - reading < .seconds(4))
+            #expect(await peer.readLineResult() == .endOfFile)
         }
     }
 
@@ -889,26 +887,28 @@ struct UnixSocketHostLauncherTests {
     /// The peer never reads: the socket buffers fill and a big write stops making progress.
     static let stuckLine = Data(repeating: 0x62, count: 8 * 1024 * 1024) + Data("\n".utf8)
 
+    /// The stuck-write limit is far past the time limit: only the cancellation can end the write (#402).
     @Test func aStuckWriteHonoursCancellation() async throws {
-        try await Self.withHost(try Rig()) { host in
+        let rig = try Rig()
+        try await Self.withHost(rig, launcher: rig.launcher(stuckWriteLimit: .seconds(3600))) { host in
             let connection = host.connection
             let writing = Task { try await connection.write(Self.stuckLine) }
             try await Task.sleep(for: .milliseconds(300))
-            let started = ContinuousClock.now
             writing.cancel()
-            await #expect(throws: (any Error).self) { try await writing.value }
-            #expect(ContinuousClock.now - started < TestTiming.prompt)
+            await #expect(throws: CancellationError.self) {
+                try await withTaskCancellationHandler { try await writing.value } onCancel: { writing.cancel() }
+            }
         }
     }
 
+    /// No upper bound on the time (#402): a limit that never fires runs into the time limit.
     @Test func aWriteWithoutProgressFailsAfterTheStuckWriteLimit() async throws {
         let rig = try Rig()
         try await Self.withHost(rig, launcher: rig.launcher(stuckWriteLimit: .milliseconds(300))) { host in
             #expect(host.connection.stuckWriteLimit == .milliseconds(300))
             let started = ContinuousClock.now
             await #expect(throws: BrowserHostError.unavailable("write stalled")) { try await host.connection.write(Self.stuckLine) }
-            let elapsed = ContinuousClock.now - started
-            #expect(elapsed >= .milliseconds(300) && elapsed < TestTiming.prompt)
+            #expect(ContinuousClock.now - started >= .milliseconds(300))
         }
     }
 
@@ -950,9 +950,8 @@ struct UnixSocketHostLauncherTests {
         let rig = try Rig()
         try await Self.withHost(rig) { host in
             let pid = try #require(await rig.pid())
-            let started = ContinuousClock.now
-            await host.connection.terminate(killAfter: .seconds(10))
-            #expect(ContinuousClock.now - started < .seconds(10))
+            // The SIGKILL fallback is far past the time limit: only the SIGTERM can end the host in time (#402).
+            await host.connection.terminate(killAfter: .seconds(3600))
             #expect(!Self.alive(pid))
             #expect(await host.peer.readLine(within: .seconds(5)) == nil)
         }
@@ -1170,8 +1169,28 @@ final class TestPeer: Sendable {
         Thread.detachNewThread { self.send(data) }
     }
 
+    /// What one `readLineResult` saw.
+    enum LineRead: Equatable, Sendable {
+        case line(String)
+        case endOfFile
+        case timedOut
+    }
+
     /// The next line (without its newline), or nil at EOF or after `timeout`.
     func readLineBlocking(within timeout: Duration = TestTiming.prompt) -> String? {
+        guard case let .line(line) = readLineResultBlocking(within: timeout) else { return nil }
+        return line
+    }
+
+    /// As `readLineBlocking`, telling EOF (or a read error) apart from the timeout, so a test can assert the other end
+    /// closed without timing the read (#402).
+    func readLineResult(within timeout: Duration = TestTiming.prompt) async -> LineRead {
+        await withCheckedContinuation { continuation in
+            Thread.detachNewThread { continuation.resume(returning: self.readLineResultBlocking(within: timeout)) }
+        }
+    }
+
+    private func readLineResultBlocking(within timeout: Duration) -> LineRead {
         let deadline = ContinuousClock.now + timeout
         var chunk = [UInt8](repeating: 0, count: 256 * 1024)
         /// Bytes of `pending` already known to hold no newline.
@@ -1186,16 +1205,18 @@ final class TestPeer: Sendable {
                 buffer = Data(buffer[buffer.index(after: newline)...])
                 return line
             }) {
-                return line
+                return .line(line)
             }
             let left = deadline - ContinuousClock.now
-            guard left > .zero else { return nil }
+            guard left > .zero else { return .timedOut }
             var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let milliseconds = Int32(max(1, left.components.seconds * 1000 + left.components.attoseconds / 1_000_000_000_000_000))
-            guard poll(&poller, 1, milliseconds) == 1 else { return nil }
+            let ready = poll(&poller, 1, milliseconds)
+            if ready < 0, errno == EINTR { continue }
+            guard ready == 1 else { return ready == 0 ? .timedOut : .endOfFile }
             let count = read(fd, &chunk, chunk.count)
             if count < 0, errno == EINTR { continue }
-            guard count > 0 else { return nil }
+            guard count > 0 else { return .endOfFile }
             pending.withLock { $0.append(contentsOf: chunk[0 ..< count]) }
         }
     }

@@ -30,10 +30,12 @@ import Testing
             return NameRequest(binary: fake.executable, environment: env, directory: home, task: CodexNameOneShotTests.task, instructions: nil, model: model)
         }
 
-        func generate(_ request: NameRequest? = nil, timeout: Duration = .seconds(30)) async -> GeneratedName? {
+        func generate(
+            _ request: NameRequest? = nil, timeout: Duration = .seconds(30), clock: any Clock<Duration> = ContinuousClock()
+        ) async -> GeneratedName? {
             let request = request ?? self.request()
             return await CodexNameOneShot.generate(
-                request, configuration: CodexNameOneShot.configuration(for: request), timeout: timeout, registry: registry
+                request, configuration: CodexNameOneShot.configuration(for: request), timeout: timeout, registry: registry, clock: clock
             )
         }
 
@@ -194,14 +196,15 @@ import Testing
         await ProviderNameGeneratorTests.expectGone(try r.pid())
     }
 
+    // The timeout tests run on a `ManualClock` (#402): one that is never advanced can't end a run, so only the exit or
+    // the cancellation can (a wrong wait runs into the time limit); the timeout fires only when the test advances it.
+
     @Test(.timeLimit(.minutes(1)))
     func codexExitingMidTurnIsNilAtOnce() async throws {
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(try Self.recorded(through: #""method":"turn/started""#) + ["#exit 0"])
-        let start = ContinuousClock.now
-        #expect(await r.generate(timeout: .seconds(20)) == nil)
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(await r.generate(timeout: .seconds(20), clock: ManualClock()) == nil)
         await ProviderNameGeneratorTests.expectGone(try r.pid())
     }
 
@@ -210,9 +213,11 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(try Self.recorded(through: "@ID:turn/start@") + ["#hang"])
-        let start = ContinuousClock.now
-        #expect(await r.generate(timeout: .seconds(1)) == nil)
-        #expect(ContinuousClock.now - start < .seconds(8))
+        let clock = ManualClock()
+        async let name = r.generate(timeout: .seconds(1), clock: clock)
+        #expect(await waitFor { r.fake.stdinLines().contains { $0.contains("turn/start") } })
+        clock.advance(by: .seconds(1))
+        #expect(await name == nil)
         await ProviderNameGeneratorTests.expectGone(try r.pid())
         #expect(r.registry.live.isEmpty)
     }
@@ -222,9 +227,11 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(try Self.recorded(through: "#request thread/start") + ["#hang"])
-        let start = ContinuousClock.now
-        #expect(await r.generate(timeout: .seconds(1)) == nil)
-        #expect(ContinuousClock.now - start < .seconds(8))
+        let clock = ManualClock()
+        async let name = r.generate(timeout: .seconds(1), clock: clock)
+        #expect(await waitFor { r.fake.stdinLines().contains { $0.contains("thread/start") } })
+        clock.advance(by: .seconds(1))
+        #expect(await name == nil)
         await ProviderNameGeneratorTests.expectGone(try r.pid())
     }
 
@@ -233,12 +240,10 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(try Self.recorded(through: "@ID:turn/start@") + ["#hang"])
-        let start = ContinuousClock.now
-        let task = Task { await r.generate(timeout: .seconds(30)) }
-        #expect(try await r.fake.waitForStdinLine(containing: "turn/start") != nil)
+        let task = Task { await r.generate(timeout: .seconds(30), clock: ManualClock()) }
+        #expect(await waitFor { r.fake.stdinLines().contains { $0.contains("turn/start") } })
         task.cancel()
-        #expect(await task.value == nil)
-        #expect(ContinuousClock.now - start < .seconds(15))
+        #expect(await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() } == nil)
         await ProviderNameGeneratorTests.expectGone(try r.pid())
         #expect(r.registry.live.isEmpty)
     }

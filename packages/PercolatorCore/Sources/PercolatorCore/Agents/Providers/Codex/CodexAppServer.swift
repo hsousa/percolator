@@ -33,32 +33,35 @@ final class CodexAppServer: Sendable {
     private let reader = Mutex<Task<Void, Never>?>(nil)
     /// Set once the process's output ended (it exited or closed stdout), before its pending requests fail.
     private let ended = Mutex(false)
+    /// Set by `expire()`: `run`'s deadline passed.
+    private let expired = Mutex(false)
 
-    private init(process: ManagedProcess, timeout: Duration, onNotification: NotificationHook?) {
+    private init(process: ManagedProcess, timeout: Duration, clock: any Clock<Duration>, onNotification: NotificationHook?) {
         self.process = process
         self.timeout = timeout
         self.onNotification = onNotification
-        channel = ControlChannel(timeout: timeout)
+        channel = ControlChannel(timeout: timeout, clock: clock)
     }
 
     /// Starts the app-server from `configuration`, initializes it and runs `body` with it; nil when it can't start or
     /// doesn't answer `initialize` (the body then never runs). `deadline` (from the spawn): past it, every request fails
-    /// at once (`expire()`), so the body ends with what it read. The process is always gone when this returns.
+    /// at once (`expire()`), so the body ends with what it read. The process is always gone when this returns. `clock` times
+    /// the deadline and each request's timeout (tests drive it); the terminate grace stays on real time.
     static func run<T: Sendable>(
         _ configuration: ProcessConfiguration, timeout: Duration, deadline: Duration? = nil, registry: ProcessGroupRegistry,
-        onNotification: NotificationHook? = nil, _ body: (CodexAppServer) async -> T?
+        clock: any Clock<Duration> = ContinuousClock(), onNotification: NotificationHook? = nil, _ body: (CodexAppServer) async -> T?
     ) async -> T? {
         let expiry = Expiry()
         let watchdog = deadline.map { deadline in
             Task {
-                do { try await Task.sleep(for: deadline) } catch { return }
+                do { try await clock.sleep(for: deadline) } catch { return }
                 expiry.fired.withLock { $0 = true }
                 await expiry.server.withLock { $0 }?.expire()
             }
         }
         defer { watchdog?.cancel() }
         guard let server = await open(
-            configuration, timeout: timeout, registry: registry, onNotification: onNotification, expiry: expiry
+            configuration, timeout: timeout, registry: registry, clock: clock, onNotification: onNotification, expiry: expiry
         ) else { return nil }
         let result = await body(server)
         await server.close()
@@ -70,16 +73,16 @@ final class CodexAppServer: Sendable {
     static func open(
         _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, onNotification: NotificationHook? = nil
     ) async -> CodexAppServer? {
-        await open(configuration, timeout: timeout, registry: registry, onNotification: onNotification, expiry: nil)
+        await open(configuration, timeout: timeout, registry: registry, clock: ContinuousClock(), onNotification: onNotification, expiry: nil)
     }
 
     /// `open`, handing the server to `expiry` (`run`'s watchdog) before `initialize`, so a deadline covers it too.
     private static func open(
-        _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, onNotification: NotificationHook?,
-        expiry: Expiry?
+        _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration>,
+        onNotification: NotificationHook?, expiry: Expiry?
     ) async -> CodexAppServer? {
         guard !Task.isCancelled,
-              let server = await start(configuration, timeout: timeout, registry: registry, onNotification: onNotification)
+              let server = await start(configuration, timeout: timeout, registry: registry, clock: clock, onNotification: onNotification)
         else { return nil }
         if let expiry {
             expiry.server.withLock { $0 = server }
@@ -101,7 +104,8 @@ final class CodexAppServer: Sendable {
 
     /// Spawns the process and starts reading its output; nil when it can't be spawned.
     private static func start(
-        _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, onNotification: NotificationHook?
+        _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration>,
+        onNotification: NotificationHook?
     ) async -> CodexAppServer? {
         let process: ManagedProcess
         do {
@@ -110,7 +114,7 @@ final class CodexAppServer: Sendable {
             logger.info("Couldn't start \(configuration.executable.path, privacy: .public): \(String(describing: error), privacy: .public)")
             return nil
         }
-        let server = CodexAppServer(process: process, timeout: timeout, onNotification: onNotification)
+        let server = CodexAppServer(process: process, timeout: timeout, clock: clock, onNotification: onNotification)
         server.startReading()
         return server
     }
@@ -188,8 +192,12 @@ final class CodexAppServer: Sendable {
     /// Whether the process's output has ended (it exited): a request that failed after this failed because Codex went.
     var hasExited: Bool { ended.withLock { $0 } }
 
+    /// Whether `run`'s deadline passed (`expire()`).
+    var hasExpired: Bool { expired.withLock { $0 } }
+
     /// The deadline passed: every pending and later request fails at once (the process is left to `close()`).
     func expire() async {
+        expired.withLock { $0 = true }
         await channel.failAll("deadline passed")
     }
 

@@ -1,0 +1,1 @@
+INTERNAL: Codex naming, shell capture and command timeouts run on an injected clock, so their tests no longer judge elapsed wall time under load. (#402)

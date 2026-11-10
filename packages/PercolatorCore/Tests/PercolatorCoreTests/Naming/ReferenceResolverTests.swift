@@ -27,10 +27,10 @@ import Testing
             return url
         }
 
-        func resolver(timeout: Duration = .seconds(40)) -> ReferenceResolver {
+        func resolver(timeout: Duration = .seconds(40), clock: any Clock<Duration> = ContinuousClock()) -> ReferenceResolver {
             let path = bin.path + ":/usr/bin:/bin"
             let home = temp.url.path
-            return ReferenceResolver(environment: { ["PATH": path, "HOME": home] }, timeout: timeout)
+            return ReferenceResolver(runner: ProcessRunner(clock: clock), environment: { ["PATH": path, "HOME": home] }, timeout: timeout)
         }
 
         var marker: URL { temp.url.appending(path: "ran") }
@@ -79,10 +79,13 @@ import Testing
     func aSlowResolverTimesOutToNil() async throws {
         let r = try Rig()
         defer { r.temp.remove() }
-        let script = try r.script("sleep 30; echo late")
-        let started = ContinuousClock.now
-        #expect(await r.resolver(timeout: .milliseconds(500)).resolve([script.path], id: "1", in: r.workspace) == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        // Outlives the time limit: only the timeout, fired by advancing the clock, can end it in time (#402).
+        let script = try r.script("sleep 600; echo late")
+        let clock = ManualClock()
+        async let title = r.resolver(timeout: .milliseconds(500), clock: clock).resolve([script.path], id: "1", in: r.workspace)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(500))
+        #expect(await title == nil)
     }
 
     @Test func aNonZeroExitIsNilEvenWithOutput() async throws {

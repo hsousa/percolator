@@ -3,6 +3,8 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
+/// No test judges real elapsed time (#402): a kill or cancel that doesn't work lets the command finish normally (no
+/// `CommandTimedOut`/`CancellationError`) or outlive the time limit.
 @Suite(.timeLimit(.minutes(1))) struct ProcessRunnerTests {
     private func step(
         exited: Bool = false, drained: Bool = false, ownGroup: Bool, timedOut: Bool, result: Int32
@@ -57,13 +59,11 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func killsACommandThatOutlivesItsTimeout() async throws {
-        let start = ContinuousClock.now
         await #expect(throws: CommandTimedOut(timeout: .milliseconds(200))) {
             try await ProcessRunner().run(
                 URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], currentDirectory: nil, environment: nil, timeout: .milliseconds(200)
             )
         }
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     @Test func aCommandWithinItsTimeoutCompletes() async throws {
@@ -78,14 +78,12 @@ import Testing
     @Test(.timeLimit(.minutes(1)))
     func aTimeoutKillsAGrandchildHoldingThePipe() async throws {
         let marker = "31.\(Int.random(in: 100...999))"
-        let start = ContinuousClock.now
         await #expect(throws: CommandTimedOut(timeout: .seconds(1))) {
             try await ProcessRunner().run(
                 URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep \(marker) & wait"], currentDirectory: nil,
                 environment: nil, timeout: .seconds(1)
             )
         }
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
         var survivor = true
         for _ in 0..<20 {
             let found = try await ProcessRunner().run(
@@ -101,14 +99,12 @@ import Testing
     /// A grandchild that ignores SIGTERM still goes with the SIGKILL that follows.
     @Test(.timeLimit(.minutes(1)))
     func aTimeoutKillsAGrandchildThatIgnoresSIGTERM() async throws {
-        let start = ContinuousClock.now
         await #expect(throws: CommandTimedOut(timeout: .milliseconds(300))) {
             try await ProcessRunner().run(
-                URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "(trap '' TERM; sleep 30) & wait"], currentDirectory: nil,
+                URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "(trap '' TERM; sleep 600) & wait"], currentDirectory: nil,
                 environment: nil, timeout: .milliseconds(300)
             )
         }
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     /// The command itself exits at once and leaves a grandchild holding the pipe: the timeout must still take the
@@ -116,14 +112,12 @@ import Testing
     @Test(.timeLimit(.minutes(1)))
     func aTimeoutKillsAGrandchildWhoseParentAlreadyExited() async throws {
         let marker = "32.\(Int.random(in: 100...999))"
-        let start = ContinuousClock.now
         await #expect(throws: CommandTimedOut(timeout: .seconds(1))) {
             try await ProcessRunner().run(
                 URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep \(marker) &"], currentDirectory: nil,
                 environment: nil, timeout: .seconds(1)
             )
         }
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
         let gone = await Self.eventuallyGone("sleep \(marker)")
         #expect(gone)
     }
@@ -143,7 +137,6 @@ import Testing
     @Test(.timeLimit(.minutes(1)))
     func cancellingTheTaskKillsTheCommandAndItsGroup() async throws {
         let marker = "33.\(Int.random(in: 100...999))"
-        let start = ContinuousClock.now
         let task = Task {
             try await ProcessRunner().run(
                 URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep \(marker) & wait"], currentDirectory: nil,
@@ -153,7 +146,6 @@ import Testing
         try await Task.sleep(for: .milliseconds(500))
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
         let gone = await Self.eventuallyGone("sleep \(marker)")
         #expect(gone)
     }
@@ -161,7 +153,6 @@ import Testing
     /// A task cancelled before the command starts never runs it to completion.
     @Test(.timeLimit(.minutes(1)))
     func aTaskCancelledBeforeTheRunDoesNotWaitForTheCommand() async throws {
-        let start = ContinuousClock.now
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await ProcessRunner().run(
@@ -169,7 +160,6 @@ import Testing
             )
         }
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     /// A command that finishes on its own is a normal result even though cancellation support is installed.

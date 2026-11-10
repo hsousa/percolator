@@ -55,11 +55,11 @@ enum CodexNameOneShot {
     }
 
     /// One launch. Nil on a spawn or `initialize` failure, an error answer, a turn that didn't complete, an unusable
-    /// answer, Codex exiting, the timeout or cancellation.
+    /// answer, Codex exiting, the timeout or cancellation. `clock` times `timeout` (tests drive it).
     static func generate(
-        _ request: NameRequest, configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry
+        _ request: NameRequest, configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry,
+        clock: any Clock<Duration> = ContinuousClock()
     ) async -> GeneratedName? {
-        let deadline = ContinuousClock.now + timeout
         let turn = Mutex(Turn())
         let hook: CodexAppServer.NotificationHook = { method, params in
             switch method {
@@ -74,7 +74,7 @@ enum CodexNameOneShot {
             }
         }
         let answer = await CodexAppServer.run(
-            configuration, timeout: timeout, deadline: timeout, registry: registry, onNotification: hook
+            configuration, timeout: timeout, deadline: timeout, registry: registry, clock: clock, onNotification: hook
         ) { server -> String? in
             guard let started = await server.request(CodexWire.threadStart, params: threadStartParams(request)),
                   let threadID = started["thread"]?["id"]?.stringValue
@@ -90,7 +90,7 @@ enum CodexNameOneShot {
                     if case let .ended(answer) = outcome(turn.withLock { $0 }) { return answer }
                     return nil
                 }
-                guard ContinuousClock.now < deadline else { return nil }
+                guard !server.hasExpired else { return nil }
                 do { try await Task.sleep(for: pollInterval) } catch { return nil }
             }
         }

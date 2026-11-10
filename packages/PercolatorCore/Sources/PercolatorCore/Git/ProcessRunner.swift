@@ -49,7 +49,16 @@ public struct CommandInputUnsupported: Error, Sendable, Equatable {}
 /// can block forever on a cooperative-pool thread even after the child has exited. The
 /// blocking pipe reads run on GCD threads so concurrent commands can't starve the pool.
 public struct ProcessRunner: CommandRunning {
-    public init() {}
+    /// Times a run's `timeout` (tests drive it); the SIGTERM-to-SIGKILL grace stays on real time.
+    let clock: any Clock<Duration>
+
+    public init() {
+        clock = ContinuousClock()
+    }
+
+    init(clock: any Clock<Duration>) {
+        self.clock = clock
+    }
 
     public func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
@@ -124,9 +133,10 @@ public struct ProcessRunner: CommandRunning {
                 guard signalled, (try? await Task.sleep(for: Self.killGrace)) != nil else { return }
             }
         }
+        let clock = clock
         let watchdog = timeout.map { timeout in
             Task {
-                guard (try? await Task.sleep(for: timeout)) != nil else { return }
+                guard (try? await clock.sleep(for: timeout)) != nil else { return }
                 await terminate(timedOut: true)
             }
         }

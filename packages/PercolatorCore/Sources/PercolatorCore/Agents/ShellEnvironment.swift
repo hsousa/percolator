@@ -35,15 +35,19 @@ actor ShellEnvironment {
     private let maxAge: Duration
     private let retryAfter: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
+    /// Times `timeout` (tests drive it).
+    private let clock: any Clock<Duration>
     private var cached: Capture?
     private var inFlight: Task<Capture, Never>?
 
     init(
         shell: String = ShellEnvironment.loginShell(), timeout: Duration = .seconds(10),
         startupFiles: [URL] = ShellEnvironment.defaultStartupFiles(), maxAge: Duration = .seconds(3600),
-        retryAfter: Duration = .seconds(30), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+        retryAfter: Duration = .seconds(30), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.shell = shell
+        self.clock = clock
         self.timeout = timeout
         self.startupFiles = startupFiles
         self.maxAge = maxAge
@@ -112,7 +116,7 @@ actor ShellEnvironment {
         // Race the whole capture against the deadline: a descendant that outlives the process group kill (a daemonizing
         // helper started by an rc file) keeps the pipe open, so the output stream alone may never end. The reader stops at
         // the marker line, so such a descendant can't discard a capture the shell already printed.
-        let timeout = self.timeout
+        let timeout = self.timeout, clock = self.clock
         let captured = await withTaskGroup(of: String?.self) { group in
             group.addTask {
                 var encoded: String?
@@ -126,7 +130,7 @@ actor ShellEnvironment {
                 return encoded
             }
             group.addTask {
-                try? await Task.sleep(for: timeout)
+                try? await clock.sleep(for: timeout)
                 return nil
             }
             let first = await group.next() ?? nil

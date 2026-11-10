@@ -1,4 +1,4 @@
-# Notifications (#177, spec `docs/superpowers/specs/2026-11-04-host-notifications-design.md`)
+# Notifications (#177)
 
 Daemon decides host notifications; wire models in `PercolatorProtocol/Notifications.swift`.
 

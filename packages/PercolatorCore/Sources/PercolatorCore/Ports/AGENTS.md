@@ -1,4 +1,4 @@
-# Ports (#257, spec `docs/superpowers/specs/2026-11-03-session-dev-servers-design.md`)
+# Ports (#257)
 
 Session dev server discovery; wire models in `PercolatorProtocol/Ports.swift`.
 

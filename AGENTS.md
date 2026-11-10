@@ -11,6 +11,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 - Audience = agents only; no human reads these. Max density: facts, ids, invariants, numbers, rationale only when it prevents a wrong change. No prose padding, markdown decoration, intros, recaps, tutorials, history/changelog narration.
 - Keep root short (always loaded, cost paid every turn). Area notes go in the AGENTS.md of the dir that owns the code; create one if absent. Root holds only cross-cutting rules + the index below.
 - Nested AGENTS.md are auto-loaded by Claude Code only via a sibling `CLAUDE.md` containing exactly `@AGENTS.md` (nothing else). Never put content in CLAUDE.md. Create the stub with each new AGENTS.md; inside a SwiftPM target's sources also list both in that target's `exclude:` (else "unhandled files" warning).
+- Size budget (#382): each AGENTS.md ≤ 20 KB, all together ≤ 250 KB; `AgentsDocSizeGuardTests` (Protocol tests) fails past either. Write invariants and "a new X needs: …" checklists only; delete what code, types or tests already say. Over budget = cut, never raise the limit.
 - Update the owning file in the same change that alters the documented behavior. Delete notes made false; don't append contradictions.
 - Index (read the one for the dir you touch):
   - `apps/mac/` Mac app, menu bar helper, hosts/remote/settings/sidebar UI, UI tests harness

@@ -1,7 +1,5 @@
 # LinkPreviews (daemon `link.preview`, #228)
 
-Spec: `docs/superpowers/specs/2026-11-02-link-previews-design.md`.
-
 - Wire (protocol 43): `link.preview` `LinkPreviewParams{url}` → `linkPreview` result (`LinkPreview`). Errors: `invalidRequest` (bad URL), `previewUnavailable` (anything else). Paired remote devices allowed (not on `DaemonServer` deny-list; `RemoteLinkPreviewTests`): host answers with its own `gh` login.
 - `LinkPreviewURL.normalized`: http/https, host present, no userinfo, ≤2048 bytes; lowercases scheme+host, drops fragment, keeps path+query. Result = cache key = URL handed to providers; the answer's `LinkPreview.url` is reset to the caller's raw string (cache hit or lookup, per waiter).
 - `LinkPreviewService` (actor; built in `Daemon.swift`, injected as `RequestHandler(linkPreviews:)`, nil → `previewUnavailable`): providers in order; nil = not mine → next; a throw ends the lookup (no fall-through); all nil → `previewUnavailable`.

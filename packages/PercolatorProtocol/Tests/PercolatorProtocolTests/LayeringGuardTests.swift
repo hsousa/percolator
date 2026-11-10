@@ -40,9 +40,14 @@ import Testing
     /// Module names the import parser collects besides `Percolator*`.
     static let otherGuardedModules: Set<String> = ["Slots"]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
-    /// The app's own module in each configuration (`@testable import Percolator_Dev` in the unit tests), and the menu
-    /// bar helper's (#110).
-    static let appModuleNames: Set<String> = ["Percolator", "Percolator_Dev", "Percolator_Menu", "Percolator_Dev_Menu"]
+    /// Client apps (`apps/<name>`, ADR 0002) held to `allowedAppImports`, each with its own module names, which excuse
+    /// only themselves. Mac: the app in each configuration (`@testable import Percolator_Dev` in the unit tests) and the
+    /// menu bar helper (#110). iOS: none until its scaffold (#430) adds them.
+    static let appModuleNames: [String: Set<String>] = [
+        "mac": ["Percolator", "Percolator_Dev", "Percolator_Menu", "Percolator_Dev_Menu"],
+        "ios": [],
+    ]
+    static let apps = ["ios", "mac"]
 
     static let accessModifiers: Set<Substring> = ["public", "internal", "package", "private", "fileprivate"]
     static let importKinds: Set<Substring> = ["struct", "class", "enum", "protocol", "func", "var", "let", "typealias"]
@@ -325,15 +330,30 @@ import Testing
         }
     }
 
-    @Test func appSourcesAndTestsNeverImportCore() throws {
-        let app = Self.repo.appending(path: "apps/mac")
-        let files = Self.swiftFiles(under: app)
-        #expect(!files.isEmpty, "apps/mac has no Swift files")
+    /// Every Swift file under `apps/<app>` (sources, tests, UI tests, extensions). An app with a `project.yml` must have
+    /// Swift files (else the walk passes silently); one without (iOS before #430) must have none.
+    @Test(arguments: LayeringGuardTests.apps)
+    func appSourcesAndTestsNeverImportCore(app: String) throws {
+        let dir = Self.repo.appending(path: "apps/\(app)")
+        #expect(FileManager.default.fileExists(atPath: dir.path), "apps/\(app) is missing")
+        let hasProject = FileManager.default.fileExists(atPath: dir.appending(path: "project.yml").path)
+        let files = Self.swiftFiles(under: dir)
+        #expect(hasProject ? !files.isEmpty : files.isEmpty, "apps/\(app): project.yml \(hasProject), \(files.count) Swift files")
         for file in files {
-            let imported = Self.importedModules(in: try String(contentsOf: file, encoding: .utf8))
-            let extra = imported.subtracting(Self.allowedAppImports).subtracting(Self.appModuleNames)
+            let extra = Self.disallowedAppImports(in: try String(contentsOf: file, encoding: .utf8), app: app)
             #expect(extra.isEmpty, "\(file.lastPathComponent) imports \(extra.sorted())")
         }
+    }
+
+    static func disallowedAppImports(in source: String, app: String) -> Set<String> {
+        importedModules(in: source).subtracting(allowedAppImports).subtracting(appModuleNames[app] ?? [])
+    }
+
+    /// The iOS app (ADR 0002) gets the Mac app's rule: never Core, Slots, or the Core-package tool kits; the Mac
+    /// app's module names don't excuse it.
+    @Test func iosAppRuleRejectsCoreSlotsAndMacModules() {
+        let source = "import PercolatorUI\nimport PercolatorCore\nimport Slots\nimport PercolatorMCPKit\nimport Percolator_Dev\n"
+        #expect(Self.disallowedAppImports(in: source, app: "ios") == ["PercolatorCore", "Slots", "PercolatorMCPKit", "Percolator_Dev"])
     }
 
     /// The menu bar helper (#110) is held to the app's rule: its sources and `Shared` are walked, and its module names
@@ -344,21 +364,40 @@ import Testing
         #expect(files.contains { $0.contains("/apps/mac/MenuBar/") }, "no menu bar helper sources were walked")
         #expect(files.contains { $0.contains("/apps/mac/Shared/") }, "no shared sources were walked")
         let source = "import PercolatorClient\nimport Percolator_Dev_Menu\nimport PercolatorCore\n"
-        let extra = Self.importedModules(in: source).subtracting(Self.allowedAppImports).subtracting(Self.appModuleNames)
-        #expect(extra == ["PercolatorCore"])
+        #expect(Self.disallowedAppImports(in: source, app: "mac") == ["PercolatorCore"])
     }
 
-    @Test func appProjectDependsOnlyOnAllowedPackages() throws {
-        let manifest = Self.repo.appending(path: "apps/mac/project.yml")
-        #expect(FileManager.default.fileExists(atPath: manifest.path), "apps/mac/project.yml is missing")
-        let text = try String(contentsOf: manifest, encoding: .utf8)
+    static func projectPackages(in manifest: String) -> Set<String> {
         var found: Set<String> = []
-        for line in text.split(separator: "\n") where line.contains("path: ../../packages/") {
+        for line in manifest.split(separator: "\n") where line.contains("path: ../../packages/") {
             if let range = line.range(of: "packages/") {
                 found.insert(String(line[range.upperBound...].prefix { $0.isLetter || $0.isNumber }))
             }
         }
-        #expect(found.subtracting(Self.allowedAppImports).isEmpty, "project.yml references \(found.sorted())")
-        #expect(!found.contains("PercolatorCore"))
+        return found
+    }
+
+    /// The Mac project must exist; iOS's is checked once its scaffold (#430) adds it (the walk above ties its Swift
+    /// files to it).
+    @Test(arguments: LayeringGuardTests.apps)
+    func appProjectDependsOnlyOnAllowedPackages(app: String) throws {
+        let manifest = Self.repo.appending(path: "apps/\(app)/project.yml")
+        let exists = FileManager.default.fileExists(atPath: manifest.path)
+        #expect(exists || app != "mac", "apps/\(app)/project.yml is missing")
+        guard exists else { return }
+        let found = Self.projectPackages(in: try String(contentsOf: manifest, encoding: .utf8))
+        #expect(found.subtracting(Self.allowedAppImports).isEmpty, "apps/\(app)/project.yml references \(found.sorted())")
+    }
+
+    @Test func projectParserCatchesCoreAndSlots() {
+        let manifest = """
+            PercolatorUI:
+              path: ../../packages/PercolatorUI
+            PercolatorCore:
+              path: ../../packages/PercolatorCore
+            PercolatorSlots:
+              path: ../../packages/PercolatorSlots
+        """
+        #expect(Self.projectPackages(in: manifest).subtracting(Self.allowedAppImports) == ["PercolatorCore", "PercolatorSlots"])
     }
 }

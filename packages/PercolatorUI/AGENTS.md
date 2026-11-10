@@ -1,11 +1,12 @@
 # PercolatorUI
 
-Tokens + components iOS reuses. Deps: Client only; third-party allowed here only (SwiftTerm, MarkdownView, tree-sitter). Never import Core. UI-test ids/suites: `apps/mac/UITests`, harness `apps/mac/AGENTS.md`. In-process SwiftUI hosting builds no a11y tree: ids/structure need a Mac UI test. No `.xcstrings` here: `String(localized:bundle: #bundle)`.
+Tokens + components both apps use (ADR 0002). Deps: Client only; third-party allowed here only (SwiftTerm, MarkdownView, tree-sitter). Never import Core. UI-test ids/suites: `apps/mac/UITests`, harness `apps/mac/AGENTS.md`. In-process SwiftUI hosting builds no a11y tree: ids/structure need an app UI test. No `.xcstrings` here: `String(localized:bundle: #bundle)`.
 
 ## Rules
 - Widths from `ContentWidth` + `.contentColumn(_:)`, never literals. `RowHeightEstimator` clamps to `ContentWidth.conversation`: changing the token moves transcript + estimator.
 - Motion: every interactive show/hide/expand/resize animates via `Motion.toggle(reduceMotion:)` (`@Environment(\.accessibilityReduceMotion)`, `.transition` on what appears); never a bare state flip. Same change as the UI flow. Use a plain `Button` header, not `DisclosureGroup` (XCUITest can't toggle it). A region below the transcript that grows must keep the transcript end in view (`TodoStripUITests`).
-- Pure presentation/rules types (AppKit-free, tested without views); view code only draws. Time: inject `any Clock<Duration>` (root AGENTS.md ManualClock).
+- UIKit twins: plain SwiftUI views build for both platforms; every AppKit-backed view (NSView, `NSViewRepresentable`, NSTableView/NSTextView host) either has an `#if os(iOS)` twin beside its `#if os(macOS)` file (transcript = UICollectionView, composer = UITextView) or is wrapped in `#if os(macOS)`. Twins share one logic layer: behavior changes go there with package tests, never into one host.
+- Pure presentation/rules types (no AppKit/UIKit, tested without views); view code only draws. Time: inject `any Clock<Duration>` (root AGENTS.md ManualClock).
 - Icon-only buttons: `.help` + `.accessibilityLabel`. Row/control ids are set inside the view, host never adds them. Never `.accessibilityIdentifier` on an NSViewRepresentable that wraps a scroll view (tags both: two matches).
 - Strings naming the provider: `ProviderDisplay.name(for:)`/`home(for:)`, never "Claude" literal.
 

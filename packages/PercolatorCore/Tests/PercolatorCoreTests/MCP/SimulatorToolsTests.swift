@@ -31,8 +31,8 @@ import PercolatorProtocol
         let harness = MCPHarness(context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         let names = tools.compactMap { $0["name"]?.stringValue }
-        #expect(names == MCPServerTests.browserToolNames + Self.simulatorToolNames)
-        #expect(Set(names).count == MCPServerTests.browserToolNames.count + Self.simulatorToolNames.count)
+        #expect(names == MCPServerTests.browserToolNames + Self.simulatorToolNames + WorkspaceToolsTests.workspaceToolNames)
+        #expect(Set(names).count == MCPServerTests.browserToolNames.count + Self.simulatorToolNames.count + WorkspaceToolsTests.workspaceToolNames.count)
         for tool in tools {
             let name = tool["name"]?.stringValue ?? "?"
             #expect((tool["description"]?.stringValue ?? "").count > 40, "\(name)")
@@ -65,7 +65,7 @@ import PercolatorProtocol
 
     @Test func theRegistriesComposeWithoutDuplicates() {
         #expect(ToolRegistry.simulator().tools.map(\.name) == Self.simulatorToolNames)
-        #expect(ToolRegistry.all().tools.count == ToolRegistry.browser().tools.count + ToolRegistry.simulator().tools.count)
+        #expect(ToolRegistry.all().tools.count == ToolRegistry.browser().tools.count + ToolRegistry.simulator().tools.count + ToolRegistry.workspace().tools.count)
         #expect(MCPLaunch.registry.tools.map(\.name) == ToolRegistry.all().tools.map(\.name))
     }
 
@@ -301,7 +301,7 @@ import PercolatorProtocol
         let context = await Self.context()
         let harness = MCPHarness(context: context)
         #expect(await harness.callTool(id: 1, "simulator_open", arguments: #"{"udid": "BBBB-2"}"#).text
-            == "Opened BBBB-2 iPhone 17 (iOS 27.0) Shutdown, shown in this session's simulator tab.")
+            == "Opened BBBB-2 iPhone 17 (iOS 27.0) Shutdown, shown in this session's simulator tab (simulator:sim-BBBB-2).")
         #expect(await harness.callTool(id: 2, "simulator_close", arguments: #"{"udid": "BBBB-2"}"#).text == "Shut down BBBB-2.")
         #expect(await harness.callTool(id: 3, "simulator_type", arguments: #"{"text": "hi", "keys": ["return", "tab"]}"#).text
             == "Typed 2 characters and pressed return, tab on AAAA-1.")

@@ -81,8 +81,22 @@ public struct MCPServer: Sendable {
             "protocolVersion": .string(version),
             "capabilities": .object(["tools": .object(["listChanged": .bool(false)])]),
             "serverInfo": .object(["name": .string(Self.serverName), "version": .string(Self.serverVersion)]),
+            "instructions": .string(Self.instructions),
         ])
     }
+
+    /// `InitializeResult.instructions` (#67, ADR 0001): workspace etiquette for every client that reads it (Claude
+    /// Code puts it in the system prompt). The launch hint (`McpServerLaunch.toolsHint`) names the tools and doesn't
+    /// repeat this.
+    public static let instructions = """
+        These tools reach only the Percolator session you run in: its tabs, regions and terminals, never another \
+        session's. When the person should look at something you opened or changed (a diff, a page, a terminal, a \
+        simulator), reveal it (the open tools do by default; workspace_reveal otherwise): that selects the tab without \
+        taking their keyboard focus. Don't close, move or resize tabs the person is using without a reason, and never \
+        close a terminal that runs something they need. Agent and tasks tabs, and a terminal running an agent's \
+        hand-off, can't be closed or moved. \
+        workspace_layout lists the tabs with the references the other tools take.
+        """
 
     private func callTool(_ params: JSONValue?) async -> Result<JSONValue, RPCError> {
         guard let name = params?["name"]?.stringValue else {

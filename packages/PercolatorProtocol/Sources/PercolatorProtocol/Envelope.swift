@@ -35,6 +35,8 @@ public enum Request: Sendable, Equatable {
     /// `link.preview`: resolve a URL to a preview card; answered with `.linkPreview`. Added in 43 (#228).
     case linkPreview(LinkPreviewParams)
     case layoutApply(LayoutApplyParams)
+    /// `layout.reveal`: show one open tab (un-collapsing its region) and push `layout.revealed`; answered `.session`. Added in 81 (#67).
+    case layoutReveal(LayoutRevealParams)
     case sessionMarkSeen(SessionTarget)
     /// `browser.open`: open (or reuse) a browser tab in a session; answered `.browserTab`. Added in 46 (#255).
     case browserOpen(BrowserOpenParams)
@@ -211,6 +213,7 @@ public enum Request: Sendable, Equatable {
         case .projectIconCandidates: "project.iconCandidates"
         case .linkPreview: "link.preview"
         case .layoutApply: "layout.apply"
+        case .layoutReveal: "layout.reveal"
         case .sessionMarkSeen: "session.markSeen"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
@@ -345,6 +348,7 @@ public enum Request: Sendable, Equatable {
         case .projectIconCandidates(let params): try container.encode(params, forKey: key)
         case .linkPreview(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
+        case .layoutReveal(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
         case .browserOpen(let params): try container.encode(params, forKey: key)
         case .browserSetAppearance(let params): try container.encode(params, forKey: key)
@@ -460,6 +464,7 @@ public enum Request: Sendable, Equatable {
         case "project.iconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidatesParams.self, forKey: key))
         case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
+        case "layout.reveal": .layoutReveal(try container.decode(LayoutRevealParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
         case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))
         case "browser.setAppearance": .browserSetAppearance(try container.decode(BrowserSetAppearanceParams.self, forKey: key))
@@ -846,6 +851,8 @@ public enum Event: Sendable, Equatable {
     case browserApprovalRequested(BrowserApprovalRequest)
     /// The approval with this request id was answered, cancelled or timed out; clients drop it. Added in 77 (#321).
     case browserApprovalResolved(String)
+    /// A tab of a session was revealed (`layout.reveal`): windows showing the session select it. Carries no state. Added in 81 (#67).
+    case layoutRevealed(LayoutRevealParams)
 
     public var name: String {
         switch self {
@@ -873,6 +880,7 @@ public enum Event: Sendable, Equatable {
         case .browserViewer: "browser.viewer"
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
+        case .layoutRevealed: "layout.revealed"
         }
     }
 
@@ -903,6 +911,7 @@ public enum Event: Sendable, Equatable {
         case .browserViewer(let event): try container.encode(event, forKey: key)
         case .browserApprovalRequested(let request): try container.encode(request, forKey: key)
         case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
+        case .layoutRevealed(let params): try container.encode(params, forKey: key)
         }
     }
 
@@ -932,6 +941,7 @@ public enum Event: Sendable, Equatable {
         case "browser.viewer": .browserViewer(try container.decode(BrowserViewerEvent.self, forKey: key))
         case "browser.approval": .browserApprovalRequested(try container.decode(BrowserApprovalRequest.self, forKey: key))
         case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))
+        case "layout.revealed": .layoutRevealed(try container.decode(LayoutRevealParams.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

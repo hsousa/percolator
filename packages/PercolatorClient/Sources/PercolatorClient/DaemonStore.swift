@@ -172,6 +172,8 @@ public final class DaemonStore {
     @ObservationIgnored var topicHolds: [SessionID: Int] = [:]
     /// `browser.viewer` streams per tab (#323, `DaemonStore+Browser.swift`; internal for that extension). Not observed.
     @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: AsyncStream<BrowserViewerKind>.Continuation]] = [:]
+    /// `layout.revealed` streams (#67, `DaemonStore+LayoutReveal.swift`). Not observed, not state.
+    @ObservationIgnored var layoutRevealStreams: [UUID: AsyncStream<LayoutRevealParams>.Continuation] = [:]
     /// Each session's topic requests in flight, chained so they reach the daemon in order.
     @ObservationIgnored var topicTails: [SessionID: Task<Void, Never>] = [:]
     /// False for a daemon that gates no stream on a topic (This Mac's): holds are counted, nothing is sent.
@@ -533,6 +535,7 @@ public final class DaemonStore {
         case .hostSettingsUpdated(let settings): hostSettings = settings
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)
+        case .layoutRevealed(let reveal): deliverLayoutReveal(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the

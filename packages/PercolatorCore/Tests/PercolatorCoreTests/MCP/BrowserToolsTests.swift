@@ -25,14 +25,14 @@ import PercolatorProtocol
         let tabs = try #require(await rig.f.store.session(rig.mine.id)?.browserTabs)
         let tab = try #require(tabs.first)
         #expect(tabs.count == 1)
-        #expect(opened.text == "Opened \(tab.id) https://example.com/")
+        #expect(opened.text == "Opened browser:\(tab.id.local) https://example.com/")
         #expect(await rig.f.store.session(rig.mine.id)?.layout?.region(of: .browser(tab.id)) == .main)
 
         let listed = await harness.callTool(id: 2, "browser_list")
-        #expect(listed.text == "\(tab.id) https://example.com/")
+        #expect(listed.text == "browser:\(tab.id.local) https://example.com/")
 
-        let closed = await harness.callTool(id: 3, "browser_close", arguments: #"{"tab": "\#(tab.id)"}"#)
-        #expect(closed.text == "Closed \(tab.id)")
+        let closed = await harness.callTool(id: 3, "workspace_close", arguments: #"{"tab": "browser:\#(tab.id.local)"}"#)
+        #expect(closed.text == "Closed browser:\(tab.id.local).")
         #expect(closed.isError == false)
         #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.isEmpty ?? true)
         #expect(await harness.callTool(id: 4, "browser_list").text == "No browser tabs are open in this session.")
@@ -58,7 +58,7 @@ import PercolatorProtocol
         defer { Task { await rig.teardown() } }
         let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
         let harness = Self.harness(rig, token: token, session: rig.mine.id)
-        let result = await harness.callTool(id: 1, "browser_close", arguments: #"{"tab": "\#(ManagerFixture.host.rawValue):nope"}"#)
+        let result = await harness.callTool(id: 1, "workspace_close", arguments: #"{"tab": "browser:\#(ManagerFixture.host.rawValue):nope"}"#)
         #expect(result.isError == true)
         #expect(!(result.text ?? "").isEmpty)
         await harness.finish()
@@ -98,8 +98,8 @@ import PercolatorProtocol
         defer { temp.remove() }
         let session = SessionID(host: ManagerFixture.host, local: "s")
         let harness = MCPHarness(context: DaemonSession(socket: temp.url.appending(path: "missing.sock"), token: "t", sessionID: session))
-        for (id, tool) in [(1, "browser_list"), (2, "browser_open"), (3, "browser_close")] {
-            let arguments = tool == "browser_open" ? #"{"url": "https://example.com/"}"# : tool == "browser_close" ? #"{"tab": "mac:a"}"# : "{}"
+        for (id, tool) in [(1, "browser_list"), (2, "browser_open"), (3, "workspace_close")] {
+            let arguments = tool == "browser_open" ? #"{"url": "https://example.com/"}"# : tool == "workspace_close" ? #"{"tab": "browser:a"}"# : "{}"
             let result = await harness.callTool(id: id, tool, arguments: arguments)
             #expect(result.isError == true)
             #expect(result.text?.contains("daemon unreachable") == true, "\(result.text ?? "")")
@@ -270,9 +270,9 @@ import PercolatorProtocol
 
         let faults = Faults(failures: 1, forwardsFirst: true)
         let harness = MCPHarness(context: Self.faultySession(rig, token: token, faults: faults))
-        let closed = await harness.callTool(id: 1, "browser_close", arguments: #"{"tab": "\#(tab.id)"}"#)
+        let closed = await harness.callTool(id: 1, "workspace_close", arguments: #"{"tab": "browser:\#(tab.id.local)"}"#)
         #expect(closed.isError == false, "\(closed.text ?? "")")
-        #expect(closed.text == "Closed \(tab.id)")
+        #expect(closed.text?.hasPrefix("Closed browser:\(tab.id.local)") == true, "\(closed.text ?? "")")
         #expect(faults.forwardedCount == 1)
         #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.isEmpty ?? true)
         await harness.finish()

@@ -55,9 +55,45 @@ import Testing
         let list = ToolSummary(Self.tool("mcp__percolator__browser_list", [:]))
         #expect(list.symbol == "globe")
         #expect(list.title == "Listed tabs")
+        // Gone since #67 (workspace_close closes tabs): no longer one of ours.
         let close = ToolSummary(Self.tool("mcp__percolator__browser_close", ["tab": .string("b1")]))
-        #expect(close.symbol == "globe")
-        #expect(close.title == "Closed tab")
+        #expect(close.symbol == "wrench.and.screwdriver")
+        #expect(close.title == "mcp__percolator__browser_close")
+    }
+
+    // MARK: Percolator workspace tools (#67)
+
+    static let workspaceTitles: [(String, [String: JSONValue], String)] = [
+        ("workspace_layout", [:], "Read workspace"),
+        ("workspace_open", ["kind": .string("diff")], "Opened diff"),
+        ("workspace_open", ["kind": .string("terminal"), "preset": .string("dev")], "Opened terminal"),
+        ("workspace_open", [:], "Opened tab"),
+        ("workspace_close", ["tab": .string("terminal:t1")], "Closed terminal:t1"),
+        ("workspace_close", [:], "Closed tab"),
+        ("workspace_move", ["tab": .string("files"), "region": .string("side")], "Moved files to side"),
+        ("workspace_move", ["tab": .string("files")], "Moved files"),
+        ("workspace_reveal", ["tab": .string("browser:b1")], "Showed browser:b1"),
+        ("workspace_region", ["region": .string("bottom"), "collapsed": .bool(true)], "Collapsed bottom"),
+        ("workspace_region", ["region": .string("side"), "collapsed": .bool(false)], "Showed side"),
+        ("workspace_region", ["region": .string("side"), "fraction": .number(0.4)], "Resized side"),
+        ("workspace_region", [:], "Changed region"),
+    ]
+
+    @Test func workspaceToolsGetLayoutTitlesFromClaudeAndCodex() {
+        for (name, input, title) in Self.workspaceTitles {
+            let claude = ToolSummary(Self.tool("mcp__percolator__\(name)", input, result: "ok"))
+            #expect(claude.symbol == "rectangle.split.3x1", "\(name)")
+            #expect(claude.title == title, "\(name)")
+            #expect(claude.trailing == nil, "\(name)")
+            let codex = Self.codex(name, arguments: .object(input))
+            #expect(codex.symbol == "rectangle.split.3x1", "\(name)")
+            #expect(codex.title == title, "\(name)")
+        }
+        let failed = ToolSummary(Self.tool("mcp__percolator__workspace_close", ["tab": .string("agent:a1")], result: "no", error: true))
+        #expect(failed.trailing == "failed")
+        let hostile = ToolSummary(Self.tool("mcp__percolator__workspace_close", ["tab": .string("x\ny" + String(repeating: "z", count: 100))]))
+        #expect(!hostile.title.contains("\n") && hostile.title.count <= "Closed ".count + 20, "\(hostile.title)")
+        #expect(ToolSummary(Self.tool("mcp__percolator__workspace_teleport", [:])).title == "mcp__percolator__workspace_teleport")
     }
 
     @Test func codexBrowserToolsGetTheSameLabels() {
@@ -71,8 +107,6 @@ import Testing
         #expect(open.title == "Opened example.com")
         #expect(codex("browser_open", ["url": .string("http://localhost:3000/x")]).title == "Opened localhost:3000")
         #expect(codex("browser_list").title == "Listed tabs")
-        #expect(codex("browser_close").title == "Closed tab")
-        #expect(codex("browser_close").symbol == "globe")
     }
 
     @Test func aBrowserOpenLabelKeepsThePortOnlyWhenThereIsOne() {
@@ -222,7 +256,6 @@ import Testing
         ("browser_back", ["tab": .string("mac:b1")], "Went back"),
         ("browser_forward", ["tab": .string("mac:b1")], "Went forward"),
         ("browser_screenshot", ["tab": .string("mac:b1")], "Took screenshot"),
-        ("browser_close", ["tab": .string("mac:b1")], "Closed tab"),
     ]
 
     static func codex(_ name: String, server: String = "percolator", arguments: JSONValue? = nil) -> ToolSummary {

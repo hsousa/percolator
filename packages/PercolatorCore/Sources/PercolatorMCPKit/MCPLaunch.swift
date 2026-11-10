@@ -7,7 +7,10 @@ public enum MCPLaunch {
     public static let tokenVariable = "PERCOLATOR_MCP_TOKEN"
     /// The session id, wire form `host:local`.
     public static let sessionVariable = "PERCOLATOR_MCP_SESSION"
-    /// The tools `percolator-mcp` serves (browser + simulator).
+    /// The agent the server was launched for, wire form `host:local` (#67: marks its own tab, picks its tasks tab).
+    /// Optional: missing or malformed = unknown.
+    public static let agentVariable = "PERCOLATOR_MCP_AGENT"
+    /// The tools `percolator-mcp` serves (browser, simulator, workspace).
     public static var registry: ToolRegistry { .all() }
 
     /// A `DaemonSession` for a complete environment. Otherwise the problem is logged once and every tool call fails
@@ -19,7 +22,8 @@ public enum MCPLaunch {
             problem = "Percolator tools aren't configured: \(missing.joined(separator: ", ")) not set"
         } else if let socket = environment[socketVariable], let token = environment[tokenVariable],
                   let session = environment[sessionVariable].flatMap(SessionID.init(string:)) {
-            return DaemonSession(socket: URL(fileURLWithPath: socket), token: token, sessionID: session)
+            let agent = environment[agentVariable].flatMap(AgentID.init(string:))
+            return DaemonSession(socket: URL(fileURLWithPath: socket), token: token, sessionID: session, agentID: agent)
         } else {
             problem = "Percolator tools aren't configured: \(sessionVariable) is not a session id"
         }
@@ -34,14 +38,20 @@ struct UnavailableContext: ToolContext {
 
     func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab { throw ToolError(message) }
     func browserTabs() async throws -> [BrowserTab] { throw ToolError(message) }
-    func closeBrowser(tab: BrowserTabID) async throws { throw ToolError(message) }
+    var agentID: AgentID? { nil }
+    func session() async throws -> Session { throw ToolError(message) }
+    func applyLayout(_ ops: [LayoutOp]) async throws -> Session { throw ToolError(message) }
+    func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws { throw ToolError(message) }
+    func reveal(_ surface: Surface) async throws { throw ToolError(message) }
+    func openTerminal(preset: String?) async throws -> TerminalInfo { throw ToolError(message) }
+    func closeTerminal(_ id: TerminalID) async throws { throw ToolError(message) }
     func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
         throw ToolError(message)
     }
     func navigateBrowser(tab: BrowserTabID, url: String) async throws { throw ToolError(message) }
     func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws { throw ToolError(message) }
     func simulators() async throws -> [SimulatorDevice] { throw ToolError(message) }
-    func openSimulator(udid: String) async throws -> SimulatorDevice { throw ToolError(message) }
+    func openSimulator(udid: String) async throws -> SimulatorOpened { throw ToolError(message) }
     func closeSimulator(udid: String) async throws { throw ToolError(message) }
     func simulatorScreenshot(udid: String) async throws -> Data { throw ToolError(message) }
     func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws { throw ToolError(message) }

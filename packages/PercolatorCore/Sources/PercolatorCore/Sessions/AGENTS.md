@@ -49,5 +49,8 @@
 - Gate (`DaemonServer+Browser`): every `browser.*` request names a `BrowserTarget` (none -> `invalidRequest`); remote needs `sub session:<owner>` else `notSubscribed`.
 - `browser.open`: "" = new tab; else reuse same-URL tab. Max 32 tabs; URL http(s) with host <=8 KiB. Host url/title reports (`StateStore.updateBrowserTab`, internal): no `title` = commit (stores URL, clears title); with `title` applied only if URL == stored URL. `appearance` persisted (`browser.setAppearance`: one save + one `upserted`, same value no-op, unknown tab `notFound`). `favicon` persisted (`setBrowserFavicon`, host reports only): applied when the report's page has the tab's origin; a commit (no title) to another origin clears it. `closeTab(.browser)` removes the tab unless the batch's final layout shows it; `reconciled` drops surfaces of gone tabs.
 
+## Layout reveal (#67)
+- `layout.reveal` -> `StateStore.revealTab` (one actor turn): unknown session/tab not in layout `notFound`, archived `invalidRequest`; a collapsed bottom/side region holding it is un-collapsed via `applyLayout` (saved, `session.upserted` first), then hub publishes `layout.revealed`. Nothing else stored.
+
 ## Simulator tabs (#290)
 - `Session.simulatorTabs`: `simulator.openTab` reuses same-udid tab, else new (max 8); `setTabDevice` canonical UUID only. Tab ops never touch `SimulatorService`.

@@ -10,6 +10,8 @@ struct McpServerLaunch: Sendable, Hashable {
     static let socketVariable = "PERCOLATOR_MCP_SOCKET"
     static let tokenVariable = "PERCOLATOR_MCP_TOKEN"
     static let sessionVariable = "PERCOLATOR_MCP_SESSION"
+    /// The agent the launch is for (#67): the kit marks its tab and opens its tasks tab.
+    static let agentVariable = "PERCOLATOR_MCP_AGENT"
     /// What the agent sees its tools under (`mcp__percolator__browser_open` in Claude).
     static let defaultServerName = "percolator"
     /// The executable, shipped next to `percolatord`.
@@ -18,7 +20,7 @@ struct McpServerLaunch: Sendable, Hashable {
     static let browserHint = """
         Percolator shows this session's browser tabs next to the conversation. To show the person a web page (a mock-up \
         you wrote, a running dev server, docs), call the percolator `browser_open` tool with its http(s) URL instead of \
-        asking them to open it; `browser_list` lists the open tabs and `browser_close` closes one. To read and drive a \
+        asking them to open it; `browser_list` lists the open tabs (`workspace_close` closes one). To read and drive a \
         tab: `browser_snapshot` lists its elements with refs, `browser_click`, `browser_type`, `browser_press_key` and \
         `browser_scroll` act on them, `browser_navigate`, `browser_back` and `browser_forward` move between pages, \
         `browser_wait_for` waits for text, an element or the load, and `browser_screenshot` captures what it shows. \
@@ -36,8 +38,16 @@ struct McpServerLaunch: Sendable, Hashable {
         text size, accessibility or location, `simulator_fold` folds a foldable (iPhone Duo), and `simulator_close` shuts \
         the device down.
         """
-    /// What an agent launch is told: browser, then simulator.
-    static let toolsHint = browserHint + "\n\n" + simulatorHint
+    /// The built-in hint for the workspace tools (#67). Names them only: the etiquette is the MCP server's
+    /// `instructions` (`MCPServer.instructions`), which reach Claude and Codex alike.
+    static let workspaceHint = """
+        To arrange this session's tabs, use the percolator workspace tools: `workspace_layout` lists the regions and \
+        tabs, `workspace_open` opens the diff, files, tasks or a terminal, `workspace_reveal` shows a tab to the person, \
+        `workspace_move` and `workspace_close` move and close tabs, and `workspace_region` collapses or sizes the bottom \
+        and side regions.
+        """
+    /// What an agent launch is told: browser, simulator, then workspace.
+    static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint
 
     let command: URL
     let env: [String: String]
@@ -89,7 +99,10 @@ struct McpServerSetup: Sendable {
         let nonce = UUID().uuidString.prefix(8).lowercased()
         let launch = McpServerLaunch(
             command: command,
-            env: [McpServerLaunch.socketVariable: socket.path, McpServerLaunch.tokenVariable: token, McpServerLaunch.sessionVariable: session.description],
+            env: [
+                McpServerLaunch.socketVariable: socket.path, McpServerLaunch.tokenVariable: token, McpServerLaunch.sessionVariable: session.description,
+                McpServerLaunch.agentVariable: agent.description,
+            ],
             serverName: McpServerLaunch.defaultServerName, hint: McpServerLaunch.toolsHint,
             configFile: configRoot.appending(path: "\(agent.local)-\(nonce).json")
         )

@@ -64,5 +64,8 @@ final class ToolConnectionHelper: @unchecked Sendable {
         }
     }
 
+    /// Any request as the agent; the daemon's answer (a refusal comes back as `.failure`).
+    func send(_ request: Request) async throws -> Response { try await client.request(request) }
+
     func close() async { await client.close() }
 }

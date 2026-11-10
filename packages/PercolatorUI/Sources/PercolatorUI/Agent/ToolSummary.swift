@@ -23,11 +23,9 @@ public struct ToolSummary: Equatable, Sendable {
         var title = tool.name
         var trailing: String?
         var expands = false
-        if let browser = Self.browserTool(tool) {
-            self.symbol = "globe"
-            self.title = Self.browserTitle(browser, input: input)
+        if let percolator = Self.percolatorSummary(tool) {
+            (self.symbol, self.title, expandsByDefault) = percolator
             self.trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
-            expandsByDefault = browser == "browser_screenshot" && result?.images?.isEmpty == false
             return
         }
         switch tool.name {
@@ -143,7 +141,7 @@ public struct ToolSummary: Equatable, Sendable {
     /// The percolator MCP server's browser tools (#258, #318): Claude names them `mcp__percolator__<tool>`, Codex reports
     /// an `mcpToolCall` item with `server`/`tool`. Anything else (other servers, unknown tool names) is not one.
     private static let browserTools: Set<String> = [
-        "browser_open", "browser_list", "browser_close", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
+        "browser_open", "browser_list", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
         "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_screenshot",
     ]
 
@@ -151,17 +149,57 @@ public struct ToolSummary: Equatable, Sendable {
     private static let browserTitleLimit = 20
     private static let browserPlaceLimit = 60
 
-    private static func browserTool(_ tool: ToolRow) -> String? {
-        let name: String
-        if tool.name == "mcpToolCall" {
-            guard tool.input["server"]?.stringValue == "percolator", let codexTool = tool.input["tool"]?.stringValue else { return nil }
-            name = codexTool
-        } else if tool.name.hasPrefix("mcp__percolator__") {
-            name = String(tool.name.dropFirst("mcp__percolator__".count))
-        } else {
-            return nil
+    /// The percolator MCP server's workspace tools (#67), named like the browser tools.
+    private static let workspaceTools: Set<String> = [
+        "workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region",
+    ]
+
+    /// Symbol, title and whether it expands, for the percolator MCP server's browser and workspace tools; nil otherwise.
+    private static func percolatorSummary(_ tool: ToolRow) -> (String, String, Bool)? {
+        guard let name = percolatorTool(tool) else { return nil }
+        if browserTools.contains(name) {
+            let expands = name == "browser_screenshot" && tool.result?.images?.isEmpty == false
+            return ("globe", browserTitle(name, input: tool.input), expands)
         }
-        return browserTools.contains(name) ? name : nil
+        if workspaceTools.contains(name) { return ("rectangle.split.3x1", workspaceTitle(name, input: tool.input), false) }
+        return nil
+    }
+
+    /// The tool name of a percolator MCP server call, either provider's shape; nil for any other tool.
+    private static func percolatorTool(_ tool: ToolRow) -> String? {
+        if tool.name == "mcpToolCall" {
+            guard tool.input["server"]?.stringValue == "percolator" else { return nil }
+            return tool.input["tool"]?.stringValue
+        }
+        guard tool.name.hasPrefix("mcp__percolator__") else { return nil }
+        return String(tool.name.dropFirst("mcp__percolator__".count))
+    }
+
+    private static func workspaceTitle(_ tool: String, input: JSONValue) -> String {
+        let arguments = input["arguments"] ?? input
+        func value(_ name: String) -> String? { arguments[name]?.stringValue.map { oneLine($0, limit: browserTitleLimit) } }
+        let tab = value("tab")
+        let region = value("region")
+        switch tool {
+        case "workspace_layout": return String(localized: "Read workspace", bundle: #bundle)
+        case "workspace_open":
+            return value("kind").map { String(localized: "Opened \($0)", bundle: #bundle) } ?? String(localized: "Opened tab", bundle: #bundle)
+        case "workspace_close":
+            return tab.map { String(localized: "Closed \($0)", bundle: #bundle) } ?? String(localized: "Closed tab", bundle: #bundle)
+        case "workspace_move":
+            guard let tab else { return String(localized: "Moved tab", bundle: #bundle) }
+            return region.map { String(localized: "Moved \(tab) to \($0)", bundle: #bundle) } ?? String(localized: "Moved \(tab)", bundle: #bundle)
+        case "workspace_reveal":
+            return tab.map { String(localized: "Showed \($0)", bundle: #bundle) } ?? String(localized: "Showed tab", bundle: #bundle)
+        case "workspace_region":
+            guard let region else { return String(localized: "Changed region", bundle: #bundle) }
+            return switch arguments["collapsed"]?.boolValue {
+            case true?: String(localized: "Collapsed \(region)", bundle: #bundle)
+            case false?: String(localized: "Showed \(region)", bundle: #bundle)
+            case nil: String(localized: "Resized \(region)", bundle: #bundle)
+            }
+        default: return tool
+        }
     }
 
     /// A model-supplied value as one title line: control characters and line breaks become spaces, then capped.
@@ -184,7 +222,6 @@ public struct ToolSummary: Equatable, Sendable {
         case "browser_navigate":
             return place.map { String(localized: "Went to \($0)", bundle: #bundle) } ?? String(localized: "Went to page", bundle: #bundle)
         case "browser_list": return String(localized: "Listed tabs", bundle: #bundle)
-        case "browser_close": return String(localized: "Closed tab", bundle: #bundle)
         case "browser_snapshot": return String(localized: "Read page", bundle: #bundle)
         case "browser_click":
             return ref.map { String(localized: "Clicked \($0)", bundle: #bundle) } ?? String(localized: "Clicked", bundle: #bundle)

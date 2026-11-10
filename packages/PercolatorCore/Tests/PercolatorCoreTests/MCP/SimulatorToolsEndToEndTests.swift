@@ -145,11 +145,12 @@ import Testing
             let harness = MCPHarness(context: session)
             let opened = await harness.callTool(id: 1, "simulator_open", arguments: #"{"udid": "\#(Self.udid)"}"#)
             #expect(opened.isError == false, "\(opened.text ?? "")")
-            #expect(opened.text == "Opened \(Self.udid) iPhone 6A (iOS 27.0) Booted, shown in this session's simulator tab.")
             #expect(rig.simctl.calls.contains(["boot", Self.udid]))
             #expect(await rig.daemon.simulators.isAttached(Self.udid))
             let tabs = await rig.daemon.manager.store.session(rig.session)?.simulatorTabs ?? []
             #expect(tabs.map(\.udid) == [Self.udid])
+            let tab = tabs.first?.id.local ?? "?"
+            #expect(opened.text == "Opened \(Self.udid) iPhone 6A (iOS 27.0) Booted, shown in this session's simulator tab (simulator:\(tab)).")
             #expect(await session.heldSimulators() == [Self.udid: 0])
             // Opening again reuses the tab and boots nothing.
             _ = await harness.callTool(id: 2, "simulator_open")

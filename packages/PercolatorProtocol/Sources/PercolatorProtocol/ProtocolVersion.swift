@@ -77,6 +77,7 @@
 /// 78: simulator.screenshot.read (SimulatorScreenshotReadParams), the simulatorScreenshotChunk result (SimulatorScreenshotChunk), SimulatorScreenshot.full (SimulatorFullCapture) (#312)
 /// 79: port tunnel removed (port.open/port.close, portOpened, portClosed, PortWire, error codes portRefused/portLimit; top-bit stream ids stay reserved and dropped), browser.update removed (BrowserUpdateParams), browser.setAppearance (BrowserSetAppearanceParams), BrowserTab.appearance (BrowserAppearance) (#320)
 /// 80: BrowserTab.favicon (BrowserFavicon: PNG, <= 16 KiB) (#398)
+/// 81: layout.reveal (LayoutRevealParams), the layout.revealed event (#67)
 public enum ProtocolVersion {
-    public static let current = 80
+    public static let current = 81
 }

@@ -4,4 +4,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 
 ## Index
 
-(none yet)
+- [0001](0001-agents-drive-their-own-workspace.md) Agents drive their own session's workspace (#67)

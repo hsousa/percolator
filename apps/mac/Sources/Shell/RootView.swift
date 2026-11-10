@@ -360,6 +360,13 @@ private struct SceneSideEffects: View {
             .onChange(of: app.providerLosses, initial: true) { consumeProviderLoss() }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
+            // Daemon reveals (#67): one-shot, every window showing the session selects the tab; focus, window order,
+            // activation and the shown session never change (`SceneModel.reveal`).
+            .task(id: RevealSource(host: host.ref, store: ObjectIdentifier(host.store))) {
+                let store = host.store
+                let ref = host.ref
+                for await reveal in store.layoutReveals() { scene.reveal(reveal, on: ref, in: store) }
+            }
             // The oldest pending browser approval of the viewed session, once nothing else is up (#321).
             .onChange(of: approvalChoice, initial: true) { _, id in
                 if scene.browserApprovalID != id { scene.browserApprovalID = id }
@@ -417,6 +424,12 @@ private struct SceneSideEffects: View {
     private func consumeProviderLoss() {
         scene.takeProviderLoss(active: appearsActive) { app.takeProviderLoss() }
     }
+}
+
+/// The host store a window takes `layout.revealed` from: changes on a host switch or a store replacement, not a reconnect.
+private struct RevealSource: Hashable {
+    let host: HostRef
+    let store: ObjectIdentifier
 }
 
 /// The store a window shows and its connection: changes on a (re)connect and on a switch to another host's store.

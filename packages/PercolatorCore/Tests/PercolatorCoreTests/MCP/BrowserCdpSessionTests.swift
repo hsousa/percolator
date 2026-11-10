@@ -64,7 +64,7 @@ import PercolatorProtocol
             #expect(s.fake.requests(op: BrowserHostOp.cdp).count == 1)
             #expect(try await Self.eventually { try await session.browserTabs().first?.agentActive == true }, "browser.tabState reaches the cache")
             let harness = MCPHarness(context: session)
-            #expect(await harness.callTool(id: 1, "browser_list").text == "\(s.tab) https://example.com/ [agent]")
+            #expect(await harness.callTool(id: 1, "browser_list").text == "browser:\(s.tab.local) https://example.com/ [agent]")
             await harness.finish()
         }
     }

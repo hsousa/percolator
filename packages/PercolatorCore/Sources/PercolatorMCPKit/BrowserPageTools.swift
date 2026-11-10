@@ -26,7 +26,7 @@ enum BrowserPageTools {
         inputSchema: SimulatorTools.schema(["tab": BrowserTools.tabProperty], required: ["tab"])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["tab"])
-        let tab = try BrowserTools.tabID(try args.string("tab"))
+        let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
         let page = try await BrowserPage.evaluate(context, tab: tab, BrowserPage.snapshotScript)
         return ToolResult(text: BrowserPage.snapshotText(page))
     }
@@ -41,7 +41,7 @@ enum BrowserPageTools {
         inputSchema: SimulatorTools.schema(["tab": BrowserTools.tabProperty, "ref": refProperty], required: ["tab", "ref"])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["tab", "ref"])
-        let tab = try BrowserTools.tabID(try args.string("tab"))
+        let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
         let ref = try BrowserPage.ref(try args.string("ref"))
         let covered = try await BrowserPage.click(context, tab: tab, ref: ref)
         // The tag is the page's to name (custom elements): quoted after a fixed phrase, never bare.
@@ -63,7 +63,7 @@ enum BrowserPageTools {
         ], required: ["tab", "ref", "text"])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["tab", "ref", "text", "submit"])
-        let tab = try BrowserTools.tabID(try args.string("tab"))
+        let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
         let ref = try BrowserPage.ref(try args.string("ref"))
         let text = try args.string("text")
         try BrowserPage.validateTyping(text)
@@ -90,7 +90,7 @@ enum BrowserPageTools {
         ], required: ["tab", "key"])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["tab", "key"])
-        let tab = try BrowserTools.tabID(try args.string("tab"))
+        let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
         let name = try args.string("key")
         guard let key = BrowserPage.keys[name] else {
             throw ToolError("key must be one of: \(BrowserPage.keys.keys.sorted().joined(separator: ", "))")
@@ -112,7 +112,7 @@ enum BrowserPageTools {
         ], required: ["tab"])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["tab", "ref", "dx", "dy"])
-        let tab = try BrowserTools.tabID(try args.string("tab"))
+        let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
         let ref = try args.optionalString("ref").map(BrowserPage.ref)
         let dx = try args.number("dx", in: -10000...10000)
         let dy = try args.number("dy", in: -10000...10000)
@@ -146,7 +146,7 @@ enum BrowserPageTools {
             ], required: ["tab"])
         ) { arguments, context in
             let args = try Arguments(arguments, allowed: ["tab", "text", "ref", "load", "timeoutMs"])
-            let tab = try BrowserTools.tabID(try args.string("tab"))
+            let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
             let text = try args.optionalString("text")
             let ref = try args.optionalString("ref").map(BrowserPage.ref)
             let load = try args.optionalBool("load") ?? false

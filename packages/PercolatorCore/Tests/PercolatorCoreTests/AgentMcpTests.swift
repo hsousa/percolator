@@ -62,6 +62,7 @@ import Testing
         #expect(McpServerLaunch.socketVariable == MCPLaunch.socketVariable)
         #expect(McpServerLaunch.tokenVariable == MCPLaunch.tokenVariable)
         #expect(McpServerLaunch.sessionVariable == MCPLaunch.sessionVariable)
+        #expect(McpServerLaunch.agentVariable == MCPLaunch.agentVariable)
         #expect(McpServerLaunch.defaultServerName == "percolator")
     }
 
@@ -72,6 +73,10 @@ import Testing
         }
         #expect(McpServerLaunch.toolsHint.hasPrefix(McpServerLaunch.browserHint))
         #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.simulatorHint))
+        #expect(McpServerLaunch.toolsHint.hasSuffix(McpServerLaunch.workspaceHint))
+        // #67: the etiquette is the MCP server's `instructions` alone (Claude would otherwise read it twice).
+        #expect(!McpServerLaunch.toolsHint.contains("reveal it"))
+        #expect(!McpServerLaunch.toolsHint.contains(MCPServer.instructions))
         let temp = try TempDir()
         defer { temp.remove() }
         let setup = McpServerSetup(
@@ -101,6 +106,7 @@ import Testing
             #expect(Self.server(first)?["args"] == .array([]))
             #expect(Self.server(first)?["env"]?[McpServerLaunch.socketVariable] == .string(f.socket.path))
             #expect(Self.server(first)?["env"]?[McpServerLaunch.sessionVariable] == .string(rig.session.id.description))
+            #expect(Self.server(first)?["env"]?[McpServerLaunch.agentVariable] == .string(rig.agent.description))
             #expect(URL(fileURLWithPath: firstFile).deletingLastPathComponent().standardizedFileURL == f.paths.mcpRoot.standardizedFileURL)
             // Gone with its process: the token and the file.
             #expect(await TerminalProbe.eventually { await rig.tokens.scope(for: firstToken) == nil })

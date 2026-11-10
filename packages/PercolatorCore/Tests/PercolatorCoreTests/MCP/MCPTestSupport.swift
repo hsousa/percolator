@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import PercolatorProtocol
 import PercolatorMCPKit
+@testable import PercolatorCore
 
 /// A scripted `ToolContext`: records calls, answers from `tabs`, fails with `failure` when set. `openBrowser` waits for
 /// a `browserTabs` call first when `openWaitsForList` (to prove two requests are in flight at once).
@@ -10,15 +11,9 @@ actor FakeToolContext: ToolContext {
     var tabs: [BrowserTab] = []
     var failure: (any Error)?
     var opened: [(url: String, region: LayoutRegion?)] = []
-    var closed: [BrowserTabID] = []
     var listed = 0
     private let openWaitsForList: Bool
     private var listWaiters: [CheckedContinuation<Void, Never>] = []
-
-    init(tabs: [BrowserTab] = [], openWaitsForList: Bool = false) {
-        self.tabs = tabs
-        self.openWaitsForList = openWaitsForList
-    }
 
     func fail(with error: (any Error)?) { failure = error }
 
@@ -42,10 +37,109 @@ actor FakeToolContext: ToolContext {
         return tabs
     }
 
-    func closeBrowser(tab: BrowserTabID) async throws {
+    // MARK: workspace (#67)
+
+    /// One workspace call, as recorded.
+    enum WorkspaceCall: Equatable {
+        case apply([LayoutOp]), closeTab(Surface, [LayoutOp]), reveal(Surface), openTerminal(String?), closeTerminal(TerminalID)
+    }
+
+    static let sessionID = SessionID(host: host, local: "s")
+    static let agent = AgentID(host: host, local: "a1")
+    /// The session the workspace tools see: one agent (`agent`) in main, its layout as `LayoutEngine` changes it.
+    var current = Session(
+        id: sessionID, projectID: ProjectID(host: host, local: "p"), name: "s", workspace: .root, status: .idle,
+        agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
+        createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+    )
+    var workspaceCalls: [WorkspaceCall] = []
+    /// Thrown by the next `reveal` (after it is recorded).
+    private var revealFailure: (any Error)?
+    /// Thrown by the next `applyLayout` (after it is recorded).
+    private var applyFailure: (any Error)?
+    nonisolated let agentID: AgentID?
+
+    init(tabs: [BrowserTab] = [], openWaitsForList: Bool = false, agentID: AgentID? = FakeToolContext.agent) {
+        self.tabs = tabs
+        self.openWaitsForList = openWaitsForList
+        self.agentID = agentID
+    }
+
+    func failReveal(with error: any Error) { revealFailure = error }
+    func failNextApply(with error: any Error) { applyFailure = error }
+
+    /// Places `surfaces` in `region` (adding terminals/browser/simulator tabs to the session as needed).
+    func place(_ surfaces: [Surface], in region: LayoutRegion, collapsed: Bool? = nil) throws {
+        for surface in surfaces {
+            switch surface {
+            case .terminal(let id):
+                current.terminals.append(TerminalInfo(id: id, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0)))
+            case .browser(let id):
+                current.browserTabs = (current.browserTabs ?? []) + [BrowserTab(id: id, url: "https://a.test/")]
+            case .simulator(let id):
+                current.simulatorTabs = (current.simulatorTabs ?? []) + [SimulatorTab(id: id, udid: "UDID-1")]
+            default: break
+            }
+            current.layout = try LayoutEngine.apply(.openTab(surface, in: region, at: nil), to: current.effectiveLayout, in: current)
+        }
+        if let collapsed { current.layout = try LayoutEngine.apply(.setCollapsed(region, collapsed), to: current.effectiveLayout, in: current) }
+    }
+
+    func setSession(_ session: Session) { current = session }
+
+    func session() async throws -> Session {
         if let failure { throw failure }
-        closed.append(tab)
-        tabs.removeAll { $0.id == tab }
+        return current
+    }
+
+    func applyLayout(_ ops: [LayoutOp]) async throws -> Session {
+        workspaceCalls.append(.apply(ops))
+        if let once = applyFailure {
+            applyFailure = nil
+            throw once
+        }
+        if let failure { throw failure }
+        var layout = current.effectiveLayout
+        for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
+        current.layout = layout
+        return current
+    }
+
+    func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws {
+        workspaceCalls.append(.closeTab(surface, ops))
+        if let failure { throw failure }
+        var layout = current.effectiveLayout
+        for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
+        current.layout = layout
+        if case .browser(let id) = surface { tabs.removeAll { $0.id == id } }
+    }
+
+    func reveal(_ surface: Surface) async throws {
+        workspaceCalls.append(.reveal(surface))
+        if let once = revealFailure {
+            revealFailure = nil
+            throw once
+        }
+        if let failure { throw failure }
+    }
+
+    func openTerminal(preset: String?) async throws -> TerminalInfo {
+        workspaceCalls.append(.openTerminal(preset))
+        if let failure { throw failure }
+        let id = TerminalID(host: Self.host, local: "t\(current.terminals.count + 1)")
+        try place([.terminal(id)], in: .bottom)
+        return current.terminals.last ?? TerminalInfo(id: id, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+    }
+
+    func closeTerminal(_ id: TerminalID) async throws {
+        workspaceCalls.append(.closeTerminal(id))
+        if let failure { throw failure }
+        current.terminals.removeAll { $0.id == id }
+        for region in LayoutRegion.allCases {
+            var layout = current.effectiveLayout
+            layout.setSurfaces(layout.surfaces(in: region).filter { $0 != .terminal(id) }, in: region)
+            current.layout = layout
+        }
     }
 
     // MARK: browser pages (#318)
@@ -144,9 +238,10 @@ actor FakeToolContext: ToolContext {
         return devices
     }
 
-    func openSimulator(udid: String) async throws -> SimulatorDevice {
+    func openSimulator(udid: String) async throws -> SimulatorOpened {
         try record(.open(udid))
-        return devices.first { $0.udid == udid } ?? SimulatorDevice(udid: udid, name: "Device", runtime: "iOS 27.0", state: .booted, isAvailable: true)
+        let device = devices.first { $0.udid == udid } ?? SimulatorDevice(udid: udid, name: "Device", runtime: "iOS 27.0", state: .booted, isAvailable: true)
+        return SimulatorOpened(device: device, tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"))
     }
 
     func closeSimulator(udid: String) async throws { try record(.close(udid)) }

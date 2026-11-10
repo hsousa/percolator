@@ -162,6 +162,17 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selections[session.id.description] = current
     }
 
+    /// Applies a `layout.revealed` (#67) from `host`'s store, `session` being that store's mirror of `reveal.sessionID`:
+    /// only a window showing that host and session selects the tab, in the region its layout has it. Never touches focus,
+    /// the shown host or session; a tab not in the layout (a race, an unknown kind) is ignored. True when it applied.
+    @discardableResult
+    public mutating func reveal(_ reveal: LayoutRevealParams, on host: HostRef, session: Session?) -> Bool {
+        guard (selectedHost ?? .local) == host, selectedSession == reveal.sessionID, let session, session.id == reveal.sessionID,
+              session.effectiveLayout.region(of: reveal.surface) != nil else { return false }
+        select(reveal.surface, in: session)
+        return true
+    }
+
     /// The session's focused surface if it is still open in its layout, else nil.
     public func focus(in session: Session) -> Surface? {
         guard let surface = focus[session.id.description], session.effectiveLayout.region(of: surface) != nil else { return nil }

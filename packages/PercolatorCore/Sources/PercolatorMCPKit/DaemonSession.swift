@@ -32,6 +32,9 @@ public actor DaemonSession: ToolContext {
     private var connecting: Task<DaemonClient, any Error>?
     private var eventsTask: Task<Void, Never>?
     private var tabs: [BrowserTab] = []
+    /// The session as last seen: welcome, `session.upserted`, and answers carrying it (#67).
+    private var current: Session?
+    public nonisolated let agentID: AgentID?
 
     /// `tabWait`: how long `openBrowser` waits for the opened tab to arrive in a `session.upserted` before answering
     /// with what it asked for.
@@ -40,17 +43,23 @@ public actor DaemonSession: ToolContext {
     /// booting" and the next `simulator_open` waits on.
     public static let defaultBootWait: Duration = .seconds(45)
 
-    public init(socket: URL, token: String, sessionID: SessionID, tabWait: Duration = .seconds(2), bootWait: Duration = defaultBootWait) {
-        self.init(sessionID: sessionID, tabWait: tabWait, bootWait: bootWait) { try await Self.connect(socket: socket, token: token) }
+    public init(
+        socket: URL, token: String, sessionID: SessionID, agentID: AgentID? = nil, tabWait: Duration = .seconds(2),
+        bootWait: Duration = defaultBootWait
+    ) {
+        self.init(sessionID: sessionID, agentID: agentID, tabWait: tabWait, bootWait: bootWait) {
+            try await Self.connect(socket: socket, token: token)
+        }
     }
 
     /// Tests: `connector` makes each connection (a fault-injecting transport, say).
     init(
-        sessionID: SessionID, tabWait: Duration = .seconds(2), bootWait: Duration = defaultBootWait, bootPoll: Duration = .milliseconds(500),
-        connector: @escaping Connector
+        sessionID: SessionID, agentID: AgentID? = nil, tabWait: Duration = .seconds(2), bootWait: Duration = defaultBootWait,
+        bootPoll: Duration = .milliseconds(500), connector: @escaping Connector
     ) {
         self.connector = connector
         self.sessionID = sessionID
+        self.agentID = agentID
         self.tabWait = tabWait
         self.bootWait = bootWait
         self.bootPoll = bootPoll
@@ -72,20 +81,85 @@ public actor DaemonSession: ToolContext {
         return tabs
     }
 
-    public func closeBrowser(tab: BrowserTabID) async throws {
+    // MARK: workspace (#67)
+
+    public func session() async throws -> Session {
+        _ = try await connected()
+        guard let current, current.status != .archived else { throw ToolError("This session is archived or gone from Percolator") }
+        return current
+    }
+
+    public func applyLayout(_ ops: [LayoutOp]) async throws -> Session {
+        let response = try await send(.layoutApply(LayoutApplyParams(sessionID: sessionID, ops: ops)))
+        guard case .session(let session) = response else { throw Self.unexpected(response) }
+        await settle(on: session)
+        return session
+    }
+
+    public func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws {
         // A resend after a lost answer finds the tab already closed: the daemon refuses it as unknown, which is success.
-        _ = try await send(.layoutApply(LayoutApplyParams(sessionID: sessionID, op: .closeTab(.browser(tab))))) {
-            !$0.tabs.contains { $0.id == tab }
+        let response = try await send(.layoutApply(LayoutApplyParams(sessionID: sessionID, ops: ops))) { _ in
+            self.current?.effectiveLayout.region(of: surface) == nil
         }
-        tabs.removeAll { $0.id == tab }
+        if case .session(let session) = response { await settle(on: session) }
+        if case .browser(let tab) = surface { tabs.removeAll { $0.id == tab } }
+    }
+
+    public func reveal(_ surface: Surface) async throws {
+        let response = try await send(.layoutReveal(LayoutRevealParams(sessionID: sessionID, surface: surface)))
+        if case .session(let session) = response { await settle(on: session) }
+    }
+
+    /// Never resent: a lost answer may have started a shell already (`workspace_layout` shows it). Waits ≤ `tabWait` for
+    /// the tab to reach the cache (the answer carries no session), so the next call finds it.
+    public func openTerminal(preset: String?) async throws -> TerminalInfo {
+        let params = TerminalOpenParams(sessionID: sessionID, preset: preset, cols: Self.terminalCols, rows: Self.terminalRows)
+        let response = try await send(.terminalOpen(params), resend: false, what: "opening the terminal", lost: .workspace)
+        guard case .terminal(let info) = response else { throw Self.unexpected(response) }
+        await waitForCache { $0?.effectiveLayout.region(of: .terminal(info.id)) != nil }
+        return info
+    }
+
+    /// A resend refused after a lost answer is success when the first close reached the daemon: `notFound` (still being
+    /// torn down), or any refusal once the cache shows the terminal gone (the daemon denies a tool a terminal its session
+    /// no longer holds; waits ≤ `tabWait` for that event). Anything else is the tool's error.
+    public func closeTerminal(_ id: TerminalID) async throws {
+        _ = try await send(.terminalClose(TerminalTarget(terminalID: id))) { refusal in
+            if refusal.code == .notFound { return true }
+            await self.waitForCache { session in !(session?.terminals.contains { $0.id == id } ?? false) }
+            return !(self.current?.terminals.contains { $0.id == id } ?? false)
+        }
+    }
+
+    /// The size a terminal starts at (the app's default, `DaemonStore.openTerminal`); the window resizes it when shown.
+    static let terminalCols: UInt16 = 80
+    static let terminalRows: UInt16 = 24
+
+    /// After an answer carrying the session: waits ≤ `tabWait` for the cache to show its layout. Answers never write the
+    /// cache: they race the events (either may come first, `DaemonClient`) and nothing orders an answer against an
+    /// event (no seq, no revision), so an older upsert would roll an adopted answer back. The cache follows only the
+    /// welcome and the seq-ordered events; a layout change since (by anyone) just ends the wait at `tabWait`.
+    private func settle(on answer: Session) async {
+        guard answer.id == sessionID else { return }
+        let layout = answer.effectiveLayout
+        await waitForCache { $0?.effectiveLayout == layout }
+    }
+
+    /// Polls the event-fed cache until `done` or `tabWait` passes (cancellation ends it: the request already went).
+    private func waitForCache(_ done: (Session?) -> Bool) async {
+        let deadline = ContinuousClock.now + tabWait
+        while !done(current), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+        }
     }
 
     /// Sends `request`, reconnecting once if the connection turns out to be gone. A daemon refusal throws its message.
-    /// `acceptsRefusalAfterRetry`: asked when the resend is refused; true turns the refusal into success (idempotent ops).
-    /// `resend` false: never sent again after a lost connection (input-like); the error names `what` and says to look first.
+    /// `acceptsRefusalAfterRetry`: asked with the refusal when the resend is refused; true turns it into success
+    /// (idempotent ops). `resend` false: never sent again after a lost connection (input-like); the error names `what`
+    /// and says to look first.
     private func send(
-        _ request: Request, resend: Bool = true, what: String = "the request", page: Bool = false,
-        acceptsRefusalAfterRetry: ((isolated DaemonSession) -> Bool)? = nil
+        _ request: Request, resend: Bool = true, what: String = "the request", page: Bool = false, lost lostTarget: LostTarget? = nil,
+        acceptsRefusalAfterRetry: ((ProtocolError) async -> Bool)? = nil
     ) async throws -> Response {
         var retried = false
         while true {
@@ -97,13 +171,13 @@ public actor DaemonSession: ToolContext {
                 throw CancellationError()
             } catch {
                 drop(client)
-                if !resend { throw Self.lostInput(what, error, page: page) }
+                if !resend { throw Self.lostInput(what, error, target: lostTarget ?? (page ? .page : .simulator)) }
                 if retried { throw Self.lost(error) }
                 retried = true
                 continue
             }
             if case .failure(let refusal) = response {
-                if retried, acceptsRefusalAfterRetry?(self) == true { return response }
+                if retried, let accepts = acceptsRefusalAfterRetry, await accepts(refusal) { return response }
                 throw Self.toolError(for: refusal)
             }
             return response
@@ -164,7 +238,8 @@ public actor DaemonSession: ToolContext {
     private func adopt(_ client: DaemonClient, welcome: Welcome) {
         self.client = client
         holds = [:]
-        tabs = welcome.snapshot.sessions.first { $0.id == sessionID }?.browserTabs ?? []
+        current = welcome.snapshot.sessions.first { $0.id == sessionID }
+        tabs = current?.browserTabs ?? []
         eventsTask?.cancel()
         eventsTask = Task { [weak self] in
             for await sequenced in client.events {
@@ -179,6 +254,7 @@ public actor DaemonSession: ToolContext {
 
     private func apply(_ session: Session, from source: DaemonClient) {
         guard source === client, session.id == sessionID else { return }
+        current = session
         tabs = session.browserTabs ?? []
     }
 
@@ -206,13 +282,35 @@ public actor DaemonSession: ToolContext {
         ToolError("Percolator daemon unreachable: the connection was lost (\(error))")
     }
 
-    /// `page`: a browser tab's input (#318), checked with the browser tools; else a simulator's.
-    private static func lostInput(_ what: String, _ error: any Error, page: Bool = false) -> ToolError {
-        let target = page ? "page" : "simulator"
-        let check = page ? "browser_snapshot or browser_screenshot" : "simulator_screenshot or simulator_ui_tree"
-        return ToolError("""
+    /// What a call that is never resent may have reached, and the tools that check it.
+    enum LostTarget {
+        /// A browser tab's input (#318).
+        case page
+        case simulator
+        /// A new terminal (#67).
+        case workspace
+
+        var name: String {
+            switch self {
+            case .page: "page"
+            case .simulator: "simulator"
+            case .workspace: "workspace"
+            }
+        }
+
+        var check: String {
+            switch self {
+            case .page: "browser_snapshot or browser_screenshot"
+            case .simulator: "simulator_screenshot or simulator_ui_tree"
+            case .workspace: "workspace_layout"
+            }
+        }
+    }
+
+    private static func lostInput(_ what: String, _ error: any Error, target: LostTarget) -> ToolError {
+        ToolError("""
             The connection to Percolator was lost while sending \(what) (\(error)). It may or may not have reached the \
-            \(target), so it wasn't sent again: check with \(check) before retrying.
+            \(target.name), so it wasn't sent again: check with \(target.check) before retrying.
             """)
     }
 
@@ -270,7 +368,7 @@ public actor DaemonSession: ToolContext {
 
     /// Boots the device unless it is booted or booting, waits ≤ `bootWait` for Booted, then holds it and opens (or
     /// reuses) the session's simulator tab for it.
-    public func openSimulator(udid: String) async throws -> SimulatorDevice {
+    public func openSimulator(udid: String) async throws -> SimulatorOpened {
         var device = try await self.device(udid)
         if device.state != .booted {
             if device.state != .booting {
@@ -282,8 +380,8 @@ public actor DaemonSession: ToolContext {
         let response = try await sendHeld(udid, resend: true, what: "simulator_open") { session in
             .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: udid))
         }
-        guard case .simulatorTab = response else { throw Self.unexpected(response) }
-        return device
+        guard case .simulatorTab(let tab) = response else { throw Self.unexpected(response) }
+        return SimulatorOpened(device: device, tab: tab)
     }
 
     /// Drops this connection's hold, then shuts the device down unless it already is. The tab stays.
@@ -450,7 +548,7 @@ public actor DaemonSession: ToolContext {
                 throw CancellationError()
             } catch {
                 drop(client)
-                if !resend { throw Self.lostInput(what, error) }
+                if !resend { throw Self.lostInput(what, error, target: .simulator) }
                 if retried { throw Self.lost(error) }
                 retried = true
                 continue

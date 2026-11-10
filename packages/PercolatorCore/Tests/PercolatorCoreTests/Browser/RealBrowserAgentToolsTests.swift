@@ -21,9 +21,15 @@ actor HostToolContext: ToolContext {
     func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws { throw Self.unused }
     func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab { throw Self.unused }
     func browserTabs() async throws -> [BrowserTab] { [] }
-    func closeBrowser(tab: BrowserTabID) async throws { throw Self.unused }
+    nonisolated var agentID: AgentID? { nil }
+    func session() async throws -> Session { throw Self.unused }
+    func applyLayout(_ ops: [LayoutOp]) async throws -> Session { throw Self.unused }
+    func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws { throw Self.unused }
+    func reveal(_ surface: Surface) async throws { throw Self.unused }
+    func openTerminal(preset: String?) async throws -> TerminalInfo { throw Self.unused }
+    func closeTerminal(_ id: TerminalID) async throws { throw Self.unused }
     func simulators() async throws -> [SimulatorDevice] { throw Self.unused }
-    func openSimulator(udid: String) async throws -> SimulatorDevice { throw Self.unused }
+    func openSimulator(udid: String) async throws -> SimulatorOpened { throw Self.unused }
     func closeSimulator(udid: String) async throws { throw Self.unused }
     func simulatorScreenshot(udid: String) async throws -> Data { throw Self.unused }
     func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws { throw Self.unused }

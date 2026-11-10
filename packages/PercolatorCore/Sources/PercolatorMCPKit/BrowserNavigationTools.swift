@@ -41,7 +41,7 @@ enum BrowserNavigationTools {
             ], required: ["tab", "url"])
         ) { arguments, context in
             let args = try Arguments(arguments, allowed: ["tab", "url"])
-            let tab = try BrowserTools.tabID(try args.string("tab"))
+            let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
             let url = try args.string("url")
             guard !url.allSatisfy(\.isWhitespace), url.utf8.count <= 8192 else { throw ToolError("url must be an http or https address") }
             return try await run(
@@ -62,7 +62,7 @@ enum BrowserNavigationTools {
             inputSchema: SimulatorTools.schema(["tab": BrowserTools.tabProperty], required: ["tab"])
         ) { arguments, context in
             let args = try Arguments(arguments, allowed: ["tab"])
-            let tab = try BrowserTools.tabID(try args.string("tab"))
+            let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
             guard try await context.browserTabs().contains(where: { $0.id == tab }) else {
                 throw ToolError("No browser tab \(tab) in this session: browser_list lists them.")
             }
@@ -182,7 +182,7 @@ enum BrowserNavigationTools {
         inputSchema: SimulatorTools.schema(["tab": BrowserTools.tabProperty], required: ["tab"])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["tab"])
-        let tab = try BrowserTools.tabID(try args.string("tab"))
+        let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
         let png = try await context.browserCDP(tab: tab, method: "Page.captureScreenshot", params: .object(["format": .string("png")]), resend: true)
         if let error = png.error, isReplyTooLarge(error) {
             return try await jpegScreenshot(context, tab: tab)

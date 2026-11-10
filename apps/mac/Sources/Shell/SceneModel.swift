@@ -596,6 +596,12 @@ final class SceneModel {
         state.setFocus(surface, in: session)
     }
 
+    /// A `layout.revealed` (#67) from `host`'s `store`: selects the tab when this window shows that host and session
+    /// (`ClientSceneState.reveal`). Unlike `select`, never records focus; never switches host or session.
+    func reveal(_ reveal: LayoutRevealParams, on host: HostRef, in store: DaemonStore) {
+        state.reveal(reveal, on: host, session: store.session(reveal.sessionID))
+    }
+
     /// The surface keyboard focus belongs to in `session`: the remembered focus while it is visible (the selected tab of
     /// a region that isn't collapsed), else the main region's selection.
     func focusedSurface(in session: Session) -> Surface? {

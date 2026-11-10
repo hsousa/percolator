@@ -298,3 +298,17 @@ public struct LayoutApplyParams: Codable, Hashable, Sendable {
         self.init(sessionID: sessionID, ops: [op])
     }
 }
+
+/// `layout.reveal` params and the `layout.revealed` event payload (81, #67): show one open tab of a session. The daemon
+/// refuses a tab that isn't open (`notFound`), un-collapses its region, then pushes `layout.revealed` to every connection
+/// that gets the session's `session.upserted`. Nothing is persisted: each window showing the session selects the tab in
+/// its region, without moving keyboard focus or raising the window.
+public struct LayoutRevealParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var surface: Surface
+
+    public init(sessionID: SessionID, surface: Surface) {
+        self.sessionID = sessionID
+        self.surface = surface
+    }
+}

@@ -1,0 +1,476 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+/// `Project`'s and `Snapshot`'s encoded keys, pinned per version.
+extension WireSurfaceTests {
+    /// `Project`'s and `Snapshot`'s encoded keys with every field set; pinned from version 35, which added their
+    /// `slashCommands` (#197).
+    static let projectAndSnapshotFields: [Int: [String: [String]]] = [
+        35: [
+            "Project": ["agentDefaults", "defaultAccountID", "id", "isGitRepository", "name", "path", "slashCommands", "tint", "trustedConfigHash"],
+            "Snapshot": ["accounts", "defaultAccountID", "modelCatalog", "projectGrouping", "projects", "sessions", "slashCommands", "usage"],
+        ],
+        36: [
+            "Project": ["agentDefaults", "defaultAccountID", "id", "isGitRepository", "name", "path", "slashCommands", "tint", "trustedConfigHash"],
+            "Snapshot": ["accounts", "defaultAccountID", "modelCatalog", "projectGrouping", "projects", "sessions", "slashCommands", "usage"],
+        ],
+        37: [
+            "Project": ["agentDefaults", "defaultAccountID", "id", "isGitRepository", "name", "path", "slashCommands", "tint", "trustedConfigHash"],
+            "Snapshot": ["accounts", "defaultAccountID", "modelCatalog", "projectGrouping", "projects", "sessions", "slashCommands", "usage"],
+        ],
+        38: [
+            "Project": ["agentDefaults", "defaultAccountID", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint", "trustedConfigHash"],
+            "Snapshot": ["accounts", "defaultAccountID", "modelCatalog", "projectGrouping", "projects", "sessions", "slashCommands", "usage"],
+        ],
+        39: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions",
+                "slashCommands", "usage",
+            ],
+        ],
+        40: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions",
+                "slashCommands", "usage",
+            ],
+        ],
+        41: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions",
+                "slashCommands", "usage",
+            ],
+        ],
+        42: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions",
+                "slashCommands", "usage",
+            ],
+        ],
+        43: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions",
+                "slashCommands", "usage",
+            ],
+        ],
+        44: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        45: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        46: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        47: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        48: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        49: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        50: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        51: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        52: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        53: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        54: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        55: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        56: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        57: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        58: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        59: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        60: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        61: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        62: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        63: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        64: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        65: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projectGrouping", "projects",
+                "providers", "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        66: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        67: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        68: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        69: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        70: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        71: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        72: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        73: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        74: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        75: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        76: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        77: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        78: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        79: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        80: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        81: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedProjectAndSnapshotFields() throws {
+        func keys(_ value: some Encodable) throws -> [String] {
+            (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []
+        }
+        let project = Project(
+            id: ProjectID(host: HostID(rawValue: "h"), local: "p"), name: "p", path: "/p", isGitRepository: true,
+            trustedConfigHash: "hash", tint: "#112233", defaultAccountID: "work", agentDefaults: AgentSettings(model: "m"),
+            slashCommands: [.claude: ["deploy"]], homeSessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), defaultProvider: .claude,
+            settings: ProjectSettings(), userSettings: ProjectUserSettings(), createdAt: Date(timeIntervalSince1970: 0)
+        )
+        let snapshot = Snapshot(
+            projects: [project], sessions: [], accounts: [], usage: [:], providers: [ProviderInfo.unknown("x")], modelCatalogs: [.claude: []],
+            sidebar: SidebarLayout(), defaultAccountID: "work", defaultAccountIDs: [.claude: "work"], slashCommands: [.claude: ["compact"]],
+            fullDiskAccess: true, slashCommandDetails: [.claude: [SlashCommandDetail(name: "compact")]], hostSettings: HostSettingsWireTests.sample
+        )
+        let current = try ["Project": keys(project), "Snapshot": keys(snapshot)]
+        #expect(Self.projectAndSnapshotFields[ProtocolVersion.current] == current)
+    }
+}

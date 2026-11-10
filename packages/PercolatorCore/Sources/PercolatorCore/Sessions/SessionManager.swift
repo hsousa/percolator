@@ -381,6 +381,11 @@ public actor SessionManager {
         return try await store.applyLayout(params.ops, to: params.sessionID)
     }
 
+    /// `layout.reveal` (#67): checks and publishing in `StateStore.revealTab` (one actor turn, so an archive can't slip in).
+    public func revealTab(_ params: LayoutRevealParams) async throws -> Session {
+        try await store.revealTab(params.surface, in: params.sessionID)
+    }
+
     /// A client is showing the session: clears its unread flag. Idempotent (no change publishes nothing). An archived
     /// session is returned untouched: archiving cleared its flag already, and nothing writes to it any more.
     public func markSeen(_ target: SessionTarget) async throws -> Session {

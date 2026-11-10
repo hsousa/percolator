@@ -122,6 +122,18 @@ import PercolatorProtocol
         await harness.finish()
     }
 
+    /// `tab` takes the reference browser_open/browser_list/workspace_layout print (`browser:<id>`), its host-qualified
+    /// form, and the bare wire id older answers printed.
+    @Test(arguments: ["browser:b1", "browser:mac:b1", "mac:b1"])
+    func tabTakesTheWorkspaceReference(tab: String) async throws {
+        let context = await Self.context { _ in Self.evaluated(Self.page) }
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "browser_snapshot", arguments: #"{"tab": "\#(tab)"}"#)
+        #expect(result.isError == false, "\(result.text ?? "")")
+        #expect(await context.cdpCalls.map(\.tab) == [Self.tab])
+        await harness.finish()
+    }
+
     @Test func refsAreENumbers() throws {
         #expect(try BrowserPage.ref("e1") == "e1")
         #expect(try BrowserPage.ref("e123456789") == "e123456789")

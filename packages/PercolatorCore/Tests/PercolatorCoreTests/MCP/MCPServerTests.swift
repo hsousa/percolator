@@ -20,6 +20,7 @@ import PercolatorMCPKit
         #expect(response?["result"]?["capabilities"]?["tools"]?.objectValue != nil)
         #expect(response?["result"]?["serverInfo"]?["name"] == .string("percolator"))
         #expect(response?["result"]?["serverInfo"]?["version"]?.stringValue != nil)
+        #expect(response?["result"]?["instructions"] == .string(MCPServer.instructions))
         await harness.finish()
     }
 
@@ -40,7 +41,7 @@ import PercolatorMCPKit
             BrowserTab(id: BrowserTabID(host: host, local: "b"), url: "https://b.test/", agentActive: false),
         ])
         let harness = MCPHarness(context: context)
-        #expect(await harness.callTool(id: 1, "browser_list").text == "mac:a https://a.test/ [agent] A\nmac:b https://b.test/")
+        #expect(await harness.callTool(id: 1, "browser_list").text == "browser:a https://a.test/ [agent] A\nbrowser:b https://b.test/")
         await harness.finish()
     }
 
@@ -107,15 +108,14 @@ import PercolatorMCPKit
     // MARK: tools/list
 
     static let browserToolNames = [
-        "browser_open", "browser_list", "browser_close", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
+        "browser_open", "browser_list", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
         "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_screenshot",
     ]
 
     /// Each browser tool's properties and their JSON schema types: string unless noted.
     static let browserPropertyTypes: [String: [String: String]] = [
-        "browser_open": ["url": "string", "region": "string"],
+        "browser_open": ["url": "string", "region": "string", "reveal": "boolean"],
         "browser_list": [:],
-        "browser_close": ["tab": "string"],
         "browser_snapshot": ["tab": "string"],
         "browser_click": ["tab": "string", "ref": "string"],
         "browser_type": ["tab": "string", "ref": "string", "text": "string", "submit": "boolean"],
@@ -151,8 +151,6 @@ import PercolatorMCPKit
         let open = try #require(tools.first { $0["name"] == .string("browser_open") })
         #expect(open["inputSchema"]?["required"] == .array([.string("url")]))
         #expect(open["inputSchema"]?["properties"]?["region"]?["enum"] == .array([.string("main"), .string("bottom"), .string("side")]))
-        let close = try #require(tools.first { $0["name"] == .string("browser_close") })
-        #expect(close["inputSchema"]?["required"] == .array([.string("tab")]))
         await harness.finish()
     }
 
@@ -163,10 +161,10 @@ import PercolatorMCPKit
         let context = FakeToolContext()
         let harness = MCPHarness(context: context)
         let plain = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
-        #expect(plain.text == "Opened mac:t1 https://example.com/")
+        #expect(plain.text == "Opened browser:t1 https://example.com/")
         #expect(plain.isError == false)
         let placed = await harness.callTool(id: 2, "browser_open", arguments: #"{"url": "http://localhost:3000/", "region": "main"}"#)
-        #expect(placed.text == "Opened mac:t2 http://localhost:3000/")
+        #expect(placed.text == "Opened browser:t2 http://localhost:3000/")
         let opened = await context.opened
         #expect(opened.map(\.url) == ["https://example.com/", "http://localhost:3000/"])
         #expect(opened.map(\.region) == [nil, .main])
@@ -181,7 +179,7 @@ import PercolatorMCPKit
         ])
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "browser_list")
-        #expect(result.text == "mac:a https://example.com/ Example Domain\nmac:b http://localhost:3000/")
+        #expect(result.text == "browser:a https://example.com/ Example Domain\nbrowser:b http://localhost:3000/")
         #expect(result.isError == false)
         await harness.finish()
     }
@@ -192,17 +190,6 @@ import PercolatorMCPKit
         let result = await harness.callTool(id: 1, "browser_list", arguments: "null")
         #expect(result.text == "No browser tabs are open in this session.")
         #expect(result.isError == false)
-        await harness.finish()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func browserCloseClosesTheTab() async {
-        let context = FakeToolContext(tabs: [BrowserTab(id: BrowserTabID(host: Self.host, local: "a"), url: "https://example.com/")])
-        let harness = MCPHarness(context: context)
-        let result = await harness.callTool(id: 1, "browser_close", arguments: #"{"tab": "mac:a"}"#)
-        #expect(result.text == "Closed mac:a")
-        #expect(result.isError == false)
-        #expect(await context.closed == [BrowserTabID(host: Self.host, local: "a")])
         await harness.finish()
     }
 
@@ -226,9 +213,10 @@ import PercolatorMCPKit
         ("browser_open", #"{"url": "https://a.b/", "region": "top"}"#), ("browser_open", #"{"url": "https://a.b/", "region": 1}"#),
         ("browser_open", #"{"url": "https://a.b/", "region": "MAIN"}"#),
         ("browser_open", #"{"url": ""}"#), ("browser_open", #"{"url": " \t\n "}"#),
-        ("browser_close", "{}"), ("browser_close", #"{"tab": 1}"#), ("browser_close", #"{"tab": "nocolon"}"#),
-        ("browser_close", #"{"tab": "mac:a\nb"}"#), ("browser_close", #"{"tab": "mac:a b"}"#), ("browser_close", #"{"tab": ":a"}"#),
-        ("browser_close", #"{"tab": "mac:\u0000"}"#), ("browser_close", "{\"tab\": \"mac:\(String(repeating: "a", count: 300))\"}"),
+        ("browser_open", #"{"url": "https://a.b/", "reveal": "yes"}"#),
+        ("browser_snapshot", "{}"), ("browser_snapshot", #"{"tab": 1}"#), ("browser_snapshot", #"{"tab": "nocolon"}"#),
+        ("browser_snapshot", #"{"tab": "mac:a\nb"}"#), ("browser_snapshot", #"{"tab": "mac:a b"}"#), ("browser_snapshot", #"{"tab": ":a"}"#),
+        ("browser_snapshot", #"{"tab": "mac:\u0000"}"#), ("browser_snapshot", "{\"tab\": \"mac:\(String(repeating: "a", count: 300))\"}"),
     ])
     func badArgumentsAreToolErrorsAndNeverReachTheDaemon(tool: String, arguments: String) async {
         let context = FakeToolContext(tabs: [BrowserTab(id: BrowserTabID(host: Self.host, local: "a"), url: "https://example.com/")])
@@ -237,7 +225,8 @@ import PercolatorMCPKit
         #expect(result.isError == true, "\(tool) \(arguments)")
         #expect(!(result.text ?? "").isEmpty)
         #expect(await context.opened.isEmpty)
-        #expect(await context.closed.isEmpty)
+        #expect(await context.cdpCalls.isEmpty)
+        #expect(await context.workspaceCalls.isEmpty)
         await harness.finish()
     }
 

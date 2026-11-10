@@ -24,11 +24,11 @@ import PercolatorProtocol
         return Rig(f: f, handler: handler, mine: mine, other: other, scope: ToolScope(sessionID: mine.id, agentID: agent))
     }
 
-    private func scoped(_ rig: Rig, _ request: Request) async -> Response {
+    func scoped(_ rig: Rig, _ request: Request) async -> Response {
         await rig.handler.handle(request, connection: UUID(), isRemote: false, scope: rig.scope)
     }
 
-    private func expectDenied(_ response: Response, _ comment: Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
+    func expectDenied(_ response: Response, _ comment: Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
         guard case .failure(let error) = response else {
             Issue.record("expected denial, got \(response) \(comment.map { "\($0)" } ?? "")", sourceLocation: sourceLocation)
             return
@@ -36,7 +36,7 @@ import PercolatorProtocol
         #expect(error.message.contains("not allowed for this tool"), "\(error.message) \(comment.map { "\($0)" } ?? "")", sourceLocation: sourceLocation)
     }
 
-    private func openTab(_ rig: Rig, in session: Session) async throws -> BrowserTabID {
+    func openTab(_ rig: Rig, in session: Session) async throws -> BrowserTabID {
         guard case .browserTab(let id) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: session.id, url: "http://localhost:1/"))) else {
             throw SetupFailed()
         }
@@ -108,7 +108,9 @@ import PercolatorProtocol
         #expect(updated.browserTabs == nil)
     }
 
-    @Test func layoutApplyOutsideClosingOwnBrowserTabsIsDenied() async throws {
+    /// The browser half of the workspace rules (#67, `ToolWorkspaceRoutingTests` has the rest): a tab of another session
+    /// is never the tool's, a batch with one denied op is denied whole.
+    @Test func layoutApplyOnBrowserTabsOutsideItsSessionIsDenied() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let mineTab = try await openTab(rig, in: rig.mine)
@@ -119,12 +121,10 @@ import PercolatorProtocol
             ("other session's tab in own session", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(otherTab))])),
             ("other session's tab in its session", LayoutApplyParams(sessionID: rig.other.id, ops: [.closeTab(.browser(otherTab))])),
             ("own tab named under the other session", LayoutApplyParams(sessionID: rig.other.id, ops: [.closeTab(.browser(mineTab))])),
+            ("other session's tab moved", LayoutApplyParams(sessionID: rig.mine.id, ops: [.moveTab(.browser(otherTab), to: .main, at: nil)])),
+            ("other session's tab opened", LayoutApplyParams(sessionID: rig.mine.id, ops: [.openTab(.browser(otherTab), in: .main, at: nil)])),
             ("terminal surface", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.terminal(terminal.id))])),
-            ("diff surface", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.diff)])),
-            ("mixed ops", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(mineTab)), .setCollapsed(.side, true)])),
             ("mixed close", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(mineTab)), .closeTab(.terminal(terminal.id))])),
-            ("move own tab", LayoutApplyParams(sessionID: rig.mine.id, ops: [.moveTab(.browser(mineTab), to: .main, at: nil)])),
-            ("open own tab", LayoutApplyParams(sessionID: rig.mine.id, ops: [.openTab(.browser(mineTab), in: .main, at: nil)])),
             ("no ops", LayoutApplyParams(sessionID: rig.mine.id, ops: [])),
         ]
         for (name, params) in denied {
@@ -306,7 +306,8 @@ import PercolatorProtocol
             .sessionArchive(SessionArchiveParams(sessionID: session, removeWorktree: false, force: true)),
             .sessionUnarchive(SessionTarget(sessionID: session)),
             .sessionRename(SessionRenameParams(sessionID: session, name: "renamed", branch: nil)),
-            .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.diff))),
+            .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
+            .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
             .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "hi")),
@@ -323,7 +324,7 @@ import PercolatorProtocol
             .agentQueueTake(QueuedPromptTarget(agentID: agent, id: "q")),
             .taskOutput(TaskOutputParams(agentID: agent, taskID: "t", offset: nil)),
             .taskStop(TaskStopParams(agentID: agent, taskID: "t")),
-            .terminalOpen(TerminalOpenParams(sessionID: session, preset: nil, cols: 80, rows: 24)),
+            .terminalOpen(TerminalOpenParams(sessionID: rig.other.id, preset: nil, cols: 80, rows: 24)),
             .terminalClose(terminalTarget),
             .terminalRestart(TerminalRestartParams(terminalID: terminal, cols: 80, rows: 24)),
             .terminalResize(TerminalResizeParams(terminalID: terminal, cols: 80, rows: 24)),
@@ -414,7 +415,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 129
+    static let kindCount = 130
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -574,6 +575,7 @@ import PercolatorProtocol
         case .browserSitesAnswer: 126
         case .browserSitesClear: 127
         case .simulatorScreenshotRead: 128
+        case .layoutReveal: 129
         }
     }
 }

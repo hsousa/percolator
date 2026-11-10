@@ -45,14 +45,17 @@ public enum SimulatorTools {
             Boot an iOS simulator if it isn't booted (waits until it is), and show it in this Percolator session's \
             simulator tab next to the conversation. Returns the device line (udid, name, runtime, state). Without udid it \
             uses the one booted simulator: a shut-down simulator needs its udid from simulator_list to be booted. Booting \
-            may take a while: if the answer says it is still booting, call simulator_open again to keep waiting.
+            may take a while: if the answer says it is still booting, call simulator_open again to keep waiting. Shows the \
+            tab to the person (reveal) unless reveal is false.
             """,
-        inputSchema: schema(["udid": udidProperty])
+        inputSchema: schema(["udid": udidProperty, "reveal": WorkspaceTools.revealProperty])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["udid"])
+        let args = try Arguments(arguments, allowed: ["udid", "reveal"])
+        let reveal = try args.optionalBool("reveal") ?? true
         let udid = try await resolve(args, context)
-        let device = try await context.openSimulator(udid: udid)
-        return ToolResult(text: "Opened \(SimulatorFormat.device(device)), shown in this session's simulator tab.")
+        let opened = try await context.openSimulator(udid: udid)
+        let note = reveal ? await WorkspaceTools.revealNote(.simulator(opened.tab), context: context) : ""
+        return ToolResult(text: "Opened \(SimulatorFormat.device(opened.device)), shown in this session's simulator tab (\(WorkspaceTab.reference(.simulator(opened.tab))))\(note).")
     }
 
     static let close = ToolDefinition(

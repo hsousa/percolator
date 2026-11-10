@@ -157,8 +157,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.archiveSession(params))
             case .sessionUnarchive(let target):
                 return .session(try await manager.unarchiveSession(target))
-            case .layoutApply(let params):
-                return .session(try await manager.applyLayout(params))
+            case .layoutApply(let params): return .session(try await manager.applyLayout(params))
+            case .layoutReveal(let params): return .session(try await manager.revealTab(params))
             case .browserOpen, .browserSetAppearance, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
                 .browserMediaAttach, .browserMediaDetach, .browserCdp:
@@ -212,14 +212,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.returnAgentToRendered(target))
             case .agentClear(let target):
                 return .agent(try await manager.clearAgent(target))
-            case .agentQueueSendNow(let target):
-                try await manager.queueSendNow(target)
-                return .accepted
-            case .agentQueueCancel(let target):
-                try await manager.queueCancel(target)
-                return .accepted
-            case .agentQueueTake(let target):
-                return .queueTaken(try await manager.queueTake(target))
+            case .agentQueueSendNow, .agentQueueCancel, .agentQueueTake:
+                return try await handleQueue(request)
             case .taskOutput(let params):
                 return .taskOutput(try await agents.taskOutput(params.agentID, taskID: params.taskID, offset: params.offset))
             case .taskStop(let params):
@@ -248,6 +242,22 @@ public struct RequestHandler: RequestHandling {
             return .failure(error)
         } catch {
             return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
+    /// An agent's prompt queue: send now, cancel, take.
+    private func handleQueue(_ request: Request) async throws -> Response {
+        switch request {
+        case .agentQueueSendNow(let target):
+            try await manager.queueSendNow(target)
+            return .accepted
+        case .agentQueueCancel(let target):
+            try await manager.queueCancel(target)
+            return .accepted
+        case .agentQueueTake(let target):
+            return .queueTaken(try await manager.queueTake(target))
+        default:
+            return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a queue request"))
         }
     }
 
@@ -283,19 +293,25 @@ public struct RequestHandler: RequestHandling {
 
     /// The allowlist of a scoped (`.tool`) connection. Default deny: a request kind not listed here, including any added
     /// later, is refused. Allowed: the agent browser tools' requests (`allowsBrowser`); `layout.apply` on its own session
-    /// whose ops (at least one) all close browser tabs that session holds now; read-only `diff.file`/`files.*` of its own
-    /// session; the agent simulator tools' requests (`allowsSimulator`).
+    /// whose ops (at least one) all pass `toolMayApply`; `layout.reveal` of its own session (#67, ADR 0001);
+    /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
+    /// terminal its session holds, never a hand-off's; read-only `diff.file`/`files.*` of its own session; the agent
+    /// simulator tools' requests (`allowsSimulator`).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
         if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
         if let target = request.browserTarget { return await allowsBrowser(request, target: target, for: scope) }
         switch request {
         case .layoutApply(let params):
             guard params.sessionID == scope.sessionID, !params.ops.isEmpty, let session = await store.session(scope.sessionID) else { return false }
-            let tabs = Set((session.browserTabs ?? []).map(\.id))
-            return params.ops.allSatisfy { op in
-                guard case .closeTab(.browser(let id)) = op else { return false }
-                return tabs.contains(id)
-            }
+            return Self.toolMayApply(params.ops, in: session, agent: scope.agentID)
+        case .layoutReveal(let params):
+            return params.sessionID == scope.sessionID
+        case .terminalOpen(let params):
+            return params.sessionID == scope.sessionID
+        case .terminalClose(let target):
+            // A hand-off terminal (an agent's TUI) is an agent surface: closing it would end the hand-off.
+            guard let session = await store.session(containingTerminal: target.terminalID), session.id == scope.sessionID else { return false }
+            return session.terminals.first { $0.id == target.terminalID }?.agentID == nil
         case .diffFile(let params):
             return params.sessionID == scope.sessionID
         case .filesList(let params), .filesRead(let params):
@@ -304,6 +320,54 @@ public struct RequestHandler: RequestHandling {
             return params.sessionID == scope.sessionID
         default:
             return false
+        }
+    }
+
+    /// A tool's `layout.apply` batch (#67, ADR 0001): each op checked against the layout as the ops before it leave it
+    /// (an `openTab` of an open tab moves it, so a batch opening the same tasks tab twice would move it).
+    static func toolMayApply(_ ops: [LayoutOp], in session: Session, agent: AgentID) -> Bool {
+        var layout = session.effectiveLayout
+        for op in ops {
+            guard toolMayApply(op, in: session, layout: layout, agent: agent) else { return false }
+            // An op the daemon will refuse fails the whole batch there; the rest is still checked against this layout.
+            layout = (try? LayoutEngine.apply(op, to: layout, in: session)) ?? layout
+        }
+        return true
+    }
+
+    /// One op of a tool's batch, against `layout` (the session's as the batch's earlier ops leave it). Open: diff, files,
+    /// the tool's own agent's tasks while not open (opening an open tab moves it), a browser/simulator tab the session
+    /// holds (terminals open through `terminal.open`). Move: any of those plus plain terminals, settings and home. Close:
+    /// like open, minus tasks (terminals close through `terminal.close`, which ends the shell). Region size and collapse:
+    /// always. Agent, tasks and hand-off terminal (`TerminalInfo.agentID`: an agent's TUI) tabs are never closed or
+    /// moved, and settings, home and surface kinds this daemon doesn't know are never opened or closed (a new `Surface`
+    /// kind decides here).
+    static func toolMayApply(_ op: LayoutOp, in session: Session, layout: SessionLayout, agent: AgentID) -> Bool {
+        func holds(_ surface: Surface) -> Bool {
+            switch surface {
+            case .diff, .files: true
+            case .tasks(let id): id == agent && session.agents.contains { $0.id == id }
+            case .browser(let id): (session.browserTabs ?? []).contains { $0.id == id }
+            case .simulator(let id): (session.simulatorTabs ?? []).contains { $0.id == id }
+            case .agent, .terminal, .settings, .home, .unknown: false
+            }
+        }
+        switch op {
+        case .openTab(let surface, _, _):
+            if case .tasks = surface, layout.region(of: surface) != nil { return false }
+            return holds(surface)
+        case .moveTab(let surface, _, _):
+            switch surface {
+            case .agent, .tasks, .unknown: return false
+            case .terminal(let id): return session.terminals.contains { $0.id == id && $0.agentID == nil }
+            case .settings, .home: return true
+            default: return holds(surface)
+            }
+        case .closeTab(let surface):
+            if case .tasks = surface { return false }
+            return holds(surface)
+        case .setFraction, .setCollapsed:
+            return true
         }
     }
 

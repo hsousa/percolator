@@ -5,7 +5,24 @@ import PercolatorProtocol
 public protocol ToolContext: Sendable {
     func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab
     func browserTabs() async throws -> [BrowserTab]
-    func closeBrowser(tab: BrowserTabID) async throws
+
+    // Workspace tools (#67, ADR 0001): this session's layout. The daemon allows only its own session, never closing or
+    // moving agent/tasks tabs.
+    /// The session as last seen (welcome, `session.upserted`, answers).
+    func session() async throws -> Session
+    /// The agent this server was launched for (`PERCOLATOR_MCP_AGENT`); nil when the launch didn't say.
+    var agentID: AgentID? { get }
+    /// One `layout.apply` batch; answers the session after it.
+    func applyLayout(_ ops: [LayoutOp]) async throws -> Session
+    /// `ops` (a `TabClose` batch) closing `surface`; a resend finding it gone already is success. A browser tab goes
+    /// with its surface.
+    func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws
+    /// `layout.reveal`: windows showing the session select the tab, its region un-collapsed.
+    func reveal(_ surface: Surface) async throws
+    /// `terminal.open` (a plain shell, or a configured preset); the tab lands in the bottom region. Never resent.
+    func openTerminal(preset: String?) async throws -> TerminalInfo
+    /// `terminal.close`: ends the shell, its tab goes with it; a resend finding it gone already is success.
+    func closeTerminal(_ id: TerminalID) async throws
 
     // Browser page tools (#318): one CDP call on a tab this session holds (the daemon checks the method allowlist,
     // takeover and pacing; a page-side CDP error is the answer's `error`), and the tab's navigation. `resend` false:
@@ -17,7 +34,7 @@ public protocol ToolContext: Sendable {
     // Simulator tools (#291): every call names its device; `udid` resolution happens in `SimulatorTools`.
     func simulators() async throws -> [SimulatorDevice]
     /// Boots the device if needed (waiting until booted), holds it, and shows it in the session's simulator tab.
-    func openSimulator(udid: String) async throws -> SimulatorDevice
+    func openSimulator(udid: String) async throws -> SimulatorOpened
     /// Releases the hold and shuts the device down; the tab stays.
     func closeSimulator(udid: String) async throws
     /// PNG bytes.
@@ -34,6 +51,17 @@ public protocol ToolContext: Sendable {
     func simulatorUITree(udid: String) async throws -> SimulatorUITree
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws
+}
+
+/// What `openSimulator` answers: the device, and the session's simulator tab now showing it (`simulator_open` reveals it).
+public struct SimulatorOpened: Sendable, Equatable {
+    public let device: SimulatorDevice
+    public let tab: SimulatorTabID
+
+    public init(device: SimulatorDevice, tab: SimulatorTabID) {
+        self.device = device
+        self.tab = tab
+    }
 }
 
 /// How a gesture waits between its batches (tests pass a recorder).
@@ -148,9 +176,13 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(SimulatorTools.all)
     }
 
-    /// What `percolator-mcp` serves: the browser tools, then the simulator tools.
+    public static func workspace() -> ToolRegistry {
+        ToolRegistry(WorkspaceTools.all)
+    }
+
+    /// What `percolator-mcp` serves: the browser tools, the simulator tools, then the workspace tools.
     public static func all() -> ToolRegistry {
-        ToolRegistry(BrowserTools.all + SimulatorTools.all)
+        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

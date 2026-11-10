@@ -33,6 +33,9 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - Events `browser.approval` (`BrowserApprovalRequest{id, sessionID, tabID?, project, site, url?, firstGrant}`; `url` scheme+host+port+path cut at 512 B, > `maxURLBytes` 2048 decodes nil; `firstGrant` missing = false) and `browser.approval.resolved` (id string). `NotificationKind.browserApproval`.
 - All four methods and both events are NOT `isLocalOnly` (remote connections get the events; no topic filter); `browserSites.*` are person-only (tool scope `invalidRequest`). `clear` wipes cookies/storage of the site in the shared profile for every project (`project` informational, grants untouched) via host op `site.clear`. Pinned `[77]` in `WireSurfaceTests`; `BrowserSitesWireTests`.
 
+## Layout reveal (81, #67, ADR 0001)
+- `layout.reveal{sessionID, surface}` -> `.session`; event `layout.revealed` (same `LayoutRevealParams`) is one-shot UI: never persisted, clients ignore a surface they don't show (unknown kinds decode `.unknown`). Not `isLocalOnly`, no topic gate (like `layout.apply`); tool connections may send it, `ToolScope.admits` doesn't forward the event to them. Pinned `WireSurfaceTests+MessageFields81.swift`, `LayoutRevealWireTests`.
+
 ## Simulator
 
 - Ids are UDIDs, host from `sessionID`. Errors: `simulatorUnavailable`, `workerFuse`, `simulatorNotAttached` (connection holds no hold on the udid; re-attach + retry recovers; `percolator-mcp` matches the code, never the text).

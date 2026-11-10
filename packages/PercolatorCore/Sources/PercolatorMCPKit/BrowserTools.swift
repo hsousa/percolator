@@ -1,23 +1,24 @@
 import Foundation
 import PercolatorProtocol
 
-/// The browser tools (#258): open, list and close the session's browser tabs; page tools in BrowserPageTools/BrowserNavigationTools (#318). Arguments are
+/// The browser tools (#258): open and list the session's browser tabs (`workspace_close` closes one, #67); page tools in BrowserPageTools/BrowserNavigationTools (#318). Arguments are
 /// checked here (a bad one never reaches the daemon); the daemon still validates addresses (http/https only) and tab
 /// ownership, and its refusal comes back as the tool's error text.
 public enum BrowserTools {
-    public static let all: [ToolDefinition] = [open, list, close] + BrowserPageTools.all + BrowserNavigationTools.all
+    public static let all: [ToolDefinition] = [open, list] + BrowserPageTools.all + BrowserNavigationTools.all
 
     /// Longest tab id accepted from an agent (ids the daemon mints are far shorter).
     static let maxTabIDLength = 200
 
     /// The `tab` argument every tab tool takes.
-    static let tabProperty: JSONValue = .object(["type": .string("string"), "description": .string("The tab id, as browser_list shows it.")])
+    static let tabProperty: JSONValue = .object(["type": .string("string"), "description": .string("The tab reference, as browser_open and browser_list show it (browser:<id>).")])
 
     static let open = ToolDefinition(
         name: "browser_open",
         description: """
             Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
-            conversation. Reuses the session's tab already showing that address. Only http and https addresses.
+            conversation. Reuses the session's tab already showing that address. Only http and https addresses. Shows the \
+            tab to the person (reveal) unless reveal is false; close it with workspace_close.
             """,
         inputSchema: .object([
             "type": .string("object"),
@@ -28,6 +29,7 @@ public enum BrowserTools {
                     "enum": .array(LayoutRegion.allCases.map { .string($0.rawValue) }),
                     "description": .string("Where the tab goes: main (next to the conversation), bottom, or side (the default)."),
                 ]),
+                "reveal": WorkspaceTools.revealProperty,
             ]),
             "required": .array([.string("url")]),
             "additionalProperties": .bool(false),
@@ -42,13 +44,22 @@ public enum BrowserTools {
             }
             region = parsed
         }
+        var reveal = true
+        if let value = arguments["reveal"], value != .null {
+            guard let parsed = value.boolValue else { throw ToolError("reveal must be true or false") }
+            reveal = parsed
+        }
         let tab = try await context.openBrowser(url: url, region: region)
-        return ToolResult(text: "Opened \(tab.id) \(tab.url)")
+        let note = reveal ? await WorkspaceTools.revealNote(.browser(tab.id), context: context) : ""
+        return ToolResult(text: "Opened \(WorkspaceTab.reference(.browser(tab.id))) \(tab.url)\(note)")
     }
 
     static let list = ToolDefinition(
         name: "browser_list",
-        description: "List this Percolator session's browser tabs, one per line: tab id, address, [agent] when you are driving it (a person who takes a tab over clears it), title.",
+        description: """
+            List this Percolator session's browser tabs, one per line: tab reference (browser:<id>), address, [agent] when \
+            you are driving it (a person who takes a tab over clears it), title.
+            """,
         inputSchema: .object([
             "type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(false),
         ])
@@ -58,23 +69,6 @@ public enum BrowserTools {
         return ToolResult(text: tabs.map(line(for:)).joined(separator: "\n"))
     }
 
-    static let close = ToolDefinition(
-        name: "browser_close",
-        description: "Close one of this Percolator session's browser tabs, by the id browser_open or browser_list gave.",
-        inputSchema: .object([
-            "type": .string("object"),
-            "properties": .object([
-                "tab": tabProperty,
-            ]),
-            "required": .array([.string("tab")]),
-            "additionalProperties": .bool(false),
-        ])
-    ) { arguments, context in
-        let id = try tabID(try string("tab", in: arguments))
-        try await context.closeBrowser(tab: id)
-        return ToolResult(text: "Closed \(id)")
-    }
-
     /// A required string argument.
     static func string(_ name: String, in arguments: JSONValue) throws -> String {
         guard arguments.objectValue != nil else { throw ToolError("Arguments must be an object with \(name)") }
@@ -82,23 +76,35 @@ public enum BrowserTools {
         return value
     }
 
-    /// A tab id as the daemon writes it (`host:local`): printable ASCII letters, digits, `-`, `_`, `.`, one or more
-    /// `:`; anything else (whitespace, control characters, a runaway length) is refused before it is sent anywhere.
-    static func tabID(_ raw: String) throws -> BrowserTabID {
+    /// A tab named by its reference (`browser:<id>`, as browser_open/browser_list/workspace_layout print it), the
+    /// host-qualified `browser:<host>:<id>`, or the bare wire id (`host:id`) older answers printed: printable ASCII
+    /// letters, digits, `-`, `_`, `.`, `:`; anything else (whitespace, control characters, a runaway length) is refused
+    /// before it is sent anywhere. The short form takes the session's host.
+    static func tabID(_ raw: String, context: any ToolContext) async throws -> BrowserTabID {
         let allowed = raw.utf8.allSatisfy { byte in
             (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
                 || byte == UInt8(ascii: "-") || byte == UInt8(ascii: "_") || byte == UInt8(ascii: ".") || byte == UInt8(ascii: ":")
         }
-        guard raw.utf8.count <= maxTabIDLength, allowed, let id = BrowserTabID(string: raw) else {
-            throw ToolError("tab must be a browser tab id from browser_list (host:id)")
+        let refused = ToolError("tab must be a browser tab reference from browser_list (browser:<id>)")
+        guard raw.utf8.count <= maxTabIDLength, allowed else { throw refused }
+        let prefix = "browser:"
+        guard raw.hasPrefix(prefix) else {
+            guard let id = BrowserTabID(string: raw) else { throw refused }
+            return id
         }
-        return id
+        let rest = String(raw.dropFirst(prefix.count))
+        guard !rest.isEmpty else { throw refused }
+        if rest.contains(":") {
+            guard let id = BrowserTabID(string: rest) else { throw refused }
+            return id
+        }
+        return BrowserTabID(host: try await context.session().id.host, local: rest)
     }
 
-    /// `<id> <url> [agent] <title>`; a blank tab shows `about:blank`; `[agent]` while the agent drives it (#318); the
-    /// title on one line.
+    /// `browser:<id> <url> [agent] <title>`; a blank tab shows `about:blank`; `[agent]` while the agent drives it
+    /// (#318); the title on one line.
     static func line(for tab: BrowserTab) -> String {
-        var parts = ["\(tab.id)", tab.url.isEmpty ? "about:blank" : tab.url]
+        var parts = [WorkspaceTab.reference(.browser(tab.id)), tab.url.isEmpty ? "about:blank" : tab.url]
         if tab.agentActive == true { parts.append("[agent]") }
         if let title = tab.title?.split(whereSeparator: \.isNewline).joined(separator: " "), !title.isEmpty {
             parts.append(title)

@@ -1,0 +1,386 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// The workspace tools (#67, ADR 0001): read and arrange this session's tabs and regions. The daemon allows its own
+/// session only and never closes or moves agent/tasks tabs (`RequestHandler.toolMayApply`); the checks here give a clear
+/// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`, `home`,
+/// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`.
+public enum WorkspaceTools {
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region]
+
+    /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
+    static let tabProperty: JSONValue = .object([
+        "type": .string("string"),
+        "description": .string("A tab reference as workspace_layout lists it: diff, files, terminal:<id>, browser:<id>, agent:<id>, ..."),
+    ])
+
+    static let revealProperty: JSONValue = .object([
+        "type": .string("boolean"),
+        "description": .string("Show the tab to the person (select it, un-collapse its region; never moves their keyboard focus). Default true."),
+    ])
+
+    static let regionProperty: JSONValue = .object([
+        "type": .string("string"),
+        "enum": .array(LayoutRegion.allCases.map { .string($0.rawValue) }),
+        "description": .string("main (next to the conversation), bottom, or side."),
+    ])
+
+    /// What `workspace_open` opens.
+    enum Kind: String, CaseIterable {
+        case diff, files, tasks, terminal
+    }
+
+    /// Longest preset name accepted (configured names are short).
+    static let maxPresetLength = 200
+
+    static let layout = ToolDefinition(
+        name: "workspace_layout",
+        description: """
+            List this Percolator session's workspace: the main, bottom and side regions (collapsed or shown, size) and \
+            their tabs, each as the reference the other workspace tools take (diff, files, terminal:<id>, browser:<id>, \
+            simulator:<id>, agent:<id>, tasks:<id>), with a hint; (you) marks your own conversation.
+            """,
+        inputSchema: SimulatorTools.schema([:])
+    ) { arguments, context in
+        _ = try Arguments(arguments, allowed: [])
+        return ToolResult(text: WorkspaceTab.describe(try await context.session(), agent: context.agentID))
+    }
+
+    static let open = ToolDefinition(
+        name: "workspace_open",
+        description: """
+            Open a tab in this Percolator session: diff (the session's changes), files (its workspace files), tasks (your \
+            background tasks) or terminal (a new shell, or a configured preset by name). An open tab is reused (moved \
+            when region names another region; without region it stays). Default regions: diff and files side, terminal \
+            bottom, tasks main. Shows the tab to the \
+            person unless reveal is false. Answers the tab's reference.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "kind": .object([
+                "type": .string("string"), "enum": .array(Kind.allCases.map { .string($0.rawValue) }), "description": .string("What to open."),
+            ]),
+            "region": regionProperty,
+            "preset": .object(["type": .string("string"), "description": .string("terminal only: the name of a configured terminal preset.")]),
+            "reveal": revealProperty,
+        ], required: ["kind"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["kind", "region", "preset", "reveal"])
+        let kind = try args.choice("kind", of: Kind.self)
+        let region = try args.optionalChoice("region", of: LayoutRegion.self)
+        let preset = try args.optionalString("preset")
+        let reveal = try args.optionalBool("reveal") ?? true
+        if let preset {
+            guard kind == .terminal else { throw ToolError("preset is only for kind terminal") }
+            guard !preset.isEmpty, preset.count <= maxPresetLength else { throw ToolError("preset must be a terminal preset's name") }
+        }
+        if kind == .terminal { return try await openTerminal(preset: preset, region: region, reveal: reveal, context: context) }
+        let session = try await context.session()
+        let surface: Surface
+        switch kind {
+        case .diff: surface = .diff
+        case .files: surface = .files
+        case .tasks: surface = .tasks(try ownAgent(in: session, context: context))
+        case .terminal: preconditionFailure("handled above")
+        }
+        let layout = session.effectiveLayout
+        let existing = layout.region(of: surface)
+        // Diff and files open beside the conversation, not over it; tasks next to it.
+        let target = region ?? existing ?? (kind == .tasks ? .main : .side)
+        var text: String
+        if existing == target {
+            text = "\(WorkspaceTab.reference(surface)) was already open in \(target.rawValue)"
+        } else if let existing {
+            // Moved like `workspace_move` (an emptied source collapses, a collapsed target shows); never a tasks tab.
+            if case .tasks = surface {
+                throw ToolError("\(WorkspaceTab.reference(surface)) is open in \(existing.rawValue): tasks tabs stay where the person put them")
+            }
+            _ = try await context.applyLayout(TabMove.ops(moving: surface, to: target, before: nil, in: layout, pinned: nil))
+            text = "Opened \(WorkspaceTab.reference(surface)) in \(target.rawValue)"
+        } else {
+            _ = try await context.applyLayout([.openTab(surface, in: target, at: nil)])
+            text = "Opened \(WorkspaceTab.reference(surface)) in \(target.rawValue)"
+        }
+        if reveal { text += await revealNote(surface, context: context) }
+        return ToolResult(text: text + ".")
+    }
+
+    static let close = ToolDefinition(
+        name: "workspace_close",
+        description: """
+            Close a tab of this Percolator session by its reference. Closing a terminal ends its shell; closing a browser \
+            tab removes it. A bottom or side region left without tabs collapses. Agent and tasks tabs, and a terminal running \
+            an agent's hand-off, can't be closed. \
+            Don't close tabs the person is using without a reason.
+            """,
+        inputSchema: SimulatorTools.schema(["tab": tabProperty], required: ["tab"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["tab"])
+        let session = try await context.session()
+        let surface = try WorkspaceTab.parse(try args.string("tab"), in: session)
+        try refuseAgentTabs(surface, "closed", in: session)
+        switch surface {
+        case .settings, .home, .unknown: throw ToolError("\(WorkspaceTab.reference(surface)) is the person's: it can't be closed by a tool")
+        default: break
+        }
+        let layout = session.effectiveLayout
+        let emptied = TabClose.emptiedRegion(removing: surface, from: layout)
+        var text = "Closed \(WorkspaceTab.reference(surface))"
+        if case .terminal(let id) = surface {
+            try await context.closeTerminal(id)
+            if let emptied {
+                do {
+                    _ = try await context.applyLayout([.setCollapsed(emptied, true)])
+                } catch {
+                    return ToolResult(text: text + "; the empty \(emptied.rawValue) region stayed open (\(ToolResult.failure(error).text)).")
+                }
+            }
+        } else {
+            try await context.closeTab(surface, ops: TabClose.ops(closing: surface, in: layout))
+        }
+        if let emptied { text += " and collapsed the empty \(emptied.rawValue) region" }
+        return ToolResult(text: text + ".")
+    }
+
+    static let move = ToolDefinition(
+        name: "workspace_move",
+        description: """
+            Move a tab of this Percolator session to a region (main, bottom, side), at index (0 = first; default last). \
+            A collapsed target region is shown; a bottom or side region left without tabs collapses. Agent and tasks tabs \
+            (and a terminal running an agent's hand-off) can't be moved.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "tab": tabProperty, "region": regionProperty,
+            "index": .object(["type": .string("integer"), "minimum": .number(0), "description": .string("Position in the region, 0 = first.")]),
+        ], required: ["tab", "region"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["tab", "region", "index"])
+        let raw = try args.string("tab")
+        let region = try args.choice("region", of: LayoutRegion.self)
+        let index = try args.integer("index", in: 0...maxIndex)
+        let session = try await context.session()
+        let surface = try WorkspaceTab.parse(raw, in: session)
+        try refuseAgentTabs(surface, "moved", in: session)
+        let layout = session.effectiveLayout
+        // `index` is the tab's final position: counted without it (TabMove inserts before `before` once it is removed).
+        let target = layout.surfaces(in: region).filter { $0 != surface }
+        let before = index.flatMap { $0 < target.count ? target[$0] : nil }
+        let ops = TabMove.ops(moving: surface, to: region, before: before, in: layout, pinned: nil)
+        guard !ops.isEmpty else { return ToolResult(text: "\(WorkspaceTab.reference(surface)) is already there.") }
+        _ = try await context.applyLayout(ops)
+        return ToolResult(text: "Moved \(WorkspaceTab.reference(surface)) to \(region.rawValue).")
+    }
+
+    static let reveal = ToolDefinition(
+        name: "workspace_reveal",
+        description: """
+            Show a tab of this Percolator session to the person: every window showing the session selects it and its \
+            region is un-collapsed; keyboard focus stays where it is. Use it when the person should look at something.
+            """,
+        inputSchema: SimulatorTools.schema(["tab": tabProperty], required: ["tab"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["tab"])
+        let surface = try WorkspaceTab.parse(try args.string("tab"), in: try await context.session())
+        try await context.reveal(surface)
+        return ToolResult(text: "Revealed \(WorkspaceTab.reference(surface)).")
+    }
+
+    static let region = ToolDefinition(
+        name: "workspace_region",
+        description: """
+            Collapse or show this Percolator session's bottom or side region, and/or set its size (fraction of the \
+            window's height for bottom, width for side, 0.1 to 0.8). At least one of collapsed and fraction.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "region": .object(["type": .string("string"), "enum": .array([.string("bottom"), .string("side")]), "description": .string("bottom or side.")]),
+            "collapsed": .object(["type": .string("boolean"), "description": .string("true hides the region, false shows it.")]),
+            "fraction": .object([
+                "type": .string("number"), "minimum": .number(SessionLayout.fractionRange.lowerBound),
+                "maximum": .number(SessionLayout.fractionRange.upperBound), "description": .string("The region's size."),
+            ]),
+        ], required: ["region"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["region", "collapsed", "fraction"])
+        let region = try args.choice("region", of: LayoutRegion.self)
+        guard region != .main else { throw ToolError("region must be bottom or side (main always shows)") }
+        let collapsed = try args.optionalBool("collapsed")
+        let fraction = try args.number("fraction", in: SessionLayout.fractionRange)
+        var ops: [LayoutOp] = []
+        if let fraction { ops.append(.setFraction(region, fraction)) }
+        if let collapsed { ops.append(.setCollapsed(region, collapsed)) }
+        guard !ops.isEmpty else { throw ToolError("workspace_region needs collapsed, fraction, or both") }
+        let layout = try await context.applyLayout(ops).effectiveLayout
+        return ToolResult(text: "The \(region.rawValue) region: \(WorkspaceTab.state(of: region, in: layout)).")
+    }
+
+    /// Highest `index` accepted (`LayoutApplyParams` and real layouts stay far below).
+    static let maxIndex = 1000
+
+    /// `terminal.open`, then a `TabMove` when `region` isn't bottom (where the daemon puts it), then the reveal.
+    private static func openTerminal(preset: String?, region: LayoutRegion?, reveal: Bool, context: any ToolContext) async throws -> ToolResult {
+        let info = try await context.openTerminal(preset: preset)
+        let surface = Surface.terminal(info.id)
+        var text = "Opened \(WorkspaceTab.reference(surface)) (terminal \"\(SimulatorFormat.sanitized(info.name, max: 60))\")"
+        if let region, region != .bottom {
+            do {
+                // The context waited for the new tab to reach its cached session (`DaemonSession.openTerminal`); a cache
+                // still without it sends the bare move.
+                let layout = try await context.session().effectiveLayout
+                let ops = TabMove.ops(moving: surface, to: region, before: nil, in: layout, pinned: nil)
+                _ = try await context.applyLayout(ops.isEmpty ? [.moveTab(surface, to: region, at: nil)] : ops)
+                text += " in \(region.rawValue)"
+            } catch {
+                return ToolResult(text: text + " in bottom; moving it to \(region.rawValue) failed: \(ToolResult.failure(error).text)")
+            }
+        } else {
+            text += " in bottom"
+        }
+        if reveal { text += await revealNote(surface, context: context) }
+        return ToolResult(text: text + ".")
+    }
+
+    /// The calling agent (`PERCOLATOR_MCP_AGENT`): the daemon opens no other agent's tasks, so none is guessed.
+    private static func ownAgent(in session: Session, context: any ToolContext) throws -> AgentID {
+        guard let agent = context.agentID else {
+            throw ToolError("Can't tell whose tasks to open: this server was launched without PERCOLATOR_MCP_AGENT")
+        }
+        guard session.agents.contains(where: { $0.id == agent }) else {
+            throw ToolError("Can't open tasks:\(agent.local): that agent isn't in this session")
+        }
+        return agent
+    }
+
+    private static func refuseAgentTabs(_ surface: Surface, _ verb: String, in session: Session) throws {
+        switch surface {
+        case .agent, .tasks: throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): agent and tasks tabs stay where the person put them")
+        case .terminal(let id) where session.terminals.first(where: { $0.id == id })?.agentID != nil:
+            throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): it runs an agent's hand-off (the agent's own surface)")
+        default: return
+        }
+    }
+
+    /// Reveals `surface` after an open that succeeded: "" when shown, else a note (the open still counts).
+    static func revealNote(_ surface: Surface, context: any ToolContext) async -> String {
+        do {
+            try await context.reveal(surface)
+            return ""
+        } catch is CancellationError {
+            return "; it wasn't shown to the person (cancelled)"
+        } catch {
+            return "; it wasn't shown to the person (\(ToolResult.failure(error).text))"
+        }
+    }
+}
+
+/// Tab references (#67): `diff`, `files`, `settings`, `home`, `<kind>:<local id>` (or `<kind>:<host>:<local>`).
+enum WorkspaceTab {
+    /// Longest reference accepted.
+    static let maxLength = 220
+
+    static func reference(_ surface: Surface) -> String {
+        switch surface {
+        case .diff: "diff"
+        case .files: "files"
+        case .settings: "settings"
+        case .home: "home"
+        case .agent(let id): "agent:\(id.local)"
+        case .tasks(let id): "tasks:\(id.local)"
+        case .terminal(let id): "terminal:\(id.local)"
+        case .browser(let id): "browser:\(id.local)"
+        case .simulator(let id): "simulator:\(id.local)"
+        case .unknown(let kind, _, _): "unknown:\(SimulatorFormat.sanitized(kind, max: 40))"
+        }
+    }
+
+    /// The surface `raw` names in `session`. Refused before anything is sent: a malformed reference, an id of another
+    /// host, or a tab not open in the session's layout.
+    static func parse(_ raw: String, in session: Session) throws -> Surface {
+        let allowed = raw.utf8.allSatisfy { byte in
+            (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
+                || byte == UInt8(ascii: "-") || byte == UInt8(ascii: "_") || byte == UInt8(ascii: ".") || byte == UInt8(ascii: ":")
+        }
+        guard !raw.isEmpty, raw.utf8.count <= maxLength, allowed, let surface = surface(raw, host: session.id.host) else {
+            throw ToolError("tab must be a reference from workspace_layout (diff, files, terminal:<id>, browser:<id>, ...)")
+        }
+        guard session.effectiveLayout.region(of: surface) != nil else {
+            throw ToolError("No tab \(reference(surface)) is open in this session: workspace_layout lists them")
+        }
+        return surface
+    }
+
+    private static func surface(_ raw: String, host: HostID) -> Surface? {
+        switch raw {
+        case "diff": return .diff
+        case "files": return .files
+        case "settings": return .settings
+        case "home": return .home
+        default: break
+        }
+        guard let colon = raw.firstIndex(of: ":") else { return nil }
+        let kind = raw[..<colon]
+        let rest = String(raw[raw.index(after: colon)...])
+        func id<Tag>() -> QualifiedID<Tag>? {
+            guard !rest.isEmpty else { return nil }
+            guard rest.contains(":") else { return QualifiedID(host: host, local: rest) }
+            guard let full = QualifiedID<Tag>(string: rest), full.host == host, !full.local.contains(":") else { return nil }
+            return full
+        }
+        switch kind {
+        case "agent": return id().map(Surface.agent)
+        case "tasks": return id().map(Surface.tasks)
+        case "terminal": return id().map(Surface.terminal)
+        case "browser": return id().map(Surface.browser)
+        case "simulator": return id().map(Surface.simulator)
+        default: return nil
+        }
+    }
+
+    /// "collapsed, 30%" / "shown, 30%"; main is always shown and takes what the others leave.
+    static func state(of region: LayoutRegion, in layout: SessionLayout) -> String {
+        guard let fraction = layout.fraction(of: region) else { return "shown" }
+        let percent = Int((fraction * 100).rounded())
+        let dimension = region == .bottom ? "height" : "width"
+        return "\(layout.isCollapsed(region) ? "collapsed" : "shown"), \(percent)% of the window's \(dimension)"
+    }
+
+    /// `workspace_layout`'s text: per region its state, then one line per tab (reference, hint).
+    static func describe(_ session: Session, agent: AgentID?) -> String {
+        let layout = session.effectiveLayout
+        var lines: [String] = []
+        for region in LayoutRegion.allCases {
+            let tabs = layout.surfaces(in: region)
+            lines.append("\(region.rawValue) (\(state(of: region, in: layout)))\(tabs.isEmpty ? ": no tabs" : ":")")
+            for surface in tabs {
+                let hint = self.hint(surface, in: session, agent: agent)
+                lines.append("  \(reference(surface))\(hint.isEmpty ? "" : " - \(hint)")")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// A short description from daemon-owned fields; a page address (page-controlled) only after a fixed phrase, sanitized.
+    private static func hint(_ surface: Surface, in session: Session, agent: AgentID?) -> String {
+        switch surface {
+        case .agent(let id):
+            let provider = session.agents.first { $0.id == id }?.resolvedProvider.rawValue ?? "unknown"
+            return "\(SimulatorFormat.sanitized(provider, max: 40)) conversation\(id == agent ? " (you)" : "")"
+        case .tasks(let id):
+            return "background tasks\(id == agent ? " (yours)" : "")"
+        case .terminal(let id):
+            guard let info = session.terminals.first(where: { $0.id == id }) else { return "terminal" }
+            let exited = info.state == .exited ? ", exited" : ""
+            return "terminal \"\(SimulatorFormat.sanitized(info.name, max: 60))\"\(exited)"
+        case .browser(let id):
+            guard let tab = session.browserTabs?.first(where: { $0.id == id }), !tab.url.isEmpty else { return "browser, blank page" }
+            return "browser, page address \"\(SimulatorFormat.sanitized(tab.url, max: 200))\""
+        case .simulator(let id):
+            guard let udid = session.simulatorTabs?.first(where: { $0.id == id })?.udid else { return "simulator, no device chosen" }
+            return "simulator \(SimulatorFormat.sanitized(udid, max: 64))"
+        case .diff: return "the session's changes"
+        case .files: return "the session's files"
+        case .settings: return "session settings (the person's)"
+        case .home: return "project home (the person's)"
+        case .unknown: return "a tab this tool doesn't know"
+        }
+    }
+}

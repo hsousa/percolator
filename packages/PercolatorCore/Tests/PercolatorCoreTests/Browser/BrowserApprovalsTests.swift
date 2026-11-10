@@ -54,18 +54,21 @@ private struct Rig {
     /// No gate holds `publish`/`notify`, so every prompt ends up in `notified` too.
     let notifies: Bool
 
-    /// `gate` holds `requested` publishes, `resolvedGate` `resolved` ones, `notifyGate` notifications and
-    /// `loopbackGate` the discovered-ports lookup. An event is recorded before its gate, so a test can read its id.
-    init(gate: PublishGate? = nil, resolvedGate: PublishGate? = nil, notifyGate: PublishGate? = nil, loopbackGate: PublishGate? = nil) {
+    /// `gate` holds `requested` publishes, `resolvedGate` `resolved` ones, `notifyGate` notifications,
+    /// `loopbackGate` the discovered-ports lookup and `persistGate` an answer's allow/deny write. An event is recorded
+    /// before its gate, so a test can read its id.
+    init(gate: PublishGate? = nil, resolvedGate: PublishGate? = nil, notifyGate: PublishGate? = nil, loopbackGate: PublishGate? = nil,
+         persistGate: PublishGate? = nil) {
         let store = BrowserGrantStore(url: url)
         self.store = store
         notifies = gate == nil && notifyGate == nil
         approvals = Self.make(store: store, clock: clock, recorder: recorder, ports: ports, gate: gate,
-                              resolvedGate: resolvedGate, notifyGate: notifyGate, loopbackGate: loopbackGate)
+                              resolvedGate: resolvedGate, notifyGate: notifyGate, loopbackGate: loopbackGate, persistGate: persistGate)
     }
 
     static func make(store: BrowserGrantStore, clock: ManualClock, recorder: Recorder, ports: PortBox, gate: PublishGate? = nil,
-                     resolvedGate: PublishGate? = nil, notifyGate: PublishGate? = nil, loopbackGate: PublishGate? = nil) -> BrowserApprovals {
+                     resolvedGate: PublishGate? = nil, notifyGate: PublishGate? = nil, loopbackGate: PublishGate? = nil,
+                     persistGate: PublishGate? = nil) -> BrowserApprovals {
         BrowserApprovals(
             store: store,
             publish: { event in
@@ -84,7 +87,8 @@ private struct Rig {
                 if let loopbackGate { await loopbackGate.pass() }
                 return ports.ports
             },
-            clock: clock)
+            clock: clock,
+            beforePersist: { if let persistGate { await persistGate.pass() } })
     }
 
     func fresh() -> BrowserApprovals { Self.make(store: BrowserGrantStore(url: url), clock: clock, recorder: recorder, ports: ports) }
@@ -495,6 +499,87 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
         #expect(joinerEnded.code == nil && !joinerEnded.wasCancelled)
         #expect(rig.recorder.requested.count == 1 && rig.recorder.resolved == [id])
         #expect(await rig.approvals.pendingCount == 0)
+    }
+
+    /// Until the creator is either suspended on the prompt or done (a failing creator must not hang the test).
+    private func creatorSettled(_ rig: Rig, _ ended: Ended) async throws {
+        while !ended.finished, await rig.approvals.waiterCount < 1 { try Task.checkCancellation(); await Task.yield() }
+    }
+
+    /// #413: the answer took the prompt and is still persisting when the creator, back from `notify`, registers: it
+    /// waits for the answer instead of failing "no longer pending", resumes only after the grant is written, and the
+    /// announced prompt is resolved exactly once.
+    @Test(.timeLimit(.minutes(1)))
+    func answerPersistingWhileCreatorNotifiesHandsTheCreatorItsOutcome() async throws {
+        let notifyGate = PublishGate()
+        let persistGate = PublishGate()
+        let rig = Rig(notifyGate: notifyGate, persistGate: persistGate); defer { rig.clean() }
+        let creator = rig.start(url: "https://example.com/x")
+        let creatorEnded = Ended(creator)
+        while await notifyGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
+        let id = try #require(rig.recorder.requested.first).id
+        let answer = Task { try await rig.approvals.answer(requestID: id, .allow) }
+        while await persistGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
+        #expect(await rig.approvals.pendingCount == 0)
+        await notifyGate.open()
+        try await creatorSettled(rig, creatorEnded)
+        #expect(!creatorEnded.finished, "the creator waits for the persisting answer")
+        #expect(await rig.store.decision(project: "/p", site: "example.com") == nil)
+        await persistGate.open()
+        try await finish(answer)
+        #expect(await code(creator) == nil)
+        #expect(await rig.store.decision(project: "/p", site: "example.com") == .allow)
+        #expect(rig.recorder.requested.count == 1 && rig.recorder.resolved == [id])
+        #expect(await rig.approvals.waiterCount == 0 && rig.clock.sleeperCount == 0)
+    }
+
+    /// A creator cancelled while the answer persists ends at once; the answer still writes and resolves exactly once.
+    @Test(.timeLimit(.minutes(1)))
+    func creatorCancelledWhileTheAnswerPersistsEndsAtOnce() async throws {
+        let notifyGate = PublishGate()
+        let persistGate = PublishGate()
+        let rig = Rig(notifyGate: notifyGate, persistGate: persistGate); defer { rig.clean() }
+        let creator = rig.start(url: "https://example.com/x")
+        let creatorEnded = Ended(creator)
+        while await notifyGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
+        let id = try #require(rig.recorder.requested.first).id
+        let answer = Task { try await rig.approvals.answer(requestID: id, .allow) }
+        while await persistGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
+        await notifyGate.open()
+        try await creatorSettled(rig, creatorEnded)
+        creator.cancel()
+        try await rig.eventually { creatorEnded.finished }
+        #expect(creatorEnded.wasCancelled)
+        #expect(await rig.approvals.waiterCount == 0)
+        await persistGate.open()
+        try await finish(answer)
+        #expect(await rig.store.decision(project: "/p", site: "example.com") == .allow)
+        #expect(rig.recorder.resolved == [id])
+    }
+
+    /// #413, before the announcement: a deny persisting while the creator is still publishing `requested` reaches the
+    /// creator as `siteDenied`, and that `requested` still gets exactly one `resolved`.
+    @Test(.timeLimit(.minutes(1)))
+    func denyPersistingWhileCreatorPublishesHandsTheCreatorItsOutcome() async throws {
+        let gate = PublishGate()
+        let persistGate = PublishGate()
+        let rig = Rig(gate: gate, persistGate: persistGate); defer { rig.clean() }
+        let creator = rig.start(url: "https://evil.test/")
+        let creatorEnded = Ended(creator)
+        while await gate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
+        let id = try #require(rig.recorder.requested.first).id
+        let answer = Task { try await rig.approvals.answer(requestID: id, .deny) }
+        while await persistGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
+        await gate.open()
+        try await creatorSettled(rig, creatorEnded)
+        #expect(!creatorEnded.finished, "the creator waits for the persisting answer")
+        #expect(rig.recorder.resolved.isEmpty)
+        await persistGate.open()
+        try await finish(answer)
+        #expect(await code(creator) == .siteDenied)
+        #expect(await rig.store.decision(project: "/p", site: "evil.test") == .deny)
+        #expect(rig.recorder.requested.count == 1 && rig.recorder.resolved == [id])
+        #expect(rig.recorder.notified.isEmpty, "never notified: the prompt was answered before its announcement finished")
     }
 
     @Test(.timeLimit(.minutes(1)))

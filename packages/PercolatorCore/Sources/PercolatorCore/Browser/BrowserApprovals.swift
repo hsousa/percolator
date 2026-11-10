@@ -38,6 +38,8 @@ actor BrowserApprovals {
     private let discoveredLoopback: @Sendable (SessionID) async -> Set<Int>
     private let clock: any Clock<Duration>
     private let timeout: Duration
+    /// Test seam: awaited by `answer` right before an allow/deny is persisted.
+    private let beforePersist: (@Sendable () async -> Void)?
 
     private var pending: [String: Pending] = [:]
     private var pendingKeys: [Key: String] = [:]
@@ -45,6 +47,9 @@ actor BrowserApprovals {
     /// session -> project -> sites (the project lets `dropProject` forget them).
     private var allowOnce: [SessionID: [String: Set<String>]] = [:]
     private var orphaned: [String: Result<Void, any Error>] = [:]
+    /// Answered prompts whose allow/deny is being persisted: out of `pending`, not finished yet. A creator that registers
+    /// meanwhile joins here (#413) and resumes with the answer once the write completed.
+    private var settling: [String: Pending] = [:]
     private var nextWaiter = 0
     private var loopbackCache: [SessionID: (token: Int, ports: Set<Int>)] = [:]
     private var nextLoopbackToken = 0
@@ -53,18 +58,20 @@ actor BrowserApprovals {
 
     init(store: BrowserGrantStore, publish: @escaping Publish, notify: @escaping Notify,
          discoveredLoopback: @escaping @Sendable (SessionID) async -> Set<Int>,
-         clock: any Clock<Duration> = ContinuousClock(), timeout: Duration = BrowserApprovals.defaultTimeout) {
+         clock: any Clock<Duration> = ContinuousClock(), timeout: Duration = BrowserApprovals.defaultTimeout,
+         beforePersist: (@Sendable () async -> Void)? = nil) {
         self.store = store
         self.publish = publish
         self.notify = notify
         self.discoveredLoopback = discoveredLoopback
         self.clock = clock
         self.timeout = timeout
+        self.beforePersist = beforePersist
     }
 
     var pendingCount: Int { pending.count }
     /// Test seam: callers suspended on a prompt.
-    var waiterCount: Int { pending.values.reduce(0) { $0 + $1.waiters.count } }
+    var waiterCount: Int { [pending, settling].reduce(0) { $1.values.reduce($0) { $0 + $1.waiters.count } } }
 
     /// Every still-pending prompt in arrival order, announced or not (replayed to a connection that joins late). One whose
     /// `requested` is still being published may be in neither the welcome snapshot nor the live stream for that
@@ -114,6 +121,9 @@ actor BrowserApprovals {
         if pending[request.id] != nil {
             pending[request.id]?.announced = true
             await notify(request)
+        } else if settling[request.id] != nil {
+            // Answered while the request was being published, still persisting: `finish` announces the end.
+            settling[request.id]?.announced = true
         } else if let outcome = orphaned.removeValue(forKey: request.id) {
             // Removed while the request was being published: nobody has announced the end yet.
             await publish(.browserApprovalResolved(request.id))
@@ -123,13 +133,16 @@ actor BrowserApprovals {
         try await wait(on: request.id, creator: true)
     }
 
-    /// The person's answer. The entry leaves the table first, so a racing answer or timeout finds nothing.
+    /// The person's answer. The entry leaves the table first, so a racing answer or timeout finds nothing; it waits in
+    /// `settling` while the decision is persisted, so a creator registering meanwhile still gets the outcome.
     func answer(requestID: String, _ answer: BrowserApprovalAnswer) async throws {
-        guard let entry = take(requestID) else { throw Self.noSuchApproval }
-        let request = entry.request
+        guard let taken = take(requestID) else { throw Self.noSuchApproval }
+        let request = taken.request
+        settling[requestID] = taken
         let result: Result<Void, any Error>
         switch answer {
         case .allow:
+            await beforePersist?()
             answerEpoch += 1
             await store.set(project: request.project, site: request.site, .allow)
             answerEpoch += 1
@@ -138,11 +151,13 @@ actor BrowserApprovals {
             allowOnce[request.sessionID, default: [:]][request.project, default: []].insert(request.site)
             result = .success(())
         case .deny:
+            await beforePersist?()
             answerEpoch += 1
             await store.set(project: request.project, site: request.site, .deny)
             answerEpoch += 1
             result = .failure(Self.denied(request.site))
         }
+        guard let entry = settling.removeValue(forKey: requestID) else { return }
         await finish(entry, result)
     }
 
@@ -251,6 +266,10 @@ actor BrowserApprovals {
                     if creator { entry.creatorPending = false }
                     entry.waiters[waiter] = continuation
                     pending[id] = entry
+                } else if var entry = settling[id] {
+                    if creator { entry.creatorPending = false }
+                    entry.waiters[waiter] = continuation
+                    settling[id] = entry
                 } else if creator, let outcome = orphaned.removeValue(forKey: id) {
                     continuation.resume(with: outcome)
                 } else {
@@ -273,6 +292,12 @@ actor BrowserApprovals {
     }
 
     private func cancelWaiter(_ id: String, _ waiter: Int) async {
+        // Answered and persisting: only this waiter leaves; the answer still finishes the prompt.
+        if var entry = settling[id], let continuation = entry.waiters.removeValue(forKey: waiter) {
+            settling[id] = entry
+            continuation.resume(throwing: CancellationError())
+            return
+        }
         guard var entry = pending[id], let continuation = entry.waiters.removeValue(forKey: waiter) else { return }
         pending[id] = entry
         continuation.resume(throwing: CancellationError())

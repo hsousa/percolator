@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 
-/// A session's browser tabs (#255): what `browser.open` and `browser.update` do, and which tabs a layout `closeTab`
+/// A session's browser tabs (#255): what `browser.open` and the host's url/title reports do, and which tabs a layout `closeTab`
 /// removes. Pure: `StateStore` persists the result and publishes it once.
 enum BrowserTabs {
     static let maxTabs = 32
@@ -63,10 +63,17 @@ enum BrowserTabs {
         return (result, id)
     }
 
-    /// A commit (no `title`: clients send commits and failed loads without one) stores the URL (never empty) and clears
-    /// the title. A title (`title` set) is for the URL the tab shows; one naming another URL is stale (sent before
-    /// another client's commit landed) and changes nothing, so it never moves the tab back.
-    static func update(_ params: BrowserUpdateParams, in session: Session) throws -> Session {
+    /// What the browser host reported for a tab (`BrowserService`): a committed URL, or the page's title.
+    struct Update: Equatable, Sendable {
+        var tabID: BrowserTabID
+        var url: String
+        var title: String?
+    }
+
+    /// A commit (no `title`) stores the URL (never empty) and clears the title. A title (`title` set) is for the URL the
+    /// tab shows; one naming another URL is stale (sent before a newer commit landed) and changes nothing, so it never
+    /// moves the tab back.
+    static func update(_ params: Update, in session: Session) throws -> Session {
         try validate(url: params.url, allowEmpty: false)
         guard var tabs = session.browserTabs, let index = tabs.firstIndex(where: { $0.id == params.tabID }) else {
             throw ProtocolError(code: .notFound, message: "No such browser tab \(params.tabID)")
@@ -74,6 +81,19 @@ enum BrowserTabs {
         if params.title != nil, tabs[index].url != params.url { return session }
         tabs[index].url = params.url
         tabs[index].title = cleanTitle(params.title)
+        var result = session
+        result.browserTabs = tabs
+        return result
+    }
+
+    /// The tab with its appearance override set (nil clears). Unknown tab `notFound`; the same value returns `session`
+    /// unchanged.
+    static func setAppearance(_ appearance: BrowserAppearance?, of tabID: BrowserTabID, in session: Session) throws -> Session {
+        guard var tabs = session.browserTabs, let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(tabID)")
+        }
+        guard tabs[index].appearance != appearance else { return session }
+        tabs[index].appearance = appearance
         var result = session
         result.browserTabs = tabs
         return result

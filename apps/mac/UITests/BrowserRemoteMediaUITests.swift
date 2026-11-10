@@ -2,7 +2,7 @@ import AppKit
 import PercolatorProtocol
 import XCTest
 
-/// #317: a paired remote host's browser tab with `-browserHostView YES` is the host page's video (`BrowserRemoteTabView`)
+/// #317: a paired remote host's browser tab is the host page's video (`BrowserRemoteTabView`)
 /// with fractional input. The remote is the harness's second daemon (`startRemoteDaemon`, loopback), whose embedded
 /// browser host loads the fixture page; the page reports what it receives by fetching `/e/<what>` from the fixture
 /// server (`BrowserSurfaceUITests.page`). The video is a display layer XCUITest can't read: the input view
@@ -67,7 +67,7 @@ final class BrowserRemoteMediaUITests: PercolatorUITestCase {
         let server = try FixtureHTTPServer(html: BrowserSurfaceUITests.page)
         try await server.start()
         addTeardownBlock { server.stop() }
-        launchApp(extraArguments: ["-browserHostView", "YES"])
+        launchApp()
         XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: Self.hostName)
         XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))

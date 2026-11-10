@@ -23,10 +23,11 @@ import Testing
 }
 
 @Suite(.timeLimit(.minutes(1))) struct BrowserAddressFocusTests {
-    @Test func onlyAnEmptyTabFocusesTheField() {
-        #expect(BrowserTabView.shouldFocusAddress(pageURL: nil, tabURL: ""))
-        #expect(BrowserTabView.shouldFocusAddress(pageURL: nil, tabURL: nil))
-        #expect(!BrowserTabView.shouldFocusAddress(pageURL: nil, tabURL: "https://a.test"))
-        #expect(!BrowserTabView.shouldFocusAddress(pageURL: URL(string: "https://a.test"), tabURL: ""))
+    @Test func onlyABlankTabFocusesTheField() {
+        let tab = BrowserOpeningTests.tab
+        #expect(BrowserDaemonTabURL.shouldFocusAddress(BrowserTab(id: tab, url: "")))
+        #expect(BrowserDaemonTabURL.shouldFocusAddress(BrowserTab(id: tab, url: "about:blank")))
+        #expect(BrowserDaemonTabURL.shouldFocusAddress(nil))
+        #expect(!BrowserDaemonTabURL.shouldFocusAddress(BrowserTab(id: tab, url: "https://a.test")))
     }
 }

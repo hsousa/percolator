@@ -237,9 +237,9 @@ import UniformTypeIdentifiers
         await store.stop()
     }
 
-    /// A moved browser tab keeps this window's page (web view, history: keyed by tab, not region), and a moved agent
-    /// tab its composer draft (keyed by agent).
-    @Test func aMovedBrowserTabKeepsItsPageAndAMovedAgentItsDraft() async {
+    /// Both a browser tab and an agent tab move through `layout.apply`, and a moved agent tab keeps its composer draft
+    /// (keyed by agent).
+    @Test func aBrowserTabAndAnAgentTabMoveAndTheAgentKeepsItsDraft() async {
         let browser = BrowserTabID(host: Self.host, local: "b")
         let agent = AgentID(host: Self.host, local: "a")
         let session = Session(
@@ -252,19 +252,14 @@ import UniformTypeIdentifiers
         let link = MoveLink(session: session, project: Self.project(home: nil))
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
-        let page = scene.browserPage(for: browser) {
-            BrowserPage(tabID: browser, dataStore: .nonPersistent(), report: { _ in }, visited: { _, _ in }, openExternally: { _ in })
-        }
         scene.setDraft("half a thought", for: agent)
         let actions = WorkspaceActions(store: store, scene: scene)
         await actions.moveTab(.browser(browser), to: .side, before: nil, in: session)
         await actions.moveTab(.agent(agent), to: .bottom, before: nil, in: session)
         #expect(link.applied.count == 2)
         let moved = MoveLink.applying(link.applied.flatMap(\.self), to: session)
-        // What RootView keeps after the layout change: the host's browser tabs, whatever region they are in.
-        scene.keepBrowserPages(Set((moved.browserTabs ?? []).map(\.id)))
-        #expect(scene.existingBrowserPage(browser) === page)
-        #expect(scene.browserPage(for: browser) { Issue.record("page recreated"); return page } === page)
+        #expect(moved.effectiveLayout.region(of: .browser(browser)) == .side)
+        #expect(moved.effectiveLayout.region(of: .agent(agent)) == .bottom)
         #expect(scene.state.draft(for: agent) == "half a thought")
         await store.stop()
     }

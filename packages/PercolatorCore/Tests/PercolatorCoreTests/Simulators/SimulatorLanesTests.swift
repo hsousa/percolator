@@ -50,7 +50,7 @@ import Testing
         #expect(a == again)
         #expect(a != b)
         #expect(SimulatorWire.isVideoStream(a) && SimulatorWire.isVideoStream(b) && SimulatorWire.isVideoStream(elsewhere))
-        #expect(!PortWire.isPortStream(a))
+        #expect(!TerminalData.isReservedStream(a))
         #expect(a & ~SimulatorWire.streamMask >= 1)
         await rig.lanes.connectionEnded(one)
         #expect(await rig.lanes.streamCount(connection: one) == 0)
@@ -70,7 +70,7 @@ import Testing
         let wrapped = await rig.lanes.allocateStreamID(connection: connection, udid: "C3", sessionID: Self.session)
         #expect(wrapped == SimulatorWire.streamFlag | 2, "1 is still held: skipped")
         for id in [low, top, wrapped] {
-            #expect(SimulatorWire.isVideoStream(id) && !PortWire.isPortStream(id))
+            #expect(SimulatorWire.isVideoStream(id) && !TerminalData.isReservedStream(id))
         }
         #expect(await rig.lanes.streamCount(connection: connection) == 3)
     }

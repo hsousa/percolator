@@ -93,6 +93,14 @@ enum BrowserRemoteOverlayContent: Equatable {
         }
     }
 
+    /// Ended or failed: the overlay explains, the dev-server empty state stays away.
+    var isFailure: Bool {
+        switch self {
+        case .tabGone, .ended, .failed: true
+        case .none, .connecting, .reconnecting: false
+        }
+    }
+
     /// Ended and failed views can try again (`BrowserMediaSession.start()`); reconnecting retries on its own.
     var offersRetry: Bool {
         switch self {
@@ -140,7 +148,7 @@ final class BrowserRemoteRestarts {
     }
 }
 
-/// A remote host's browser tab (#317, `BrowserBackend.Kind.remoteMedia`): the shared daemon toolbar over the host page's
+/// A remote host's browser tab (#317, #320, `BrowserBackend.Kind.remoteMedia`): the shared daemon toolbar over the host page's
 /// video (`BrowserVideoView`) with the input layer on top. Holds a `HostScope.browserMedia` lease while shown, taken once
 /// the view has a size (the budget is the view's backing pixels): from the first non-zero geometry, and again on every
 /// appear with the last size (SwiftUI can bring the view back with its state and an unchanged size, which reports no
@@ -160,6 +168,11 @@ struct BrowserRemoteTabView: View {
 
     private var key: BrowserTabKey { BrowserTabKey(session: session.id, tab: tabID) }
     private var tabExists: Bool { session.browserTabs?.contains { $0.id == tabID } == true }
+    /// The overlay explains an ended or failed stream: the empty state steps aside.
+    private var overlayShowsFailure: Bool {
+        guard let media = lease?.session else { return false }
+        return BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -173,6 +186,8 @@ struct BrowserRemoteTabView: View {
                 } else {
                     Color.clear
                 }
+                BrowserDaemonEmptyState(
+                    tabID: tabID, session: session, scene: scene, host: host, overlayShowsFailure: overlayShowsFailure)
             }
             .background(Color(nsColor: .textBackgroundColor))
             .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { newSize in

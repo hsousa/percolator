@@ -177,7 +177,7 @@ final class Outcome: @unchecked Sendable {
             await gate.grants.set(project: gate.project, site: "a.test", .allow)
             rig.fake.reply(for: BrowserHostOp.cdp, ok: true, result: ["m": #"{"result":{}}"#])
             // The page redirected to another site since the grant was given.
-            try await rig.store.updateBrowserTab(BrowserUpdateParams(tabID: rig.tab, url: "https://other.test/", title: nil))
+            try await rig.store.updateBrowserTab(BrowserTabs.Update(tabID: rig.tab, url: "https://other.test/", title: nil))
             let first = Outcome()
             Task { await first.run { _ = try await rig.service.cdp(BrowserCdpParams(tabID: rig.tab, method: "Page.getLayoutMetrics")) } }
             #expect(await waitRequested(gate))
@@ -207,7 +207,7 @@ final class Outcome: @unchecked Sendable {
         let second = Outcome()
         Task { await second.run { _ = try await rig.service.cdp(BrowserCdpParams(tabID: rig.tab, method: "Page.getLayoutMetrics")) } }
         #expect(await rig.until { await rig.service.cdpWaiterCount(rig.tab) == 1 })
-        if let redirectTo { try await rig.store.updateBrowserTab(BrowserUpdateParams(tabID: rig.tab, url: redirectTo, title: nil)) }
+        if let redirectTo { try await rig.store.updateBrowserTab(BrowserTabs.Update(tabID: rig.tab, url: redirectTo, title: nil)) }
         rig.fake.unhang(BrowserHostOp.cdp)
         rig.fake.reply(for: BrowserHostOp.cdp, ok: true, result: ["m": #"{"result":{}}"#])
         rig.answer(BrowserHostOp.cdp, ok: true)

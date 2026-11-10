@@ -4,15 +4,21 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A browser tab whose page is the daemon's browser host on this Mac (#323, opt-in `BrowserBackend`): the toolbar acts
-/// on the daemon tab (`browser.*` requests), the page is `BrowserSurfaceView` over the shared `BrowserTabModel`
-/// (`HostScope.browserTabs`, held while shown). Same ids as `BrowserTabView` where the control is the same.
+/// A browser tab on This Mac (#323, `BrowserBackend`): the toolbar acts on the daemon tab (`browser.*` requests), the
+/// page is `BrowserSurfaceView` over the shared `BrowserTabModel` (`HostScope.browserTabs`, held while shown); a blank
+/// tab shows the dev-server empty state over it (`BrowserDaemonEmptyState`).
 struct BrowserHostTabView: View {
     let tabID: BrowserTabID
     let session: Session
     let scene: SceneModel
     let host: HostScope
     @State private var lease: SessionLease<BrowserTabModel>?
+
+    /// The overlay explains a failure (unavailable, crashed): the empty state steps aside.
+    private var overlayShowsFailure: Bool {
+        guard let model = lease?.session else { return false }
+        return BrowserHostOverlayContent.of(failure: model.failure, contextID: model.contextID, hadContext: model.hadContext).isFailure
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +31,9 @@ struct BrowserHostTabView: View {
                 } else {
                     Color.clear
                 }
+                BrowserDaemonEmptyState(
+                    tabID: tabID, session: session, scene: scene, host: host,
+                    overlayShowsFailure: overlayShowsFailure)
             }
         }
         .accessibilityElement(children: .contain)
@@ -57,6 +66,11 @@ struct BrowserHostToolbar: View {
     @Environment(AppModel.self) private var app
     @State private var address = ""
     @State private var needsAddressFocus = false
+    @State private var showsServers = false
+    /// The session's `PortsSession` while the Dev servers popover is open (`BrowserPortsFollow`).
+    @State private var ports: SessionLease<PortsSession>?
+    @State private var confirmingClear = false
+    @State private var clearModel = BrowserSiteClearModel()
     @FocusState private var addressFocused: Bool
 
     private var tab: BrowserTab? { session.browserTabs?.first { $0.id == tabID } }
@@ -64,7 +78,81 @@ struct BrowserHostToolbar: View {
     /// Nil for a remote host's localhost page (this Mac's browser can't reach it).
     private var externalURL: URL? { BrowserDaemonTabURL.external(tab, isRemote: host.ref != .local) }
 
+    private var site: String? { BrowserSiteClear.site(of: tab) }
+    private var projectPath: String? { host.store.projects.first { $0.id == session.projectID }?.path }
+    /// Same rule as the Settings host panes: no writes while the host reconnects.
+    private var hostReadOnly: Bool { HostPaneDisplay.isReconnecting(host.store.connection) }
+
     var body: some View {
+        VStack(spacing: 0) {
+            controls
+            notice
+        }
+        .onAppear {
+            address = tab?.url ?? ""
+            needsAddressFocus = BrowserDaemonTabURL.shouldFocusAddress(tab)
+            // The popover can still be open when the view comes back (disappear released the lease).
+            followPorts(showsServers)
+        }
+        .onDisappear { BrowserPortsFollow.release(&ports) }
+        .onChange(of: showsServers) { _, shown in followPorts(shown) }
+        .onChange(of: tab?.url) { _, url in
+            if !addressFocused { address = url ?? "" }
+        }
+        .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
+        .onChange(of: addressFocused) { _, focused in
+            if focused, let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
+        }
+        .confirmationDialog(
+            site.map(BrowserSiteClear.dialogTitle(site:)) ?? "", isPresented: $confirmingClear, titleVisibility: .visible
+        ) {
+            Button(BrowserSiteClear.confirmTitle, role: .destructive) { clearSiteData() }
+                .accessibilityIdentifier("browser-clear-confirm")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("browser-clear-cancel")
+        } message: {
+            Text(verbatim: site.map(BrowserSiteClear.dialogMessage(site:)) ?? "")
+        }
+    }
+
+    private func followPorts(_ follows: Bool) {
+        BrowserPortsFollow.update(&ports, follows: follows) { SessionLease.acquire(session.id, from: host.portsSessions) }
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        switch clearModel.notice {
+        case .cleared(let site)?:
+            noticeRow(String(localized: "Cookies and storage cleared for \(site)."), id: "browser-clear-cleared")
+        case .failed(let message)?:
+            noticeRow(message, id: "browser-clear-error")
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func noticeRow(_ text: String, id: String) -> some View {
+        HStack {
+            Text(verbatim: text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .accessibilityIdentifier(id)
+            Spacer()
+            Button("Dismiss", systemImage: "xmark") { clearModel.dismissNotice() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .accessibilityIdentifier("browser-clear-dismiss")
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.bottom, Spacing.xs)
+    }
+
+    private func clearSiteData() {
+        guard let site, let path = projectPath else { return }
+        let store = host.store
+        Task { await clearModel.clear(site: site) { try await store.clearBrowserSiteData(project: path, site: site) } }
+    }
+
+    private var controls: some View {
         HStack(spacing: Spacing.s) {
             Button("Back", systemImage: "chevron.backward") { perform { [tabID] store in try await store.browserBack(tabID) } }
                 .disabled(tab?.canGoBack != true)
@@ -92,12 +180,21 @@ struct BrowserHostToolbar: View {
                 .task {
                     guard needsAddressFocus else { return }
                     needsAddressFocus = false
-                    // One turn later (as `BrowserTabView`): set while the field is first attached, the focus is dropped.
+                    // One turn later (as the composer does): set while the field is first attached, the focus is dropped.
                     guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
                     addressFocused = true
                 }
                 .onSubmit { submitAddress() }
                 .accessibilityIdentifier("browser-url-field")
+            Button("Dev Servers", systemImage: "server.rack") { showsServers = true }
+                .help("Dev servers")
+                .accessibilityIdentifier("browser-servers-button")
+                .popover(isPresented: $showsServers, arrowEdge: .bottom) {
+                    BrowserServersPopover(ports: ports?.session) { url in
+                        showsServers = false
+                        Self.open(url, tabID: tabID, host: host, scene: scene)
+                    }
+                }
             Button("Open in Default Browser", systemImage: "arrow.up.forward.square") { openExternally() }
                 .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-open-external")
@@ -111,6 +208,23 @@ struct BrowserHostToolbar: View {
                 Divider()
                 Button("Reload") { Self.reload(tabID, host: host, scene: scene) }
                     .accessibilityIdentifier("browser-menu-reload")
+                // Toggles, not a Picker: menu items keep their identifiers and the current one shows its checkmark (#263).
+                Menu("Appearance") {
+                    ForEach(BrowserAppearanceChoice.allCases) { choice in
+                        Toggle(choice.label, isOn: Binding(
+                            get: { BrowserAppearanceChoice(tab?.appearance) == choice },
+                            set: { _ in perform { [tabID] store in try await store.setBrowserAppearance(tab: tabID, appearance: choice.stored) } }
+                        ))
+                        .accessibilityIdentifier(choice.accessibilityIdentifier)
+                        if choice == .system { Divider() }
+                    }
+                }
+                .accessibilityIdentifier("browser-menu-appearance")
+                Divider()
+                Button(BrowserSiteClear.menuTitle(site: site)) { confirmingClear = true }
+                    .disabled(!BrowserSiteClear.isEnabled(
+                        site: site, hostReadOnly: hostReadOnly, isClearing: clearModel.isClearing, hasProject: projectPath != nil))
+                    .accessibilityIdentifier("browser-menu-clear")
                 Divider()
                 Button("Close Tab") {
                     Task { await WorkspaceActions(store: host.store, scene: scene).close(.browser(tabID), in: session) }
@@ -125,17 +239,6 @@ struct BrowserHostToolbar: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.xs)
-        .onAppear {
-            address = tab?.url ?? ""
-            needsAddressFocus = tab?.url.isEmpty ?? true
-        }
-        .onChange(of: tab?.url) { _, url in
-            if !addressFocused { address = url ?? "" }
-        }
-        .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
-        .onChange(of: addressFocused) { _, focused in
-            if focused, let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
-        }
     }
 
     /// A daemon request; its refusal shows in the window's alert.
@@ -154,6 +257,11 @@ struct BrowserHostToolbar: View {
     static func reload(_ tabID: BrowserTabID, host: HostScope, scene: SceneModel) {
         scene.requestMediaRestart(tabID)
         perform({ store in try await store.browserReload(tabID) }, host: host, scene: scene)
+    }
+
+    /// A dev server picked: the daemon tab navigates to it (on a remote host, to that host's port).
+    static func open(_ url: URL, tabID: BrowserTabID, host: HostScope, scene: SceneModel) {
+        perform({ store in try await store.navigateBrowser(tabID, to: url.absoluteString) }, host: host, scene: scene)
     }
 
     private func submitAddress() {
@@ -196,6 +304,14 @@ enum BrowserHostOverlayContent: Equatable {
         if let failure { return .unavailable(failure) }
         guard contextID == nil else { return .none }
         return hadContext ? .blank : .loading
+    }
+
+    /// Unavailable or blank (a page that went away): the overlay explains, the dev-server empty state stays away.
+    var isFailure: Bool {
+        switch self {
+        case .unavailable, .blank: true
+        case .none, .loading: false
+        }
     }
 
     /// The agent chip shows while an agent drove the tab last and no person took it over.
@@ -249,5 +365,38 @@ private struct BrowserHostOverlay: View {
                     .accessibilityIdentifier("browser-host-agent")
             }
         }
+    }
+}
+
+/// The empty tab's dev servers (#320), over the page surface (local and remote alike) while the daemon tab has nothing
+/// loaded. Leases the session's `PortsSession` while it is on screen and gives it back when it goes.
+struct BrowserDaemonEmptyState: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scene: SceneModel
+    let host: HostScope
+    /// The page overlay is showing a failure: nothing here (`BrowserDaemonTabURL.showsEmptyState`).
+    var overlayShowsFailure = false
+
+    var body: some View {
+        if BrowserDaemonTabURL.showsEmptyState(session.browserTabs?.first { $0.id == tabID }, overlayShowsFailure: overlayShowsFailure) {
+            BrowserEmptyStateLeased(session: session.id, host: host) { url in
+                BrowserHostToolbar.open(url, tabID: tabID, host: host, scene: scene)
+            }
+        }
+    }
+}
+
+/// `BrowserEmptyState` holding the `PortsSession` lease for as long as it exists.
+struct BrowserEmptyStateLeased: View {
+    let session: SessionID
+    let host: HostScope
+    let open: (URL) -> Void
+    @State private var ports: SessionLease<PortsSession>?
+
+    var body: some View {
+        BrowserEmptyState(ports: ports?.session, open: open)
+            .onAppear { BrowserPortsFollow.update(&ports, follows: true) { SessionLease.acquire(session, from: host.portsSessions) } }
+            .onDisappear { BrowserPortsFollow.release(&ports) }
     }
 }

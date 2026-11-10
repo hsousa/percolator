@@ -89,4 +89,8 @@ struct CastArgs {
 // kept, each side even, >= 2).
 std::optional<CastArgs> CastArgsFrom(const ArgMap& args, double default_bitrate);
 
+// `appearance{scheme}` (per-tab light/dark override): args exactly {scheme}, value exactly "light", "dark" or "" (clear =
+// system); anything else (other value, extra or missing args, case variants) -> nullopt (invalidRequest).
+std::optional<std::string> AppearanceScheme(const ArgMap& args);
+
 }  // namespace pbh

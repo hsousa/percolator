@@ -27,7 +27,7 @@ actor BrowserService {
     private let reap: @Sendable () async -> Void
     private let hubCapacity: Int
     /// Tabs with a host tab, and the session holding each.
-    private var hostTabs: [BrowserTabID: SessionID] = [:]
+    private(set) var hostTabs: [BrowserTabID: SessionID] = [:]
     private var byHostID: [String: BrowserTabID] = [:]
     /// Tabs whose renderer/host crashed or was lost: their viewer events are stale until a new `ctx` (the layer is live again).
     private var viewerBlocked: Set<BrowserTabID> = []
@@ -58,6 +58,9 @@ actor BrowserService {
     /// Refusal sends, serial (test seam `refusalsSent`).
     private var refusals: Task<Void, Never>?
     private var follows: [Task<Void, Never>] = []
+    /// Per tab, the newest queued appearance apply (`BrowserService+Appearance`); each waits for the one before it.
+    var appearanceTails: [BrowserTabID: (token: Int, task: Task<Void, Never>)] = [:]
+    var nextAppearanceTail = 0
     /// Site approval (#321); nil: the gate is open (tests that don't care).
     var approvals: BrowserApprovals?
     var grants: BrowserGrantStore?
@@ -229,6 +232,8 @@ actor BrowserService {
         takeovers = [:]
         viewers = [:]
         pendingNative = [:]
+        for entry in appearanceTails.values { entry.task.cancel() }
+        appearanceTails = [:]
         for entry in viewerSync.values { entry.task.cancel() }
         viewerSync = [:]
         await client?.stop()
@@ -606,6 +611,8 @@ actor BrowserService {
         }
         guard !stopped else { throw Self.unavailable } // `stop` stopped the host, this tab with it
         hostTabs[id] = session
+        // Its `ctx` may have been folded before it was listed (skipped then): apply the stored override now.
+        enqueueAppearance(id, onlyWhenSet: true)
         // Closed or archived while the host made it: the hub follow may have seen that before `hostTabs` listed it.
         do {
             _ = try await liveTab(id)
@@ -668,11 +675,11 @@ actor BrowserService {
         switch event.event {
         case BrowserHostEventName.url:
             guard let url = event.data["url"] else { return }
-            _ = try? await store.updateBrowserTab(BrowserUpdateParams(tabID: id, url: url)) // non-http(s) refused: ignored
+            _ = try? await store.updateBrowserTab(BrowserTabs.Update(tabID: id, url: url)) // non-http(s) refused: ignored
         case BrowserHostEventName.title:
             guard let current = await store.session(containingBrowserTab: id)?.browserTabs?.first(where: { $0.id == id }),
                   !current.url.isEmpty else { return }
-            _ = try? await store.updateBrowserTab(BrowserUpdateParams(tabID: id, url: current.url, title: event.data["title"] ?? ""))
+            _ = try? await store.updateBrowserTab(BrowserTabs.Update(tabID: id, url: current.url, title: event.data["title"] ?? ""))
         case BrowserHostEventName.loading:
             let loading = event.data["loading"] == "true", back = event.data["back"] == "true", forward = event.data["forward"] == "true"
             await store.setBrowserLive(id) { $0.loading = loading; $0.canGoBack = back; $0.canGoForward = forward }
@@ -681,6 +688,8 @@ actor BrowserService {
             if context != nil { viewerBlocked.remove(id) }
             // The page is back (after a renderer crash): parked video sessions restart (#317).
             if context != nil { await media?.pageReady(id) }
+            // A new or recreated page (first load, renderer crash, host restart) has no media override: restore the tab's.
+            if context != nil, hostTabs[id] != nil { enqueueAppearance(id, onlyWhenSet: true) }
             // The layer's backing scale (screen change): a known viewport follows it; a bad one is ignored.
             let scale = event.data["scale"].flatMap(Double.init).flatMap { $0.isFinite && Self.scales.contains($0) ? $0 : nil }
             await store.setBrowserLive(id) { live in

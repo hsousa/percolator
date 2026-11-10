@@ -19,8 +19,6 @@ extension DaemonServer {
         let slots: (any SlotSubscribing)?
         let sessions: (any SessionResolving)?
         let attachments: AttachmentService?
-        /// The `port.open` tunnel's dialer and limits (#259).
-        let portTunnel: PortTunnelConfiguration
         /// Simulator video lanes (#289); nil: lane data frames are ignored.
         let simulatorLanes: SimulatorLanes?
         /// Pushed simulator state (#290); nil: `simulator.subscribe` answers `simulatorUnavailable`.

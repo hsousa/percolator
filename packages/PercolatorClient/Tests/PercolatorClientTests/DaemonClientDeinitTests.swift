@@ -116,28 +116,4 @@ import PercolatorProtocol
         made.client = nil
         #expect(await Self.ends(terminal), "a stream of the dropped client never ended")
     }
-
-    /// A port tunnel of a client dropped without `close()` ends `.connectionLost`.
-    @Test(.timeLimit(.minutes(1)))
-    func droppingAClientEndsItsPortTunnels() async throws {
-        let (clientEnd, serverEnd) = LoopbackTransport.pair()
-        let server = Task {
-            for try await frame in serverEnd.frames {
-                guard case .request(let id, let request)? = try? Envelope(frame: frame) else { continue }
-                let response: Response
-                switch request {
-                case .hello: response = .welcome(PortHarness.welcome)
-                case .portOpen: response = .portOpened(PortOpened(streamID: 0x8000_0001))
-                default: response = .accepted
-                }
-                try await serverEnd.send(Envelope.response(id: id, response).frame())
-            }
-        }
-        defer { server.cancel() }
-        var client: DaemonClient? = try await DaemonClient.connect(transport: clientEnd, clientKind: .test).0
-        let stream = try await client!.openPort(5173)
-        #expect(stream.endReason == nil)
-        client = nil
-        #expect(await pollUntil { stream.endReason == .connectionLost }, "the dropped client's port tunnel never ended")
-    }
 }

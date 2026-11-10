@@ -77,9 +77,9 @@ import Testing
 
     @Test func theRequestsAndResultRoundTripWithTheirNames() throws {
         let open = Request.browserOpen(BrowserOpenParams(sessionID: Self.sessionID, url: "http://localhost:5173", region: .main))
-        let update = Request.browserUpdate(BrowserUpdateParams(tabID: Self.tab, url: "http://localhost:5173/docs", title: "Docs"))
+        let update = Request.browserNavigate(BrowserNavigateParams(tabID: Self.tab, url: "http://localhost:5173/docs"))
         #expect(open.method == "browser.open")
-        #expect(update.method == "browser.update")
+        #expect(update.method == "browser.navigate")
         for request in [open, update] {
             let envelope = Envelope.request(id: 3, request)
             #expect(try roundTrip(envelope) == envelope)

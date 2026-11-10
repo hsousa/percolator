@@ -1761,11 +1761,31 @@ void TestRemoteInput() {
   CHECK(pbh::TruncateUtf8(big, pbh::kMaxSelectionBytes).size() == pbh::kMaxSelectionBytes - 1);
 }
 
+void TestAppearanceScheme() {
+  using pbh::AppearanceScheme;
+  for (const char* ok : {"light", "dark", ""}) {
+    auto r = AppearanceScheme({{"scheme", ok}});
+    CHECK_CTX(r && *r == ok, ok);
+  }
+  CHECK(!AppearanceScheme({}));
+  CHECK(!AppearanceScheme({{"scheme", "Dark"}}));
+  CHECK(!AppearanceScheme({{"scheme", "LIGHT"}}));
+  CHECK(!AppearanceScheme({{"scheme", "auto"}}));
+  CHECK(!AppearanceScheme({{"scheme", "no-preference"}}));
+  CHECK(!AppearanceScheme({{"scheme", " dark"}}));
+  CHECK(!AppearanceScheme({{"scheme", "dark\n"}}));
+  CHECK(!AppearanceScheme({{"scheme", std::string("dark\0", 5)}}));
+  CHECK(!AppearanceScheme({{"scheme", "dark"}, {"x", "1"}}));
+  CHECK(!AppearanceScheme({{"scheme", ""}, {"x", "1"}}));
+  CHECK(!AppearanceScheme({{"theme", "dark"}}));
+}
+
 void TestTabOps() {
   // remoteinput (#317) is a tab op but never gives agent control (person origin): only cdp does.
   CHECK(!pbh::GivesAgentControl("remoteinput"));
+  CHECK(!pbh::GivesAgentControl("appearance"));  // the person's override never hands the tab to the agent rules
   for (const char* op : {"tab.create", "tab.destroy", "nav", "back", "forward", "reload", "geometry", "input", "zoom",
-                         "screencast", "cdp", "viewer", "answer", "remoteinput", "site.clear"}) {
+                         "screencast", "cdp", "viewer", "answer", "remoteinput", "site.clear", "appearance"}) {
     CHECK_CTX(pbh::IsTabOp(op), op);
   }
   for (const char* op : {"hello", "stats", "auth", "Viewer", ""}) CHECK_CTX(!pbh::IsTabOp(op), op);
@@ -1980,6 +2000,7 @@ int main() {
   TestNativeAnswers();
   TestNativeAnswerLines();
   TestRemoteInput();
+  TestAppearanceScheme();
   TestTabOps();
   TestStallWatch();
   return pbh_test::TestExit("units");

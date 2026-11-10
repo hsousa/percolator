@@ -38,17 +38,74 @@ extension StateStoreTests {
         try await store.insert(session)
         _ = try await store.openBrowserTab(url: "", region: .side, in: session.id, newID: Self.browserTab)
         let seq = hub.lastSeq
-        try await store.updateBrowserTab(BrowserUpdateParams(tabID: Self.browserTab, url: "http://localhost:5173/docs"))
+        try await store.updateBrowserTab(BrowserTabs.Update(tabID: Self.browserTab, url: "http://localhost:5173/docs"))
         #expect(hub.lastSeq == seq + 1)
-        let params = BrowserUpdateParams(tabID: Self.browserTab, url: "http://localhost:5173/docs", title: "Docs")
+        let params = BrowserTabs.Update(tabID: Self.browserTab, url: "http://localhost:5173/docs", title: "Docs")
         let updated = try await store.updateBrowserTab(params)
         #expect(updated.browserTabs == [BrowserTab(id: Self.browserTab, url: "http://localhost:5173/docs", title: "Docs")])
         #expect(hub.lastSeq == seq + 2)
         try await store.updateBrowserTab(params)
         #expect(hub.lastSeq == seq + 2)
         // A stale title for another URL changes nothing either.
-        try await store.updateBrowserTab(BrowserUpdateParams(tabID: Self.browserTab, url: "http://localhost:5173/", title: "Home"))
+        try await store.updateBrowserTab(BrowserTabs.Update(tabID: Self.browserTab, url: "http://localhost:5173/", title: "Home"))
         #expect(hub.lastSeq == seq + 2)
+    }
+
+    @Test func theAppearanceIsStoredWithOneUpsertAndSurvivesAReload() async throws {
+        let (temp, paths, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        _ = try await store.openBrowserTab(url: "", region: .side, in: session.id, newID: Self.browserTab)
+        let seq = hub.lastSeq
+        let updated = try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: .dark))
+        #expect(updated.browserTabs?.first?.appearance == .dark)
+        #expect(hub.lastSeq == seq + 1)
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.session(session.id)?.browserTabs?.first?.appearance == .dark)
+    }
+
+    @Test func theSameAppearanceAgainPublishesNothingAndNilClears() async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        _ = try await store.openBrowserTab(url: "", region: .side, in: session.id, newID: Self.browserTab)
+        try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: .light))
+        let seq = hub.lastSeq
+        try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: .light))
+        #expect(hub.lastSeq == seq)
+        let cleared = try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: nil))
+        #expect(cleared.browserTabs?.first?.appearance == nil)
+        #expect(hub.lastSeq == seq + 1)
+        try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: nil))
+        #expect(hub.lastSeq == seq + 1)
+    }
+
+    @Test func theAppearanceOfAnUnknownTabOrAnArchivedSessionIsRefused() async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        let seq = hub.lastSeq
+        #expect(await browserCode { try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: .dark)) } == .notFound)
+        #expect(hub.lastSeq == seq)
+        _ = try await store.openBrowserTab(url: "", region: .side, in: session.id, newID: Self.browserTab)
+        try await store.updateSession(session.id) { $0.status = .archived }
+        #expect(await browserCode { try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: .dark)) } == .invalidRequest)
+    }
+
+    @Test func theLiveFieldStripKeepsTheAppearance() {
+        let tab = BrowserTab(id: Self.browserTab, url: "u", loading: true, contextID: 3, appearance: .dark)
+        #expect(tab.withoutLive.appearance == .dark)
+        #expect(tab.withoutLive.contextID == nil)
     }
 
     @Test func closingABrowserTabRemovesItInTheSameWrite() async throws {
@@ -77,6 +134,6 @@ extension StateStoreTests {
         #expect(await browserCode { _ = try await store.openBrowserTab(url: "", region: .side, in: archived.id, newID: Self.browserTab) } == .invalidRequest)
         let missing = SessionID(host: Self.host, local: "nope")
         #expect(await browserCode { _ = try await store.openBrowserTab(url: "", region: .side, in: missing, newID: Self.browserTab) } == .notFound)
-        #expect(await browserCode { try await store.updateBrowserTab(BrowserUpdateParams(tabID: Self.browserTab, url: "https://example.com")) } == .notFound)
+        #expect(await browserCode { try await store.updateBrowserTab(BrowserTabs.Update(tabID: Self.browserTab, url: "https://example.com")) } == .notFound)
     }
 }

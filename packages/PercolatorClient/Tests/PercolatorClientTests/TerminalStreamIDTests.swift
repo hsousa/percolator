@@ -8,7 +8,7 @@ import PercolatorProtocol
         #expect(DaemonClient.nextTerminalStreamID(after: 5) == 6)
     }
 
-    /// The id after the last terminal id wraps to 1, skipping the video (01…) and port (1…) ranges.
+    /// The id after the last terminal id wraps to 1, skipping the video (01…) and reserved (1…) ranges.
     @Test func wrapsBeforeTheVideoRange() {
         #expect(DaemonClient.nextTerminalStreamID(after: 0x3FFF_FFFF) == 1)
         #expect(DaemonClient.nextTerminalStreamID(after: 0x3FFF_FFFE) == 0x3FFF_FFFF)
@@ -23,13 +23,13 @@ import PercolatorProtocol
     }
 
     @Test(arguments: [1, 2, 0x3FFF_FFFE, 0x3FFF_FFFF, 0x4000_0000, 0x7FFF_FFFF, 0x8000_0000, 0xBFFF_FFFF, 0xFFFF_FFFF] as [UInt32])
-    func neverReturnsAVideoOrPortId(start: UInt32) {
+    func neverReturnsAVideoOrReservedId(start: UInt32) {
         var id = start
         for _ in 0..<3 {
             id = DaemonClient.nextTerminalStreamID(after: id)
             #expect(id != 0)
             #expect(!SimulatorWire.isVideoStream(id))
-            #expect(!PortWire.isPortStream(id))
+            #expect(!TerminalData.isReservedStream(id))
         }
     }
 }

@@ -12,7 +12,7 @@ extension Request {
     var browserTarget: BrowserTarget? {
         switch self {
         case .browserOpen(let params): .session(params.sessionID)
-        case .browserUpdate(let params): .tab(params.tabID)
+        case .browserSetAppearance(let params): .tab(params.tabID)
         case .browserNavigate(let params): .tab(params.tabID)
         case .browserBack(let target), .browserForward(let target), .browserReload(let target), .browserControl(let target):
             .tab(target.tabID)

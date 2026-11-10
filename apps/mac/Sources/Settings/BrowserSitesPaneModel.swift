@@ -76,7 +76,7 @@ final class BrowserSitesPaneModel {
     }
 
     /// The host rejects IPv6 literals in `site.clear`; dotted IPv4 and names are fine.
-    static func canClear(_ site: String) -> Bool { !site.contains(":") }
+    nonisolated static func canClear(_ site: String) -> Bool { !site.contains(":") }
 
     static let clearTitle = String(localized: "Clear cookies and storage")
 

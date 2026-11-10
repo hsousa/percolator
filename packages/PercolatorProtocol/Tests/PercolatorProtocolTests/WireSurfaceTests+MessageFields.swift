@@ -1355,6 +1355,7 @@ extension WireSurfaceTests {
         76: messageFieldSurfaces76,
         77: messageFieldSurfaces77,
         78: messageFieldSurfaces78,
+        79: messageFieldSurfaces79,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1386,7 +1387,7 @@ extension WireSurfaceTests {
             "HostAccess": keys(HostAccess(fullDiskAccess: true)),
             "AgentNotice": keys(AgentNotice(id: "n", level: .warning, text: "t", sentAt: date)),
             "BrowserTab": keys(BrowserTab(id: Self.browserTab, url: "u", title: "t", loading: true, canGoBack: true, canGoForward: false,
-                                          contextID: 1, viewport: BrowserViewport(w: 1, h: 2, scale: 2), agentActive: true)),
+                                          contextID: 1, viewport: BrowserViewport(w: 1, h: 2, scale: 2), agentActive: true, appearance: .dark)),
             "BrowserViewport": keys(BrowserViewport(w: 1, h: 2, scale: 2)),
             "BrowserTabState": keys(BrowserTabState(sessionID: Self.session.id, tab: BrowserTab(id: Self.browserTab, url: "u"))),
             "BrowserTabTarget": keys(BrowserTabTarget(tabID: Self.browserTab)),
@@ -1437,17 +1438,12 @@ extension WireSurfaceTests {
             "BrowserRemoteInput.Compose": keys(BrowserRemoteInput.Compose(text: "t", start: 0, end: 0)),
             "BrowserZoomParams": keys(BrowserZoomParams(tabID: Self.browserTab, level: 1)),
             "BrowserOpenParams": keys(BrowserOpenParams(sessionID: Self.session.id, url: "u", region: .side)),
-            "BrowserUpdateParams": keys(BrowserUpdateParams(tabID: Self.browserTab, url: "u", title: "t")),
             "SessionForkParams": keys(SessionForkParams(sessionID: Self.session.id, agentID: Self.agent, messageID: "m", workspace: .same, name: "n")),
             "PortsSnapshot": keys(PortsSnapshot(sessionID: Self.session.id, servers: [])),
             "DiscoveredServer": keys(DiscoveredServer(port: 1, url: "u", processName: "p", pid: 2, source: .terminal(Self.terminal))),
             "ServerSource.terminal": keys(ServerSource.terminal(Self.terminal)),
             "ServerSource.agent": keys(ServerSource.agent(Self.agent)),
             "Hello": keys(Hello(protocolVersion: 55, clientKind: .tool, transport: "local", deviceName: "d", invitation: InvitationProof(id: "i", proof: "p"), token: "t")),
-            "PortOpenParams": keys(PortOpenParams(port: 80)),
-            "PortOpened": keys(PortOpened(streamID: 0x8000_0001)),
-            "PortCloseParams": keys(PortCloseParams(streamID: 0x8000_0001)),
-            "PortClosed": keys(PortClosed(streamID: 0x8000_0001, reason: .eof)),
             "NotificationsSubscribeParams": keys(NotificationsWireTests.subscribe),
             "HostNotificationApproval": keys(HostNotificationApproval(agent: Self.agent, request: "r")),
             "HostNotification": keys(NotificationsWireTests.sample),
@@ -1486,7 +1482,7 @@ extension WireSurfaceTests {
             "SidebarEntry.project": keys(SidebarEntry.project(Self.project.id)),
             "SidebarEntry.group": keys(SidebarEntry.group(SidebarGroup(id: Self.sidebarGroup, name: "g"))),
         ]
-        #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == current.merging(try Self.messageFields76()) { _, added in added }.merging(try Self.messageFields77()) { _, added in added }.merging(try Self.messageFields78()) { _, added in added })
+        #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == current.merging(try Self.messageFields76()) { _, added in added }.merging(try Self.messageFields77()) { _, added in added }.merging(try Self.messageFields78()) { _, added in added }.merging(try Self.messageFields79()) { _, added in added })
     }
 
     /// Every field set (67, #290).

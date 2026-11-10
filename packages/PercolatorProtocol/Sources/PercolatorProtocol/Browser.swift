@@ -1,7 +1,8 @@
 import Foundation
 
 /// One browser tab of a session (#255, protocol 50). The daemon owns `url`, so every client shows the same page; back
-/// and forward history stay with each client (WKWebView tabs) or the browser host (#319).
+/// and forward history stay with the browser host (#319).
+/// `appearance` (v79): persisted light/dark override, nil = follow the system.
 /// Live fields (#319, protocol 69): the browser host's state of the tab, in daemon memory only (never saved; nil while
 /// the host has no tab for it). `contextID` reaches local viewers only (stripped for remote and tool connections).
 public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
@@ -19,11 +20,14 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var viewport: BrowserViewport?
     /// An agent drove the tab last and no person has taken it over since.
     public var agentActive: Bool?
+    public var appearance: BrowserAppearance?
 
     public init(
         id: BrowserTabID, url: String, title: String? = nil, loading: Bool? = nil, canGoBack: Bool? = nil,
-        canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil
+        canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil,
+        appearance: BrowserAppearance? = nil
     ) {
+        self.appearance = appearance
         self.id = id
         self.url = url
         self.title = title
@@ -36,7 +40,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive
+        case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance
     }
 
     /// `id`/`url` required as before; a malformed live field reads as nil (never fails the tab).
@@ -51,6 +55,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         contextID = (try? container.decodeIfPresent(UInt32.self, forKey: .contextID)) ?? nil
         viewport = (try? container.decodeIfPresent(BrowserViewport.self, forKey: .viewport)) ?? nil
         agentActive = (try? container.decodeIfPresent(Bool.self, forKey: .agentActive)) ?? nil
+        appearance = (try? container.decodeIfPresent(BrowserAppearance.self, forKey: .appearance)) ?? nil
     }
 }
 
@@ -165,17 +170,21 @@ public struct BrowserOpenParams: Codable, Hashable, Sendable {
     }
 }
 
-/// `browser.update`: a client committed a main-frame navigation, or learned the page's title. Answered `.accepted`; the
-/// session's `session.upserted` carries it to every client.
-public struct BrowserUpdateParams: Codable, Hashable, Sendable {
-    public var tabID: BrowserTabID
-    public var url: String
-    public var title: String?
+/// A tab page's colour-scheme override (v79). nil on `BrowserTab` = follow the system. Raw values of a newer peer decode as nil
+/// where a tab carries one (never fails the tab); a request with an unknown value fails decoding.
+public enum BrowserAppearance: String, Codable, Hashable, Sendable {
+    case light, dark
+}
 
-    public init(tabID: BrowserTabID, url: String, title: String? = nil) {
+/// `browser.setAppearance` (v79): set (`light`/`dark`) or clear (nil = follow the system) the tab's override. Answered
+/// `.accepted`; the session's `session.upserted` carries the stored value. The daemon applies it to the page.
+public struct BrowserSetAppearanceParams: Codable, Hashable, Sendable {
+    public var tabID: BrowserTabID
+    public var appearance: BrowserAppearance?
+
+    public init(tabID: BrowserTabID, appearance: BrowserAppearance?) {
         self.tabID = tabID
-        self.url = url
-        self.title = title
+        self.appearance = appearance
     }
 }
 

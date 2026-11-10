@@ -14,8 +14,7 @@ import PercolatorProtocol
     static let otherTab = BrowserTabID(host: host, local: "other-tab")
 
     static func requests(session: SessionID, tab: BrowserTabID) -> [Request] {
-        [.browserOpen(BrowserOpenParams(sessionID: session, url: "")),
-         .browserUpdate(BrowserUpdateParams(tabID: tab, url: "https://a.test/"))]
+        [.browserOpen(BrowserOpenParams(sessionID: session, url: ""))]
             + ToolScopeRoutingTests.browserTabSamples(tab)
     }
 
@@ -126,7 +125,7 @@ import PercolatorProtocol
         let peer = try await peer(f)
         #expect(try await peer.request(.sub(.session(Self.session))) == .accepted)
         let ghost = BrowserTabID(host: Self.host, local: "ghost")
-        for request in [.browserUpdate(BrowserUpdateParams(tabID: ghost, url: "https://a.test/"))] + ToolScopeRoutingTests.browserTabSamples(ghost).filter({ !Self.isNativeUI($0) }) {
+        for request in ToolScopeRoutingTests.browserTabSamples(ghost).filter({ !Self.isNativeUI($0) }) {
             try await expectRefused(peer, request, code: .notFound)
         }
         #expect(await browserMethods(f).isEmpty)

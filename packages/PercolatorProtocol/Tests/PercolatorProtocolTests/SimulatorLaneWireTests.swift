@@ -92,12 +92,12 @@ import Testing
     }
 
     @Test func streamIDNamespacesAreDisjoint() {
-        #expect(PortWire.isPortStream(Self.sid) == false)
+        #expect(TerminalData.isReservedStream(Self.sid) == false)
         #expect(SimulatorWire.isVideoStream(Self.sid))
         #expect(SimulatorWire.isVideoStream(0x8000_0007) == false)
-        #expect(PortWire.isPortStream(0x8000_0007))
+        #expect(TerminalData.isReservedStream(0x8000_0007))
         #expect(SimulatorWire.isVideoStream(7) == false)
-        #expect(PortWire.isPortStream(7) == false)
+        #expect(TerminalData.isReservedStream(7) == false)
     }
 
     @Test func rejectsTrailingBytes() {

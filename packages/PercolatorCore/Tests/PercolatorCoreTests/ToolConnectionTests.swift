@@ -269,7 +269,7 @@ import PercolatorClient
         let seen = try #require(state, "no browser.tabState reached the tool")
         #expect(seen.sessionID == rig.mine.id)
         #expect(seen.tab.id == mine && seen.tab.contextID == nil && seen.tab.loading == true)
-        try await rig.f.store.updateBrowserTab(BrowserUpdateParams(tabID: mine, url: "http://localhost:1/", title: "T"))
+        try await rig.f.store.updateBrowserTab(BrowserTabs.Update(tabID: mine, url: "http://localhost:1/", title: "T"))
         let upserted: Session? = await withDeadline("the tool's session.upserted", limit: .seconds(20), { () -> Session? in
             while let sequenced = await events.next() {
                 if case .sessionUpserted(let session) = sequenced.event { return session }

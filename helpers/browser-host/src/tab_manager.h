@@ -69,7 +69,7 @@ struct OpReply {
 using ReplyFn = std::function<void(const OpReply&)>;
 
 // Every op the tab manager owns: tab.create, tab.destroy, nav, back, forward, reload, geometry, input, zoom,
-// screencast, cdp, viewer, answer (#344). `hello` is the shell's; anything else is unknownOp.
+// screencast, cdp, viewer, answer (#344), remoteinput, site.clear, appearance. `hello` is the shell's; anything else is unknownOp.
 bool IsTabOp(const std::string& op);
 
 class TabManager {

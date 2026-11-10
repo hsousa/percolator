@@ -18,8 +18,22 @@ class PercolatorUITestCase: XCTestCase {
     /// The app's own daemon (This Mac); a suite overrides it to turn remote access on.
     func makeDaemon() throws -> TestDaemon { try TestDaemon() }
 
+    /// A suite whose every test needs the embedded browser host overrides this (skipped without it, #320).
+    var requiresBrowserHost: Bool { false }
+
+    /// Skips the test without the embedded browser host (`Contents/Helpers/Percolator Browser Host.app` next to the
+    /// daemon binary, absent when CEF couldn't be fetched).
+    func requireEmbeddedBrowserHost() throws {
+        let binary = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"] ?? ""
+        let hostApp = URL(fileURLWithPath: binary).deletingLastPathComponent().appending(path: "Percolator Browser Host.app")
+        guard FileManager.default.fileExists(atPath: hostApp.path) else {
+            throw XCTSkip("no embedded browser host at \(hostApp.path) (CEF not fetched)")
+        }
+    }
+
     override func setUp() async throws {
         continueAfterFailure = false
+        if requiresBrowserHost { try requireEmbeddedBrowserHost() }
         let daemon = try makeDaemon()
         self.daemon = daemon
         // Registered before `start`, so a daemon that starts and then fails to answer is still stopped and removed.

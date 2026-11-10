@@ -77,8 +77,6 @@ enum UserMessage {
         case .forkPointNotFound: String(localized: "That reply can't be forked: its turn isn't finished or it isn't in the saved conversation.")
         case .attachmentTooLarge: String(localized: "That attachment is too large.")
         case .attachmentNotFound: String(localized: "That attachment is no longer available.")
-        case .portRefused: String(localized: "Nothing is listening on that port on the host.")
-        case .portLimit: String(localized: "The host has too many forwarded connections open.")
         case .simulatorUnavailable: String(localized: "The iOS Simulator isn't available on that host.")
         case .workerFuse: String(localized: "The simulator worker stopped after crashing twice.")
         case .simulatorNotAttached: String(localized: "The simulator isn't attached here any more. Open it again.")

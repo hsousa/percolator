@@ -78,7 +78,7 @@ public enum BrowserURL {
         return parts.count == 4 && octets.count == 4 && octets[0] == 127
     }
 
-    /// An http or https URL (what a browser tab stores and recents keep).
+    /// An http or https URL (what a browser tab stores).
     public static func isWeb(_ url: String) -> Bool {
         let lowered = url.lowercased()
         return lowered.hasPrefix("http://") || lowered.hasPrefix("https://")

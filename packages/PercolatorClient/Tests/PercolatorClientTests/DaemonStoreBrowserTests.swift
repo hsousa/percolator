@@ -15,21 +15,23 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func openAndUpdateSendTheirRequests() async throws {
+    func openAndSetAppearanceSendTheirRequests() async throws {
         let project = Fixtures.project()
         let session = Fixtures.session("main", in: project)
         let tab = BrowserTabID(host: Fixtures.host, local: "b")
         let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
             switch request {
             case .browserOpen: .browserTab(tab)
-            case .browserUpdate: .accepted
+            case .browserSetAppearance: .accepted
             default: .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
             }
         }
         #expect(try await store.openBrowser(session: session.id, url: "", region: nil) == tab)
-        let update = BrowserUpdateParams(tabID: tab, url: "http://localhost:1/", title: nil)
-        try await store.updateBrowser(update)
-        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [.browserOpen(BrowserOpenParams(sessionID: session.id, url: "", region: nil)), .browserUpdate(update)])
+        let update = BrowserSetAppearanceParams(tabID: tab, appearance: .dark)
+        try await store.setBrowserAppearance(tab: update.tabID, appearance: update.appearance)
+        try await store.setBrowserAppearance(tab: tab, appearance: nil)
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [.browserOpen(BrowserOpenParams(sessionID: session.id, url: "", region: nil)), .browserSetAppearance(update),
+            .browserSetAppearance(BrowserSetAppearanceParams(tabID: tab, appearance: nil))])
         await store.stop()
     }
 
@@ -106,7 +108,7 @@ import PercolatorProtocol
         return store
     }
 
-    /// Every helper, plus the #255 `openBrowser`/`updateBrowser` (`BrowserSync`'s path), holds the topic around its request.
+    /// Every helper, plus the #255 `openBrowser`/`setBrowserAppearance`, holds the topic around its request.
     @Test(.timeLimit(.minutes(1)))
     func aRemoteStoreHoldsTheSessionTopicAroundEveryRequest() async throws {
         let (project, session, tab) = Self.sessionWithTab()
@@ -123,9 +125,9 @@ import PercolatorProtocol
         let geometry = BrowserGeometryParams(tabID: tab, w: 1, h: 1)
         let input = BrowserInputParams(tabID: tab, args: ["type": "key"])
         let zoom = BrowserZoomParams(tabID: tab, level: 0)
-        let update = BrowserUpdateParams(tabID: tab, url: "https://c.test/", title: nil)
+        let update = BrowserSetAppearanceParams(tabID: tab, appearance: .dark)
         _ = try await store.openBrowser(session: session.id, url: "", region: nil)
-        try await store.updateBrowser(update)
+        try await store.setBrowserAppearance(tab: update.tabID, appearance: update.appearance)
         try await store.navigateBrowser(tab, to: "https://b.test/")
         try await store.browserBack(tab)
         try await store.browserForward(tab)
@@ -135,7 +137,7 @@ import PercolatorProtocol
         try await store.zoomBrowser(zoom)
         try await store.takeBrowserControl(tab)
         let requests: [Request] = [
-            .browserOpen(BrowserOpenParams(sessionID: session.id, url: "", region: nil)), .browserUpdate(update),
+            .browserOpen(BrowserOpenParams(sessionID: session.id, url: "", region: nil)), .browserSetAppearance(update),
             .browserNavigate(BrowserNavigateParams(tabID: tab, url: "https://b.test/")), .browserBack(target), .browserForward(target),
             .browserReload(target), .browserGeometry(geometry), .browserInput(input), .browserZoom(zoom), .browserControl(target),
         ]
@@ -255,9 +257,9 @@ import PercolatorProtocol
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]))
         let store = await remote(link, joinsTopics: false)
         try await store.browserReload(tab)
-        try await store.updateBrowser(BrowserUpdateParams(tabID: tab, url: "https://c.test/", title: nil))
+        try await store.setBrowserAppearance(tab: tab, appearance: .dark)
         #expect(link.intents == [
-            .browserReload(BrowserTabTarget(tabID: tab)), .browserUpdate(BrowserUpdateParams(tabID: tab, url: "https://c.test/", title: nil)),
+            .browserReload(BrowserTabTarget(tabID: tab)), .browserSetAppearance(BrowserSetAppearanceParams(tabID: tab, appearance: .dark)),
         ])
         #expect(store.topicHolds.isEmpty)
         await store.stop()
@@ -270,10 +272,10 @@ import PercolatorProtocol
         let other = BrowserTabID(host: Fixtures.host, local: "unknown")
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]))
         let store = await remote(link)
-        let update = BrowserUpdateParams(tabID: other, url: "https://c.test/", title: nil)
-        try await store.updateBrowser(update)
+        let update = BrowserSetAppearanceParams(tabID: other, appearance: .dark)
+        try await store.setBrowserAppearance(tab: update.tabID, appearance: update.appearance)
         try await store.browserReload(other)
-        #expect(link.intents == [.browserUpdate(update), .browserReload(BrowserTabTarget(tabID: other))])
+        #expect(link.intents == [.browserSetAppearance(update), .browserReload(BrowserTabTarget(tabID: other))])
         #expect(store.topicHolds.isEmpty)
         await store.stop()
     }

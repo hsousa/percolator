@@ -13,9 +13,10 @@ extension DaemonStore {
         return id
     }
 
-    /// `browser.update` (#255): a navigation this client committed, or the page's title (`BrowserSync` decides when).
-    public func updateBrowser(_ params: BrowserUpdateParams) async throws {
-        try await sendAccepted(.browserUpdate(params), tab: params.tabID)
+    /// `browser.setAppearance` (v79): the tab page's light/dark override (nil = follow the system). Plain request: the
+    /// stored value comes back with the session's `session.upserted`.
+    public func setBrowserAppearance(tab: BrowserTabID, appearance: BrowserAppearance?) async throws {
+        try await sendAccepted(.browserSetAppearance(BrowserSetAppearanceParams(tabID: tab, appearance: appearance)), tab: tab)
     }
 
     /// Browser host tab requests (#319). Plain requests: state comes back as `browser.tabState` / `session.upserted`.

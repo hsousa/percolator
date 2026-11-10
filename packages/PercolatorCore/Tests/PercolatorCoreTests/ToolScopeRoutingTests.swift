@@ -71,13 +71,13 @@ import PercolatorProtocol
     }
 
     /// #319/#318: a tool may navigate/back/forward/reload/cdp a tab its own session holds now; geometry, input, zoom, control
-    /// and update are the person's. No browser service in this rig: allowed ones fail as unavailable, not as denied.
+    /// and setAppearance are the person's. No browser service in this rig: allowed ones fail as unavailable, not as denied.
     @Test func ownTabHistoryRequestsPassTheScopeTheRestAreDenied() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let tab = try await openTab(rig, in: rig.mine)
         let allowed: Set<String> = ["browser.navigate", "browser.back", "browser.forward", "browser.reload", "browser.cdp"]
-        for request in Self.browserTabSamples(tab) + [.browserUpdate(BrowserUpdateParams(tabID: tab, url: "http://localhost:1/"))] {
+        for request in Self.browserTabSamples(tab) {
             let response = await scoped(rig, request)
             if allowed.contains(request.method) {
                 guard case .failure(let error) = response else { Issue.record("\(request.method): \(response)"); continue }
@@ -309,7 +309,6 @@ import PercolatorProtocol
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.diff))),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
             .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")),
-            .browserUpdate(BrowserUpdateParams(tabID: BrowserTabID(host: host, local: "b"), url: "https://example.com")),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "hi")),
             .agentInterrupt(target),
             .agentRespond(AgentRespondParams(agentID: agent, requestID: "r", decision: .allow)),
@@ -375,8 +374,6 @@ import PercolatorProtocol
             .attachmentRead(AttachmentReadParams(agentID: agent, id: AttachmentID(hashing: Data()))),
             .portsSubscribe(SessionTarget(sessionID: session)),
             .portsUnsubscribe(SessionTarget(sessionID: session)),
-            .portOpen(PortOpenParams(port: 80)),
-            .portClose(PortCloseParams(streamID: 0x8000_0001)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
         ] + simulatorSamples(rig.other.id, agent: nil) + browserTabSamples(BrowserTabID(host: host, local: "b")) + browserSitesSamples
     }
@@ -417,7 +414,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 131
+    static let kindCount = 129
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -432,6 +429,7 @@ import PercolatorProtocol
             .browserMediaAttach(BrowserMediaAttachParams(tabID: tab, maxPixels: 4096, maxFps: 30, codecs: [.h264])),
             .browserMediaDetach(BrowserMediaDetachParams(tabID: tab)),
             .browserCdp(BrowserCdpParams(tabID: tab, method: "Runtime.evaluate", params: .object(["expression": .string("1")]))),
+            .browserSetAppearance(BrowserSetAppearanceParams(tabID: tab, appearance: .dark)),
         ]
     }
 
@@ -470,7 +468,7 @@ import PercolatorProtocol
         case .layoutApply: 20
         case .sessionMarkSeen: 21
         case .browserOpen: 22
-        case .browserUpdate: 23
+        case .browserSetAppearance: 23
         case .agentPrompt: 24
         case .agentInterrupt: 25
         case .agentRespond: 26
@@ -535,49 +533,47 @@ import PercolatorProtocol
         case .attachmentRead: 85
         case .portsSubscribe: 86
         case .portsUnsubscribe: 87
-        case .portOpen: 88
-        case .portClose: 89
-        case .notificationsSubscribe: 90
-        case .simulatorList: 91
-        case .simulatorBoot: 92
-        case .simulatorShutdown: 93
-        case .simulatorAttach: 94
-        case .simulatorDetach: 95
-        case .simulatorControl: 96
-        case .simulatorInput: 97
-        case .simulatorScreenshot: 98
-        case .hostSetSetting: 99
-        case .simulatorSubscribe: 100
-        case .simulatorUnsubscribe: 101
-        case .simulatorRecover: 102
-        case .simulatorButton: 103
-        case .simulatorRotate: 104
-        case .simulatorErase: 105
-        case .simulatorOpenTab: 106
-        case .simulatorSetTabDevice: 107
-        case .simulatorUITree: 108
-        case .simulatorApp: 109
-        case .simulatorText: 110
-        case .browserNavigate: 111
-        case .browserBack: 112
-        case .browserForward: 113
-        case .browserReload: 114
-        case .browserGeometry: 115
-        case .browserInput: 116
-        case .browserZoom: 117
-        case .browserControl: 118
-        case .simulatorFold: 119
-        case .browserViewerAttach: 120
-        case .browserNativeAnswer: 121
-        case .browserMediaAttach: 122
-        case .browserMediaDetach: 123
-        case .simulatorFrameImage: 124
-        case .browserCdp: 125
-        case .browserSitesList: 126
-        case .browserSitesRevoke: 127
-        case .browserSitesAnswer: 128
-        case .browserSitesClear: 129
-        case .simulatorScreenshotRead: 130
+        case .notificationsSubscribe: 88
+        case .simulatorList: 89
+        case .simulatorBoot: 90
+        case .simulatorShutdown: 91
+        case .simulatorAttach: 92
+        case .simulatorDetach: 93
+        case .simulatorControl: 94
+        case .simulatorInput: 95
+        case .simulatorScreenshot: 96
+        case .hostSetSetting: 97
+        case .simulatorSubscribe: 98
+        case .simulatorUnsubscribe: 99
+        case .simulatorRecover: 100
+        case .simulatorButton: 101
+        case .simulatorRotate: 102
+        case .simulatorErase: 103
+        case .simulatorOpenTab: 104
+        case .simulatorSetTabDevice: 105
+        case .simulatorUITree: 106
+        case .simulatorApp: 107
+        case .simulatorText: 108
+        case .browserNavigate: 109
+        case .browserBack: 110
+        case .browserForward: 111
+        case .browserReload: 112
+        case .browserGeometry: 113
+        case .browserInput: 114
+        case .browserZoom: 115
+        case .browserControl: 116
+        case .simulatorFold: 117
+        case .browserViewerAttach: 118
+        case .browserNativeAnswer: 119
+        case .browserMediaAttach: 120
+        case .browserMediaDetach: 121
+        case .simulatorFrameImage: 122
+        case .browserCdp: 123
+        case .browserSitesList: 124
+        case .browserSitesRevoke: 125
+        case .browserSitesAnswer: 126
+        case .browserSitesClear: 127
+        case .simulatorScreenshotRead: 128
         }
     }
 }

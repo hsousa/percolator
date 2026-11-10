@@ -75,7 +75,6 @@ struct GeneralPane: View {
             } footer: {
                 Text("Nerd Font and Powerline glyphs render without installing a patched font. This setting stays on this Mac.")
             }
-            PortForwardSettingsSection()
         }
         .formStyle(.grouped)
     }

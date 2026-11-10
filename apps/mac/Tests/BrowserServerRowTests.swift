@@ -61,17 +61,16 @@ import Testing
         #expect(BrowserServersContent.of(phase: .unavailable("x"), hasServers: false) == .empty)
     }
 
-    @Test func theEmptyTabShowsTheServersSectionWhileLooking() {
-        #expect(BrowserEmptyState.layout(servers: .loading, hasRecents: false) == .sections(servers: true, recent: false))
-        #expect(BrowserEmptyState.layout(servers: .empty, hasRecents: false) == .newTab)
-        #expect(BrowserEmptyState.layout(servers: .empty, hasRecents: true) == .sections(servers: false, recent: true))
-        #expect(BrowserEmptyState.layout(servers: .list, hasRecents: true) == .sections(servers: true, recent: true))
+    @Test func theEmptyTabShowsTheServersSectionWhileLookingElseNewTab() {
+        #expect(BrowserEmptyState.layout(servers: .loading) == .servers)
+        #expect(BrowserEmptyState.layout(servers: .list) == .servers)
+        #expect(BrowserEmptyState.layout(servers: .empty) == .newTab)
     }
 
     @Test func theTabFollowsPortsOnlyWhileEmptyOrThePopoverShows() {
-        #expect(BrowserTabView.shouldFollowPorts(isEmpty: true, popoverShown: false))
-        #expect(BrowserTabView.shouldFollowPorts(isEmpty: false, popoverShown: true))
-        #expect(BrowserTabView.shouldFollowPorts(isEmpty: true, popoverShown: true))
-        #expect(!BrowserTabView.shouldFollowPorts(isEmpty: false, popoverShown: false))
+        #expect(BrowserPortsFollow.shouldFollow(isEmpty: true, popoverShown: false))
+        #expect(BrowserPortsFollow.shouldFollow(isEmpty: false, popoverShown: true))
+        #expect(BrowserPortsFollow.shouldFollow(isEmpty: true, popoverShown: true))
+        #expect(!BrowserPortsFollow.shouldFollow(isEmpty: false, popoverShown: false))
     }
 }

@@ -55,6 +55,9 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 - Commands: `kRemoteCommands` (= Swift `allowedCommands`); never clipboard, yank, insert* (`insertTab` as a command types a tab where bare Tab moves focus). The Mac viewer sends AppKit selectors as `commands` for Cmd-arrows/Cmd-delete (bare synthetic keys do nothing there), leaves insert* bare.
 - copy/cut = `Runtime.evaluate{SelectionScript(cut)}` (password -> ""; selection > 1048576 UTF-16 units: cut returns "" and deletes NOTHING; `.toWellFormed()` so lone surrogates never reach Foundation JSON); host cap `kMaxSelectionBytes` 1 MiB via `TruncateUtf8`. Clipboard never touched host-side.
 
+## Appearance (op `appearance{scheme}`, `AppearanceScheme` in `args.cc`)
+- The person's per-tab light/dark override; args exactly `{scheme}`, value `light`|`dark`|`` (clear), else `invalidRequest`. Dispatched in `Handle` BEFORE the `GivesAgentControl` line (person path, origin untouched, no `CdpGate`/audit): `Emulation.setEmulatedMedia{features:[{prefers-color-scheme}]}` on the tab's own DevTools channel. No page/devtools yet -> `invalidRequest` "tab has no page yet"; DevTools error -> `invalidRequest`. Never send it as `cdp` (that flips the tab to Agent rules).
+
 ## Site clear (#321; op `site.clear{site}`, `tab.mm` `SiteClearJob`, pure rules `site_clear.h`)
 - The person's "clear this site's data"; sent only by the daemon for `browserSites.clear`. Agent `cdp` policy UNCHANGED (`Storage.*`/`Network.*` stay refused; `TestSiteClear` rows).
 - Args exactly `{site}`: canonical eTLD+1, 1...253 B of `[a-z0-9.-]`, no leading/trailing/doubled dot (`IsValidSite`; else `invalidRequest`). Needs a browser because DevTools messages do (`VisitAllCookies` never calls back with no cookies).

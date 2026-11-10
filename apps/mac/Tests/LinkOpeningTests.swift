@@ -88,7 +88,7 @@ import Testing
     typealias T = LinkOpeningTests
     nonisolated static let opened = BrowserTabID(host: T.host, local: "new")
 
-    /// Answers `browser.open` with `opened`, `layout.apply` with the session uncollapsed, `browser.update` by
+    /// Answers `browser.open` with `opened`, `layout.apply` with the session uncollapsed, `browser.navigate` by
     /// `refusesUpdate`; records those requests (not the store's own). `closesTabOnUpdate`: the tab's close arrives before the update's refusal,
     /// once the test calls `release()`.
     private final class BrowserLink: DaemonLink, Sendable {
@@ -119,7 +119,7 @@ import Testing
 
         func request(_ request: Request) async throws -> Response {
             switch request {
-            case .browserOpen, .browserUpdate, .layoutApply: sent.withLock { $0.append(request) }
+            case .browserOpen, .browserNavigate, .layoutApply: sent.withLock { $0.append(request) }
             default: break
             }
             switch request {
@@ -128,7 +128,7 @@ import Testing
                 var updated = session
                 updated.layout?.sideCollapsed = false
                 return .session(updated)
-            case .browserUpdate:
+            case .browserNavigate:
                 if closesTabOnUpdate {
                     var closed = session
                     closed.browserTabs = []
@@ -215,7 +215,7 @@ import Testing
         let scene = SceneModel(), opened = Opened()
         let other = URL(string: "http://127.0.0.1:8080/other")!
         await open(other, store: store, scene: scene, opened: opened)
-        #expect(link.requests.first == .browserUpdate(BrowserUpdateParams(tabID: T.tab, url: other.absoluteString)))
+        #expect(link.requests.first == .browserNavigate(BrowserNavigateParams(tabID: T.tab, url: other.absoluteString)))
         #expect(scene.state.focus(in: T.session()) == .browser(T.tab))
         await store.stop()
     }
@@ -228,7 +228,7 @@ import Testing
         await open(other, store: store, scene: scene, opened: opened)
         // Retargeted first, then the collapsed side region is opened.
         #expect(link.requests == [
-            .browserUpdate(BrowserUpdateParams(tabID: T.tab, url: other.absoluteString)),
+            .browserNavigate(BrowserNavigateParams(tabID: T.tab, url: other.absoluteString)),
             .layoutApply(LayoutApplyParams(sessionID: T.session().id, op: .setCollapsed(.side, false))),
         ])
         var shown = T.session()

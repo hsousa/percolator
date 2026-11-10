@@ -708,6 +708,39 @@ private struct Rig {
         await rig.teardown()
     }
 
+    /// Edge: a terminal.subscribe with a top-bit stream id is refused for the id (not for a missing terminals service).
+    @Test(.timeLimit(.minutes(1)))
+    func subscribeRefusesATopBitStreamID() async throws {
+        try await Rig.with { rig in
+            let client = try await RawClient.connect(rig.socket)
+            let (answer, _) = try await client.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: rig.terminal.id, streamID: TerminalData.reservedStreamFlag | 5)))
+            guard case .failure(let error) = answer else { Issue.record("expected a refusal"); return }
+            #expect(error.code == .invalidRequest)
+            #expect(error.message == DaemonServer.reservedStreamID.message)
+            client.close()
+        }
+    }
+
+    /// Edge: a top-bit data frame after the welcome is dropped: the connection lives and no terminal receives it.
+    @Test(.timeLimit(.minutes(1)))
+    func aTopBitDataFrameIsDroppedWithoutEndingTheConnection() async throws {
+        try await Rig.with { rig in
+            let client = try await RawClient.connect(rig.socket)
+            _ = try await client.subscribe(rig.terminal.id, stream: 1)
+            await client.waitUntilReady(stream: 1)
+            try await client.input("echo LEAK\n", stream: TerminalData.reservedStreamFlag | 1)
+            try await client.input("echo LEAK\n", stream: TerminalData.reservedStreamFlag)
+            // Input is serial per connection: a MARK sent after the flagged frames shows whether any of them ran.
+            try await client.input("echo MARK\n", stream: 1)
+            let seen = await client.collect(stream: 1, until: "MARK\r\n")
+            #expect(seen.text.contains("MARK"))
+            #expect(!seen.text.contains("LEAK"))
+            let (answer, _) = try await client.request(.terminalUnsubscribe(TerminalTarget(terminalID: rig.terminal.id)))
+            if case .failure(let error) = answer { Issue.record("connection did not answer cleanly: \(error.message)") }
+            client.close()
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anUnsubscribeStuckBehindAPeerThatStoppedReadingDropsTheConnection() async throws {
         let rig = try await Rig.make(streamStopTimeout: .milliseconds(200))

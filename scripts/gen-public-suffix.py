@@ -14,8 +14,8 @@ import sys
 import unicodedata
 
 URL_DEFAULT = "https://publicsuffix.org/list/public_suffix_list.dat"
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "packages", "PercolatorCore",
-                   "Sources", "PercolatorCore", "Browser", "PublicSuffixData.swift")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "packages", "PercolatorProtocol",
+                   "Sources", "PercolatorProtocol", "PublicSuffixData.swift")
 
 
 def ascii_label(label):

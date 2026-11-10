@@ -65,8 +65,6 @@ public actor DaemonClient {
     var simulatorUnsubscribes: [SessionID: Task<Void, Never>] = [:]
     /// The one `notifications.subscribe` stream (`DaemonClient+Notifications.swift`, #177).
     var notificationStream: AsyncStream<HostNotification>.Continuation?
-    /// Port tunnel routing (`DaemonClient+PortTunnel.swift`, #259; not `ports.subscribe`).
-    var portTunnels = PortTunnelRouting()
     /// Simulator video lanes by stream id (`DaemonClient+SimulatorLane.swift`, #289).
     var simulatorLanes: [UInt32: SimulatorLane] = [:]
     /// The last epoch of the lane last closed on each id: a lane opened later continues after it.
@@ -777,8 +775,8 @@ public actor DaemonClient {
                     if frame.kind == .data {
                         guard let data = TerminalData(frame: frame) else { continue }
                         if SimulatorWire.isVideoStream(data.streamID) { await self?.deliverVideo(data); continue }
-                        // The top stream-id bit splits port bytes from terminal output.
-                        if PortWire.isPortStream(data.streamID) { await self?.deliverPortTunnel(data) } else { await self?.deliverTerminal(data) }
+                        if TerminalData.isReservedStream(data.streamID) { continue } // reserved top bit: nothing uses it, dropped
+                        await self?.deliverTerminal(data)
                         continue
                     }
                     // A frame or event we can't decode is skipped; only stream errors/EOF end the client.
@@ -830,7 +828,6 @@ public actor DaemonClient {
         case let .slots(snapshot): deliverSlots(snapshot)
         case let .filesChanged(change): deliverFiles(change)
         case let .ports(snapshot): deliverPorts(snapshot)
-        case let .portClosed(closed): receivePortClosed(closed)
         case let .notification(notification): deliverNotification(notification)
         case let .simulator(state): deliverSimulator(state)
         case let .browserMediaEnded(ended): endBrowserMedia(ended)
@@ -888,7 +885,7 @@ public actor DaemonClient {
         finishStreams()
     }
 
-    /// Ends every subscription stream and port tunnel (`.connectionLost`). Synchronous, spawns nothing, captures nothing:
+    /// Ends every subscription stream. Synchronous, spawns nothing, captures nothing:
     /// safe in `deinit`.
     private func finishStreams() {
         let diffs = diffStreams.values
@@ -900,7 +897,6 @@ public actor DaemonClient {
         finishPortsStreams()
         finishSimulatorFollowers()
         finishNotificationStream()
-        finishPortTunnels()
         finishSimulatorLanes()
         finishBrowserMediaLanes()
         let terminals = terminalStreams.values

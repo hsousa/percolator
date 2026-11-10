@@ -235,4 +235,12 @@ std::optional<CastArgs> CastArgsFrom(const ArgMap& args, double default_bitrate)
   return c;
 }
 
+std::optional<std::string> AppearanceScheme(const ArgMap& args) {
+  if (args.size() != 1) return std::nullopt;
+  auto it = args.find("scheme");
+  if (it == args.end()) return std::nullopt;
+  if (it->second != "light" && it->second != "dark" && !it->second.empty()) return std::nullopt;
+  return it->second;
+}
+
 }  // namespace pbh

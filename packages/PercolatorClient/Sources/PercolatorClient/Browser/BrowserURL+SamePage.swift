@@ -2,7 +2,7 @@ import Foundation
 
 extension BrowserURL {
     /// The same page: scheme, host (case-insensitive, IPv6 brackets ignored), port (80/443 implied), path (empty is `/`),
-    /// query and fragment match. WebKit commits `http://host` as `http://host/`; that is neither a redirect nor another
+    /// query and fragment match. The browser host commits `http://host` as `http://host/`; that is neither a redirect nor another
     /// tab URL. Anything that isn't http(s) with a host compares as text.
     static func isSamePage(_ lhs: String, _ rhs: String) -> Bool {
         if lhs == rhs { return true }

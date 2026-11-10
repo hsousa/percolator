@@ -76,24 +76,19 @@ struct SceneActions {
         return id
     }
 
-    /// That tab's page in this window (WKWebView tabs only: host/media tabs have none, their toolbar is the daemon's).
-    var focusedPage: BrowserPage? { focusedBrowser.flatMap { scene.existingBrowserPage($0) } }
-
     /// The focused browser tab's daemon record.
     private var focusedTab: BrowserTab? {
         guard let id = focusedBrowser else { return nil }
         return current?.browserTabs?.first { $0.id == id }
     }
 
-    /// Session > Open Location: the page's address field, else the daemon toolbar's.
+    /// Session > Open Location: the daemon toolbar's address field.
     func openLocation() {
-        if let page = focusedPage { return page.focusAddress() }
         if let id = focusedBrowser { scene.requestAddressFocus(id) }
     }
 
-    /// Session > Reload Page: the page, else a `browser.reload` (refusal -> the window's alert).
+    /// Session > Reload Page: a `browser.reload` (refusal -> the window's alert).
     func reloadPage() {
-        if let page = focusedPage { return page.reload() }
         guard let id = focusedBrowser else { return }
         let scene = scene
         scene.requestMediaRestart(id)  // a remote media tab's ended video starts again (#317)
@@ -102,23 +97,18 @@ struct SceneActions {
         }
     }
 
-    /// Session > Copy Page URL: the page's original URL, else the daemon tab's.
+    /// Session > Copy Page URL: the daemon tab's.
     func copyPageURL() {
-        if let page = focusedPage { return page.copyURL() }
         BrowserHostToolbar.copyURL(of: focusedTab, to: pasteboard)
     }
 
-    /// Session > Open Page in Default Browser: enabled for a WKWebView page, or a daemon tab with a URL this Mac can
-    /// open (never a remote host's localhost: `BrowserDaemonTabURL.external`).
-    var canOpenPageExternally: Bool { focusedPage != nil || BrowserDaemonTabURL.external(focusedTab, isRemote: isRemote) != nil }
+    /// Session > Open Page in Default Browser: enabled for a daemon tab with a URL this Mac can open (never a remote
+    /// host's localhost: `BrowserDaemonTabURL.external`).
+    var canOpenPageExternally: Bool { BrowserDaemonTabURL.external(focusedTab, isRemote: isRemote) != nil }
 
     func openPageInDefaultBrowser() {
-        if let page = focusedPage { return page.openInDefaultBrowser() }
         if let url = BrowserDaemonTabURL.external(focusedTab, isRemote: isRemote) { openExternally(url) }
     }
-
-    /// Session > Web Inspector: WebKit's, so WKWebView pages only.
-    var canInspectPage: Bool { focusedPage != nil }
 
     func newBrowserTab() {
         guard let session = current else { return }

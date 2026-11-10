@@ -159,7 +159,7 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params):
                 return .session(try await manager.applyLayout(params))
-            case .browserOpen, .browserUpdate, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
+            case .browserOpen, .browserSetAppearance, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
                 .browserMediaAttach, .browserMediaDetach, .browserCdp:
                 return try await handleBrowser(request, isTool: isTool, connection: connection, isRemote: isRemote)
@@ -177,7 +177,7 @@ public struct RequestHandler: RequestHandling {
             case .agentHistory(let params):
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
-                .filesUnsubscribe, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .portOpen, .portClose, .sub, .unsub, .notificationsSubscribe,
+                .filesUnsubscribe, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub, .notificationsSubscribe,
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
@@ -308,7 +308,7 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// A scoped connection's `browser.*` (#319): `browser.open` in its session; navigate/back/forward/reload/cdp of a tab its
-    /// session holds now (looked up per request). update, geometry, input, zoom and control are the person's: denied.
+    /// session holds now (looked up per request). setAppearance, geometry, input, zoom and control are the person's: denied.
     private func allowsBrowser(_ request: Request, target: BrowserTarget, for scope: ToolScope) async -> Bool {
         switch request {
         case .browserOpen:
@@ -499,8 +499,9 @@ public struct RequestHandler: RequestHandling {
             // An agent's URL is gated like any navigation (the person's `browser.open` never is).
             if isTool { try await browser?.authorizeAgentOpen(session: params.sessionID, url: params.url) }
             return .browserTab(try await manager.openBrowser(params))
-        case .browserUpdate(let params):
-            try await manager.updateBrowser(params)
+        case .browserSetAppearance(let params):
+            // Person-only (`ToolScope.admits`). Stored first; without a browser (tests) only the store changes.
+            if let browser { try await browser.setAppearance(params) } else { try await manager.setBrowserAppearance(params) }
             return .accepted
         default:
             return try await handleBrowserLive(request, isTool: isTool, connection: connection, isRemote: isRemote)

@@ -47,7 +47,7 @@
 ## Browser tabs (#255, #319)
 - `Session.browserTabs` daemon-owned (`BrowserTabs` pure rules; one save, one `session.upserted`). Live fields (`loading`, `canGoBack/Forward`, `contextID`, `viewport`, `agentActive`) are memory only: `save` strips (`withoutLive`), only `setBrowserLive` sets them (publishes `browser.tabState`, no `upserted`). `contextID` stripped for remote/tool connections. Writer: `BrowserService` (`../Browser/AGENTS.md`).
 - Gate (`DaemonServer+Browser`): every `browser.*` request names a `BrowserTarget` (none -> `invalidRequest`); remote needs `sub session:<owner>` else `notSubscribed`.
-- `browser.open`: "" = new tab; else reuse same-URL tab. Max 32 tabs; URL http(s) with host <=8 KiB. `browser.update` without `title` = commit (stores URL, clears title); with `title` applied only if URL == stored URL. `closeTab(.browser)` removes the tab unless the batch's final layout shows it; `reconciled` drops surfaces of gone tabs.
+- `browser.open`: "" = new tab; else reuse same-URL tab. Max 32 tabs; URL http(s) with host <=8 KiB. Host url/title reports (`StateStore.updateBrowserTab`, internal): no `title` = commit (stores URL, clears title); with `title` applied only if URL == stored URL. `appearance` persisted (`browser.setAppearance`: one save + one `upserted`, same value no-op, unknown tab `notFound`). `closeTab(.browser)` removes the tab unless the batch's final layout shows it; `reconciled` drops surfaces of gone tabs.
 
 ## Simulator tabs (#290)
 - `Session.simulatorTabs`: `simulator.openTab` reuses same-udid tab, else new (max 8); `setTabDevice` canonical UUID only. Tab ops never touch `SimulatorService`.

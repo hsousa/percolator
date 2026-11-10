@@ -1006,6 +1006,33 @@ try:
     print("MEASURED copy of 'a\\ud800b':", r and r.get("result"))
     check(r and r["ok"] and r["result"].get("text") == "a\ufffdb", "copy of page text with a lone surrogate -> well-formed 'a\\ufffdb' %s" % (r and r.get("result")))
     req("tab.destroy", "rb")
+    # Appearance: `appearance{scheme}` = the person's per-tab light/dark override (Emulation.setEmulatedMedia over the tab's
+    # own DevTools channel), never `cdp`: the tab stays person origin (a loopback reload still loads, no cdp events).
+    m_ap = mark()
+    req("tab.create", id="ap", url=ORIGIN + "/index.html", w=800, h=600)
+    check(wait_event(ev("loading", "ap", loading="false"), m_ap, timeout=15) is not None, "appearance page loaded")
+    r = req("appearance", "ap", scheme="dark")
+    check(r and r["ok"], "appearance dark ok %s" % r)
+    m_rl = mark()
+    r = req("reload", "ap")
+    loaded = wait_event(ev("loading", "ap", loading="false"), m_rl, timeout=10)
+    blocked = wait_event(ev("nav.blocked", "ap"), m_rl, timeout=0.5)
+    check(r and r["ok"] and loaded is not None and blocked is None and not any(e["event"] == "cdp" and e.get("tab") == "ap" for e in allev[m_ap:]),
+          "appearance leaves the tab person origin (loopback reload loads, no cdp events; blocked %s)" % blocked)
+    dark = "matchMedia('(prefers-color-scheme: dark)').matches"
+    rc, mc = cdp("ap", "Runtime.evaluate", expression=dark, returnByValue=True)
+    check(mc and mc["result"]["result"].get("value") is True, "appearance dark: prefers-color-scheme dark matches (%s)" % (mc and mc["result"]["result"]))
+    r = req("appearance", "ap", scheme="light")
+    rc, mc = cdp("ap", "Runtime.evaluate", expression=dark, returnByValue=True)
+    check(r and r["ok"] and mc and mc["result"]["result"].get("value") is False, "appearance light: dark does not match")
+    r = req("appearance", "ap", scheme="")
+    check(r and r["ok"], "appearance '' (clear) ok %s" % r)
+    for bad in ({"scheme": "auto"}, {"scheme": "Dark"}, {}, {"scheme": "dark", "x": "1"}):
+        r = req("appearance", "ap", **bad)
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "appearance %s -> invalidRequest" % bad)
+    r = req("appearance", "nope", scheme="dark")
+    check(r and not r["ok"] and r["code"] == "unknownTab", "appearance on an unknown tab -> unknownTab")
+    req("tab.destroy", "ap")
     # Wire modifiers (input-op order: shift 1, control 2, option 4, command 8) reach the page as the matching key flags.
     m_rm = mark()
     req("tab.create", id="rm", url=ORIGIN + "/index.html?remote", w=800, h=600)

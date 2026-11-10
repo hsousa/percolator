@@ -164,6 +164,10 @@ public struct TerminalNotice: Codable, Hashable, Sendable {
 public struct TerminalData: Sendable, Equatable {
     public static let headerLength = 12
     public static let maxChunk = 256 * 1024
+    /// Stream ids with the top bit set are reserved (v79: formerly the port tunnel's): terminal ids never have it, the
+    /// daemon refuses `terminal.subscribe` for one, and both peers drop data frames carrying it.
+    public static let reservedStreamFlag: UInt32 = 0x8000_0000
+    public static func isReservedStream(_ streamID: UInt32) -> Bool { streamID & reservedStreamFlag != 0 }
 
     public var streamID: UInt32
     public var offset: UInt64

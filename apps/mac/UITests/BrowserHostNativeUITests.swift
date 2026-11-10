@@ -6,7 +6,7 @@ import XCTest
 /// (the host's page menu = Back, Forward (CEF 156, measured): Back from it goes back, no Print item), and a page's
 /// geolocation request shows the app's permission sheet (Return and Escape deny: the page sees error code 1). Geolocation, not the microphone: getUserMedia never reaches the host's handler (CEF 156, measured), and an
 /// allowed location would ask macOS: the test only denies. Needs the embedded host
-/// (`Contents/Helpers/Percolator Browser Host.app`): skipped otherwise. `-browserHostView YES`. The page reports through
+/// (`Contents/Helpers/Percolator Browser Host.app`): skipped otherwise. The page reports through
 /// `fetch('/e/…')` (the surface is another process's layer: XCUITest can't read it).
 final class BrowserHostNativeUITests: PercolatorUITestCase {
     static let page = """
@@ -61,7 +61,7 @@ final class BrowserHostNativeUITests: PercolatorUITestCase {
     /// Opens a host tab on the fixture page in session "work"; returns the surface once the page showed in it.
     private func openSurface(_ server: FixtureHTTPServer) async throws -> XCUIElement {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
-        launchApp(extraArguments: ["-browserHostView", "YES"])
+        launchApp()
         XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
         element("session-row-work").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))

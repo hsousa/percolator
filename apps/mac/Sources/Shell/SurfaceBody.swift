@@ -9,7 +9,6 @@ struct SurfaceBody: View {
     let session: Session
     let scene: SceneModel
     let host: HostScope
-    @AppStorage(BrowserBackend.defaultsKey) private var browserHostView = false
 
     var body: some View {
         switch surface {
@@ -36,10 +35,9 @@ struct SurfaceBody: View {
         case .files?:
             FilesTab(session: session, scene: scene, host: host).id(session.id)
         case .browser(let id)?:
-            switch BrowserBackend.kind(isLocal: host.ref == .local, enabled: browserHostView) {
+            switch BrowserBackend.kind(isLocal: host.ref == .local) {
             case .localHost: BrowserHostTabView(tabID: id, session: session, scene: scene, host: host).id(id)
             case .remoteMedia: BrowserRemoteTabView(tabID: id, session: session, scene: scene, host: host).id(id)
-            case .webView: BrowserTabView(tabID: id, session: session, scene: scene, host: host).id(id)
             }
         case .simulator(let id)?:
             SimulatorTab(tabID: id, session: session, scene: scene, host: host).id(id)

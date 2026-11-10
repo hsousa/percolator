@@ -69,7 +69,7 @@ import PercolatorProtocol
         }
         #expect(try Data(contentsOf: rig.sessionsFile) == before, "a live change writes no file")
         // A save of the session after the live change (a title arrives), and one through a layout op.
-        try await rig.store.updateBrowserTab(BrowserUpdateParams(tabID: rig.tab, url: "https://a.test/", title: "A"))
+        try await rig.store.updateBrowserTab(BrowserTabs.Update(tabID: rig.tab, url: "https://a.test/", title: "A"))
         try await rig.store.updateSession(rig.session.id) { $0.name = "renamed" }
         let text = try String(contentsOf: rig.sessionsFile, encoding: .utf8)
         for key in ["loading", "canGoBack", "canGoForward", "contextID", "viewport", "agentActive"] {

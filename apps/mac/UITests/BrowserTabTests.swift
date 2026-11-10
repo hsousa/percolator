@@ -2,7 +2,12 @@ import PercolatorClient
 import PercolatorProtocol
 import XCTest
 
+/// Browser tabs are the daemon browser host's page (#320): the toolbar (URL bar, Dev servers, ⋯ menu) acts on the
+/// daemon's tab. Needs the embedded host (`Contents/Helpers/Percolator Browser Host.app`, absent when CEF couldn't be
+/// fetched): skipped otherwise.
 final class BrowserTabTests: PercolatorUITestCase {
+    override var requiresBrowserHost: Bool { true }
+
     /// New Browser Tab from the Add menu, an address typed into its focused field: the page loads, the tab shows the
     /// page's title, and the daemon keeps the committed URL and title (what a relaunch or a second client restores).
     func testABrowserTabLoadsALocalPageAndTheDaemonKeepsItsURLAndTitle() async throws {
@@ -106,18 +111,8 @@ final class BrowserTabTests: PercolatorUITestCase {
         waitUntilGone(row)
     }
 
-    /// #263: the tab's ⋯ > Appearance overrides the page's `prefers-color-scheme` live (the page titles itself after the
-    /// media query on each `change`); System gives the page back the app's own scheme.
-    func testTheAppearanceMenuOverridesThePagesColorScheme() async throws {
-        let server = try FixtureHTTPServer(html: """
-        <!doctype html><html><head><title>start</title><script>
-        const q = matchMedia('(prefers-color-scheme: dark)');
-        const show = () => { document.title = q.matches ? 'Scheme dark' : 'Scheme light'; };
-        show(); q.addEventListener('change', show);
-        </script></head><body>scheme</body></html>
-        """)
-        try await server.start()
-        addTeardownBlock { server.stop() }
+    /// Opens a browser tab in session "work" on `server`'s page.
+    private func openTab(on server: FixtureHTTPServer) async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
         launchApp()
         XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
@@ -130,24 +125,87 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
         field.typeText(server.url + "\r")
-
         let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "tab-browser:")).firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
-        let light = tab.staticTexts["Scheme light"], dark = tab.staticTexts["Scheme dark"]
-        // The app's own scheme is the machine's (light or dark): whichever the page shows first is what System restores.
-        for _ in 0..<40 where !light.exists && !dark.exists {
-            _ = light.waitForExistence(timeout: 0.5)
-        }
-        let systemIsDark = dark.exists
-        XCTAssertTrue(systemIsDark || light.exists, "the page didn't title itself after its color scheme")
+    }
 
-        // The override opposite the app's scheme last, so both it and System visibly flip the page.
-        for (title, shown) in systemIsDark ? [("Dark", dark), ("Light", light)] : [("Light", light), ("Dark", dark)] {
-            pickAppearance(title)
-            XCTAssertTrue(shown.waitForExistence(timeout: 10), "\(title) didn't reach the page's prefers-color-scheme")
+    /// The last `/e/scheme/<dark|light>` the page reported (it reports on load and on each `change`), polled.
+    private func scheme(_ server: FixtureHTTPServer, equals expected: String? = nil) async throws -> String {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < deadline {
+            if let last = server.requestPaths.last(where: { $0.hasPrefix("/e/scheme/") }) {
+                let value = String(last.dropFirst("/e/scheme/".count))
+                if expected == nil || value == expected { return value }
+            }
+            try await Task.sleep(for: .milliseconds(50))
         }
+        XCTFail("no scheme report\(expected.map { " of \($0)" } ?? ""); saw \(server.requestPaths)")
+        throw HarnessError.timedOut("scheme")
+    }
+
+    /// #263, #320: the tab's ⋯ > Appearance overrides the page's `prefers-color-scheme` live (the page reports the media
+    /// query on load and on each `change`); System gives the page back the scheme it started with.
+    func testTheAppearanceMenuOverridesThePagesColorScheme() async throws {
+        let server = try FixtureHTTPServer(html: """
+        <!doctype html><html><head><title>Scheme Fixture</title><script>
+        const q = matchMedia('(prefers-color-scheme: dark)');
+        const show = () => fetch('/e/scheme/' + (q.matches ? 'dark' : 'light')).catch(() => {});
+        show(); q.addEventListener('change', show);
+        </script></head><body>scheme</body></html>
+        """)
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        try await openTab(on: server)
+        let initial = try await scheme(server)
+
+        pickAppearance("Dark")
+        _ = try await scheme(server, equals: "dark")
+        pickAppearance("Light")
+        _ = try await scheme(server, equals: "light")
         pickAppearance("System")
-        XCTAssertTrue((systemIsDark ? dark : light).waitForExistence(timeout: 10), "System didn't give the page the app's scheme back")
+        _ = try await scheme(server, equals: initial)
+
+        // The daemon keeps the override (what a relaunch or a second client restores).
+        pickAppearance("Dark")
+        let stored = try await daemon.poll("the daemon keeps the tab's appearance", timeout: .seconds(10)) {
+            try await self.daemon.sessions().first { $0.name == "work" }?.browserTabs?.first { $0.appearance == .dark }
+        }
+        XCTAssertEqual(stored.appearance, .dark)
+    }
+
+    /// #320: ⋯ > Clear Cookies and Storage for <site>… asks first, naming the site and saying it applies to every
+    /// project; Cancel changes nothing, Clear reports the outcome inline.
+    func testClearingASitesCookiesAndStorageAsksFirstNamingTheSite() async throws {
+        let server = try FixtureHTTPServer(html: "<!doctype html><html><head><title>Clear Fixture</title></head><body>x</body></html>")
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        try await openTab(on: server)
+        let site = "127.0.0.1"
+
+        element("browser-menu").click()
+        let item = element("browser-menu-clear")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the ⋯ menu has no Clear item")
+        XCTAssertTrue(item.label.contains(site) || item.title.contains(site), "the item names the site")
+        item.click()
+        let dialog = app.sheets.firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5), "no confirmation")
+        XCTAssertTrue(dialog.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", site, site)).firstMatch.exists,
+                      "the confirmation names the site")
+        XCTAssertTrue(dialog.staticTexts.matching(NSPredicate(format: "value CONTAINS 'every project' OR label CONTAINS 'every project'")).firstMatch.exists,
+                      "the confirmation says it reaches every project")
+        let cancel = element("browser-clear-cancel").exists ? element("browser-clear-cancel") : dialog.buttons["Cancel"]
+        cancel.click()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: dialog)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "Cancel didn't close the confirmation")
+        XCTAssertFalse(element("browser-clear-cleared").exists)
+
+        element("browser-menu").click()
+        XCTAssertTrue(element("browser-menu-clear").waitForExistence(timeout: 5))
+        element("browser-menu-clear").click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 5))
+        let confirm = element("browser-clear-confirm").exists ? element("browser-clear-confirm") : app.sheets.firstMatch.buttons["Clear cookies and storage"]
+        confirm.click()
+        XCTAssertTrue(element("browser-clear-cleared").waitForExistence(timeout: 30), "the clear's outcome isn't shown")
     }
 
     /// ⋯ > Appearance > `title` (by id, else by title).

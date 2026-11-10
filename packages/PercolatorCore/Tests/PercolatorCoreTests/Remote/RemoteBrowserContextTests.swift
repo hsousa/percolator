@@ -74,7 +74,7 @@ private actor SessionAnswering: RequestHandling {
         #expect(localState.tab.contextID == 8)
 
         // A session.upserted (a title commit) too.
-        try await f.store.updateBrowserTab(BrowserUpdateParams(tabID: tab, url: "https://a.test/", title: "T"))
+        try await f.store.updateBrowserTab(BrowserTabs.Update(tabID: tab, url: "https://a.test/", title: "T"))
         guard case .sessionUpserted(let upserted) = try await remote.event(includingDevices: false),
               case .sessionUpserted(let localUpserted) = try await local.event(includingDevices: false) else {
             Issue.record("expected session.upserted on both"); await f.finish(); return

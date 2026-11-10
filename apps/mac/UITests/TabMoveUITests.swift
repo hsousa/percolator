@@ -2,7 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 /// Dragging tabs between regions (#265) against a live drag: drops on another region's strip, a collapsed region's
-/// drop area (the rect it opens at), a collapsed region's toolbar toggle, a body hosting AppKit views (terminal, web view), same-region reorder,
+/// drop area (the rect it opens at), a collapsed region's toolbar toggle, a body hosting AppKit views (terminal, browser surface), same-region reorder,
 /// a drop outside every zone. The overlay during a held drag is not asserted: XCUI can't query mid-drag and the runner
 /// may not post raw mouse events (`CGPreflightPostEventAccess` false in the VM); only its absence when idle/after.
 /// Also the tab context menu's Move to Main/Bottom/Side, state surviving a move (live terminal, loaded page), and an
@@ -200,8 +200,10 @@ final class TabMoveUITests: PercolatorUITestCase {
         XCTAssertFalse(layout.main.contains(.diff))
     }
 
-    /// (g) A drop on a body showing a loaded web page (WKWebView) moves the tab there.
-    func testADropOnAWebViewBodyMovesTheTabThere() async throws {
+    /// (g) A drop on a body showing a loaded page (the browser host's CEF surface, a layer-hosting view of its own)
+    /// moves the tab there.
+    func testADropOnABrowserBodyMovesTheTabThere() async throws {
+        try requireEmbeddedBrowserHost()
         let server = try FixtureHTTPServer(html: "<!doctype html><html><head><title>Drop Fixture</title></head><body><p>Fixture body</p></body></html>")
         try await server.start()
         addTeardownBlock { server.stop() }
@@ -388,8 +390,9 @@ final class TabMoveUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [echoed], timeout: 20), .completed, "the moved terminal doesn't take typing")
     }
 
-    /// A browser tab moved by the menu keeps its loaded page (this window's `BrowserPage`): no empty state, same URL.
+    /// A browser tab moved by the menu keeps its loaded page (the daemon's tab: no empty state, same URL).
     func testAMovedBrowserTabKeepsItsPage() async throws {
+        try requireEmbeddedBrowserHost()
         let server = try FixtureHTTPServer(html: "<!doctype html><html><head><title>Move Fixture</title></head><body><p>Fixture body</p></body></html>")
         try await server.start()
         addTeardownBlock { server.stop() }

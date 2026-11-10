@@ -38,8 +38,8 @@ public enum Request: Sendable, Equatable {
     case sessionMarkSeen(SessionTarget)
     /// `browser.open`: open (or reuse) a browser tab in a session; answered `.browserTab`. Added in 46 (#255).
     case browserOpen(BrowserOpenParams)
-    /// `browser.update`: a client reports a committed main-frame navigation or the page's title; answered `.accepted`. Added in 46.
-    case browserUpdate(BrowserUpdateParams)
+    /// `browser.setAppearance`: set or clear (nil = follow the system) the tab page's light/dark override; answered `.accepted`. Added in 79.
+    case browserSetAppearance(BrowserSetAppearanceParams)
     /// Browser host tab requests (#319), added in 69. Each names its tab; `browser.geometry` answers `.browserViewport`,
     /// the rest `.accepted`. Gated like `simulator.*` (remote: the tab's session topic).
     case browserNavigate(BrowserNavigateParams)
@@ -145,8 +145,6 @@ public enum Request: Sendable, Equatable {
     case hostCheckAccess
     /// `host.setSetting`: change one allowlisted host setting (`HostSettingKey`); answered `.accepted`, then `host.settings`. Added in 65 (#212).
     case hostSetSetting(HostSettingParams)
-    /// `port.open`: dial the host's own loopback port; answered `.portOpened`. Added in 56 (#259).
-    case portOpen(PortOpenParams)
     /// Simulator surface (#24), added in 60. `simulator.list` answers `.simulators`, `simulator.screenshot` answers
     /// `.simulatorScreenshot`, the rest `.accepted`.
     case simulatorList(SessionTarget)
@@ -179,8 +177,6 @@ public enum Request: Sendable, Equatable {
     /// `simulator.screenshot.read`: one chunk of a full-resolution capture; answers `.simulatorScreenshotChunk`. Added in 77 (#312).
     case simulatorScreenshotRead(SimulatorScreenshotReadParams)
     case simulatorSetTabDevice(SimulatorTabDeviceParams)
-    /// `port.close`: end a port stream; answered `.accepted`. Added in 56 (#259).
-    case portClose(PortCloseParams)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
     case slotsSubscribe
     /// `slots.unsubscribe`: stop following the queue. Added in 46 (#192).
@@ -217,7 +213,7 @@ public enum Request: Sendable, Equatable {
         case .layoutApply: "layout.apply"
         case .sessionMarkSeen: "session.markSeen"
         case .browserOpen: "browser.open"
-        case .browserUpdate: "browser.update"
+        case .browserSetAppearance: "browser.setAppearance"
         case .browserNavigate: "browser.navigate"
         case .browserBack: "browser.back"
         case .browserForward: "browser.forward"
@@ -295,7 +291,6 @@ public enum Request: Sendable, Equatable {
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
         case .hostSetSetting: "host.setSetting"
-        case .portOpen: "port.open"
         case .simulatorList: "simulator.list"
         case .simulatorBoot: "simulator.boot"
         case .simulatorShutdown: "simulator.shutdown"
@@ -318,7 +313,6 @@ public enum Request: Sendable, Equatable {
         case .simulatorFrameImage: "simulator.frameImage"
         case .simulatorScreenshotRead: "simulator.screenshot.read"
         case .simulatorSetTabDevice: "simulator.setTabDevice"
-        case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
         case .slotsPrioritize: "slots.prioritize"
@@ -353,7 +347,7 @@ public enum Request: Sendable, Equatable {
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
         case .browserOpen(let params): try container.encode(params, forKey: key)
-        case .browserUpdate(let params): try container.encode(params, forKey: key)
+        case .browserSetAppearance(let params): try container.encode(params, forKey: key)
         case .browserNavigate(let params): try container.encode(params, forKey: key)
         case .browserBack(let target), .browserForward(let target), .browserReload(let target), .browserControl(let target):
             try container.encode(target, forKey: key)
@@ -417,7 +411,6 @@ public enum Request: Sendable, Equatable {
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
-        case .portOpen(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
         case .simulatorBoot(let params), .simulatorShutdown(let params), .simulatorAttach(let params),
@@ -437,7 +430,6 @@ public enum Request: Sendable, Equatable {
         case .simulatorFrameImage(let params): try container.encode(params, forKey: key)
         case .simulatorScreenshotRead(let params): try container.encode(params, forKey: key)
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
-        case .portClose(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
         case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .slotsSubscribe, .slotsUnsubscribe: break
@@ -470,7 +462,7 @@ public enum Request: Sendable, Equatable {
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
         case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))
-        case "browser.update": .browserUpdate(try container.decode(BrowserUpdateParams.self, forKey: key))
+        case "browser.setAppearance": .browserSetAppearance(try container.decode(BrowserSetAppearanceParams.self, forKey: key))
         case "browser.navigate": .browserNavigate(try container.decode(BrowserNavigateParams.self, forKey: key))
         case "browser.back": .browserBack(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.forward": .browserForward(try container.decode(BrowserTabTarget.self, forKey: key))
@@ -548,7 +540,6 @@ public enum Request: Sendable, Equatable {
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
         case "host.setSetting": .hostSetSetting(try container.decode(HostSettingParams.self, forKey: key))
-        case "port.open": .portOpen(try container.decode(PortOpenParams.self, forKey: key))
         case "simulator.list": .simulatorList(try container.decode(SessionTarget.self, forKey: key))
         case "simulator.boot": .simulatorBoot(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.shutdown": .simulatorShutdown(try container.decode(SimulatorDeviceParams.self, forKey: key))
@@ -571,7 +562,6 @@ public enum Request: Sendable, Equatable {
         case "simulator.frameImage": .simulatorFrameImage(try container.decode(SimulatorFrameImageParams.self, forKey: key))
         case "simulator.screenshot.read": .simulatorScreenshotRead(try container.decode(SimulatorScreenshotReadParams.self, forKey: key))
         case "simulator.setTabDevice": .simulatorSetTabDevice(try container.decode(SimulatorTabDeviceParams.self, forKey: key))
-        case "port.close": .portClose(try container.decode(PortCloseParams.self, forKey: key))
         case "slots.subscribe": .slotsSubscribe
         case "slots.unsubscribe": .slotsUnsubscribe
         case "slots.prioritize": .slotsPrioritize(try container.decode(SlotPrioritizeParams.self, forKey: key))
@@ -613,8 +603,6 @@ public enum Response: Sendable, Equatable {
     case linkPreview(LinkPreview)
     /// `browser.open`'s answer: the tab opened or reused. Added in 46 (#255).
     case browserTab(BrowserTabID)
-    /// `port.open`'s answer. Added in 56 (#259).
-    case portOpened(PortOpened)
     /// `simulator.list`'s answer. Added in 60 (#24).
     case simulators([SimulatorDevice])
     /// `simulator.screenshot`'s answer. Added in 60 (#24).
@@ -703,7 +691,6 @@ public enum Response: Sendable, Equatable {
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
-        case .portOpened(let value): try put("portOpened", value)
         case .simulators(let value): try put("simulators", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
         case .simulatorFrameImage(let value): try put("simulatorFrameImage", value)
@@ -766,7 +753,6 @@ public enum Response: Sendable, Equatable {
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
-        case "portOpened": .portOpened(try container.decode(PortOpened.self, forKey: key))
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
         case "simulatorFrameImage": .simulatorFrameImage(try container.decode(SimulatorFrameImage.self, forKey: key))
@@ -982,8 +968,6 @@ public enum Envelope: Sendable, Equatable {
     /// A session's simulator devices and attached-device state, pushed to connections subscribed with `simulator.subscribe`;
     /// full replacement. Added in 67 (#290).
     case simulator(SimulatorState)
-    /// A port stream the daemon ended on its own, pushed to the connection that owns it. Added in 56 (#259).
-    case portClosed(PortClosed)
     /// A browser media stream the daemon ended, pushed to the connection that owns it. Added in 74 (#317).
     case browserMediaEnded(BrowserMediaEnded)
     /// A host notification, pushed to connections subscribed with `notifications.subscribe`. Added in 59 (#177).
@@ -1042,8 +1026,6 @@ extension Envelope: Codable {
             self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
         case "simulator":
             self = .simulator(try container.decode(SimulatorState.self, forKey: .payload))
-        case "portClosed":
-            self = .portClosed(try container.decode(PortClosed.self, forKey: .payload))
         case "browser.media.ended":
             self = .browserMediaEnded(try container.decode(BrowserMediaEnded.self, forKey: .payload))
         case "notification":
@@ -1102,9 +1084,6 @@ extension Envelope: Codable {
         case let .simulator(state):
             try container.encode("simulator", forKey: .type)
             try container.encode(state, forKey: .payload)
-        case let .portClosed(closed):
-            try container.encode("portClosed", forKey: .type)
-            try container.encode(closed, forKey: .payload)
         case let .browserMediaEnded(ended):
             try container.encode("browser.media.ended", forKey: .type)
             try container.encode(ended, forKey: .payload)

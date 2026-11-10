@@ -32,17 +32,28 @@ import PercolatorProtocol
         }
     }
 
-    @Test func browserUpdateIsAcceptedAndStored() async throws {
+    @Test func browserSetAppearanceIsAcceptedStoredAndClearable() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let (h, session) = try await seeded(f)
         guard case let .browserTab(id) = await h.handle(.browserOpen(BrowserOpenParams(sessionID: session.id, url: ""))) else {
             Issue.record("expected browserTab"); return
         }
-        #expect(await h.handle(.browserUpdate(BrowserUpdateParams(tabID: id, url: "https://example.com/"))) == .accepted)
-        let response = await h.handle(.browserUpdate(BrowserUpdateParams(tabID: id, url: "https://example.com/", title: "Example")))
-        #expect(response == .accepted)
-        #expect(await f.store.session(session.id)?.browserTabs == [BrowserTab(id: id, url: "https://example.com/", title: "Example")])
+        #expect(await h.handle(.browserSetAppearance(BrowserSetAppearanceParams(tabID: id, appearance: .dark))) == .accepted)
+        #expect(await f.store.session(session.id)?.browserTabs == [BrowserTab(id: id, url: "", appearance: .dark)])
+        #expect(await h.handle(.browserSetAppearance(BrowserSetAppearanceParams(tabID: id, appearance: nil))) == .accepted)
+        #expect(await f.store.session(session.id)?.browserTabs == [BrowserTab(id: id, url: "")])
+    }
+
+    @Test func browserSetAppearanceOfAnUnknownTabIsNotFound() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (h, _) = try await seeded(f)
+        let ghost = BrowserTabID(host: ManagerFixture.host, local: "ghost")
+        guard case let .failure(error) = await h.handle(.browserSetAppearance(BrowserSetAppearanceParams(tabID: ghost, appearance: .light))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .notFound)
     }
 
     @Test func badURLsAndArchivedSessionsAreRefused() async throws {

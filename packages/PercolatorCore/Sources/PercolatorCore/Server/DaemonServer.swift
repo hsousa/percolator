@@ -47,7 +47,6 @@ public final class DaemonServer: @unchecked Sendable {
     private let files: (any FilesServing)?
     private let ports: (any PortSubscribing)?
     private let notifications: (any NotificationSubscribing)?
-    private let portTunnel: PortTunnelConfiguration
     /// Simulator video lanes (#289); nil: lane data frames are ignored.
     private let simulatorLanes: SimulatorLanes?
     private let browserMedia: BrowserMedia?
@@ -81,7 +80,7 @@ public final class DaemonServer: @unchecked Sendable {
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
          diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
          slots: (any SlotSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, remote: RemoteService? = nil,
-         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(),
+         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
          simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
          browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
@@ -97,7 +96,6 @@ public final class DaemonServer: @unchecked Sendable {
         self.files = files
         self.ports = ports
         self.notifications = notifications
-        self.portTunnel = portTunnel
         self.simulatorLanes = simulatorLanes
         self.browserMedia = browserMedia
         self.videoStreams = videoStreams ?? simulatorLanes?.ids
@@ -198,10 +196,10 @@ public final class DaemonServer: @unchecked Sendable {
             guard !stopped else { return false }
             // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
             // swiftlint:disable:next line_length
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, portTunnel, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
-                    ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
+                    ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments,
                     simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams,
                     connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
@@ -381,7 +379,7 @@ public final class DaemonServer: @unchecked Sendable {
         ports: (any PortSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, slots: (any SlotSubscribing)? = nil,
         toolTokens: ToolTokenRegistry? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
-        portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(), simulatorLanes: SimulatorLanes? = nil,
+        simulatorLanes: SimulatorLanes? = nil,
         simulatorStates: (any SimulatorStateSubscribing)? = nil, browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
         connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
@@ -390,7 +388,7 @@ public final class DaemonServer: @unchecked Sendable {
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
-            notifications: notifications, slots: slots, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
+            notifications: notifications, slots: slots, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
             connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens,
             deviceID: deviceID
@@ -440,8 +438,6 @@ public final class DaemonServer: @unchecked Sendable {
         let notificationsFollow = NotificationsFollow()
         // The `slots.subscribe` stream (or the unsubscribe waiting for it); machine-wide, so one per connection.
         var slotsStream: Task<Void, Never>?
-        // This connection's port streams (#259); every socket goes with the connection.
-        let tunnel = PortTunnel(dialer: served.portTunnel.dialer, limits: served.portTunnel.limits, send: { try await connection.send($0) })
         // A remote connection's topics (`sub`/`unsub`) and the session each of its agent and terminal streams was
         // admitted under, so `unsub` can stop them. Local connections keep none: they receive everything.
         var topics: Set<SessionID> = []
@@ -512,11 +508,8 @@ public final class DaemonServer: @unchecked Sendable {
                         // Input stays in this loop so it is serial and ordered; `write` only queues, so it can't stall reads.
                         // A client flooding input is disconnected by the receive-buffer bound, not slowed.
                         guard welcomed, toolScope == nil, let input = TerminalData(frame: frame) else { continue }
-                        // The top bit splits the id space: port bytes never reach the terminal path.
-                        if PortWire.isPortStream(input.streamID) {
-                            await tunnel.receive(input)
-                            continue
-                        }
+                        // Reserved top-bit ids carry nothing: dropped, never the terminal path.
+                        if TerminalData.isReservedStream(input.streamID) { continue }
                         // Top bits 01: a video stream, simulator lane (#289) or browser media (#317) (`Served.routeVideo`).
                         if SimulatorWire.isVideoStream(input.streamID) {
                             await served.routeVideo(input, topics: topics, send: { try await connection.send($0) })
@@ -742,7 +735,7 @@ public final class DaemonServer: @unchecked Sendable {
                         }, subscribed: subscribed)
                         continue
                     case .terminalSubscribe(let target):
-                        if PortWire.isPortStream(target.streamID) {
+                        if TerminalData.isReservedStream(target.streamID) {
                             try await send(.failure(reservedStreamID), id: id, on: connection)
                             continue
                         }
@@ -878,19 +871,11 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                     case _ where request.method.hasPrefix("browser."):
                         // Handled off the read loop below. Fails closed (#319): no target, or (remote) the target's session
-                        // topic not held, is refused here, for `browser.open`/`browser.update` too.
+                        // topic not held, is refused here, for `browser.open` too.
                         if let refusal = await Self.browserRefusal(request, sessions: sessions, kind: kind, topics: topics) {
                             try await send(.failure(refusal), id: id, on: connection)
                             continue
                         }
-                    case .portOpen(let params):
-                        // Host-level, so no topic; a paired or invited remote device may use it (it has full authority).
-                        Task { await openPort(params, requestID: id, tunnel: tunnel, on: connection) }
-                        continue
-                    case .portClose(let params):
-                        await tunnel.close(params.streamID)
-                        try await send(.accepted, id: id, on: connection)
-                        continue
                     case .slotsSubscribe:
                         // Machine-wide: a remote connection needs no topic.
                         guard let slots else {
@@ -987,7 +972,6 @@ public final class DaemonServer: @unchecked Sendable {
             }
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
-        await tunnel.shutdown()
         await served.videoConnectionEnded()
         // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
         await handler.connectionEnded(connectionID)

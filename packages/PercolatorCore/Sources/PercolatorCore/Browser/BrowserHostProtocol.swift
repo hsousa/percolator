@@ -111,6 +111,10 @@ public enum BrowserHostOp {
     /// `remoteinput{type,…}` (#317): a remote viewer's input, person origin (never flips the tab's origin); copy/cut
     /// answer `result.text`. Args: `BrowserRemoteInput.hostArgs()`.
     public static let remoteInput = "remoteinput"
+    /// `appearance{scheme}` (v79): the person's per-tab light/dark override, `scheme` exactly `light`, `dark` or "" (system).
+    /// The host sets the media feature over the tab's own DevTools channel, never the agent's `cdp` path: the tab's origin
+    /// (host and `BrowserHostClient` mirror) stays as it is. An older host answers `unknownOp`.
+    public static let appearance = "appearance"
     /// `site.clear{site}` (#321): the host clears cookies (the site and its subdomains) and http/https storage of `<site>` and
     /// `www.<site>` itself (its own DevTools path, not the agent's `cdp` gate). No tab. Sent only for a person's `browserSites.clear`.
     public static let siteClear = "site.clear"

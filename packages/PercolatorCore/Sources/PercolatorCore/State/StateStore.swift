@@ -499,15 +499,30 @@ public actor StateStore {
         return tab
     }
 
-    /// `browser.update` (#255): stores a client's committed URL and title on the session holding the tab; nothing is
+    /// The browser host's committed URL and title (`BrowserService`) on the session holding the tab; nothing is
     /// published when nothing changed. Unknown tab `notFound`; archived session `invalidRequest`.
     @discardableResult
-    public func updateBrowserTab(_ params: BrowserUpdateParams) throws -> Session {
+    func updateBrowserTab(_ params: BrowserTabs.Update) throws -> Session {
         guard let current = session(containingBrowserTab: params.tabID) else {
             throw ProtocolError(code: .notFound, message: "No such browser tab \(params.tabID)")
         }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let updated = try BrowserTabs.update(params, in: current)
+        guard updated != current else { return current }
+        try save(updated)
+        hub.publish(.sessionUpserted(updated))
+        return updated
+    }
+
+    /// `browser.setAppearance` (v79): stores the tab's light/dark override (nil clears) with one save and one
+    /// `session.upserted`; the same value publishes nothing. Unknown tab `notFound`; archived session `invalidRequest`.
+    @discardableResult
+    public func setBrowserAppearance(_ params: BrowserSetAppearanceParams) throws -> Session {
+        guard let current = session(containingBrowserTab: params.tabID) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(params.tabID)")
+        }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let updated = try BrowserTabs.setAppearance(params.appearance, of: params.tabID, in: current)
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.sessionUpserted(updated))

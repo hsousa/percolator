@@ -1,0 +1,1 @@
+INTERNAL: Retired the per-client WKWebView browser tabs and port tunnel; browser tabs now run in the daemon. (#320)

@@ -8,8 +8,8 @@ public struct TabPresentation: Equatable, Sendable {
     public let symbol: String
     public let isExited: Bool
 
-    /// A browser tab's title: the page's, else the URL's host:port, else "New Tab" (nothing loaded yet). The favicon,
-    /// when the app has one, replaces `symbol` in the strip.
+    /// A browser tab's title: the page's, else the URL's host:port, else "New Tab" (nothing loaded yet). The strip always
+    /// shows `symbol` (no favicons).
     public static func browserTitle(_ tab: BrowserTab?) -> String {
         if let title = tab?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
         if let url = tab?.url, let place = BrowserURL.hostAndPort(url) { return place }

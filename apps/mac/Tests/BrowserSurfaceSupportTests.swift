@@ -56,14 +56,8 @@ import Testing
         #expect(BrowserLayerPlan.change(from: 5, to: nil) == .clear)
     }
 
-    @Test func theHostViewIsLocalAndOptIn() {
-        #expect(BrowserBackend.defaultsKey == "browserHostView")
-        #expect(BrowserBackend.usesHost(isLocal: true, enabled: true))
-        #expect(!BrowserBackend.usesHost(isLocal: true, enabled: false))
-        #expect(!BrowserBackend.usesHost(isLocal: false, enabled: true), "remote hosts get the media view, not the local host's")
-        #expect(BrowserBackend.kind(isLocal: false, enabled: true) == .remoteMedia)
-        #expect(BrowserBackend.kind(isLocal: false, enabled: false) == .webView)
-        #expect(BrowserBackend.kind(isLocal: true, enabled: true) == .localHost)
-        #expect(BrowserBackend.kind(isLocal: true, enabled: false) == .webView)
+    @Test func thisMacShowsTheHostPageAndARemoteHostItsVideo() {
+        #expect(BrowserBackend.kind(isLocal: true) == .localHost)
+        #expect(BrowserBackend.kind(isLocal: false) == .remoteMedia, "remote hosts get the media view, not the local host's")
     }
 }

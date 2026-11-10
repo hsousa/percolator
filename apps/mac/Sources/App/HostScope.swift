@@ -4,7 +4,6 @@ import Observation
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
-import WebKit
 
 /// Everything the app keeps per host: that host's `DaemonStore` and what follows it (trust, the shared agent, diff, files and
 /// terminal sessions, the notification controller). Views get the scope of the host their window shows as an explicit
@@ -51,12 +50,6 @@ final class HostScope {
     let attachmentPreviews: AttachmentPreviews
     /// One `AttachmentUploads` per agent, outliving the composer; an agent's go when it leaves the host's sessions.
     let attachmentUploads: AttachmentUploadsRegistry
-    /// A remote host's local forwards to its loopback ports (#259), shared by its browser tabs; nil on This Mac (its
-    /// localhost is this Mac's). Closed by `stop()`.
-    let portForwards: PortForwards?
-    /// A remote host's auto-forwards (#278): a session's discovered ports, forwarded while one of its browser pages is
-    /// open (`BrowserTabView.makePage` passes the hold). nil on This Mac. Closed by `stop()` before `portForwards`.
-    let autoForwarders: AutoForwarders?
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
     @ObservationIgnored private var attachmentPruneWatch: Task<Void, Never>?
     @ObservationIgnored private var providersWatch: Task<Void, Never>?
@@ -69,19 +62,8 @@ final class HostScope {
 
     /// Under UI tests no link opens a real browser (`AccountLoginFlow.opensInBrowser`).
     let isUITesting: Bool
-    @ObservationIgnored private var dataStore: WKWebsiteDataStore?
 
     var ref: HostRef { connection.ref }
-
-    /// This host's website data (cookies, storage, caches) for browser tabs (#255): one persistent store per host
-    /// (`BrowserStoreIdentifier`), made on first use; an ephemeral one under UI tests. Debug and Release apps never share
-    /// it (WebKit keeps it per bundle id).
-    var browserDataStore: WKWebsiteDataStore {
-        if let dataStore { return dataStore }
-        let made = isUITesting ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: BrowserStoreIdentifier.uuid(for: ref))
-        dataStore = made
-        return made
-    }
 
     /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
     /// another host's, whose session ids may be equal) and `kinds` the notification kinds the person wants
@@ -90,7 +72,6 @@ final class HostScope {
     /// link never opens a real browser.
     init(
         connection: HostConnection, isUITesting: Bool,
-        portForwardSettings: @escaping @Sendable () -> PortForwardSettings = { .load() },
         viewing: @escaping @MainActor () -> Set<SessionID>,
         kinds: @escaping @MainActor () -> Set<NotificationKind> = { Set(NotificationKind.allCases) }
     ) {
@@ -102,8 +83,7 @@ final class HostScope {
         agentSessions = AgentSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         diffSessions = DiffSessionRegistry(store: store)
         filesSessions = FilesSessionRegistry(store: store)
-        let portsSessions = PortsSessionRegistry(store: store)
-        self.portsSessions = portsSessions
+        portsSessions = PortsSessionRegistry(store: store)
         simulatorSessions = SimulatorSessionRegistry(store: store)
         browserTabs = BrowserTabModelRegistry(store: store)
         let decoders = BrowserMediaDecoders()
@@ -135,13 +115,6 @@ final class HostScope {
         attachmentPreviews = previews
         // With the previews: an upload becoming ready clears a cached `.missing` for it.
         attachmentUploads = AttachmentUploadsRegistry(store: store, previews: previews)
-        // Asked per accepted connection: a reconnected host's new client serves the same listeners.
-        let forwards = ref == .local
-            ? nil : PortForwards(source: { await MainActor.run { store.client } }, settings: portForwardSettings)
-        portForwards = forwards
-        autoForwarders = forwards.map {
-            AutoForwarders(forwards: $0, ports: PortsAutoForwardSource(registry: portsSessions), settings: portForwardSettings)
-        }
     }
 
     /// Follows the host: its notifications (events, filter, reads) and its build/test queue. Once the app has started.
@@ -205,15 +178,6 @@ final class HostScope {
         providersWatch = nil
         let slots = slots
         Task { await slots.stop() }
-        // Leases hold the registry weakly: without this its listeners would outlive the scope. Auto-forwards first, in
-        // the same task: their leases and ports follows go back before the listeners close.
-        let auto = autoForwarders
-        if let forwards = portForwards {
-            Task {
-                await auto?.closeAll()
-                await forwards.closeAll()
-            }
-        }
     }
 
     /// The agents whose uploads stay: every agent of the host's sessions while connected; nil (keep everything) otherwise.

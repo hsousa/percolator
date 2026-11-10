@@ -9,7 +9,7 @@ python3 helpers/browser-host/tests/manual/probe_server.py 8791
 ```
 
 - Stock Chrome: `http://127.0.0.1:8791/input-probe.html?c=helium` (any Chromium-based browser close to stock; baseline was Helium; add `&tall` for the page-level scroll cases).
-- Host: Percolator Dev with `browserHostView` on, browser tab on `http://127.0.0.1:8791/input-probe.html?c=host`.
+- Host: Percolator Dev, browser tab on `http://127.0.0.1:8791/input-probe.html?c=host`.
 - Every event is posted to the server and appended to `helpers/browser-host/tests/manual/logs/<c>.log` (git-ignored); the agent reads these files. Click "Clear" in the page between cases (it only clears the view) and say the case number when done.
 
 ## Cases

@@ -704,6 +704,9 @@ class TabManagerImpl final : public TabManager {
     // #317 remote viewer input: a person's input, so before (and never part of) the agent-control rule below; the tab
     // origin is left as it is.
     if (req.op == "remoteinput") return RemoteInputOp(t, a, std::move(reply));
+    // The person's per-tab light/dark override: Emulation.setEmulatedMedia on the tab's own DevTools channel, never
+    // `cdp` (that would hand the tab to the agent rules); origin untouched.
+    if (req.op == "appearance") return AppearanceOp(t, a, std::move(reply));
     // An agent drives the page over cdp: Agent from now on, whatever the call (refused, malformed, queued).
     if (GivesAgentControl(req.op)) t->client->AgentControl();
     if (req.op == "tab.destroy") {
@@ -1482,6 +1485,30 @@ class TabManagerImpl final : public TabManager {
     } @catch (NSException* e) {
       Log("tab %s: remote input exception %s", t->id.c_str(), e.reason.UTF8String ?: "");
       reply(OpReply::Error(kCodeInvalidRequest, "remote input failed"));
+    }
+  }
+
+  void AppearanceOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    std::optional<std::string> scheme = AppearanceScheme(a);
+    if (!scheme) return reply(OpReply::Error(kCodeInvalidRequest, "malformed appearance"));
+    @try {
+      if (!t->browser || !t->devtools) return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+      if (t->devtools.pendingCount >= kPBHMaxPendingCalls) {
+        return reply(OpReply::Error(kCodeInvalidRequest, "appearance failed"));
+      }
+      NSString* value = [[NSString alloc] initWithBytes:scheme->data() length:scheme->size() encoding:NSUTF8StringEncoding];
+      NSDictionary* p = @{@"features" : @[ @{@"name" : @"prefers-color-scheme", @"value" : value ?: @""} ]};
+      ReplyFn r = reply;
+      int mid = [t->devtools send:@"Emulation.setEmulatedMedia"
+                           params:p
+                        sessionId:nil
+                             then:^(BOOL ok, NSData*) {
+                               r(ok ? OpReply::Ok() : OpReply::Error(kCodeInvalidRequest, "appearance failed"));
+                             }];
+      if (!mid) reply(OpReply::Error(kCodeInvalidRequest, "appearance failed"));
+    } @catch (NSException* e) {
+      Log("tab %s: appearance exception %s", t->id.c_str(), e.reason.UTF8String ?: "");
+      reply(OpReply::Error(kCodeInvalidRequest, "appearance failed"));
     }
   }
 

@@ -48,35 +48,19 @@ func pollUntil(_ condition: @Sendable () async -> Bool) async -> Bool {
     return await condition()
 }
 
-/// Starts a reader that calls `next()` once and waits until it is suspended in it. The returned box holds what `next()`
-/// returned (empty while still parked), so a test bounds the wait itself with `pollUntil`.
-func parkReader(on stream: PortStream) async -> Locked<[Data?]> {
-    let results = Locked<[Data?]>([])
-    Task {
-        var iterator = stream.makeAsyncIterator()
-        let chunk = await iterator.next()
-        results.withLock { $0.append(chunk) }
-    }
-    _ = await pollUntil { stream.hasParkedReader }
-    return results
-}
-
 /// What a scripted daemon can push at the client.
-struct PortWireOut: Sendable {
+struct HarnessOut: Sendable {
     let transport: LoopbackTransport
     func data(_ id: UInt32, offset: UInt64 = 0, _ bytes: Data) async {
         try? await transport.send(TerminalData(streamID: id, offset: offset, bytes: bytes).frame())
     }
-    func closed(_ id: UInt32, _ reason: PortCloseReason) async {
-        try? await transport.send(Envelope.portClosed(PortClosed(streamID: id, reason: reason)).frame())
-    }
 }
 
 /// A `DaemonClient` over loopback frames against a scripted daemon. `onRequest` answers every request after hello
-/// (default: `port.open` -> stream `0x8000_0001`, anything else -> accepted) and may push frames through `PortWireOut`
-/// before returning the answer (nil: no answer). Records every request and every data frame the client sent.
+/// (default: accepted) and may push frames through `HarnessOut` before returning the answer (nil: no answer). Records
+/// every request and every data frame the client sent.
 final class PortHarness: Sendable {
-    typealias Handler = @Sendable (UInt64, Request, PortWireOut) async -> Response?
+    typealias Handler = @Sendable (UInt64, Request, HarnessOut) async -> Response?
 
     private struct Log {
         var requests: [Request] = []
@@ -91,20 +75,17 @@ final class PortHarness: Sendable {
     var requests: [Request] { log.withLock { $0.requests } }
     var data: [TerminalData] { log.withLock { $0.data } }
     var upstreamBytes: Int { log.withLock { $0.data.reduce(0) { $0 + $1.bytes.count } } }
-    var out: PortWireOut { PortWireOut(transport: serverEnd) }
+    var out: HarnessOut { HarnessOut(transport: serverEnd) }
 
     static let welcome = Welcome(
         protocolVersion: ProtocolVersion.current, daemonVersion: "t", hostID: HostID(rawValue: "t"),
         snapshot: Snapshot(projects: [], sessions: []), seq: 0
     )
 
-    static func start(_ onRequest: @escaping Handler = { _, request, _ in
-        if case .portOpen = request { return .portOpened(PortOpened(streamID: 0x8000_0001)) }
-        return .accepted
-    }) async throws -> PortHarness {
+    static func start(_ onRequest: @escaping Handler = { _, _, _ in .accepted }) async throws -> PortHarness {
         let (clientEnd, serverEnd) = LoopbackTransport.pair()
         let log = Locked(Log())
-        let out = PortWireOut(transport: serverEnd)
+        let out = HarnessOut(transport: serverEnd)
         let reader = Task {
             do {
                 for try await frame in serverEnd.frames {

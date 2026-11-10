@@ -8,7 +8,7 @@ import PercolatorUI
 enum LinkOpening: Equatable {
     /// The system browser (`AccountLoginFlow.opensInBrowser` already passed: never under UI tests).
     case external(URL)
-    /// Select the session's browser tab, retargeting it (`browser.update`) to `url` first when `navigate`.
+    /// Select the session's browser tab, retargeting it (`browser.navigate`) to `url` first when `navigate`.
     case focus(BrowserTabID, url: URL, navigate: Bool)
     /// A new browser tab in the session (`browser.open`).
     case openNew(URL)
@@ -69,7 +69,7 @@ extension WorkspaceActions {
         case .focus(let tab, let url, let navigate):
             if navigate {
                 do {
-                    try await store.updateBrowser(BrowserUpdateParams(tabID: tab, url: url.absoluteString))
+                    try await store.navigateBrowser(tab, to: url.absoluteString)
                 } catch {
                     if LinkOpening.holds(tab, in: store.session(sessionID)) {
                         scene.errorMessage = UserMessage.text(for: error)

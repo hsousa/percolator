@@ -81,12 +81,10 @@ final class SceneModel {
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
     /// The Diff tab's selected file per session in this window (transient). Open in Diff sets it before showing the tab.
     var diffSelections: [SessionID: String] = [:]
-    /// This window's browser pages (#255); observed, since the tab strip reads a page's favicon.
-    private var browserPages: [BrowserTabID: BrowserPage] = [:]
     /// Remote media tabs (#317) on screen in this window, counted per tab (a tab moved between regions appears in the
     /// new place before it leaves the old one).
     private var shownMediaTabs: [BrowserTabID: Int] = [:]
-    /// Session-menu Open Location for a daemon-toolbar tab (host/media: no `BrowserPage`): bumped per request, the
+    /// Session-menu Open Location for a daemon-toolbar tab (host/media): bumped per request, the
     /// tab's `BrowserHostToolbar` focuses its address field on a change.
     private(set) var browserAddressFocusRequests: [BrowserTabID: Int] = [:]
     /// Reload asked for a remote media tab (#317, toolbar/menu/Session menu): its view restarts an ended video session.
@@ -115,7 +113,6 @@ final class SceneModel {
         guard mouseIsDown() else { return }
         tabDrag = TabDragState(surface: surface, sourceRegion: region)
         draggedTab = surface
-        setBrowserPagesCovered(true)
         dropLatch.reset()
         watchTabDrag()
     }
@@ -127,15 +124,6 @@ final class SceneModel {
         guard tabDrag != nil else { return }
         tabDrag = nil
         draggedTab = nil
-        setBrowserPagesCovered(false)
-    }
-
-    /// While a tab drag lasts this window's on-screen browser pages show a static cover instead of their web view
-    /// (`BrowserPage.dragCover`): every way a drag ends comes through `endTabDrag` (drop, cancel, watchdog, host switch).
-    /// A page whose container is in no window (tab not shown) is left alone: covering it would wake its web content
-    /// process for a snapshot and fire a needless `visibilitychange`. Uncovering reaches every page.
-    private func setBrowserPagesCovered(_ covered: Bool) {
-        for page in browserPages.values where !covered || page.isInWindow { page.coverForTabDrag(covered) }
     }
 
     /// The pointer moved over the workspace (workspace coordinates; nil: it left): re-targets the drag.
@@ -533,7 +521,7 @@ final class SceneModel {
     /// What the detail column shows. A remote host that isn't connected shows its state whatever is selected (no stale
     /// sessions). "Not found" only once connected: before that (or while reconnecting, or against a mismatched
     /// daemon) the store simply has no sessions yet. D1 (#259): a reconnecting host keeps showing the selected session
-    /// while one of its browser pages is on screen (`keepsBrowserPage`, `holdsShownBrowserPage`): the page carries a banner.
+    /// while one of its browser pages is on screen (`keepsBrowserPage`, `holdsShownBrowserPage`): the page shows the reconnecting state itself.
     static func detail(
         selected: SessionID?, found: Bool, connection: DaemonStore.Connection, hostState: HostStateModel = .none,
         keepsBrowserPage: Bool = false
@@ -652,31 +640,17 @@ final class SceneModel {
         state.rememberFocus(surface, in: session)
     }
 
-    /// This window's page for a browser tab (#255), made once and kept while the tab exists, so a tab switch or a move
-    /// to another region keeps the page and its history.
-    func browserPage(for tab: BrowserTabID, make: () -> BrowserPage) -> BrowserPage {
-        if let page = browserPages[tab] { return page }
-        let page = make()
-        if tabDrag != nil { page.coverForTabDrag(true) }
-        browserPages[tab] = page
-        return page
-    }
-
-    func existingBrowserPage(_ tab: BrowserTabID) -> BrowserPage? { browserPages[tab] }
-
-    /// What a tab's web view runs when it takes keyboard focus: makes the tab this window's focused surface in the
-    /// session `current` returns. Holds this scene weakly: the scene keeps the page, which keeps its web view and
-    /// so this handler (a strong capture leaked every closed window's scene and web views).
+    /// What a tab's page view runs when it takes keyboard focus: makes the tab this window's focused surface in the
+    /// session `current` returns. Holds this scene weakly (the view holds the handler).
     func browserFocusHandler(_ tab: BrowserTabID, current: @escaping @MainActor () -> Session?) -> @MainActor () -> Void {
         { [weak self] in
             if let self, let session = current() { setFocus(.browser(tab), in: session) }
         }
     }
 
-    /// One of `session`'s browser pages is on screen in this window: a WKWebView page whose container is in a window,
-    /// or a remote media tab (#317) shown here (it shows its own Reconnecting… over the last picture).
+    /// One of `session`'s remote media tabs (#317) is shown in this window (it shows its own Reconnecting… over the last picture).
     func holdsShownBrowserPage(in session: Session?) -> Bool {
-        (session?.browserTabs ?? []).contains { browserPages[$0.id]?.isInWindow == true || shownMediaTabs[$0.id, default: 0] > 0 }
+        (session?.browserTabs ?? []).contains { shownMediaTabs[$0.id, default: 0] > 0 }
     }
 
     func mediaTabAppeared(_ tab: BrowserTabID) { shownMediaTabs[tab, default: 0] += 1 }
@@ -689,14 +663,4 @@ final class SceneModel {
     func requestAddressFocus(_ tab: BrowserTabID) { browserAddressFocusRequests[tab, default: 0] += 1 }
 
     func requestMediaRestart(_ tab: BrowserTabID) { browserMediaRestartRequests[tab, default: 0] += 1 }
-
-    /// Drops the pages of tabs no longer in the shown host's sessions (closed here or elsewhere). Each dropped page is
-    /// closed: its inspector now, its forward leases (#259) as soon as they are given back.
-    func keepBrowserPages(_ tabs: Set<BrowserTabID>) {
-        guard browserPages.keys.contains(where: { !tabs.contains($0) }) else { return }
-        let dropped = browserPages.filter { !tabs.contains($0.key) }.map(\.value)
-        for page in dropped { page.closeInspector() }
-        browserPages = browserPages.filter { tabs.contains($0.key) }
-        Task { for page in dropped { await page.close() } }
-    }
 }

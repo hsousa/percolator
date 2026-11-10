@@ -5,6 +5,8 @@ import XCTest
 /// session browser tab, or (Settings > General `settings-link-open-mode` = System browser) in the system browser, which
 /// under UI tests never opens (`AccountLoginFlow.opensInBrowser`), so a plain click then opens no tab and ⌘-click does.
 final class LinkOpenUITests: PercolatorUITestCase {
+    override var requiresBrowserHost: Bool { true }
+
     private static let page = "<!doctype html><html><head><title>Link Fixture</title></head><body><p>Linked page</p></body></html>"
 
     /// Starts the fixture server and writes the fake `claude` whose reply links it as its first words (in place of the
@@ -75,11 +77,14 @@ final class LinkOpenUITests: PercolatorUITestCase {
             // The click lands in the project's home agent (`seed`'s first session is the home, whatever it is named).
             try await self.daemon.sessions().lazy.compactMap { $0.browserTabs?.first }.first
         }
-        XCTAssertEqual(stored.url, Self.link(to: server))
+        // The tab opens on the link; once the page commits, the host reports Chromium's canonical URL (empty path as
+        // `/`), the same page for `isSamePage`.
+        let canonical = Self.link(to: server) + "/"
+        XCTAssertTrue([Self.link(to: server), canonical].contains(stored.url), "stored \(stored.url)")
         let titled = try await daemon.poll("the daemon keeps the page title", timeout: .seconds(10)) {
             try await self.daemon.sessions().lazy.compactMap { $0.browserTabs?.first }.first { $0.title == "Link Fixture" }
         }
-        XCTAssertEqual(titled.url, Self.link(to: server))
+        XCTAssertEqual(titled.url, canonical)
 
         // The same page again focuses that tab: still one tab.
         clickLink(in: transcript, reply: reply)

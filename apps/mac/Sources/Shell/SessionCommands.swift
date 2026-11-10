@@ -78,11 +78,6 @@ struct SessionCommands: Commands {
             Button("Open Page in Default Browser") { actions?.openPageInDefaultBrowser() }
                 .keyboardShortcut("o", modifiers: [.command, .option])
                 .disabled(actions?.canOpenPageExternally != true)
-            Toggle("Web Inspector", isOn: Binding(
-                get: { actions?.focusedPage?.isInspectorShown ?? false }, set: { _ in actions?.focusedPage?.toggleInspector() }
-            ))
-                .keyboardShortcut("i", modifiers: [.command, .option])
-                .disabled(actions?.canInspectPage != true)
             Divider()
             Button("Toggle Bottom Panel") { actions?.toggleBottom() }
                 .keyboardShortcut("j")

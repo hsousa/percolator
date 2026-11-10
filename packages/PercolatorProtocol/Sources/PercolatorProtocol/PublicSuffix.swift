@@ -3,7 +3,7 @@ import Foundation
 /// Canonicalizes a host/URL to its registrable domain ("site", eTLD+1) for per-site browser approval (#321).
 /// Algorithm per publicsuffix.org: longest matching rule (exact, `*.x` wildcard, `!x` exception wins and drops its
 /// leftmost label); default rule `*` = last label; site = suffix + one label, or the host itself when it is a suffix.
-enum PublicSuffix {
+public enum PublicSuffix {
     /// Rule sets parsed once from the generated `PublicSuffixData` (real PSL, ICANN + PRIVATE sections).
     static let exactRules = rules(PublicSuffixData.exactRules)
     static let wildcardRules = rules(PublicSuffixData.wildcardRules)
@@ -15,7 +15,7 @@ enum PublicSuffix {
 
     private static let forbiddenHostScalars = Set("@%/\\?#<>^|[]".unicodeScalars)
 
-    static func site(forURL url: String) -> String? {
+    public static func site(forURL url: String) -> String? {
         // Chromium treats `\` as `/` for http(s), Foundation does not: refuse anything the two could parse differently.
         guard url.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value != 0x7f && $0 != "\\" }) else { return nil }
         // Foundation may normalize a non-ASCII authority (fullwidth dot, IDNA); refuse it as written.
@@ -29,7 +29,7 @@ enum PublicSuffix {
     }
 
     /// nil = not a usable site (empty, invalid, over-long, control/space characters, empty label).
-    static func site(forHost raw: String) -> String? {
+    public static func site(forHost raw: String) -> String? {
         var host = raw.lowercased()
         if host.hasSuffix(".") { host.removeLast() }
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }

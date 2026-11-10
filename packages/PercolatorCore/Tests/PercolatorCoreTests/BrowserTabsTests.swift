@@ -75,32 +75,32 @@ import PercolatorProtocol
 
     @Test func updateStoresTheURLAndATrimmedCappedTitle() throws {
         let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/a", title: "old")])
-        let updated = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/a", title: "  Docs \n"), in: session)
+        let updated = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/a", title: "  Docs \n"), in: session)
         #expect(updated.browserTabs == [BrowserTab(id: Self.first, url: "https://example.com/a", title: "Docs")])
-        let long = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/a", title: String(repeating: "x", count: 600)), in: session)
+        let long = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/a", title: String(repeating: "x", count: 600)), in: session)
         #expect(long.browserTabs?.first?.title?.count == BrowserTabs.maxTitleCharacters)
         let shown = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/b", title: "old")])
-        let cleared = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/b", title: "   "), in: shown)
+        let cleared = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/b", title: "   "), in: shown)
         #expect(cleared.browserTabs?.first?.title == nil)
     }
 
     @Test func aCommitMovesTheTabAndClearsItsTitle() throws {
         let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/a", title: "A")])
-        let moved = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/b"), in: session)
+        let moved = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/b"), in: session)
         #expect(moved.browserTabs == [BrowserTab(id: Self.first, url: "https://example.com/b")])
     }
 
     @Test func aTitleForAnotherURLThanTheTabsIsIgnored() throws {
         // Window 1 reported /a's title after window 2's commit of /b reached the daemon: the tab stays on /b.
         let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/b", title: "B")])
-        let stale = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/a", title: "A"), in: session)
+        let stale = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/a", title: "A"), in: session)
         #expect(stale == session)
     }
 
     @Test func updateRefusesAnUnknownTabAndAnEmptyURL() {
         let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "")])
-        #expect(code { _ = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.fresh, url: "https://example.com"), in: session) } == .notFound)
-        #expect(code { _ = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: ""), in: session) } == .invalidRequest)
+        #expect(code { _ = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.fresh, url: "https://example.com"), in: session) } == .notFound)
+        #expect(code { _ = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: ""), in: session) } == .invalidRequest)
     }
 
     @Test func closingRemovesTheTabUnlessTheBatchShowsItAgain() {

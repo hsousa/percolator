@@ -134,7 +134,7 @@ struct EditorTabStrip: View {
 
     private func tab(_ surface: Surface, isHome: Bool) -> some View {
         TabItem(
-            surface: surface, presentation: TabPresentation(surface: surface, session: session), favicon: favicon(for: surface),
+            surface: surface, presentation: TabPresentation(surface: surface, session: session),
             isSelected: surface == selected, isCloseable: session.canClose(surface, isHome: isHome),
             moveTargets: TabMoveMenu.items(surface: surface, in: session.effectiveLayout, isHomeSession: isHome),
             select: { scene.select(surface, in: session) },
@@ -145,12 +145,6 @@ struct EditorTabStrip: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { [stripFrames] in
             stripFrames.set($0, for: surface)
         }
-    }
-
-    /// A browser tab's favicon from this window's page; nil keeps the symbol (globe).
-    private func favicon(for surface: Surface) -> NSImage? {
-        guard case .browser(let id) = surface else { return nil }
-        return scene.existingBrowserPage(id)?.favicon
     }
 
     /// The session is its project's home.
@@ -181,7 +175,6 @@ struct EditorTabStrip: View {
 private struct TabItem: View {
     let surface: Surface
     let presentation: TabPresentation
-    let favicon: NSImage?
     let isSelected: Bool
     let isCloseable: Bool
     /// The regions the context menu offers (`TabMoveMenu.items`); empty: no Move items.
@@ -192,15 +185,8 @@ private struct TabItem: View {
 
     var body: some View {
         HStack(spacing: Spacing.s) {
-            if let favicon {
-                Image(nsImage: favicon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 14, height: 14)
-            } else {
-                Image(systemName: presentation.symbol)
-                    .foregroundStyle(presentation.isExited ? .secondary : .primary)
-            }
+            Image(systemName: presentation.symbol)
+                .foregroundStyle(presentation.isExited ? .secondary : .primary)
             Text(presentation.title)
                 .font(.callout)
                 .lineLimit(1)

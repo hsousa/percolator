@@ -75,9 +75,8 @@ import Testing
     }
 }
 
-/// The Session menu's browser commands on a daemon-toolbar tab (host/media: no `BrowserPage`) go to the toolbar's
-/// actions (`SceneActions`), and the inspector is off; Open in Default Browser never hands this Mac a remote host's
-/// localhost URL.
+/// The Session menu's browser commands on a daemon-toolbar tab (host/media) go to the toolbar's actions
+/// (`SceneActions`); Open in Default Browser never hands this Mac a remote host's localhost URL.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserDaemonTabCommandsTests {
     static let host = HostID(rawValue: "h")
     static let tab = BrowserTabID(host: host, local: "b")
@@ -134,8 +133,7 @@ import Testing
         defer { pasteboard.releaseGlobally() }
         let opened = Opened()
         let actions = SceneActions(scene: scene, store: store, isRemote: true, openExternally: { opened.urls.append($0) }, pasteboard: pasteboard)
-        #expect(actions.focusedBrowser == Self.tab && actions.focusedPage == nil)
-        #expect(!actions.canInspectPage, "no WebKit inspector for a daemon tab")
+        #expect(actions.focusedBrowser == Self.tab)
 
         actions.openLocation()
         #expect(scene.browserAddressFocusRequests[Self.tab] == 1)

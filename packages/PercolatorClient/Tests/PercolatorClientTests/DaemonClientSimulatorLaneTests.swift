@@ -28,12 +28,11 @@ import Testing
         #expect(await pollUntil { sentLane(h, Self.a).contains(.ack(epoch: 1, seq: 0, receiptUs: 5)) })
     }
 
-    @Test func terminalAndPortFramesStillReachTheirOwners() async throws {
+    @Test func terminalFramesStillReachTheirOwnerAndReservedIDsAreDropped() async throws {
         let terminal = TerminalID(host: PortHarness.welcome.hostID, local: "t1")
         let terminalStream = Locked<UInt32>(0)
         let h = try await PortHarness.start { _, request, _ in
             switch request {
-            case .portOpen: return .portOpened(PortOpened(streamID: 0x8000_0001))
             case .terminalSubscribe(let params):
                 terminalStream.withLock { $0 = params.streamID }
                 return .terminalStream(TerminalSubscription(
@@ -49,14 +48,11 @@ import Testing
         await lane.start()
         #expect(await pollUntil { sentLane(h, Self.a).count == 1 })
         let sentBefore = sentLane(h, Self.a).count
-        let stream = try await h.client.openPort(1)
         let (_, events) = try await h.client.subscribe(terminal: terminal)
         let terminalID = terminalStream.withLock { $0 }
-        #expect(!SimulatorWire.isVideoStream(terminalID) && !PortWire.isPortStream(terminalID))
-        await h.out.data(0x8000_0001, Data("port".utf8))
+        #expect(!SimulatorWire.isVideoStream(terminalID) && !TerminalData.isReservedStream(terminalID))
+        await h.out.data(0x8000_0001, Data("reserved".utf8))
         await h.out.data(terminalID, Data("term".utf8))
-        var it = stream.makeAsyncIterator()
-        #expect(await it.next() == Data("port".utf8))
         var terminalEvents = events.makeAsyncIterator()
         #expect(await terminalEvents.next() == .output(Data("term".utf8)))
         // The lane saw nothing: still starting, no sink calls, nothing new sent on its stream.
@@ -76,7 +72,7 @@ import Testing
         await h.out.data(Self.a, Data())
         await push(h, Self.a, laneConfig(epoch: 1))
         #expect(await pollUntil { sink.configs.count == 1 })
-        let response = try await h.client.request(.portClose(PortCloseParams(streamID: 1)))
+        let response = try await h.client.request(.hostCheckAccess)
         #expect(response == .accepted)
     }
 
@@ -219,7 +215,7 @@ import Testing
         await h.out.data(Self.a, Data([0xEE]))
         await push(h, Self.a, laneFrame(1, key: false))
         await browserSink.waitFor(decodes: 2)
-        #expect(try await h.client.request(.portClose(PortCloseParams(streamID: 1))) == .accepted)
+        #expect(try await h.client.request(.hostCheckAccess) == .accepted)
     }
 
     @Test func aBrowserLaneWinsItsIdOverASimulatorLane() async throws {

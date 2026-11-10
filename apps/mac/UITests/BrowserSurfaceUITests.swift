@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import XCTest
 
-/// #323: a local tab shown by the daemon's browser host (`-browserHostView YES`). The page reports what it receives
+/// #323: a local tab shown by the daemon's browser host. The page reports what it receives
 /// by fetching `/e/<what>` from the fixture server (the surface is another process's layer: XCUITest can't read it).
 /// Needs the embedded host (`Contents/Helpers/Percolator Browser Host.app`, absent when CEF couldn't be fetched): skipped
 /// otherwise. Clicks at offsets inside the one opaque surface element (its content isn't in the AX tree).
@@ -47,7 +47,7 @@ final class BrowserSurfaceUITests: PercolatorUITestCase {
     /// Opens a host tab on the fixture page in session "work"; returns the surface once it hosts a context.
     private func openSurface(_ server: FixtureHTTPServer) async throws -> XCUIElement {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
-        launchApp(extraArguments: ["-browserHostView", "YES"])
+        launchApp()
         XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
         element("session-row-work").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))

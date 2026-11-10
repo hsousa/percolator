@@ -5,7 +5,7 @@
 ## Invariants
 
 - Ids host-qualified; `HostID` not unique across Macs: anything resolving a host from an id carries a `HostRef`.
-- `DaemonClient`: an event may arrive BEFORE the response to the request that caused it; never assume response-first. No task may hold the client across a suspension (terminal input = `TerminalInputQueue`, Mutex). Dropped without `close()` -> `isolated deinit` finishes every stream (`finishStreams`; port tunnels end `.connectionLost`).
+- `DaemonClient`: an event may arrive BEFORE the response to the request that caused it; never assume response-first. No task may hold the client across a suspension (terminal input = `TerminalInputQueue`, Mutex). Dropped without `close()` -> `isolated deinit` finishes every stream (`finishStreams`).
 - `DaemonStore` is the ONLY mirror of daemon state; it changes only from Welcome or an event. Allowed exceptions (answers that upsert): `refreshRemote`/`configureRemote`/invitation calls, `renameSession`, `clearAgent`/`setAgentSettings`/`updateProjectSetting`, `removeProject`; `createSession`/`forkSession` insert only if the event hasn't arrived. Anything else new: plain request, let the event update the mirror.
 - `sidebar`: `adopt` sets it BEFORE `.connected` (Mac drops collapse keys of unknown groups on `.connected`). Every change via `setSidebar`. Client never sorts except `SidebarLayout.effective` (in `SidebarModel`). `SidebarReorder` indexes against the layout with the moved item removed; callers pass raw `store.sidebar`, never `effective`. `applySidebar` calls are sent one at a time.
 - `Session.firstPendingRequest` = the ONE current-request rule (row, daemon notification policy, `currentRequestID`, `respondToPending` -> `.notLoaded`/`.stale`/`.sent`).
@@ -28,17 +28,13 @@
 ## Files (`FilesSession`, `FileTreeModel`)
 - `FileTreeModel`: one per Files tab instance. `selection` is a file only (folder/truncation row select = no-op). Truncation note row path is NUL-prefixed, never an entry. Reveal loads expanded children parents-first; a relisted shown folder reveals only children (never re-loads itself: no retry loop). Reads: `ClientError` is never shown (re-read on next `Change`); `readID` drops stale answers. `stop` never cancels spawned tasks (a folder load may be shared). View entry points `choose`/`chooseResult`/`toggleNow` use `Task.immediate`.
 
-## Ports discovery vs tunnel
-- Port tunnel (`Ports/`, `DaemonClient+PortTunnel.swift`): `PortStream` one reader + one writer; window `PortWire.window`, chunks <= `PortWire.maxChunk`; inbound unread > window + maxChunk ends `.limit`. TEARDOWN: a reader parked in `next()` ignores cancellation; always `close()` before awaiting a reader task/group. A `PortStream` dropped without `close()` holds one of the daemon's 64 stream slots until the connection ends.
-- `PortForwards` (actor, one per remote host; owner `HostScope` MUST `closeAll()`, leases hold the actor weakly): `NWListener` pair `127.0.0.1:P` + `[::1]:P` per remote port, ref-counted leases. Same-port binding only when `settings().sameLocalPort`, port not denied and `>= minSamePort` 1024; else fallback range (Debug 49200-49299, Release default), then any port. Stopped listener replaced on next lease.
-- `BrowserURL.loopbackHost` = ONE loopback rule (SECURITY: a host page can hand the tab any link). Judged on `percentEncodedHost`, any `%` refused, only `localhost`, `*.localhost`, dotted-decimal 127/8 IPv4 (no leading zeros), `::1`. Never loosen. `RemoteLoopbackRewrite` changes host+port only; tab/daemon/`BrowserSync` stay in original-URL space (`original`). Known limitation: sub-resources to other loopback ports are not rewritten (`BrowserSamePortWebKitTests`).
-
 ## Notifications (#177)
 - `follow(notifications:)` ONE stream registered before subscribe; `updateNotifications` keeps the stream (empty kinds unsubscribes). `DaemonStore.syncNotifications` runs after each `adopt` (before the connect-time remote refresh, on purpose) and on filter change, chained so newest filter wins; a filter already sent on this link is not re-sent. `notificationEvents` has exactly ONE long-lived consumer (Mac `NotificationController`): two concurrent iterators crash. Consumer must not retain the store. No client-side policy.
 
 ## Browser (#255, #319, #323, #344)
 - `DaemonStore` browser requests bracket the tab's session topic per call (counted). A tab client model must hold `SessionTopic` for the tab's lifetime so high-frequency input/geometry add no sub/unsub. `linkGeneration` +1 per adopted link (a new link views no tab).
-- `BrowserSync`: load the daemon URL only when it changed, differs from last commit and isn't one of this client's own reports awaiting echo (`unechoed` FIFO <= 8). Title is sent under `daemon.url` (daemon drops a titled update whose URL text differs). Page identity = `BrowserURL.isSamePage`.
+- `BrowserURL.loopbackHost` = ONE loopback rule (SECURITY: a host page can hand the tab any link). Judged on `percentEncodedHost`, any `%` refused, only `localhost`, `*.localhost`, dotted-decimal 127/8 IPv4 (no leading zeros), `::1`. Never loosen.
+- `setBrowserAppearance(tab:appearance:)` (v79): plain request (nil clears); the stored value arrives with `session.upserted`.
 - `BrowserTabModel`: geometry one in flight, newest wins, epoch-guarded resends (resends fire only on context changes, never from a resend's own failure). Context change: drop queued input, queue closing edges for gestures already started, re-send focus. Input queue caps 256 (shed oldest motion) / 1024 hard (never shed an edge unless all are edges). Native UI refusal = `.dismiss` for every kind (never `.allow(false)`: DENY sticks to the origin; only the person's Deny).
 
 ## Browser site approval (#321, `DaemonStore+BrowserSites.swift`)

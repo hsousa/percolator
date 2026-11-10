@@ -15,6 +15,7 @@ struct ConfigFileEditor: Sendable {
     enum JSONValue: Sendable, Equatable {
         case string(String)
         case bool(Bool)
+        case int(Int)
         /// Members in order.
         case object([(String, JSONValue)])
         case array([JSONValue])
@@ -23,6 +24,7 @@ struct ConfigFileEditor: Sendable {
             switch (lhs, rhs) {
             case let (.string(a), .string(b)): a == b
             case let (.bool(a), .bool(b)): a == b
+            case let (.int(a), .int(b)): a == b
             case let (.object(a), .object(b)): a.elementsEqual(b) { $0.0 == $1.0 && $0.1 == $1.1 }
             case let (.array(a), .array(b)): a == b
             default: false
@@ -71,6 +73,12 @@ struct ConfigFileEditor: Sendable {
     /// `.notRegularFile`, nothing written. Directory components are followed. `newFileMode`: the exact mode of a file this
     /// creates (nil = 0666 & ~umask); an existing file's mode is always kept.
     static func apply(file: URL, keyPath: [String], value: JSONValue?, newFileMode: Int? = nil) throws(EditError) {
+        try apply(file: file, edits: [(keyPath: keyPath, value: value)], newFileMode: newFileMode)
+    }
+
+    /// `apply` for several key paths, edited in order and written once: any refused edit writes nothing. A missing file is
+    /// created only when some edit sets a value.
+    static func apply(file: URL, edits: [(keyPath: [String], value: JSONValue?)], newFileMode: Int? = nil) throws(EditError) {
         let name = file.lastPathComponent
         let target = file
         let manager = FileManager.default
@@ -84,12 +92,12 @@ struct ConfigFileEditor: Sendable {
             text = decoded
             permissions = (try? manager.attributesOfItem(atPath: target.path))?[.posixPermissions] as? Int
         } else {
-            guard value != nil else { return }
+            guard edits.contains(where: { $0.value != nil }) else { return }
             text = newFile
         }
-        let edited: String
+        var edited = text
         do {
-            edited = try edit(text, keyPath: keyPath, value: value)
+            for change in edits { edited = try edit(edited, keyPath: change.keyPath, value: change.value) }
             try validate(Array(edited.utf8))
         } catch {
             if case let .invalid(_, reason) = error { throw .invalid(file: name, reason: reason) }
@@ -144,6 +152,7 @@ struct ConfigFileEditor: Sendable {
         switch value {
         case let .string(string): encode(string)
         case let .bool(flag): flag ? "true" : "false"
+        case let .int(number): String(number)
         case let .object(members): "{" + members.map { "\(encode($0.0)): \(encode($0.1))" }.joined(separator: ", ") + "}"
         case let .array(items): "[" + items.map { encode($0) }.joined(separator: ", ") + "]"
         }

@@ -293,7 +293,7 @@ actor RemoteService {
 
     /// `remote.configure`: validates `params` over the current configuration, loads the host key if turning on needs
     /// one, writes `config.json`, then applies it (closing remote connections and the open invitation when remote
-    /// access is turned off or moves) and rebinds the listener. A refusal (`invalidRequest`, `remoteUnavailable`)
+    /// access is turned off or moves) and rebinds the listener. A refusal (`invalidRequest`, `configFileInvalid`, `remoteUnavailable`)
     /// changes nothing; a bind failure doesn't fail it (the status answered shows it). Calls run one at a time, and
     /// `invitation.create` is refused while one runs. After `shutdown` it is refused (`remoteUnavailable`).
     func configure(_ params: RemoteConfigureParams) async throws -> RemoteStatus {

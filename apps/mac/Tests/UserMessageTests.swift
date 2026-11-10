@@ -14,9 +14,9 @@ import Testing
     }
 
     @Test func anInvalidSettingsFileHasItsOwnText() {
-        #expect(UserMessage.text(for: ProtocolError(code: .configFileInvalid, message: "")) == "A settings file in this project isn't valid JSON5.")
+        #expect(UserMessage.text(for: ProtocolError(code: .configFileInvalid, message: "")) == "A settings file can't be edited.")
         let named = UserMessage.text(for: ProtocolError(code: .configFileInvalid, message: ".percolator.json isn't valid JSON5: bad"))
-        #expect(named.hasPrefix("A settings file in this project isn't valid JSON5."))
+        #expect(named.hasPrefix("A settings file can't be edited."))
     }
 
     @Test func onlyThePinnedRefusalAsksToRemoveAnyway() {

@@ -350,4 +350,58 @@ import Testing
         #expect(try Data(contentsOf: file) == original)
         #expect(try manager.contentsOfDirectory(atPath: temp.url.path) == [".percolator.json"])
     }
+
+    // MARK: numbers, batches
+
+    @Test func setAndInsertIntegers() throws {
+        let text = "{\n  \"remote\": {\"port\": 1}\n}\n"
+        #expect(try Editor.edit(text, keyPath: ["remote", "port"], value: .int(8123)) == "{\n  \"remote\": {\"port\": 8123}\n}\n")
+        let inserted = try Editor.edit("{}", keyPath: ["n"], value: .array([.int(-2), .int(0)]))
+        #expect(Self.value(inserted, ["n"]) as? [Int] == [-2, 0])
+        #expect(Editor.JSONValue.int(1) != .bool(true))
+        #expect(Editor.JSONValue.int(1) == .int(1))
+    }
+
+    @Test func applyBatchWritesEveryEditOnce() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let file = temp.url.appending(path: "config.json")
+        let text = "{\n  // keep\n  \"agent\": {\"effort\": \"low\", \"gone\": \"x\"}\n}\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        try Editor.apply(file: file, edits: [
+            (keyPath: Self.effort, value: .string("high")),
+            (keyPath: Self.tint, value: .string("#112233")),
+            (keyPath: ["agent", "gone"], value: nil)
+        ])
+        let edited = try String(contentsOf: file, encoding: .utf8)
+        #expect(edited.hasPrefix("{\n  // keep\n  \"agent\": {\"effort\": \"high\""))
+        #expect(Self.value(edited, Self.effort) as? String == "high")
+        #expect(Self.value(edited, ["agent", "gone"]) == nil)
+        #expect(Self.value(edited, Self.tint) as? String == "#112233")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: temp.url.path) == ["config.json"])
+    }
+
+    @Test func applyBatchIsAllOrNothing() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let file = temp.url.appending(path: "config.json")
+        let original = Data("{\n  \"agent\": \"flat\",\n  \"x\": 1\n}\n".utf8)
+        try original.write(to: file)
+        #expect(throws: Editor.EditError.invalid(file: "config.json", reason: "agent is not an object")) {
+            try Editor.apply(file: file, edits: [
+                (keyPath: ["x"], value: .int(2)),
+                (keyPath: Self.effort, value: .string("high"))
+            ])
+        }
+        #expect(try Data(contentsOf: file) == original)
+    }
+
+    @Test func applyBatchOfRemovalsOnMissingFileCreatesNothing() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let file = temp.url.appending(path: "config.json")
+        try Editor.apply(file: file, edits: [(keyPath: Self.tint, value: nil), (keyPath: Self.effort, value: nil)])
+        try Editor.apply(file: file, edits: [])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
 }

@@ -278,7 +278,7 @@ private struct NoKey: Error {}
         let before = await f.remote.status()
 
         let error = try #require(failure(await f.configure(RemoteConfigureParams(enabled: true))))
-        #expect(error.code == .invalidRequest)
+        #expect(error.code == .configFileInvalid)
         #expect(error.message.contains("config.json"))
         #expect(f.configBytes() == original)
         #expect(await f.remote.status() == before)
@@ -298,7 +298,8 @@ private struct NoKey: Error {}
         try Data(json5.utf8).write(to: f.configFile)
         #expect(status(await f.configure(RemoteConfigureParams(invitationOnly: true))) != nil)
         let bytes = try #require(f.configBytes())
-        let object = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        #expect(String(bytes: bytes, encoding: .utf8)?.hasPrefix("// a comment\n") == true)
+        let object = try #require(try JSONSerialization.jsonObject(with: bytes, options: .json5Allowed) as? [String: Any])
         #expect(((object["claude"] as? [String: Any])?["settings"] as? [String: Any])?["a"] as? String == "/x")
         #expect(object["mystery"] as? Int == 1)
         let remote = try #require(object["remote"] as? [String: Any])

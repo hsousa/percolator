@@ -386,6 +386,66 @@ struct RealBrowserHostTests {
         }
     }
 
+    // 13 (#415): the inspector surface opens (its own ctx on `<tab>#inspector`, the frontend attaches over the loopback
+    // bridge and is fed), closes on request (no inspector.closed), and a renderer crash ends it with one inspector.closed.
+    @Test func inspectorOpensClosesAndEndsWithACrash() async throws {
+        try await withHost { host in
+            let client = host.client
+            try await host.openTestPage("t1")
+            let surface = BrowserHostSurface.inspector(of: "t1")
+            func stats() async throws -> [String: String] {
+                try await client.send(BrowserHostRequest(op: "stats")).result ?? [:]
+            }
+            var mark = host.mark
+            let open = try await client.send(BrowserHostRequest(op: BrowserHostOp.inspectorOpen, tab: "t1"))
+            #expect(open.ok && (open.result ?? [:]).isEmpty)
+            let ctx = try await host.event(BrowserHostEventName.ctx, tab: surface, after: mark)
+            #expect(Int(ctx.data["id"] ?? "") ?? 0 != 0)
+            try await host.waitUntil("frontend attached and fed") {
+                let s = try await stats()
+                return s["inspector_connected"] == "1" && s["inspector_domains"]?.contains("DOM:") == true
+            }
+            #expect(try await host.evaluate("t1", "1+1") as? Int == 2, "agent cdp keeps working")
+            let refused = await hostError { _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.zoom, tab: surface, args: ["level": "1"])) }
+            #expect(refused == .host(code: "invalidRequest", message: "zoom is not an inspector surface op"))
+
+            mark = host.mark
+            let close = try await client.send(BrowserHostRequest(op: BrowserHostOp.inspectorClose, tab: "t1"))
+            #expect(close.ok)
+            try await host.waitUntil("surface released") {
+                let s = try await stats()
+                return s["inspectors"] == "0" && s["inspectors_closing"] == "0" && s["inspector_connected"] == "0"
+            }
+            #expect(!host.events.dropFirst(mark).contains { $0.event == BrowserHostEventName.inspectorClosed })
+
+            _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.inspectorOpen, tab: "t1"))
+            try await host.waitUntil("reopened frontend attached") { try await stats()["inspector_connected"] == "1" }
+            mark = host.mark
+            // Renderers one at a time, newest first, until the page's dies (the frontend may live in a reused spare
+            // renderer; drive_host.py goes oldest first, so the two runs cover both orders).
+            let renderers = Self.processes { host.scope.contains($0) && $0.contains("(Renderer)") }.sorted(by: >)
+            for pid in renderers {
+                if host.events.dropFirst(mark).contains(where: { $0.event == BrowserHostEventName.tabCrashed && $0.tab == "t1" }) { break }
+                kill(pid, SIGKILL)
+                try await Task.sleep(for: .milliseconds(700))
+            }
+            let closed = try await host.event(BrowserHostEventName.inspectorClosed, tab: surface, after: mark)
+            let reason = BrowserHostInspectorClosedReason(rawValue: closed.data["reason"] ?? "")
+            #expect(reason != nil, "\(closed.data)")
+            // The host emits tab.crashed before closing the inspector for the page's crash: then the reason is `crashed`.
+            let all = host.events
+            let crashedAt = all.firstIndex { $0.event == BrowserHostEventName.tabCrashed && $0.tab == "t1" }
+            let closedAt = all.firstIndex { $0.event == BrowserHostEventName.inspectorClosed && $0.tab == surface }
+            if let crashedAt, let closedAt, closedAt > crashedAt { #expect(reason == .crashed) }
+            print("MEASURED inspector.closed reason \(reason?.rawValue ?? "?") (page first: \(String(describing: crashedAt.map { $0 < (closedAt ?? 0) })))")
+            try await host.waitUntil("crashed inspector released") {
+                let s = try await stats()
+                return s["inspectors"] == "0" && s["inspectors_closing"] == "0"
+            }
+            #expect(host.events.dropFirst(mark).filter { $0.event == BrowserHostEventName.inspectorClosed }.count == 1)
+        }
+    }
+
     // MARK: Harness
 
     struct NoEvent: Error, CustomStringConvertible {

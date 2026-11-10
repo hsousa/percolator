@@ -309,6 +309,9 @@ void TestFormat() {
   CHECK(FormatEvent("ready", "", {{"version", "1"}, {"build", "1-2"}}) ==
         R"({"event":"ready","data":{"build":"1-2","version":"1"}})");
   CHECK(FormatEvent("loading", "t", {}) == R"({"event":"loading","tab":"t","data":{}})");
+  // #415: an inspector surface's event (= BrowserHostProtocolTests.hostFormattedLinesDecode).
+  CHECK(FormatEvent("inspector.closed", "t1#inspector", {{"reason", "crashed"}}) ==
+        R"({"event":"inspector.closed","tab":"t1#inspector","data":{"reason":"crashed"}})");
 
   // Escaping.
   CHECK(FormatEvent("e", "", {{"q", "a\"b\\c/d"}}) == R"({"event":"e","data":{"q":"a\"b\\c/d"}})");

@@ -31,6 +31,13 @@ bool IsHttpScheme(const std::string& url);
 // chrome-extension:, devtools: … the page's own or CEF internals, no network) is Allow.
 Verdict SubresourceVerdict(const std::string& url, Origin origin);
 
+// An inspector surface's navigation (#415; main frame, sub-frames, redirects): Allow only for Chromium's canonical
+// `devtools://devtools/bundled/<path>` (exact lowercase prefix, non-empty path, no backslash, control or space byte);
+// everything else BlockScheme. Tabs and agents never get this rule (ClassifyUrl refuses devtools: for both origins).
+Verdict InspectorNavVerdict(const std::string& url);
+// `url` up to its first '?' or '#' (an inspector surface's dialog url: the frontend's query holds the bridge secret).
+std::string UrlWithoutQuery(const std::string& url);
+
 // A tab's origin (who drives it), host side.
 // - current(): what subresources, popups, sub-frames and page-initiated navigations are classified with.
 // - Request(o) (nav / back / forward / reload): Agent applies at once (more restrictive, never waits); Person is

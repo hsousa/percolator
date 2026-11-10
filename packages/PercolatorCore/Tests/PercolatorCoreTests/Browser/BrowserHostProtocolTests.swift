@@ -105,6 +105,9 @@ struct BrowserHostProtocolTests {
             event: "a\"b", tab: "t\n",
             data: ["c": "\n\r\t\u{8}\u{C}", "q": "a\"b\\c/d", "u": "\u{1}\u{1F}\u{7F}\u{0}\u{2028}\u{2029}", "x": "é😀"]
         )))
+        // #415: an inspector surface's event, addressed to the surface id.
+        #expect(BrowserHostCodec.decode(line(#"{"event":"inspector.closed","tab":"t1#inspector","data":{"reason":"crashed"}}"#))
+            == .event(BrowserHostEvent(event: BrowserHostEventName.inspectorClosed, tab: "t1#inspector", data: ["reason": "crashed"])))
         // Invalid UTF-8 is replaced by U+FFFD on the host side, so the line stays decodable.
         #expect(BrowserHostCodec.decode(line("{\"event\":\"e\",\"data\":{\"b\":\"a\u{FFFD}b\"}}"))
             == .event(BrowserHostEvent(event: "e", data: ["b": "a\u{FFFD}b"])))
@@ -139,5 +142,19 @@ struct BrowserHostProtocolTests {
         #expect(BrowserHostEventName.permission == "permission" && BrowserHostEventName.nativeCancelled == "native.cancelled")
         #expect(BrowserHostRequest.viewer(tab: "t1", attached: true) == BrowserHostRequest(op: "viewer", tab: "t1", args: ["attached": "true"]))
         #expect(BrowserHostRequest.viewer(tab: "t1", attached: false).args == ["attached": "false"])
+        #expect(BrowserHostOp.inspectorOpen == "inspector.open" && BrowserHostOp.inspectorClose == "inspector.close")
+        #expect(BrowserHostEventName.inspectorClosed == "inspector.closed")
+        #expect(BrowserHostInspectorClosedReason.allCases.map(\.rawValue) == ["crashed", "inspectorCrashed", "disconnected", "closed"])
+    }
+
+    /// Same rows as `inspector_tests.cc` `TestSecrets` (surface ids): keep in sync.
+    @Test func inspectorSurfaceIdsMatchTheHost() {
+        #expect(BrowserHostSurface.inspector(of: "t1") == "t1#inspector")
+        #expect(BrowserHostSurface.inspectorOwner("t1#inspector") == "t1")
+        for no in ["t1", "#inspector", "t1#inspectorx", "t1#Inspector", "", "a#b#inspector"] {
+            #expect(BrowserHostSurface.inspectorOwner(no) == nil, "\(no)")
+        }
+        #expect(BrowserHostSurface.isValidTabID("t-1.x_y") && !BrowserHostSurface.isValidTabID(""))
+        #expect(!BrowserHostSurface.isValidTabID("a#b") && !BrowserHostSurface.isValidTabID("t1#inspector"))
     }
 }

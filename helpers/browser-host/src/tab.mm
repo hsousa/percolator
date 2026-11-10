@@ -18,6 +18,8 @@
 //   cdp{m}  m = {"method":…[,"params":{…}]} -> reply {m: {"result":…} | {"error":…}}
 //   viewer{attached}  reply {attached}  (#344: native UI to the viewer; without one the window is parked)
 //   answer{id, index|paths|allow}  reply {applied}  (unknown/answered/expired id: applied false)
+//   inspector.open{} / inspector.close{}  reply {}  (#415; the surface `<tab>#inspector` then takes geometry, input,
+//   viewer, remoteinput and media encode; its events: ctx, cursor, text, key.unhandled, inspector.closed{reason})
 // Events: ctx, title{title}, favicon{url,png} (#398, favicon.h), url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
 //   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code},
 //   menu, file, permission, native.cancelled (#344) (+ PageClient's popup, dialog, download.cancelled).
@@ -47,6 +49,8 @@
 #include "input_policy.h"
 #import "cast.h"
 #include "host_app.h"
+#include "inspector_bridge.h"
+#include "inspector_secret.h"
 #include "log.h"
 #include "nav_policy.h"
 #include "native_ui.h"
@@ -541,6 +545,14 @@ struct Tab final : PageObserver {
   // #398: the favicon fetch generation. A download callback holds it weakly with the value it started at: a newer
   // candidate list or the tab's end (the pointer goes with the Tab) drops the older answer.
   std::shared_ptr<uint64_t> faviconGen = std::make_shared<uint64_t>(0);
+  // #415 inspector. A surface is a Tab too (id `<owner>#inspector`, its own window, browser, DevTools channel, cast),
+  // never in tabs_: held by its page tab while open, then in the manager's inspectorsClosing_ until OnBeforeClose.
+  bool isInspector = false;
+  Tab* owner = nullptr;            // surface: its page tab while open (nullptr once closing)
+  std::unique_ptr<Tab> inspector;  // page tab: its open surface
+  uint64_t inspectorGen = 0;       // page tab: the bridge generation of `inspector`
+  bool surfaceViewer = false;      // surface: a viewer shows it (surfaces have no native UI broker entry)
+  bool Viewed();
 
   // PageObserver
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override;
@@ -650,7 +662,19 @@ struct SiteClearJob final : PageObserver, std::enable_shared_from_this<SiteClear
 class TabManagerImpl final : public TabManager {
  public:
   TabManagerImpl(EventSink* sink, double native_timeout, MediaSink* media)
-      : sink_(sink), media_(media), broker_(native_timeout) {
+      : sink_(sink),
+        media_(media),
+        broker_(native_timeout),
+        bridge_(InspectorBridge::Callbacks{
+            .on_message =
+                [](const std::string& surface, uint64_t gen, std::string message) {
+                  if (gManager) gManager->InspectorMessage(surface, gen, message);
+                },
+            .on_closed =
+                [](const std::string& surface, uint64_t gen, const char*) {
+                  if (gManager) gManager->InspectorDisconnected(surface, gen);
+                },
+        }) {
     gManager = this;
     // Displays added, removed or moved: parked windows must stay off all of them.
     screens_ = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
@@ -658,7 +682,8 @@ class TabManagerImpl final : public TabManager {
                                                                 queue:NSOperationQueue.mainQueue
                                                            usingBlock:^(NSNotification*) {
                                                              for (auto& [id, t] : tabs_) {
-                                                               if (!broker_.ViewerAttached(id)) t->Place();
+                                                               if (!t->Viewed()) t->Place();
+                                                               if (t->inspector && !t->inspector->Viewed()) t->inspector->Place();
                                                              }
                                                            }];
   }
@@ -704,20 +729,41 @@ class TabManagerImpl final : public TabManager {
     if (req.op == "tab.create") return Create(req, std::move(reply));
     if (req.op == "site.clear") return SiteClear(req, std::move(reply));  // host-level: no tab
     if (req.tab.empty()) return reply(OpReply::Error(kCodeInvalidRequest, req.op + " needs a tab"));
+    const StringMap& a = req.args;
+    // #415: an inspector surface id names only the surface's own view/input ops.
+    if (std::optional<std::string> owner = InspectorOwner(req.tab)) {
+      auto o = tabs_.find(*owner);
+      Tab* s = o == tabs_.end() ? nullptr : o->second->inspector.get();
+      if (!s) return reply(OpReply::Error(kCodeUnknownTab, "no inspector " + req.tab));
+      if (!IsInspectorSurfaceOp(req.op)) {
+        return reply(OpReply::Error(kCodeInvalidRequest, req.op + " is not an inspector surface op"));
+      }
+      if (req.op == "geometry") return Geometry(s, a, std::move(reply));
+      if (req.op == "input") return InputOp(s, a, std::move(reply));
+      if (req.op == "remoteinput") return RemoteInputOp(s, a, std::move(reply));
+      return SurfaceViewer(s, a, std::move(reply));
+    }
     auto it = tabs_.find(req.tab);
     if (it == tabs_.end()) return reply(OpReply::Error(kCodeUnknownTab, "no tab " + req.tab));
     Tab* t = it->second.get();
-    const StringMap& a = req.args;
     // #317 remote viewer input: a person's input, so before (and never part of) the agent-control rule below; the tab
     // origin is left as it is.
     if (req.op == "remoteinput") return RemoteInputOp(t, a, std::move(reply));
     // The person's per-tab light/dark override: Emulation.setEmulatedMedia on the tab's own DevTools channel, never
     // `cdp` (that would hand the tab to the agent rules); origin untouched.
     if (req.op == "appearance") return AppearanceOp(t, a, std::move(reply));
+    // #415 the person's inspector: never agent control, origin untouched.
+    if (req.op == "inspector.open") return InspectorOpen(t, a, std::move(reply));
+    if (req.op == "inspector.close") {
+      if (!a.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "inspector.close takes no args"));
+      CloseInspector(t, nullptr);
+      return reply(OpReply::Ok());
+    }
     // An agent drives the page over cdp: Agent from now on, whatever the call (refused, malformed, queued).
     if (GivesAgentControl(req.op)) t->client->AgentControl();
     if (req.op == "tab.destroy") {
       Log("tab %s: destroy", t->id.c_str());
+      CloseInspector(t, nullptr);
       EndTabMedia(t);
       std::unique_ptr<Tab> owned = std::move(it->second);
       tabs_.erase(it);
@@ -732,13 +778,7 @@ class TabManagerImpl final : public TabManager {
     if (req.op == "nav") return Nav(t, a, std::move(reply));
     if (req.op == "back" || req.op == "forward" || req.op == "reload") return History(t, req.op, a, std::move(reply));
     if (req.op == "geometry") return Geometry(t, a, std::move(reply));
-    if (req.op == "input") {
-      OpReply r = OpReply::Ok();
-      if (t->browser) t->Replay(a, &r);
-      else r = OpReply::Error(kCodeInvalidRequest, "tab has no page yet");
-      if (!r.ok && r.code == kCodeInvalidRequest) input_refused_++;
-      return reply(r);
-    }
+    if (req.op == "input") return InputOp(t, a, std::move(reply));
     if (req.op == "zoom") return Zoom(t, a, std::move(reply));
     if (req.op == "screencast") return Screencast(t, a, std::move(reply));
     if (req.op == "cdp") return Cdp(t, a, std::move(reply));
@@ -746,6 +786,9 @@ class TabManagerImpl final : public TabManager {
   }
 
   void CloseAll() override {
+    // #415: every inspector first (its surface browser joins the ones the quit waits for), then the listener.
+    for (auto& [id, t] : tabs_) CloseInspector(t.get(), nullptr);
+    bridge_.CloseAll();
     for (const NativePending& p : broker_.Disconnect()) {
       auto it = tabs_.find(p.tab);
       if (it != tabs_.end()) it->second->Cancel({p}, false);
@@ -773,7 +816,36 @@ class TabManagerImpl final : public TabManager {
   StringMap Stats() override {
     uint64_t blocked = 0;
     for (auto& [id, t] : tabs_) blocked += t->client->blocked_resources();
+    // #415: live inspectors, their bridge, and the routers of every page channel.
+    size_t inspectors = 0;
+    RouterStats rs;
+    for (auto& [id, t] : tabs_) {
+      if (t->inspector) inspectors++;
+      if (!t->devtools) continue;
+      RouterStats one = [t->devtools routerStats];
+      rs.from_inspector += one.from_inspector;
+      rs.to_inspector += one.to_inspector;
+      rs.swallowed += one.swallowed;
+      rs.refused += one.refused;
+      rs.dropped += one.dropped;
+      for (auto& [d, n] : one.inspector_domains) rs.inspector_domains[d] += n;
+    }
+    std::string domains;
+    for (auto& [d, n] : rs.inspector_domains) domains += (domains.empty() ? "" : ",") + d + ":" + std::to_string(n);
+    InspectorBridge::Stats bs = bridge_.GetStats();
     return {{"tabs", std::to_string(tabs_.size())},
+            {"inspectors", std::to_string(inspectors)},
+            {"inspectors_closing", std::to_string(inspectorsClosing_.size())},
+            {"inspector_listening", bs.listening ? "1" : "0"},
+            {"inspector_connected", std::to_string(bs.connected)},
+            {"inspector_accepted", std::to_string(bs.accepted)},
+            {"inspector_refused", std::to_string(bs.refused)},
+            {"inspector_from_frontend", std::to_string(rs.from_inspector)},
+            {"inspector_to_frontend", std::to_string(rs.to_inspector)},
+            {"inspector_swallowed", std::to_string(rs.swallowed)},
+            {"inspector_calls_refused", std::to_string(rs.refused)},
+            {"inspector_domains", domains},
+            {"devtools_dropped", std::to_string(rs.dropped)},
             {"closing", std::to_string(closing_.size())},
             {"devtools", std::to_string(static_cast<long>(PBHDevTools.liveCount))},
             {"screencasts", std::to_string(static_cast<long>(PBHScreencast.liveCount))},
@@ -791,6 +863,18 @@ class TabManagerImpl final : public TabManager {
 
   // OnBeforeClose: the browser is gone; the Tab is freed on the next turn (its PageClient is still in a callback).
   void Closed(Tab* t) {
+    if (t->isInspector) {
+      // Normally already closing (CloseInspector); a surface browser that went away on its own is closed now.
+      if (t->owner && t->owner->inspector.get() == t) CloseInspector(t->owner, kInspectorClosedGone);
+      auto s = inspectorsClosing_.find(t);
+      if (s == inspectorsClosing_.end()) return;
+      std::shared_ptr<Tab> doomed(std::move(s->second));
+      inspectorsClosing_.erase(s);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        (void)doomed;  // released here (its PageClient is still in a callback)
+      });
+      return;
+    }
     auto it = closing_.find(t);
     if (it == closing_.end()) {
       // Closed without tab.destroy (cannot happen with our clients: Chromium closes only on request). Forget it.
@@ -927,7 +1011,12 @@ class TabManagerImpl final : public TabManager {
     uint64_t gen = 0;
   };
 
+  // A live tab, or a live inspector surface by its surface id (#415: media sessions address surfaces this way).
   Tab* FindTab(const std::string& id) {
+    if (std::optional<std::string> owner = InspectorOwner(id)) {
+      auto o = tabs_.find(*owner);
+      return o == tabs_.end() ? nullptr : o->second->inspector.get();
+    }
     auto it = tabs_.find(id);
     return it == tabs_.end() ? nullptr : it->second.get();
   }
@@ -1048,18 +1137,129 @@ class TabManagerImpl final : public TabManager {
     poller_ = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30
                                               repeats:YES
                                                 block:^(NSTimer*) {
-                                                  for (auto& [id, t] : tabs_) t->PollLayer();
+                                                  for (auto& [id, t] : tabs_) {
+                                                    t->PollLayer();
+                                                    if (t->inspector) t->inspector->PollLayer();
+                                                  }
                                                 }];
   }
 
+  // A live tab or inspector surface by its window.
   Tab* TabForWindow(NSWindow* w) {
     for (auto& [id, t] : tabs_) {
       if (t->window == w) return t.get();
+      if (t->inspector && t->inspector->window == w) return t->inspector.get();
     }
     return nullptr;
   }
 
+#pragma mark Inspector (#415)
+
+  // inspector.open{} (person path): at most one surface per tab (open again = ok, same surface). The surface loads the
+  // bundled frontend pointed at the bridge path for this surface; the page's DevTools channel starts routing for it.
+  void InspectorOpen(Tab* t, const StringMap& a, ReplyFn reply) {
+    if (!a.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "inspector.open takes no args"));
+    if (quitting_) return reply(OpReply::Error(kCodeShuttingDown, "host is quitting"));
+    if (t->inspector) return reply(OpReply::Ok());
+    if (t->closing || !t->browser || !t->devtools || !t->window) {
+      return reply(OpReply::Error(kCodeInvalidRequest, "tab has no page yet"));
+    }
+    if (TabLimitReached(LiveInspectors(), inspectorsClosing_.size())) {  // counted apart from the tabs
+      return reply(OpReply::Error(kCodeTabLimit, "at most " + std::to_string(kMaxTabs) + " inspectors"));
+    }
+    InstallGuards();
+    std::string surface = InspectorSurfaceId(t->id);
+    std::optional<InspectorBridge::Ticket> ticket = bridge_.Open(surface);
+    if (!ticket) return reply(OpReply::Error(kCodeInvalidRequest, "inspector listener failed"));
+    NSSize size = t->window.contentView.bounds.size;
+    double w = size.width, h = size.height;
+    auto s = std::make_unique<Tab>();
+    s->mgr = this;
+    s->id = surface;
+    s->isInspector = true;
+    s->owner = t;
+    s->window = MakeParkedWindow(Parked(w, h), w, h);
+    s->client = new PageClient(surface, Origin::Person, sink_, s.get());
+    s->client->SetInspectorSurface();
+    CefWindowInfo info;
+    info.SetAsChild((__bridge CefWindowHandle)s->window.contentView, CefRect(0, 0, static_cast<int>(w), static_cast<int>(h)));
+    info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+    CefBrowserSettings bs;
+    // The URL holds the secret: never logged.
+    if (!CefBrowserHost::CreateBrowser(info, s->client, InspectorFrontendUrl(ticket->port, ticket->path), bs, nullptr,
+                                       nullptr)) {
+      s->client->DetachObserver();
+      [s->window orderOut:nil];
+      bridge_.Close(surface);
+      return reply(OpReply::Error(kCodeInvalidRequest, "CreateBrowser failed"));
+    }
+    BrowserRegistry::Added();  // until OnBeforeClose: a quit waits for the surface too
+    t->inspectorGen = ticket->gen;
+    InspectorBridge* bridge = &bridge_;
+    [t->devtools openInspector:[bridge, surface](std::string m) { bridge->Send(surface, std::move(m)); }];
+    t->inspector = std::move(s);
+    EnsurePoller();
+    Log("tab %s: inspector open (%.0fx%.0f)", t->id.c_str(), w, h);
+    reply(OpReply::Ok());
+  }
+
+  // Ends t's inspector (no-op without one): bridge secret + connection, the router's close plan on the page channel,
+  // the surface's media sessions (ended tabClosed), then its browser. reason: emit inspector.closed{reason}.
+  void CloseInspector(Tab* t, const char* reason) {
+    if (!t || !t->inspector) return;
+    std::unique_ptr<Tab> s = std::move(t->inspector);
+    t->inspectorGen = 0;
+    bridge_.Close(s->id);
+    [t->devtools closeInspector];
+    EndTabMedia(s.get());
+    s->owner = nullptr;
+    Log("tab %s: inspector closed (%s)", t->id.c_str(), reason ? reason : "requested");
+    if (reason) s->Emit(kEventInspectorClosed, {{"reason", reason}});
+    Tab* raw = s.get();
+    inspectorsClosing_[raw] = std::move(s);
+    raw->Close();
+  }
+
+  // Bridge callbacks (main queue). A gen other than the tab's current one is a closed or reopened inspector's.
+  void InspectorMessage(const std::string& surface, uint64_t gen, const std::string& message) {
+    if (Tab* t = InspectorOwnerTab(surface, gen)) [t->devtools fromInspector:message];
+  }
+  void InspectorDisconnected(const std::string& surface, uint64_t gen) {
+    if (Tab* t = InspectorOwnerTab(surface, gen)) CloseInspector(t, kInspectorClosedDisconnected);
+  }
+
  private:
+  size_t LiveInspectors() const {
+    size_t n = 0;
+    for (auto& [id, t] : tabs_) n += t->inspector ? 1 : 0;
+    return n;
+  }
+
+  Tab* InspectorOwnerTab(const std::string& surface, uint64_t gen) {
+    std::optional<std::string> owner = InspectorOwner(surface);
+    auto it = owner ? tabs_.find(*owner) : tabs_.end();
+    if (it == tabs_.end()) return nullptr;
+    Tab* t = it->second.get();
+    return t->inspector && t->inspectorGen == gen ? t : nullptr;
+  }
+
+  void InputOp(Tab* t, const StringMap& a, ReplyFn reply) {
+    OpReply r = OpReply::Ok();
+    if (t->browser) t->Replay(a, &r);
+    else r = OpReply::Error(kCodeInvalidRequest, "tab has no page yet");
+    if (!r.ok && r.code == kCodeInvalidRequest) input_refused_++;
+    reply(r);
+  }
+
+  // viewer{attached} on a surface: placement only (an inspector surface's native UI is always policy).
+  void SurfaceViewer(Tab* s, const StringMap& a, ReplyFn reply) {
+    std::optional<bool> on = ViewerArg(a);
+    if (!on) return reply(OpReply::Error(kCodeInvalidRequest, "viewer needs attached (true|false)"));
+    s->surfaceViewer = *on;
+    s->Place();
+    reply(OpReply::Ok({{"attached", *on ? "true" : "false"}}));
+  }
+
   void InstallGuards() {
     static bool hooked = InstallSelectHook(&RunSelectPopup, &SelectPopupEnded, broker_.timeout() + kHoldGrace);
     (void)hooked;
@@ -1153,6 +1353,8 @@ class TabManagerImpl final : public TabManager {
     const StringMap& a = req.args;
     std::string id = Arg(a, "id") ? *Arg(a, "id") : req.tab;
     if (id.empty()) return reply(OpReply::Error(kCodeInvalidRequest, "tab.create needs an id"));
+    // '#' is the inspector surface marker (#415, inspector_secret.h): never in a tab id.
+    if (!IsValidTabId(id)) return reply(OpReply::Error(kCodeInvalidRequest, "tab ids never contain '#'"));
     if (tabs_.count(id)) return reply(OpReply::Error(kCodeTabExists, "tab " + id + " already exists"));
     if (TabLimitReached(tabs_.size(), closing_.size())) {  // closing tabs still hold a browser
       return reply(OpReply::Error(kCodeTabLimit, "at most " + std::to_string(kMaxTabs) + " tabs"));
@@ -1241,7 +1443,7 @@ class TabManagerImpl final : public TabManager {
       t->viewerOrigin = NSMakePoint(std::round(g->x), std::round(g->y));
     }
     if (g->has_below && g->below > 0) t->viewerBelow = static_cast<NSInteger>(g->below);
-    bool viewed = broker_.ViewerAttached(t->id);
+    bool viewed = t->Viewed();
     NSPoint o = !viewed ? Parked(w, h) : (t->hasViewerOrigin ? t->viewerOrigin : f.origin);
     [t->window setFrame:NSMakeRect(o.x, o.y, w, h) display:NO];
     if (viewed && g->has_below && g->below > 0) [t->window orderWindow:NSWindowBelow relativeTo:t->viewerBelow];
@@ -1558,7 +1760,9 @@ class TabManagerImpl final : public TabManager {
   MediaSids sids_;
   std::map<std::string, PendingMedia> pending_media_;  // encodes waiting for their tab's page, by sid
   NativeUiBroker broker_;
-  SingleFlight clearGate_;                  // site.clear: one in flight (open until its browser closed)
+  InspectorBridge bridge_;                                       // #415 frontends' loopback listener
+  std::map<Tab*, std::unique_ptr<Tab>> inspectorsClosing_;       // closed surfaces waiting for OnBeforeClose
+  SingleFlight clearGate_;                 // site.clear: one in flight (open until its browser closed)
   std::shared_ptr<SiteClearJob> clear_;     // the running site.clear, if any
   std::vector<std::shared_ptr<SiteClearJob>> lingering_;  // released jobs whose browser may still call back
   uint64_t cdp_audited_ = 0, cdp_rate_limited_ = 0, input_refused_ = 0;  // stats
@@ -1775,6 +1979,7 @@ bool Tab::DoClose(CefRefPtr<CefBrowser> b) {
 
 void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
   Log("tab %s: browser closed", id.c_str());
+  if (!isInspector) mgr->CloseInspector(this, nullptr);  // normally gone already (tab.destroy, quit)
   [cast stopAll];
   [devtools close];
   cast = nil;
@@ -1789,8 +1994,10 @@ void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
   mgr->Closed(this);
 }
 
+// #415: an inspector surface reports only ctx, cursor, text, key.unhandled and inspector.closed (+ PageClient's popup,
+// dialog, download.cancelled); never the page events a tab's daemon state is built from.
 void Tab::OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) {
-  if (!closing) Emit("title", {{"title", ClipEventTitle(Str(title))}});
+  if (!closing && !isInspector) Emit("title", {{"title", ClipEventTitle(Str(title))}});
 }
 
 namespace {
@@ -1820,7 +2027,7 @@ class FaviconCallback final : public CefDownloadImageCallback {
 // Candidates for the main frame's page (Chromium adds /favicon.ico when the page declares none). The fetch is a
 // cookie-less RT_FAVICON request, so PageClient's resource policy applies to it and its redirects as well.
 void Tab::OnFaviconURLChange(CefRefPtr<CefBrowser> b, const std::vector<std::string>& urls) {
-  if (closing || !b) return;
+  if (closing || !b || isInspector) return;
   uint64_t gen = ++*faviconGen;
   CefRefPtr<CefFrame> main = b->GetMainFrame();
   std::string page = main ? Str(main->GetURL()) : "";
@@ -1850,11 +2057,12 @@ void Tab::FaviconDone(const std::string& page, CefRefPtr<CefImage> image) {
 }
 
 void Tab::OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) {
-  if (!closing && frame && frame->IsMain()) Emit("url", {{"url", ClipEventUrl(Str(url))}});
+  // A surface's url holds its bridge secret: never an event.
+  if (!closing && !isInspector && frame && frame->IsMain()) Emit("url", {{"url", ClipEventUrl(Str(url))}});
 }
 
 void Tab::OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) {
-  if (closing) return;
+  if (closing || isInspector) return;
   Emit("loading", {{"loading", loading ? "true" : "false"},
                    {"back", back ? "true" : "false"},
                    {"forward", forward ? "true" : "false"}});
@@ -1914,6 +2122,10 @@ bool Tab::OnKeyEvent(CefRefPtr<CefBrowser> b, const CefKeyEvent& event, CefEvent
 void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t status, int code,
                                     const CefString&) {
   if (closing) return;
+  if (isInspector) {  // #415: the frontend's renderer: the inspector ends (the page is untouched)
+    if (owner) mgr->CloseInspector(owner, kInspectorClosedInspectorCrashed);
+    return;
+  }
   Cancel(mgr->broker().CancelTab(id), true);  // #344: the page is gone
   mgr->EndTabMedia(this);                     // #317: ended (tabClosed); the daemon restarts after its reload
   // The daemon drops the tab's context on a crash; the next poll must re-emit ctx even if Chromium kept the id
@@ -1926,15 +2138,16 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
                   : status == TS_PROCESS_OOM        ? "oom"
                                                     : "other";
   Emit("tab.crashed", {{"status", s}, {"code", std::to_string(code)}});
+  mgr->CloseInspector(this, kInspectorClosedCrashed);  // #415: the inspected page is gone (after tab.crashed)
 }
 
 void Tab::OnNavigationBlocked(CefRefPtr<CefBrowser>, const std::string& url, Verdict v, bool redirect) {
-  if (!closing) Emit("nav.blocked", {{"url", ClipEventUrl(url)},{"reason", VerdictReason(v)}, {"redirect", redirect ? "true" : "false"}});
+  if (!closing && !isInspector) Emit("nav.blocked", {{"url", ClipEventUrl(url)},{"reason", VerdictReason(v)}, {"redirect", redirect ? "true" : "false"}});
 }
 
 bool Tab::Offer(NativeKind kind, const char* event, NativeRequest request, const std::function<NativeArgs(uint64_t)>& data,
                 bool holds) {
-  if (closing) return false;
+  if (closing || isInspector) return false;  // #415: a surface's native UI is always policy
   NativeBegin b = mgr->broker().Begin(id, kind, gNowSeconds(), holds);
   Cancel(b.superseded, true);
   if (!b.send) {
@@ -1998,10 +2211,12 @@ void Tab::Cancel(const std::vector<NativePending>& gone, bool notify) {
   }
 }
 
+bool Tab::Viewed() { return isInspector ? surfaceViewer : mgr->broker().ViewerAttached(id); }
+
 void Tab::Place() {
   if (!window) return;
   NSRect f = window.frame;
-  if (mgr->broker().ViewerAttached(id)) {
+  if (Viewed()) {
     if (hasViewerOrigin) [window setFrameOrigin:viewerOrigin];
     if (viewerBelow > 0) [window orderWindow:NSWindowBelow relativeTo:viewerBelow];
   } else {
@@ -2035,7 +2250,7 @@ bool Tab::RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefContextMenuParams> 
 }
 
 bool Tab::RunSelect(NSView* view, NSMenu* menu, ::id runner, NSRect bounds, int selected, double font_size) {
-  if (!window || closing) return false;
+  if (!window || closing || isInspector) return false;
   NSRect r = [view convertRect:bounds toView:nil];
   NativeRect pane = FlipToTopLeft({r.origin.x, r.origin.y, r.size.width, r.size.height}, window.contentView.bounds.size.height);
   std::vector<RawMenuItem> raw;

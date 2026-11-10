@@ -193,6 +193,8 @@ bool PageClient::OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFram
   }
   // Sub-frames: only where an http(s) frame may reach (about:blank/srcdoc/data/blob frames are the page's own).
   Verdict v = main || IsHttpScheme(url) ? ClassifyUrl(url, o) : Verdict::Allow;
+  // Inspector surface: the bundled frontend is its only main-frame document (ClassifyUrl refuses devtools: for tabs).
+  if (inspector_) v = main ? InspectorNavVerdict(url) : (IsHttpScheme(url) ? ClassifyUrl(url, Origin::Person) : Verdict::Allow);
   if (v == Verdict::Allow) return false;
   Log("tab %s: %s%s navigation blocked (%s, origin %s)", tab_id_.c_str(), main ? "main-frame" : "sub-frame",
       is_redirect ? " redirect" : "", VerdictReason(v), OriginName(o));
@@ -209,7 +211,9 @@ void PageClient::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, Termin
 void PageClient::ReportDialog(const char* kind, const std::string& message, const std::string& url,
                               const char* action) {
   Log("tab %s: js %s answered (%s)", tab_id_.c_str(), kind, action);
-  sink_->Emit("dialog", tab_id_, {{"type", kind}, {"message", Clip(message, 1024)}, {"url", ClipEventUrl(url)}, {"action", action}});
+  // An inspector surface's own URL holds its bridge secret in the query: never in an event (#415).
+  std::string shown = inspector_ ? UrlWithoutQuery(url) : url;
+  sink_->Emit("dialog", tab_id_, {{"type", kind}, {"message", Clip(message, 1024)}, {"url", ClipEventUrl(shown)}, {"action", action}});
 }
 
 // alert/confirm/prompt/beforeunload: never a native dialog (a window of this background app on the person's screen,

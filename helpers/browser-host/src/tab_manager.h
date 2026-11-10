@@ -69,8 +69,12 @@ struct OpReply {
 using ReplyFn = std::function<void(const OpReply&)>;
 
 // Every op the tab manager owns: tab.create, tab.destroy, nav, back, forward, reload, geometry, input, zoom,
-// screencast, cdp, viewer, answer (#344), remoteinput, site.clear, appearance. `hello` is the shell's; anything else is unknownOp.
+// screencast, cdp, viewer, answer (#344), remoteinput, site.clear, appearance, inspector.open, inspector.close (#415).
+// `hello` is the shell's; anything else is unknownOp.
 bool IsTabOp(const std::string& op);
+// Ops an inspector surface id (`<tab>#inspector`, inspector_secret.h) may name: geometry, input, viewer, remoteinput.
+// Any other op on a surface id -> kCodeInvalidRequest.
+bool IsInspectorSurfaceOp(const std::string& op);
 
 class TabManager {
  public:

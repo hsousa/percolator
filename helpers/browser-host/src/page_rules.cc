@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <string_view>
 
 namespace pbh {
 
@@ -43,6 +44,19 @@ Verdict SubresourceVerdict(const std::string& url, Origin origin) {
   if (s == "wss") return ClassifyUrl("https" + url.substr(3), origin);
   return Verdict::Allow;
 }
+
+Verdict InspectorNavVerdict(const std::string& url) {
+  static constexpr std::string_view kPrefix = "devtools://devtools/bundled/";
+  std::string_view u(url);
+  if (u.size() <= kPrefix.size() || u.substr(0, kPrefix.size()) != kPrefix) return Verdict::BlockScheme;
+  for (char c : u) {
+    unsigned char b = static_cast<unsigned char>(c);
+    if (b <= 0x20 || b == 0x7f || c == '\\') return Verdict::BlockScheme;
+  }
+  return Verdict::Allow;
+}
+
+std::string UrlWithoutQuery(const std::string& url) { return url.substr(0, url.find_first_of("?#")); }
 
 void OriginState::Request(Origin o) {
   if (o == Origin::Agent) {

@@ -3,6 +3,10 @@
 #pragma once
 #import <Foundation/Foundation.h>
 
+#include <functional>
+#include <string>
+
+#include "devtools_router.h"
 #include "include/cef_browser.h"
 
 #import "encoder.h"
@@ -16,10 +20,21 @@ static const size_t kPBHMaxReply = 8 << 20;
 
 // One page's DevTools channel, through CEF's in-process DevTools message API (SendDevToolsMessage + an observer): no
 // remote debugging port is opened, so only the host (and its socket's owner) can drive the page. Message ids come from
-// one counter shared by every page. CEF delivers results and events on the UI (main) thread; their JSON is parsed
-// there (CEF parses each message into a result or an event before the observer sees it).
+// one counter shared by every page. CEF delivers results and events on the UI (main) thread.
+// Every page message first goes through the channel's DevToolsRouter (devtools_router.h, #415) as raw JSON: what it
+// routes to the host is then parsed by CEF into a result or an event (onEvent, pending callbacks); what it routes to
+// an open inspector goes to the inspector sink; the rest is dropped. Every host call goes through the router first: a
+// swallowed `*.disable` is not sent and its `then` gets `{}` on the next main-queue turn.
 @interface PBHDevTools : NSObject <PBHCastChannel>
 - (instancetype)initWithBrowser:(CefRefPtr<CefBrowser>)browser;
+// The inspector frontend (#415). open: the router starts tracking the inspector side; `sink` gets every message for the
+// frontend (main thread). fromInspector: one frontend message (sent as the person: no cdp_policy). close: the
+// router's close plan is sent as host, the sink dropped. close (the channel) drops the sink without a plan.
+- (void)openInspector:(std::function<void(std::string)>)sink;
+- (void)fromInspector:(const std::string &)message;
+- (void)closeInspector;
+@property(nonatomic, readonly) BOOL inspectorOpen;
+- (pbh::RouterStats)routerStats;
 // Every event, its params as raw JSON bytes (valid during the call only).
 @property(nonatomic, copy) void (^onEvent)(NSString *method, const void *params, size_t size);
 // Sends a method call; `then` (optional) gets the result or error as raw JSON. Returns the message id, 0 if it couldn't

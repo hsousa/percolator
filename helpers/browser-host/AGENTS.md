@@ -4,7 +4,7 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 
 ## Layout
 - New logic goes in pure C++20 units (std + POSIX, tested without CEF), not `.mm` anonymous namespaces. Every `.mm/.cc/.m` in `src/` except `helper.cc` (linked alone into the 4 helpers) links into the host.
-- Switch change = change rows in `units_tests.cc` `TestLaunchSwitches`. Swift twins, keep in sync: `BrowserHostProtocol.swift`, `BrowserHostInput`, `BrowserRemoteInput` (`allowedCommands`; `hostArgs()` rows in `BrowserRemoteInputHostTests` = arg maps here), `UnixSocketHostLauncher.sandboxOffSwitches`. `BrowserHostProtocolTests.hostFormattedLinesDecode` lines are byte-identical to `protocol_tests.cc` `TestFormat` (`TestNativeEvents` `menu` = `hostFormattedNativeEventDecodes`).
+- Switch change = change rows in `units_tests.cc` `TestLaunchSwitches`. Swift twins, keep in sync: `BrowserHostProtocol.swift` (+ `BrowserHostSurface` = `inspector_secret.h` ids, `inspectorSurfaceIdsMatchTheHost` = `TestSecrets`), `BrowserHostInput`, `BrowserRemoteInput` (`allowedCommands`; `hostArgs()` rows in `BrowserRemoteInputHostTests` = arg maps here), `UnixSocketHostLauncher.sandboxOffSwitches`. `BrowserHostProtocolTests.hostFormattedLinesDecode` lines are byte-identical to `protocol_tests.cc` `TestFormat` (`TestNativeEvents` `menu` = `hostFormattedNativeEventDecodes`).
 
 ## Build / sign
 - `fetch-cef.sh` pins `scripts/browser-host/cef/VERSION`; renames only onto an absent dest (BSD `mv` nests).
@@ -16,7 +16,7 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 
 ## Tests
 - `scripts/browser-host/test.sh` (clang++ ASan+UBSan, `-Werror`, zero warnings; any build failure = exit 1). Policy tests are table rows (url, agent verdict, person verdict): add a row for every new bypass form.
-- Real host: `python3 -I tests/drive_host.py <absolute app path> tests/page <pbhtool>` (header = usage; needs Pillow else exit 2; SKIPs without Accessibility trust/active display). Via Swift: real-host suites (`PercolatorCore/Browser/AGENTS.md`). Run both after any host change; `RealBrowserHostLaunchTests` test 1 (net log) on a CEF bump.
+- Real host: `python3 -I tests/drive_host.py <absolute app path> tests/page <pbhtool>` (header = usage; needs Pillow else exit 2; SKIPs without Accessibility trust/active display; `PBH_INSPECTOR=1` = ready + t1 + the inspector block only). Via Swift: real-host suites (`PercolatorCore/Browser/AGENTS.md`). Run both after any host change; `RealBrowserHostLaunchTests` test 1 (net log) on a CEF bump.
 
 ## Process, socket, auth
 - Args `--socket <path> --profile <abs dir> --token-fd <n> [--native-timeout <1…60>]`; others pass to Chromium except sandbox-off switches. Order: args -> forbidden switch -> `ReadToken(fd)` (fd always closed so helpers never inherit) -> `LockInstance` (`flock` on `<socket>.lock`) -> profile -> bind -> `CefInitialize`. Bad args/token exit 64, lock held 75. Token never in argv/env/logs.
@@ -42,8 +42,17 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 - Window guard (`window_guard.mm`, swizzles `-[NSWindow orderWindow:relativeTo:]`): non-`PBHShadowWindow` windows ordered in (CEF 156: only `RenderWidgetPopupWindow` pickers) are hidden before order-in, then ended: Escape to its web view + `orderOut:` 100 ms later.
 
 ## CDP (`cdp.mm`)
-- In-process `SendDevToolsMessage` (no debugging port), <= 64 pending, 30 s timeout. Allowlist, script cap, per-tab rate limit, audit: `cdp_policy.h`. Reply is always `ok`, errors inside `result.m`. `Page.*screencast*` reserved; `Network.*` never enabled or forwarded.
+- In-process `SendDevToolsMessage` (no debugging port), <= 64 pending, 30 s timeout. Allowlist, script cap, per-tab rate limit, audit: `cdp_policy.h`. Reply is always `ok`, errors inside `result.m`. `Page.*screencast*` reserved; agent `Network.*` never enabled or forwarded.
+- Every page message passes the channel's `DevToolsRouter` raw (`OnDevToolsMessage`; `true` = handled), every host send passes `FromHost` first. Agent events = domains the host/agent side enabled only (fail closed, even with no inspector).
 - Gotchas (CEF 156): lone-surrogate escape in `m` fails NSJSONSerialization -> `invalidRequest`; `Runtime.evaluate("location='file:…'")` is stopped in the renderer before `OnBeforeBrowse` (no `nav.blocked`). `PBHDevTools.onEvent` captures the screencast weakly (strong leaks per tab).
+
+## Inspector (ADR 0003; ops `inspector.open{}`/`inspector.close{}`, `tab.mm`)
+- ONE exception to "no debugging port": `InspectorBridge` (`inspector_bridge.mm`), 127.0.0.1, lazy, no /json, one path per inspector (`inspector_secret.h`: 128-bit, constant-time, accepted once; wrong/reused/revoked/stalled/malformed = closed without a byte). Secret/frontend URL never logged or in an event (surface `url`/`title`/`loading`/`favicon`/`nav.blocked` suppressed; `dialog` url drops its query).
+- Surface = a `Tab` (`isInspector`, id `<tab>#inspector`, not in `tabs_`, own parked window/browser/DevTools/cast) on `devtools://devtools/bundled/devtools_app.html?ws=...`; then `inspectorsClosing_` until OnBeforeClose (quit waits via `BrowserRegistry`). <= 1 per tab, `kMaxTabs` counted apart. Only `IsInspectorSurfaceOp` (geometry/input/viewer/remoteinput, media `encode`) take a surface id; `tab.create` refuses `#`. Surface native UI = policy.
+- Person path (before `GivesAgentControl`): frontend messages to the page's `SendDevToolsMessage`, no `cdp_policy`/audit. `InspectorNavVerdict` for the surface main frame only; tabs/agents keep `devtools:` blocked (`TestInspectorNav`).
+- Router (`devtools_router.h`, pure, rows in `inspector_tests.cc`): replies by id (inspector ids remapped); events by enabled domains per side; sessionId events inspector only; screencast host only; `*.disable` swallowed while the other side has the domain; reserved inspector calls -32601 (screencast, `Page.close`, `Browser.*` close/crash/permission/download, browser-level `Target.*`); unclaimed dropped, never `cdp{m}`. Host sends two-phase (`WouldSwallowHost` -> send -> `HostSent`). Close plan as host: Debugger.disable, detach children, disables, Emulation resets (host's last call re-sent: appearance survives), auto-attach off.
+- Ends: close/destroy/page close/quit silent; page crash -> `tab.crashed` then `inspector.closed{crashed}`; frontend renderer -> `inspectorCrashed` or `disconnected` (first wins, often EOF); bridge EOF `disconnected`; surface closing unasked `closed`. Bridge callbacks carry the Open generation (stale ignored).
+- KNOWN #453: post-inspector `CefShutdown` may hang to the 5 s hard exit (`drive_host.py` prints `KNOWN #453`). Frontend may run in a reused older renderer: never pick the page's renderer by pid. Copy C++ reference params before `dispatch_async` (ASan in `Send`).
 
 ## Screencast / media
 - One cast per tab fanned out <= 60/s to every encoder session: `PBHMediaSession` by sid (VideoToolbox H.264 each, keyframes on request only, LTR) and the `screencast` op's internal session "op" (outside the sid table). Cast box = largest session budget, viewers never resize the page. `Page.startScreencast` sends the current frame even on a still page. `PBHEncoderWarmUp` (the first VT session must not be HEVC) is not awaited by ready.

@@ -118,6 +118,43 @@ public enum BrowserHostOp {
     /// `site.clear{site}` (#321): the host clears cookies (the site and its subdomains) and http/https storage of `<site>` and
     /// `www.<site>` itself (its own DevTools path, not the agent's `cdp` gate). No tab. Sent only for a person's `browserSites.clear`.
     public static let siteClear = "site.clear"
+    /// `inspector.open{}` / `inspector.close{}` (#415, ADR 0003): the person's DevTools inspector of a tab, no args, reply `{}`
+    /// (open again = the same surface, close without one = ok). Person path: never flips the tab's origin. The inspector is
+    /// a surface `BrowserHostSurface.inspector(of:)`: only `geometry`, `input`, `viewer`, `remoteinput` and media `encode`
+    /// address it (anything else `invalidRequest`); its events (`ctx`, `cursor`, `text`, `key.unhandled`,
+    /// `inspector.closed`, `popup`, `dialog`, `download.cancelled`) carry the surface id as `tab`.
+    public static let inspectorOpen = "inspector.open"
+    public static let inspectorClose = "inspector.close"
+}
+
+/// Inspector surface ids (#415) = host `inspector_secret.h`: `<tab>#inspector`; a host tab id never contains `#` (host
+/// `tab.create` refuses it).
+public enum BrowserHostSurface {
+    public static let inspectorSuffix = "#inspector"
+
+    public static func inspector(of tab: String) -> String { tab + inspectorSuffix }
+
+    /// The owning tab of a surface id, nil for anything else.
+    public static func inspectorOwner(_ id: String) -> String? {
+        guard id.hasSuffix(inspectorSuffix) else { return nil }
+        let tab = String(id.dropLast(inspectorSuffix.count))
+        return isValidTabID(tab) ? tab : nil
+    }
+
+    public static func isValidTabID(_ id: String) -> Bool { !id.isEmpty && !id.contains("#") }
+}
+
+/// `inspector.closed{reason}` (#415): the host ended an inspector on its own (never for `inspector.close`, `tab.destroy`
+/// or a quit). A killed frontend renderer arrives as `disconnected` or `inspectorCrashed`, whichever the host saw first.
+public enum BrowserHostInspectorClosedReason: String, CaseIterable, Sendable {
+    /// The inspected page's renderer.
+    case crashed
+    /// The frontend's renderer.
+    case inspectorCrashed
+    /// The frontend's WebSocket ended (accepted once: it cannot reconnect).
+    case disconnected
+    /// The surface's browser closed without the host asking (a guard; not seen with CEF 156).
+    case closed
 }
 
 public enum BrowserHostEventName {
@@ -148,6 +185,8 @@ public enum BrowserHostEventName {
     public static let nativeCancelled = "native.cancelled"
     /// Events the host shed: `{count, reason: rate|backlog}` (rate: per tab, tab set; backlog: host-wide, no tab).
     public static let eventsDropped = "events.dropped"
+    /// `inspector.closed{reason}` (#415) on the surface id: `BrowserHostInspectorClosedReason`.
+    public static let inspectorClosed = "inspector.closed"
     /// Synthesized by `BrowserHostClient` (never sent by the host): a tracked tab whose replay `tab.create` the new host
     /// refused is forgotten, `{reason: <reply code>}` (e.g. `blocked`: an agent tab on a loopback URL).
     public static let tabDropped = "tab.dropped"

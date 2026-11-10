@@ -127,6 +127,10 @@ class PageClient : public CefClient,
   // tab.create with no URL: the browser's own about:blank load is allowed once, whatever the origin (the policy
   // refuses about:blank for Agent; it is not a navigation anyone asked for).
   void AllowInitialBlank() { initial_blank_ = true; }
+  // An inspector surface (#415): main-frame navigations (and redirects) only by InspectorNavVerdict (the bundled
+  // frontend), http(s) sub-frames by ClassifyUrl(Person); the origin stays Person (no `cdp` op reaches a surface), so
+  // its popups are classified as the person's. Call before CreateBrowser.
+  void SetInspectorSurface() { inspector_ = true; }
   void DetachObserver() { observer_ = nullptr; }
   // Give the BrowserRegistry count back before OnBeforeClose (site.clear whose browser never appeared or never
   // closed); once: OnBeforeClose then does not count it again.
@@ -229,6 +233,7 @@ class PageClient : public CefClient,
   mutable std::mutex origin_mutex_;
   OriginState origin_;  // origin_mutex_
   bool initial_blank_ = false;  // UI thread
+  bool inspector_ = false;      // set before the browser exists, read-only after
   std::atomic<uint64_t> blocked_resources_{0};
   EventSink* sink_;
   PageObserver* observer_;

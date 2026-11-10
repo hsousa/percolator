@@ -152,8 +152,9 @@ final class PTYProcess: Sendable {
     }
 
     /// How long `launch` waits for the helper to exec the program or report why it couldn't (it does nothing that blocks
-    /// first, so this only bounds a stray holder of the pipe's write end, or a stuck helper).
-    private static let execTimeout: Duration = .seconds(5)
+    /// first, so this only bounds a stray holder of the pipe's write end, or a stuck helper). Generous: on a loaded machine
+    /// starting the helper alone took over 5 s (#465), and a terminal that fails to open is worse than a slow one.
+    static let execTimeout: Duration = .seconds(30)
 
     /// The helper's go-ahead, written once its arguments made sense (see its main.swift).
     private static let helperReady: UInt8 = 0x2B  // "+"
@@ -163,24 +164,26 @@ final class PTYProcess: Sendable {
         case execd
         /// The go-ahead, then a whole report (step and errno), then EOF.
         case failed(step: Int32, code: Int32)
-        /// Anything else: EOF without the go-ahead (its usage exit), a cut-off or overlong report, or `execTimeout`.
+        /// Anything else: EOF without the go-ahead (its usage exit), a cut-off or overlong report.
         case broken
+        /// No EOF within `execTimeout`: a stuck helper, or a stray holder of the pipe's write end.
+        case timedOut
     }
 
-    /// Reads the helper's status pipe to EOF (or `execTimeout`) and says what it means; only the exact go-ahead-then-EOF
+    /// Reads the helper's status pipe to EOF (or `timeout`) and says what it means; only the exact go-ahead-then-EOF
     /// counts as exec'd.
-    private static func awaitExec(statusFD: Int32) -> HelperOutcome {
+    private static func awaitExec(statusFD: Int32, timeout: Duration) -> HelperOutcome {
         let reportSize = 2 * MemoryLayout<Int32>.size
         var bytes: [UInt8] = []
         var buffer = [UInt8](repeating: 0, count: 64)
-        let deadline = ContinuousClock.now + execTimeout
+        let deadline = ContinuousClock.now + timeout
         while true {
             let left = deadline - ContinuousClock.now
-            guard left > .zero else { return .broken }
+            guard left > .zero else { return .timedOut }
             var pollFD = pollfd(fd: statusFD, events: Int16(POLLIN), revents: 0)
             let ready = poll(&pollFD, 1, Int32((left / .milliseconds(1)).rounded(.up)))
             if ready < 0, errno == EINTR { continue }
-            guard ready > 0 else { return .broken }
+            guard ready > 0 else { return ready == 0 ? .timedOut : .broken }
             let count = read(statusFD, &buffer, buffer.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }  // EOF (or a read error, judged by what came so far)
@@ -203,6 +206,7 @@ final class PTYProcess: Sendable {
         helper: URL? = PTYSpawnHelper.url,
         onDescriptors: (([Int32]) throws -> Void)? = nil,
         drainGrace: Duration = defaultDrainGrace,
+        execTimeout: Duration = PTYProcess.execTimeout,
         onOutput: @escaping @Sendable (Data) -> Void
     ) throws -> PTYProcess {
         guard let helper else { throw ManagedProcessError.spawnHelperMissing }
@@ -216,18 +220,19 @@ final class PTYProcess: Sendable {
         }
         // Only the helper may hold the write end now, so EOF means it exec'd.
         close(descriptors.statusWrite)
-        let outcome = awaitExec(statusFD: descriptors.statusRead)
+        let outcome = awaitExec(statusFD: descriptors.statusRead, timeout: execTimeout)
         close(descriptors.statusRead)
         if outcome != .execd {
             // It never became a terminal. A helper that reported exits right after; one that broke the protocol may still
             // be running (or even have exec'd), so its group is killed. Unreaped, its pid (and group id) can't be reused.
-            if outcome == .broken { killpg(childPID, SIGKILL) }
+            if outcome == .broken || outcome == .timedOut { killpg(childPID, SIGKILL) }
             var status: Int32 = 0
             while waitpid(childPID, &status, 0) == -1, errno == EINTR {}
             descriptors.pty.forEach { close($0) }
             switch outcome {
             case .failed(step: 1, code: let code): throw ManagedProcessError.controllingTerminalFailed(errno: code)
             case .failed(step: _, code: let code): throw ManagedProcessError.spawnFailed(errno: code)
+            case .timedOut: throw ManagedProcessError.spawnHelperTimedOut
             case .execd, .broken: throw ManagedProcessError.spawnHelperFailed
             }
         }

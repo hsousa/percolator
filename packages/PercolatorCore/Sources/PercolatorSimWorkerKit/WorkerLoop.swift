@@ -136,14 +136,23 @@ public enum WorkerLoop {
     }
 
     /// Blocking reads on a plain thread (never the cooperative pool). Ends with `.eof` at EOF or a read error.
+    /// The thread reads its own duplicate of `handle`'s descriptor, closed when it ends: it can outlive `run` (stdout
+    /// failed while stdin stays open), and the caller may close `handle` meanwhile; reading the bare number would then
+    /// read whatever reopened it (#465).
     private static func startReader(
         handle: FileHandle, maxLineBytes: Int, control: ReaderControl,
         log: @escaping @Sendable (String) -> Void, emit: @escaping @Sendable (Event) -> Void
     ) {
+        let descriptor = fcntl(handle.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+        guard descriptor >= 0 else {
+            log("stdin read failed: errno \(errno)")
+            emit(.eof)
+            return
+        }
         let thread = Thread {
+            defer { close(descriptor) }
             var splitter = LineSplitter(maxLineBytes: maxLineBytes)
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-            let descriptor = handle.fileDescriptor
             func deliver(_ lines: [LineSplitter.Line]) -> Bool {
                 for line in lines {
                     guard !control.isStopped else { return false }

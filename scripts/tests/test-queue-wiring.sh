@@ -90,8 +90,9 @@ run env "$test_sh"
 check "all packages: exits 0" $((status == 0 ? 0 : 1))
 lane="$root/scripts/test-package.sh"
 for pkg in PercolatorSlots PercolatorCore; do
-  logged "^xcslot run --weight 1 --label test $pkg -- $lane $root/packages/$pkg\$" && logged "^swift test --package-path $root/packages/$pkg\$"
-  check "package lane queues $pkg (weight 1, label 'test $pkg', no iOS build)" $?
+  weight=1; [[ $pkg == PercolatorCore ]] && weight=2
+  logged "^xcslot run --weight $weight --label test $pkg -- $lane $root/packages/$pkg\$" && logged "^swift test --package-path $root/packages/$pkg\$"
+  check "package lane queues $pkg (weight $weight, label 'test $pkg', no iOS build)" $?
   ! logged "-scheme $pkg "; check "$pkg: no iOS build" $?
 done
 # ADR 0002: Protocol, Client and UI also build for iOS, inside the package's own ticket, right after its swift test.
@@ -126,6 +127,20 @@ check "one iOS package: exits 0" $((status == 0 ? 0 : 1))
 logged "$(ios_build PercolatorClient)"; check "one iOS package: builds for iOS too" $?
 run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorProtocol "$test_sh" PercolatorProtocol
 check "one iOS package: a failing iOS build exits 1" $((status == 1 ? 0 : 1))
+# A whole PercolatorCore run takes two slots (#465): its ~6000 tests start at once, so with several such runs on one Mac the
+# run, not the test, outlasts the 60 s time limits. Scoped by --filter/--skip it is one slot; other args (diff-coverage's
+# -Xswiftc) keep it whole.
+run env "$test_sh" PercolatorCore -Xswiftc -profile-generate
+logged "^xcslot run --weight 2 --label test PercolatorCore -- $lane $root/packages/PercolatorCore -Xswiftc -profile-generate\$"
+check "a whole PercolatorCore run with build flags takes weight 2" $?
+for scope in --filter --skip; do
+  run env "$test_sh" PercolatorCore "$scope" Config
+  logged "^xcslot run --weight 1 --label test PercolatorCore -- $lane $root/packages/PercolatorCore $scope Config\$"
+  check "a PercolatorCore run scoped by $scope takes weight 1" $?
+done
+run env "$test_sh" PercolatorCore --filter=Config
+logged "^xcslot run --weight 1 --label test PercolatorCore -- $lane $root/packages/PercolatorCore --filter=Config\$"
+check "a PercolatorCore run scoped by --filter=… takes weight 1" $?
 run env "$test_sh" PercolatorUI --filter Composer
 ! logged '^xcodebuild'; check "extra args (a filtered run) skip the iOS build" $?
 

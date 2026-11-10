@@ -545,4 +545,36 @@ private final class Counter: Sendable {
         #expect(reported.withLock { $0 }.count == 2, "descriptors reported: \(reported.withLock { $0 }.count) for \(body)")
         #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed }, "open after failure: \(reported.withLock { $0 }.filter { !$0.isClosed }.map(\.fd)) for \(body)")
     }
+    /// A helper that holds the status pipe open past the exec timeout (with or without the go-ahead) fails as timed out, not
+    /// as broken, and leaves nothing open. The timeout is the default's 30 s in production (#465); short here, since the
+    /// helper never closes the pipe however long it is given.
+    @Test(arguments: ["sleep 30", "printf '+' >&\"$1\"; sleep 30"])
+    func aHelperThatHoldsThePipePastTheTimeoutFailsAsTimedOut(body: String) async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let reported = Mutex<[Seen]>([])
+        do {
+            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PTYProcess, any Error>) in
+                Thread.detachNewThread {
+                    continuation.resume(with: Result {
+                        let helper = try Self.fakeHelper(body, in: temp)
+                        return try PTYProcess.launch(
+                            Self.configuration(directory: URL(fileURLWithPath: "/")), registry: ProcessGroupRegistry(), helper: helper,
+                            onDescriptors: { fds in reported.withLock { $0 = fds.map(Seen.init) } },
+                            execTimeout: .milliseconds(300), onOutput: { _ in }
+                        )
+                    })
+                }
+            }
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error as? ManagedProcessError == .spawnHelperTimedOut, "got \(error) for \(body)")
+        }
+        #expect(reported.withLock { $0 }.count == 2)
+        #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed })
+    }
+
+    @Test func theExecTimeoutLeavesRoomForALoadedMachine() {
+        #expect(PTYProcess.execTimeout >= .seconds(30))
+    }
 }

@@ -84,9 +84,13 @@ actor SimulatorService {
     private let axPendingTTL: Duration
     /// `isBooted`'s cache: the last completed device list (nil = `simctl list` failed), stamped when it COMPLETED, valid
     /// for `bootStateMaxAge`; `bootList` = the list in flight, shared by every caller (a hung list never spawns another).
-    private var bootStates: (states: [String: SimulatorBootState]?, at: ContinuousClock.Instant)?
-    private var bootList: Task<[String: SimulatorBootState]?, Never>?
-    private let bootStateMaxAge: Duration
+    var bootStates: (states: [String: SimulatorBootState]?, at: ContinuousClock.Instant)?
+    var bootList: Task<[String: SimulatorBootState]?, Never>?
+    /// Callers awaiting `bootList` (test seam: they joined the list in flight).
+    var bootListWaiters = 0
+    let bootStateMaxAge: Duration
+    /// The boot-state cache's clock (`{ .now }`; tests freeze it so a loaded machine can't age the cache).
+    let bootStateNow: @Sendable () -> ContinuousClock.Instant
 
     private let ringStopBudgetValue: Duration
 
@@ -114,6 +118,7 @@ actor SimulatorService {
     init(simctl: any SimctlRunning, workerFactory: @escaping @Sendable (String) -> any SimWorking,
          attachments: any SimulatorAttaching, validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
          ringStopBudget: Duration = SimulatorService.ringStopBudget, bootStateMaxAge: Duration = .seconds(1),
+         bootStateNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          axReadBudget: Duration = SimulatorReadback.axBudget, axRecheckDelay: Duration = .milliseconds(1500),
          axPendingTTL: Duration = .seconds(10), axReadClock: any Clock<Duration> = ContinuousClock(),
          warmGrace: Duration = SimulatorService.warmGrace, graceClock: any Clock<Duration> = ContinuousClock(),
@@ -130,6 +135,7 @@ actor SimulatorService {
         self.axRecheckDelay = axRecheckDelay
         self.axPendingTTL = axPendingTTL
         self.bootStateMaxAge = bootStateMaxAge
+        self.bootStateNow = bootStateNow
         self.validator = validator
         self.simctl = simctl
         self.workerFactory = workerFactory
@@ -179,33 +185,6 @@ actor SimulatorService {
     /// The attached worker's status; nil when unattached (the lane watchdog's dead-ring check).
     func workerStatus(udid: String) async -> SimWorkerStatus? { await registry.worker(for: udid)?.status }
 
-    /// Whether `udid` is booted (the lane watchdog acts only then), from the device list: a completed one is reused for
-    /// `bootStateMaxAge` after it completed; while one is in flight every caller awaits that same list (no new `simctl
-    /// list` until it finishes, however long it hangs). A failed list counts as booted: a broken `simctl` must not
-    /// suppress recovery. A udid missing from the list is not booted.
-    func isBooted(udid: String) async -> Bool {
-        let states: [String: SimulatorBootState]?
-        if let done = bootStates, done.at.duration(to: ContinuousClock.now) < bootStateMaxAge {
-            states = done.states
-        } else if let running = bootList {
-            states = await running.value
-        } else {
-            let provider = provider
-            let task = Task { () -> [String: SimulatorBootState]? in
-                let devices = try? await provider.devices()
-                let result = devices.map { Dictionary($0.map { ($0.udid, $0.state) }, uniquingKeysWith: { first, _ in first }) }
-                if let devices { noteListed(devices.map { ($0.udid, $0.state) }) }
-                bootStates = (result, ContinuousClock.now)
-                bootList = nil
-                return result
-            }
-            bootList = task
-            states = await task.value
-        }
-        guard let states else { return true }
-        return states[udid] == .booted
-    }
-
     func list() async throws -> [SimulatorDevice] {
         let devices = try await provider.devices()
         noteListed(devices.map { ($0.udid, $0.state) })
@@ -221,7 +200,7 @@ actor SimulatorService {
 
     /// An attached device the list shows booted after it showed it otherwise (booted from Xcode/simctl, or by `boot`):
     /// its capabilities are re-read. First sight of a udid only records its state.
-    private func noteListed(_ states: [(udid: String, state: SimulatorBootState)]) {
+    func noteListed(_ states: [(udid: String, state: SimulatorBootState)]) {
         for (udid, state) in states where registry.worker(for: udid) != nil {
             let previous = listedStates.updateValue(state, forKey: udid)
             if state == .booted, let previous, previous != .booted { rederiveCapabilities(udid: udid) }

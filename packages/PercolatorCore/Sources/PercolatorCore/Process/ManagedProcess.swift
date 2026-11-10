@@ -43,6 +43,8 @@ enum ManagedProcessError: Error, Equatable, Sendable {
     /// The pty helper exited, or stopped answering, without exec'ing the program or reporting why (a partial report or
     /// its usage exit).
     case spawnHelperFailed
+    /// The pty helper neither exec'd the program nor reported why within `PTYProcess.execTimeout`.
+    case spawnHelperTimedOut
 }
 
 /// Splits a byte stream into newline-terminated lines, dropping (and reporting) any line over `maxLineLength`.

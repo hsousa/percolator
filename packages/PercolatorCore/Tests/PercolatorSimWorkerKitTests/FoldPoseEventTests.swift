@@ -403,7 +403,7 @@ private final class GatedScreens: FoldScreenProviding, @unchecked Sendable {
             state.update { $0.lit = inner; $0.hinge = 120 }
         }
         gated.release.signal()
-        await stale.value
+        _ = await stale.value
         #expect(state.snapshot.hinge == 120)
         #expect(events.all.isEmpty)
     }

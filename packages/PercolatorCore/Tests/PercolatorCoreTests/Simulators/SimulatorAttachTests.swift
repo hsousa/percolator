@@ -509,28 +509,40 @@ import Testing
 
     /// A hung `simctl list` is one list however many callers ask (and however long it hangs): no new list per caller.
     /// Once it completes the cache is valid from that moment.
+    /// The cache's clock is frozen (`FrozenNow`): only `jump` ages it, never a slow machine (#465).
     @Test func concurrentBootStateCallersShareOneInFlightList() async throws {
         let simctl = HeldListSimctl(Data(SimulatorProviderTests.listJSON.utf8))
+        let now = FrozenNow()
         let service = SimulatorService(simctl: simctl, workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher(),
-                                       validator: SimulatorProvider.validateLoose, bootStateMaxAge: .milliseconds(500))
+                                       validator: SimulatorProvider.validateLoose, bootStateMaxAge: .milliseconds(500),
+                                       bootStateNow: now.now)
         async let first = service.isBooted(udid: "A1")
+        try #require(await pollUntil { simctl.started == 1 })
         async let second = service.isBooted(udid: "B2")
         async let third = service.isBooted(udid: "A1")
-        try #require(await pollUntil { simctl.started == 1 })
+        try #require(await pollUntil { await service.bootListWaiters == 2 })
         // Callers keep arriving while the list hangs.
         async let late = service.isBooted(udid: "Z9")
-        // Longer than the max age: an old cache keyed on the start time would have expired and listed again.
-        try await Task.sleep(for: .milliseconds(700))
+        try #require(await pollUntil { await service.bootListWaiters == 3 })
+        // Past the max age: an old cache keyed on the start time would have expired and listed again.
+        now.jump(.milliseconds(700))
         async let later = service.isBooted(udid: "A1")
-        try await Task.sleep(for: .milliseconds(50))
+        try #require(await pollUntil { await service.bootListWaiters == 4 })
         #expect(simctl.started == 1)
         simctl.release()
         let results = await (first, second, third, late, later)
         #expect(results.0 && !results.1 && results.2 && !results.3 && results.4)
         #expect(simctl.started == 1)
+        #expect(await service.bootListWaiters == 0)
         // The cache runs from completion, not from the (long ago) start of the list: no further list now.
         #expect(await service.isBooted(udid: "A1"))
         #expect(simctl.started == 1)
+        // A max age after the completion it expires: the next caller lists again.
+        now.jump(.milliseconds(500))
+        async let expired = service.isBooted(udid: "A1")
+        try #require(await pollUntil { simctl.started == 2 })
+        simctl.release()
+        #expect(await expired)
     }
 
     /// `isBooted` (the lane watchdog's booted source): the device list, cached ≤ `bootStateMaxAge`; a failing
@@ -743,6 +755,15 @@ final class DetachLog: @unchecked Sendable {
 }
 
 /// A `SimctlRunning` whose `list` call parks until `release()`; counts the calls started.
+/// A `ContinuousClock` reading that only moves on `jump`.
+private final class FrozenNow: @unchecked Sendable {
+    private let lock = NSLock()
+    private let base = ContinuousClock.now
+    private var offset = Duration.zero
+    var now: @Sendable () -> ContinuousClock.Instant { { self.lock.withLock { self.base + self.offset } } }
+    func jump(_ duration: Duration) { lock.withLock { offset += duration } }
+}
+
 private final class HeldListSimctl: SimctlRunning, @unchecked Sendable {
     private let lock = NSLock()
     private let output: Data

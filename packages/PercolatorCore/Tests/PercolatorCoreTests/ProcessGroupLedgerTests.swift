@@ -172,7 +172,8 @@ import Testing
         let signals = Signals()
         #expect(rig.ledger().reapOrphans(signal: signals.send).isEmpty)
         #expect(signals.calls.withLock { $0 }.isEmpty)
-        rig.ledger().record([4242])
+        // Unreadable by construction: the real lookup reads pid 4242, which a busy machine may be running (#465).
+        rig.ledger(startTime: { _ in nil }).record([4242])
         #expect(rig.recorded() == [4242])
         #expect(rig.entries()?.first?["startSec"] == nil, "an unreadable start time is recorded as unknown")
     }

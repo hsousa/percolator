@@ -5,6 +5,7 @@
 #   scripts/test.sh                              all packages, then the browser host's C++ tests (not with extra args)
 #   scripts/test.sh PercolatorCore                   one package
 #   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test` (and skip the iOS build below)
+# Each package queues with weight 1, except a whole PercolatorCore run (no --filter/--skip): weight 2.
 #
 # PercolatorProtocol, PercolatorClient and PercolatorUI also build for generic/platform=iOS after their tests, in the same
 # ticket (scripts/test-package.sh, ADR 0002); a failing iOS build fails the run.
@@ -201,7 +202,17 @@ for package in "${packages[@]}"; do
   limit_for "$package"
   ios=()
   [[ $# -eq 0 && " ${ios_packages[*]} " == *" $package "* ]] && ios=(--ios)
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test $package" -- \
+  # A whole PercolatorCore run takes two slots (#465): its ~6000 tests start at once, so a test's time is about the run's,
+  # and with several whole runs on one Mac the run (not the test) outlasts the 60 s time limits. Scoped (--filter/--skip):
+  # one slot.
+  weight=1
+  if [[ "$package" == PercolatorCore ]]; then
+    weight=2
+    for argument in "$@"; do
+      case "$argument" in --filter|--filter=*|--skip|--skip=*) weight=1 ;; esac
+    done
+  fi
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $package" -- \
     "$root/scripts/test-package.sh" ${ios[@]+"${ios[@]}"} "$dir" "$@" || rc=$?
   if [[ $rc -eq 75 ]]; then
     echo "test.sh: queue full (xcslot exit 75), stopping" >&2

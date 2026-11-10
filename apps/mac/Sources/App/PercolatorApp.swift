@@ -1,5 +1,6 @@
 import AppKit
 import PercolatorClient
+import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
@@ -17,6 +18,7 @@ struct PercolatorApp: App {
         [
             "NSQuitAlwaysKeepsWindows": true, LinkOpenMode.storageKey: LinkOpenMode.default.rawValue,
             TerminalFontSetting.familyKey: "", TerminalFontSetting.sizeKey: TerminalFontSetting.defaultSize,
+            ImageSizeSetting.storageKey: ImageSizePreset.standard.rawValue,
         ]
     }
 

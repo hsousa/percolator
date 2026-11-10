@@ -34,13 +34,14 @@ enum ComposerAttachmentFlow {
     /// first one that doesn't fit stops the rest: its upload is cancelled and `notice` says why.
     @MainActor static func attach(
         _ sources: [DescribedSource], to attachments: inout ComposerAttachments, text: String, selection: Range<String.Index>?,
-        start: (UploadSource) -> UploadToken, cancel: (UploadToken) -> Void
+        imageSize: ImageSizePreset = .original, start: (UploadSource) -> UploadToken, cancel: (UploadToken) -> Void
     ) -> Attached {
         var result = Attached(text: text, caret: nil, notice: nil)
         var range = selection
         for described in sources {
             let token = start(described.source)
-            switch attachments.add(name: described.name, kind: described.kind, size: described.size, token: token, text: result.text) {
+            switch attachments.add(name: described.name, kind: described.kind, size: described.size, token: token, text: result.text,
+                                   imageSize: imageSize) {
             case .added(let item):
                 let inserted = ComposerTokenInsertion.insert(item.tokenText, into: result.text, replacing: range)
                 result.text = inserted.text

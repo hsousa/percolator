@@ -260,7 +260,8 @@ import Testing
         user[.model] = .string("m")
         user[.effort] = .string("e")
         user[.permissionMode] = .string("p")
-        #expect(user == ProjectUserSettings(tint: "#112233", icon: .symbol("s"), model: "m", effort: "e", permissionMode: "p"))
+        user[.imageSize] = .string("small")
+        #expect(user == ProjectUserSettings(tint: "#112233", icon: .symbol("s"), model: "m", effort: "e", permissionMode: "p", imageSize: "small"))
         for key in ProjectSettingKey.allCases { #expect(user[key] != nil) }
         user[.tint] = .icon(.symbol("x"))
         user[.icon] = .string("x")

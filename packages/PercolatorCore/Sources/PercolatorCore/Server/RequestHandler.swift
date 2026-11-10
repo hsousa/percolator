@@ -178,7 +178,7 @@ public struct RequestHandler: RequestHandling {
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub, .notificationsSubscribe,
-                .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .simulatorSubscribe, .simulatorUnsubscribe:
+                .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .attachmentDerive, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .slotsPrioritize, .slotsCancel:

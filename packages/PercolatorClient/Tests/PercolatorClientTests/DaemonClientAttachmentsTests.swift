@@ -60,6 +60,25 @@ import Testing
         await #expect(throws: ClientError.self) { try await client.sendAttachmentChunk(UploadChunk(uploadID: 1, offset: 0, bytes: Data())) }
     }
 
+    /// #271: `attachment.derive` answers the stored copy; a refusal or a wrong answer throws.
+    @Test func deriveMapsToTheWire() async throws {
+        let (client, log, _) = await Self.serve { request in
+            guard case .attachmentDerive(let params) = request else { return .accepted }
+            switch params.imageSize {
+            case .small: return .attachment(Self.info)
+            case .medium: return .failure(ProtocolError(code: .attachmentNotFound, message: "No attachment x"))
+            default: return .accepted
+            }
+        }
+        #expect(try await client.deriveAttachment(agent: Self.agent, id: Self.info.id, imageSize: .small) == Self.info)
+        await #expect(throws: ProtocolError.self) { _ = try await client.deriveAttachment(agent: Self.agent, id: Self.info.id, imageSize: .medium) }
+        await #expect(throws: ClientError.unexpectedResponse) {
+            _ = try await client.deriveAttachment(agent: Self.agent, id: Self.info.id, imageSize: .large)
+        }
+        #expect(log.requests.withLock { $0 }.first == .attachmentDerive(AttachmentDeriveParams(agentID: Self.agent, id: Self.info.id, imageSize: .small)))
+        await client.close()
+    }
+
     @Test func queueTakeReturnsItsAttachments() async throws {
         let taken = QueueTaken(text: "t", attachments: [PromptAttachment(number: 1, id: Self.info.id, info: Self.info)])
         let (client, _, _) = await Self.serve { _ in .queueTaken(taken) }

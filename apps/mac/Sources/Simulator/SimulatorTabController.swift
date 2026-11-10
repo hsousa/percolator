@@ -14,7 +14,7 @@ protocol SimulatorDeviceControl: AnyObject {
     func fold(angle: Double) async throws
     func press(_ button: SimulatorButton) async throws
     func set(_ setting: SimulatorSetting, value: String) async throws
-    func screenshot(attachTo agent: AgentID?) async throws -> SimulatorScreenshot
+    func screenshot(attachTo agent: AgentID?, imageSize: ImageSizePreset?) async throws -> SimulatorScreenshot
     /// The full-resolution capture behind a downscaled screenshot (#312).
     func fullScreenshot(_ full: SimulatorFullCapture) async throws -> Data
     func recover() async throws
@@ -43,7 +43,9 @@ final class SimulatorTabController {
         /// The session's core agent now (Attach to Message's target); nil without one.
         var coreAgent: @MainActor () -> AgentID?
         /// Adds the committed screenshot to the agent's draft in this window; the draft's refusal comes back.
-        var attach: @MainActor (AttachmentInfo, AgentID) -> String?
+        var attach: @MainActor (StoredAttachment, AgentID) -> String?
+        /// The size Attach to Message commits the screenshot at (#271; nil: the full capture only).
+        var imageSize: @MainActor (AgentID) -> ImageSizePreset? = { _ in nil }
         /// The window's alert.
         var report: @MainActor (String) -> Void
         /// The window's "Show device frame" toggle (#351, `SceneModel.setSimulatorShowsFrame`: kept in its scene state).
@@ -204,7 +206,7 @@ final class SimulatorTabController {
     func takeScreenshot(_ device: any SimulatorDeviceControl, trigger: SimulatorScreenshotFlow.Trigger) async {
         let shot: SimulatorScreenshot
         do {
-            shot = try await device.screenshot(attachTo: nil)
+            shot = try await device.screenshot(attachTo: nil, imageSize: nil)
         } catch {
             hooks.report(UserMessage.text(for: error))
             return
@@ -243,12 +245,14 @@ final class SimulatorTabController {
         toastBusy += 1
         defer { endToastAction() }
         do {
-            let shot = try await device.screenshot(attachTo: agent)
+            let size = hooks.imageSize(agent)
+            let shot = try await device.screenshot(attachTo: agent, imageSize: size)
             guard let info = shot.attachment else {
                 update(id) { $0.attach = .failed(String(localized: "The screenshot couldn't be attached")) }
                 return
             }
-            if let notice = hooks.attach(info, agent) {
+            let stored = StoredAttachment(info: info, source: shot.attachmentSource?.id, imageSize: shot.attachmentSource == nil ? nil : size)
+            if let notice = hooks.attach(stored, agent) {
                 update(id) { $0.attach = .failed(notice) }
                 return
             }

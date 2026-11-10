@@ -8,6 +8,8 @@ public protocol AttachmentTransport: Sendable {
     func finishAttachment(_ uploadID: UInt32) async throws -> AttachmentInfo
     func cancelAttachment(_ uploadID: UInt32) async throws
     func readAttachment(agent: AgentID, id: AttachmentID) async throws -> AttachmentData
+    /// `attachment.derive` (#271): stored image `id` at `imageSize`, stored beside it.
+    func deriveAttachment(agent: AgentID, id: AttachmentID, imageSize: ImageSizePreset) async throws -> AttachmentInfo
 }
 
 extension DaemonClient: AttachmentTransport {
@@ -38,6 +40,14 @@ extension DaemonClient: AttachmentTransport {
     public func readAttachment(agent: AgentID, id: AttachmentID) async throws -> AttachmentData {
         switch try await request(.attachmentRead(AttachmentReadParams(agentID: agent, id: id))) {
         case .attachmentData(let data): return data
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    public func deriveAttachment(agent: AgentID, id: AttachmentID, imageSize: ImageSizePreset) async throws -> AttachmentInfo {
+        switch try await request(.attachmentDerive(AttachmentDeriveParams(agentID: agent, id: id, imageSize: imageSize))) {
+        case .attachment(let info): return info
         case .failure(let error): throw error
         default: throw ClientError.unexpectedResponse
         }

@@ -87,6 +87,23 @@ struct AttachmentService: SimulatorAttaching {
         (try AttachmentFile.digest(of: file), AttachmentFile.kind(of: file))
     }
 
+    /// `attachment.derive` (#271): the stored image resized (`ImageResizer`, off any actor) and committed like an ingest
+    /// (unsent: swept like any unsent upload). Not an image, or a preset that leaves it as it is → the source's own info.
+    func derive(_ params: AttachmentDeriveParams) async throws -> AttachmentInfo {
+        let (location, _) = try await location(for: params.agentID)
+        guard let info = await store.info(params.id, in: location), let url = await store.fileURL(params.id, in: location) else {
+            throw AttachmentStore.notFound(params.id)
+        }
+        guard info.kind == .image else { return info }
+        guard let resized = await ImageResizer.resized(.file(url), to: params.imageSize) else {
+            // nil is also an unreadable file (swept, replaced): never answer a source that is gone as the result.
+            guard ImageResizer.probe(.file(url)) != nil else { throw AttachmentStore.notFound(params.id) }
+            return info
+        }
+        return try await ingest(data: resized.data, name: ImageResizer.fileName(info.name, for: resized.mimeType),
+                                mimeType: resized.mimeType, agent: params.agentID)
+    }
+
     func read(_ params: AttachmentReadParams) async throws -> AttachmentData {
         let (location, _) = try await location(for: params.agentID)
         guard let info = await store.info(params.id, in: location), let url = await store.fileURL(params.id, in: location) else {

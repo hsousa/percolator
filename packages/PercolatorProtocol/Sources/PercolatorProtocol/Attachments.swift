@@ -137,6 +137,21 @@ public struct AttachmentReadParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `attachment.derive`: stored image `id` of `agentID` resized to `imageSize` (`ImageResizer`), committed as a new
+/// attachment named like the source. A preset that leaves it as it is (`original`, already within, not a still) answers
+/// the source's own info. Added in 82 (#271).
+public struct AttachmentDeriveParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var id: AttachmentID
+    public var imageSize: ImageSizePreset
+
+    public init(agentID: AgentID, id: AttachmentID, imageSize: ImageSizePreset) {
+        self.agentID = agentID
+        self.id = id
+        self.imageSize = imageSize
+    }
+}
+
 /// `attachment.read`'s answer: the stored bytes (≤ `maxReadBytes`).
 public struct AttachmentData: Codable, Hashable, Sendable {
     public var info: AttachmentInfo

@@ -196,6 +196,7 @@ extension PercolatorConfig {
         case .model: agent?.model.map { .string($0) }
         case .effort: agent?.effort.map { .string($0) }
         case .permissionMode: agent?.permissionMode.map { .string($0) }
+        case .imageSize: attachments?.imageSize.map { .string($0) }
         }
     }
 }

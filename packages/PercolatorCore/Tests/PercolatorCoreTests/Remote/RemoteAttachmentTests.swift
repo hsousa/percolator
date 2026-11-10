@@ -66,6 +66,8 @@ import PercolatorProtocol
             let begin = Request.attachmentBegin(AttachmentBeginParams(agentID: rig.agent, name: "a", mimeType: "x/y", size: 1))
             try await expectRefused(peer, begin, code: .notSubscribed)
             try await expectRefused(peer, .attachmentRead(AttachmentReadParams(agentID: rig.agent, id: AttachmentID(hashing: Data()))), code: .notSubscribed)
+            let derive = Request.attachmentDerive(AttachmentDeriveParams(agentID: rig.agent, id: AttachmentID(hashing: Data()), imageSize: .small))
+            try await expectRefused(peer, derive, code: .notSubscribed)
             // Nothing was created for a connection that hadn't joined.
             #expect(!FileManager.default.fileExists(atPath: try rig.uploads().path))
             // Joined: begin works; leaving the topic before finish refuses the finish and drops the upload.
@@ -96,6 +98,11 @@ import PercolatorProtocol
             }
             #expect(read.data == data)
             #expect(read.info == info)
+            // A file has nothing to resize: derive answers it as it is (#271).
+            let derive = Request.attachmentDerive(AttachmentDeriveParams(agentID: rig.agent, id: info.id, imageSize: .small))
+            #expect(try await peer.request(derive) == .attachment(info))
+            let gone = Request.attachmentDerive(AttachmentDeriveParams(agentID: rig.agent, id: AttachmentID(hashing: Data("gone".utf8)), imageSize: .small))
+            try await expectRefused(peer, gone, code: .attachmentNotFound)
         }
     }
 }

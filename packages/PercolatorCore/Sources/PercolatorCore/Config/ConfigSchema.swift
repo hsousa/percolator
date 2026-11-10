@@ -70,6 +70,7 @@ extension PercolatorConfig: ConfigTable {
         case .remote: RemoteConfig.schema
         case .linkPreviews: LinkPreviewsConfig.schema
         case .xcslot: XcslotConfig.schema
+        case .attachments: AttachmentsConfig.schema
         }
     }
 }
@@ -171,6 +172,14 @@ extension XcslotConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         case .shims: .value
+        }
+    }
+}
+
+extension AttachmentsConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .imageSize: .value
         }
     }
 }

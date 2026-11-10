@@ -78,6 +78,7 @@
 /// 79: port tunnel removed (port.open/port.close, portOpened, portClosed, PortWire, error codes portRefused/portLimit; top-bit stream ids stay reserved and dropped), browser.update removed (BrowserUpdateParams), browser.setAppearance (BrowserSetAppearanceParams), BrowserTab.appearance (BrowserAppearance) (#320)
 /// 80: BrowserTab.favicon (BrowserFavicon: PNG, <= 16 KiB) (#398)
 /// 81: layout.reveal (LayoutRevealParams), the layout.revealed event (#67)
+/// 82: attachment.derive (AttachmentDeriveParams, answered attachment), ImageSizePreset, SimulatorScreenshotParams.imageSize, SimulatorScreenshot.attachmentSource, ProjectSettingKey attachments.imageSize + ProjectUserSettings.imageSize (#271)
 public enum ProtocolVersion {
-    public static let current = 81
+    public static let current = 82
 }

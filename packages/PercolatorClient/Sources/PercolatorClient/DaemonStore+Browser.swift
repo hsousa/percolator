@@ -99,18 +99,8 @@ extension DaemonStore {
         guard case .accepted = try await sendBrowser(request, session: browserSession(of: tab)) else { throw ClientError.unexpectedResponse }
     }
 
-    /// The daemon admits a remote connection's `browser.*` only under the session's topic (#319): held for the request
-    /// (counted: no `sub`/`unsub` while another hold has it; local stores send none), released on every exit.
+    /// The daemon admits a remote connection's `browser.*` only under the session's topic (#319): `send(_:holdingTopicOf:)`.
     private func sendBrowser(_ request: Request, session: SessionID?) async throws -> Response {
-        guard let session else { return try await send(request) }
-        await followSession(session)
-        do {
-            let response = try await send(request)
-            await unfollowSession(session)
-            return response
-        } catch {
-            await unfollowSession(session)
-            throw error
-        }
+        try await send(request, holdingTopicOf: session)
     }
 }

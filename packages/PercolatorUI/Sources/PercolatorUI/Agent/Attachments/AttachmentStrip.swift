@@ -18,7 +18,7 @@ struct AttachmentChip: Equatable {
     /// `pixels`: an image's size, once its thumbnail knows it (a tooltip line after the name).
     init(item: ComposerAttachments.Item, placement: ComposerAttachments.Placement, pixels: PixelSize? = nil) {
         let size = item.info?.size ?? item.size
-        let details = [item.info?.name ?? item.name, pixels?.label, size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
+        let details = [item.info?.name ?? item.name, item.imageSize.map(AttachmentSizeMenu.name), pixels?.label, size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
             .compactMap { $0 }
         func lines(_ extra: String?) -> String { (details + [extra].compactMap { $0 }).joined(separator: "\n") }
         switch (item.state, placement) {
@@ -84,9 +84,12 @@ struct AttachmentStrip: View {
     let previews: AttachmentPreviews?
     /// An item's local original while the upload still has it (thumbnails come from it, not the host).
     let source: (ComposerAttachments.Item) -> UploadSource?
+    /// An image's Size menu (#271); nil: none.
+    var sizeMenu: (ComposerAttachments.Item) -> AttachmentSizeMenu? = { _ in nil }
     let onClick: (ComposerAttachments.Item, AttachmentChip.ClickAction) -> Void
     let onRemove: (Int) -> Void
     let onMissing: (AttachmentID) -> Void
+    var onResize: (Int, ImageSizePreset) -> Void = { _, _ in }
 
     var body: some View {
         let placement = attachments.placement(in: text)
@@ -96,7 +99,8 @@ struct AttachmentStrip: View {
                     ForEach(attachments.items) { item in
                         AttachmentStripItem(
                             agent: agent, item: item, placement: placement[item.number] ?? .detached, previews: previews,
-                            source: source(item), onClick: onClick, onRemove: onRemove, onMissing: onMissing)
+                            source: source(item), sizeMenu: sizeMenu(item), onClick: onClick, onRemove: onRemove, onMissing: onMissing,
+                            onResize: onResize)
                     }
                 }
                 .padding(.top, Spacing.xs)
@@ -118,9 +122,11 @@ private struct AttachmentStripItem: View {
     let placement: ComposerAttachments.Placement
     let previews: AttachmentPreviews?
     let source: UploadSource?
+    let sizeMenu: AttachmentSizeMenu?
     let onClick: (ComposerAttachments.Item, AttachmentChip.ClickAction) -> Void
     let onRemove: (Int) -> Void
     let onMissing: (AttachmentID) -> Void
+    let onResize: (Int, ImageSizePreset) -> Void
     @State private var hovering = false
     @State private var pixels: PixelSize?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -134,6 +140,7 @@ private struct AttachmentStripItem: View {
         }
         .buttonStyle(.plain)
         .help(chip.tooltip)
+        .contextMenu { menu }
         // On the tile button, not a `.contain` wrapper: macOS reports no AXValue for a group, so the state would be lost.
         .accessibilityLabel(Text(verbatim: "\(item.info?.name ?? item.name), \(chip.badge)"))
         .accessibilityIdentifier("attachment-\(item.number)")
@@ -151,6 +158,30 @@ private struct AttachmentStripItem: View {
         }
         .onHover { hovering = $0 }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: hovering)
+    }
+
+    /// Size ▸ (images, #271) then Remove. Each preset is a checkmark toggle; ids `attachment-size-<preset>-<n>`.
+    @ViewBuilder private var menu: some View {
+        if let sizeMenu {
+            Menu {
+                if sizeMenu.available {
+                    ForEach(sizeMenu.options) { option in
+                        Toggle(isOn: Binding(
+                            get: { option.preset == sizeMenu.current },
+                            set: { if $0 { onResize(item.number, option.preset) } }
+                        )) { Text(verbatim: option.label) }
+                        .accessibilityIdentifier("attachment-size-\(option.preset.rawValue)-\(item.number)")
+                    }
+                } else {
+                    Text(verbatim: AttachmentSizeMenu.unavailableNote)
+                }
+            } label: {
+                Text("Size", bundle: .module)
+            }
+            .accessibilityIdentifier("attachment-size-\(item.number)")
+            Divider()
+        }
+        Button { onRemove(item.number) } label: { Text("Remove", bundle: .module) }
     }
 
     private func tile(_ chip: AttachmentChip) -> AttachmentTile {

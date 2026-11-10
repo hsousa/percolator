@@ -46,6 +46,20 @@ extension ManagerFixture {
         #expect(await f.store.project(project.id)?.settings == updated.settings)
     }
 
+    @Test func anImageSizeIsWrittenToEitherLayer() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        var updated = try await f.update(project, .imageSize, shared: .set(.string("small")))
+        #expect(ManagerFixture.value(.imageSize, in: f.sharedFile) == "small")
+        #expect(updated.settings?.imageSize == .small)
+        updated = try await f.update(project, .imageSize, user: .set(.string("original")))
+        #expect(ManagerFixture.value(.imageSize, in: f.localFile) == "original")
+        #expect(updated.settings?.imageSize == .original)
+        updated = try await f.update(project, .imageSize, user: .remove, shared: .remove)
+        #expect(updated.settings?.imageSize == nil)
+    }
+
     @Test func removeUserLeavesSharedInCharge() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -189,6 +203,8 @@ extension ManagerFixture {
         await expectAccountError(.invalidRequest) { try await f.update(project, .effort, user: .set(.string("huge"))) }
         await expectAccountError(.invalidRequest) { try await f.update(project, .permissionMode, shared: .set(.string("yolo"))) }
         await expectAccountError(.invalidRequest) { try await f.update(project, .model, user: .set(.string(""))) }
+        await expectAccountError(.invalidRequest) { try await f.update(project, .imageSize, user: .set(.string("huge"))) }
+        await expectAccountError(.invalidRequest) { try await f.update(project, .imageSize, shared: .set(.icon(.symbol("star")))) }
         await expectAccountError(.invalidRequest) { try await f.update(project, .icon, user: .set(.icon(.symbol("")))) }
         await expectAccountError(.invalidRequest) {
             try await f.update(project, .icon, user: .set(.icon(.symbol(String(repeating: "s", count: 129)))))

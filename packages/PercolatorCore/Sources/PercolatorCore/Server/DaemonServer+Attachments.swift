@@ -47,13 +47,30 @@ extension DaemonServer {
         }
     }
 
-    /// Why an `attachment.read` is refused before it runs: no store, or an agent whose session this remote connection
-    /// hasn't joined.
+    /// An `attachment.read`/`attachment.derive`'s work, run off the read loop; refused first (`readRefusal`), it answers that.
+    static func storeWork(
+        _ request: Request, attachments: AttachmentService?, kind: ConnectionKind, topics: Set<SessionID>
+    ) async -> @Sendable () async -> Response {
+        let agent: AgentID
+        let work: @Sendable () async -> Response
+        switch request {
+        case .attachmentRead(let params): (agent, work) = (params.agentID, reading(params, attachments))
+        case .attachmentDerive(let params): (agent, work) = (params.agentID, deriving(params, attachments))
+        default:
+            let refusal = ProtocolError(code: .invalidRequest, message: "\(request.method) is not a store read")
+            return { .failure(refusal) }
+        }
+        if let refusal = await readRefusal(agent, attachments: attachments, kind: kind, topics: topics) { return { .failure(refusal) } }
+        return work
+    }
+
+    /// Why an `attachment.read`/`attachment.derive` of `agent`'s store is refused before it runs: no store, or an agent
+    /// whose session this remote connection hasn't joined.
     static func readRefusal(
-        _ params: AttachmentReadParams, attachments: AttachmentService?, kind: ConnectionKind, topics: Set<SessionID>
+        _ agent: AgentID, attachments: AttachmentService?, kind: ConnectionKind, topics: Set<SessionID>
     ) async -> ProtocolError? {
         guard let attachments else { return unavailable }
-        guard kind.isRemote, let session = try? await attachments.session(of: params.agentID), !topics.contains(session) else { return nil }
+        guard kind.isRemote, let session = try? await attachments.session(of: agent), !topics.contains(session) else { return nil }
         return notSubscribed(session)
     }
 
@@ -93,6 +110,18 @@ extension DaemonServer {
         {
             guard let attachments else { return .failure(unavailable) }
             do { return .attachmentData(try await attachments.read(params)) } catch let error as ProtocolError {
+                return .failure(error)
+            } catch {
+                return .failure(ProtocolError(code: .internalError, message: error.localizedDescription))
+            }
+        }
+    }
+
+    /// `attachment.derive`'s work (#271), off the read loop like a read: resizing a large image takes a while.
+    static func deriving(_ params: AttachmentDeriveParams, _ attachments: AttachmentService?) -> @Sendable () async -> Response {
+        {
+            guard let attachments else { return .failure(unavailable) }
+            do { return .attachment(try await attachments.derive(params)) } catch let error as ProtocolError {
                 return .failure(error)
             } catch {
                 return .failure(ProtocolError(code: .internalError, message: error.localizedDescription))

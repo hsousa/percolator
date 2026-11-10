@@ -29,9 +29,20 @@ extension SimulatorService {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator didn't return a PNG image")
         }
         var info: AttachmentInfo?
+        var source: AttachmentInfo?
         if let agent = params.attachTo {
-            info = try await attachments.ingest(data: png, name: "Simulator \(Self.stamp(Date())).png", mimeType: "image/png",
-                                                agent: agent)
+            let name = "Simulator \(Self.stamp(Date())).png"
+            info = try await attachments.ingest(data: png, name: name, mimeType: "image/png", agent: agent)
+            if let size = params.imageSize {
+                // #271: the full capture stays committed as the source a later `attachment.derive` resizes from.
+                source = info
+                if let resized = await ImageResizer.resized(.data(png), to: size) {
+                    // The full capture is attached already: a failed resized copy leaves it the attachment.
+                    if let copy = try? await attachments.ingest(data: resized.data, name: name, mimeType: resized.mimeType, agent: agent) {
+                        info = copy
+                    }
+                }
+            }
         }
         let inline = try await Self.inlineCopy(of: png)
         var full: SimulatorFullCapture?
@@ -39,7 +50,7 @@ extension SimulatorService {
             // Downscaled: keep the original for a full-resolution fetch; a failed adopt just means no `full`.
             full = try? await screenshotCache.adopt(target, size: png.count, session: params.sessionID, udid: params.udid)
         }
-        return SimulatorScreenshot(png: inline, attachmentID: info?.id, attachment: info, full: full)
+        return SimulatorScreenshot(png: inline, attachmentID: info?.id, attachment: info, full: full, attachmentSource: source)
     }
 
     /// `simulator.screenshot.read`: a chunk of a kept full-resolution capture of this session's device.

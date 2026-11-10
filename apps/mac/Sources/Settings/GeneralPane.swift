@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorProtocol
 import SwiftUI
 
 /// Settings > General: preferences of this Mac client (kept in its `UserDefaults`, never sent to a daemon).
@@ -7,6 +8,7 @@ struct GeneralPane: View {
     @AppStorage(LinkOpenMode.storageKey) private var linkOpenMode = LinkOpenMode.default.rawValue
     @AppStorage(TerminalFontSetting.familyKey) private var terminalFontFamily = ""
     @AppStorage(TerminalFontSetting.sizeKey) private var terminalFontSize = TerminalFontSetting.defaultSize
+    @AppStorage(ImageSizeSetting.storageKey) private var imageSize = ImageSizePreset.standard.rawValue
     /// Read once per pane: enumerating fonts is not free.
     @State private var installedFamilies = TerminalFontFamilyChoices.installedMonospacedFamilies()
 
@@ -26,6 +28,11 @@ struct GeneralPane: View {
             get: { TerminalFontSetting(storedFamily: nil, storedSize: terminalFontSize).size },
             set: { terminalFontSize = $0 }
         )
+    }
+
+    /// The stored string read as a preset (#271), so an unreadable one shows the default.
+    private var imageSizeBinding: Binding<String> {
+        Binding(get: { ImageSizeSetting.preset(stored: imageSize).rawValue }, set: { imageSize = $0 })
     }
 
     private var fontFamily: Binding<String> {
@@ -74,6 +81,19 @@ struct GeneralPane: View {
                 Text("Terminal font")
             } footer: {
                 Text("Nerd Font and Powerline glyphs render without installing a patched font. This setting stays on this Mac.")
+            }
+            Section {
+                Picker("Send images at", selection: imageSizeBinding) {
+                    ForEach(ImageSizeChoices.all, id: \.preset) { Text(verbatim: $0.title).tag($0.preset.rawValue) }
+                }
+                .accessibilityIdentifier("settings-image-size")
+            } header: {
+                Text("Attachments")
+            } footer: {
+                Text("""
+                    Attached images are resized to fit before they upload; each one's size can be changed from its \
+                    menu in the composer. A project can set its own size. This setting stays on this Mac.
+                    """)
             }
         }
         .formStyle(.grouped)

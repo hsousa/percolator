@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
@@ -8,11 +9,29 @@ import PercolatorUI
     static func make(agent: AgentID, scene: SceneModel, host: HostScope) -> ComposerDraft {
         ComposerDraft(
             text: scene.state.draft(for: agent), attachments: scene.state.draftAttachments(for: agent),
-            uploads: host.attachmentUploads.uploads(for: agent), hooks: hooks(agent: agent, scene: scene, sessions: host.agentSessions))
+            uploads: host.attachmentUploads.uploads(for: agent),
+            hooks: hooks(agent: agent, scene: scene, sessions: host.agentSessions, store: host.store))
     }
 
-    static func hooks(agent: AgentID, scene: SceneModel, sessions: AgentSessionRegistry) -> ComposerDraft.Hooks {
-        ComposerDraft.Hooks(
+    /// `store` (#271): the project's image size over this Mac's setting, and `attachment.derive` on its connection.
+    static func hooks(
+        agent: AgentID, scene: SceneModel, sessions: AgentSessionRegistry, store: DaemonStore? = nil,
+        defaults: UserDefaults = .standard
+    ) -> ComposerDraft.Hooks {
+        weak let weakStore = store
+        let imageSize: @MainActor () -> ImageSizePreset = {
+            let client = ImageSizeSetting.current(defaults)
+            guard let store = weakStore else { return client }
+            return ImageSizePolicy.effective(client: client, agent: agent, store: store)
+        }
+        var derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)?
+        if store != nil {
+            derive = { id, preset in
+                guard let store = weakStore else { throw ClientError.connectionClosed }
+                return try await store.deriveAttachment(agent: agent, id: id, imageSize: preset)
+            }
+        }
+        return ComposerDraft.Hooks(
             send: { text, attachments in
                 let lease = SessionLease.acquire(agent, from: sessions)
                 defer { lease.release() }
@@ -20,6 +39,7 @@ import PercolatorUI
                 return .refused(lease.session.lastSendError)
             },
             persistText: { [weak scene] in scene?.setDraft($0, for: agent) },
-            persistAttachments: { [weak scene] in scene?.setDraftAttachments($0, for: agent) })
+            persistAttachments: { [weak scene] in scene?.setDraftAttachments($0, for: agent) },
+            imageSize: imageSize, derive: derive)
     }
 }

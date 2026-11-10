@@ -21,6 +21,9 @@ final class GatedAttachmentTransport: AttachmentTransport {
     }
     func cancelAttachment(_ uploadID: UInt32) async throws {}
     func readAttachment(agent: AgentID, id: AttachmentID) async throws -> AttachmentData { throw CancellationError() }
+    func deriveAttachment(agent: AgentID, id: AttachmentID, imageSize: ImageSizePreset) async throws -> AttachmentInfo {
+        throw CancellationError()
+    }
 }
 
 /// Records what the draft asks of its host (`ComposerDraft.Hooks`); every send is also signalled on `sends`.

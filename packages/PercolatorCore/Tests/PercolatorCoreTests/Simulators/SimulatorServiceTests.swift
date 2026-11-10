@@ -16,9 +16,13 @@ actor RecordingAttacher: SimulatorAttaching {
     static let fixedInfo = AttachmentInfo(id: AttachmentID(hashing: Data("fixed".utf8)), name: "Simulator.png", kind: .image,
                                           mimeType: "image/png", size: 5)
     nonisolated var fixedID: AttachmentID { Self.fixedInfo.id }
+    /// Ingests past this many throw (#271: a failed resized copy).
+    var failsAfter = Int.max
+    func failing(after count: Int) { failsAfter = count }
     private(set) var ingested: [Item] = []
     func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentInfo {
         ingested.append(Item(data: data, name: name, mimeType: mimeType, agent: agent))
+        if ingested.count > failsAfter { throw ProtocolError(code: .attachmentTooLarge, message: "full") }
         return Self.fixedInfo
     }
 }
@@ -360,6 +364,44 @@ final class FactoryCalls: @unchecked Sendable {
         let item = try #require(await attach.ingested.first)
         #expect(item.agent == agent && item.mimeType == "image/png" && item.data == Self.png)
         #expect(item.name.wholeMatch(of: /Simulator \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.png/) != nil)
+    }
+
+    /// #271: with an `imageSize` the full capture is committed (the source) and then the resized copy (the attachment).
+    @Test func anAttachWithASizeCommitsTheFullCaptureAndTheResizedCopy() async throws {
+        let capture = AttachmentDeriveTests.image(3000, 2000)
+        let attach = RecordingAttacher()
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let result = try await make(simctl: FakeSimctl(responses: [capture]), attach: attach).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent, imageSize: .small))
+        let items = await attach.ingested
+        #expect(items.count == 2)
+        #expect(items.first?.data == capture)
+        let resized = try #require(items.last)
+        #expect(ImageResizer.probe(.data(resized.data)) == ImageResizer.Probe(width: 1024, height: 683, resizable: true))
+        #expect(resized.name == items.first?.name && resized.mimeType == "image/png")
+        #expect(result.attachment == RecordingAttacher.fixedInfo && result.attachmentSource == RecordingAttacher.fixedInfo)
+    }
+
+    @Test func aFailedResizedCopyLeavesTheFullCaptureAttached() async throws {
+        let attach = RecordingAttacher()
+        await attach.failing(after: 1)
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let result = try await make(simctl: FakeSimctl(responses: [AttachmentDeriveTests.image(3000, 2000)]), attach: attach).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent, imageSize: .small))
+        #expect(await attach.ingested.count == 2)
+        #expect(result.attachment == RecordingAttacher.fixedInfo && result.attachmentSource == result.attachment)
+    }
+
+    @Test func aSizeThatChangesNothingCommitsOnceAndNamesItTheSource() async throws {
+        let attach = RecordingAttacher()
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let result = try await make(simctl: FakeSimctl(responses: [Self.png]), attach: attach).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent, imageSize: .large))
+        #expect(await attach.ingested.count == 1)
+        #expect(result.attachmentSource == result.attachment && result.attachment != nil)
+        let plain = try await make(simctl: FakeSimctl(responses: [Self.png]), attach: attach).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent))
+        #expect(plain.attachmentSource == nil)
     }
 
     @Test func nonPNGOutputIsRefused() async {

@@ -13,6 +13,10 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
         public var kind: AttachmentKind
         public var size: Int64?
         public var state: ItemState
+        /// The size an image is sent at (#271); nil for files and items from before it.
+        public var imageSize: ImageSizePreset?
+        /// The stored full-size image a daemon-side resize derives from (a simulator screenshot, #271); nil for uploads.
+        public var sourceID: AttachmentID?
 
         public var id: Int { number }
         public var tokenText: String { ComposerAttachments.tokenText(number, kind: kind) }
@@ -71,11 +75,14 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
 
     /// `.full` at `AttachmentLimits.maxPerPrompt` items, `.exhausted` once the numbers ran out (`maxNumber`). `text` is the draft's current
     /// text: `nextNumber` first moves past every token number in it, so a typed `[Image #5]` is never auto-placed later.
-    public mutating func add(name: String, kind: AttachmentKind, size: Int64?, token: UploadToken, text: String = "") -> AddOutcome {
+    public mutating func add(
+        name: String, kind: AttachmentKind, size: Int64?, token: UploadToken, text: String = "", imageSize: ImageSizePreset? = nil
+    ) -> AddOutcome {
         guard items.count < AttachmentLimits.maxPerPrompt else { return .full }
         moveNextNumberPastStrays(in: text)
         guard nextNumber <= Self.maxNumber else { return .exhausted }
-        let item = Item(number: nextNumber, token: token, info: nil, name: name, kind: kind, size: size, state: .uploading(0))
+        let item = Item(number: nextNumber, token: token, info: nil, name: name, kind: kind, size: size, state: .uploading(0),
+                        imageSize: kind == .image ? imageSize : nil)
         nextNumber += 1
         items.append(item)
         return .added(item)
@@ -187,6 +194,46 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
         }
     }
 
+    /// Item `number` is `imageSize` of the stored full image `source` (a simulator screenshot the daemon resized, #271).
+    public mutating func setSource(_ number: Int, _ source: AttachmentID, imageSize: ImageSizePreset) {
+        guard let index = items.firstIndex(where: { $0.number == number }) else { return }
+        items[index].sourceID = source
+        items[index].imageSize = imageSize
+    }
+
+    /// Item `number` has no size to choose (#271): an upload that turned out not to be a resizable image, or one already
+    /// within every preset.
+    public mutating func clearImageSize(_ number: Int) {
+        guard let index = items.firstIndex(where: { $0.number == number }) else { return }
+        items[index].imageSize = nil
+    }
+
+    /// A size change of item `number` started (#271): it uploads (or derives) anew at `preset`, its stored copy no longer
+    /// counts. Returns what it was, for `endResize` to put back on failure.
+    @discardableResult
+    public mutating func beginResize(_ number: Int, to preset: ImageSizePreset) -> Item? {
+        guard let index = items.firstIndex(where: { $0.number == number }) else { return nil }
+        let before = items[index]
+        items[index].imageSize = preset
+        items[index].info = nil
+        items[index].state = .uploading(0)
+        return before
+    }
+
+    /// A daemon-side resize answered: `info` is the item's stored copy now; nil puts `before` back (a failed resize leaves
+    /// the item as it was). Ignored when the item is gone or another size was asked for meanwhile.
+    public mutating func endResize(_ number: Int, preset: ImageSizePreset, info: AttachmentInfo?, before: Item) {
+        guard let index = items.firstIndex(where: { $0.number == number }), items[index].imageSize == preset,
+              items[index].state == .uploading(0) else { return }
+        guard let info else {
+            items[index] = before
+            return
+        }
+        items[index].info = info
+        items[index].size = info.size
+        items[index].state = .ready
+    }
+
     public mutating func markMissing(_ id: AttachmentID) {
         for index in items.indices where items[index].info?.id == id { items[index].state = .missing }
     }
@@ -203,6 +250,8 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
     private struct Stored: Codable {
         var number: Int
         var info: AttachmentInfo
+        var imageSize: ImageSizePreset?
+        var sourceID: AttachmentID?
     }
     private struct LossyStored: Decodable {
         let value: Stored?
@@ -217,7 +266,7 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
             guard (1...Self.maxNumber).contains(entry.number), seen.insert(entry.number).inserted else { return nil }
             return Item(
                 number: entry.number, token: nil, info: entry.info, name: entry.info.name, kind: entry.info.kind,
-                size: entry.info.size, state: .ready)
+                size: entry.info.size, state: .ready, imageSize: entry.imageSize, sourceID: entry.sourceID)
         }
         .prefix(AttachmentLimits.maxPerPrompt).map { $0 }
         let storedNext = (try? container.decodeIfPresent(Int.self, forKey: .nextNumber)) ?? nil
@@ -227,7 +276,7 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         let ready = items.compactMap { item in
-            item.state == .ready ? item.info.map { Stored(number: item.number, info: $0) } : nil
+            item.state == .ready ? item.info.map { Stored(number: item.number, info: $0, imageSize: item.imageSize, sourceID: item.sourceID) } : nil
         }
         try container.encode(ready, forKey: .items)
         try container.encode(nextNumber, forKey: .nextNumber)

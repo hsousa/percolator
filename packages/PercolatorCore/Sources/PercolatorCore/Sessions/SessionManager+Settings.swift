@@ -164,6 +164,13 @@ extension SessionManager {
             // Checked against the provider the project's new sessions get.
             try await validateSettings(settings, provider: project.defaultProvider ?? .claude, project: project)
             return change
+        case .imageSize:
+            guard let raw = value.stringValue else { throw wrongKind() }
+            guard ImageSizePreset(setting: raw) != nil else {
+                let names = ImageSizePreset.allCases.map(\.rawValue).joined(separator: ", ")
+                throw ProtocolError(code: .invalidRequest, message: "An image size is one of \(names), not \(raw)")
+            }
+            return change
         }
     }
 

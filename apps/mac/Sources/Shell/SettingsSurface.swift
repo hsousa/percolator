@@ -260,6 +260,21 @@ private struct AgentDefaultsSection: View {
         } footer: {
             Text("New sessions start with this provider and account. Default uses the host's setting, then \(ProviderDisplay.name(for: info))'s own.")
         }
+        Section {
+            scoped("Image Size", key: .imageSize) {
+                Picker("Image Size", selection: selection(.imageSize, project.settings?.imageSize?.rawValue)) {
+                    Text("Default").tag(String?.none)
+                    ForEach(ImageSizeChoices.all, id: \.preset) { choice in
+                        Text(verbatim: choice.title).tag(String?.some(choice.preset.rawValue))
+                    }
+                }
+                .accessibilityIdentifier("settings-attachments-image-size")
+            }
+        } header: {
+            Text("Attachments")
+        } footer: {
+            Text("The size attached images are sent at in this project. Default uses each Mac's own setting (Settings > General).")
+        }
     }
 
     private var currentSelection: ProviderAccountChoice { ProviderAccountChoices.selection(of: project) }

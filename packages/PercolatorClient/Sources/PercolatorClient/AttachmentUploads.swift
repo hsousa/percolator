@@ -24,6 +24,32 @@ public enum UploadState: Hashable, Sendable {
     case failed(UploadFailure)
 }
 
+/// What an image upload knows about its sizes (#271): the source's, and each preset's that changes it.
+public struct UploadImage: Hashable, Sendable {
+    public struct Size: Hashable, Sendable {
+        public var width: Int
+        public var height: Int
+        /// nil until encoded (the chosen preset before upload, the others once it is done).
+        public var bytes: Int64?
+        public init(width: Int, height: Int, bytes: Int64?) {
+            self.width = width
+            self.height = height
+            self.bytes = bytes
+        }
+    }
+
+    public var original: Size
+    /// Presets that change the image; any other leaves it `original`.
+    public var resized: [ImageSizePreset: Size]
+
+    public init(original: Size, resized: [ImageSizePreset: Size]) {
+        self.original = original
+        self.resized = resized
+    }
+
+    public func size(for preset: ImageSizePreset) -> Size { resized[preset] ?? original }
+}
+
 /// One agent's attachment uploads (`attachment.begin` → chunks → `finish`), owned per host by `AttachmentUploadsRegistry`
 /// so they outlive the composer. The only client code that reads files: the ones the person picked, pasted or dropped.
 @MainActor @Observable
@@ -31,6 +57,11 @@ public final class AttachmentUploads {
     typealias Described = (name: String, mimeType: String, kind: AttachmentKind, size: Int64?)
 
     public private(set) var states: [UploadToken: UploadState] = [:]
+    /// The sizes of each image upload (#271): pixels from its first run's probe, bytes as presets get encoded; absent for
+    /// files and images ImageIO can't read.
+    public private(set) var images: [UploadToken: UploadImage] = [:]
+    /// The size each upload is sent at (`ImageResizer`); `.original` sends the source as it is.
+    public private(set) var presets: [UploadToken: ImageSizePreset] = [:]
     /// Called when an upload becomes `.ready`; the registry wires it to `AttachmentPreviews.noteStored`.
     @ObservationIgnored var onReady: (@MainActor (AttachmentInfo) -> Void)?
     let agentID: AgentID
@@ -38,6 +69,8 @@ public final class AttachmentUploads {
     @ObservationIgnored private let hold: TopicHold
     @ObservationIgnored private var sources: [UploadToken: UploadSource] = [:]
     @ObservationIgnored private var tasks: [UploadToken: Task<Void, Never>] = [:]
+    /// Each token's current run: a run replaced by `resize` writes nothing back.
+    @ObservationIgnored private var runs: [UploadToken: Int] = [:]
     /// The daemon's id of each upload between `begin` and its end, for `cancel`.
     @ObservationIgnored private var uploadIDs: [UploadToken: UInt32] = [:]
     /// `attachment.cancel` requests still unanswered: the topic is held until they are (a remote daemon refuses them without it).
@@ -49,9 +82,11 @@ public final class AttachmentUploads {
         hold = TopicHold(topic)
     }
 
-    public func start(_ source: UploadSource) -> UploadToken {
+    /// Uploads `source`; an image is first resized to `imageSize` (`images` keeps what each preset makes of it).
+    public func start(_ source: UploadSource, imageSize: ImageSizePreset = .original) -> UploadToken {
         let token = UploadToken()
         sources[token] = source
+        presets[token] = imageSize
         run(token)
         return token
     }
@@ -60,6 +95,18 @@ public final class AttachmentUploads {
     public func retry(_ token: UploadToken) {
         guard case .failed? = states[token], sources[token] != nil, tasks[token] == nil else { return }
         run(token)
+    }
+
+    /// Sends the upload again at `preset` from its source (#271): a run in flight is stopped and its daemon upload cancelled.
+    /// False (nothing changes) when the source is gone (a relaunch keeps none).
+    @discardableResult
+    public func resize(_ token: UploadToken, to preset: ImageSizePreset) -> Bool {
+        guard sources[token] != nil else { return false }
+        tasks.removeValue(forKey: token)?.cancel()
+        if let id = uploadIDs.removeValue(forKey: token) { sendCancel(id) }
+        presets[token] = preset
+        run(token)
+        return true
     }
 
     /// Stops the upload, tells the daemon (`attachment.cancel`) and forgets the token. The cancel goes out from a task of
@@ -73,6 +120,9 @@ public final class AttachmentUploads {
     public func forget(_ token: UploadToken) {
         states[token] = nil
         sources[token] = nil
+        images[token] = nil
+        presets[token] = nil
+        runs[token] = nil
     }
 
     public func source(of token: UploadToken) -> UploadSource? { sources[token] }
@@ -91,14 +141,24 @@ public final class AttachmentUploads {
 
     private func run(_ token: UploadToken) {
         guard let source = sources[token] else { return }
+        let run = runs[token, default: 0] + 1
+        runs[token] = run
         states[token] = .uploading(0)
         tasks[token] = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.upload(source, token: token)
+            let outcome = await self.upload(source, token: token, run: run)
+            guard self.runs[token] == run else {
+                // Replaced by `resize` (the new run owns the token) or cancelled (forgotten).
+                await self.leaveIfIdle()
+                return
+            }
             self.tasks[token] = nil
             if self.sources[token] != nil {
                 self.states[token] = outcome
-                if case .ready(let info) = outcome { self.onReady?(info) }
+                if case .ready(let info) = outcome {
+                    self.onReady?(info)
+                    self.measureRest(token)
+                }
             }
             await self.leaveIfIdle()
         }
@@ -108,7 +168,9 @@ public final class AttachmentUploads {
         if tasks.isEmpty, pendingCancels == 0 { await hold.leave() }
     }
 
-    private func upload(_ source: UploadSource, token: UploadToken) async -> UploadState {
+    private func upload(_ original: UploadSource, token: UploadToken, run: Int) async -> UploadState {
+        let source = await prepared(original, token: token, run: run)
+        guard runs[token] == run, !Task.isCancelled else { return .failed(.connectionLost) }
         let described = await Self.describeOffMain(source)
         guard let size = described.size else { return .failed(.unreadable) }
         guard size <= AttachmentLimits.maxFileBytes else { return .failed(.tooLarge) }
@@ -116,19 +178,81 @@ public final class AttachmentUploads {
         defer { reader.close() }
         await hold.join()
         guard let transport = transport() else { return .failed(.connectionLost) }
-        let outcome = await transfer(reader, described: described, size: size, token: token, over: transport)
-        uploadIDs[token] = nil
+        let outcome = await transfer(reader, described: described, size: size, token: token, run: run, over: transport)
+        if runs[token] == run { uploadIDs[token] = nil }
         return outcome
     }
 
+    /// `original` at the token's preset. The first run probes an image (`images`: pixel sizes of every preset from the
+    /// header, no decode); only the chosen preset is encoded, and only when it changes the image. Anything that isn't a
+    /// resizable image goes as it is.
+    private func prepared(_ original: UploadSource, token: UploadToken, run: Int) async -> UploadSource {
+        let preset = presets[token] ?? .original
+        if images[token] == nil {
+            guard let image = await Self.probe(original) else { return original }
+            if runs[token] == run { images[token] = image }
+        }
+        guard images[token]?.resized[preset] != nil, let resized = await ImageResizer.resized(Self.input(original), to: preset) else {
+            return original
+        }
+        if runs[token] == run {
+            images[token]?.resized[preset] = UploadImage.Size(width: resized.width, height: resized.height, bytes: Int64(resized.data.count))
+        }
+        let name = switch original {
+        case .file(let url): url.lastPathComponent
+        case .data(_, let name, _): name
+        }
+        return .data(resized.data, name: ImageResizer.fileName(name, for: resized.mimeType), mimeType: resized.mimeType)
+    }
+
+    /// The bytes of the presets not measured yet (the Size menu's labels), once the upload is done, off the main actor.
+    private func measureRest(_ token: UploadToken) {
+        guard let source = sources[token], let image = images[token] else { return }
+        let missing = image.resized.filter { $0.value.bytes == nil }.map(\.key)
+        guard !missing.isEmpty else { return }
+        Task { [weak self] in
+            let measured = await Self.measure(source, presets: missing)
+            guard let self, self.sources[token] != nil else { return }
+            for (preset, size) in measured where self.images[token]?.resized[preset]?.bytes == nil {
+                self.images[token]?.resized[preset] = size
+            }
+        }
+    }
+
+    nonisolated static func input(_ source: UploadSource) -> ImageInput {
+        switch source {
+        case .file(let url): .file(url)
+        case .data(let data, _, _): .data(data)
+        }
+    }
+
+    /// An image source's pixel size and each preset's that changes it, bytes unknown (nil: not an image ImageIO reads).
+    @concurrent static func probe(_ source: UploadSource) async -> UploadImage? {
+        let described = describe(source)
+        guard described.kind == .image, let size = described.size, let probe = ImageResizer.probe(input(source)) else { return nil }
+        var resized: [ImageSizePreset: UploadImage.Size] = [:]
+        for preset in ImageSizePreset.allCases where probe.resizable {
+            guard let edge = preset.longEdge, edge < max(probe.width, probe.height) else { continue }
+            let fitted = ImageResizer.fitted(width: probe.width, height: probe.height, longEdge: edge)
+            resized[preset] = UploadImage.Size(width: fitted.width, height: fitted.height, bytes: nil)
+        }
+        return UploadImage(original: UploadImage.Size(width: probe.width, height: probe.height, bytes: size), resized: resized)
+    }
+
+    /// `presets` encoded (one decode), as sizes.
+    @concurrent static func measure(_ source: UploadSource, presets: [ImageSizePreset]) async -> [ImageSizePreset: UploadImage.Size] {
+        ImageResizer.resizeAll(input(source), presets: presets)
+            .mapValues { UploadImage.Size(width: $0.width, height: $0.height, bytes: Int64($0.data.count)) }
+    }
+
     private func transfer(
-        _ reader: SourceReader, described: Described, size: Int64, token: UploadToken, over transport: any AttachmentTransport
+        _ reader: SourceReader, described: Described, size: Int64, token: UploadToken, run: Int, over transport: any AttachmentTransport
     ) async -> UploadState {
         do {
             try Task.checkCancellation()
             let id = try await begin(transport, name: described.name, mimeType: described.mimeType, size: size)
             if Task.isCancelled {
-                // `cancel` ran before the id was known.
+                // `cancel` (or `resize`, which cancels this run) ran before the id was known.
                 sendCancel(id, over: transport)
                 return .failed(.connectionLost)
             }
@@ -139,7 +263,7 @@ public final class AttachmentUploads {
                 let bytes = try await readChunk(reader, at: offset, length: min(Int64(AttachmentLimits.chunkBytes), size - offset))
                 try await transport.sendAttachmentChunk(UploadChunk(uploadID: id, offset: UInt64(offset), bytes: bytes))
                 offset += Int64(bytes.count)
-                if sources[token] != nil { states[token] = .uploading(Double(offset) / Double(max(size, 1))) }
+                if sources[token] != nil, runs[token] == run { states[token] = .uploading(Double(offset) / Double(max(size, 1))) }
             }
             try Task.checkCancellation()
             return .ready(try await transport.finishAttachment(id))
@@ -148,7 +272,7 @@ public final class AttachmentUploads {
         } catch let error as ProtocolError {
             return .failed(error.code == .attachmentTooLarge ? .tooLarge : .refused(error.message))
         } catch is ReadFailure {
-            if let id = uploadIDs[token] { sendCancel(id, over: transport) }
+            if runs[token] == run, let id = uploadIDs[token] { sendCancel(id, over: transport) }
             return .failed(.unreadable)
         } catch {
             // Anything else from the transport is the link (the daemon discards a cut upload with its connection).

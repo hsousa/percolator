@@ -373,6 +373,7 @@ import PercolatorProtocol
             .attachmentFinish(AttachmentUploadTarget(uploadID: 1)),
             .attachmentCancel(AttachmentUploadTarget(uploadID: 1)),
             .attachmentRead(AttachmentReadParams(agentID: agent, id: AttachmentID(hashing: Data()))),
+            .attachmentDerive(AttachmentDeriveParams(agentID: agent, id: AttachmentID(hashing: Data()), imageSize: .small)),
             .portsSubscribe(SessionTarget(sessionID: session)),
             .portsUnsubscribe(SessionTarget(sessionID: session)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
@@ -415,7 +416,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 130
+    static let kindCount = 131
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -576,6 +577,7 @@ import PercolatorProtocol
         case .browserSitesClear: 127
         case .simulatorScreenshotRead: 128
         case .layoutReveal: 129
+        case .attachmentDerive: 130
         }
     }
 }

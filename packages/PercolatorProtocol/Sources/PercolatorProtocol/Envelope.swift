@@ -40,7 +40,7 @@ public enum Request: Sendable, Equatable {
     case sessionMarkSeen(SessionTarget)
     /// `browser.open`: open (or reuse) a browser tab in a session; answered `.browserTab`. Added in 46 (#255).
     case browserOpen(BrowserOpenParams)
-    /// `browser.setAppearance`: set or clear (nil = follow the system) the tab page's light/dark override; answered `.accepted`. Added in 79.
+    /// `browser.setAppearance`: set or clear (nil = follow the system) the tab page's light/dark override; answered `.accepted`. Added in 82.
     case browserSetAppearance(BrowserSetAppearanceParams)
     /// Browser host tab requests (#319), added in 69. Each names its tab; `browser.geometry` answers `.browserViewport`,
     /// the rest `.accepted`. Gated like `simulator.*` (remote: the tab's session topic).
@@ -91,6 +91,8 @@ public enum Request: Sendable, Equatable {
     case attachmentCancel(AttachmentUploadTarget)
     /// `attachment.read`: a stored attachment's bytes; answered `.attachmentData`. Added in 53 (#130).
     case attachmentRead(AttachmentReadParams)
+    /// `attachment.derive`: a stored image resized to a preset, stored beside it; answered `.attachment`. Added in 82 (#271).
+    case attachmentDerive(AttachmentDeriveParams)
     case taskOutput(TaskOutputParams)
     case taskStop(TaskStopParams)
     case terminalOpen(TerminalOpenParams)
@@ -250,6 +252,7 @@ public enum Request: Sendable, Equatable {
         case .attachmentFinish: "attachment.finish"
         case .attachmentCancel: "attachment.cancel"
         case .attachmentRead: "attachment.read"
+        case .attachmentDerive: "attachment.derive"
         case .taskOutput: "task.output"
         case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
@@ -382,6 +385,7 @@ public enum Request: Sendable, Equatable {
         case .attachmentBegin(let params): try container.encode(params, forKey: key)
         case .attachmentFinish(let params), .attachmentCancel(let params): try container.encode(params, forKey: key)
         case .attachmentRead(let params): try container.encode(params, forKey: key)
+        case .attachmentDerive(let params): try container.encode(params, forKey: key)
         case .taskOutput(let params): try container.encode(params, forKey: key)
         case .taskStop(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
@@ -501,6 +505,7 @@ public enum Request: Sendable, Equatable {
         case "attachment.finish": .attachmentFinish(try container.decode(AttachmentUploadTarget.self, forKey: key))
         case "attachment.cancel": .attachmentCancel(try container.decode(AttachmentUploadTarget.self, forKey: key))
         case "attachment.read": .attachmentRead(try container.decode(AttachmentReadParams.self, forKey: key))
+        case "attachment.derive": .attachmentDerive(try container.decode(AttachmentDeriveParams.self, forKey: key))
         case "task.output": .taskOutput(try container.decode(TaskOutputParams.self, forKey: key))
         case "task.stop": .taskStop(try container.decode(TaskStopParams.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))

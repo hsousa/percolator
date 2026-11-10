@@ -285,7 +285,13 @@ struct Composer: View {
                 AttachmentStrip(
                     agent: session.agentID, attachments: attachments, text: text, previews: input.previews,
                     source: { item in item.token.flatMap { input.draft.uploads.source(of: $0) } },
-                    onClick: clickAttachment, onRemove: removeAttachment, onMissing: markMissing)
+                    sizeMenu: { item in
+                        AttachmentSizeMenu.make(
+                            item: item, image: item.token.flatMap { input.draft.uploads.images[$0] },
+                            canResize: input.draft.canResize(item.number))
+                    },
+                    onClick: clickAttachment, onRemove: removeAttachment, onMissing: markMissing,
+                    onResize: { number, preset in input.draft.resize(number, to: preset) })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
             HStack(alignment: .bottom, spacing: Spacing.m) {

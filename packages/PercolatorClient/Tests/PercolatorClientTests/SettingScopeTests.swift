@@ -126,7 +126,7 @@ struct SettingScopeTests {
         let expected: [ProjectSettingKey: String] = [
             .tint: "settings-scope-appearance-tint", .icon: "settings-scope-appearance-icon",
             .model: "settings-scope-agent-model", .effort: "settings-scope-agent-effort",
-            .permissionMode: "settings-scope-agent-permissionMode",
+            .permissionMode: "settings-scope-agent-permissionMode", .imageSize: "settings-scope-attachments-imageSize",
         ]
         #expect(expected.count == ProjectSettingKey.allCases.count)
         for key in ProjectSettingKey.allCases {

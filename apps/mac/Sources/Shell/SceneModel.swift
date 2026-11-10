@@ -182,19 +182,19 @@ final class SceneModel {
         if let draft = composerDrafts[agent] { return draft }
         let draft = make()
         composerDrafts[agent] = draft
-        for info in pendingStored.removeValue(forKey: agent) ?? [] { draft.attachStored(info) }
+        for stored in pendingStored.removeValue(forKey: agent) ?? [] { draft.attachStored(stored) }
         return draft
     }
 
     /// Screenshots attached from a simulator tab (#290) for drafts this window hasn't made yet.
-    @ObservationIgnored private var pendingStored: [AgentID: [AttachmentInfo]] = [:]
+    @ObservationIgnored private var pendingStored: [AgentID: [StoredAttachment]] = [:]
 
     /// Adds a stored attachment to `agent`'s draft in this window; a draft not made yet takes it when it is made. The
     /// draft's refusal (strip full, numbers exhausted) comes back; a pending one can't refuse yet.
     @discardableResult
-    func attachToComposer(_ info: AttachmentInfo, agent: AgentID) -> String? {
-        if let draft = composerDrafts[agent] { return draft.attachStored(info) }
-        pendingStored[agent, default: []].append(info)
+    func attachToComposer(_ stored: StoredAttachment, agent: AgentID) -> String? {
+        if let draft = composerDrafts[agent] { return draft.attachStored(stored) }
+        pendingStored[agent, default: []].append(stored)
         return nil
     }
 

@@ -161,6 +161,14 @@ public struct XcslotConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case shims }
 }
 
+/// `attachments`: how attached images are sent (#271). `imageSize` is an `ImageSizePreset` raw value; clients read it from
+/// `Project.settings` and resize before upload (an unknown value is no override).
+public struct AttachmentsConfig: Codable, Sendable, Equatable {
+    public var imageSize: String?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case imageSize }
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -175,9 +183,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var remote: RemoteConfig?
     public var linkPreviews: LinkPreviewsConfig?
     public var xcslot: XcslotConfig?
+    public var attachments: AttachmentsConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot
+        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -305,7 +314,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 generic: overlay.linkPreviews?.generic ?? linkPreviews?.generic,
                 ghBinaryPath: overlay.linkPreviews?.ghBinaryPath ?? linkPreviews?.ghBinaryPath
             ),
-            xcslot: XcslotConfig(shims: overlay.xcslot?.shims ?? xcslot?.shims)
+            xcslot: XcslotConfig(shims: overlay.xcslot?.shims ?? xcslot?.shims),
+            attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize)
         )
     }
 }
@@ -315,7 +325,8 @@ extension PercolatorConfig {
     init(userSettings: ProjectUserSettings) {
         self.init(
             agent: AgentConfig(model: userSettings.model, effort: userSettings.effort, permissionMode: userSettings.permissionMode),
-            appearance: AppearanceConfig(tint: userSettings.tint, icon: userSettings.icon)
+            appearance: AppearanceConfig(tint: userSettings.tint, icon: userSettings.icon),
+            attachments: userSettings.imageSize.map { AttachmentsConfig(imageSize: $0) }
         )
     }
 

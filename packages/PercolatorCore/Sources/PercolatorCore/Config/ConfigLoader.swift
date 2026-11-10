@@ -192,7 +192,13 @@ public struct ConfigLoader: Sendable {
         do {
             let decoder = JSONDecoder()
             decoder.allowsJSON5 = true
-            let config = try decoder.decode(PercolatorConfig.self, from: data)
+            var config = try decoder.decode(PercolatorConfig.self, from: data)
+            if let size = config.attachments?.imageSize, ImageSizePreset(setting: size) == nil {
+                // #271: a name that isn't a preset would read as no override; say so and drop it from this layer.
+                let names = ImageSizePreset.allCases.map(\.rawValue).joined(separator: ", ")
+                issues.append(ConfigIssue(file: url.path, message: #""attachments.imageSize" "\#(size)" isn't one of \#(names); ignored"#))
+                config.attachments?.imageSize = nil
+            }
             if let object = try JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any] {
                 // `AppearanceConfig` reads an icon it can't decode as none; say so (and not its keys again).
                 let rawIcon = (object["appearance"] as? [String: Any])?["icon"]

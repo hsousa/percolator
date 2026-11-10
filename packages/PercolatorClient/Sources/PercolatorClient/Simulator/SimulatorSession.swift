@@ -210,9 +210,11 @@ public final class SimulatorSession {
             sessionID: params.sessionID, udid: params.udid, setting: setting, value: value)))
     }
 
-    public func screenshot(attachTo agent: AgentID?) async throws -> SimulatorScreenshot {
+    /// `imageSize` (with `agent`, #271): the attachment is the capture at that size, `attachmentSource` the full capture.
+    public func screenshot(attachTo agent: AgentID?, imageSize: ImageSizePreset? = nil) async throws -> SimulatorScreenshot {
         let params = try params
-        let request = Request.simulatorScreenshot(SimulatorScreenshotParams(sessionID: params.sessionID, udid: params.udid, attachTo: agent))
+        let request = Request.simulatorScreenshot(SimulatorScreenshotParams(
+            sessionID: params.sessionID, udid: params.udid, attachTo: agent, imageSize: agent == nil ? nil : imageSize))
         guard case .simulatorScreenshot(let shot) = try await send(request) else { throw ClientError.unexpectedResponse }
         return shot
     }

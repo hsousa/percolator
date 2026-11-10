@@ -127,6 +127,17 @@ import Testing
         #expect(issues.map(\.message) == [#""appearance.icon" isn't a symbol or image icon; ignored"#])
     }
 
+    /// #271: an image size that isn't a preset name is reported and dropped from its layer; a valid one is silent.
+    @Test func anUnknownImageSizeIsReportedAndIgnored() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"attachments": {"imageSize": "Large"}}"#, to: f.global)
+        let (_, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(issues.map(\.message) == [#""attachments.imageSize" "Large" isn't one of original, large, medium, small; ignored"#])
+        try f.write(#"{"attachments": {"imageSize": "small"}}"#, to: f.global)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).issues.isEmpty)
+    }
+
     // MARK: Drift guard
 
     /// Every field set, every map and list non-empty (`populatedConfigSetsEveryField` checks).
@@ -151,7 +162,8 @@ import Testing
         codex: CodexConfig(binaryPath: "/x", allowUntestedVersion: true),
         remote: RemoteConfig(enabled: true, bind: ["127.0.0.1"], port: 7000, invitationOnly: true),
         linkPreviews: LinkPreviewsConfig(generic: true, ghBinaryPath: "/gh"),
-        xcslot: XcslotConfig(shims: true)
+        xcslot: XcslotConfig(shims: true),
+        attachments: AttachmentsConfig(imageSize: "medium")
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

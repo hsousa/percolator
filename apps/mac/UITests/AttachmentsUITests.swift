@@ -339,6 +339,43 @@ final class AttachmentsUITests: PercolatorUITestCase {
         XCTAssertTrue(fieldText().contains("[Image #1]"), "field: \(fieldText())")
     }
 
+    /// A 3000x2000 PNG in the daemon's home: larger than every preset (#271).
+    private func largeFixtureImage() throws -> URL {
+        let url = daemon.home.appending(path: "large.png")
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 3000, pixelsHigh: 2000, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.systemTeal.setFill()
+        NSRect(x: 0, y: 0, width: 3000, height: 2000).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        return url
+    }
+
+    /// #271: the tile's context menu Size ▸ re-sends the image at another size; the token and placement stay.
+    func testTheSizeMenuResendsTheImageAtTheChosenSize() async throws {
+        try await start(attaching: try largeFixtureImage())
+        attachViaMenu()
+        waitForState(1, "placed")
+        let total = element("attachment-total")
+        let before = (total.value as? String) ?? total.label
+        element("attachment-1").rightClick()
+        let size = app.menuItems["Size"].firstMatch
+        XCTAssertTrue(size.waitForExistence(timeout: 5))
+        size.hover()
+        let original = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Original — 3000 × 2000'")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5), "Size menu items: \(app.menuItems.allElementsBoundByIndex.map(\.title))")
+        let small = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Small — 1024 × 683'")).firstMatch
+        XCTAssertTrue(small.exists)
+        small.click()
+        waitForState(1, "placed")
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: total)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 20), .completed, "total stayed \(before)")
+        XCTAssertTrue(fieldText().contains("[Image #1]"), "field: \(fieldText())")
+    }
+
     func testRemovingAnItemDeletesItsToken() async throws {
         try await start()
         attachViaMenu()

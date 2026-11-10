@@ -8,6 +8,8 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     case model = "agent.model"
     case effort = "agent.effort"
     case permissionMode = "agent.permissionMode"
+    /// An `ImageSizePreset` raw value: the project's size for attached images, over each client's own. Added in 82 (#271).
+    case imageSize = "attachments.imageSize"
 }
 
 extension ProjectSettingKey: CodingKeyRepresentable {
@@ -321,6 +323,9 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
 
     public var effectiveTint: String? { self[.tint].effective?.stringValue }
 
+    /// The project's image size override (#271); nil when unset or not a preset name.
+    public var imageSize: ImageSizePreset? { ImageSizePreset(setting: self[.imageSize].effective?.stringValue) }
+
     private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked, resolvedIcon }
 
     private struct EntryKey: CodingKey {
@@ -366,8 +371,14 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
     public var model: String?
     public var effort: String?
     public var permissionMode: String?
+    /// Added in 82 (#271).
+    public var imageSize: String?
 
-    public init(tint: String? = nil, icon: ProjectIcon? = nil, model: String? = nil, effort: String? = nil, permissionMode: String? = nil) {
+    public init(
+        tint: String? = nil, icon: ProjectIcon? = nil, model: String? = nil, effort: String? = nil, permissionMode: String? = nil,
+        imageSize: String? = nil
+    ) {
+        self.imageSize = imageSize
         self.tint = tint
         self.icon = icon
         self.model = model
@@ -384,6 +395,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .model: model.map { .string($0) }
             case .effort: effort.map { .string($0) }
             case .permissionMode: permissionMode.map { .string($0) }
+            case .imageSize: imageSize.map { .string($0) }
             }
         }
         set {
@@ -398,14 +410,15 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .model: model = string
             case .effort: effort = string
             case .permissionMode: permissionMode = string
+            case .imageSize: imageSize = string
             case .icon: break
             }
         }
     }
 
-    public var isEmpty: Bool { tint == nil && icon == nil && model == nil && effort == nil && permissionMode == nil }
+    public var isEmpty: Bool { tint == nil && icon == nil && model == nil && effort == nil && permissionMode == nil && imageSize == nil }
 
-    private enum CodingKeys: String, CodingKey { case tint, icon, model, effort, permissionMode }
+    private enum CodingKeys: String, CodingKey { case tint, icon, model, effort, permissionMode, imageSize }
 
     /// Tolerant per field for the icon: a shape this peer doesn't know (including the withdrawn `{"automatic": true}`
     /// and its `iconAutomatic` marker, which is ignored) reads as no icon, the rest still decodes (#133).
@@ -416,6 +429,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
         model = try container.decodeIfPresent(String.self, forKey: .model)
         effort = try container.decodeIfPresent(String.self, forKey: .effort)
         permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode)
+        imageSize = (try? container.decodeIfPresent(String.self, forKey: .imageSize)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -425,6 +439,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(model, forKey: .model)
         try container.encodeIfPresent(effort, forKey: .effort)
         try container.encodeIfPresent(permissionMode, forKey: .permissionMode)
+        try container.encodeIfPresent(imageSize, forKey: .imageSize)
     }
 }
 

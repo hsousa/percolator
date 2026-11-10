@@ -23,15 +23,23 @@ public final class ComposerDraft {
         public var persistText: @MainActor (String) -> Void
         /// What the host keeps of the attachments changed (`Persisted`: ready items and numbering, not upload progress).
         public var persistAttachments: @MainActor (ComposerAttachments) -> Void
+        /// The size a new image is sent at (#271: the project's, else the client's).
+        public var imageSize: @MainActor () -> ImageSizePreset
+        /// `attachment.derive` for the agent (#271): a stored full image at another size; nil: stored items can't be resized.
+        public var derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)?
 
         public init(
             send: @escaping @MainActor (String, [PromptAttachment]) async -> SendOutcome,
             persistText: @escaping @MainActor (String) -> Void,
-            persistAttachments: @escaping @MainActor (ComposerAttachments) -> Void
+            persistAttachments: @escaping @MainActor (ComposerAttachments) -> Void,
+            imageSize: @escaping @MainActor () -> ImageSizePreset = { .original },
+            derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)? = nil
         ) {
             self.send = send
             self.persistText = persistText
             self.persistAttachments = persistAttachments
+            self.imageSize = imageSize
+            self.derive = derive
         }
     }
 
@@ -41,6 +49,8 @@ public final class ComposerDraft {
         struct Entry: Equatable {
             var number: Int
             var info: AttachmentInfo
+            var imageSize: ImageSizePreset?
+            var sourceID: AttachmentID?
         }
 
         var items: [Entry]
@@ -48,7 +58,8 @@ public final class ComposerDraft {
 
         init(_ attachments: ComposerAttachments) {
             items = attachments.items.compactMap { item in
-                item.state == .ready ? item.info.map { Entry(number: item.number, info: $0) } : nil
+                item.state == .ready
+                    ? item.info.map { Entry(number: item.number, info: $0, imageSize: item.imageSize, sourceID: item.sourceID) } : nil
             }
             nextNumber = attachments.nextNumber
         }
@@ -66,6 +77,8 @@ public final class ComposerDraft {
 
     @ObservationIgnored private let hooks: Hooks
     @ObservationIgnored private var persisted: Persisted
+    /// Stored items being derived (#271): each as it last settled, what a failed derive puts back.
+    @ObservationIgnored private var settledBeforeResize: [Int: ComposerAttachments.Item] = [:]
     /// Follows `uploads.states`; cancelled when the draft goes (`deinit`), so a dropped draft leaves no task behind.
     @ObservationIgnored private(set) var watch: Task<Void, Never>?
 
@@ -97,6 +110,11 @@ public final class ComposerDraft {
     func apply(_ states: [UploadToken: UploadState]) {
         var next = attachments
         next.apply(states)
+        // #271: an upload with nothing to resize (not a still ImageIO reads, or within every preset) offers no size.
+        for item in next.items where item.imageSize != nil && item.state == .ready {
+            guard let token = item.token, uploads.source(of: token) != nil else { continue }
+            if uploads.images[token]?.resized.isEmpty ?? true { next.clearImageSize(item.number) }
+        }
         guard next != attachments else { return }
         attachments = next
         changed()
@@ -116,9 +134,10 @@ public final class ComposerDraft {
         -> ComposerAttachmentFlow.Attached {
         pendingSend = nil
         let uploads = uploads
+        let size = hooks.imageSize()
         let result = ComposerAttachmentFlow.attach(
-            sources, to: &attachments, text: current, selection: selection,
-            start: { uploads.start($0) }, cancel: { uploads.cancel($0) })
+            sources, to: &attachments, text: current, selection: selection, imageSize: size,
+            start: { uploads.start($0, imageSize: size) }, cancel: { uploads.cancel($0) })
         text = result.text
         apply(uploads.states)
         changed()
@@ -133,6 +152,42 @@ public final class ComposerDraft {
         text = result
         changed()
         return result
+    }
+
+    /// Whether item `number`'s size can change (#271): an image upload whose source this run still has, or a stored image
+    /// with a full-size source the daemon resizes. Items restored after a relaunch or from a queued message can't.
+    public func canResize(_ number: Int) -> Bool {
+        guard let item = attachments.item(number), item.kind == .image, item.imageSize != nil else { return false }
+        if let token = item.token { return uploads.source(of: token) != nil }
+        return item.sourceID != nil && hooks.derive != nil
+    }
+
+    /// The strip's Size menu (#271): an upload is sent again from its source at `preset`; a stored image is derived by the
+    /// daemon from its full source (a failure puts the item back as it was). Cancels a kept press like any edit.
+    public func resize(_ number: Int, to preset: ImageSizePreset) {
+        guard canResize(number), let item = attachments.item(number), item.imageSize != preset else { return }
+        pendingSend = nil
+        if let token = item.token {
+            attachments.beginResize(number, to: preset)
+            uploads.resize(token, to: preset)
+            apply(uploads.states)
+            changed()
+            return
+        }
+        guard let source = item.sourceID, let derive = hooks.derive, let began = attachments.beginResize(number, to: preset) else { return }
+        // A pick while another derive runs: a failure goes back to the item as it last settled, not the half-done one.
+        let before = settledBeforeResize[number] ?? began
+        settledBeforeResize[number] = before
+        changed()
+        Task { [weak self] in
+            let info = try? await derive(source, preset)
+            guard let self else { return }
+            guard self.attachments.item(number)?.imageSize == preset else { return } // a later pick owns the item
+            self.settledBeforeResize[number] = nil
+            self.attachments.endResize(number, preset: preset, info: info, before: before)
+            self.changed()
+            self.resolvePending()
+        }
     }
 
     func markMissing(_ id: AttachmentID) {
@@ -151,14 +206,20 @@ public final class ComposerDraft {
     }
 
     /// A stored attachment (a simulator screenshot the daemon committed, #290) joins the strip as a ready item, its token
-    /// after the text (one space). The host's stored text follows (`persistText`: no composer may be on screen). The
+    /// after the text (one space). `source`/`imageSize` (#271): the full capture it was resized from, for the Size menu. The host's stored text follows (`persistText`: no composer may be on screen). The
     /// notice says why it didn't (strip full, numbers exhausted); then nothing changes (a kept press stays kept).
     @discardableResult
-    public func attachStored(_ info: AttachmentInfo) -> String? {
+    public func attachStored(_ stored: StoredAttachment) -> String? {
+        attachStored(stored.info, source: stored.source, imageSize: stored.imageSize)
+    }
+
+    @discardableResult
+    public func attachStored(_ info: AttachmentInfo, source: AttachmentID? = nil, imageSize: ImageSizePreset? = nil) -> String? {
         var next = attachments
         let taken = [PromptAttachment(number: 1, id: info.id, info: info)]
         let restored = next.restore(taken, text: ComposerAttachments.tokenText(1, kind: info.kind), currentText: text)
         if let notice = ComposerAttachmentFlow.skippedNotice(restored.skipped) { return notice }
+        if let source, let imageSize, let number = next.items.last?.number { next.setSource(number, source, imageSize: imageSize) }
         pendingSend = nil
         attachments = next
         let separator = ComposerState.isEmpty(text) || text.last?.isWhitespace == true ? "" : " "
@@ -224,5 +285,19 @@ public final class ComposerDraft {
         guard now != persisted else { return }
         persisted = now
         hooks.persistAttachments(attachments)
+    }
+}
+
+/// A stored attachment joining a draft (#290): a simulator screenshot the daemon committed, with the full capture it was
+/// resized from when it was (#271, `source`/`imageSize`: the Size menu derives other sizes from it).
+public struct StoredAttachment: Hashable, Sendable {
+    public var info: AttachmentInfo
+    public var source: AttachmentID?
+    public var imageSize: ImageSizePreset?
+
+    public init(info: AttachmentInfo, source: AttachmentID? = nil, imageSize: ImageSizePreset? = nil) {
+        self.info = info
+        self.source = source
+        self.imageSize = imageSize
     }
 }

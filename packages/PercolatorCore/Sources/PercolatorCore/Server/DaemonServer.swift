@@ -791,12 +791,8 @@ public final class DaemonServer: @unchecked Sendable {
                         uploads.cancel(target.uploadID)
                         try await send(.accepted, id: id, on: connection)
                         continue
-                    case .attachmentRead(let params):
-                        if let refusal = await Self.readRefusal(params, attachments: attachments, kind: kind, topics: topics) {
-                            try await send(.failure(refusal), id: id, on: connection)
-                            continue
-                        }
-                        attachmentWork = Self.reading(params, attachments)
+                    case .attachmentRead, .attachmentDerive:
+                        attachmentWork = await Self.storeWork(request, attachments: attachments, kind: kind, topics: topics)
                     case .simulatorSubscribe, .simulatorUnsubscribe:
                         // Before the `simulator.` gate below: answered here with its own topic check (`followSimulatorRequest`).
                         try await followSimulatorRequest(request, id: id, served: served, topics: topics, streams: &simulatorStreams, on: connection)

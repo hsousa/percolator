@@ -77,8 +77,11 @@ public struct SimulatorScreenshotParams: Codable, Hashable, Sendable {
     public var udid: String
     /// When set, the daemon also commits the PNG to this agent's attachment store.
     public var attachTo: AgentID?
-    public init(sessionID: SessionID, udid: String, attachTo: AgentID?) {
-        self.sessionID = sessionID; self.udid = udid; self.attachTo = attachTo
+    /// With `attachTo`: the attachment is the capture at this size (`ImageResizer`), the full capture is committed too
+    /// (`SimulatorScreenshot.attachmentSource`). nil = the full capture only (older clients). Added in 82 (#271).
+    public var imageSize: ImageSizePreset?
+    public init(sessionID: SessionID, udid: String, attachTo: AgentID?, imageSize: ImageSizePreset? = nil) {
+        self.sessionID = sessionID; self.udid = udid; self.attachTo = attachTo; self.imageSize = imageSize
     }
 }
 
@@ -92,19 +95,28 @@ public struct SimulatorScreenshot: Codable, Hashable, Sendable {
     /// Set only when `png` is a downscaled copy: the full-resolution capture, read with `simulator.screenshot.read`. Added in 77 (#312).
     public var full: SimulatorFullCapture?
 
-    public init(png: Data, attachmentID: AttachmentID?, attachment: AttachmentInfo? = nil, full: SimulatorFullCapture? = nil) {
+    /// Set when the request asked for an `imageSize`: the full capture, committed too (what `attachment.derive` resizes
+    /// from; `attachment` itself when the size left the capture as it is). Added in 82 (#271).
+    public var attachmentSource: AttachmentInfo?
+
+    public init(
+        png: Data, attachmentID: AttachmentID?, attachment: AttachmentInfo? = nil, full: SimulatorFullCapture? = nil,
+        attachmentSource: AttachmentInfo? = nil
+    ) {
         self.png = png; self.attachmentID = attachmentID; self.attachment = attachment; self.full = full
+        self.attachmentSource = attachmentSource
     }
 
-    private enum CodingKeys: String, CodingKey { case png, attachmentID, attachment, full }
+    private enum CodingKeys: String, CodingKey { case png, attachmentID, attachment, full, attachmentSource }
 
-    /// Tolerant: a missing or malformed `attachment` or `full` decodes as nil.
+    /// Tolerant: a missing or malformed `attachment`, `full` or `attachmentSource` decodes as nil.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         png = try container.decode(Data.self, forKey: .png)
         attachmentID = try container.decodeIfPresent(AttachmentID.self, forKey: .attachmentID)
         attachment = (try? container.decodeIfPresent(AttachmentInfo.self, forKey: .attachment)) ?? nil
         full = (try? container.decodeIfPresent(SimulatorFullCapture.self, forKey: .full)) ?? nil
+        attachmentSource = (try? container.decodeIfPresent(AttachmentInfo.self, forKey: .attachmentSource)) ?? nil
     }
 }
 

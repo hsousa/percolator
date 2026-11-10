@@ -19,13 +19,13 @@ import Testing
     @Test func anExistingDraftTakesTheAttachmentAtOnce() {
         let scene = SceneModel()
         let made = scene.composerDraft(for: Self.agent, make: draft)
-        scene.attachToComposer(Self.info, agent: Self.agent)
+        scene.attachToComposer(StoredAttachment(info: Self.info), agent: Self.agent)
         #expect(made.attachments.items.map(\.info) == [Self.info])
     }
 
     @Test func aDraftMadeLaterTakesThePendingAttachment() {
         let scene = SceneModel()
-        scene.attachToComposer(Self.info, agent: Self.agent)
+        scene.attachToComposer(StoredAttachment(info: Self.info), agent: Self.agent)
         let made = scene.composerDraft(for: Self.agent, make: draft)
         #expect(made.attachments.items.map(\.info) == [Self.info])
         #expect(scene.composerDraft(for: Self.agent, make: draft).attachments.items.count == 1)   // not applied twice
@@ -36,7 +36,7 @@ import Testing
     @Test func aPendingAttachmentArrivesPlacedInTheDraftText() {
         let scene = SceneModel()
         scene.setDraft("look", for: Self.agent)
-        scene.attachToComposer(Self.info, agent: Self.agent)
+        scene.attachToComposer(StoredAttachment(info: Self.info), agent: Self.agent)
         // As `ComposerDraftHost.make`: the stored text, and its text hook writing back to the window's state.
         let made = scene.composerDraft(for: Self.agent) {
             ComposerDraft(text: scene.state.draft(for: Self.agent), attachments: ComposerAttachments(),
@@ -60,7 +60,7 @@ import Testing
 
     @Test func aPendingAttachmentGoesWithItsAgent() {
         let scene = SceneModel()
-        scene.attachToComposer(Self.info, agent: Self.agent)
+        scene.attachToComposer(StoredAttachment(info: Self.info), agent: Self.agent)
         scene.projectsChanged([], sessions: [])
         #expect(scene.composerDraft(for: Self.agent, make: draft).attachments.items.isEmpty)
     }

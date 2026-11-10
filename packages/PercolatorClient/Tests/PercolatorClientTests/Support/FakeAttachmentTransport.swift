@@ -10,12 +10,16 @@ final class FakeAttachmentTransport: AttachmentTransport {
         var finishes: [UInt32] = []
         var cancels: [UInt32] = []
         var reads: [AttachmentID] = []
+        var derives: [AttachmentDeriveParams] = []
     }
     let recorded = Mutex(Recorded())
     let beginErrors = Mutex<[any Error]>([])
     let chunkError = Mutex<(any Error)?>(nil)
     let finishResult = Mutex<Result<AttachmentInfo, any Error>?>(nil)
     let readResults = Mutex<[AttachmentID: Result<AttachmentData, any Error>]>([:])
+    /// Answers per (source id, preset); unset → `attachmentNotFound`.
+    let deriveResults = Mutex<[String: Result<AttachmentInfo, any Error>]>([:])
+    let holdDerives = Mutex(false)
     let holdChunks = Mutex(false)
     let holdCancels = Mutex(false)
     private let nextID = Mutex<UInt32>(1)
@@ -53,6 +57,18 @@ final class FakeAttachmentTransport: AttachmentTransport {
         try Task.checkCancellation() // like DaemonClient.request: a cancelled task is refused
         recorded.withLock { $0.reads.append(id) }
         guard let result = readResults.withLock({ $0[id] }) else { throw ProtocolError(code: .attachmentNotFound, message: "No attachment \(id.rawValue)") }
+        return try result.get()
+    }
+
+    static func deriveKey(_ id: AttachmentID, _ preset: ImageSizePreset) -> String { "\(id.rawValue)/\(preset.rawValue)" }
+
+    func deriveAttachment(agent: AgentID, id: AttachmentID, imageSize: ImageSizePreset) async throws -> AttachmentInfo {
+        try Task.checkCancellation()
+        recorded.withLock { $0.derives.append(AttachmentDeriveParams(agentID: agent, id: id, imageSize: imageSize)) }
+        while holdDerives.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
+        guard let result = deriveResults.withLock({ $0[Self.deriveKey(id, imageSize)] }) else {
+            throw ProtocolError(code: .attachmentNotFound, message: "No attachment \(id.rawValue)")
+        }
         return try result.get()
     }
 }

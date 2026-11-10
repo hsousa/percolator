@@ -54,8 +54,8 @@ private actor Gate {
     func set(_ setting: SimulatorSetting, value: String) async throws { try record("set \(setting.rawValue) \(value)") }
     func recover() async throws { try record("recover") }
 
-    func screenshot(attachTo agent: AgentID?) async throws -> SimulatorScreenshot {
-        try record("screenshot \(agent?.description ?? "nil")")
+    func screenshot(attachTo agent: AgentID?, imageSize: ImageSizePreset?) async throws -> SimulatorScreenshot {
+        try record("screenshot \(agent?.description ?? "nil")" + (imageSize.map { " \($0.rawValue)" } ?? ""))
         guard agent != nil else { return shot }
         await attachGate?.wait()
         return attachedShot ?? shot
@@ -94,6 +94,7 @@ private actor Gate {
     private struct Recorded {
         var devices: [String] = []
         var attached: [(AttachmentInfo, AgentID)] = []
+        var stored: [StoredAttachment] = []
         var reports: [String] = []
     }
 
@@ -101,6 +102,7 @@ private actor Gate {
         var value = Recorded()
         var coreAgent: AgentID? = AgentID(host: HostID(rawValue: "h"), local: "a")
         var attachNotice: String?
+        var imageSize: ImageSizePreset?
     }
 
     private func controller(
@@ -112,10 +114,12 @@ private actor Gate {
         let hooks = SimulatorTabController.Hooks(
             setDevice: { box.value.devices.append($0) },
             coreAgent: { box.coreAgent },
-            attach: { info, agent in
-                box.value.attached.append((info, agent))
+            attach: { stored, agent in
+                box.value.attached.append((stored.info, agent))
+                box.value.stored.append(stored)
                 return box.attachNotice
             },
+            imageSize: { _ in box.imageSize },
             report: { box.value.reports.append($0) }
         )
         return SimulatorTabController(
@@ -344,6 +348,27 @@ private actor Gate {
         #expect(box.value.attached.map(\.1) == [Self.agent])
         #expect(tab.toast.toast?.attach == .attached)
         #expect(tab.toast.toast?.png == Data([5]))
+        tab.hide()
+    }
+
+    /// #271: the size goes with the capture request; the resized attachment joins the draft with its full-size source.
+    @Test func attachAsksForTheSizeAndHandsTheSourceToTheDraft() async {
+        let box = Box()
+        box.imageSize = .small
+        let device = FakeDevice()
+        let source = AttachmentInfo(id: AttachmentID(hashing: Data("full".utf8)), name: "s.png", kind: .image, mimeType: "image/png", size: 9)
+        device.attachedShot = SimulatorScreenshot(
+            png: Data([5]), attachmentID: Self.info.id, attachment: Self.info, attachmentSource: source)
+        let (tab, board) = await toasted(box, device)
+        defer { board.releaseGlobally() }
+        await tab.attach()
+        #expect(device.calls == ["screenshot nil", "screenshot \(Self.agent.description) small"])
+        #expect(box.value.stored == [StoredAttachment(info: Self.info, source: source.id, imageSize: .small)])
+        // A daemon that sent no source (older): the item has no size to change.
+        device.attachedShot = SimulatorScreenshot(png: Data([5]), attachmentID: Self.info.id, attachment: Self.info)
+        await tab.takeScreenshot(device, trigger: .copyAndToast)
+        await tab.attach()
+        #expect(box.value.stored.last == StoredAttachment(info: Self.info))
         tab.hide()
     }
 

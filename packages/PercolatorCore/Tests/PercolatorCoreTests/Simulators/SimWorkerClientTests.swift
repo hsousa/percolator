@@ -91,11 +91,19 @@ import Testing
 
     @Test func healthyUptimeResetsTheRestartBudget() async throws {
         let worker = try FakeSimWorker(capabilities: ["ax"], crashOnOp: "crash")
+        let clock = ManualClock()
         let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .milliseconds(5),
-                                     healthyUptime: .milliseconds(50))
+                                     healthyUptime: .milliseconds(50), clock: clock)
         _ = try? await client.send(SimWorkerRequest(op: "crash", args: [:]))
-        _ = try await client.capabilities()
-        try await Task.sleep(for: .milliseconds(400))
+        #expect(await waitFor { await client.status == .restarting })
+        async let relaunched = client.capabilities()
+        await clock.waitForSleepers(1) // the relaunch delay
+        clock.advance(by: .milliseconds(5))
+        _ = try await relaunched
+        #expect(await client.restartSpent)
+        await clock.waitForSleepers(1) // the new launch's healthy-uptime timer (hello's reply disarmed its timeout)
+        clock.advance(by: .milliseconds(50))
+        #expect(await waitFor { await !client.restartSpent })
         _ = try? await client.send(SimWorkerRequest(op: "crash", args: [:]))
         #expect(await client.status == .restarting)
         await client.stop()
@@ -137,12 +145,15 @@ import Testing
 
     @Test func aSendWaitingOutTheRestartDelayDoesNotRelaunchAfterStop() async throws {
         let worker = try FakeSimWorker(capabilities: [], crashOnOp: "crash")
-        let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .seconds(5))
+        // A frozen clock: the restart delay never runs out on its own, however slow the machine.
+        let clock = ManualClock()
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .seconds(5), clock: clock)
         _ = try? await client.send(SimWorkerRequest(op: "crash", args: [:]))
         #expect(await client.status == .restarting)
         let waiting = Task { try await client.send(SimWorkerRequest(op: "hello", args: [:])) }
-        for _ in 0..<20 { await Task.yield() }
+        await clock.waitForSleepers(1)
         await client.stop()
+        clock.advance(by: .seconds(5))
         do {
             _ = try await waiting.value
             Issue.record("expected a throw")
@@ -155,17 +166,21 @@ import Testing
 
     @Test func requestTimeoutFailsAHungRequest() async throws {
         let worker = try FakeSimWorker(capabilities: ["ax"], hangOnOp: "hang")
-        let client = SimWorkerClient(executable: worker.executable, udid: "A1", timeouts: SimWorkerTimeouts(standard: .seconds(1)))
-        _ = try await client.capabilities() // warm: child startup is not part of the measured timeout
-        let started = ContinuousClock.now
+        let clock = ManualClock()
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", timeouts: SimWorkerTimeouts(standard: .seconds(1)),
+                                     clock: clock)
+        _ = try await client.capabilities()
+        async let hung = client.send(SimWorkerRequest(op: "hang", args: [:]))
+        await worker.waitForLog(containing: "recv hang")
+        await clock.waitForSleepers(2) // the healthy-uptime timer and the request's timeout
+        clock.advance(by: .seconds(1))
         do {
-            _ = try await client.send(SimWorkerRequest(op: "hang", args: [:]))
+            _ = try await hung
             Issue.record("expected a throw")
         } catch let error as ProtocolError {
             #expect(error.code == .simulatorUnavailable)
             #expect(error.message.contains("timed out"))
         }
-        #expect(ContinuousClock.now - started < .seconds(5))
         // The child survived: a non-cached op round-trips on the same launch.
         #expect(try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "a", "value": "b"])).ok)
         #expect(worker.launchCount == 1)
@@ -188,15 +203,18 @@ import Testing
 
     @Test func fullPipeWriteDoesNotBlockTheActor() async throws {
         let worker = try FakeSimWorker(capabilities: [], neverReads: true)
-        let client = SimWorkerClient(executable: worker.executable, udid: "A1", writeTimeout: .seconds(5))
+        // The write deadline is real time: 40 s keeps it from failing the write before the probe on a loaded machine,
+        // and stays under the time limit, so an actor held by the write shows as a slow probe instead of a hang.
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", writeTimeout: .seconds(40))
         let sending = Task {
             try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "k", "value": String(repeating: "a", count: 2 << 20)]))
         }
+        #expect(await waitFor { await client.pendingCount == 1 }) // launched and registered, however slowly
         try await Task.sleep(for: .milliseconds(300)) // the write is stuck on the full pipe by now
         let probeStart = ContinuousClock.now
         let status = await client.status
         let pending = await client.pendingCount
-        #expect(ContinuousClock.now - probeStart < .milliseconds(500))
+        #expect(ContinuousClock.now - probeStart < TestTiming.prompt)
         #expect(status == .running)
         #expect(pending == 1) // still waiting: the write has not failed yet
         await client.stop()
@@ -216,8 +234,7 @@ import Testing
             #expect(error.message.contains("write failed"))
         }
         // The child was terminated: its output ended, so the crash path consumed the restart budget.
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while await client.status == .running, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitWhileRunning(client)
         #expect(await client.status == .restarting)
         #expect(await client.pendingCount == 0)
         #expect(await client.timeoutCount == 0)
@@ -242,11 +259,13 @@ import Testing
 
     @Test func aReplyDisarmsItsTimeout() async throws {
         let worker = try FakeSimWorker(capabilities: ["ax"])
+        let clock = ManualClock()
         let client = SimWorkerClient(executable: worker.executable, udid: "A1",
-                                     timeouts: SimWorkerTimeouts(standard: .milliseconds(500), hello: .milliseconds(500)))
+                                     timeouts: SimWorkerTimeouts(standard: .milliseconds(500), hello: .milliseconds(500)), clock: clock)
         #expect(try await client.capabilities() == ["ax"])
         #expect(await client.timeoutCount == 0)
-        try await Task.sleep(for: .milliseconds(900)) // well past the timeout: it must not fire a second resume
+        clock.advance(by: .milliseconds(900)) // well past the timeout: it must not fire a second resume
+        await Task.yield()
         #expect(await client.pendingCount == 0)
         #expect(await client.timeoutCount == 0)
         #expect(try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "a", "value": "b"])).ok)
@@ -255,7 +274,9 @@ import Testing
 
     @Test func oneRequestTimingOutDoesNotAffectAnotherThatReplies() async throws {
         let worker = try FakeSimWorker(capabilities: ["ax"], hangOnOp: "hang")
-        let client = SimWorkerClient(executable: worker.executable, udid: "A1", timeouts: SimWorkerTimeouts(standard: .seconds(2)))
+        let clock = ManualClock()
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", timeouts: SimWorkerTimeouts(standard: .seconds(2)),
+                                     clock: clock)
         _ = try await client.capabilities()
         let hanging = Task { try await client.send(SimWorkerRequest(op: "hang", args: [:])) }
         await worker.waitForLog(containing: "recv hang")
@@ -263,6 +284,8 @@ import Testing
         #expect(reply.ok)
         #expect(await client.pendingCount == 1)
         #expect(await client.timeoutCount == 1)
+        await clock.waitForSleepers(2) // the healthy-uptime timer and the hung request's timeout
+        clock.advance(by: .seconds(2))
         do {
             _ = try await hanging.value
             Issue.record("expected a throw")
@@ -315,10 +338,9 @@ import Testing
 
     // MARK: Wedge recovery
 
-    /// Waits (bounded) until the client leaves `.running`.
+    /// Waits until the client leaves `.running` (the test's time limit bounds it).
     private func waitWhileRunning(_ client: SimWorkerClient) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while await client.status == .running, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { await client.status != .running }
     }
 
     @Test func consecutiveTimeoutsRestartAWedgedWorkerThroughTheCrashFuse() async throws {

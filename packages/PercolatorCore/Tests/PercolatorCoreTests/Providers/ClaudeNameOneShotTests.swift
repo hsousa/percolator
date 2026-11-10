@@ -47,8 +47,11 @@ import Testing
             )
         }
 
-        func generate(_ request: NameRequest? = nil, timeout: Duration = .seconds(30)) async -> GeneratedName? {
-            await ClaudeNameOneShot.generate(request ?? self.request(), timeout: timeout, registry: registry)
+        /// `clock` times the timeout; the default is frozen, so only the fake's exit (or a cancel) ends a launch.
+        func generate(
+            _ request: NameRequest? = nil, timeout: Duration = .seconds(30), clock: any Clock<Duration> = ManualClock()
+        ) async -> GeneratedName? {
+            await ClaudeNameOneShot.generate(request ?? self.request(), timeout: timeout, registry: registry, clock: clock)
         }
 
         var launched: Bool { FileManager.default.fileExists(atPath: file("pid").path) }
@@ -155,9 +158,12 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
-        let started = ContinuousClock.now
-        #expect(await r.generate(timeout: .seconds(1)) == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        let clock = ManualClock()
+        async let name = r.generate(timeout: .seconds(1), clock: clock)
+        #expect(await waitFor { FileManager.default.fileExists(atPath: r.file("child").path) })
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(1))
+        #expect(await name == nil)
         await ProviderNameGeneratorTests.expectGone(try r.pid())
         await ProviderNameGeneratorTests.expectGone(try #require(pid_t(try r.read("child"))))
         #expect(r.registry.live.isEmpty)
@@ -169,14 +175,10 @@ import Testing
         defer { r.temp.remove() }
         try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
         let task = Task { await r.generate() }
-        let deadline = ContinuousClock.now + TestTiming.prompt
-        while !FileManager.default.fileExists(atPath: r.file("child").path), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let started = ContinuousClock.now
+        #expect(await waitFor { FileManager.default.fileExists(atPath: r.file("child").path) })
         task.cancel()
-        #expect(await task.value == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        // The frozen clock never times out: only the cancel can end it (else the time limit fails the test).
+        #expect(await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() } == nil)
         await ProviderNameGeneratorTests.expectGone(try r.pid())
         await ProviderNameGeneratorTests.expectGone(try #require(pid_t(try r.read("child"))))
         #expect(r.registry.live.isEmpty)

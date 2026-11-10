@@ -332,12 +332,9 @@ struct FakeCodex {
         stdinMessages().compactMap { $0["method"]?.stringValue }
     }
 
-    /// Polls until a stdin line contains `text`, and returns it.
+    /// Polls until a stdin line contains `text`, and returns it (nil once the test's time limit cancels the wait).
     func waitForStdinLine(containing text: String) async throws -> String? {
-        for _ in 0 ..< 250 {
-            if let line = stdinLines().last(where: { $0.contains(text) }) { return line }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        _ = await waitFor { stdinLines().contains { $0.contains(text) } }
         return stdinLines().last { $0.contains(text) }
     }
 

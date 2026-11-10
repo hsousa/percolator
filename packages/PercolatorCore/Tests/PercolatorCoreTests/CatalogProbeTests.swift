@@ -741,8 +741,9 @@ import Testing
         defer { r.temp.remove() }
         // Silent, deaf to SIGTERM and not ending when its stdin closes (a foreground `sleep` that ignores SIGTERM too):
         // only the SIGKILL a cancelled probe escalates to ends it.
-        try r.fake.enqueue(["#ignoreterm", "#control-silent", "#sleep 30"])
-        // A probe timeout far past the bound: only the shutdown's cancellation can end the probe in time.
+        try r.fake.enqueue(["#ignoreterm", "#control-silent", "#sleep 600"])
+        // Without the cancellation the stop waits out this probe timeout (45 s), past the bound below; the bound leaves a
+        // loaded machine 40 s, and the timeout keeps a broken cancel inside the time limit instead of hanging the run.
         let daemon = try await r.daemon(catalogProbe: true, probeTimeout: .seconds(45))
         try await daemon.start()
         #expect(await TerminalProbe.eventually { r.fake.stdinLines().count == 1 })
@@ -750,7 +751,7 @@ import Testing
         #expect(!Self.isGone(pid))
         let started = ContinuousClock.now
         await daemon.stop()
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        #expect(ContinuousClock.now - started < .seconds(40))
         #expect(Self.isGone(pid))
     }
 }

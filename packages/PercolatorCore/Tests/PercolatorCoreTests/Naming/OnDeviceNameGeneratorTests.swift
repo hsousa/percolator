@@ -25,6 +25,7 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
     let isAvailable: Bool
     private let behavior: Behavior
     private let recorded = Mutex<[Call]>([])
+    private let stallsDone = Mutex(0)
 
     init(available: Bool = true, _ behavior: Behavior) {
         isAvailable = available
@@ -32,6 +33,8 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
     }
 
     var calls: [Call] { recorded.withLock { $0 } }
+    /// How many `.stall` calls have run their full duration.
+    var stallsEnded: Int { stallsDone.withLock { $0 } }
 
     func respond(instructions: String, prompt: String) async throws -> OnDeviceNameAnswer {
         recorded.withLock { $0.append(Call(instructions: instructions, prompt: prompt)) }
@@ -45,14 +48,14 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
             throw Failure()
         case .stall(let duration):
             await Task.detached { try? await Task.sleep(for: duration) }.value
+            stallsDone.withLock { $0 += 1 }
             throw Failure()
         }
     }
 
-    /// Waits (bounded) until `respond` has been called.
+    /// Waits until `respond` has been called (the test's time limit bounds it).
     func waitForCall() async {
-        let deadline = ContinuousClock.now + TestTiming.prompt
-        while calls.isEmpty, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(await waitFor { !calls.isEmpty })
     }
 }
 
@@ -136,19 +139,25 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
     /// A model that ignores cancellation doesn't hold naming past the timeout, and neither does the caller's cancellation.
     @Test(.timeLimit(.minutes(1)))
     func aStalledModelIsLeftBehindAtTheTimeout() async {
+        // Shorter than the time limit: a generator that waited for the model would return (late), and the stall count
+        // says it waited, instead of hanging the run.
         let stall = Duration.seconds(40)
-        let started = ContinuousClock.now
-        #expect(await generate(OnDeviceNameGenerator(model: FakeOnDeviceModel(.stall(stall)), timeout: .milliseconds(100))) == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        let stalled = FakeOnDeviceModel(.stall(stall))
+        let clock = ManualClock()
+        async let timedOut = generate(OnDeviceNameGenerator(model: stalled, timeout: .milliseconds(100), clock: clock))
+        await stalled.waitForCall()
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(100))
+        #expect(await timedOut == nil)
+        #expect(stalled.stallsEnded == 0)
 
         let model = FakeOnDeviceModel(.stall(stall))
-        let generator = OnDeviceNameGenerator(model: model, timeout: .seconds(60))
+        let generator = OnDeviceNameGenerator(model: model, timeout: .seconds(60), clock: ManualClock())
         let task = Task { await generator.generate(task: "t", instructions: nil, model: "apple", provider: .claude, account: nil) }
         await model.waitForCall()
-        let cancelled = ContinuousClock.now
         task.cancel()
         #expect(await task.value == nil)
-        #expect(ContinuousClock.now - cancelled < .seconds(3))
+        #expect(model.stallsEnded == 0)
     }
 
     @Test func theDefaultTimeoutIsTheOneShots() {

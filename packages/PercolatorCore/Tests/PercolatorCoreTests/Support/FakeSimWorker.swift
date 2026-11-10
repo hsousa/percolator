@@ -69,16 +69,11 @@ final class FakeSimWorker: Sendable {
 
     deinit { try? FileManager.default.removeItem(at: directory) }
 
-    /// Polls the log (bounded) until it contains `text`; records an issue on timeout.
-    func waitForLog(containing text: String, timeout: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation) async {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while !log().contains(text) {
-            if ContinuousClock.now >= deadline {
-                Issue.record("timed out waiting for \"\(text)\" in the worker log", sourceLocation: sourceLocation)
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+    /// Polls the log until it contains `text`. No deadline of its own (a loaded run can take long to launch the worker):
+    /// the test's time limit cancels it, which records an issue here.
+    func waitForLog(containing text: String, sourceLocation: SourceLocation = #_sourceLocation) async {
+        let found = await waitFor { log().contains(text) }
+        if !found { Issue.record("cancelled waiting for \"\(text)\" in the worker log", sourceLocation: sourceLocation) }
     }
 
     func log() -> String { (try? String(contentsOf: logURL, encoding: .utf8)) ?? "" }

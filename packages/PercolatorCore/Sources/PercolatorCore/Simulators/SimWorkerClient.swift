@@ -82,6 +82,8 @@ actor SimWorkerClient: SimWorking {
     private let writeTimeout: Duration
     /// The child's environment: empty in production (tests point the helper cache at a temp dir).
     private let environment: [String: String]
+    /// Times request timeouts, the relaunch delay and `healthyUptime` (the pipe write deadline stays on real time).
+    private let clock: any Clock<Duration>
     private var timeouts: [Int: Task<Void, Never>] = [:]
     private var process: ManagedProcess?
     private(set) var generation = 0
@@ -94,7 +96,8 @@ actor SimWorkerClient: SimWorking {
     private var wedgeStrikes: [String: Int] = [:]
     private var nextID = 1
     private var restartUsed = false
-    private var restartNotBefore: ContinuousClock.Instant?
+    /// Time since the last crash on `clock` (nil: no relaunch wait pending).
+    private var sinceCrash: (@Sendable () -> Duration)?
     private var state: SimWorkerStatus = .stopped
     private var cachedCapabilities: Set<String>?
     /// The same hello's `reason.*` keys (prefix stripped); cleared with `cachedCapabilities`.
@@ -104,7 +107,8 @@ actor SimWorkerClient: SimWorking {
 
     init(executable: URL, udid: String, restartDelay: Duration = .seconds(1), healthyUptime: Duration = .seconds(60),
          timeouts: SimWorkerTimeouts = SimWorkerTimeouts(), writeTimeout: Duration = .seconds(5),
-         environment: [String: String] = [:]) {
+         environment: [String: String] = [:], clock: any Clock<Duration> = ContinuousClock()) {
+        self.clock = clock
         timeoutPolicy = timeouts
         self.environment = environment
         self.writeTimeout = writeTimeout
@@ -169,8 +173,9 @@ actor SimWorkerClient: SimWorking {
                 // Registered before the write so a reply or crash can't slip between; whoever removes the entry resumes it.
                 pending[id] = continuation
                 pendingOps[id] = op
+                let clock = clock
                 timeouts[id] = Task { [weak self] in
-                    guard (try? await Task.sleep(for: timeout)) != nil else { return }
+                    guard (try? await clock.sleep(for: timeout)) != nil else { return }
                     await self?.expire(id)
                 }
                 if Task.isCancelled {
@@ -200,6 +205,9 @@ actor SimWorkerClient: SimWorking {
 
     /// Number of armed request timeouts (test seam); always equals `pendingCount` once settled.
     var timeoutCount: Int { timeouts.count }
+
+    /// Whether the one automatic relaunch is spent (test seam): cleared by `healthyUptime` of uptime, `stop` or `recover`.
+    var restartSpent: Bool { restartUsed }
 
     private func removePending(_ id: Int) -> CheckedContinuation<SimWorkerReply, Error>? {
         timeouts.removeValue(forKey: id)?.cancel()
@@ -251,7 +259,7 @@ actor SimWorkerClient: SimWorking {
         process = nil
         cachedCapabilities = nil
         cachedReasons = nil
-        restartNotBefore = nil
+        sinceCrash = nil
         if state != .fused { state = .stopped; restartUsed = false }
         failPending(ProtocolError(code: .simulatorUnavailable, message: "Simulator worker stopped"))
         if let stopping { await stopping.terminate() }
@@ -262,7 +270,7 @@ actor SimWorkerClient: SimWorking {
         guard state == .fused else { return }
         state = .stopped
         restartUsed = false
-        restartNotBefore = nil
+        sinceCrash = nil
     }
 
     private func ensureRunning() async throws {
@@ -275,8 +283,8 @@ actor SimWorkerClient: SimWorking {
                 if process != nil { return }
                 state = .stopped
             case .restarting:
-                if let notBefore = restartNotBefore {
-                    try await Task.sleep(until: notBefore, clock: .continuous)
+                if let sinceCrash, case let remaining = restartDelay - sinceCrash(), remaining > .zero {
+                    try await clock.sleep(for: remaining)
                 }
                 // The actor may have run stop/recover/another send during the sleep: re-evaluate.
                 if state == .restarting { try launch() }
@@ -300,7 +308,7 @@ actor SimWorkerClient: SimWorking {
         let mine = generation
         process = launched
         state = .running
-        restartNotBefore = nil
+        sinceCrash = nil
         wedgeStrikes.removeAll()
         reader = Task { [weak self] in
             for await output in launched.output {
@@ -314,8 +322,9 @@ actor SimWorkerClient: SimWorking {
         }
         budgetReset?.cancel()
         let uptime = healthyUptime
+        let clock = clock
         budgetReset = Task { [weak self] in
-            guard (try? await Task.sleep(for: uptime)) != nil else { return }
+            guard (try? await clock.sleep(for: uptime)) != nil else { return }
             await self?.resetRestartBudget(generation: mine)
         }
     }
@@ -359,6 +368,12 @@ actor SimWorkerClient: SimWorking {
         registerCrash()
     }
 
+    /// Time elapsed on `clock` since this call.
+    private static func stopwatch<C: Clock<Duration>>(_ clock: C) -> @Sendable () -> Duration {
+        let start = clock.now
+        return { start.duration(to: clock.now) }
+    }
+
     /// A crash or failed launch: first spends the one relaunch, second trips the fuse.
     private func registerCrash() {
         if restartUsed {
@@ -366,7 +381,8 @@ actor SimWorkerClient: SimWorking {
         } else {
             restartUsed = true
             state = .restarting
-            restartNotBefore = ContinuousClock.now.advanced(by: restartDelay)
+            let clock = clock
+            sinceCrash = Self.stopwatch(clock)
         }
     }
 

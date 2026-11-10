@@ -154,7 +154,8 @@ import PercolatorProtocol
             FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
             FakeLine.result("started"),
             "#await",
-            "#sleep 0.3",
+            // Held until the test has checked the task is still running (a pause could end first on a loaded machine).
+            "#waitfile killed",
             FakeLine.taskUpdated(id: "b1", status: "killed", endMs: 1_792_000_005_000),
         ])
         try await f.start()
@@ -164,6 +165,7 @@ import PercolatorProtocol
         #expect(stop?.contains(#""task_id":"b1""#) == true)
         // Not optimistic: still running right after the request.
         #expect(f.tasks.first?.status == .running)
+        try f.fake.touch("killed")
         #expect(await TerminalProbe.eventually { f.tasks.first?.status == .stopped })
         await f.runner.stop()
     }

@@ -607,15 +607,15 @@ import Testing
 
     // MARK: LaunchEffectsTool
 
-    // Load-proof: only a lower bound is tight (a full-package run took 8-10 s for a 1 s timeout); `sleep 30` exiting
-    // on its own (status 0) instead of SIGTERM means the timeout never fired.
+    // Load-proof: lower bounds only (a full-package run took 8-10 s for a 1 s timeout); `sleep 30` exiting on its own
+    // (status 0) instead of SIGTERM means the timeout never fired, so no upper bound is needed.
 
     @Test func timeoutTerminatesTheTool() throws {
         let start = ContinuousClock.now
         let result = try LaunchEffectsTool.run("/bin/sleep", ["30"], timeout: .seconds(1))
         let elapsed = ContinuousClock.now - start
         #expect(result.status == SIGTERM, "not terminated by the timeout")
-        #expect(elapsed >= .milliseconds(900) && elapsed < .seconds(25), "took \(elapsed)")
+        #expect(elapsed >= .milliseconds(900), "took \(elapsed)")
     }
 
     @Test func subSecondTimeoutKeepsItsFraction() throws {
@@ -624,8 +624,8 @@ import Testing
         let elapsed = ContinuousClock.now - start
         #expect(result.status == SIGTERM, "not terminated by the timeout")
         // Whole seconds only would kill it at once (0 s).
-        #expect(elapsed >= .milliseconds(450) && elapsed < .seconds(25), "took \(elapsed)")
-        let quick = try LaunchEffectsTool.run("/bin/echo", ["hi"], timeout: .seconds(5))
+        #expect(elapsed >= .milliseconds(450), "took \(elapsed)")
+        let quick = try LaunchEffectsTool.run("/bin/echo", ["hi"], timeout: .seconds(3600))
         #expect(quick.output == "hi\n" && quick.status == 0, "a tool finishing first is untouched")
     }
 

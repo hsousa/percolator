@@ -733,7 +733,11 @@ struct UnixSocketHostLauncherTests {
         let (fd, peer) = try Self.authPair()
         defer { close(fd); peer.close() }
         let token = String(repeating: "ab", count: 32)
-        let authenticating = Task { try await HostAuth.authenticate(fd, token: token, deadline: .now + TestTiming.prompt) }
+        // Frozen deadline clock: a loaded machine can't run the deadline out between the two halves of the reply.
+        let clock = TestNow()
+        let deadline = clock.now() + .seconds(30)
+        let authenticating = Task { try await HostAuth.authenticate(fd, token: token, deadline: deadline, now: clock.now) }
+        defer { authenticating.cancel() }
         let line = try #require(await peer.readLine())
         let json = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
         #expect(json["op"] as? String == "auth" && json["id"] as? Int == 1)

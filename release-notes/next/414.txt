@@ -1,0 +1,1 @@
+INTERNAL: Naming one-shots and the simulator worker client time their timeouts by an injected clock; their tests and the fake CLIs' waits no longer fail at wall-clock deadlines under load. (#414)

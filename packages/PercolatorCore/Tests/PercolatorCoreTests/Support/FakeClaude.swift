@@ -195,22 +195,16 @@ struct FakeClaude {
         stdinLines().filter { !$0.contains(#""type":"control_request""#) }
     }
 
-    /// Polls until at least `count` stdin lines were logged.
+    /// Polls until at least `count` stdin lines were logged. No deadline (`waitFor`): the test's time limit bounds it.
     func waitForStdin(count: Int) async throws -> [String] {
-        for _ in 0 ..< 250 {
-            let lines = stdinLines()
-            if lines.count >= count { return lines }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        _ = await waitFor { stdinLines().count >= count }
         return stdinLines()
     }
 
-    /// Polls until a stdin line contains `text` (the daemon's own startup control requests come first), and returns it.
+    /// Polls until a stdin line contains `text` (the daemon's own startup control requests come first), and returns it
+    /// (nil once the test's time limit cancels the wait).
     func waitForStdinLine(containing text: String) async throws -> String? {
-        for _ in 0 ..< 250 {
-            if let line = stdinLines().last(where: { $0.contains(text) }) { return line }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        _ = await waitFor { stdinLines().contains { $0.contains(text) } }
         return stdinLines().last { $0.contains(text) }
     }
 

@@ -26,14 +26,16 @@ enum ClaudeNameOneShot {
     }
 
     /// One launch. Nil on a spawn failure, a non-zero exit, an unusable answer, the timeout or cancellation.
-    static func generate(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? {
+    static func generate(
+        _ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration> = ContinuousClock()
+    ) async -> GeneratedName? {
         await run(
             ProcessConfiguration(
                 executable: request.binary,
                 arguments: arguments(model: request.model, task: request.task, instructions: request.instructions),
                 environment: request.environment, currentDirectory: request.directory
             ),
-            timeout: timeout, registry: registry
+            timeout: timeout, registry: registry, clock: clock
         )
     }
 
@@ -44,7 +46,9 @@ enum ClaudeNameOneShot {
         await Task { await process.terminate(grace: terminateGrace) }.value
     }
 
-    private static func run(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? {
+    private static func run(
+        _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration>
+    ) async -> GeneratedName? {
         guard !Task.isCancelled else { return nil }
         let process: ManagedProcess
         do {
@@ -72,7 +76,7 @@ enum ClaudeNameOneShot {
                 return .output(lines)
             }
             group.addTask {
-                try? await Task.sleep(for: timeout)
+                try? await clock.sleep(for: timeout)
                 return .stopped
             }
             let first = await group.next() ?? .stopped

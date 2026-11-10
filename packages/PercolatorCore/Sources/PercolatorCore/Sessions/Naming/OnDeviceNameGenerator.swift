@@ -30,8 +30,14 @@ struct OnDeviceNameGenerator: NameGenerating {
 
     let model: any OnDeviceNameModel
     let timeout: Duration
+    /// Times `timeout`.
+    let clock: any Clock<Duration>
 
-    init(model: any OnDeviceNameModel = SystemOnDeviceNameModel(), timeout: Duration = ProviderNameGenerator.defaultTimeout) {
+    init(
+        model: any OnDeviceNameModel = SystemOnDeviceNameModel(), timeout: Duration = ProviderNameGenerator.defaultTimeout,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
+        self.clock = clock
         self.model = model
         self.timeout = timeout
     }
@@ -49,7 +55,7 @@ struct OnDeviceNameGenerator: NameGenerating {
         }
         let outcome = await Self.firstOutcome(
             model: model, instructions: NamingPrompt.onDeviceInstructions(instructions: instructions),
-            prompt: NamingPrompt.onDevicePrompt(task: task), timeout: timeout
+            prompt: NamingPrompt.onDevicePrompt(task: task), timeout: timeout, clock: clock
         )
         guard !Task.isCancelled else {
             Self.logger.info("on-device naming cancelled")
@@ -79,7 +85,9 @@ struct OnDeviceNameGenerator: NameGenerating {
 
     /// Whichever comes first: the model's answer (or throw), the deadline, or the caller's cancellation. The model's
     /// task is cancelled on the way out but never awaited.
-    private static func firstOutcome(model: any OnDeviceNameModel, instructions: String, prompt: String, timeout: Duration) async -> Outcome {
+    private static func firstOutcome(
+        model: any OnDeviceNameModel, instructions: String, prompt: String, timeout: Duration, clock: any Clock<Duration>
+    ) async -> Outcome {
         let first = FirstOutcome()
         let work = Task {
             do {
@@ -89,7 +97,7 @@ struct OnDeviceNameGenerator: NameGenerating {
             }
         }
         let timer = Task {
-            try? await Task.sleep(for: timeout)
+            try? await clock.sleep(for: timeout)
             first.finish(.timedOut)
         }
         let outcome = await withTaskCancellationHandler {

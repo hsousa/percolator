@@ -150,9 +150,10 @@ struct SimulatorSurfaceModel: Equatable {
     }
 
     /// What the surface lays out, attached or not: `frameLayout`, or (no usable size) the whole `available` area as an
-    /// unframed screen: the final rect the touch layer and focus ring sit at (the device group draws the upright
-    /// counterpart, `deviceGroup`). One view structure whatever the attachment does, so the picture (ring/video view,
-    /// touch layer, keyboard focus) keeps its identity while the attachment comes and goes.
+    /// unframed screen: the final (unzoomed) rect, which the device group (`deviceGroup`) turned equals; the touch layer
+    /// sits at the drawn one (`SimulatorSurfaceScene.hitMap`, #292). One view structure whatever the attachment does,
+    /// so the picture (ring/video view, touch layer, keyboard focus) keeps its identity while the attachment comes and
+    /// goes.
     static func screenLayout(device: SimulatorDevice?, deviceState: SimulatorDeviceState?, attachment: SimulatorAttached?,
                              available: CGSize, showsFrame: Bool) -> SimulatorFrameLayout {
         let layout = frameLayout(device: device, deviceState: deviceState, attachment: attachment, available: available,
@@ -360,7 +361,21 @@ public struct SimulatorSurface: View {
     /// The pose the picture last settled on (set after each change, so the body that first shows a new pose still sees
     /// the old one and eases to it).
     @State private var settledPose: SimulatorPoseState?
+    /// Zoom and pan (#292; per tab, never saved: back to fit on another device).
+    @State private var zoom = SimulatorZoom.fit
+    /// The picture area's last layout, for the toolbar's and keys' zoom actions.
+    @State private var zoomFrame = SimulatorZoomFrame()
+    @State private var pinchBase: SimulatorZoom?
+    @State private var dragBase: SimulatorZoom?
+    @State private var zoomHintDismissed = false
+    /// What a foldable is drawn as (#292), eased through `SimulatorFold.plan`.
+    @State private var foldDriver = SimulatorFoldDriver(perform: SimulatorSurface.performFold)
+    /// Each foldable screen's turn when last lit (`SimulatorFold.remember`): a swinging screen keeps it.
+    @State private var screenDegrees: [SimulatorFrameScreen: Int] = [:]
+    /// The ring picture shared with a foldable's moving half.
+    @State private var mirror = SimulatorPictureMirror()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
 
     public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
                 isLocalHost: Bool, showsFrame: Bool, frameImage: @escaping @MainActor (SimulatorFrame) async -> Data?,
@@ -415,7 +430,9 @@ public struct SimulatorSurface: View {
                                          sections: model.sections,
                                          current: session.key.udid, controls: $controls, controlsModel: model.controls,
                                          values: model.values, showsFrame: showsFrame, actions: actions,
-                                         onConfirmErase: { confirmErase = true })
+                                         onConfirmErase: { confirmErase = true },
+                                         zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
+                                         inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth))
                         .padding(Spacing.m)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
                         if placement == .sheet {
@@ -433,6 +450,14 @@ public struct SimulatorSurface: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                         Spacer(minLength: 0)
+                    }
+                    if zoom.pans && !zoomHintDismissed && toast.toast == nil {
+                        SimulatorZoomHint { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { zoomHintDismissed = true } }
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, SimulatorSurfaceModel.toastBottomInset(bottomBarHeight: bottomBarHeight))
+                            // Its own animation: a container `.animation(value: pans)` would ease the zoom step that
+                            // crossed fit too (a pinch must follow the fingers).
+                            .transition(.opacity.animation(Motion.toggle(reduceMotion: reduceMotion)))
                     }
                     if let shown = toast.toast {
                         SimulatorScreenshotToast(
@@ -460,6 +485,14 @@ public struct SimulatorSurface: View {
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: placement)
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: toast.toast?.id)
         }
+        // Another device: back to fit.
+        .onChange(of: session.key.udid) {
+            zoom = .fit
+            screenDegrees = [:]
+            // Another device is drawn from scratch (never planned from the last device's pose).
+            foldDriver.update(to: nil, reduceMotion: reduceMotion)
+            foldDriver.update(to: SimulatorFold.target(session.deviceState), reduceMotion: reduceMotion)
+        }
         // A device that stops being booted closes the panel for good (it never pops back unasked).
         .onChange(of: model.toolbar.controls) { _, enabled in
             controls = controls.whenEnabled(enabled)
@@ -473,6 +506,11 @@ public struct SimulatorSurface: View {
         } message: {
             Text("Everything on \(model.label.title) is deleted. This can't be undone.", bundle: #bundle)
         }
+    }
+
+    /// Zoom works over a shown picture with nothing covering it.
+    private func zoomEnabled(_ overlay: SimulatorOverlay) -> Bool {
+        SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) != nil
     }
 
     private func unpin() { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = controls.pinToggled } }
@@ -489,55 +527,153 @@ public struct SimulatorSurface: View {
     /// fills that area unframed. One view structure whatever the attachment does (no branch): a reconnect never rebuilds
     /// the picture, its touch layer or its keyboard focus. The device group (#349) is drawn upright and turned/scaled as
     /// one unit; the touch layer and the focus ring stay OUTSIDE it (AppKit hit-tests ignore SwiftUI transforms), at the
-    /// final screen rect (`screenLayout`, real degrees), gated while the pose settles.
+    /// visible part of the drawn screen (`SimulatorSurfaceScene.hitMap`), gated while the pose settles, a fold runs or the
+    /// drawn screen isn't lit yet. Zoom (#292) scales and pans the group about the area's centre; the area clips it.
+    /// A foldable is drawn as the fold driver says (`SimulatorFold`), the picture mirrored onto the moving half.
     private func framedPicture(_ overlay: SimulatorOverlay) -> some View {
         GeometryReader { area in
-            let layout = SimulatorSurfaceModel.screenLayout(
+            let scene = SimulatorSurfaceModel.scene(
                 device: session.device, deviceState: session.deviceState, attachment: session.attachment,
-                available: area.size, showsFrame: showsFrame)
-            let group = SimulatorSurfaceModel.deviceGroup(
-                device: session.device, deviceState: session.deviceState, attachment: session.attachment,
-                available: area.size, showsFrame: showsFrame)
-            let pose = SimulatorPoseState.make(deviceState: session.deviceState, hasAttachment: session.attachment != nil,
+                drawn: foldDriver.drawn, zoom: zoom, available: area.size, showsFrame: showsFrame, displayScale: displayScale,
+                knownDegrees: screenDegrees)
+            let pose = SimulatorPoseState.make(deviceState: scene.deviceState, hasAttachment: session.attachment != nil,
                                                showsFrame: showsFrame)
-            let isSettling = settling.isSettlingPose(settledPose: settledPose, pose: pose)
+            let isSettling = settling.isSettlingPose(settledPose: settledPose, pose: pose) || foldDriver.isRunning || scene.pending
+            let visible = scene.hitMap.visibleScreenRect
+            let frame = SimulatorZoomFrame(content: scene.content, area: area.size, actualSize: scene.actualSizeScale)
             ZStack(alignment: .topLeading) {
-                SimulatorFramedScreen(group: group, showsFrame: showsFrame,
-                                      frame: SimulatorSurfaceModel.activeFrame(group.upright, in: session.deviceState),
+                SimulatorFramedScreen(group: scene.group, showsFrame: showsFrame,
+                                      frame: SimulatorSurfaceModel.activeFrame(scene.group.upright, in: scene.deviceState),
                                       allFrames: session.deviceState?.frames ?? [],
                                       deviceName: session.device?.name ?? "", loadImage: frameImage,
-                                      poseDuration: SimulatorPoseChange.duration(from: settledPose, to: pose, reduceMotion: reduceMotion)) {
+                                      poseDuration: SimulatorPoseChange.turnDuration(from: settledPose, to: pose, reduceMotion: reduceMotion),
+                                      fold: scene.fold, mirror: scene.fold == nil ? nil : mirrorPicture, pending: scene.pending) {
                     picture
                 }
-                inputAndFocus(overlay, cornerRadius: SimulatorKeyboardFocusBorder.cornerRadius(screen: layout.screenCornerRadius),
-                              isSettling: isSettling)
-                    .frame(width: layout.screen.width, height: layout.screen.height)
-                    .position(x: layout.screen.midX, y: layout.screen.midY)
+                .scaleEffect(zoom.scale)
+                .offset(zoom.offset)
+                inputLayer(overlay, scene: scene, isSettling: isSettling)
+                    .frame(width: visible.width, height: visible.height)
+                    .position(x: visible.midX, y: visible.midY)
+                focusRing(scene: scene, isSettling: isSettling)
             }
+            .frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
+            .clipped()
+            .contentShape(.rect)
+            .gesture(pinch(frame, screen: visible))
+            .simultaneousGesture(pan(frame, screen: visible))
             .onAppear { settledPose = pose }
             .onChange(of: pose) { old, new in
                 settling.poseChanged(from: old, to: new, reduceMotion: reduceMotion)
                 settledPose = new
             }
+            .onChange(of: session.deviceState, initial: true) { _, state in
+                screenDegrees = SimulatorFold.remember(screenDegrees, state)
+            }
+            .onChange(of: SimulatorFold.target(session.deviceState), initial: true) { _, target in
+                foldDriver.update(to: target, reduceMotion: reduceMotion)
+            }
+            .onChange(of: frame, initial: true) { _, frame in
+                zoomFrame = frame
+                zoom = zoom.clamped(content: frame.content, area: frame.area)
+            }
         }
     }
 
-    /// The touch layer and the focus ring at the final screen rect; the ring hides while the pose settles (the group
-    /// is still turning under it).
-    private func inputAndFocus(_ overlay: SimulatorOverlay, cornerRadius: CGFloat, isSettling: Bool) -> some View {
-        ZStack {
-            inputLayer(overlay, isSettling: isSettling)
-            if keyboardFocused && !isSettling { SimulatorKeyboardFocusBorder(cornerRadius: cornerRadius) }
+    /// Trackpad pinch over the area around the screen: zooms about where it started. Over the screen the touch layer
+    /// reports the pinch itself (`onMagnify`); a gesture starting there is left to it, never applied twice.
+    private func pinch(_ frame: SimulatorZoomFrame, screen: CGRect) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                guard SimulatorZoom.areaGestureApplies(start: value.startLocation, screen: screen, ongoing: pinchBase != nil) else { return }
+                let base = pinchBase ?? zoom
+                pinchBase = base
+                zoom = base.zoomed(to: base.scale * value.magnification, anchor: value.startLocation,
+                                   content: frame.content, area: frame.area)
+            }
+            .onEnded { _ in pinchBase = nil }
+    }
+
+    /// A drag on the area around the device pans while zoomed in. One starting over the screen is the device's (the
+    /// touch layer's ⌘-drag pans there): this gesture sees it too and leaves it alone.
+    private func pan(_ frame: SimulatorZoomFrame, screen: CGRect) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                guard SimulatorZoom.areaGestureApplies(start: value.startLocation, screen: screen, ongoing: dragBase != nil),
+                      let base = dragBase ?? (zoom.pans ? zoom : nil) else { return }
+                dragBase = base
+                zoom = base.panned(by: value.translation, content: frame.content, area: frame.area)
+            }
+            .onEnded { _ in dragBase = nil }
+    }
+
+    /// The keyboard focus ring around the whole drawn screen (zoomed with it; the area clips what reaches past the
+    /// pane), not the visible part the touch layer covers. Hidden while the pose settles (the group still turns under it).
+    @ViewBuilder private func focusRing(scene: SimulatorSurfaceScene, isSettling: Bool) -> some View {
+        if keyboardFocused && !isSettling {
+            let screen = scene.hitMap.screenRect
+            let radius = scene.group.upright.screenCornerRadius * scene.group.scale * zoom.scale
+            SimulatorKeyboardFocusBorder(cornerRadius: SimulatorKeyboardFocusBorder.cornerRadius(screen: radius))
+                .frame(width: screen.width, height: screen.height)
+                .position(x: screen.midX, y: screen.midY)
         }
     }
 
-    @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay, isSettling: Bool) -> some View {
+    @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay, scene: SimulatorSurfaceScene, isSettling: Bool) -> some View {
         if let size = SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) {
-            SimulatorInputLayer(pixelSize: size, orientationDegrees: SimulatorSurfaceModel.pictureDegrees(session.deviceState),
-                                isEnabled: session.canSendInput, isSettling: isSettling, send: { [session] touch in session.send(touch) },
-                                sendText: { [session] actions in Self.forward(actions, to: session) },
-                                onFocusChange: { focused in keyboardFocused = focused })
-                .accessibilityHidden(true)
+            SimulatorInputLayer(
+                pixelSize: size, orientationDegrees: SimulatorSurfaceModel.pictureDegrees(session.deviceState),
+                isEnabled: session.canSendInput, isSettling: isSettling, send: { [session] touch in session.send(touch) },
+                sendText: { [session] actions in Self.forward(actions, to: session) },
+                onFocusChange: { focused in keyboardFocused = focused })
+            .zooming(hitMap: scene.hitMap, pansOnScroll: zoom.pans,
+                     onPan: { delta in zoom = zoom.panned(by: delta, content: zoomFrame.content, area: zoomFrame.area) },
+                     onMagnify: { factor, anchor in
+                         zoom = zoom.zoomed(by: factor, anchor: anchor, content: zoomFrame.content, area: zoomFrame.area)
+                     },
+                     onZoomKey: { key in zoomKey(key) })
+            .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Zoom (#292)
+
+    private func zoomActions(enabled: Bool) -> SimulatorZoomActions {
+        SimulatorZoomActions(buttons: .make(zoom: zoom, enabled: enabled),
+                             zoomIn: { zoomKey(.zoomIn) }, zoomOut: { zoomKey(.zoomOut) }, fit: { zoomKey(.fit) },
+                             actualSize: { setZoom(zoom.actualSize(scale: zoomFrame.actualSize, content: zoomFrame.content, area: zoomFrame.area)) })
+    }
+
+    private func zoomKey(_ key: SimulatorZoomKey) {
+        switch key {
+        case .zoomIn: setZoom(zoom.zoomedIn(content: zoomFrame.content, area: zoomFrame.area))
+        case .zoomOut: setZoom(zoom.zoomedOut(content: zoomFrame.content, area: zoomFrame.area))
+        case .fit: setZoom(.fit)
+        }
+    }
+
+    /// A button or key zoom eases (a pinch or pan follows the fingers at once).
+    private func setZoom(_ next: SimulatorZoom) {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { zoom = next }
+    }
+
+    /// The fold driver's changes: `duration` eases the bend, nil applies at once.
+    @MainActor static func performFold(_ duration: TimeInterval?, _ change: () -> Void) {
+        if let duration {
+            withAnimation(.easeInOut(duration: duration)) { change() }
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { change() }
+        }
+    }
+
+    /// The picture again for a foldable's moving half (the ring shares its surface; the lane feeds a second layer).
+    private var mirrorPicture: AnyView? {
+        switch SimulatorSurfaceModel.picture(mode: stream.mode) {
+        case .ring: AnyView(SimulatorMirrorView(mirror: mirror))
+        case .lane: decoder.map { AnyView(SimulatorVideoMirrorView(decoder: $0)) }
+        case .none: nil
         }
     }
 
@@ -546,8 +682,10 @@ public struct SimulatorSurface: View {
         switch SimulatorSurfaceModel.picture(mode: stream.mode) {
         case .ring(let name, let generation):
             SimulatorRingView(ringName: name, generation: generation,
+                              orientationDegrees: 0,
                               onRingReplaced: { [stream] in Task { @MainActor in stream.ringReplaced() } },
-                              onRingLost: { [stream] in Task { @MainActor in stream.ringLost() } })
+                              onRingLost: { [stream] in Task { @MainActor in stream.ringLost() } },
+                              mirror: mirror)
         case .lane:
             if let decoder {
                 SimulatorVideoView(decoder: decoder, orientationDegrees: 0)

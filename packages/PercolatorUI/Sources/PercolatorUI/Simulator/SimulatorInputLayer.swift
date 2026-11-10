@@ -4,8 +4,9 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The gesture layer over the simulator picture (#290): mouse down/drag/up → touch down/move/up, scroll → one touch
-/// drag (`SimulatorScrollDrag`). Mapping is `SimulatorInputMapping`'s; gating and coalescing are the session's queue.
-/// Hidden from accessibility (the toolbar is the a11y surface).
+/// drag (`SimulatorScrollDrag`). Mapping is `SimulatorInputMapping`'s, or `hitMap`'s (#292: zoom, turn, fold) when
+/// given; ⌘-drag pans, scroll pans while `pansOnScroll`, a pinch zooms (`onPan`/`onMagnify`). Gating and coalescing are
+/// the session's queue. Hidden from accessibility (the toolbar is the a11y surface).
 struct SimulatorInputLayer: NSViewRepresentable {
     let pixelSize: CGSize
     let orientationDegrees: Int
@@ -17,6 +18,12 @@ struct SimulatorInputLayer: NSViewRepresentable {
     let sendText: @MainActor ([SimulatorKeyAction]) -> Void
     /// Keyboard focus (first responder in the key window) gained or lost.
     let onFocusChange: @MainActor (Bool) -> Void
+    var hitMap: SimulatorHitMap?
+    var areaOrigin: CGPoint = .zero
+    var pansOnScroll = false
+    var onPan: @MainActor (CGSize) -> Void = { _ in }
+    var onMagnify: @MainActor (CGFloat, CGPoint) -> Void = { _, _ in }
+    var onZoomKey: @MainActor (SimulatorZoomKey) -> Void = { _ in }
 
     init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
          send: @escaping @MainActor (SimulatorTouch) -> Void,
@@ -29,6 +36,20 @@ struct SimulatorInputLayer: NSViewRepresentable {
         self.send = send
         self.sendText = sendText
         self.onFocusChange = onFocusChange
+    }
+
+    /// Maps through `hitMap` (the layer sits at its `visibleScreenRect`) and reports pans, pinches and zoom keys.
+    func zooming(hitMap: SimulatorHitMap, pansOnScroll: Bool, onPan: @escaping @MainActor (CGSize) -> Void,
+                 onMagnify: @escaping @MainActor (CGFloat, CGPoint) -> Void,
+                 onZoomKey: @escaping @MainActor (SimulatorZoomKey) -> Void) -> Self {
+        var copy = self
+        copy.hitMap = hitMap
+        copy.areaOrigin = hitMap.visibleScreenRect.origin
+        copy.pansOnScroll = pansOnScroll
+        copy.onPan = onPan
+        copy.onMagnify = onMagnify
+        copy.onZoomKey = onZoomKey
+        return copy
     }
 
     func makeNSView(context: Context) -> SimulatorInputView {
@@ -48,6 +69,12 @@ struct SimulatorInputLayer: NSViewRepresentable {
         view.send = send
         view.sendText = sendText
         view.onFocusChange = onFocusChange
+        view.hitMap = hitMap
+        view.areaOrigin = areaOrigin
+        view.pansOnScroll = pansOnScroll
+        view.onPan = onPan
+        view.onMagnify = onMagnify
+        view.onZoomKey = onZoomKey
     }
 
     static func dismantleNSView(_ view: SimulatorInputView, coordinator: ()) {
@@ -78,11 +105,25 @@ final class SimulatorInputView: NSView {
     var send: @MainActor (SimulatorTouch) -> Void = { _ in }
     var sendText: @MainActor ([SimulatorKeyAction]) -> Void = { _ in }
     var onFocusChange: @MainActor (Bool) -> Void = { _ in }
+    /// #292: maps through zoom/turn/fold when set (the view then sits at `hitMap.visibleScreenRect`, whose origin is
+    /// `areaOrigin`); nil = the plain picture mapping over the whole view (`pixelSize`, `orientationDegrees`).
+    var hitMap: SimulatorHitMap?
+    var areaOrigin: CGPoint = .zero
+    /// Zoomed in: scroll pans (`onPan`) instead of reaching the device.
+    var pansOnScroll = false
+    /// A pan in pane points (⌘-drag, or scroll while `pansOnScroll`).
+    var onPan: @MainActor (CGSize) -> Void = { _ in }
+    /// A pinch: the scale factor and the area point it is anchored at.
+    var onMagnify: @MainActor (CGFloat, CGPoint) -> Void = { _, _ in }
+    /// ⌘= / ⌘- / ⌘0 while focused.
+    var onZoomKey: @MainActor (SimulatorZoomKey) -> Void = { _ in }
     private var reportedFocus = false
     private var windowObservers: [any NSObjectProtocol] = []
 
     /// The mouse drag's last touch, nil when no button is down over the picture.
     private var dragging: SimulatorTouch?
+    /// A ⌘-drag's last point (view coordinates): it pans, no touch.
+    private var panning: CGPoint?
     private var scroll = SimulatorScrollDrag()
     private var idleTimer: (any DispatchSourceTimer)?
 
@@ -126,6 +167,11 @@ final class SimulatorInputView: NSView {
     /// Menu and app shortcuts keep working: a Command key is never ours, except Cmd+V while this view has focus.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.contains(.command) {
+            if window?.firstResponder === self,
+               let key = SimulatorZoomKey(characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags) {
+                onZoomKey(key)
+                return true
+            }
             let plain = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command
             guard plain, isEnabled, window?.firstResponder === self,
                   event.charactersIgnoringModifiers?.lowercased() == "v" else { return false }
@@ -144,16 +190,30 @@ final class SimulatorInputView: NSView {
     override func mouseDown(with event: NSEvent) {
         if isEnabled, window?.firstResponder !== self { window?.makeFirstResponder(self) }
         liftScroll()
+        if event.modifierFlags.contains(.command) {
+            panning = convert(event.locationInWindow, from: nil)
+            return
+        }
         guard isEnabled, !isSettling, let point = normalized(event, clamping: false) else { return }
         emit(.down, at: point)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let last = panning {
+            let location = convert(event.locationInWindow, from: nil)
+            panning = location
+            onPan(CGSize(width: location.x - last.x, height: location.y - last.y))
+            return
+        }
         guard dragging != nil, let point = normalized(event, clamping: true) else { return }
         emit(.move, at: point)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if panning != nil {
+            panning = nil
+            return
+        }
         guard dragging != nil else { return }
         let point = normalized(event, clamping: true) ?? dragging.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero
         emit(.up, at: point)
@@ -164,21 +224,36 @@ final class SimulatorInputView: NSView {
         guard event.momentumPhase.isEmpty else { return }
         let ended = event.phase.contains(.ended) || event.phase.contains(.cancelled)
         let location = convert(event.locationInWindow, from: nil)
-        let start = SimulatorInputMapping.normalized(location, viewSize: bounds.size, pixelSize: pixelSize,
-                                                     orientationDegrees: orientationDegrees)
+        // Line-based wheels report small steps: scale them to points like the system does for scroll views.
+        let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+        let delta = CGVector(dx: event.scrollingDeltaX * step, dy: event.scrollingDeltaY * step)
+        if pansOnScroll, !scroll.isOpen {
+            // Content follows the fingers, as in a scroll view.
+            if delta != .zero { onPan(CGSize(width: delta.dx, height: delta.dy)) }
+            return
+        }
+        let start = mapped(location, clamping: false)
         // Mid-animation the mapping is wrong: swallow (not pass on to the pane) what would have started a drag.
         if isSettling, !scroll.isOpen { return }
         guard scroll.isOpen || (isEnabled && dragging == nil && (scroll.isActive || start != nil)) else {
             super.scrollWheel(with: event)
             return
         }
-        // Line-based wheels report small steps: scale them to points like the system does for scroll views.
-        let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
-        let delta = CGVector(dx: event.scrollingDeltaX * step, dy: event.scrollingDeltaY * step)
-        let size = SimulatorInputMapping.contentRect(viewSize: bounds.size, pixelSize: pixelSize,
-                                                     orientationDegrees: orientationDegrees).size
+        let size = hitMap?.screenRect.size
+            ?? SimulatorInputMapping.contentRect(viewSize: bounds.size, pixelSize: pixelSize, orientationDegrees: orientationDegrees).size
         scroll.scroll(at: start ?? .zero, delta: delta, contentSize: size, ended: ended).forEach(send)
         if scroll.isActive { armIdle() } else { cancelIdle() }
+    }
+
+    override func magnify(with event: NSEvent) {
+        magnify(by: event.magnification, at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// A pinch step (`magnification` as `NSEvent.magnification`: 0.1 = 10 % larger) at `point` (view coordinates).
+    func magnify(by magnification: CGFloat, at point: CGPoint) {
+        let factor = 1 + magnification
+        guard factor.isFinite, factor > 0 else { return }
+        onMagnify(factor, CGPoint(x: areaOrigin.x + point.x, y: areaOrigin.y + point.y))
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -236,11 +311,20 @@ final class SimulatorInputView: NSView {
     /// Ends every open gesture (the view goes away): the device never keeps a finger down.
     func liftAll() {
         if let last = dragging { emit(.up, at: CGPoint(x: last.x, y: last.y)) }
+        panning = nil
         liftScroll()
     }
 
     private func normalized(_ event: NSEvent, clamping: Bool) -> CGPoint? {
-        var location = convert(event.locationInWindow, from: nil)
+        mapped(convert(event.locationInWindow, from: nil), clamping: clamping)
+    }
+
+    /// A view point -> the touch point: through `hitMap` when set, else the plain picture mapping.
+    private func mapped(_ point: CGPoint, clamping: Bool) -> CGPoint? {
+        if let hitMap {
+            return hitMap.devicePoint(CGPoint(x: areaOrigin.x + point.x, y: areaOrigin.y + point.y), clamping: clamping)
+        }
+        var location = point
         if clamping {
             location = SimulatorInputMapping.clamped(location, viewSize: bounds.size, pixelSize: pixelSize,
                                                      orientationDegrees: orientationDegrees)

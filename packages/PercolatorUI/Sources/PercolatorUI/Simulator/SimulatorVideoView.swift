@@ -80,11 +80,20 @@ public struct SimulatorRingView: NSViewRepresentable {
     private let orientationDegrees: Int
     private let onRingReplaced: (@Sendable () -> Void)?
     private let onRingLost: (@Sendable () -> Void)?
+    /// Shows each frame on more layers too (#292, a foldable's bent panel).
+    private let mirror: SimulatorPictureMirror?
 
     public init(
         ringName: String, generation: Int = 0, orientationDegrees: Int = 0, onRingReplaced: (@Sendable () -> Void)? = nil,
         onRingLost: (@Sendable () -> Void)? = nil
     ) {
+        self.init(ringName: ringName, generation: generation, orientationDegrees: orientationDegrees,
+                  onRingReplaced: onRingReplaced, onRingLost: onRingLost, mirror: nil)
+    }
+
+    init(ringName: String, generation: Int, orientationDegrees: Int, onRingReplaced: (@Sendable () -> Void)?,
+         onRingLost: (@Sendable () -> Void)?, mirror: SimulatorPictureMirror?) {
+        self.mirror = mirror
         self.ringName = ringName
         self.generation = generation
         self.orientationDegrees = orientationDegrees
@@ -136,6 +145,7 @@ public struct SimulatorRingView: NSViewRepresentable {
         let renderer = RingRenderer(ringName: ringName, layer: content,
                                     onRingReplaced: { [weak coordinator] in coordinator?.ringReplaced() },
                                     onRingLost: { [weak coordinator] in coordinator?.ringLost() })
+        renderer.mirror = mirror
         context.coordinator.renderer = renderer
         _ = context.coordinator.take(ringName: ringName, generation: generation)
         renderer.start()
@@ -148,6 +158,7 @@ public struct SimulatorRingView: NSViewRepresentable {
         }
         context.coordinator.onRingReplaced = onRingReplaced
         context.coordinator.onRingLost = onRingLost
+        context.coordinator.renderer?.mirror = mirror
         guard context.coordinator.take(ringName: ringName, generation: generation) else { return }
         context.coordinator.renderer?.rebind(ringName: ringName)
     }

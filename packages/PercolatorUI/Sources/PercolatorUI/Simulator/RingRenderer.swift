@@ -61,6 +61,7 @@ public final class RingRenderer: @unchecked Sendable {
     private var lastLost: ContinuousClock.Instant?
     private var beforeDelivery: (@Sendable () -> Void)?
     private var presentObserver: (@Sendable (ContinuousClock.Instant) -> Void)?
+    private weak var mirrorTarget: SimulatorPictureMirror?
     private var surfaces: [IOSurface] = []
     private var front = 0
     private var inUseSkips = 0
@@ -134,6 +135,12 @@ public final class RingRenderer: @unchecked Sendable {
     var onPresent: (@Sendable (ContinuousClock.Instant) -> Void)? {
         get { lock.withLock { presentObserver } }
         set { lock.withLock { presentObserver = newValue } }
+    }
+
+    /// Shows each presented frame on more layers too (#292: a foldable's bent panel); held weakly.
+    var mirror: SimulatorPictureMirror? {
+        get { lock.withLock { mirrorTarget } }
+        set { lock.withLock { mirrorTarget = newValue } }
     }
 
     /// Snapshot of the counters (under the lock).
@@ -349,8 +356,10 @@ public final class RingRenderer: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             var observer: (@Sendable (ContinuousClock.Instant) -> Void)?
+            var mirror: SimulatorPictureMirror?
             let current = self.lock.withLock { () -> Bool in
                 observer = self.presentObserver
+                mirror = self.mirrorTarget
                 guard self.generation == present.generation else {
                     self.counters.droppedPresents += 1
                     return false
@@ -367,6 +376,7 @@ public final class RingRenderer: @unchecked Sendable {
                 CATransaction.setDisableActions(true)
                 self.layer.contents = present.surface
                 CATransaction.commit()
+                mirror?.show(present.surface)
                 self.onFrame?(present.orientation)
                 observer?(ContinuousClock.now)
             }

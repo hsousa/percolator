@@ -451,5 +451,95 @@ import Testing
         _ = view.performKeyEquivalent(with: keyEvent("v", 9, .command, in: window))
         #expect(typed.calls == [[.text(long)]])      // the session chunks it at 1000 characters, in order
     }
+
+    // MARK: Zoom and fold (#292)
+
+    final class Moves { var pans: [CGSize] = []; var pinches: [(factor: CGFloat, anchor: CGPoint)] = [] }
+
+    /// A zoomed phone in a 300 x 400 area; the view sits at the visible screen rect, as the surface lays it out.
+    private func zoomedView() -> (SimulatorInputView, NSWindow, Touches, Moves, SimulatorHitMap) {
+        let area = CGSize(width: 300, height: 400)
+        let upright = SimulatorFrameLayoutTests.make(available: SimulatorDeviceGroup.uprightArea(area))
+        let group = SimulatorDeviceGroup(upright: upright, degrees: 0, available: area)
+        let zoom = SimulatorZoom.fit.zoomed(to: 2, anchor: CGPoint(x: 120, y: 150), content: group.displayed(upright.body), area: area)
+        let map = SimulatorHitMap(group: group, zoom: zoom, area: area, fold: nil)
+        let visible = map.visibleScreenRect
+        let touches = Touches()
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: visible.size), styleMask: .borderless, backing: .buffered, defer: true)
+        let view = SimulatorInputView(frame: NSRect(origin: .zero, size: visible.size))
+        window.contentView = view
+        view.isEnabled = true
+        view.send = { touches.values.append($0) }
+        let moves = Moves()
+        view.hitMap = map
+        view.areaOrigin = visible.origin
+        view.onPan = { moves.pans.append($0) }
+        view.onMagnify = { moves.pinches.append(($0, $1)) }
+        return (view, window, touches, moves, map)
+    }
+
+    @Test func withAHitMapAClickMapsThroughTheZoom() throws {
+        let (view, window, touches, _, map) = zoomedView()
+        let height = view.bounds.height
+        view.mouseDown(with: mouse(.leftMouseDown, 30, height - 40, in: window))   // y up: 40 pt from the top
+        view.mouseUp(with: mouse(.leftMouseUp, 30, height - 40, in: window))
+        let down = try #require(touches.values.first)
+        let expected = try #require(map.devicePoint(CGPoint(x: view.areaOrigin.x + 30, y: view.areaOrigin.y + 40), clamping: false))
+        #expect(abs(down.x - expected.x) < 1e-4 && abs(down.y - expected.y) < 1e-4)
+    }
+
+    @Test func aCommandDragPansAndSendsNoTouch() {
+        let (view, window, touches, moves, _) = zoomedView()
+        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 20, y: 20), modifierFlags: .command, timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        view.mouseDown(with: down)
+        view.mouseDragged(with: mouse(.leftMouseDragged, 30, 15, in: window))
+        view.mouseDragged(with: mouse(.leftMouseDragged, 35, 15, in: window))
+        view.mouseUp(with: mouse(.leftMouseUp, 35, 15, in: window))
+        #expect(touches.values.isEmpty)
+        #expect(moves.pans == [CGSize(width: 10, height: 5), CGSize(width: 5, height: 0)], "y down: dragging down pans down")
+        // The pan ended with the button: the next plain click is a touch again.
+        view.mouseDown(with: mouse(.leftMouseDown, 20, 20, in: window))
+        #expect(touches.values.map(\.phase) == [.down])
+    }
+
+    @Test func scrollPansWhileZoomedInAndReachesTheDeviceOtherwise() {
+        let (view, _, touches, moves, _) = zoomedView()
+        view.pansOnScroll = true
+        view.scrollWheel(with: scrollEvent(phase: 1, dy: 5, at: CGPoint(x: 20, y: 20)))
+        view.scrollWheel(with: scrollEvent(phase: 2, dy: 7, at: CGPoint(x: 20, y: 20)))
+        #expect(touches.values.isEmpty)
+        #expect(moves.pans == [CGSize(width: 0, height: 5), CGSize(width: 0, height: 7)])
+        view.pansOnScroll = false
+        view.scrollWheel(with: scrollEvent(phase: 1, dy: 20, at: CGPoint(x: 20, y: 20)))
+        view.scrollWheel(with: scrollEvent(phase: 4, dy: 0, at: CGPoint(x: 20, y: 20)))
+        #expect(touches.values.first?.phase == .down)
+        #expect(moves.pans.count == 2)
+    }
+
+    @Test func aPinchReportsItsFactorAtTheAreaPoint() throws {
+        let (view, _, touches, moves, _) = zoomedView()
+        view.magnify(by: 0.25, at: CGPoint(x: 10, y: 12))
+        view.magnify(by: .nan, at: CGPoint(x: 10, y: 12))
+        let pinch = try #require(moves.pinches.first)
+        #expect(moves.pinches.count == 1, "a non-finite step is dropped")
+        #expect(pinch.factor == 1.25)
+        #expect(pinch.anchor == CGPoint(x: view.areaOrigin.x + 10, y: view.areaOrigin.y + 12))
+        #expect(touches.values.isEmpty)
+    }
+
+    @Test func zoomShortcutsWorkWhileThePictureHasFocus() {
+        let (view, window, typed) = makeKeyed()
+        var keys: [SimulatorZoomKey] = []
+        view.onZoomKey = { keys.append($0) }
+        #expect(!view.performKeyEquivalent(with: keyEvent("=", 24, .command, in: window)), "not focused: the app's")
+        window.makeFirstResponder(view)
+        #expect(view.performKeyEquivalent(with: keyEvent("=", 24, .command, in: window)))
+        #expect(view.performKeyEquivalent(with: keyEvent("-", 27, .command, in: window)))
+        #expect(view.performKeyEquivalent(with: keyEvent("0", 29, .command, in: window)))
+        #expect(!view.performKeyEquivalent(with: keyEvent("1", 18, .command, in: window)), "⌘1 stays the session switch")
+        #expect(keys == [.zoomIn, .zoomOut, .fit])
+        #expect(typed.calls.isEmpty)
+    }
 }
 #endif

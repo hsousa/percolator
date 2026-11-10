@@ -464,6 +464,93 @@ final class SimulatorUITests: PercolatorUITestCase {
         erase.click()
     }
 
+    // MARK: Zoom and fold pose (#292)
+
+    /// Zoom (compact bar: the `simulator-zoom-menu`) scales the device about the pane's centre; a click on the same spot
+    /// of the drawn device lands on the same device point as before zooming (the touch maps through the zoom); the zoom
+    /// hint shows while zoomed. A scroll pans the zoomed device and sends no touch. ⌘0 (picture focused) fits again.
+    func testZoomKeepsTapsOnTheDrawnPointPansWithAScrollAndFits() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        let frame = element("simulator-frame")
+        XCTAssertTrue(frame.waitForExistence(timeout: 15), "the device frame is drawn")
+        let fitted = frame.frame
+        let spot = CGVector(dx: 0.5, dy: 0.4)
+
+        var count = try touches().count
+        frame.coordinate(withNormalizedOffset: spot).click()
+        let before = try await waitForTouch(after: count)
+
+        let menu = element("simulator-zoom-menu")
+        XCTAssertTrue(menu.waitForEnabled(timeout: 10), "the compact bar zooms from a menu")
+        menu.click()
+        let zoomIn = app.menuItems["Zoom In"]
+        XCTAssertTrue(zoomIn.waitForExistence(timeout: 5))
+        zoomIn.click()
+        let grown = NSPredicate { _, _ in frame.frame.width > fitted.width * 1.4 }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: grown, object: nil)], timeout: 10), .completed,
+                       "zoomed in: \(frame.frame) vs \(fitted)")
+        XCTAssertTrue(element("simulator-zoom-hint").waitForExistence(timeout: 5), "the hint says how to move around")
+
+        count = try touches().count
+        frame.coordinate(withNormalizedOffset: spot).click()
+        let after = try await waitForTouch(after: count)
+        XCTAssertEqual(after.x, before.x, accuracy: 0.03, "the same drawn spot is the same device point: \(after) vs \(before)")
+        XCTAssertEqual(after.y, before.y, accuracy: 0.03, "\(after) vs \(before)")
+
+        // Zoomed in, a scroll pans (no touch): the narrow pane is narrower than the zoomed phone, so it moves sideways.
+        // (⌘-drag pans too: unit-tested on the touch layer; a synthesized ⌘-drag never moved the VM's pointer.)
+        let zoomed = frame.frame
+        count = try touches().count
+        element("simulator-surface").scroll(byDeltaX: 40, deltaY: 0)
+        let panned = NSPredicate { _, _ in abs(frame.frame.minX - zoomed.minX) > 15 }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: panned, object: nil)], timeout: 10), .completed,
+                       "a scroll panned the zoomed device: \(frame.frame) vs \(zoomed)")
+        XCTAssertFalse(try touches().dropFirst(count).contains { $0.phase == "down" }, "a pan is no touch")
+
+        // The picture has keyboard focus (it was clicked): ⌘0 fits.
+        app.typeKey("0", modifierFlags: .command)
+        let back = NSPredicate { _, _ in abs(frame.frame.width - fitted.width) < 2 && abs(frame.frame.minY - fitted.minY) < 2 }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 10), .completed,
+                       "fitted again: \(frame.frame) vs \(fitted)")
+        waitUntilGone("simulator-zoom-hint", timeout: 5)
+    }
+
+    /// Half Open draws the Duo's inner screen bent (the moving half tilted, the stationary half flat): the frame is still
+    /// the inner one, and a click on the flat half lands there (the touch maps through the fold). Closed then shows the
+    /// cover.
+    func testAHalfOpenDuoIsDrawnBentAndTakesTapsOnItsFlatHalf() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.duo)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.duo)
+        let frame = element("simulator-frame")
+        XCTAssertTrue(frame.waitFor(Self.drawnImage, timeout: 15), "\(String(describing: frame.value))")
+        let inner = try XCTUnwrap(frame.value as? String)
+
+        let half = element("simulator-pose-half")
+        XCTAssertTrue(half.waitForEnabled(timeout: 10))
+        half.click()
+        _ = try await daemon.poll("the fake worker received Half Open", timeout: .seconds(10)) {
+            (try? self.daemon.fakeSimulatorValue(FakeSimulator.duo, "fold")) == "90.000" ? true : nil
+        }
+        let count = try touches(FakeSimulator.duo).count
+        var tap: (x: Double, y: Double)?
+        for _ in 0..<5 where tap == nil {
+            frame.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).click()
+            tap = try? await daemon.poll("the fake worker received a touch", timeout: .seconds(2)) {
+                try self.touches(FakeSimulator.duo).dropFirst(count).first { $0.phase == "down" }.map { (x: $0.x, y: $0.y) }
+            }
+        }
+        let landed = try XCTUnwrap(tap, "a click on the flat half reaches the worker once the fold settled")
+        XCTAssertGreaterThan(landed.y, 0.5, "the flat half is the lower one: \(landed)")
+        XCTAssertEqual(frame.value as? String, inner, "half open still draws the inner frame")
+
+        element("simulator-pose-closed").click()
+        XCTAssertTrue(frame.waitFor(NSPredicate(format: "value BEGINSWITH %@ AND value != %@", "image:", inner), timeout: 15),
+                      "closed shows the cover frame: \(String(describing: frame.value))")
+    }
+
     // MARK: Full resolution (#312)
 
     /// The clipboard's PNG size, 0 when it holds none.

@@ -306,5 +306,58 @@ struct LaneDecoderTests {
         guard keyframeRequests > 0 else { try Test.cancel("this decoder doesn't report corrupt frames") }
         #expect(starts() == [1, 2], "restarted once with epoch + 1")
     }
+
+    // MARK: Mirror (#292)
+
+    /// The mirror layer (a foldable's bent panel) gets every frame once mirroring is on, starting at a keyframe (a delta
+    /// alone can't decode); off stops it. The main layer is unaffected either way.
+    @Test func theMirrorFollowsFromTheNextKeyframeWhileOn() async throws {
+        let stream = try stream(count: 4)
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(decoder.mirrorEnqueuedCount == 0, "off by default")
+        decoder.setMirroring(true)
+        #expect(await decoder.decode(stream.frames[1]))
+        #expect(decoder.mirrorEnqueuedCount == 0, "a delta before any keyframe is skipped")
+        await decoder.configure(stream.config)
+        for frame in stream.frames { #expect(await decoder.decode(frame)) }
+        #expect(decoder.mirrorEnqueuedCount == stream.frames.count, "from the keyframe on, every frame")
+        decoder.setMirroring(false)
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(decoder.mirrorEnqueuedCount == stream.frames.count, "off: no more")
+        #expect(decoder.enqueuedCount == stream.frames.count + 3)
+    }
+
+    /// A frame the main layer failed (or that was cancelled) never reached the mirror: its decode chain is broken too,
+    /// so it waits for the next keyframe instead of taking deltas without their reference.
+    @Test func aFailedFrameStopsTheMirrorUntilTheNextKeyframe() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        let script = Script()
+        scripted(decoder, script)
+        decoder.setMirroring(true)
+        await decoder.configure(stream.config)
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(decoder.mirrorEnqueuedCount == 1)
+        #expect(await decoder.decode(stream.frames[1]) == false)
+        script.failing.withLock { $0 = false }
+        #expect(await decoder.decode(stream.frames[1]), "the main layer takes the delta")
+        #expect(decoder.mirrorEnqueuedCount == 1, "the mirror skips it: its chain broke with the failed frame")
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(decoder.mirrorEnqueuedCount == 2, "a keyframe restarts it")
+    }
+
+    @Test func turningTheMirrorBackOnWaitsForAKeyframeAgain() async throws {
+        let stream = try stream(count: 3)
+        let decoder = LaneDecoder()
+        decoder.setMirroring(true)
+        await decoder.configure(stream.config)
+        for frame in stream.frames { #expect(await decoder.decode(frame)) }
+        decoder.setMirroring(false)
+        decoder.setMirroring(true)
+        #expect(await decoder.decode(stream.frames[2]))
+        #expect(decoder.mirrorEnqueuedCount == stream.frames.count, "the delta after re-enabling is skipped")
+    }
 }
 #endif

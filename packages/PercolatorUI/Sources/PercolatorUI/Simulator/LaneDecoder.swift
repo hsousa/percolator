@@ -39,6 +39,22 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     /// Decode failures reported since the last delta that enqueued cleanly (see `decode`).
     private var strikes = 0
     private var enqueueHook: (@Sendable (_ keyframe: Bool) -> Outcome)?
+    private var mirror = MirrorState()
+
+    /// A second layer showing the same frames (#292: a foldable's bent panel draws the picture twice). Fed only while
+    /// `setMirroring(true)`, from the next keyframe on (a delta alone can't decode); its failures never touch the main
+    /// layer's strikes (it just waits for the next keyframe).
+    public let mirrorLayer: AVSampleBufferDisplayLayer
+    private let mirrorReceiver: AVSampleBufferVideoRenderer.Receiver
+
+    private struct MirrorState {
+        var on = false
+        /// A keyframe went in since it was turned on (or configured / failed).
+        var started = false
+        /// Turned off (or failed) since the last decode: drop its image on the decode queue.
+        var flushPending = false
+        var enqueued = 0
+    }
 
     /// NAL length prefix the daemon encoder emits (and `configure` declares).
     static let nalLengthSize = 4
@@ -54,6 +70,45 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
         displayLayer = AVSampleBufferDisplayLayer()
         displayLayer.videoGravity = .resizeAspect
         receiver = synchronizer.sampleBufferReceiver(adding: displayLayer.sampleBufferRenderer)
+        mirrorLayer = AVSampleBufferDisplayLayer()
+        mirrorLayer.videoGravity = .resizeAspect
+        mirrorReceiver = synchronizer.sampleBufferReceiver(adding: mirrorLayer.sampleBufferRenderer)
+    }
+
+    /// Feeds `mirrorLayer` (from the next keyframe) or stops (its image is dropped with the next decode). Any thread.
+    public func setMirroring(_ on: Bool) {
+        lock.withLock {
+            guard mirror.on != on else { return }
+            mirror.on = on
+            mirror.started = false
+            if !on { mirror.flushPending = true }
+        }
+    }
+
+    /// After the main layer took `frame` cleanly: the mirror's own copy (a sample buffer is sent to one receiver only),
+    /// when on and started (a keyframe starts it).
+    private func feedMirror(_ frame: SimulatorEncodedFrame) {
+        let (feeds, flush, hooked) = lock.withLock { () -> (Bool, Bool, Bool) in
+            let flush = mirror.flushPending
+            mirror.flushPending = false
+            if mirror.on, frame.keyframe { mirror.started = true }
+            return (mirror.on && mirror.started, flush, enqueueHook != nil)
+        }
+        if flush { mirrorReceiver.flush() }
+        guard feeds else { return }
+        let outcome: Outcome
+        if hooked {
+            outcome = .enqueued
+        } else if let sample = makeSampleBuffer(frame) {
+            outcome = Self.outcome(mirrorReceiver.enqueueImmediately(CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: sample)))
+        } else {
+            outcome = .cancelled
+        }
+        lock.withLock {
+            if outcome != .cancelled { mirror.enqueued += 1 }
+            if outcome != .enqueued { mirror.started = false }
+        }
+        if outcome != .enqueued { mirrorReceiver.flush() }
     }
 
     public func configure(_ config: SimulatorLaneConfig) async {
@@ -63,9 +118,11 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
             codec = config.codec
             timebaseStarted = false
             strikes = 0
+            mirror.started = false
         }
         // The lane awaits each call before the next: the receiver is never used concurrently.
         await receiver.flush(removingDisplayedImage: false)
+        await mirrorReceiver.flush(removingDisplayedImage: false)
     }
 
     public func decode(_ frame: SimulatorEncodedFrame) async -> Bool {
@@ -94,10 +151,16 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
             }
         }
         guard outcome == .enqueued else {
-            // A broken stream: start clean, the lane asks for a keyframe.
+            // A broken stream: start clean, the lane asks for a keyframe. The mirror never got this frame: its chain is
+            // broken as well, so it waits for that keyframe too.
+            lock.withLock {
+                mirror.started = false
+                if mirror.on { mirror.flushPending = true }
+            }
             receiver.flush()
             return false
         }
+        feedMirror(frame)
         return true
     }
 
@@ -120,6 +183,8 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     var formatDescription: CMVideoFormatDescription? { lock.withLock { format } }
 
     var enqueuedCount: Int { lock.withLock { enqueued } }
+
+    var mirrorEnqueuedCount: Int { lock.withLock { mirror.enqueued } }
 
     var lastOutcome: Outcome? { lock.withLock { lastResult } }
 

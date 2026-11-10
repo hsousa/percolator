@@ -123,6 +123,11 @@ enum SimulatorFrameImageLoader {
 /// Only a turn animates (the transform, in the pose transaction); a layout change (fold swap, frame toggle, resize)
 /// snaps every rect (the picture's NSView frame can't ease, so nothing around it does) and the frame layers cross-fade
 /// (transitions carry their own `Motion.toggle`). Nothing here takes hits: the touch layer sits outside the group.
+/// A foldable's inner screen (`fold`, #292) is drawn twice: the device masked to its stationary half (with `screen`, the
+/// one accessibility element) and masked to its moving half (with `mirror`, hidden from accessibility), each turned
+/// about the hinge by its share of the bend (`SimulatorFoldEffect`); past upright the stack travels to where the cover will be (`SimulatorFoldTravel`).
+/// Both are always there while the inner screen is drawn, so a bend eases from where it is. `pending` dims and blurs
+/// the picture (the worker still lights the other screen).
 struct SimulatorFramedScreen<Screen: View>: View {
     let group: SimulatorDeviceGroup
     let showsFrame: Bool
@@ -134,6 +139,12 @@ struct SimulatorFramedScreen<Screen: View>: View {
     let loadImage: @MainActor (SimulatorFrame) async -> Data?
     /// Seconds the group turns when its angle changes (a rotate, #349; 0 = at once: Reduce Motion, the first layout).
     var poseDuration: TimeInterval = 0
+    /// The inner screen's fold (#292); nil = drawn whole.
+    var fold: SimulatorFoldLook?
+    /// The picture again, for the moving half (nil: that half shows black).
+    var mirror: AnyView?
+    /// The drawn screen isn't lit yet: the picture is dimmed and blurred.
+    var pending = false
     /// Paces `SimulatorFrameImageLoader`'s retries (tests: `ManualClock`).
     var clock: any Clock<Duration> = ContinuousClock()
     @ViewBuilder let screen: () -> Screen
@@ -149,8 +160,44 @@ struct SimulatorFramedScreen<Screen: View>: View {
         let drawing = SimulatorFrameDrawing.make(layout: layout, showsFrame: showsFrame, imageLoaded: image != nil,
                                                  deviceName: deviceName)
         let value = SimulatorFrameDrawing.accessibilityValue(drawing, layout: layout)
-        let fade = AnyTransition.opacity.animation(Motion.toggle(reduceMotion: reduceMotion))
+        let stationary = fold.map { $0.geometry.stationaryHalf } ?? CGRect(origin: .zero, size: layout.body.size)
         ZStack(alignment: .topLeading) {
+            // Always this one view (fold or not): the picture's platform view must never be rebuilt.
+            device(layout: layout, drawing: drawing, image: image, value: value) { screen() }
+                .mask(alignment: .topLeading) { Self.maskRect(stationary) }
+                .modifier(SimulatorFoldEffect(bend: fold?.bend ?? 0, target: fold?.bend ?? 0, half: .stationary,
+                                              geometry: fold?.geometry, screenCornerRadius: layout.screenCornerRadius))
+            if let fold {
+                device(layout: layout, drawing: drawing, image: image, value: value) {
+                    if let mirror { mirror } else { Color.black }
+                }
+                .mask(alignment: .topLeading) { Self.maskRect(fold.geometry.movingHalf) }
+                .modifier(SimulatorFoldEffect(bend: fold.bend, target: fold.bend, half: .moving, geometry: fold.geometry,
+                                              screenCornerRadius: layout.screenCornerRadius))
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(width: layout.body.width, height: layout.body.height, alignment: .topLeading)
+        .modifier(SimulatorFoldTravel(bend: fold?.bend ?? 0, geometry: fold?.geometry, closedScale: fold?.closedScale ?? 1))
+        .rotationEffect(.degrees(angle))
+        .scaleEffect(group.scale)
+        // A layout change snaps (inner: wins over the turn's below when both change; they never do together).
+        .transaction(value: layout) { $0.animation = nil }
+        // A turn eases the transform; 0 leaves the transaction's own animation alone.
+        .transaction(value: angle) { $0.animation = SimulatorFrameDrawing.layoutAnimation(poseDuration: poseDuration, current: $0.animation) }
+        .frame(width: group.available.width, height: group.available.height)
+        .task(id: showsFrame ? allFrames.map(\.id) + [frame?.id ?? "-"] : nil) { await load() }
+    }
+
+    private static func maskRect(_ rect: CGRect) -> some View {
+        Rectangle().frame(width: max(rect.width, 0), height: max(rect.height, 0)).offset(x: rect.minX, y: rect.minY)
+    }
+
+    /// One drawing of the device (bezel or PNG around `picture`) at the upright layout.
+    private func device<Picture: View>(layout: SimulatorFrameLayout, drawing: SimulatorFrameDrawing, image: NSImage?,
+                                       value: String, @ViewBuilder picture: () -> Picture) -> some View {
+        let fade = AnyTransition.opacity.animation(Motion.toggle(reduceMotion: reduceMotion))
+        return ZStack(alignment: .topLeading) {
             if case .bezel(let rect, let radius) = drawing {
                 SimulatorBezel(cornerRadius: radius)
                     .frame(width: rect.width, height: rect.height)
@@ -168,8 +215,11 @@ struct SimulatorFramedScreen<Screen: View>: View {
                     .allowsHitTesting(false)
                     .transition(fade)
             }
-            screen()
+            picture()
                 .frame(width: layout.screen.width, height: layout.screen.height)
+                .blur(radius: pending ? SimulatorFold.maxBlur : 0)
+                .overlay { Color.black.opacity(pending ? 0.45 : 0).allowsHitTesting(false) }
+                .animation(Motion.toggle(reduceMotion: reduceMotion), value: pending)
                 .clipShape(RoundedRectangle(cornerRadius: layout.screenCornerRadius, style: .continuous))
                 .position(x: layout.screen.midX, y: layout.screen.midY)
             if drawing == .image, let image {
@@ -182,15 +232,6 @@ struct SimulatorFramedScreen<Screen: View>: View {
                     .transition(fade)
             }
         }
-        .frame(width: layout.body.width, height: layout.body.height, alignment: .topLeading)
-        .rotationEffect(.degrees(angle))
-        .scaleEffect(group.scale)
-        // A layout change snaps (inner: wins over the turn's below when both change; they never do together).
-        .transaction(value: layout) { $0.animation = nil }
-        // A turn eases the transform; 0 leaves the transaction's own animation alone.
-        .transaction(value: angle) { $0.animation = SimulatorFrameDrawing.layoutAnimation(poseDuration: poseDuration, current: $0.animation) }
-        .frame(width: group.available.width, height: group.available.height)
-        .task(id: showsFrame ? allFrames.map(\.id) + [frame?.id ?? "-"] : nil) { await load() }
     }
 
     private func rotationAngle() -> Double {
@@ -220,6 +261,68 @@ struct SimulatorFramedScreen<Screen: View>: View {
             guard let image, !Task.isCancelled else { continue }
             images.insert(image, for: id)
         }
+    }
+}
+
+/// One half turned about the hinge in perspective by its share of the fold's `bend` (`SimulatorFold.bends`,
+/// `transform`); the moving half also goes black past upright (its back) and blurs while it moves. Eases with `bend`;
+/// `target` is where it is headed (blur reference). No geometry: nothing. The shade darkens the drawn device itself
+/// (`brightness`: transparent canvas around the PNG stays clear) and lays black over the screen (the picture is a
+/// platform view the filter may not reach), clipped to the half.
+struct SimulatorFoldEffect: ViewModifier, Animatable {
+    var bend: Double
+    let target: Double
+    let half: SimulatorFold.Half
+    let geometry: SimulatorFold.Geometry?
+    let screenCornerRadius: CGFloat
+
+    nonisolated var animatableData: Double {
+        get { bend }
+        set { bend = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let geometry = geometry ?? SimulatorFold.Geometry(body: .zero, screen: .zero)
+        let bends = SimulatorFold.bends(self.geometry == nil ? 0 : bend)
+        let moving = half == .moving
+        let tilt = moving ? bends.moving : bends.stationary
+        let shade = SimulatorFold.shade(bend: tilt)
+        let screen = geometry.screen, region = geometry.rect(half)
+        content
+            .brightness(-shade)
+            .overlay(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: screenCornerRadius, style: .continuous)
+                    .fill(Color.black.opacity(shade))
+                    .frame(width: screen.width, height: screen.height)
+                    .offset(x: screen.minX, y: screen.minY)
+                    .mask(alignment: .topLeading) {
+                        Rectangle().frame(width: max(region.width, 0), height: max(region.height, 0)).offset(x: region.minX, y: region.minY)
+                    }
+                    .allowsHitTesting(false)
+            }
+            .blur(radius: moving ? SimulatorFold.blur(bend: bend, target: target) : 0)
+            .projectionEffect(ProjectionTransform(tilt > 0 ? SimulatorFold.transform(geometry, bend: tilt, half: half)
+                                                            : CATransform3DIdentity))
+    }
+}
+
+/// Past upright the folded stack moves and scales toward where the cover is drawn (`SimulatorFold.travel`); eases with
+/// `bend`. No geometry: nothing.
+struct SimulatorFoldTravel: ViewModifier, Animatable {
+    var bend: Double
+    let geometry: SimulatorFold.Geometry?
+    let closedScale: CGFloat
+
+    nonisolated var animatableData: Double {
+        get { bend }
+        set { bend = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let travel = geometry.map { SimulatorFold.travel($0, bend: bend, closedScale: closedScale) } ?? (offset: .zero, scale: 1)
+        content
+            .offset(travel.offset)
+            .scaleEffect(travel.scale)
     }
 }
 

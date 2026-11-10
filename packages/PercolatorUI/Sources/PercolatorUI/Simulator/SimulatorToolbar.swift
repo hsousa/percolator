@@ -21,6 +21,9 @@ struct SimulatorToolbar: View {
     let actions: SimulatorSurfaceActions
     /// Raises the surface's Erase confirmation, only once the picker popover has closed.
     let onConfirmErase: @MainActor () -> Void
+    /// Zoom (#292): its own capsule, four buttons when `inlineZoom` else one menu.
+    let zoom: SimulatorZoomActions
+    let inlineZoom: Bool
     @State private var showsPicker = false
     /// The pin button was pressed in the popover: the popover's coming close means "pinned", not "dismissed".
     @State private var pinRequested = false
@@ -30,7 +33,7 @@ struct SimulatorToolbar: View {
     init(label: SimulatorDeviceLabel, state: SimulatorToolbarState, layout: SimulatorToolbarLayout, sections: SimulatorPickerSections,
          current: String?, controls: Binding<SimulatorControlsState>, controlsModel: SimulatorControlsModel,
          values: SimulatorSettingValues, showsFrame: Bool = true, actions: SimulatorSurfaceActions,
-         onConfirmErase: @escaping @MainActor () -> Void) {
+         onConfirmErase: @escaping @MainActor () -> Void, zoom: SimulatorZoomActions = .none, inlineZoom: Bool = false) {
         self.label = label
         self.state = state
         self.layout = layout
@@ -42,6 +45,8 @@ struct SimulatorToolbar: View {
         self.showsFrame = showsFrame
         self.actions = actions
         self.onConfirmErase = onConfirmErase
+        self.zoom = zoom
+        self.inlineZoom = inlineZoom
     }
 
     private var compact: Bool { layout == .compact }
@@ -51,6 +56,11 @@ struct SimulatorToolbar: View {
             HStack(spacing: compact ? Spacing.s : Spacing.m) {
                 deviceButton
                 Spacer(minLength: compact ? Spacing.s : Spacing.m)
+                SimulatorZoomGroup(zoom: zoom, inline: inlineZoom)
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.vertical, Spacing.xs)
+                    .glassEffect(in: .capsule)
+                    .fixedSize()
                 HStack(spacing: Spacing.xs) {
                     SimulatorIconButton(systemImage: "camera", title: Text("Screenshot", bundle: #bundle), id: "simulator-screenshot",
                                         enabled: state.screenshot,

@@ -6,8 +6,9 @@ import PercolatorProtocol
 /// UPRIGHT (orientation 0, the unrotated portrait framebuffer) at a size that never depends on the orientation, then
 /// the group is turned and scaled as a unit (SwiftUI `rotationEffect` + `scaleEffect` about its centre, centred in
 /// `available`). A rotation therefore never changes an AppKit frame (SwiftUI can't ease those): only the transform
-/// animates. The touch layer is NOT in the group (AppKit hit-tests ignore SwiftUI transforms): it sits at the final
-/// screen rect, `SimulatorFrameLayout.make` with the real degrees, which `displayed(upright.screen)` equals.
+/// animates. The touch layer is NOT in the group (AppKit hit-tests ignore SwiftUI transforms): it sits at the drawn
+/// screen rect (`SimulatorHitMap`, #292: `displayed(upright.screen)` zoomed), which unzoomed equals
+/// `SimulatorFrameLayout.make` with the real degrees (`SimulatorSurfaceModel.screenLayout`, pinned by tests).
 struct SimulatorDeviceGroup: Equatable {
     /// The upright layout with `body` at the origin (the group's own coordinates; `body.size` = the group's size).
     var upright: SimulatorFrameLayout
@@ -78,7 +79,8 @@ struct SimulatorDeviceGroup: Equatable {
 extension SimulatorSurfaceModel {
     /// The device group the surface draws (#349): the upright frame layout (orientation 0, fitted in
     /// `SimulatorDeviceGroup.uprightArea`) turned to `pictureDegrees`; without a usable picture size the whole
-    /// `available` area unframed, unturned (as `screenLayout`). Touch and keyboard focus use `screenLayout` (final rect).
+    /// `available` area unframed, unturned (as `screenLayout`). Touch and keyboard focus sit at the drawn screen rect
+    /// (`SimulatorSurfaceScene.hitMap`).
     static func deviceGroup(device: SimulatorDevice?, deviceState: SimulatorDeviceState?, attachment: SimulatorAttached?,
                             available: CGSize, showsFrame: Bool) -> SimulatorDeviceGroup {
         let upright = frameLayout(device: device, deviceState: deviceState, attachment: attachment,

@@ -20,15 +20,22 @@ struct SimulatorPoseState: Equatable {
 }
 
 enum SimulatorPoseChange {
-    /// Seconds the move from `from` to `to` animates: 0 without a previous or new pose, when nothing changed, when only
-    /// the frame was shown/hidden (the person's toggle animates by itself) and under Reduce Motion. A rotation takes
-    /// `SimulatorPoseTransition.duration` of its turn; a fold (lit screen or frame change) or a turn-less change one toggle.
+    /// Seconds the move from `from` to `to` animates (and the settle window lasts): 0 without a previous or new pose,
+    /// when nothing changed, when only the frame was shown/hidden (the person's toggle animates by itself) and under
+    /// Reduce Motion. A fold (lit screen change, #292: the fold animation already ran; screens carry their own turns,
+    /// which snap) or a frame swap takes one toggle; a rotation `SimulatorPoseTransition.duration` of its turn.
     static func duration(from: SimulatorPoseState?, to: SimulatorPoseState?, reduceMotion: Bool) -> TimeInterval {
         guard let from, let to, from != to, from.showsFrame == to.showsFrame else { return 0 }
         let turn = SimulatorPoseTransition.turn(from: from.degrees, to: to.degrees)
-        if turn != 0 { return SimulatorPoseTransition.duration(reduceMotion: reduceMotion, turn: turn) }
-        let changed = from.litScreen != to.litScreen || from.activeFrameID != to.activeFrameID
+        if turn != 0, from.litScreen == to.litScreen { return SimulatorPoseTransition.duration(reduceMotion: reduceMotion, turn: turn) }
+        let changed = turn != 0 || from.litScreen != to.litScreen || from.activeFrameID != to.activeFrameID
         return changed ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0
+    }
+
+    /// Seconds the device group's turn eases: `duration`, except a fold's turn snaps (0).
+    static func turnDuration(from: SimulatorPoseState?, to: SimulatorPoseState?, reduceMotion: Bool) -> TimeInterval {
+        guard let from, let to, from.litScreen == to.litScreen else { return 0 }
+        return duration(from: from, to: to, reduceMotion: reduceMotion)
     }
 }
 

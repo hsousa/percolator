@@ -28,6 +28,16 @@ struct SimulatorPoseAnimationTests {
         #expect(duration(pose(frame: "a"), pose(frame: "b")) == Motion.toggleDuration, "frame id alone")
     }
 
+    /// A fold swaps screens with their own turns (cover 0, inner 270): the fold animation covers it (#292), so the
+    /// group's turn snaps while the settle window still runs one toggle.
+    @Test func aFoldsTurnSnaps() {
+        let cover = pose(0, lit: .cover, frame: "cover"), inner = pose(270, lit: .inner, frame: "inner")
+        #expect(duration(cover, inner) == Motion.toggleDuration)
+        #expect(SimulatorPoseChange.turnDuration(from: cover, to: inner, reduceMotion: false) == 0)
+        #expect(SimulatorPoseChange.turnDuration(from: pose(0), to: pose(90), reduceMotion: false) == Motion.toggleDuration)
+        #expect(SimulatorPoseChange.turnDuration(from: pose(0), to: pose(90), reduceMotion: true) == 0)
+    }
+
     @Test func reduceMotionIsInstant() {
         #expect(duration(pose(0), pose(90), reduceMotion: true) == 0)
         #expect(duration(pose(0), pose(180), reduceMotion: true) == 0)

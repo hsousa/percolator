@@ -20,20 +20,28 @@ struct BrowserHostTabView: View {
         return BrowserHostOverlayContent.of(failure: model.failure, contextID: model.contextID, hadContext: model.hadContext).isFailure
     }
 
+    /// The daemon has the tab's inspector open (#417): docked below the page; nil again (closed, crash, host restart)
+    /// collapses the split.
+    private var showsInspector: Bool { BrowserInspectorCommand.isOpen(session.browserTabs?.first { $0.id == tabID }) }
+
     var body: some View {
         VStack(spacing: 0) {
             BrowserHostToolbar(tabID: tabID, session: session, scene: scene, host: host)
             Divider()
-            ZStack {
-                if let model = lease?.session {
-                    BrowserSurfaceHost(model: model, onFocus: focusHandler())
-                    BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
-                } else {
-                    Color.clear
+            BrowserInspectorSplitView(tabID: tabID, showsInspector: showsInspector, splits: host.browserInspectorSplits) {
+                ZStack {
+                    if let model = lease?.session {
+                        BrowserSurfaceHost(model: model, onFocus: focusHandler())
+                        BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
+                    } else {
+                        Color.clear
+                    }
+                    BrowserDaemonEmptyState(
+                        tabID: tabID, session: session, scene: scene, host: host,
+                        overlayShowsFailure: overlayShowsFailure)
                 }
-                BrowserDaemonEmptyState(
-                    tabID: tabID, session: session, scene: scene, host: host,
-                    overlayShowsFailure: overlayShowsFailure)
+            } inspector: {
+                BrowserInspectorPane(tabID: tabID, session: session, scene: scene, host: host)
             }
         }
         .accessibilityElement(children: .contain)
@@ -208,6 +216,11 @@ struct BrowserHostToolbar: View {
                 Divider()
                 Button("Reload") { Self.reload(tabID, host: host, scene: scene) }
                     .accessibilityIdentifier("browser-menu-reload")
+                Button(BrowserInspectorCommand.title(tab)) {
+                    if let tab { BrowserInspectorCommand.toggle(tab, store: host.store, scene: scene) }
+                }
+                .disabled(!BrowserInspectorCommand.isEnabled(tab, isLocal: host.ref == .local, connection: host.store.connection))
+                .accessibilityIdentifier("browser-menu-inspector")
                 // Toggles, not a Picker: menu items keep their identifiers and the current one shows its checkmark (#263).
                 Menu("Appearance") {
                     ForEach(BrowserAppearanceChoice.allCases) { choice in

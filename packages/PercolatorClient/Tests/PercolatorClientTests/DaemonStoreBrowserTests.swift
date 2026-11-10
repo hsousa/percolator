@@ -295,6 +295,36 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #417: open/close are plain requests; an inspector viewer attaches with its surface.
+    @Test(.timeLimit(.minutes(1)))
+    func inspectorRequestsSendTheirSurface() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let tab = BrowserTabID(host: Fixtures.host, local: "b")
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { _ in .accepted }
+        try await store.openBrowserInspector(tab)
+        try await store.setBrowserViewer(tab, attached: true, surface: .inspector)
+        try await store.closeBrowserInspector(tab)
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [
+            .browserInspectorOpen(BrowserTabTarget(tabID: tab)),
+            .browserViewerAttach(BrowserViewerAttachParams(tabID: tab, attached: true, surface: .inspector)),
+            .browserInspectorClose(BrowserTabTarget(tabID: tab)),
+        ])
+        await store.stop()
+    }
+
+    /// A refusal reaches the caller (the window's alert).
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedInspectorOpenThrows() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let tab = BrowserTabID(host: Fixtures.host, local: "b")
+        let refusal = ProtocolError(code: .browserUnavailable, message: "no host")
+        let (store, _) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { _ in .failure(refusal) }
+        await #expect(throws: ProtocolError.self) { try await store.openBrowserInspector(tab) }
+        await store.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func eachNewLinkBumpsTheGeneration() async throws {
         let connector = ScriptedConnector()

@@ -19,10 +19,10 @@ private final class SurfaceSource: BrowserTabSource {
     var linkGeneration = 0
     @ObservationIgnored var viewerAttaches: [Bool] = []
     @ObservationIgnored var answers: [BrowserNativeAnswerParams] = []
-    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws { viewerAttaches.append(attached) }
+    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool, surface: BrowserSurface?) async throws { viewerAttaches.append(attached) }
     func answerBrowserNative(_ params: BrowserNativeAnswerParams) async throws { answers.append(params) }
     @ObservationIgnored var viewer: AsyncStream<BrowserViewerKind>.Continuation?
-    func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind> {
+    func browserViewerEvents(for tab: BrowserTabID, surface: BrowserSurface) -> AsyncStream<BrowserViewerKind> {
         let (stream, continuation) = AsyncStream.makeStream(of: BrowserViewerKind.self)
         viewer = continuation
         return stream
@@ -119,6 +119,15 @@ private final class TestWindow: NSWindow {
         #expect(view.hostedLayerCount == 1)
         view.show(context: nil)
         #expect(view.hostedContext == nil && view.hostedLayerCount == 0 && view.accessibilityValue() as? String == "empty")
+    }
+
+    /// #417: the inspector's surface is the same view over the tab's `.inspector` model, told apart by its id.
+    @Test func theInspectorSurfaceHasItsOwnIdentifierAndLabel() {
+        let (source, _) = model(context: 5)
+        let key = BrowserTabKey(session: Self.key.session, tab: Self.key.tab, surface: .inspector)
+        let view = BrowserSurfaceView(model: BrowserTabModel(key: key, source: source))
+        #expect(view.accessibilityIdentifier() == "browser-inspector-surface")
+        #expect(view.accessibilityLabel() == "Web Inspector")
     }
 
     @Test func theHostedLayerIsACALayerHostOfTheContextInAFlippedContainer() throws {

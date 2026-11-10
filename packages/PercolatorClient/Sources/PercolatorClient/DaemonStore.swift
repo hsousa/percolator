@@ -171,7 +171,7 @@ public final class DaemonStore {
     /// Sessions whose topic callers hold, with how many holds; re-sent on every connect (`DaemonStore+Topics.swift`).
     @ObservationIgnored var topicHolds: [SessionID: Int] = [:]
     /// `browser.viewer` streams per tab (#323, `DaemonStore+Browser.swift`; internal for that extension). Not observed.
-    @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: AsyncStream<BrowserViewerKind>.Continuation]] = [:]
+    @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: BrowserViewerStream]] = [:]
     /// `layout.revealed` streams (#67, `DaemonStore+LayoutReveal.swift`). Not observed, not state.
     @ObservationIgnored var layoutRevealStreams: [UUID: AsyncStream<LayoutRevealParams>.Continuation] = [:]
     /// Each session's topic requests in flight, chained so they reach the daemon in order.

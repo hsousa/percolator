@@ -30,6 +30,8 @@ public final class HostScope {
     public let simulatorSessions: SimulatorSessionRegistry
     /// Local browser host tabs' models (#323), one per tab while shown.
     public let browserTabs: BrowserTabModelRegistry
+    /// Each tab's docked inspector split (#417), in memory: per-client view state, never the daemon's.
+    public let browserInspectorSplits = BrowserInspectorSplits()
     #if os(macOS)
     /// Remote tabs' media views (#317), one session per tab while shown (no warm capacity); each session's decoder and
     /// pixel budget come from `browserMediaDecoders`. macOS only until `LaneDecoder` has an iOS twin.

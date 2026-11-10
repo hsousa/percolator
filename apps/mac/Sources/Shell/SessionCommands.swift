@@ -78,6 +78,10 @@ struct SessionCommands: Commands {
             Button("Open Page in Default Browser") { actions?.openPageInDefaultBrowser() }
                 .keyboardShortcut("o", modifiers: [.command, .option])
                 .disabled(actions?.canOpenPageExternally != true)
+            Button(actions?.webInspectorTitle ?? String(localized: "Show Web Inspector")) { actions?.toggleWebInspector() }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .disabled(actions?.canToggleWebInspector != true)
+                .accessibilityIdentifier("menu-web-inspector")
             Divider()
             Button("Toggle Bottom Panel") { actions?.toggleBottom() }
                 .keyboardShortcut("j")

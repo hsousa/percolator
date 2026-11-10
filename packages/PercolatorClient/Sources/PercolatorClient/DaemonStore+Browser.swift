@@ -57,8 +57,20 @@ extension DaemonStore {
     }
 
     /// `browser.viewer.attach` (#344): this connection shows `tab` (its native UI comes here) or stops showing it.
-    public func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws {
-        try await sendAccepted(.browserViewerAttach(BrowserViewerAttachParams(tabID: tab, attached: attached)), tab: tab)
+    /// `surface` (#417): `.inspector` places the inspector surface only (it has no native UI); nil = the page.
+    public func setBrowserViewer(_ tab: BrowserTabID, attached: Bool, surface: BrowserSurface? = nil) async throws {
+        try await sendAccepted(.browserViewerAttach(BrowserViewerAttachParams(tabID: tab, attached: attached, surface: surface)), tab: tab)
+    }
+
+    /// `browser.inspector.open` (#416/#417): the person's DevTools inspector of `tab` (idempotent). Plain request: the
+    /// open inspector arrives as `BrowserTab.inspector`.
+    public func openBrowserInspector(_ tab: BrowserTabID) async throws {
+        try await sendAccepted(.browserInspectorOpen(BrowserTabTarget(tabID: tab)), tab: tab)
+    }
+
+    /// `browser.inspector.close`: `BrowserTab.inspector` goes nil with the tab's next state.
+    public func closeBrowserInspector(_ tab: BrowserTabID) async throws {
+        try await sendAccepted(.browserInspectorClose(BrowserTabTarget(tabID: tab)), tab: tab)
     }
 
     /// `browser.native.answer` (#344): the answer to the tab's open native request.
@@ -66,12 +78,13 @@ extension DaemonStore {
         try await sendAccepted(.browserNativeAnswer(params), tab: params.tabID)
     }
 
-    /// `browser.viewer` (#323) for `tab`: cursor, caret, unhandled command-keys, newest 64 buffered. Ends when its consumer
+    /// `browser.viewer` (#323) for `tab`'s `surface` (#417; an event without one is the page's): cursor, caret, unhandled
+    /// command-keys, newest 64 buffered. Ends when its consumer
     /// stops iterating (the entry is then dropped). Carries no state: nothing is replayed on reconnect.
-    public func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind> {
+    public func browserViewerEvents(for tab: BrowserTabID, surface: BrowserSurface = .page) -> AsyncStream<BrowserViewerKind> {
         let (stream, continuation) = AsyncStream.makeStream(of: BrowserViewerKind.self, bufferingPolicy: .bufferingNewest(64))
         let id = UUID()
-        browserViewerStreams[tab, default: [:]][id] = continuation
+        browserViewerStreams[tab, default: [:]][id] = BrowserViewerStream(surface: surface, continuation: continuation)
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor in self?.dropBrowserViewer(tab, id) }
         }
@@ -82,7 +95,10 @@ extension DaemonStore {
     var browserViewerStreamCount: Int { browserViewerStreams.values.reduce(0) { $0 + $1.count } }
 
     func deliverBrowserViewer(_ event: BrowserViewerEvent) {
-        for continuation in (browserViewerStreams[event.tabID] ?? [:]).values { continuation.yield(event.kind) }
+        let surface = event.surface ?? .page
+        for stream in (browserViewerStreams[event.tabID] ?? [:]).values where stream.surface == surface {
+            stream.continuation.yield(event.kind)
+        }
     }
 
     private func dropBrowserViewer(_ tab: BrowserTabID, _ id: UUID) {
@@ -103,4 +119,10 @@ extension DaemonStore {
     private func sendBrowser(_ request: Request, session: SessionID?) async throws -> Response {
         try await send(request, holdingTopicOf: session)
     }
+}
+
+/// One `browserViewerEvents` consumer: the surface it follows and its stream.
+struct BrowserViewerStream {
+    let surface: BrowserSurface
+    let continuation: AsyncStream<BrowserViewerKind>.Continuation
 }

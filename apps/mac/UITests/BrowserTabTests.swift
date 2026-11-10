@@ -208,6 +208,45 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertTrue(element("browser-clear-cleared").waitForExistence(timeout: 30), "the clear's outcome isn't shown")
     }
 
+    /// #417: ⋯ > Show Web Inspector docks the tab's DevTools inspector below the page (its own live surface, the daemon
+    /// reports it open); Hide Web Inspector removes it and the daemon closes it.
+    func testTheMenuDocksTheWebInspectorAndHideRemovesIt() async throws {
+        let server = try FixtureHTTPServer(html: "<!doctype html><html><head><title>Inspector Fixture</title></head><body>inspect me</body></html>")
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        try await openTab(on: server)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "tab-browser:")).firstMatch
+            .staticTexts["Inspector Fixture"].waitForExistence(timeout: 20), "the page loaded")
+        XCTAssertFalse(element("browser-inspector-surface").exists)
+
+        element("browser-menu").click()
+        let show = element("browser-menu-inspector")
+        XCTAssertTrue(show.waitForExistence(timeout: 5), "the ⋯ menu has no Web Inspector item")
+        XCTAssertTrue(show.title.contains("Show") || show.label.contains("Show"))
+        show.click()
+
+        let surface = element("browser-inspector-surface")
+        XCTAssertTrue(surface.waitForExistence(timeout: 20), "the inspector isn't docked")
+        XCTAssertTrue(element("browser-inspector-divider").exists)
+        XCTAssertTrue(element("browser-host-surface").exists, "the page stays above it")
+        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'live'"), object: surface)
+        XCTAssertEqual(XCTWaiter().wait(for: [live], timeout: 30), .completed, "the inspector surface shows no context")
+        _ = try await daemon.poll("the daemon has the inspector open", timeout: .seconds(10)) {
+            try await self.daemon.sessions().first { $0.name == "work" }?.browserTabs?.first { $0.inspector != nil }
+        }
+
+        element("browser-menu").click()
+        let hide = element("browser-menu-inspector")
+        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        XCTAssertTrue(hide.title.contains("Hide") || hide.label.contains("Hide"))
+        hide.click()
+        waitUntilGone("browser-inspector-surface")
+        XCTAssertFalse(element("browser-inspector-divider").exists)
+        _ = try await daemon.poll("the daemon closed the inspector", timeout: .seconds(10)) {
+            try await self.daemon.sessions().first { $0.name == "work" }?.browserTabs?.first { $0.inspector == nil }
+        }
+    }
+
     /// ⋯ > Appearance > `title` (by id, else by title).
     private func pickAppearance(_ title: String) {
         element("browser-menu").click()

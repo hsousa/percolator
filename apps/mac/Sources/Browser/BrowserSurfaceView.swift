@@ -20,6 +20,8 @@ private struct BrowserSurfaceState: Equatable, Sendable {
 /// host's tab window sits behind this pane (`browser.geometry` with the screen origin and window number).
 final class BrowserSurfaceView: NSView {
     static let accessibilityID = "browser-host-surface"
+    /// The docked inspector's surface (#417): same view over the tab's `.inspector` model.
+    static let inspectorAccessibilityID = "browser-inspector-surface"
     /// The old layer stays under a new context this long, so a swap never shows a blank.
     static let swapOverlap: Duration = .milliseconds(250)
     static let layerHostClassName = "CALayerHost"
@@ -67,8 +69,9 @@ final class BrowserSurfaceView: NSView {
         layer?.addSublayer(container)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(String(localized: "Web page"))
-        setAccessibilityIdentifier(Self.accessibilityID)
+        let inspector = model.key.surface == .inspector
+        setAccessibilityLabel(inspector ? String(localized: "Web Inspector") : String(localized: "Web page"))
+        setAccessibilityIdentifier(inspector ? Self.inspectorAccessibilityID : Self.accessibilityID)
         setAccessibilityValue("empty")
     }
 

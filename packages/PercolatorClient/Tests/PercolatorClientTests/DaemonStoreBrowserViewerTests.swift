@@ -35,6 +35,26 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #417: the inspector's cursor/caret/keys reach the inspector's streams only; an untagged event is the page's.
+    @Test(.timeLimit(.minutes(1)))
+    func viewerEventsReachTheirSurfacesStreamsOnly() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let tab = BrowserTabID(host: Fixtures.host, local: "b")
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session]))
+        var page = store.browserViewerEvents(for: tab).makeAsyncIterator()
+        var inspector = store.browserViewerEvents(for: tab, surface: .inspector).makeAsyncIterator()
+        link.emit(1, .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: tab, kind: .cursor(7), surface: .inspector)))
+        link.emit(2, .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: tab, kind: .cursor(2))))
+        link.emit(3, .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: tab, kind: .cursor(3), surface: .page)))
+        link.emit(4, .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: tab, kind: .cursor(8), surface: .inspector)))
+        #expect(await page.next() == .cursor(2))
+        #expect(await page.next() == .cursor(3))
+        #expect(await inspector.next() == .cursor(7))
+        #expect(await inspector.next() == .cursor(8))
+        await store.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anEndedStreamIsDropped() async throws {
         let project = Fixtures.project()

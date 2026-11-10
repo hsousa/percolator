@@ -3,15 +3,21 @@ import Observation
 import os
 import PercolatorProtocol
 
-/// Which daemon tab a `BrowserTabModel` drives: the tab and the session holding it (topic, mirror entry).
+/// Which daemon tab a `BrowserTabModel` drives: the tab, the session holding it (topic, mirror entry) and the surface
+/// shown (#417: the page, or the tab's DevTools inspector; one model per surface).
 public struct BrowserTabKey: Hashable, Sendable {
     public let session: SessionID
     public let tab: BrowserTabID
+    public let surface: BrowserSurface
 
-    public init(session: SessionID, tab: BrowserTabID) {
+    public init(session: SessionID, tab: BrowserTabID, surface: BrowserSurface = .page) {
         self.session = session
         self.tab = tab
+        self.surface = surface
     }
+
+    /// The surface as requests name it: nil for the page (its requests stay as before #416).
+    public var wireSurface: BrowserSurface? { surface == .page ? nil : surface }
 }
 
 /// A native request of the page waiting for this viewer (#344).
@@ -39,10 +45,10 @@ public protocol BrowserTabSource: AnyObject {
     func session(_ id: SessionID) -> Session?
     func setBrowserGeometry(_ params: BrowserGeometryParams) async throws -> BrowserViewport
     func sendBrowserInput(_ params: BrowserInputParams) async throws
-    func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind>
+    func browserViewerEvents(for tab: BrowserTabID, surface: BrowserSurface) -> AsyncStream<BrowserViewerKind>
     /// +1 per daemon link: the daemon forgot this connection's viewing (#344).
     var linkGeneration: Int { get }
-    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws
+    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool, surface: BrowserSurface?) async throws
     func answerBrowserNative(_ params: BrowserNativeAnswerParams) async throws
 }
 
@@ -118,8 +124,14 @@ public final class BrowserTabModel {
 
     /// The tab as the mirror has it now (observed through the source).
     public var tab: BrowserTab? { source.session(key.session)?.browserTabs?.first { $0.id == key.tab } }
-    /// The host's `CALayerHost` context (local connections only); nil until the host shows the page, after a crash.
-    public var contextID: UInt32? { tab?.contextID }
+    /// The host's `CALayerHost` context (local connections only); nil until the host shows the page, after a crash. The
+    /// inspector surface's (#417): the open inspector's, nil while closed or before the host reported one.
+    public var contextID: UInt32? {
+        switch key.surface {
+        case .page: tab?.contextID
+        case .inspector: tab?.inspector?.contextID
+        }
+    }
 
     isolated deinit {
         events?.cancel()
@@ -137,7 +149,7 @@ public final class BrowserTabModel {
         // The context shown now is the baseline: the first observation of it isn't a change (no duplicate focus/geometry).
         lastContext = contextID
         hadContext = lastContext != nil
-        let viewer = source.browserViewerEvents(for: key.tab)
+        let viewer = source.browserViewerEvents(for: key.tab, surface: key.surface)
         events = Task { [weak self] in
             await previous?.value
             guard let hold = self?.hold, self?.stopped == false else { return }
@@ -207,13 +219,13 @@ public final class BrowserTabModel {
 
     private func sendFarewell(_ inputs: [BrowserHostInput], after inFlight: Task<Void, Never>?) async {
         guard !inputs.isEmpty else { return }
-        let source = source, tab = key.tab
+        let source = source, tab = key.tab, surface = key.wireSurface
         await bounded {
             await inFlight?.value
             for input in inputs {
                 guard !Task.isCancelled else { break }
                 do {
-                    try await source.sendBrowserInput(BrowserInputParams(tabID: tab, args: input.args()))
+                    try await source.sendBrowserInput(BrowserInputParams(tabID: tab, args: input.args(), surface: surface))
                 } catch {
                     Self.log.debug("browser closing input refused: \(String(describing: error), privacy: .public)")
                 }
@@ -254,7 +266,7 @@ public final class BrowserTabModel {
         }
         viewerSends.append(on)
         do {
-            try await source.setBrowserViewer(key.tab, attached: on)
+            try await source.setBrowserViewer(key.tab, attached: on, surface: key.wireSurface)
         } catch {
             Self.log.debug("browser viewer \(on ? "attach" : "detach", privacy: .public) refused: \(String(describing: error), privacy: .public)")
         }
@@ -278,7 +290,9 @@ public final class BrowserTabModel {
     }
 
     /// One request at a time: a menu replaces whatever is pending (refused); another kind while one is pending is refused.
+    /// The inspector surface has no native UI (the daemon sends none for it): a stray one is never shown.
     private func present(_ request: BrowserNativeUI) {
+        guard key.surface == .page else { return }
         if let current = pendingNativeUI {
             guard case .menu = request else { return reply(request, request.refusal) }
             reply(current, current.refusal)
@@ -356,7 +370,10 @@ public final class BrowserTabModel {
 
     // MARK: Geometry
 
+    /// The surface is this model's (`params.surface` is replaced).
     public func setGeometry(_ params: BrowserGeometryParams) {
+        var params = params
+        params.surface = key.wireSurface
         guard !stopped, params.tabID == key.tab, params != wantedGeometry else { return }
         wantedGeometry = params
         pumpGeometry()
@@ -486,7 +503,7 @@ public final class BrowserTabModel {
         let input = queue.removeFirst()
         open.sent(input)
         inputSends += 1
-        let params = BrowserInputParams(tabID: key.tab, args: input.args())
+        let params = BrowserInputParams(tabID: key.tab, args: input.args(), surface: key.wireSurface)
         let source = source
         inputTask = Task { [weak self] in
             do {

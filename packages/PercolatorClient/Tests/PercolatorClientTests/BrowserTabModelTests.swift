@@ -10,6 +10,8 @@ final class FakeBrowserTabSource: BrowserTabSource {
     var sessions: [SessionID: Session] = [:]
     @ObservationIgnored private(set) var geometries: [BrowserGeometryParams] = []
     @ObservationIgnored private(set) var inputs: [[String: String]] = []
+    /// The surface each input named (nil = page), in order.
+    @ObservationIgnored private(set) var inputSurfaces: [BrowserSurface?] = []
     @ObservationIgnored var geometryError: (any Error)?
     @ObservationIgnored var inputError: (any Error)?
     /// Per-call results consumed at call entry (nil = success); empty falls back to `geometryError`.
@@ -18,16 +20,19 @@ final class FakeBrowserTabSource: BrowserTabSource {
     @ObservationIgnored var holdsInput = false
     @ObservationIgnored private var heldGeometry: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var heldInput: [CheckedContinuation<Void, Never>] = []
-    @ObservationIgnored private var viewers: [BrowserTabID: AsyncStream<BrowserViewerKind>.Continuation] = [:]
+    @ObservationIgnored private var viewers: [BrowserSurface: [BrowserTabID: AsyncStream<BrowserViewerKind>.Continuation]] = [:]
     var linkGeneration = 0
     @ObservationIgnored private(set) var viewerAttaches: [Bool] = []
+    /// The surface each attach/detach named (nil = page), in order.
+    @ObservationIgnored private(set) var viewerSurfaces: [BrowserSurface?] = []
     @ObservationIgnored private(set) var nativeAnswers: [BrowserNativeAnswerParams] = []
     @ObservationIgnored var holdsViewer = false
     @ObservationIgnored var answerError: (any Error)?
     @ObservationIgnored private var heldViewer: [CheckedContinuation<Void, Never>] = []
 
-    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool) async throws {
+    func setBrowserViewer(_ tab: BrowserTabID, attached: Bool, surface: BrowserSurface?) async throws {
         viewerAttaches.append(attached)
+        viewerSurfaces.append(surface)
         if holdsViewer { await withCheckedContinuation { heldViewer.append($0) } }
     }
 
@@ -54,13 +59,14 @@ final class FakeBrowserTabSource: BrowserTabSource {
 
     func sendBrowserInput(_ params: BrowserInputParams) async throws {
         inputs.append(params.args)
+        inputSurfaces.append(params.surface)
         if holdsInput { await withCheckedContinuation { heldInput.append($0) } }
         if let inputError { throw inputError }
     }
 
-    func browserViewerEvents(for tab: BrowserTabID) -> AsyncStream<BrowserViewerKind> {
+    func browserViewerEvents(for tab: BrowserTabID, surface: BrowserSurface) -> AsyncStream<BrowserViewerKind> {
         let (stream, continuation) = AsyncStream.makeStream(of: BrowserViewerKind.self)
-        viewers[tab] = continuation
+        viewers[surface, default: [:]][tab] = continuation
         return stream
     }
 
@@ -76,7 +82,9 @@ final class FakeBrowserTabSource: BrowserTabSource {
         for continuation in held { continuation.resume() }
     }
 
-    func emit(_ kind: BrowserViewerKind, to tab: BrowserTabID) { viewers[tab]?.yield(kind) }
+    func emit(_ kind: BrowserViewerKind, to tab: BrowserTabID, surface: BrowserSurface = .page) {
+        viewers[surface]?[tab]?.yield(kind)
+    }
 
     func removeTab(_ key: BrowserTabKey) {
         guard var session = sessions[key.session] else { return }
@@ -88,6 +96,15 @@ final class FakeBrowserTabSource: BrowserTabSource {
         guard var session = sessions[key.session], var tabs = session.browserTabs,
               let index = tabs.firstIndex(where: { $0.id == key.tab }) else { return }
         tabs[index].contextID = context
+        session.browserTabs = tabs
+        sessions[key.session] = session
+    }
+
+    /// The tab's open inspector (nil = closed), as `browser.tabState` would mirror it.
+    func setInspector(_ inspector: BrowserInspector?, of key: BrowserTabKey) {
+        guard var session = sessions[key.session], var tabs = session.browserTabs,
+              let index = tabs.firstIndex(where: { $0.id == key.tab }) else { return }
+        tabs[index].inspector = inspector
         session.browserTabs = tabs
         sessions[key.session] = session
     }

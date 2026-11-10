@@ -139,10 +139,18 @@ import PercolatorProtocol
             return answer
         }
         while !finished.load(ordering: .sequentiallyConsistent) {
-            if clock.sleeperCount > 0 { clock.advance(by: .seconds(1)) } else { await Task.yield() }
+            if clock.sleeperCount > 0 {
+                clock.advance(by: .seconds(1))
+                // Real pause: the tool must get to react to a fired sleeper before the next virtual second, or a loaded
+                // machine lets this loop run the clock far past the deadline before the tool's task is scheduled (#337).
+                try await Task.sleep(for: .milliseconds(2))
+            } else {
+                await Task.yield()
+            }
         }
         let answer = await call.value
-        #expect(start.duration(to: clock.now) <= BrowserNavigationTools.toolDeadline)
+        // Slack for the task hop after the deadline fires; stretching by a 20 s poll would overshoot by 10 s or more.
+        #expect(start.duration(to: clock.now) <= BrowserNavigationTools.toolDeadline + .seconds(4))
         #expect(BrowserNavigationTools.toolDeadline == .seconds(50))
         #expect(answer.isError == false, "\(answer.text ?? "")")
         #expect(answer.text?.contains("approve it in Percolator, then call browser_snapshot.") == true)

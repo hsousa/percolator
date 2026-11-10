@@ -50,6 +50,13 @@ import Testing
             fake.stdinMessages().filter { $0["method"] == .string(method) }.compactMap { $0["params"] }
         }
 
+        /// The refusal of the server request `srv-1` is written by the reader task and logged only when the fake reads it, so a
+        /// test that closes the client first can kill the fake before that (#337): wait for it while the server is open.
+        func refusalLogged() async {
+            let line = try? await fake.waitForStdinLine(containing: "srv-1")
+            #expect(line != nil, "the fake never logged the refusal of srv-1")
+        }
+
         func expectEveryLaunchGone() {
             for index in fake.launchPIDs().indices { #expect(fake.launchHasExited(index), "launch \(index) still runs") }
             #expect(registry.live.isEmpty)
@@ -338,7 +345,11 @@ import Testing
             seen.withLock { $0.append(method) }
             params.withLock { $0.append(value) }
         }
-        let info = await rig.withClient(onNotification: hook) { client, _ in try? await client.read() }
+        let info = await rig.withClient(onNotification: hook) { client, _ in
+            let info = try? await client.read()
+            await rig.refusalLogged()
+            return info
+        }
         #expect(info == .some(.signedOut), "the request after the notifications is answered")
         #expect(seen.withLock { $0 } == ["account/login/completed", "skills/changed", "thread/tokenUsage/updated", "account/updated"])
         let delivered = params.withLock { $0 }
@@ -356,7 +367,9 @@ import Testing
         try rig.fake.enqueue(try Self.noisyLaunch())
         try rig.fake.answer("acc", with: Self.signedOutAnswer)
         let outcome = await rig.withClient { client, server -> (CodexAccountInfo?, Int?) in
-            (try? await client.read(), server.lastContextTokens)
+            let info = try? await client.read()
+            await rig.refusalLogged()
+            return (info, server.lastContextTokens)
         }
         #expect(outcome?.0 == .signedOut)
         #expect(outcome?.1 == 1234, "token usage is still kept")

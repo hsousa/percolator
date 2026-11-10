@@ -415,7 +415,14 @@ private struct Rig {
         await rig.service.stop()
         #expect(await eventually { rig.runner.inFlight == 0 })
         // Counted once stopped: a waiter the gate had already handed the slot to may still start its one call.
-        let calls = rig.runner.calls.count
+        // Settled first: `inFlight == 0` can be seen in the instant before the handed-over waiter starts its call (#337).
+        var calls = rig.runner.calls.count
+        for _ in 0 ..< 20 {
+            try await Task.sleep(for: .milliseconds(150))
+            let now = rig.runner.calls.count
+            if now == calls { break }
+            calls = now
+        }
         try await Task.sleep(for: .milliseconds(700))
         #expect(rig.runner.calls.count == calls) // the cancelled waiters never ran
         #expect(rig.runner.inFlight == 0)

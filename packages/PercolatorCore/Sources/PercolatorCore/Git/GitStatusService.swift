@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import os
 import PercolatorProtocol
 
@@ -134,9 +135,14 @@ actor GitStatusService {
         let workspace = session.workspace(in: project)
         let (gitDirs, sharedGitDirs) = await computer.externalGitDirs(of: workspace)
         guard watches[id] === watch else { return }
+        // A change reported while the watch is being created is covered by the first refresh below: dropped here, not hopped
+        // through a `Task` that the scheduler may run after that refresh finished (a needless second run, #337).
+        let creating = Mutex(true)
         let handle = watching.watch(workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] _ in
+            guard !creating.withLock({ $0 }) else { return }
             Task { await self?.changed(id) }
         }
+        creating.withLock { $0 = false }
         watch.handle = handle
         if !handle.isWatching {
             Self.logger.notice("Polling git status of \(id, privacy: .public): its workspace can't be watched")

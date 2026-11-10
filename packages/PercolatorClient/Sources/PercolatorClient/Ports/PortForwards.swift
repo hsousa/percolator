@@ -167,6 +167,8 @@ public final class PortForwardLease: Sendable {
     public var isRefused: Bool { listener.isRefused }
     /// The listener is gone (released, closed, or it failed): `localPort` accepts nothing; lease again for a live one.
     public var isStopped: Bool { listener.isStopped }
+    /// Every listener of the forward is cancelled (tests: asserted on state, never by connecting to a freed port).
+    var isClosed: Bool { listener.isClosed }
 
     public func release() async {
         let first = released.withLock { already -> Bool in

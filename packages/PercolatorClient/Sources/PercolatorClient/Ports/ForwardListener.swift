@@ -44,6 +44,8 @@ final class ForwardListener: @unchecked Sendable {
     var isRefused: Bool { state.withLock { $0.refused } }
     /// `stop()` ran (released, closed, or a listener failed after ready): closed or closing, never handed to a lease.
     var isStopped: Bool { state.withLock { $0.stopped } }
+    /// Every listener is cancelled: the port accepts on neither family (what `closed()` waits for).
+    var isClosed: Bool { state.withLock { $0.listenerClosed } }
 
     private init(remotePort: UInt16, binding: ForwardBinding, seams: Seams, source: @escaping PortForwards.Source) {
         self.remotePort = remotePort

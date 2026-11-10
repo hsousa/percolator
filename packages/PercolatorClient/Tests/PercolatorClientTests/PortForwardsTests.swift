@@ -52,7 +52,9 @@ final class TunnelBox: Sendable {
         let still = try await LocalSocket(port: b.localPort)
         still.close()
         await b.release()
-        await #expect(throws: (any Error).self) { _ = try await LocalSocket(port: b.localPort) }
+        // The last release returns once the port is closed. Asserted on the listener, never by connecting: the parallel
+        // run's other forwards share the Debug fallback range and re-bind a freed port at once (#377).
+        #expect(b.isStopped && b.isClosed)
         #expect(await f.activeRemotePorts.isEmpty)
     }
 
@@ -160,7 +162,8 @@ final class TunnelBox: Sendable {
         _ = await socket.receive(exactly: 1)
         await f.closeAll()
         #expect(await socket.receive() == nil)
-        await #expect(throws: (any Error).self) { _ = try await LocalSocket(port: lease.localPort) }
+        // Closed listener asserted on its state, not by connecting to a port another forward may have re-bound (#377).
+        #expect(lease.isStopped && lease.isClosed)
         await #expect(throws: PortForwardError.closed) { _ = try await f.lease(remotePort: 9000) }
     }
 

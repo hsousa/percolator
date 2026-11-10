@@ -21,13 +21,17 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     /// An agent drove the tab last and no person has taken it over since.
     public var agentActive: Bool?
     public var appearance: BrowserAppearance?
+    /// The page's favicon (v80, #398) as the browser host re-encoded it: a PNG `BrowserFavicon.isValid` accepts. Persisted;
+    /// nil = none reported (clients show the globe).
+    public var favicon: Data?
 
     public init(
         id: BrowserTabID, url: String, title: String? = nil, loading: Bool? = nil, canGoBack: Bool? = nil,
         canGoForward: Bool? = nil, contextID: UInt32? = nil, viewport: BrowserViewport? = nil, agentActive: Bool? = nil,
-        appearance: BrowserAppearance? = nil
+        appearance: BrowserAppearance? = nil, favicon: Data? = nil
     ) {
         self.appearance = appearance
+        self.favicon = favicon
         self.id = id
         self.url = url
         self.title = title
@@ -40,7 +44,7 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance
+        case id, url, title, loading, canGoBack, canGoForward, contextID, viewport, agentActive, appearance, favicon
     }
 
     /// `id`/`url` required as before; a malformed live field reads as nil (never fails the tab).
@@ -56,6 +60,19 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
         viewport = (try? container.decodeIfPresent(BrowserViewport.self, forKey: .viewport)) ?? nil
         agentActive = (try? container.decodeIfPresent(Bool.self, forKey: .agentActive)) ?? nil
         appearance = (try? container.decodeIfPresent(BrowserAppearance.self, forKey: .appearance)) ?? nil
+        favicon = ((try? container.decodeIfPresent(Data.self, forKey: .favicon)) ?? nil).flatMap { BrowserFavicon.isValid($0) ? $0 : nil }
+    }
+}
+
+/// A browser tab's favicon (#398): the host's PNG re-encoding, at most `maxBytes`. Daemon and clients both check it.
+public enum BrowserFavicon {
+    /// Host cap `kMaxFaviconPngBytes` (`helpers/browser-host/src/favicon.h`).
+    public static let maxBytes = 16 * 1024
+    static let signature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+    /// The PNG signature, something after it, and at most `maxBytes` in all (never decoded here).
+    public static func isValid(_ data: Data) -> Bool {
+        data.count > signature.count && data.count <= maxBytes && data.prefix(signature.count).elementsEqual(signature)
     }
 }
 

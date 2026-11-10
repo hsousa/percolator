@@ -589,6 +589,32 @@ import PercolatorProtocol
         }
     }
 
+    @Test func aFaviconReportFoldsIntoTheStoredTabAndAnEmptyOneClearsIt() async throws {
+        try await withRig { rig in
+            try await rig.service.reload(rig.target, origin: .person)
+            rig.emit(BrowserHostEventName.url, ["url": "https://a.test/page"])
+            #expect(await rig.eventually { $0?.url == "https://a.test/page" })
+            let png = BrowserTabsTests.png
+            rig.emit(BrowserHostEventName.favicon, ["url": "https://a.test/page", "png": png.base64EncodedString()])
+            #expect(await rig.eventually { $0?.favicon == png })
+            // Malformed reports change nothing: not base64, not a PNG, no url, another origin's page.
+            rig.emit(BrowserHostEventName.favicon, ["url": "https://a.test/page", "png": "%%%"])
+            rig.emit(BrowserHostEventName.favicon, ["url": "https://a.test/page", "png": Data("GIF89a".utf8).base64EncodedString()])
+            rig.emit(BrowserHostEventName.favicon, ["png": ""])
+            rig.emit(BrowserHostEventName.favicon, ["url": "https://b.test/", "png": ""])
+            rig.emit(BrowserHostEventName.title, ["title": "Barrier"])
+            #expect(await rig.eventually { $0?.title == "Barrier" })
+            #expect(await rig.tabNow()?.favicon == png)
+            rig.emit(BrowserHostEventName.favicon, ["url": "https://a.test/other", "png": ""])
+            #expect(await rig.eventually { $0?.favicon == nil })
+            // A commit to another origin drops it too.
+            rig.emit(BrowserHostEventName.favicon, ["url": "https://a.test/page", "png": png.base64EncodedString()])
+            #expect(await rig.eventually { $0?.favicon == png })
+            rig.emit(BrowserHostEventName.url, ["url": "https://b.test/"])
+            #expect(await rig.eventually { $0?.url == "https://b.test/" && $0?.favicon == nil })
+        }
+    }
+
     @Test func aCrashedTabClearsItsContextAndADroppedOneIsForgotten() async throws {
         try await withRig { rig in
             try await rig.service.reload(rig.target, origin: .person)

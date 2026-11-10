@@ -185,8 +185,15 @@ private struct TabItem: View {
 
     var body: some View {
         HStack(spacing: Spacing.s) {
-            Image(systemName: presentation.symbol)
-                .foregroundStyle(presentation.isExited ? .secondary : .primary)
+            if let favicon = presentation.favicon.flatMap(TabFavicon.image) {
+                Image(nsImage: favicon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: presentation.symbol)
+                    .foregroundStyle(presentation.isExited ? .secondary : .primary)
+            }
             Text(presentation.title)
                 .font(.callout)
                 .lineLimit(1)

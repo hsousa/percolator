@@ -2,7 +2,7 @@
 # Build and run the browser host's unit tests. No CEF needed. ASan + UBSan, -Werror.
 #   policy    src/policy.cc                                       tests/policy_tests.cc
 #   protocol  src/protocol.cc                                     tests/protocol_tests.cc
-#   units     args, page_rules, cdp_policy, event_limiter, output_budget, nav_policy, rate_limiter, input_policy, launch_switches, activity_counter, stall_watch, native_ui, remote_input, site_clear, tab_manager (+ policy, protocol, log)   tests/units_tests.cc
+#   units     args, page_rules, cdp_policy, event_limiter, output_budget, nav_policy, rate_limiter, input_policy, launch_switches, activity_counter, stall_watch, native_ui, remote_input, site_clear, favicon, tab_manager (+ policy, protocol, log)   tests/units_tests.cc
 #   media     src/media_channel.cc (+ protocol, args, policy, log)  tests/media_tests.cc
 #   socket    src/socket_server.mm (+ media_channel.cc, args.cc for SocketDirIsOurs; Foundation + dispatch, real sockets; fake PeerVerifier, never peer_verify.mm) tests/socket_server_tests.mm
 #   media_session  src/media_session.mm, src/screencast.mm, src/encoder.m (+ media_channel, args, policy, protocol, log; Foundation, VideoToolbox, real encoder, fake DevTools channel) tests/media_session_tests.mm
@@ -32,7 +32,7 @@ run() {
 }
 build policy "$src/policy.cc" "$host/tests/policy_tests.cc" && run policy
 build protocol "$src/protocol.cc" "$host/tests/protocol_tests.cc" && run protocol
-build units "$src/args.cc" "$src/page_rules.cc" "$src/cdp_policy.cc" "$src/event_limiter.cc" "$src/output_budget.cc" "$src/nav_policy.cc" "$src/rate_limiter.cc" "$src/input_policy.cc" "$src/launch_switches.cc" "$src/activity_counter.cc" "$src/stall_watch.cc" "$src/native_ui.cc" "$src/remote_input.cc" "$src/site_clear.cc" "$src/protocol.cc" "$src/tab_manager.cc" \
+build units "$src/args.cc" "$src/page_rules.cc" "$src/cdp_policy.cc" "$src/event_limiter.cc" "$src/output_budget.cc" "$src/nav_policy.cc" "$src/rate_limiter.cc" "$src/input_policy.cc" "$src/launch_switches.cc" "$src/activity_counter.cc" "$src/stall_watch.cc" "$src/native_ui.cc" "$src/remote_input.cc" "$src/site_clear.cc" "$src/favicon.cc" "$src/protocol.cc" "$src/tab_manager.cc" \
   "$src/policy.cc" "$src/log.cc" "$host/tests/units_tests.cc" && run units
 build media "$src/media_channel.cc" "$src/protocol.cc" "$src/args.cc" "$src/policy.cc" "$src/log.cc" "$host/tests/media_tests.cc" && run media
 # Objective-C++ (ARC, blocks), Foundation only.

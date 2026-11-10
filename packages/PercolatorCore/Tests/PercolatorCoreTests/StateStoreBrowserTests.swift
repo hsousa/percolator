@@ -102,8 +102,35 @@ extension StateStoreTests {
         #expect(await browserCode { try await store.setBrowserAppearance(BrowserSetAppearanceParams(tabID: Self.browserTab, appearance: .dark)) } == .invalidRequest)
     }
 
+    @Test func theFaviconIsStoredWithOneUpsertSurvivesAReloadAndRepeatsPublishNothing() async throws {
+        let (temp, paths, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        _ = try await store.openBrowserTab(url: "https://example.com/", region: .side, in: session.id, newID: Self.browserTab)
+        let seq = hub.lastSeq
+        let png = BrowserTabsTests.png
+        let updated = try await store.setBrowserFavicon(png, pageURL: "https://example.com/", of: Self.browserTab)
+        #expect(updated.browserTabs?.first?.favicon == png)
+        #expect(hub.lastSeq == seq + 1)
+        try await store.setBrowserFavicon(png, pageURL: "https://example.com/", of: Self.browserTab)
+        try await store.setBrowserFavicon(BrowserTabsTests.otherPNG, pageURL: "https://other.example/", of: Self.browserTab)
+        #expect(hub.lastSeq == seq + 1)
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.session(session.id)?.browserTabs?.first?.favicon == png)
+        let unknown = BrowserTabID(host: Self.host, local: "nope")
+        #expect(await browserCode { try await store.setBrowserFavicon(png, pageURL: "https://example.com/", of: unknown) } == .notFound)
+        // Archived: refused like every tab write.
+        try await store.updateSession(session.id) { $0.status = .archived }
+        #expect(await browserCode { try await store.setBrowserFavicon(nil, pageURL: "https://example.com/", of: Self.browserTab) } == .invalidRequest)
+    }
+
     @Test func theLiveFieldStripKeepsTheAppearance() {
-        let tab = BrowserTab(id: Self.browserTab, url: "u", loading: true, contextID: 3, appearance: .dark)
+        let tab = BrowserTab(id: Self.browserTab, url: "u", loading: true, contextID: 3, appearance: .dark, favicon: BrowserTabsTests.png)
+        #expect(tab.withoutLive.favicon == BrowserTabsTests.png)
         #expect(tab.withoutLive.appearance == .dark)
         #expect(tab.withoutLive.contextID == nil)
     }

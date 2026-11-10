@@ -103,6 +103,46 @@ import PercolatorProtocol
         #expect(code { _ = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: ""), in: session) } == .invalidRequest)
     }
 
+    static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1])
+    static let otherPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 2])
+
+    @Test func aFaviconForThePageTheTabShowsIsStoredAndNilClearsIt() throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/a", title: "A")])
+        let set = try BrowserTabs.setFavicon(Self.png, pageURL: "https://example.com/a", of: Self.first, in: session)
+        #expect(set.browserTabs == [BrowserTab(id: Self.first, url: "https://example.com/a", title: "A", favicon: Self.png)])
+        #expect(try BrowserTabs.setFavicon(Self.png, pageURL: "https://example.com/a", of: Self.first, in: set) == set)
+        let cleared = try BrowserTabs.setFavicon(nil, pageURL: "https://example.com/a", of: Self.first, in: set)
+        #expect(cleared == session)
+    }
+
+    @Test func aFaviconForAnotherPageOfTheSameOriginIsStoredButAnotherOriginsIsStale() throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/b")])
+        // The host reported it for /a after /b (same site, same icon) committed: still the site's icon.
+        let same = try BrowserTabs.setFavicon(Self.png, pageURL: "HTTPS://Example.com:443/a", of: Self.first, in: session)
+        #expect(same.browserTabs?.first?.favicon == Self.png)
+        for url in ["https://other.example/b", "http://example.com/b", "https://example.com:8443/b", "not a url", ""] {
+            #expect(try BrowserTabs.setFavicon(Self.otherPNG, pageURL: url, of: Self.first, in: same) == same, "\(url)")
+        }
+    }
+
+    @Test func aFaviconForAnUnknownTabOrNotAPNGIsRefused() {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/")])
+        #expect(code { _ = try BrowserTabs.setFavicon(Self.png, pageURL: "https://example.com/", of: Self.fresh, in: session) } == .notFound)
+        #expect(code { _ = try BrowserTabs.setFavicon(Data("GIF89a".utf8), pageURL: "https://example.com/", of: Self.first, in: session) } == .invalidRequest)
+    }
+
+    @Test func aCommitToAnotherOriginClearsTheFaviconASameOriginCommitKeepsIt() throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/a", favicon: Self.png)])
+        let same = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/b?q=1"), in: session)
+        #expect(same.browserTabs?.first?.favicon == Self.png)
+        for url in ["https://other.example/a", "http://example.com/a", "https://example.com:8443/a", "https://sub.example.com/a"] {
+            let moved = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: url), in: session)
+            #expect(moved.browserTabs?.first?.favicon == nil, "\(url)")
+        }
+        let titled = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/a", title: "A"), in: session)
+        #expect(titled.browserTabs?.first?.favicon == Self.png)
+    }
+
     @Test func closingRemovesTheTabUnlessTheBatchShowsItAgain() {
         let other = BrowserTabID(host: Self.host, local: "b3")
         let session = Self.session(tabs: [BrowserTab(id: Self.first, url: ""), BrowserTab(id: other, url: "")])

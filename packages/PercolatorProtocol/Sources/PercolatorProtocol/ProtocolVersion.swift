@@ -76,6 +76,7 @@
 /// 77: browserSites.list|revoke|answer|clear, browser.approval + browser.approval.resolved events, browserSiteGrants result (BrowserSiteGrantList{grants, persisted?}), error codes siteDenied/approvalRequired, NotificationKind browserApproval (#321)
 /// 78: simulator.screenshot.read (SimulatorScreenshotReadParams), the simulatorScreenshotChunk result (SimulatorScreenshotChunk), SimulatorScreenshot.full (SimulatorFullCapture) (#312)
 /// 79: port tunnel removed (port.open/port.close, portOpened, portClosed, PortWire, error codes portRefused/portLimit; top-bit stream ids stay reserved and dropped), browser.update removed (BrowserUpdateParams), browser.setAppearance (BrowserSetAppearanceParams), BrowserTab.appearance (BrowserAppearance) (#320)
+/// 80: BrowserTab.favicon (BrowserFavicon: PNG, <= 16 KiB) (#398)
 public enum ProtocolVersion {
-    public static let current = 79
+    public static let current = 80
 }

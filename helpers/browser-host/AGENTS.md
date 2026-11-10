@@ -58,6 +58,9 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 ## Appearance (op `appearance{scheme}`, `AppearanceScheme` in `args.cc`)
 - The person's per-tab light/dark override; args exactly `{scheme}`, value `light`|`dark`|`` (clear), else `invalidRequest`. Dispatched in `Handle` BEFORE the `GivesAgentControl` line (person path, origin untouched, no `CdpGate`/audit): `Emulation.setEmulatedMedia{features:[{prefers-color-scheme}]}` on the tab's own DevTools channel. No page/devtools yet -> `invalidRequest` "tab has no page yet"; DevTools error -> `invalidRequest`. Never send it as `cdp` (that flips the tab to Agent rules).
 
+## Favicon (#398; event `favicon{url,png}`, pure rules `favicon.h`)
+- `OnFaviconURLChange` (Chromium adds `/favicon.ico` when the page declares none: measured CEF 156) -> `PickFaviconUrl` (http(s) by `SubresourceVerdict` with the tab origin, or `data:image/`) -> `DownloadImage(is_favicon: no cookies, 32 DIP)`: an `RT_FAVICON` request through `OnBeforeResourceLoad`, so redirects are classified too. Never fetch a favicon any other way (no NSURLSession, no daemon fetch). `GetAsPNG(2x)` -> `FaviconPayload` (<= 64 px/side, <= `kMaxFaviconPngBytes` 16 KiB = Swift `BrowserFavicon.maxBytes`); anything else `png:""`. `faviconGen` (weak in the callback) drops answers for older candidates or a gone tab. Rate rule = title. Real-host: `RealBrowserHostTests` 12.
+
 ## Site clear (#321; op `site.clear{site}`, `tab.mm` `SiteClearJob`, pure rules `site_clear.h`)
 - The person's "clear this site's data"; sent only by the daemon for `browserSites.clear`. Agent `cdp` policy UNCHANGED (`Storage.*`/`Network.*` stay refused; `TestSiteClear` rows).
 - Args exactly `{site}`: canonical eTLD+1, 1...253 B of `[a-z0-9.-]`, no leading/trailing/doubled dot (`IsValidSite`; else `invalidRequest`). Needs a browser because DevTools messages do (`VisitAllCookies` never calls back with no cookies).

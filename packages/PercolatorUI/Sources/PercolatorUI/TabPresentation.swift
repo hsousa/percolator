@@ -7,9 +7,10 @@ public struct TabPresentation: Equatable, Sendable {
     public let title: String
     public let symbol: String
     public let isExited: Bool
+    /// A browser tab's favicon (#398, PNG); the strip shows it in place of `symbol` when it decodes. Nil elsewhere.
+    public private(set) var favicon: Data?
 
-    /// A browser tab's title: the page's, else the URL's host:port, else "New Tab" (nothing loaded yet). The strip always
-    /// shows `symbol` (no favicons).
+    /// A browser tab's title: the page's, else the URL's host:port, else "New Tab" (nothing loaded yet).
     public static func browserTitle(_ tab: BrowserTab?) -> String {
         if let title = tab?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
         if let url = tab?.url, let place = BrowserURL.hostAndPort(url) { return place }
@@ -48,9 +49,11 @@ public struct TabPresentation: Equatable, Sendable {
             symbol = "list.bullet.rectangle"
             isExited = false
         case .browser(let id):
-            title = Self.browserTitle(session.browserTabs?.first { $0.id == id })
+            let tab = session.browserTabs?.first { $0.id == id }
+            title = Self.browserTitle(tab)
             symbol = "globe"
             isExited = false
+            favicon = tab?.favicon
         case .simulator:
             title = String(localized: "Simulator", bundle: #bundle)
             symbol = "iphone"

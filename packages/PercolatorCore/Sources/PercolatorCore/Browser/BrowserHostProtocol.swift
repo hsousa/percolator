@@ -124,6 +124,9 @@ public enum BrowserHostEventName {
     public static let ready = "ready"
     public static let ctx = "ctx"
     public static let title = "title"
+    /// `favicon{url,png}` (#398): the page at `url`'s favicon, fetched by the host under the tab's page policy and re-encoded,
+    /// `png` = base64 PNG (<= `BrowserFavicon.maxBytes`), "" = none (no candidate, refused, failed, too big).
+    public static let favicon = "favicon"
     public static let url = "url"
     public static let loading = "loading"
     public static let dialog = "dialog"

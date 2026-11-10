@@ -529,6 +529,21 @@ public actor StateStore {
         return updated
     }
 
+    /// The browser host's favicon report for a tab (#398, `BrowserTabs.setFavicon`): one save and one `session.upserted`
+    /// when it changed. Unknown tab `notFound`; archived session or invalid PNG `invalidRequest`.
+    @discardableResult
+    func setBrowserFavicon(_ favicon: Data?, pageURL: String, of tabID: BrowserTabID) throws -> Session {
+        guard let current = session(containingBrowserTab: tabID) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(tabID)")
+        }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let updated = try BrowserTabs.setFavicon(favicon, pageURL: pageURL, of: tabID, in: current)
+        guard updated != current else { return current }
+        try save(updated)
+        hub.publish(.sessionUpserted(updated))
+        return updated
+    }
+
     /// Sets a browser tab's live fields in memory (#319) and publishes `browser.tabState` when they changed (returning
     /// it). Never writes a file. Unknown tab, no change, or anything but a clear on an archived session: nil.
     @discardableResult

@@ -308,6 +308,14 @@ void PageClient::OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& t
   if (observer_) observer_->OnTitleChange(browser, title);
 }
 
+void PageClient::OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& icon_urls) {
+  if (!observer_) return;
+  std::vector<std::string> urls;
+  urls.reserve(icon_urls.size());
+  for (const CefString& u : icon_urls) urls.push_back(Str(u));
+  observer_->OnFaviconURLChange(browser, urls);
+}
+
 void PageClient::OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) {
   if (observer_) observer_->OnAddressChange(browser, frame, url);
 }

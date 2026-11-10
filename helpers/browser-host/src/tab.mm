@@ -18,7 +18,7 @@
 //   cdp{m}  m = {"method":…[,"params":{…}]} -> reply {m: {"result":…} | {"error":…}}
 //   viewer{attached}  reply {attached}  (#344: native UI to the viewer; without one the window is parked)
 //   answer{id, index|paths|allow}  reply {applied}  (unknown/answered/expired id: applied false)
-// Events: ctx, title{title}, url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
+// Events: ctx, title{title}, favicon{url,png} (#398, favicon.h), url{url}, loading{loading,back,forward}, cursor{type}, text{sel,marked,rect},
 //   key.unhandled{code,chars,mods}, cdp{m}, nav.blocked{url,reason,redirect}, tab.crashed{status,code},
 //   menu, file, permission, native.cancelled (#344) (+ PageClient's popup, dialog, download.cancelled).
 // Ops naming a tab whose browser does not exist yet (CreateBrowser is asynchronous) wait for it, in order.
@@ -41,7 +41,9 @@
 
 #include "args.h"
 #include "cdp_policy.h"
+#include "favicon.h"
 #include "include/cef_browser.h"
+#include "include/cef_image.h"
 #include "input_policy.h"
 #import "cast.h"
 #include "host_app.h"
@@ -536,12 +538,17 @@ struct Tab final : PageObserver {
   bool hasViewerOrigin = false;
   NSPoint viewerOrigin = NSZeroPoint;
   NSInteger viewerBelow = 0;
+  // #398: the favicon fetch generation. A download callback holds it weakly with the value it started at: a newer
+  // candidate list or the tab's end (the pointer goes with the Tab) drops the older answer.
+  std::shared_ptr<uint64_t> faviconGen = std::make_shared<uint64_t>(0);
 
   // PageObserver
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override;
   bool DoClose(CefRefPtr<CefBrowser> b) override;
   void OnBeforeClose(CefRefPtr<CefBrowser> b) override;
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override;
+  void OnFaviconURLChange(CefRefPtr<CefBrowser> b, const std::vector<std::string>& urls) override;
+  void FaviconDone(const std::string& page, CefRefPtr<CefImage> image);
   void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override;
   void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) override;
   bool OnCursorChange(CefRefPtr<CefBrowser>, cef_cursor_type_t type) override;
@@ -1784,6 +1791,62 @@ void Tab::OnBeforeClose(CefRefPtr<CefBrowser>) {
 
 void Tab::OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) {
   if (!closing) Emit("title", {{"title", ClipEventTitle(Str(title))}});
+}
+
+namespace {
+
+// One favicon download (#398); answered on the UI thread. Dropped when the tab is gone or fetched newer candidates.
+class FaviconCallback final : public CefDownloadImageCallback {
+ public:
+  FaviconCallback(Tab* tab, std::weak_ptr<uint64_t> gen, uint64_t expected, std::string page)
+      : tab_(tab), gen_(std::move(gen)), expected_(expected), page_(std::move(page)) {}
+
+  void OnDownloadImageFinished(const CefString&, int, CefRefPtr<CefImage> image) override {
+    std::shared_ptr<uint64_t> gen = gen_.lock();
+    if (!gen || *gen != expected_) return;
+    tab_->FaviconDone(page_, image);
+  }
+
+ private:
+  Tab* tab_;
+  std::weak_ptr<uint64_t> gen_;
+  uint64_t expected_;
+  std::string page_;
+  IMPLEMENT_REFCOUNTING(FaviconCallback);
+};
+
+}  // namespace
+
+// Candidates for the main frame's page (Chromium adds /favicon.ico when the page declares none). The fetch is a
+// cookie-less RT_FAVICON request, so PageClient's resource policy applies to it and its redirects as well.
+void Tab::OnFaviconURLChange(CefRefPtr<CefBrowser> b, const std::vector<std::string>& urls) {
+  if (closing || !b) return;
+  uint64_t gen = ++*faviconGen;
+  CefRefPtr<CefFrame> main = b->GetMainFrame();
+  std::string page = main ? Str(main->GetURL()) : "";
+  if (!IsHttpScheme(page)) return;  // the daemon keeps favicons for http(s) pages only
+  std::optional<std::string> pick = PickFaviconUrl(urls, client->origin());
+  if (!pick) {
+    Emit("favicon", {{"url", ClipEventUrl(page)}, {"png", ""}});
+    return;
+  }
+  b->GetHost()->DownloadImage(*pick, true, kFaviconImageSize, false, new FaviconCallback(this, faviconGen, gen, page));
+}
+
+void Tab::FaviconDone(const std::string& page, CefRefPtr<CefImage> image) {
+  if (closing) return;
+  std::string payload;
+  if (image && !image->IsEmpty()) {
+    int w = 0, h = 0;
+    CefRefPtr<CefBinaryValue> png = image->GetAsPNG(2.0f, true, w, h);
+    size_t size = png ? png->GetSize() : 0;
+    if (size > 0 && size <= kMaxFaviconPngBytes) {
+      std::string bytes(size, '\0');
+      png->GetData(bytes.data(), size, 0);
+      payload = FaviconPayload(bytes, w, h);
+    }
+  }
+  Emit("favicon", {{"url", ClipEventUrl(page)}, {"png", payload}});
 }
 
 void Tab::OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) {

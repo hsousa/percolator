@@ -1356,6 +1356,7 @@ extension WireSurfaceTests {
         77: messageFieldSurfaces77,
         78: messageFieldSurfaces78,
         79: messageFieldSurfaces79,
+        80: messageFieldSurfaces80,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1482,7 +1483,7 @@ extension WireSurfaceTests {
             "SidebarEntry.project": keys(SidebarEntry.project(Self.project.id)),
             "SidebarEntry.group": keys(SidebarEntry.group(SidebarGroup(id: Self.sidebarGroup, name: "g"))),
         ]
-        #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == current.merging(try Self.messageFields76()) { _, added in added }.merging(try Self.messageFields77()) { _, added in added }.merging(try Self.messageFields78()) { _, added in added }.merging(try Self.messageFields79()) { _, added in added })
+        #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == current.merging(try Self.messageFields76()) { _, added in added }.merging(try Self.messageFields77()) { _, added in added }.merging(try Self.messageFields78()) { _, added in added }.merging(try Self.messageFields79()) { _, added in added }.merging(try Self.messageFields80()) { _, added in added })
     }
 
     /// Every field set (67, #290).

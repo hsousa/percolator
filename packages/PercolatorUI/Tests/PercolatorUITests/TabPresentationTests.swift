@@ -77,4 +77,18 @@ import Testing
         session.browserTabs = nil
         #expect(TabPresentation(surface: .browser(id), session: session).title == "New Tab")
     }
+
+    @Test func aBrowserTabCarriesItsFaviconOtherSurfacesNone() {
+        let id = BrowserTabID(host: Self.host, local: "b")
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1])
+        var session = Self.session()
+        session.browserTabs = [BrowserTab(id: id, url: "https://example.com/", favicon: png)]
+        let shown = TabPresentation(surface: .browser(id), session: session)
+        #expect(shown.favicon == png)
+        #expect(shown.symbol == "globe", "the fallback when the image doesn't decode")
+        session.browserTabs = [BrowserTab(id: id, url: "https://example.com/")]
+        #expect(TabPresentation(surface: .browser(id), session: session).favicon == nil)
+        #expect(TabPresentation(surface: .browser(BrowserTabID(host: Self.host, local: "gone")), session: session).favicon == nil)
+        #expect(TabPresentation(surface: .files, session: session).favicon == nil)
+    }
 }

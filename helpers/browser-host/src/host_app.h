@@ -60,6 +60,7 @@ class PageObserver {
   virtual bool DoClose(CefRefPtr<CefBrowser>) { return false; }
   virtual void OnBeforeClose(CefRefPtr<CefBrowser>) {}
   virtual void OnTitleChange(CefRefPtr<CefBrowser>, const CefString&) {}
+  virtual void OnFaviconURLChange(CefRefPtr<CefBrowser>, const std::vector<std::string>& /*urls*/) {}
   virtual void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&) {}
   virtual void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool /*loading*/, bool /*back*/, bool /*forward*/) {}
   virtual bool OnCursorChange(CefRefPtr<CefBrowser>, cef_cursor_type_t) { return false; }
@@ -207,6 +208,7 @@ class PageClient : public CefClient,
 
   // CefDisplayHandler
   void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) override;
+  void OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& icon_urls) override;
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override;
   bool OnCursorChange(CefRefPtr<CefBrowser> browser, CefCursorHandle cursor, cef_cursor_type_t type,
                       const CefCursorInfo& custom_cursor_info) override;

@@ -680,6 +680,17 @@ actor BrowserService {
             guard let current = await store.session(containingBrowserTab: id)?.browserTabs?.first(where: { $0.id == id }),
                   !current.url.isEmpty else { return }
             _ = try? await store.updateBrowserTab(BrowserTabs.Update(tabID: id, url: current.url, title: event.data["title"] ?? ""))
+        case BrowserHostEventName.favicon:
+            // "" = none; anything not base64 or not a valid PNG is ignored (the store refuses it), as is another origin's page.
+            guard let page = event.data["url"], let encoded = event.data["png"] else { return }
+            let favicon: Data?
+            if encoded.isEmpty {
+                favicon = nil
+            } else {
+                guard let data = Data(base64Encoded: encoded) else { return }
+                favicon = data
+            }
+            _ = try? await store.setBrowserFavicon(favicon, pageURL: page, of: id)
         case BrowserHostEventName.loading:
             let loading = event.data["loading"] == "true", back = event.data["back"] == "true", forward = event.data["forward"] == "true"
             await store.setBrowserLive(id) { $0.loading = loading; $0.canGoBack = back; $0.canGoForward = forward }

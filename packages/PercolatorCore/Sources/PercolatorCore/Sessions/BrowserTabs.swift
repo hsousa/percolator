@@ -79,11 +79,37 @@ enum BrowserTabs {
             throw ProtocolError(code: .notFound, message: "No such browser tab \(params.tabID)")
         }
         if params.title != nil, tabs[index].url != params.url { return session }
+        // A commit to another origin drops the old site's favicon (#398) until the host reports the new page's.
+        if params.title == nil, origin(of: params.url) != origin(of: tabs[index].url) { tabs[index].favicon = nil }
         tabs[index].url = params.url
         tabs[index].title = cleanTitle(params.title)
         var result = session
         result.browserTabs = tabs
         return result
+    }
+
+    /// The tab with the host's favicon report (#398) for `pageURL` (nil clears). A report for a page of another origin
+    /// than the tab's URL is stale (the tab moved on) and changes nothing; same origin is the same site's icon. Unknown
+    /// tab `notFound`; a favicon `BrowserFavicon.isValid` refuses `invalidRequest`.
+    static func setFavicon(_ favicon: Data?, pageURL: String, of tabID: BrowserTabID, in session: Session) throws -> Session {
+        if let favicon, !BrowserFavicon.isValid(favicon) {
+            throw ProtocolError(code: .invalidRequest, message: "A browser favicon must be a PNG of at most \(BrowserFavicon.maxBytes) bytes")
+        }
+        guard var tabs = session.browserTabs, let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(tabID)")
+        }
+        guard let reported = origin(of: pageURL), reported == origin(of: tabs[index].url), tabs[index].favicon != favicon else { return session }
+        tabs[index].favicon = favicon
+        var result = session
+        result.browserTabs = tabs
+        return result
+    }
+
+    /// Lowercased scheme, host and effective port of an http(s) URL; nil for anything else.
+    static func origin(of url: String) -> String? {
+        guard let parsed = URLComponents(string: url), let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", let host = parsed.host?.lowercased(), !host.isEmpty else { return nil }
+        return "\(scheme)://\(host):\(parsed.port ?? (scheme == "https" ? 443 : 80))"
     }
 
     /// The tab with its appearance override set (nil clears). Unknown tab `notFound`; the same value returns `session`

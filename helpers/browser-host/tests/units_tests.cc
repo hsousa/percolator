@@ -21,6 +21,7 @@
 #include "../src/peer_verify.h"
 #include "../src/cdp_policy.h"
 #include "../src/event_limiter.h"
+#include "../src/favicon.h"
 #include "../src/input_policy.h"
 #include "../src/launch_switches.h"
 #include "../src/nav_policy.h"
@@ -788,7 +789,7 @@ void TestEventLimiter() {
   CHECK(l.NextDue(t + 10) < 0);
   CHECK(l.Offer("cursor", "t5", {}, t + 10));  // fresh bucket
 
-  for (const char* e : {"dialog", "popup", "nav.blocked", "cdp", "text", "cursor", "title", "url", "loading"}) {
+  for (const char* e : {"dialog", "popup", "nav.blocked", "cdp", "text", "cursor", "title", "url", "loading", "favicon"}) {
     CHECK_CTX(pbh::EventLimiter::RuleFor(e).has_value(), e);
   }
   for (const char* e : {"ready", "ctx", "tab.crashed", "download.cancelled", "key.unhandled", "events.dropped"}) {
@@ -796,7 +797,7 @@ void TestEventLimiter() {
   }
   // Emit's answer after a refusal: coalesced kinds are held (sent later), the rest dropped (native ones answered by
   // policy); an unlimited event is never refused, so it reads dropped here.
-  for (const char* e : {"text", "cursor", "title", "url", "loading"}) CHECK_CTX(pbh::EventLimiter::RefusedButHeld(e), e);
+  for (const char* e : {"text", "cursor", "title", "url", "loading", "favicon"}) CHECK_CTX(pbh::EventLimiter::RefusedButHeld(e), e);
   for (const char* e : {"menu", "file", "permission", "dialog", "popup", "nav.blocked", "cdp", "ready", "bogus"}) {
     CHECK_CTX(!pbh::EventLimiter::RefusedButHeld(e), e);
   }
@@ -1960,9 +1961,69 @@ void TestDeleteCookieParams() {
   CHECK(pbh::DeleteCookieParams("q\"x", "d", "/\n", "") == R"({"name":"q\"x","domain":"d","path":"/\n"})");
 }
 
+// #398: which favicon candidate the tab fetches, and what goes out in `favicon{url,png}`.
+void TestFavicon() {
+  using pbh::PickFaviconUrl;
+  const std::string longHttp = "https://example.com/" + std::string(pbh::kMaxFaviconUrlBytes, 'a');
+  const std::string bigData = "data:image/png;base64," + std::string(pbh::kMaxFaviconDataUrlBytes, 'A');
+  struct Row {
+    std::vector<std::string> candidates;
+    std::optional<std::string> agent, person;
+  };
+  const std::vector<Row> rows = {
+      {{}, std::nullopt, std::nullopt},
+      {{"https://example.com/favicon.ico"}, "https://example.com/favicon.ico", "https://example.com/favicon.ico"},
+      {{"HTTP://Example.com/a.png"}, "HTTP://Example.com/a.png", "HTTP://Example.com/a.png"},
+      // Loopback/LAN: the person's page may load it, the agent's may not (same rule as every subresource).
+      {{"http://127.0.0.1:5173/favicon.ico"}, std::nullopt, "http://127.0.0.1:5173/favicon.ico"},
+      {{"http://192.168.1.4/i.png", "https://cdn.test/i.png"}, "https://cdn.test/i.png", "http://192.168.1.4/i.png"},
+      {{"http://localhost/i.png"}, std::nullopt, "http://localhost/i.png"},
+      // Link-local: never.
+      {{"http://169.254.169.254/latest/i.png"}, std::nullopt, std::nullopt},
+      {{"http://[fe80::1]/i.png"}, std::nullopt, std::nullopt},
+      // Inline images: no network; capped.
+      {{"data:image/png;base64,iVBORw0KGgo="}, "data:image/png;base64,iVBORw0KGgo=", "data:image/png;base64,iVBORw0KGgo="},
+      {{"DATA:image/svg+xml,<svg/>"}, "DATA:image/svg+xml,<svg/>", "DATA:image/svg+xml,<svg/>"},
+      {{bigData, "https://a.test/i.png"}, "https://a.test/i.png", "https://a.test/i.png"},
+      // Not an image source we fetch.
+      {{"data:text/html,<b>", "javascript:alert(1)", "blob:https://a.test/1", "file:///etc/passwd", "ftp://a.test/i.png",
+        "chrome://favicon/x", "", "relative.png"},
+       std::nullopt,
+       std::nullopt},
+      {{longHttp}, std::nullopt, std::nullopt},
+  };
+  for (const Row& r : rows) {
+    std::string ctx = r.candidates.empty() ? "(none)" : r.candidates[0].substr(0, 60);
+    CHECK_CTX(PickFaviconUrl(r.candidates, Origin::Agent) == r.agent, ctx.c_str());
+    CHECK_CTX(PickFaviconUrl(r.candidates, Origin::Person) == r.person, ctx.c_str());
+  }
+
+  CHECK(pbh::Base64("") == "");
+  CHECK(pbh::Base64("f") == "Zg==");
+  CHECK(pbh::Base64("fo") == "Zm8=");
+  CHECK(pbh::Base64("foo") == "Zm9v");
+  CHECK(pbh::Base64("foob") == "Zm9vYg==");
+  CHECK(pbh::Base64(std::string("\xff\xfe\x00", 3)) == "//4A");
+
+  const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + "body";
+  CHECK(pbh::FaviconPayload(png, 32, 32) == pbh::Base64(png));
+  CHECK(pbh::FaviconPayload(png, 1, 1) == pbh::Base64(png));
+  CHECK(pbh::FaviconPayload(png, pbh::kMaxFaviconPixels, pbh::kMaxFaviconPixels) == pbh::Base64(png));
+  CHECK(pbh::FaviconPayload(png, pbh::kMaxFaviconPixels + 1, 16).empty());
+  CHECK(pbh::FaviconPayload(png, 16, pbh::kMaxFaviconPixels + 1).empty());
+  CHECK(pbh::FaviconPayload(png, 0, 16).empty());
+  CHECK(pbh::FaviconPayload("", 16, 16).empty());
+  CHECK(pbh::FaviconPayload("GIF89a", 16, 16).empty());
+  std::string atCap = png + std::string(pbh::kMaxFaviconPngBytes - png.size(), 'x');
+  CHECK(!pbh::FaviconPayload(atCap, 16, 16).empty());
+  CHECK(pbh::FaviconPayload(atCap + "x", 16, 16).empty());
+  CHECK(pbh::kMaxFaviconPngBytes == 16384);  // = Swift BrowserFavicon.maxBytes
+}
+
 }  // namespace
 
 int main() {
+  TestFavicon();
   TestParseArgs();
   TestReadToken();
   TestSocketDirIsOurs();

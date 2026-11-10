@@ -365,6 +365,27 @@ struct RealBrowserHostTests {
         }
     }
 
+    // 12 (#398): a page's declared icon arrives as `favicon{url,png}` (a PNG the daemon accepts); a page that declares
+    // none gets Chromium's /favicon.ico candidate, a 404 here, so `png` is "".
+    @Test func aPagesFaviconIsFetchedAndReEncodedAndAMissingOneIsEmpty() async throws {
+        try await withHost { host in
+            let client = host.client
+            var mark = host.mark
+            let page = host.url("/favicon.html")
+            try await client.createTab(id: "f1", url: page, width: 800, height: 600)
+            let found = try await host.event(BrowserHostEventName.favicon, tab: "f1", after: mark) { $0.data["png"]?.isEmpty == false }
+            #expect(found.data["url"] == page)
+            let png = try #require(Data(base64Encoded: found.data["png"] ?? ""))
+            #expect(BrowserFavicon.isValid(png), "\(png.count) bytes")
+
+            mark = host.mark
+            let plain = host.url("/index.html")
+            try await client.navigate(tab: "f1", url: plain, origin: .person)
+            let none = try await host.event(BrowserHostEventName.favicon, tab: "f1", after: mark) { $0.data["url"] == plain }
+            #expect(none.data["png"] == "")
+        }
+    }
+
     // MARK: Harness
 
     struct NoEvent: Error, CustomStringConvertible {
@@ -502,10 +523,14 @@ struct RealBrowserHostTests {
         if let thrown { throw thrown }
     }
 
-    /// Serves `helpers/browser-host/tests/page` (query ignored).
+    /// A 1x1 PNG, served as `/icon.png` (favicon.html's icon, #398).
+    static let iconPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+
+    /// Serves `helpers/browser-host/tests/page` (query ignored) and `/icon.png`.
     static func serve(_ request: LoopbackHTTPServer.Request) -> LoopbackHTTPServer.Reply {
         var path = String(request.path.prefix { $0 != "?" })
         if path == "/" { path = "/index.html" }
+        if path == "/icon.png" { return .body(iconPNG, status: 200, headers: ["Content-Type": "image/png"]) }
         let file = page.appending(path: String(path.dropFirst()))
         guard !path.contains(".."), let data = try? Data(contentsOf: file) else {
             return .body(Data("not found".utf8), status: 404)

@@ -7,7 +7,7 @@
 //   nav.blocked        burst 10,   2/s    dropped
 //   cdp                burst 1000, 500/s  dropped (console/log spam; replies are never events)
 //   text, cursor       burst 30,   30/s   coalesced
-//   title, url         burst 10,   5/s    coalesced
+//   title, url, favicon burst 10,  5/s    coalesced
 //   loading            burst 20,   10/s   coalesced
 // Coalesced: when the bucket is empty the newest data is held (one per key, replacing older) and sent by TakeDue once
 // a token is back, so the last state always arrives (later, possibly after other events). Dropped: counted per tab;

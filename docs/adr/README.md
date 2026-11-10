@@ -5,3 +5,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 ## Index
 
 - [0001](0001-agents-drive-their-own-workspace.md) Agents drive their own session's workspace (#67)
+- [0002](0002-ios-client-architecture.md) iOS client architecture (#23)

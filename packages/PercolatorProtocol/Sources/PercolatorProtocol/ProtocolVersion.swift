@@ -79,6 +79,7 @@
 /// 80: BrowserTab.favicon (BrowserFavicon: PNG, <= 16 KiB) (#398)
 /// 81: layout.reveal (LayoutRevealParams), the layout.revealed event (#67)
 /// 82: attachment.derive (AttachmentDeriveParams, answered attachment), ImageSizePreset, SimulatorScreenshotParams.imageSize, SimulatorScreenshot.attachmentSource, ProjectSettingKey attachments.imageSize + ProjectUserSettings.imageSize (#271)
+/// 83: QuestionOption.preview, PermissionDecision.answers([QuestionAnswer]) replacing answer([String: String]), ToolResult.questionAnswers (#407)
 public enum ProtocolVersion {
-    public static let current = 82
+    public static let current = 83
 }

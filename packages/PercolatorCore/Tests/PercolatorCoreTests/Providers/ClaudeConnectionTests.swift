@@ -26,7 +26,7 @@ import Testing
     @Test func respondEqualsPermissionResponse() {
         let connection = ClaudeConnection()
         let input: JSONValue = .object(["command": .string("ls"), "nested": .object(["a": .number(1)])])
-        let decisions: [PermissionDecision] = [.allow, .deny(message: nil), .deny(message: "no"), .answer(["Which?": "A"])]
+        let decisions: [PermissionDecision] = [.allow, .deny(message: nil), .deny(message: "no"), .answers([QuestionAnswer(question: "Which?", answer: "A", notes: "n")])]
         for decision in decisions {
             #expect(
                 connection.respond(requestID: "req-1", decision: decision, input: input)

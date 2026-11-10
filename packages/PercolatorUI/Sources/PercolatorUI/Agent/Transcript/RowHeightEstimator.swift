@@ -74,6 +74,7 @@ enum RowHeightEstimator {
         case .thinking:
             return thinkingLineHeight
         case .tool(let tool):
+            if let entries = AnsweredQuestions.entries(for: tool) { return answeredQuestions(entries, contentWidth: contentWidth) }
             var height = toolLineHeight
             if ToolSummary(tool).expandsByDefault { height += toolBody(tool) }
             return height
@@ -107,6 +108,23 @@ enum RowHeightEstimator {
         let natural = plainText(text, width: textWidth)
         let overflows = natural > Metrics.clampHeight
         return 2 * Metrics.verticalPadding + min(natural, Metrics.clampHeight) + (overflows ? Metrics.toggleHeight : 0)
+    }
+
+    /// An answered question card (`AnsweredQuestionsBlock`), previews collapsed: the caption, then per entry its header,
+    /// question, answer and notes as plain text beside the icon, and the preview disclosure line.
+    private static func answeredQuestions(_ entries: [AnsweredQuestions.Entry], contentWidth: Double) -> Double {
+        typealias Metrics = AnsweredQuestionsMetrics
+        let width = contentWidth - Metrics.textInset
+        return entries.reduce(rowInsets + Metrics.headerHeight) { height, entry in
+            let answer = entry.answer
+            let answerWidth = width - Metrics.answerIconWidth - Metrics.answerIconGap
+            var lines = plainText(answer.question, width: width) + plainText(answer.answer, width: answerWidth)
+            var parts = 2.0
+            if entry.header != nil { lines += Metrics.entryHeaderHeight; parts += 1 }
+            if let notes = answer.notes { lines += plainText("Notes: " + notes, width: width); parts += 1 }
+            if answer.preview != nil { lines += Metrics.previewToggleHeight; parts += 1 }
+            return height + Metrics.spacing + lines + (parts - 1) * Double(Spacing.xs)
+        }
     }
 
     private static func toolBody(_ tool: ToolRow) -> Double {

@@ -181,7 +181,7 @@ enum CodexReplay {
     }
 
     @Test func aQuestionAnswerDeclinesSinceQuestionsAreOff() {
-        let answer = CodexConnection().respond(requestID: "codex-3", decision: .answer(["q": "a"]), input: .null)
+        let answer = CodexConnection().respond(requestID: "codex-3", decision: .answers([QuestionAnswer(question: "q", answer: "a")]), input: .null)
         #expect(String(decoding: answer, as: UTF8.self) == #"{"id":3,"result":{"decision":"decline"}}"# + "\n")
     }
 

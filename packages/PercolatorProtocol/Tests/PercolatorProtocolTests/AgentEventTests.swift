@@ -122,8 +122,7 @@ import Testing
         #expect(try Self.encode(PermissionDecision.allow) == #"{"allow":{}}"#)
         #expect(try Self.encode(PermissionDecision.deny(message: "no")) == #"{"deny":{"message":"no"}}"#)
         #expect(try Self.encode(PermissionDecision.deny(message: nil)) == #"{"deny":{}}"#)
-        #expect(try Self.encode(PermissionDecision.answer(["q": "a"])) == #"{"answer":{"_0":{"q":"a"}}}"#)
-        for decision in [PermissionDecision.allow, .deny(message: "no"), .deny(message: nil), .answer(["q": "a"])] {
+        for decision in [PermissionDecision.allow, .deny(message: "no"), .deny(message: nil)] {
             #expect(try Self.decode(PermissionDecision.self, Self.encode(decision)) == decision)
         }
     }

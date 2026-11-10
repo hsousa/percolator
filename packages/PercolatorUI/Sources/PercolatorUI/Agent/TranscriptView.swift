@@ -98,7 +98,13 @@ struct TranscriptRowView: View {
         case .text(_, let text, let streaming, _, _): MarkdownBlock(text: text, isStreaming: streaming)
         case .thinking(let id, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming, id: id)
         case .tool(let tool):
-            if tool.name == "Task" || tool.name == "Agent" { SubagentBlock(tool: tool) } else { ToolLine(tool: tool) }
+            if tool.name == "Task" || tool.name == "Agent" {
+                SubagentBlock(tool: tool)
+            } else if let entries = AnsweredQuestions.entries(for: tool) {
+                AnsweredQuestionsBlock(tool: tool, entries: entries)
+            } else {
+                ToolLine(tool: tool)
+            }
         case .turn(_, let result, let limit): TurnFooter(result: result, limit: limit)
         case .exit(_, let exit): ExitRow(exit: exit, retry: retry)
         case .agentExit(let exit): ExitRow(exit: exit, retry: retry)

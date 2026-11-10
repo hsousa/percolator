@@ -2,15 +2,24 @@ import PercolatorProtocol
 import SwiftUI
 
 /// `AskUserQuestion`: one card, one question at a time ("1 of N" with prev/next), options with their descriptions,
-/// the recommended one marked, an "Other" free-text row and Skip. Answers are kept while paging.
+/// the recommended one marked, a preview pane when options carry previews (beside the options in a wide column, below
+/// them otherwise; the last hovered option's preview, else the chosen one's), a typed-answer field, a notes field and Skip.
+/// Answers are kept while paging. Keys: digits pick, ↩ = Next/Submit everywhere (⌥↩ is a newline in Notes), ⌘↩ too.
+/// Card keys are window shortcuts (`keyboardShortcut`, like `ApprovalBlock`), not `onKeyPress` on a focusable card: in
+/// the agent surface the card never took focus, not even from a click (VM runs, #407).
 struct QuestionBlock: View {
+    private enum Field: Hashable { case other, notes }
+
     let request: PermissionRequest
     let isResponding: Bool
     let bindsShortcuts: Bool
     let respond: (PermissionDecision) -> Void
     @State private var draft: QuestionDraft
-    @FocusState private var otherFocused: Bool
-    @FocusState private var cardFocused: Bool
+    /// The option last under the pointer, whose preview the pane shows. Kept while the pointer moves on inside the card
+    /// (into the pane to scroll or copy it); cleared when it leaves the card or an option is picked.
+    @State private var hovered: Int?
+    @State private var width = 0.0
+    @FocusState private var focus: Field?
 
     init(request: PermissionRequest, isResponding: Bool, bindsShortcuts: Bool, respond: @escaping (PermissionDecision) -> Void) {
         self.request = request
@@ -31,31 +40,34 @@ struct QuestionBlock: View {
                     if draft.questions.indices.contains(draft.page) { questionView(draft.questions[draft.page], index: draft.page) }
                     footer
                 }
+                .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
             }
             .padding(.vertical, Spacing.l)
             Divider()
         }
+        .onHover { inside in if !inside { hovered = nil } }
         .accessibilityElement(children: .contain)
-        .focusable()
-        .focused($cardFocused)
-        .focusEffectDisabled()
-        .onKeyPress(phases: .down) { press in handle(press) }
-        // The composer has just resigned focus for the oldest pending request (`PendingShortcuts`): take it so digits work.
-        .onAppear { if bindsShortcuts { cardFocused = true } }
+        .accessibilityIdentifier("question-card")
     }
+
+    /// Bare digits and ↩ belong to the card only while it binds shortcuts and neither of its fields is being typed in
+    /// (there ↩ submits through `onSubmit` and digits are text).
+    private var cardKeys: Bool { bindsShortcuts && focus == nil && !isResponding }
 
     private var header: some View {
         HStack {
             Text("Needs your input", bundle: .module).font(.caption).foregroundStyle(.secondary)
             Spacer()
             if let progress = draft.progress {
-                Button { draft.previous() } label: { Image(systemName: "chevron.left") }
+                Button { page { $0.previous() } } label: { Image(systemName: "chevron.left") }
                     .disabled(draft.isFirst).accessibilityLabel(Text("Previous question", bundle: .module))
+                    .help(Text("Previous question", bundle: .module))
                     .accessibilityIdentifier("question-previous")
                 Text(verbatim: progress).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .accessibilityIdentifier("question-progress")
-                Button { draft.next() } label: { Image(systemName: "chevron.right") }
+                Button { page { $0.next() } } label: { Image(systemName: "chevron.right") }
                     .disabled(draft.isLast || !draft.currentAnswered).accessibilityLabel(Text("Next question", bundle: .module))
+                    .help(Text("Next question", bundle: .module))
                     .accessibilityIdentifier("question-forward")
             }
         }
@@ -66,25 +78,98 @@ struct QuestionBlock: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if let header = question.header { Text(verbatim: header).font(.caption).foregroundStyle(.secondary) }
             Text(verbatim: question.question).font(.headline)
+            if draft.hasPreviews(question: index) {
+                if QuestionDraft.previewBeside(width: width) {
+                    // Two fixed halves: a wide preview must not squeeze the options (their text would truncate).
+                    let column = max((width - Spacing.l) / 2, 0)
+                    HStack(alignment: .top, spacing: Spacing.l) {
+                        options(question, index: index).frame(width: column, alignment: .leading)
+                        previewPane(question, index: index).frame(width: column, alignment: .leading)
+                    }
+                } else {
+                    options(question, index: index)
+                    previewPane(question, index: index)
+                }
+            } else {
+                options(question, index: index)
+            }
+            fields(index)
+        }
+        // A fresh view per question so the text fields, hover and focus don't carry over between pages.
+        .id(index)
+    }
+
+    private func options(_ question: UserQuestion, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
                 optionRow(option, question: index, option: optionIndex, multi: question.multiSelect)
             }
-            HStack(spacing: Spacing.s) {
-                Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(text: otherBinding(index), prompt: Text("Other…", bundle: .module)) { Text("Other", bundle: .module) }
-                    .textFieldStyle(.roundedBorder)
-                    .focused($otherFocused)
-                    .onSubmit { advance() }
-                    .accessibilityIdentifier("question-other-\(index)")
+        }
+    }
+
+    /// Every option's preview is laid out, stacked, and only the shown one is visible: the pane is always as big as the
+    /// largest preview, so hovering from option to option never resizes the card (nor moves what is around it).
+    private func previewPane(_ question: UserQuestion, index: Int) -> some View {
+        let preview = draft.preview(question: index, highlighted: hovered)
+        let shown = draft.shownPreviewOption(question: index, highlighted: hovered)
+        let placeholder = Text("Hover or pick an option to see its preview", bundle: .module)
+        return ZStack(alignment: .topLeading) {
+            placeholder
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(Spacing.m)
+                .opacity(shown == nil ? 1 : 0)
+            ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
+                if let text = option.preview {
+                    QuestionPreviewBox(preview: text, framed: false)
+                        .opacity(optionIndex == shown ? 1 : 0)
+                        .allowsHitTesting(optionIndex == shown)
+                        .zIndex(optionIndex == shown ? 1 : 0)
+                }
             }
         }
-        // A fresh view per question so the text field and focus don't carry over between pages.
-        .id(index)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+        // One element whose label is what the pane shows (selectable preview text would expose it as a value instead).
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(preview.map { Text(verbatim: QuestionDraft.previewText($0)) } ?? placeholder)
+        .accessibilityIdentifier("question-preview")
+    }
+
+    private func fields(_ index: Int) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(spacing: Spacing.s) {
+                Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField(text: otherBinding(index), prompt: Text("Type your own answer", bundle: .module)) {
+                    Text("Your own answer", bundle: .module)
+                }
+                .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: .other)
+                .onSubmit { advance() }
+                .accessibilityIdentifier("question-other-\(index)")
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                Image(systemName: "note.text").foregroundStyle(.secondary).accessibilityHidden(true)
+                // Vertical: ↩ submits (`onSubmit`), ⌥↩ inserts a newline (the field editor's own behaviour).
+                TextField(text: notesBinding(index), prompt: Text("Notes (optional)", bundle: .module), axis: .vertical) {
+                    Text("Notes", bundle: .module)
+                }
+                .lineLimit(1...4)
+                .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: .notes)
+                .onSubmit { advance() }
+                .accessibilityIdentifier("question-notes-\(index)")
+            }
+        }
     }
 
     private func optionRow(_ option: QuestionOption, question: Int, option optionIndex: Int, multi: Bool) -> some View {
         let selected = draft.isSelected(option: optionIndex, question: question)
-        return Button { draft.toggle(option: optionIndex, question: question) } label: {
+        // Click and digit both pick: a single choice is never cleared by its own key or a second click.
+        return Button {
+            draft.pick(option: optionIndex, question: question)
+            hovered = nil
+        } label: {
             HStack(alignment: .top, spacing: Spacing.s) {
                 Image(systemName: symbol(selected: selected, multi: multi))
                     .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
@@ -97,6 +182,7 @@ struct QuestionBlock: View {
                     }
                     if let detail = option.description, !detail.isEmpty {
                         Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
@@ -104,6 +190,8 @@ struct QuestionBlock: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: optionIndex).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
+        .onHover { inside in if inside { hovered = optionIndex } }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("question-option-\(question)-\(optionIndex)")
     }
@@ -118,6 +206,15 @@ struct QuestionBlock: View {
                 .keyboardShortcut(bindsShortcuts ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .disabled(!canAdvance)
                 .accessibilityIdentifier(draft.isLast ? "question-submit" : "question-next")
+                // A button takes one shortcut: bare ↩ (outside the fields) rides on an invisible twin.
+                .background {
+                    Button { advance() } label: { EmptyView() }
+                        .keyboardShortcut(cardKeys ? KeyboardShortcut(.return, modifiers: []) : nil)
+                        .disabled(!canAdvance)
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         .disabled(isResponding)
     }
@@ -131,29 +228,23 @@ struct QuestionBlock: View {
         if draft.isLast {
             if let decision = draft.decision() { respond(decision) }
         } else {
-            draft.next()
+            page { $0.next() }
         }
     }
 
-    /// Digits pick the nth option, up/down move a single-select choice; ignored while typing in "Other".
-    private func handle(_ press: KeyPress) -> KeyPress.Result {
-        guard bindsShortcuts, !otherFocused, !isResponding, press.modifiers.isEmpty,
-              draft.questions.indices.contains(draft.page) else { return .ignored }
-        let question = draft.questions[draft.page]
-        if let digit = press.characters.first?.wholeNumberValue, digit >= 1, digit <= question.options.count {
-            draft.toggle(option: digit - 1, question: draft.page)
-            return .handled
-        }
-        guard !question.multiSelect, press.key == .upArrow || press.key == .downArrow else { return .ignored }
-        let current = (draft.selections[draft.page] ?? []).first
-        let step = press.key == .downArrow ? 1 : -1
-        let target = current.map { min(max($0 + step, 0), question.options.count - 1) } ?? (step > 0 ? 0 : question.options.count - 1)
-        if current != target { draft.toggle(option: target, question: draft.page) }
-        return .handled
+    /// Moves to another question; typing focus leaves the fields so digits and ↩ belong to the card again.
+    private func page(_ move: (inout QuestionDraft) -> Void) {
+        move(&draft)
+        hovered = nil
+        focus = nil
     }
 
     private func otherBinding(_ question: Int) -> Binding<String> {
         Binding(get: { draft.otherText(question: question) }, set: { draft.setOther($0, question: question) })
+    }
+
+    private func notesBinding(_ question: Int) -> Binding<String> {
+        Binding(get: { draft.notesText(question: question) }, set: { draft.setNotes($0, question: question) })
     }
 
     private func symbol(selected: Bool, multi: Bool) -> String {

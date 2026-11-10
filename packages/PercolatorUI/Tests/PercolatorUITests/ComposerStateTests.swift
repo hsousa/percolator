@@ -53,9 +53,15 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct PendingShortcutsTests {
     @Test func onlyTheOldestRequestBindsShortcutsAndNotWhileTyping() {
-        #expect(PendingShortcuts.binds(index: 0, composerFocused: false))
-        #expect(!PendingShortcuts.binds(index: 0, composerFocused: true))
-        #expect(!PendingShortcuts.binds(index: 1, composerFocused: false))
+        #expect(PendingShortcuts.binds(index: 0, composerFocused: false, surfaceHasFocus: true))
+        #expect(!PendingShortcuts.binds(index: 0, composerFocused: true, surfaceHasFocus: true))
+        #expect(!PendingShortcuts.binds(index: 1, composerFocused: false, surfaceHasFocus: true))
+    }
+
+    /// Bare keys (digits, ↩) are window shortcuts: while the person works in another tab of the window (a terminal, a
+    /// second agent) they must reach that tab, not this surface's pending request.
+    @Test func noShortcutsWhileAnotherSurfaceHasFocus() {
+        #expect(!PendingShortcuts.binds(index: 0, composerFocused: false, surfaceHasFocus: false))
     }
 }
 

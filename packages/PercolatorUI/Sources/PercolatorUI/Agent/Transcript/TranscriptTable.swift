@@ -568,9 +568,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         scheduleHeightPass(for: id)
     }
 
-    /// An expansion changed (`id` may be a nested row's or a subagent key): the top-level row holding it re-measures.
+    /// An expansion changed (`id` may be a nested row's or a derived key): the top-level row holding it re-measures.
     private func rowStateChanged(_ id: String) {
-        let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(id) || id == $0.id + TranscriptRowState.subagentSuffix }
+        let key = TranscriptRowState.owner(ofKey: id)
+        let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(key) }
         guard let owner, let index = indexByID[owner.id] else { return }
         if cell(forItem: index) == nil { cache.invalidate(id: owner.id) }
         expansions[owner.id] = Date()

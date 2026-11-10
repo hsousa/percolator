@@ -20,7 +20,7 @@ import PercolatorProtocol
         return conversation
     }
 
-    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool", "background-tasks", "background-tasks-stop"])
+    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool", "background-tasks", "background-tasks-stop", "ask-question-preview"])
     func recordedOutputIsFullyUnderstood(_ fixture: String) throws {
         let outputs = try ClaudeFixtures.decode(fixture)
         let unrecognized = events(outputs).filter { if case .unrecognized = $0 { true } else { false } }
@@ -580,8 +580,6 @@ import PercolatorProtocol
             == #"{"response":{"request_id":"r1","response":{"behavior":"allow","updatedInput":{"command":"ls"}},"subtype":"success"},"type":"control_response"}"# + "\n")
         #expect(text(ClaudeAdapter.permissionResponse(requestID: "r1", decision: .deny(message: nil), input: input))
             == #"{"response":{"request_id":"r1","response":{"behavior":"deny","message":"The user denied this request"},"subtype":"success"},"type":"control_response"}"# + "\n")
-        #expect(text(ClaudeAdapter.permissionResponse(requestID: "r2", decision: .answer(["Tea or coffee?": "Tea"]), input: .object(["questions": .array([])])))
-            == #"{"response":{"request_id":"r2","response":{"behavior":"allow","updatedInput":{"answers":{"Tea or coffee?":"Tea"},"questions":[]}},"subtype":"success"},"type":"control_response"}"# + "\n")
         #expect(text(ClaudeAdapter.controlError(requestID: "c1", message: "Unsupported"))
             == #"{"response":{"error":"Unsupported","request_id":"c1","subtype":"error"},"type":"control_response"}"# + "\n")
     }

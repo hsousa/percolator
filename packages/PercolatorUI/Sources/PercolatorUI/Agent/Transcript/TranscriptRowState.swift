@@ -8,6 +8,19 @@ import SwiftUI
 public final class TranscriptRowState {
     /// Suffix of the key a subagent block uses beside its tool call's own (`ToolLine`) key.
     static let subagentSuffix = "#subagent"
+    /// Infix of an answered question's preview key (`previewKey`), one per entry of an `AnsweredQuestionsBlock` row.
+    static let previewInfix = "#preview-"
+
+    static func previewKey(_ id: String, entry: Int) -> String { id + previewInfix + String(entry) }
+
+    /// The row a key belongs to: `<id>#subagent` and `<id>#preview-<n>` live (and re-measure) with `<id>`.
+    static func owner(ofKey key: String) -> String {
+        if key.hasSuffix(subagentSuffix) { return String(key.dropLast(subagentSuffix.count)) }
+        if let range = key.range(of: previewInfix, options: .backwards), Int(key[range.upperBound...]) != nil {
+            return String(key[..<range.lowerBound])
+        }
+        return key
+    }
 
     private var flags: [String: Bool] = [:]
     /// Rows that faded in once (`QueuedPromptView`). Not observed: read when a row's view appears, never to redraw it.
@@ -44,12 +57,10 @@ public final class TranscriptRowState {
     @discardableResult
     public func markEntered(_ id: String) -> Bool { entered.insert(id).inserted }
 
-    /// Forgets rows not in `ids`. Pass nested rows' ids too (`ids(in:)`); a `<id>#subagent` key lives as long as `<id>`.
+    /// Forgets rows not in `ids`. Pass nested rows' ids too (`ids(in:)`); a derived key (`owner(ofKey:)`) lives as long
+    /// as its row.
     public func prune(keeping ids: Set<String>) {
-        let stale = flags.keys.filter { key in
-            let owner = key.hasSuffix(Self.subagentSuffix) ? String(key.dropLast(Self.subagentSuffix.count)) : key
-            return !ids.contains(key) && !ids.contains(owner)
-        }
+        let stale = flags.keys.filter { key in !ids.contains(key) && !ids.contains(Self.owner(ofKey: key)) }
         for key in stale { flags[key] = nil }
         entered.formIntersection(ids)
     }

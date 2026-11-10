@@ -568,7 +568,7 @@ actor AgentRunner {
         let outcome: PermissionResolution.Outcome = switch decision {
         case .allow: .allowed
         case .deny: .denied
-        case .answer: .answered
+        case .answers: .answered
         }
         hub.publish(.permissionResolved(PermissionResolution(requestID: requestID, outcome: outcome)), for: agentID)
         publishPendingSummary()

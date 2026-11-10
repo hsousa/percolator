@@ -11,6 +11,11 @@ import Testing
         ),
     ]
 
+    /// `.answers` for `questions`, in their order, no notes or previews.
+    static func answers(_ byQuestion: [String: String]) -> PermissionDecision {
+        .answers(questions.map { QuestionAnswer(question: $0.question, answer: byQuestion[$0.question] ?? "") })
+    }
+
     @Test func incompleteDraftGivesNoDecision() {
         var draft = QuestionDraft(questions: Self.questions)
         draft.toggle(option: 1, question: 0)
@@ -23,7 +28,7 @@ import Testing
         draft.toggle(option: 1, question: 0)
         draft.toggle(option: 2, question: 1)
         draft.toggle(option: 0, question: 1)
-        #expect(draft.decision() == .answer(["Which db?": "Postgres", "Which features?": "A, C"]))
+        #expect(draft.decision() == Self.answers(["Which db?": "Postgres", "Which features?": "A, C"]))
     }
 
     @Test func singleSelectReplacesAndToggleOffClears() {
@@ -73,7 +78,7 @@ import Testing
         #expect(draft.other[0] == nil || draft.other[0] == "")
         draft.setOther("  MySQL \n", question: 0)
         draft.toggle(option: 0, question: 1)
-        #expect(draft.decision() == .answer(["Which db?": "MySQL", "Which features?": "A"]))
+        #expect(draft.decision() == Self.answers(["Which db?": "MySQL", "Which features?": "A"]))
     }
 
     @Test func otherTextAddsToMultiSelect() {
@@ -82,7 +87,7 @@ import Testing
         draft.toggle(option: 2, question: 1)
         draft.setOther("D", question: 1)
         #expect(draft.isSelected(option: 2, question: 1))
-        #expect(draft.decision() == .answer(["Which db?": "SQLite", "Which features?": "C, D"]))
+        #expect(draft.decision() == Self.answers(["Which db?": "SQLite", "Which features?": "C, D"]))
     }
 
     @Test func blankOtherIsNotAnAnswer() {
@@ -126,6 +131,6 @@ import Testing
         let questions = [UserQuestion(question: "Q", header: nil, options: [QuestionOption(label: "X (Recommended)", description: nil)], multiSelect: false)]
         var draft = QuestionDraft(questions: questions)
         draft.toggle(option: 0, question: 0)
-        #expect(draft.decision() == .answer(["Q": "X (Recommended)"]))
+        #expect(draft.decision() == .answers([QuestionAnswer(question: "Q", answer: "X (Recommended)")]))
     }
 }

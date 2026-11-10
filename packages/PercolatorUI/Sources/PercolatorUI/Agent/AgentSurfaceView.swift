@@ -9,6 +9,9 @@ public struct AgentSurfaceView: View {
     let activity: AgentActivity
     let onReturn: (() -> Void)?
     let wantsFocus: Bool
+    /// Whether this surface is the window's focused tab (the host's remembered focus); a pending request's bare-key
+    /// shortcuts bind only then. Hosts without tabs leave it true.
+    let hasSurfaceFocus: Bool
     let onFocusGained: (() -> Void)?
     let draft: String
     let onDraftChange: (String) -> Void
@@ -71,7 +74,7 @@ public struct AgentSurfaceView: View {
     /// `onNewSessionInstead` gets the last prompt (`""` when none); `onArchiveInstead` nil hides Archive… (the home).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
-        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
+        wantsFocus: Bool = false, hasSurfaceFocus: Bool = true, onFocusGained: (() -> Void)? = nil,
         draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in },
         limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
         onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in },
@@ -113,6 +116,7 @@ public struct AgentSurfaceView: View {
         self.onDraftChange = onDraftChange
         self.session = session
         self.wantsFocus = wantsFocus
+        self.hasSurfaceFocus = hasSurfaceFocus
         self.onFocusGained = onFocusGained
         self.activity = activity
         self.onReturn = onReturn
@@ -160,10 +164,12 @@ public struct AgentSurfaceView: View {
                     request: request,
                     isResponding: session.respondingTo.contains(request.id),
                     // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
-                    bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused)
+                    bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus)
                 ) { decision in
                     Task { await session.respond(to: request.id, decision: decision) }
                 }
+                // A click on the request chooses this surface, so its keys bind (as a click in the composer does).
+                .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
                 .padding(.horizontal, AgentSurfaceRules.blockInset)
                 .contentColumn()
             }
@@ -357,7 +363,11 @@ enum AgentSurfaceRules {
 }
 
 enum PendingShortcuts {
-    static func binds(index: Int, composerFocused: Bool) -> Bool { index == 0 && !composerFocused }
+    /// Only the oldest request, not while the person types in the composer, and only on the window's focused surface
+    /// (bare keys are window shortcuts: a terminal or another agent in the same window must keep them).
+    static func binds(index: Int, composerFocused: Bool, surfaceHasFocus: Bool) -> Bool {
+        index == 0 && !composerFocused && surfaceHasFocus
+    }
 
     /// A request became the oldest pending one (first appearance or a new first id): free the shortcuts.
     static func shouldResignComposerFocus<ID: Equatable>(previousFirst: ID?, currentFirst: ID?) -> Bool {

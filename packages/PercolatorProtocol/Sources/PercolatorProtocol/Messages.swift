@@ -500,9 +500,8 @@ public struct AgentTarget: Codable, Hashable, Sendable {
 public enum PermissionDecision: Codable, Hashable, Sendable {
     case allow
     case deny(message: String?)
-    /// Answers to an `AskUserQuestion` request, keyed by question text; the value is the chosen label
-    /// (several labels joined with ", " for multi-select).
-    case answer([String: String])
+    /// Answers to an `AskUserQuestion` request (83, #407; replaces `answer([String: String])`), one per question.
+    case answers([QuestionAnswer])
 }
 
 public struct AgentRespondParams: Codable, Hashable, Sendable {

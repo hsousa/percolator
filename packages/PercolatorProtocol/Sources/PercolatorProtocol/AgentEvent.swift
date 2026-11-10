@@ -237,19 +237,26 @@ public struct ToolResult: Codable, Hashable, Sendable {
     public var truncated: Bool
     /// Thumbnails of the result's pictures (76, #318), made by the daemon; nil = none or an older daemon.
     public var images: [ToolResultImage]?
+    /// What the person answered, for an `AskUserQuestion` result (83, #407), in question order; nil = not a question
+    /// result or an older daemon.
+    public var questionAnswers: [QuestionAnswer]?
 
     public static let maxContentLength = 32_768
 
-    public init(toolUseID: String, content: String, isError: Bool, truncated: Bool, images: [ToolResultImage]? = nil) {
+    public init(
+        toolUseID: String, content: String, isError: Bool, truncated: Bool, images: [ToolResultImage]? = nil,
+        questionAnswers: [QuestionAnswer]? = nil
+    ) {
         self.toolUseID = toolUseID
         self.content = content
         self.isError = isError
         self.truncated = truncated
         self.images = images
+        self.questionAnswers = questionAnswers
     }
 
     private enum CodingKeys: String, CodingKey {
-        case toolUseID, content, isError, truncated, images
+        case toolUseID, content, isError, truncated, images, questionAnswers
     }
 
     /// `images` is tolerant: a malformed list decodes as nil, pictures over `ToolResultImage.maxBytes` or with a width or height outside 1...`maxLongEdge` are dropped and
@@ -263,6 +270,9 @@ public struct ToolResult: Codable, Hashable, Sendable {
         let decoded = (try? container.decodeIfPresent([ToolResultImage].self, forKey: .images)) ?? nil
         let kept = (decoded ?? []).filter { $0.data.count <= ToolResultImage.maxBytes && $0.hasValidSize }.prefix(ToolResultImage.maxCount)
         images = kept.isEmpty ? nil : Array(kept)
+        // Tolerant like `images`: malformed = nil, empty = nil, past `QuestionAnswer.maxCount` cut.
+        let answers = ((try? container.decodeIfPresent([QuestionAnswer].self, forKey: .questionAnswers)) ?? nil)?.prefix(QuestionAnswer.maxCount)
+        questionAnswers = answers.flatMap { $0.isEmpty ? nil : Array($0) }
     }
 }
 
@@ -291,10 +301,54 @@ public struct ToolResultImage: Codable, Hashable, Sendable {
 public struct QuestionOption: Codable, Hashable, Sendable {
     public var label: String
     public var description: String?
+    /// A mockup or snippet shown beside the options while this one is focused (83, #407); nil = none or an older daemon.
+    public var preview: String?
 
-    public init(label: String, description: String?) {
+    public init(label: String, description: String?, preview: String? = nil) {
         self.label = label
         self.description = description
+        self.preview = preview
+    }
+
+    private enum CodingKeys: String, CodingKey { case label, description, preview }
+
+    /// `preview` is tolerant: a non-string decodes as nil.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        label = try container.decode(String.self, forKey: .label)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        preview = (try? container.decodeIfPresent(String.self, forKey: .preview)) ?? nil
+    }
+}
+
+/// The person's answer to one `AskUserQuestion` question (83, #407): the chosen label(s) or typed text, their optional
+/// notes, and the chosen option's preview (single choice only).
+public struct QuestionAnswer: Codable, Hashable, Sendable {
+    /// Most answers a `ToolResult.questionAnswers` keeps.
+    public static let maxCount = 16
+
+    public var question: String
+    /// The chosen label (several joined with ", " for multi-select), the typed answer appended last.
+    public var answer: String
+    public var notes: String?
+    public var preview: String?
+
+    public init(question: String, answer: String, notes: String? = nil, preview: String? = nil) {
+        self.question = question
+        self.answer = answer
+        self.notes = notes
+        self.preview = preview
+    }
+
+    private enum CodingKeys: String, CodingKey { case question, answer, notes, preview }
+
+    /// `notes`/`preview` are tolerant: a non-string decodes as nil.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        question = try container.decode(String.self, forKey: .question)
+        answer = try container.decode(String.self, forKey: .answer)
+        notes = (try? container.decodeIfPresent(String.self, forKey: .notes)) ?? nil
+        preview = (try? container.decodeIfPresent(String.self, forKey: .preview)) ?? nil
     }
 }
 

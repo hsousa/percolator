@@ -1,0 +1,1 @@
+NEW mac: Agent questions show each option's preview, take your own answer and notes, pick with number keys, and the answered card keeps your answer, notes and preview. (#407)

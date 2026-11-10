@@ -11,6 +11,9 @@
 #   --stop-task          after the first background command starts (system/task_started, local_bash), send a stop_task control request for it
 #   --then PROMPT        after the first result, send PROMPT as a second turn
 #   --model MODEL        default: haiku
+#   --notes TEXT         AskUserQuestion answers also carry `annotations`: TEXT as each question's notes, plus the first
+#                        option's preview when it has one
+#   --transcript         also write Claude's own session transcript (scrubbed the same way) as transcript-NAME.jsonl
 #
 # AskUserQuestion requests are answered with each question's first option.
 # Output: packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/NAME.jsonl, scrubbed of
@@ -21,7 +24,7 @@ set -euo pipefail
 root=${0:A:h:h}
 name=$1 prompt=$2
 shift 2
-mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku extra=()
+mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 extra=()
 while (( $# )); do
   case $1 in
     --mode) mode=$2; shift 2 ;;
@@ -30,6 +33,8 @@ while (( $# )); do
     --stop-task) stoptask=1; shift ;;
     --then) followup=$2; shift 2 ;;
     --model) model=$2; shift 2 ;;
+    --notes) notes=$2; shift 2 ;;
+    --transcript) transcript=1; shift ;;
     --) shift; extra=("$@"); break ;;
     *) print -u2 "unknown option $1"; exit 2 ;;
   esac
@@ -62,11 +67,13 @@ while IFS= read -r line <&p; do
         jq -cn '{type:"control_request",request_id:"recorder-interrupt",request:{subtype:"interrupt"}}' >&p
       fi ;;
     control_request/can_use_tool)
-      print -r -- "$line" | jq -c --argjson deny $deny '
+      print -r -- "$line" | jq -c --argjson deny $deny --arg notes "$notes" '
         .request as $r
         | {type:"control_response",response:{subtype:"success",request_id:.request_id,response:(
             if $r.tool_name == "AskUserQuestion" then
-              {behavior:"allow",updatedInput:($r.input + {answers:($r.input.questions | map({key:.question,value:.options[0].label}) | from_entries)})}
+              {behavior:"allow",updatedInput:($r.input + {answers:($r.input.questions | map({key:.question,value:.options[0].label}) | from_entries)}
+                + (if $notes == "" then {} else {annotations:($r.input.questions | map({key:.question,value:(
+                    {notes:$notes} + (if .options[0].preview then {preview:.options[0].preview} else {} end))}) | from_entries)} end))}
             elif $deny == 1 then {behavior:"deny",message:"User denied"}
             else {behavior:"allow",updatedInput:$r.input} end)}}' >&p ;;
     system/task_started)
@@ -87,6 +94,13 @@ done
 
 out="$root/packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/$name.jsonl"
 mkdir -p "${out:h}"
+# The recording directory, Claude's per-user temp roots, the home directory and the login name, out of stdin.
+scrub() {
+  sed "s#$cwd#/work/project#g; s#/private/work/project#/work/project#g" \
+    | sed -E 's#/(private/)?tmp/claude-[0-9]+/[^/" \]+/#/tmp/claude/work-project/#g' \
+    | sed "s#$HOME#/home/user#g" \
+    | sed "s#[[:<:]]$(id -un)[[:>:]]#user#g"
+}
 # Streamed tool input arrives in fragments that split paths mid-word ("mp/claude-5", "01/"): consecutive input_json_delta
 # events of one block are merged first, so the path scrub below sees whole paths.
 jq -cs '
@@ -105,8 +119,17 @@ jq -cs '
       | del(.memory_paths, .messaging_socket_path)
     else . end
   | walk(if type == "object" and has("signature") then .signature = "sig" else . end)
-' | sed "s#$cwd#/work/project#g; s#/private/work/project#/work/project#g" \
-  | sed -E 's#/(private/)?tmp/claude-[0-9]+/[^/" \]+/#/tmp/claude/work-project/#g' \
-  | sed "s#$HOME#/home/user#g" \
-  | sed "s#[[:<:]]$(id -un)[[:>:]]#user#g" > "$out"
+' | scrub > "$out"
 print "wrote $out ($(wc -l < "$out" | tr -d ' ') lines)"
+
+if (( transcript )); then
+  # Claude keeps a session's transcript in a folder named after its working directory, every non-alphanumeric as "-".
+  session=$(jq -r 'select(.type == "system" and .subtype == "init") | .session_id' "$raw" | head -1)
+  src="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${cwd//[^A-Za-z0-9]/-}/$session.jsonl"
+  [[ -f $src ]] || { print -u2 "no transcript at $src"; exit 1 }
+  copy="${out:h}/transcript-$name.jsonl"
+  # Only the conversation: attachments and api-request lines carry the system prompt, instructions and account details.
+  jq -c 'select(.type | IN("user", "assistant", "system", "queue-operation", "last-prompt"))
+    | walk(if type == "object" and has("signature") then .signature = "sig" else . end)' "$src" | scrub > "$copy"
+  print "wrote $copy ($(wc -l < "$copy" | tr -d ' ') lines)"
+fi

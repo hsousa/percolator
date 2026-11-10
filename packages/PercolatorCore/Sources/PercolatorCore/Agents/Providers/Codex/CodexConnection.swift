@@ -154,7 +154,7 @@ struct CodexConnection: ProviderConnection {
     func respond(requestID: String, decision: PermissionDecision, input: JSONValue) -> Data {
         let answer = switch decision {
         case .allow: "accept"
-        case .deny, .answer: "decline"
+        case .deny, .answers: "decline"
         }
         return CodexWire.response(id: rawID(requestID), result: .object(["decision": .string(answer)]))
     }

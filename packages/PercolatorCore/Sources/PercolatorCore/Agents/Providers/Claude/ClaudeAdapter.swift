@@ -310,6 +310,10 @@ struct ClaudeAdapter {
             var texts: [String] = []
             var images: [PromptAttachment] = []
             var previousText = ""
+            // The line's `tool_use_result` (transcript: `toolUseResult`) describes its one tool result; with several it
+            // can't be told which, so none gets the answers.
+            let toolResultCount = blocks.count { $0["type"]?.stringValue == "tool_result" }
+            let answers = toolResultCount == 1 ? Self.questionAnswers(json[mode == .stream ? "tool_use_result" : "toolUseResult"]) : nil
             for block in blocks {
                 switch block["type"]?.stringValue {
                 case "text":
@@ -332,7 +336,7 @@ struct ClaudeAdapter {
                     let (content, truncated) = Self.truncated(Self.text(of: resultContent))
                     events.append(.toolResult(ToolResult(
                         toolUseID: toolUseID, content: content, isError: block["is_error"]?.boolValue ?? false, truncated: truncated,
-                        images: ToolResultImages.images(of: resultContent)
+                        images: ToolResultImages.images(of: resultContent), questionAnswers: answers
                     )))
                 default:
                     continue
@@ -469,11 +473,32 @@ struct ClaudeAdapter {
                 question: text,
                 header: question["header"]?.stringValue,
                 options: (question["options"]?.arrayValue ?? []).compactMap { option in
-                    option["label"]?.stringValue.map { QuestionOption(label: $0, description: option["description"]?.stringValue) }
+                    option["label"]?.stringValue.map {
+                        QuestionOption(label: $0, description: option["description"]?.stringValue, preview: option["preview"]?.stringValue)
+                    }
                 },
                 multiSelect: question["multiSelect"]?.boolValue ?? false
             )
         }
+    }
+
+    /// An `AskUserQuestion` result's `{questions, answers, annotations: {question: {notes?, preview?}}}` as the person's
+    /// answers: in `questions` order (answer keys sorted when absent), unanswered questions skipped, strings capped. Nil
+    /// for any other result or one with no string answer.
+    static func questionAnswers(_ result: JSONValue?) -> [QuestionAnswer]? {
+        guard let answers = result?["answers"]?.objectValue else { return nil }
+        let asked = (result?["questions"]?.arrayValue ?? []).compactMap { $0["question"]?.stringValue }
+        let order = asked.isEmpty ? answers.keys.sorted() : asked
+        let annotations = result?["annotations"]?.objectValue ?? [:]
+        let kept: [QuestionAnswer] = order.compactMap { question in
+            guard let answer = answers[question]?.stringValue else { return nil }
+            let note = annotations[question]
+            return QuestionAnswer(
+                question: truncated(question).0, answer: truncated(answer).0,
+                notes: note?["notes"]?.stringValue.map { truncated($0).0 }, preview: note?["preview"]?.stringValue.map { truncated($0).0 }
+            )
+        }
+        return kept.isEmpty ? nil : Array(kept.prefix(QuestionAnswer.maxCount))
     }
 
     /// The `task_* lines and the live-task list; nil for any other subtype.
@@ -662,10 +687,26 @@ struct ClaudeAdapter {
             .object(["behavior": .string("allow"), "updatedInput": input])
         case .deny(let message):
             .object(["behavior": .string("deny"), "message": .string(message ?? "The user denied this request")])
-        case .answer(let answers):
-            .object(["behavior": .string("allow"), "updatedInput": .object((input.objectValue ?? [:]).merging(["answers": .object(answers.mapValues(JSONValue.string))]) { _, new in new })])
+        case .answers(let answers):
+            .object(["behavior": .string("allow"), "updatedInput": .object((input.objectValue ?? [:]).merging(questionInput(answers)) { _, new in new })])
         }
         return controlResponse(requestID: requestID, body: ["subtype": .string("success"), "response": response])
+    }
+
+    /// Claude's `AskUserQuestion` answer fields: `answers` (question → answer) and, only when some answer has notes or a
+    /// preview, `annotations` (question → `{notes?, preview?}`).
+    private static func questionInput(_ answers: [QuestionAnswer]) -> [String: JSONValue] {
+        var fields: [String: JSONValue] = [
+            "answers": .object(Dictionary(answers.map { ($0.question, JSONValue.string($0.answer)) }) { _, last in last }),
+        ]
+        let annotations: [(String, JSONValue)] = answers.compactMap { answer in
+            var note: [String: JSONValue] = [:]
+            if let notes = answer.notes { note["notes"] = .string(notes) }
+            if let preview = answer.preview { note["preview"] = .string(preview) }
+            return note.isEmpty ? nil : (answer.question, .object(note))
+        }
+        if !annotations.isEmpty { fields["annotations"] = .object(Dictionary(annotations) { _, last in last }) }
+        return fields
     }
 
     static func controlError(requestID: String, message: String) -> Data {

@@ -15,7 +15,7 @@ import Testing
             .agentInterrupt(AgentTarget(agentID: Self.agent)),
             .agentRespond(AgentRespondParams(agentID: Self.agent, requestID: "r1", decision: .allow)),
             .agentRespond(AgentRespondParams(agentID: Self.agent, requestID: "r1", decision: .deny(message: "no"))),
-            .agentRespond(AgentRespondParams(agentID: Self.agent, requestID: "r1", decision: .answer(["Tea?": "Tea"]))),
+            .agentRespond(AgentRespondParams(agentID: Self.agent, requestID: "r1", decision: .answers([QuestionAnswer(question: "Tea?", answer: "Tea", notes: "hot")]))),
             .agentSubscribe(AgentTarget(agentID: Self.agent)),
             .agentUnsubscribe(AgentTarget(agentID: Self.agent)),
         ]

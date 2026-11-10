@@ -51,7 +51,7 @@ struct ProviderCapabilities: Sendable, Equatable {
     /// The provider runs background tasks the runner can list and stop (`stopTask(id:)`). Read by the UI / wire
     /// `ProviderInfo` (#220, #222); the runner has no reader yet.
     var backgroundTasks: Bool
-    /// The provider can ask the person a question through a permission request (answered with `.answer`). Read by the
+    /// The provider can ask the person a question through a permission request (answered with `.answers`). Read by the
     /// UI / wire `ProviderInfo` (#220, #222); the runner has no reader yet.
     var askQuestion: Bool
     /// Settings ride on every prompt (`TurnRequest.settings`) instead of being sent to the running process: the runner's

@@ -34,6 +34,23 @@ import AppKit
         #expect(state.isExpanded("orphan#subagent", default: false) == false)
     }
 
+    /// Each answered question's preview opens on its own key, owned by the row (pruned with it, re-measures it).
+    @Test func answeredPreviewKeysAreOwnedByTheirRow() {
+        let first = TranscriptRowState.previewKey("q", entry: 0)
+        let second = TranscriptRowState.previewKey("q", entry: 1)
+        #expect(first != second && first != "q")
+        #expect(TranscriptRowState.owner(ofKey: first) == "q")
+        #expect(TranscriptRowState.owner(ofKey: "q#subagent") == "q")
+        #expect(TranscriptRowState.owner(ofKey: "q") == "q")
+        let state = TranscriptRowState()
+        state.setExpanded(first, true)
+        #expect(!state.isExpanded(second, default: false))
+        state.setExpanded(TranscriptRowState.previewKey("gone", entry: 0), true)
+        state.prune(keeping: ["q"])
+        #expect(state.isExpanded(first, default: false))
+        #expect(!state.isExpanded(TranscriptRowState.previewKey("gone", entry: 0), default: false))
+    }
+
     @Test func aRowEntersOnceUntilPruned() {
         let state = TranscriptRowState()
         var fired: [String] = []

@@ -37,11 +37,12 @@ import Testing
             try queue([(method, CodexRecorded.refusal(method, message))])
         }
 
-        /// Runs `body` on a client over a fresh app-server (nil when it can't start).
+        /// Runs `body` on a client over a fresh app-server (nil when it can't start). No test here is about the request
+        /// timeout, so it lies beyond the time limit: a slow launch under load ends at `.timeLimit`, never as a nil (#501).
         func withClient<T: Sendable>(
             onNotification: CodexAppServer.NotificationHook? = nil, _ body: @Sendable (CodexAccountClient, CodexAppServer) async -> T
         ) async -> T? {
-            await CodexAppServer.run(configuration, timeout: .seconds(10), registry: registry, onNotification: onNotification) { server in
+            await CodexAppServer.run(configuration, timeout: TestTiming.beyondTheTimeLimit, registry: registry, onNotification: onNotification) { server in
                 await body(CodexAccountClient(server: server), server)
             }
         }
@@ -400,7 +401,7 @@ import Testing
         try rig.fake.answer("acc", with: Self.signedOutAnswer)
         let seen = Mutex<[String]>([])
         let server = try #require(await CodexAppServer.open(
-            rig.configuration, timeout: .seconds(10), registry: rig.registry, onNotification: { method, _ in seen.withLock { $0.append(method) } }
+            rig.configuration, timeout: TestTiming.beyondTheTimeLimit, registry: rig.registry, onNotification: { method, _ in seen.withLock { $0.append(method) } }
         ))
         _ = try? await CodexAccountClient(server: server).read()
         await server.close()

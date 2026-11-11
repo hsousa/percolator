@@ -266,10 +266,18 @@ import PercolatorProtocol
         try rig.f.fake.enqueue(Self.bigTurn)
         try await firstTurn(rig)
         try await rig.f.manager.beginOperation(on: rig.session.id)
-        #expect(await rig.f.manager.idleCompact(rig.agent) == .busy)
+        let held = await rig.f.manager.idleCompact(rig.agent)
+        #expect(held == .busy, "\(String(describing: held))")
         await rig.f.manager.endOperation(on: rig.session.id)
-        _ = try await rig.f.agents.enqueuePrompt("later", agent: rig.agent, in: rig.session)
-        #expect(await rig.f.manager.idleCompact(rig.agent) == .queued)
+        // Queued paused: the first turn's settle runs on its own task and may land only now (under load it did, #502); a
+        // running queue would send "later" then.
+        _ = await rig.f.agents.mutateQueue(rig.agent, in: rig.session) { queue in
+            queue.items.append(QueuedPrompt(id: "q1", text: "later", queuedAt: ManagerFixture.now, attachments: nil))
+            queue.paused = true
+        }
+        await rig.f.manager.turnSettled(rig.agent, session: rig.session.id, succeeded: true)
+        let queued = await rig.f.manager.idleCompact(rig.agent)
+        #expect(queued == .queued, "\(String(describing: queued))")
         #expect(Self.prompts(rig.f.fake) == ["hello"])
         await rig.f.agents.stop([rig.agent])
     }

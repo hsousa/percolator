@@ -308,7 +308,7 @@ private struct Injected: Error {}
         }
     }
 
-    /// The gate is read before the hop to a dispatch queue, where the task-local would read `shared`.
+    /// The gate is read before the hop to the run's own thread, where the task-local would read `shared`.
     @Test func simctlRunnerWaitsForTheGate() async {
         await expectGated {
             var runner = ProcessSimctlRunner()

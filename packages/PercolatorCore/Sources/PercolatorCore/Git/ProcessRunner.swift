@@ -75,6 +75,44 @@ public struct ProcessRunner: CommandRunning {
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
         input: Data?
     ) async throws -> CommandResult {
+        let captured: Captured
+        do {
+            captured = try await capture(
+                executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
+                input: input
+            )
+        } catch let failure as LaunchFailed {
+            throw failure.underlying
+        }
+        return CommandResult(
+            status: captured.status,
+            stdout: String(decoding: captured.stdout, as: UTF8.self),
+            stderr: String(decoding: captured.stderr, as: UTF8.self)
+        )
+    }
+
+    /// A finished command's raw output. `stdoutTruncated`/`stderrTruncated`: the stream passed its limit; what was kept is
+    /// its first `limit` bytes (the rest was read and dropped, so the command never blocked on a full pipe).
+    struct Captured: Sendable {
+        var status: Int32
+        var stdout: Data
+        var stderr: Data
+        var stdoutTruncated: Bool
+        var stderrTruncated: Bool
+    }
+
+    /// `capture` couldn't start the command (missing or not executable, pipe setup failed).
+    struct LaunchFailed: Error {
+        let underlying: any Error
+    }
+
+    /// As `run`, with raw output, optional per-stream byte limits (nil = unbounded), and a start failure thrown as
+    /// `LaunchFailed`. A caller already cancelled throws `CancellationError` without starting the command.
+    func capture(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+        input: Data?, outputLimit: Int? = nil, errorLimit: Int? = nil
+    ) async throws -> Captured {
+        try Task.checkCancellation()
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -95,7 +133,7 @@ public struct ProcessRunner: CommandRunning {
             pipes = try await Self.spawn(process, withInput: input != nil)
         } catch {
             exit.finish()
-            throw error
+            throw LaunchFailed(underlying: error)
         }
         let (inPipe, outPipe, errPipe) = pipes
 
@@ -145,8 +183,8 @@ public struct ProcessRunner: CommandRunning {
         // Cancelling the caller kills the command rather than waiting it out; the kill runs in a task of its own because
         // the cancelled one can no longer sleep through the grace period. It ends by itself once the command is gone.
         let (out, err) = try await withTaskCancellationHandler {
-            async let stdout = Self.drain(outPipe.fileHandleForReading)
-            async let stderr = Self.drain(errPipe.fileHandleForReading)
+            async let stdout = Self.drain(outPipe.fileHandleForReading, limit: outputLimit)
+            async let stderr = Self.drain(errPipe.fileHandleForReading, limit: errorLimit)
             return try await (stdout, stderr)
         } onCancel: {
             Task { await terminate(timedOut: false) }
@@ -156,10 +194,8 @@ public struct ProcessRunner: CommandRunning {
         for await code in exits { status = code }
         if let timeout, flags.state.withLock({ $0.timedOut }) { throw CommandTimedOut(timeout: timeout) }
         if flags.state.withLock({ $0.cancelled }) { throw CancellationError() }
-        return CommandResult(
-            status: status,
-            stdout: String(decoding: out, as: UTF8.self),
-            stderr: String(decoding: err, as: UTF8.self)
+        return Captured(
+            status: status, stdout: out.data, stderr: err.data, stdoutTruncated: out.truncated, stderrTruncated: err.truncated
         )
     }
 
@@ -212,13 +248,13 @@ public struct ProcessRunner: CommandRunning {
     /// all other work queued there stalled, this runner's stdin writes included, so `cat`/`check-ignore --stdin` never saw
     /// EOF and never exited. A thread per read instead (thousands at once in a full test run) made GCD timers late: tests
     /// bounded by them failed in most full runs.
-    private static func drain(_ handle: FileHandle) async throws -> Data {
+    private static func drain(_ handle: FileHandle, limit: Int?) async throws -> (data: Data, truncated: Bool) {
         let fd = handle.fileDescriptor
         let flags = fcntl(fd, F_GETFL)
         if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
         return try await withCheckedThrowingContinuation { continuation in
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: drainQueue)
-            let state = DrainState()
+            let state = DrainState(limit: limit)
             source.setEventHandler {
                 if state.readAvailable(from: fd) { source.cancel() }
             }
@@ -234,17 +270,29 @@ public struct ProcessRunner: CommandRunning {
     /// One drain's bytes. Only its source's handlers touch it, and a source never runs them concurrently.
     private final class DrainState: @unchecked Sendable {
         private var collected = Data()
+        private var truncated = false
         private var failure: (any Error)?
-        private var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        private let limit: Int?
+        private var chunk: [UInt8]
 
-        var outcome: Result<Data, any Error> { failure.map { .failure($0) } ?? .success(collected) }
+        /// Bytes past `limit` are read and dropped; the buffer never exceeds what can be kept (≥ 4 KiB per read).
+        init(limit: Int?) {
+            self.limit = limit
+            chunk = [UInt8](repeating: 0, count: min(64 * 1024, max(limit ?? .max, 4096)))
+        }
+
+        var outcome: Result<(data: Data, truncated: Bool), any Error> {
+            failure.map { .failure($0) } ?? .success((collected, truncated))
+        }
 
         /// Reads what is ready; true at EOF or on a read error.
         func readAvailable(from fd: Int32) -> Bool {
             while true {
                 let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
                 if count > 0 {
-                    collected.append(contentsOf: chunk[0 ..< count])
+                    let room = limit.map { max(0, $0 - collected.count) } ?? count
+                    collected.append(contentsOf: chunk[0 ..< min(count, room)])
+                    if count > room { truncated = true }
                     continue
                 }
                 if count == 0 { return true }

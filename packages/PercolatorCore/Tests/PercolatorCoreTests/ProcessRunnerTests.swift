@@ -162,6 +162,43 @@ import Testing
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    /// A caller already cancelled never starts the command at all (it used to start, then be killed).
+    @Test func aTaskCancelledBeforeTheRunNeverStartsTheCommand() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let marker = temp.url.appending(path: "ran")
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await ProcessRunner().run(
+                URL(fileURLWithPath: "/usr/bin/touch"), arguments: [marker.path], currentDirectory: nil, environment: nil, timeout: nil
+            )
+        }
+        await #expect(throws: CancellationError.self) { _ = try await untilCancelled(task) }
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    /// `capture` keeps each stream's first `limit` bytes, flags the overflow, and still drains to EOF.
+    @Test func captureCapsEachStream() async throws {
+        let result = try await ProcessRunner().capture(
+            URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "printf abcdef; printf 0123456789 >&2"], currentDirectory: nil,
+            environment: nil, timeout: nil, input: nil, outputLimit: 6, errorLimit: 4
+        )
+        #expect(result.status == 0)
+        #expect(result.stdout == Data("abcdef".utf8) && !result.stdoutTruncated, "exactly the limit is not over it")
+        #expect(result.stderr == Data("0123".utf8) && result.stderrTruncated)
+    }
+
+    /// A start failure surfaces as `LaunchFailed` from `capture`, and as the original error from `run`.
+    @Test func aMissingExecutableFailsTheLaunch() async {
+        let missing = URL(fileURLWithPath: "/nonexistent/tool")
+        await #expect(throws: ProcessRunner.LaunchFailed.self) {
+            _ = try await ProcessRunner().capture(missing, arguments: [], currentDirectory: nil, environment: nil, timeout: nil, input: nil)
+        }
+        await #expect {
+            _ = try await ProcessRunner().run(missing, arguments: [], currentDirectory: nil)
+        } throws: { !($0 is ProcessRunner.LaunchFailed) }
+    }
+
     /// A command that finishes on its own is a normal result even though cancellation support is installed.
     @Test func aCommandCompletesNormallyWhenNotCancelled() async throws {
         let result = try await Task {

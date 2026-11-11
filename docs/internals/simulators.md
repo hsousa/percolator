@@ -4,7 +4,7 @@ How `PercolatorCore/Simulators/` works: simctl, controls, worker supervision, at
 
 ## simctl (`ProcessSimctlRunner`)
 
-30 s deadline (SIGTERM, SIGKILL after 2 s); stdout cap 16 MiB (`outputTooLarge`, never truncated); stderr 4096 B; blocking I/O on GCD; cancellation kills child; errors → `simulatorUnavailable`. `boot`/`shutdown` treat "current state: Booted/Shutdown" as success. `SimulatorProvider` lists iOS runtimes only; records `deviceTypeIdentifier` per udid.
+Runs on `ProcessRunner.capture` (#463; no thread held for the run, `Git/AGENTS.md`): 30 s deadline and cancellation kill the process group (SIGTERM, SIGKILL after `ProcessRunner.killGrace`); an already-cancelled caller never spawns; stdout cap 16 MiB (`outputTooLarge`, never truncated); stderr 4096 B; spawn failure → `xcrunMissing`, pipe read error → `failed`; errors → `simulatorUnavailable`. `boot`/`shutdown` treat "current state: Booted/Shutdown" as success. `SimulatorProvider` lists iOS runtimes only; records `deviceTypeIdentifier` per udid.
 
 ## Controls (`SimulatorControlService`)
 

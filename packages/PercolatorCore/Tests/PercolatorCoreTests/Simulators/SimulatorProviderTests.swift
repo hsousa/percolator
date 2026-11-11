@@ -87,9 +87,32 @@ import Testing
         }
     }
 
-    @Test func runnerTimesOut() async {
-        let runner = shell(deadline: .milliseconds(50))
-        await #expect(throws: SimctlError.timedOut) { _ = try await runner.run(["sleep 5"]) }
+    @Test func runnerTimesOut() async throws {
+        let clock = ManualClock()
+        var runner = shell(deadline: .seconds(30))
+        runner.clock = clock
+        let run = Task { [runner] in try await runner.run(["exec sleep 300"]) }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(30))
+        await #expect(throws: SimctlError.timedOut) { _ = try await untilCancelled(run) }
+    }
+
+    @Test func runnerReportsAMissingExecutable() async {
+        let runner = ProcessSimctlRunner(executable: URL(filePath: "/nonexistent/xcrun"))
+        await #expect(throws: SimctlError.xcrunMissing) { _ = try await runner.run(["list"]) }
+    }
+
+    /// stderr is capped too (the failure message), while the child still drains it to the end.
+    @Test func runnerCapsTheFailureMessage() async {
+        do {
+            _ = try await shell().run(["yes e | head -c 100000 >&2; exit 4"])
+            Issue.record("expected a throw")
+        } catch SimctlError.failed(let status, let message) {
+            #expect(status == 4)
+            #expect(message.utf8.count == ProcessSimctlRunner.errorLimit)
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
     }
 
     @Test func runnerThrowsWhenOutputExceedsTheCap() async {
@@ -103,5 +126,41 @@ import Testing
                                          prefixArguments: ["-c"])
         let data = try await runner.run(["printf abc"])
         #expect(data == Data("abc".utf8))
+        // Exactly the cap is not over it.
+        #expect(try await runner.run(["yes | head -c 1000"]).count == 1000)
+    }
+
+    /// Output arriving in many reads (larger than one 64 KiB chunk, faster than the reader) is returned whole.
+    @Test func runnerReturnsMultiChunkOutput() async throws {
+        let data = try await shell().run(["yes | head -c 300000"])
+        #expect(data.count == 300_000)
+        #expect(data.prefix(4) == Data("y\ny\n".utf8))
+    }
+
+    /// Cancelling the caller kills the child and throws `CancellationError` instead of waiting out the run.
+    @Test func runnerCancellationKillsTheChild() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let pidFile = temp.url.appending(path: "pid").path
+        let run = Task { try await shell(deadline: TestTiming.beyondTheTimeLimit).run(["echo $$ > '\(pidFile)'; exec sleep 300"]) }
+        #expect(await waitFor { (try? String(contentsOfFile: pidFile, encoding: .utf8))?.hasSuffix("\n") == true })
+        let pid = try #require(pid_t(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        run.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await untilCancelled(run) }
+        #expect(kill(pid, 0) == -1, "the run returns only once its child is gone")
+    }
+
+    /// A caller cancelled before the spawn never starts the command: a cancelled `erase` must not wipe the device.
+    @Test func runnerCancelledBeforeStartNeverRunsTheCommand() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let marker = temp.url.appending(path: "ran").path
+        let runner = shell(deadline: TestTiming.beyondTheTimeLimit)
+        let run = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await runner.run(["touch '\(marker)'"])
+        }
+        await #expect(throws: CancellationError.self) { _ = try await untilCancelled(run) }
+        #expect(!FileManager.default.fileExists(atPath: marker))
     }
 }

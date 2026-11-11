@@ -47,14 +47,13 @@ struct UnixSocketHostLauncherTests {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             try Data((prelude + "\n").utf8).write(to: out.appending(path: "prelude"))
             try Data((body + "\n").utf8).write(to: out.appending(path: "body"))
-            try FakeExecutable.install(Self.script, at: executable)
+            try FakeExecutable.installSymlink(Self.script, at: executable)
         }
 
-        /// Replaces the shared executable with this rig's own copy (never run), for tests that change its mtime.
+        /// Replaces the symlink to the shared master with this rig's own file (never run), for tests that change its mode,
+        /// its mtime or copy the bundle (a copied symlink still points at the master).
         func ownExecutable() throws {
-            let contents = try Data(contentsOf: executable)
-            try FileManager.default.removeItem(at: executable)
-            try contents.write(to: executable)
+            try FakeExecutable.installOwn(Self.script, at: executable)
         }
 
         /// `peerCheck` defaults to `.anyPeer`: the rig's listener is this test process, never the spawned script.
@@ -1052,6 +1051,7 @@ struct UnixSocketHostLauncherTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
         let app = directory.appending(path: BrowserHostLocation.appName)
+        try rig.ownExecutable() // a copy of the symlink would chmod the shared master below
         try FileManager.default.copyItem(at: rig.app, to: app) // not-an-executable: never run, chmodded below
 
         #expect(BrowserHostLocation.locate(in: [empty, directory])?.path == app.path)

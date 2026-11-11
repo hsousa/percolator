@@ -61,6 +61,39 @@ struct FakeExecutableTests {
         #expect(open(tool.path, O_WRONLY) == -1, "an in-place write would change every test's copy")
     }
 
+    /// A symlink to the same master `install` links (#507): one file to scan, run under the link's own path.
+    @Test func aSymlinkInstallPointsAtTheSharedMasterAndRunsAsItsOwnPath() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let script = "#!/bin/sh\necho \"ran $0\"\n"
+        let linked = temp.url.appending(path: "a/tool")
+        let symlinked = temp.url.appending(path: "B.app/Contents/MacOS/tool")
+        try FakeExecutable.install(script, at: linked)
+        try FakeExecutable.installSymlink(script, at: symlinked)
+        try FakeExecutable.installSymlink(script, at: symlinked) // replaces its own link
+        var info = stat()
+        #expect(lstat(symlinked.path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK)
+        var target = stat()
+        #expect(stat(symlinked.path, &target) == 0 && target.st_ino == Self.inode(linked))
+        let result = try await ProcessRunner().run(symlinked, arguments: [], currentDirectory: nil, environment: [:], timeout: .seconds(30))
+        #expect(result.stdout.hasPrefix("ran /") && result.stdout.hasSuffix("/B.app/Contents/MacOS/tool\n"), "$0 is the link, not the master: \(result.stdout)")
+    }
+
+    /// A failure names the call and the path (#507): a bare `POSIXError` said only "Operation not permitted".
+    @Test func aFailureNamesTheCallAndThePath() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let directory = temp.url.appending(path: "tool")
+        try FileManager.default.createDirectory(at: directory.appending(path: "inside"), withIntermediateDirectories: true)
+        do {
+            try FakeExecutable.install("#!/bin/sh\nexit 6\n", at: directory)
+            Issue.record("installing over a directory should throw")
+        } catch {
+            let text = String(describing: error)
+            #expect(text.contains("unlink") && text.contains(directory.path), "\(text)")
+        }
+    }
+
     /// Test files make executables only through `FakeExecutable` (a file mode with an execute bit next to a script).
     /// A line that sets such a mode on a directory says so with `not-an-executable`.
     @Test func testSourcesMakeExecutablesOnlyThroughFakeExecutable() throws {

@@ -20,6 +20,26 @@ enum FakeExecutable {
 
     private static let made = Mutex<Set<String>>([])
 
+    /// A failed syscall with its path and errno (#507: a bare `POSIXError` said only "Operation not permitted").
+    struct Failure: Error, CustomStringConvertible {
+        let call: String
+        let path: String
+        let source: String?
+        let code: Int32
+
+        /// Captures `errno` first: call right after the failing syscall, with literal/URL arguments only.
+        init(_ call: StaticString, _ url: URL, from source: URL? = nil) {
+            code = errno
+            self.call = "\(call)"
+            path = url.path
+            self.source = source?.path
+        }
+
+        var description: String {
+            "\(call) \(source.map { "\($0) -> " } ?? "")\(path): \(String(cString: strerror(code))) (errno \(code))"
+        }
+    }
+
     /// Makes `url` an executable `script` (replacing whatever is there; its directory is created).
     static func install(_ script: String, at url: URL) throws {
         try install(Data(script.utf8), at: url)
@@ -29,7 +49,7 @@ enum FakeExecutable {
     /// mtime (a chmod or touch of an `install`ed link would change every test's copy).
     static func installOwn(_ script: String, at url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if unlink(url.path) != 0, errno != ENOENT { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        if unlink(url.path) != 0, errno != ENOENT { throw Failure("unlink", url) }
         try write(Data(script.utf8), to: url, mode: 0o755)
     }
 
@@ -37,11 +57,23 @@ enum FakeExecutable {
     static func install(_ contents: Data, at url: URL) throws {
         let master = try self.master(for: contents)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if unlink(url.path) != 0, errno != ENOENT { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        if unlink(url.path) != 0, errno != ENOENT { throw Failure("unlink", url) }
         guard link(master.path, url.path) != 0 else { return }
         // Another volume: a copy works, at the cost of its own scan.
-        guard errno == EXDEV else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        guard errno == EXDEV else { throw Failure("link", url, from: master) }
         try write(contents, to: url, mode: 0o755)
+    }
+
+    /// `install` as a symbolic link to the master, for an app-bundle executable (`Contents/MacOS/…`) that many concurrent
+    /// tests link and run (#507): there `link(2)` of the master failed with EPERM in about half of the browser host suites'
+    /// runs, in the startup burst while other tests were launching it (no log line; never in a serial repro).
+    /// `symlink(2)` never touches the master; one scan still covers every rig. `$0` is `url`. A chmod or touch through
+    /// `url` changes the master: `installOwn` for that.
+    static func installSymlink(_ script: String, at url: URL) throws {
+        let master = try self.master(for: Data(script.utf8))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if unlink(url.path) != 0, errno != ENOENT { throw Failure("unlink", url) }
+        guard symlink(master.path, url.path) == 0 else { throw Failure("symlink", url, from: master) }
     }
 
     private static func master(for contents: Data) throws -> URL {
@@ -53,7 +85,7 @@ enum FakeExecutable {
             let temporary = masters.appending(path: "\(digest).\(UUID().uuidString)")
             // Read-only: an in-place write through any link would change every test's copy.
             try write(contents, to: temporary, mode: 0o555)
-            guard rename(temporary.path, master.path) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            guard rename(temporary.path, master.path) == 0 else { throw Failure("rename", master, from: temporary) }
             made.insert(digest)
             return master
         }
@@ -63,18 +95,18 @@ enum FakeExecutable {
     /// inherited would make every exec of the file fail with ETXTBSY.
     private static func write(_ contents: Data, to url: URL, mode: mode_t) throws {
         let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        guard fd >= 0 else { throw Failure("open", url) }
         defer { close(fd) }
         try contents.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
                 let written = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
                 if written < 0, errno == EINTR { continue }
-                guard written > 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+                guard written > 0 else { throw Failure("write", url) }
                 offset += written
             }
         }
-        guard fchmod(fd, mode) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        guard fchmod(fd, mode) == 0 else { throw Failure("fchmod", url) }
     }
 }
 

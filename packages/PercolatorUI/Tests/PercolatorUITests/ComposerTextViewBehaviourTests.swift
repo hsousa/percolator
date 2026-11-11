@@ -554,7 +554,7 @@ import Testing
         return Hosted(window: window, field: field)
     }
 
-    static func settle(until done: () -> Bool) async throws {
+    static func settle(until done: @MainActor () -> Bool) async throws {
         try await ComposerTextViewBindingTests.settle(until: done)
     }
 

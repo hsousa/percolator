@@ -51,31 +51,31 @@ import Testing
 
     // MARK: Cases
 
-    @Test func aShortConversationReplacedByALongWindowWithOlderItemsStillDrawsItsRows() {
-        let probe = Probe(Model(Self.shortRows, hasMore: false))
+    @Test func aShortConversationReplacedByALongWindowWithOlderItemsStillDrawsItsRows() async {
+        let probe = await Probe(Model(Self.shortRows, hasMore: false))
         probe.model.replace(Self.longRows(), hasMore: true)
-        probe.expectPinnedAndDrawn()
+        await probe.expectPinnedAndDrawn()
     }
 
-    @Test func aLongWindowThatLosesItsOlderItemsStillDrawsItsRows() {
-        let probe = Probe(Model(Self.longRows(), hasMore: true))
+    @Test func aLongWindowThatLosesItsOlderItemsStillDrawsItsRows() async {
+        let probe = await Probe(Model(Self.longRows(), hasMore: true))
         probe.model.replace(Self.longRows(), hasMore: false)
-        probe.expectPinnedAndDrawn()
+        await probe.expectPinnedAndDrawn()
     }
 
     @Test(arguments: [false, true])
-    func aFreshOpenWithTallTablesEarlyDrawsItsNewestRows(hasMore: Bool) {
-        Probe(Model(Self.rows(60, tables: [0, 10, 20]), hasMore: hasMore)).expectPinnedAndDrawn()
+    func aFreshOpenWithTallTablesEarlyDrawsItsNewestRows(hasMore: Bool) async {
+        await Probe(Model(Self.rows(60, tables: [0, 10, 20]), hasMore: hasMore)).expectPinnedAndDrawn()
     }
 
-    @Test func aFreshOpenOfAnAppShapedConversationDrawsItsNewestRows() {
-        Probe(Model(Self.appShapedRows(), hasMore: true)).expectPinnedAndDrawn()
+    @Test func aFreshOpenOfAnAppShapedConversationDrawsItsNewestRows() async {
+        await Probe(Model(Self.appShapedRows(), hasMore: true)).expectPinnedAndDrawn()
     }
 
-    @Test func anAppShapedWindowReplacingAShortConversationDrawsItsNewestRows() {
-        let probe = Probe(Model(Self.shortRows, hasMore: false))
+    @Test func anAppShapedWindowReplacingAShortConversationDrawsItsNewestRows() async {
+        let probe = await Probe(Model(Self.shortRows, hasMore: false))
         probe.model.replace(Self.appShapedRows(from: 60), hasMore: true)
-        probe.expectPinnedAndDrawn()
+        await probe.expectPinnedAndDrawn()
     }
 
     /// Load earlier at the top prepends the last page (no more after it) and the row that was first ends up on top, with
@@ -87,14 +87,14 @@ import Testing
             model.replace(Self.appShapedRows(), hasMore: false)
             return true
         }
-        let probe = Probe(model)
-        probe.scrollToTop()
+        let probe = await Probe(model)
+        await probe.scrollToTop()
         let table = try #require(probe.table)
         #expect(table.rows(in: table.visibleRect).location == 0, "the Load earlier row is not on top")
 
-        // The button's action runs the load in a task; a sync test never yields the main actor to it.
+        // The button's action runs the load in a task: awaited, so it has finished before the asserts.
         try await #require(probe.coordinator).loadEarlier()?.value
-        probe.settle()
+        await probe.settle()
         #expect(model.rows.count == 167)
         let anchor = try #require(probe.coordinator?.tableRow(forID: "row-60"))
         let top = table.rect(ofRow: anchor).minY - table.visibleRect.minY
@@ -106,21 +106,21 @@ import Testing
 
     /// A tool row expanded, scrolled out of view and back, is still expanded (its flag lives in `TranscriptRowState`,
     /// not in the reused cell) and keeps its expanded height.
-    @Test func anExpandedToolRowScrolledAwayAndBackStaysExpanded() throws {
-        let probe = Probe(Model(Self.appShapedRows(), hasMore: false))
-        probe.scrollToTop()
+    @Test func anExpandedToolRowScrolledAwayAndBackStaysExpanded() async throws {
+        let probe = await Probe(Model(Self.appShapedRows(), hasMore: false))
+        await probe.scrollToTop()
         let coordinator = try #require(probe.coordinator)
         let table = try #require(probe.table)
         let row = try #require(coordinator.tableRow(forID: "row-1"))
         let collapsed = table.rect(ofRow: row).height
         coordinator.rowState.toggle("row-1", default: false)
-        probe.settle()
+        await probe.settle()
         let expanded = table.rect(ofRow: row).height
         #expect(expanded > collapsed + 100, "expanding grew the row from \(collapsed) to \(expanded)")
 
-        probe.scrollToBottom()
+        await probe.scrollToBottom()
         #expect(!table.visibleRect.intersects(table.rect(ofRow: row)), "the tool row is still in view")
-        probe.scrollToTop()
+        await probe.scrollToTop()
         #expect(coordinator.rowState.isExpanded("row-1", default: false))
         #expect(abs(table.rect(ofRow: row).height - expanded) < 1, "the row came back \(table.rect(ofRow: row).height) high, not \(expanded)")
         let cell = try #require(table.view(atColumn: 0, row: row, makeIfNecessary: false))
@@ -128,43 +128,42 @@ import Testing
     }
 
     /// The last row growing as it streams, while pinned, keeps the bottom in view.
-    /// Async: the streaming reader parses in tasks of its own, which a test holding the main actor would starve.
     @Test func streamingGrowthOfTheLastRowKeepsTheBottom() async {
         var rows = Self.appShapedRows(from: 100)
-        let probe = Probe(Model(rows, hasMore: false))
+        let probe = await Probe(Model(rows, hasMore: false))
         var text = ""
         var heights: [CGFloat] = []
         for step in 0 ..< 6 {
             text += Self.paragraph(step) + String(repeating: "More streamed words. ", count: 30) + "\n\n"
             rows[rows.count - 1] = .text(id: "streaming", text: text, isStreaming: true)
             probe.model.replace(rows, hasMore: false)
-            await probe.settleYielding()
-            probe.expectPinnedAndDrawn()
+            await probe.settle()
+            await probe.expectPinnedAndDrawn()
             if let table = probe.table { heights.append(table.rect(ofRow: table.numberOfRows - 2).height) }
         }
         #expect(heights == heights.sorted() && heights.first ?? 0 < heights.last ?? 0, "the streaming row did not grow: \(heights)")
     }
 
     /// While reading back (not pinned), a width change keeps the first visible row where it was.
-    @Test func aWidthChangeKeepsTheAnchorRow() throws {
+    @Test func aWidthChangeKeepsTheAnchorRow() async throws {
         let model = Model(Self.appShapedRows(), hasMore: false)
-        let probe = Probe(model)
+        let probe = await Probe(model)
         let table = try #require(probe.table)
-        probe.scroll(to: table.bounds.height / 2)
+        await probe.scroll(to: table.bounds.height / 2)
         #expect(probe.coordinator?.scroller.pin.isPinned == false)
         let row = table.row(at: NSPoint(x: 0, y: table.visibleRect.minY + 1))
         let before = table.rect(ofRow: row).minY - table.visibleRect.minY
         model.width = 600
-        probe.settle()
+        await probe.settle()
         let after = table.rect(ofRow: row).minY - table.visibleRect.minY
         #expect(abs(after - before) <= Spacing.m, "the anchor row moved from \(before) to \(after) points below the top")
         #expect(probe.ink() > 1000)
     }
 
     /// The estimator is close enough that unmeasured rows place the scroller sensibly: within 2x of the measured heights.
-    @Test func estimatesAreWithinTwiceTheMeasuredHeights() throws {
+    @Test func estimatesAreWithinTwiceTheMeasuredHeights() async throws {
         let fixture = Self.appShapedRows()
-        let probe = Probe(Model(Self.shortRows, hasMore: false))
+        let probe = await Probe(Model(Self.shortRows, hasMore: false))
         let coordinator = try #require(probe.coordinator)
         for row in fixture {
             let measured = try #require(coordinator.measuredHeight(of: row, width: 764), "\(row.id) did not measure")
@@ -176,9 +175,9 @@ import Testing
     /// In the AppKit view tree, `transcript` is on the table's scroll view and no other view. What SwiftUI's own
     /// accessibility elements carry (the modifier's element, the Jump to latest pill) can't be seen here: in process
     /// SwiftUI builds no accessibility tree, since no client asks. The UI tests cover that.
-    @Test func amongTheViewsOnlyTheScrollViewCarriesTheTranscriptIdentifier() throws {
-        let probe = Probe(Model(Self.appShapedRows(), hasMore: false))
-        probe.scrollToTop()
+    @Test func amongTheViewsOnlyTheScrollViewCarriesTheTranscriptIdentifier() async throws {
+        let probe = await Probe(Model(Self.appShapedRows(), hasMore: false))
+        await probe.scrollToTop()
         // Views, plus any accessibility children that do exist.
         var matches: [String] = []
         var seen = Set<ObjectIdentifier>()
@@ -249,7 +248,7 @@ import Testing
         let host: NSHostingView<Harness>
         let window: NSWindow
 
-        init(_ model: Model) {
+        init(_ model: Model) async {
             self.model = model
             host = NSHostingView(rootView: Harness(model: model))
             window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
@@ -260,7 +259,7 @@ import Testing
             window.alphaValue = 0
             window.ignoresMouseEvents = true
             window.orderFrontRegardless()
-            settle()
+            await settle()
         }
 
         isolated deinit { window.close() }
@@ -271,13 +270,14 @@ import Testing
 
         /// Runs the run loop until `condition` holds and the list's scroll position and size have held still for several
         /// passes (an update can take a few: SwiftUI's transaction, the table's reload, the bottom anchor's scroll), or a
-        /// generous cap.
-        func settle(until condition: () -> Bool = { true }) {
+        /// generous cap. Suspends between passes (`runMainLoop`): other main-actor tests and this one's tasks run meanwhile (#452).
+        func settle(until condition: () -> Bool = { true }) async {
             var last: [CGFloat] = []
             var stable = 0
             for _ in 0 ..< 100 {
                 host.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+                await runMainLoop(for: 0.03)
+                if Task.isCancelled { return }
                 let visible = scrollView?.documentVisibleRect ?? .zero
                 let now = [visible.minY, visible.height, scrollView?.documentView?.frame.height ?? 0, CGFloat(table?.numberOfRows ?? 0)]
                 stable = now == last && condition() ? stable + 1 : 0
@@ -286,30 +286,15 @@ import Testing
             }
         }
 
-        /// `settle()`, but suspending between passes so work queued on the main actor (tasks, the main queue) runs too.
-        func settleYielding() async {
-            var last: [CGFloat] = []
-            var stable = 0
-            for _ in 0 ..< 100 {
-                host.layoutSubtreeIfNeeded()
-                try? await Task.sleep(for: .milliseconds(30))
-                let visible = scrollView?.documentVisibleRect ?? .zero
-                let now = [visible.minY, visible.height, scrollView?.documentView?.frame.height ?? 0, CGFloat(table?.numberOfRows ?? 0)]
-                stable = now == last ? stable + 1 : 0
-                last = now
-                if stable >= 8 { return }
-            }
-        }
+        func scrollToTop() async { await scroll(to: 0) }
 
-        func scrollToTop() { scroll(to: 0) }
+        func scrollToBottom() async { await scroll(to: (scrollView?.documentView?.frame.height ?? 0) - (scrollView?.contentView.bounds.height ?? 0)) }
 
-        func scrollToBottom() { scroll(to: (scrollView?.documentView?.frame.height ?? 0) - (scrollView?.contentView.bounds.height ?? 0)) }
-
-        func scroll(to offset: CGFloat) {
+        func scroll(to offset: CGFloat) async {
             guard let scrollView else { return }
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: max(0, offset)))
             scrollView.reflectScrolledClipView(scrollView.contentView)
-            settle()
+            await settle()
         }
 
         /// The sampled pixels that differ from the background: a blank viewport has none.
@@ -325,8 +310,8 @@ import Testing
         }
 
         /// Settled at the bottom, with the newest row in view and drawn.
-        func expectPinnedAndDrawn(sourceLocation: SourceLocation = #_sourceLocation) {
-            settle()
+        func expectPinnedAndDrawn(sourceLocation: SourceLocation = #_sourceLocation) async {
+            await settle()
             let ink = ink()
             #expect(ink > 1000, "the transcript drew \(ink) sampled pixels: blank", sourceLocation: sourceLocation)
             guard let table = table else {

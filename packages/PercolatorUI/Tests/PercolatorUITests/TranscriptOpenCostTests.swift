@@ -16,40 +16,40 @@ import Testing
         try #require(probe.coordinator).counters
     }
 
-    @Test func openingALongTranscriptMeasuresNoMoreRowsThanAShortOne() throws {
-        let short = try Self.counters(Probe(Model(TranscriptOpenBenchmark.rows(turns: 2), hasMore: false)))
-        let long = try Self.counters(Probe(Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: true)))
+    @Test func openingALongTranscriptMeasuresNoMoreRowsThanAShortOne() async throws {
+        let short = try Self.counters(await Probe(Model(TranscriptOpenBenchmark.rows(turns: 2), hasMore: false)))
+        let long = try Self.counters(await Probe(Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: true)))
         #expect(long.measurements <= short.measurements + 2, "long \(long.measurements), short \(short.measurements)")
         #expect(long.cellsMade <= short.cellsMade + 2, "long \(long.cellsMade), short \(short.cellsMade)")
     }
 
-    @Test func openingEstimatesEachRowOnce() throws {
+    @Test func openingEstimatesEachRowOnce() async throws {
         let rows = TranscriptOpenBenchmark.rows(turns: 40)
-        let probe = Probe(Model(rows, hasMore: true))
+        let probe = await Probe(Model(rows, hasMore: true))
         let estimates = try Self.counters(probe).estimates
         // Every row plus Load earlier; the bottom spacer is never estimated.
         #expect(estimates <= rows.count + 1, "\(estimates) estimates for \(rows.count) rows")
     }
 
-    @Test func aWidthChangeAboveTheColumnKeepsTheEstimates() throws {
+    @Test func aWidthChangeAboveTheColumnKeepsTheEstimates() async throws {
         let model = Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: false)
-        let probe = Probe(model)
+        let probe = await Probe(model)
         let before = try Self.counters(probe).estimates
         model.width = ContentWidth.conversation + 40
-        probe.settle()
+        await probe.settle()
         #expect(try Self.counters(probe).estimates == before)
     }
 
-    @Test func aWidthChangeBelowTheColumnEstimatesAgain() throws {
+    @Test func aWidthChangeBelowTheColumnEstimatesAgain() async throws {
         let rows = TranscriptOpenBenchmark.rows(turns: 10)
         let model = Model(rows, hasMore: false)
-        let probe = Probe(model)
+        let probe = await Probe(model)
         let before = try Self.counters(probe).estimates
         model.width = 500
-        probe.settle()
+        await probe.settle()
         let after = try Self.counters(probe).estimates
         // Rows measured at the new width need no estimate; the rest do.
         #expect(after > before + rows.count / 2, "\(after - before) new estimates for \(rows.count) rows")
-        probe.expectPinnedAndDrawn()
+        await probe.expectPinnedAndDrawn()
     }
 }

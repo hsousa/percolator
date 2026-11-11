@@ -531,10 +531,10 @@ import Testing
         return nil
     }
 
-    /// Lets SwiftUI run its update pass (and the field's deferred binding writes).
-    static func settle(until done: () -> Bool) async throws {
-        let clock = ContinuousClock(), deadline = clock.now + .seconds(3)
-        while !done(), clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    /// Lets SwiftUI run its update pass (and the field's deferred binding writes) until `done` (`waitUntil`: no wall-clock
+    /// deadline, #452; a condition that never holds still reaches the `#expect` after it).
+    static func settle(until done: @MainActor () -> Bool) async throws {
+        _ = await waitUntil(done)
     }
 
     @Test func theModelSetsTheFieldAndEditsComeBack() async throws {

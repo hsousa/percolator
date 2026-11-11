@@ -143,7 +143,7 @@ import Testing
         (view as? SwiftTermRenderer) ?? view.subviews.lazy.compactMap { renderer(in: $0) }.first
     }
 
-    @Test func surfaceAppliesTheFontOnCreationAndOnEveryUpdate() throws {
+    @Test func surfaceAppliesTheFontOnCreationAndOnEveryUpdate() async throws {
         let session = TerminalSession(terminal: TerminalID(host: HostID(rawValue: "h"), local: "t"), source: { nil })
         let settings = Settings(family: "Menlo", size: 15)
         let host = NSHostingView(rootView: Harness(session: session, settings: settings).frame(width: 400, height: 300))
@@ -158,9 +158,10 @@ import Testing
 
         settings.size = 18
         settings.family = "Courier"
-        host.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        host.layoutSubtreeIfNeeded()
+        #expect(await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return view.font.familyName == "Courier" && view.font.pointSize == 18
+        })
         #expect(view.font.familyName == "Courier")
         #expect(view.font.pointSize == 18)
     }

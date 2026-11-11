@@ -775,7 +775,9 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         #expect(try await receive(rig.client, count: 1) == [big])
     }
 
-    @Test func anOversizedFirstMessageFailsTheResponder() async throws {
+    /// `startsFirst` false: the oversized message ends the base (which the listener already started) before the
+    /// responder starts, the order a loaded run gave (#452).
+    @Test(arguments: [true, false]) func anOversizedFirstMessageFailsTheResponder(startsFirst: Bool) async throws {
         let listener = WebSocketListener(host: "127.0.0.1", port: 0)
         let port = try await listener.start()
         defer { listener.stop() }
@@ -784,12 +786,20 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         let server = SecureTransport(base: try #require(await accepted.next()), role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
         let raw = try await dialed
         defer { raw.cancel(); server.cancel() }
-        async let started = startError(server)
-        try await raw.send(Frame(kind: .data, payload: Data(count: 64 * 1024)))
-        guard case .handshakeMessageTooLarge? = try await started as? WebSocketTransportError else {
-            Issue.record("expected the base's handshakeMessageTooLarge"); return
+        let startedError: (any Error)?
+        if startsFirst {
+            async let started = startError(server)
+            try await raw.send(Frame(kind: .data, payload: Data(count: 64 * 1024)))
+            startedError = try await started
+            #expect(await finishes { _ = await finalError(of: raw) })
+        } else {
+            try await raw.send(Frame(kind: .data, payload: Data(count: 64 * 1024)))
+            #expect(await finishes { _ = await finalError(of: raw) })
+            startedError = try await startError(server)
         }
-        #expect(await finishes { _ = await finalError(of: raw) })
+        guard case .handshakeMessageTooLarge? = startedError as? WebSocketTransportError else {
+            Issue.record("expected the base's handshakeMessageTooLarge, got \(String(describing: startedError))"); return
+        }
     }
 }
 

@@ -221,14 +221,13 @@ private final class LastValue: Sendable {
         // Sticky evidence of entering: `activeTicks` only grows, and the tick that ends the mode counts itself first.
         // Sampling `isOversampling` instead misses a mode that lasts one `activeWindow` (1 s) when this thread stalls (#375).
         var byte: UInt8 = 0
-        let deadline = ContinuousClock.now + .seconds(15)
-        while renderer.stats.activeTicks == 0, ContinuousClock.now < deadline {
+        while renderer.stats.activeTicks == 0 {
             byte &+= 1
             ring.publish(byte: byte)
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(renderer.stats.activeTicks > 0, "entered oversampling")
-        #expect(await waitUntil(timeout: .seconds(20)) { !renderer.isOversampling })
+        #expect(await waitUntil { !renderer.isOversampling })
         let settled = renderer.stats.activeTicks
         try await Task.sleep(for: .milliseconds(100))
         #expect(renderer.stats.activeTicks == settled, "idle again: no more active ticks")
@@ -654,7 +653,7 @@ private final class LastValue: Sendable {
     }
 }
 
-/// Spins the calling thread (the main queue stays blocked) until the renderer has copied a frame, at most 5 s.
+/// Spins the calling thread (the main queue stays blocked) until the renderer has copied a frame, at most 15 s (the copy runs on the renderer's own thread: milliseconds unless the machine stalls).
 private func blockUntilCopied(_ renderer: RingRenderer) {
     let deadline = ContinuousClock.now + .seconds(15)
     while renderer.stats.copies == 0, ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.002) }

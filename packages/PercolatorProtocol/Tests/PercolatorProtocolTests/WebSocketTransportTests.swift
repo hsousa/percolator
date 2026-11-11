@@ -383,6 +383,35 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         #expect(await finishes { await awaitClosed(raw) })
     }
 
+    /// #452: the listener starts an accepted transport, so an oversized first message can end it before the
+    /// handshake on top calls `start()`. That later `start()` throws the reason, not the `.cancelled` callback's
+    /// `CancellationError` (nor succeeds, if that callback is still in flight).
+    @Test(.timeLimit(.minutes(1)))
+    func startAfterAnOversizedFirstMessageThrowsTheLimit() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        try? await sendRaw(raw, Data(count: 4096), opcode: .binary)
+        #expect(await finishes { await awaitClosed(raw) })
+        do {
+            try await server.start()
+            Issue.record("start() succeeded on a transport that failed")
+        } catch {
+            guard case .handshakeMessageTooLarge? = error as? WebSocketTransportError else {
+                Issue.record("expected handshakeMessageTooLarge, got \(error)"); return
+            }
+        }
+    }
+
+    /// The same order with a clean close: a `start()` after it throws at once, never reports a dead transport ready.
+    @Test(.timeLimit(.minutes(1)))
+    func startAfterThePeersCloseThrows() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        try? await sendRaw(raw, Data(), opcode: .close)
+        #expect(await finishes { await awaitClosed(raw) })
+        await #expect(throws: CancellationError.self) { try await server.start() }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aMessageAtTheHandshakeLimitPasses() async throws {
         let (raw, server, listener) = try await rawPair(gated: true)

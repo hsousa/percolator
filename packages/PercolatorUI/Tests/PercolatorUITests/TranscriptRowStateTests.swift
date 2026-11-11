@@ -111,83 +111,86 @@ import AppKit
             window.contentView = host
         }
 
-        /// Runs the run loop until the fitting height is unchanged for three passes (capped at 2 s).
+        /// Lets the run loop run until the fitting height is unchanged for three passes (capped at 100 passes).
         @discardableResult
-        func settle() -> CGFloat {
+        func settle() async -> CGFloat {
             var last: CGFloat = -1
             var stable = 0
-            let deadline = Date().addingTimeInterval(2)
-            while stable < 3, Date() < deadline {
+            var passes = 0
+            while stable < 3, passes < 100 {
+                passes += 1
                 host.layoutSubtreeIfNeeded()
                 let height = host.fittingSize.height
                 stable = abs(height - last) < 0.01 ? stable + 1 : 0
                 last = height
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                await runMainLoop(for: 0.02)
+                if Task.isCancelled { break }
             }
             return last
         }
     }
 
-    static func height(of view: some View, state: TranscriptRowState?) -> CGFloat {
+    static func height(of view: some View, state: TranscriptRowState?) async -> CGFloat {
         let hosted = Hosted(view, state: state)
         defer { hosted.window.close() }
-        return hosted.settle()
+        return await hosted.settle()
     }
 
-    @Test func toolLineRebuiltFromScratchKeepsStoredExpansion() {
+    @Test func toolLineRebuiltFromScratchKeepsStoredExpansion() async {
         let tool = Self.readTool(id: "r1")
-        let collapsed = Self.height(of: ToolLine(tool: tool), state: TranscriptRowState())
+        let collapsed = await Self.height(of: ToolLine(tool: tool), state: TranscriptRowState())
         let state = TranscriptRowState()
         state.setExpanded("r1", true)
-        let first = Self.height(of: ToolLine(tool: tool), state: state)
-        let rebuilt = Self.height(of: ToolLine(tool: tool), state: state)
+        let first = await Self.height(of: ToolLine(tool: tool), state: state)
+        let rebuilt = await Self.height(of: ToolLine(tool: tool), state: state)
         #expect(first > collapsed + 50)
         #expect(abs(rebuilt - first) < 0.5)
     }
 
-    @Test func storedCollapseOverridesExpandsByDefault() {
+    @Test func storedCollapseOverridesExpandsByDefault() async {
         let edit = Self.editTool(id: "e1")
         #expect(ToolSummary(edit).expandsByDefault)
         let state = TranscriptRowState()
         state.setExpanded("e1", false)
-        let collapsed = Self.height(of: ToolLine(tool: edit), state: state)
-        let byDefault = Self.height(of: ToolLine(tool: edit), state: TranscriptRowState())
+        let collapsed = await Self.height(of: ToolLine(tool: edit), state: state)
+        let byDefault = await Self.height(of: ToolLine(tool: edit), state: TranscriptRowState())
         #expect(byDefault > collapsed + 10)
     }
 
-    @Test func withoutAStoreToolLineStillHonoursExpandsByDefault() {
+    @Test func withoutAStoreToolLineStillHonoursExpandsByDefault() async {
         let edit = Self.editTool(id: "e2")
-        let collapsed = Self.height(of: ToolLine(tool: edit), state: {
+        let collapsed = await Self.height(of: ToolLine(tool: edit), state: {
             let state = TranscriptRowState()
             state.setExpanded("e2", false)
             return state
         }())
-        let noStore = Self.height(of: ToolLine(tool: edit), state: nil)
+        let noStore = await Self.height(of: ToolLine(tool: edit), state: nil)
         #expect(noStore > collapsed + 10)
-        #expect(abs(noStore - Self.height(of: ToolLine(tool: edit), state: TranscriptRowState())) < 0.5)
+        let freshStore = await Self.height(of: ToolLine(tool: edit), state: TranscriptRowState())
+        #expect(abs(noStore - freshStore) < 0.5)
     }
 
-    @Test func nestedRowsInASubagentUseTheirOwnIds() {
+    @Test func nestedRowsInASubagentUseTheirOwnIds() async {
         let outer = ToolRow(id: "outer", name: "Task", input: .object([:]), result: nil, children: [.tool(Self.readTool(id: "inner"))])
         let state = TranscriptRowState()
-        let closed = Self.height(of: SubagentBlock(tool: outer), state: state)
+        let closed = await Self.height(of: SubagentBlock(tool: outer), state: state)
         state.setExpanded("outer#subagent", true)
-        let open = Self.height(of: SubagentBlock(tool: outer), state: state)
+        let open = await Self.height(of: SubagentBlock(tool: outer), state: state)
         state.setExpanded("inner", true)
-        let openInner = Self.height(of: SubagentBlock(tool: outer), state: state)
+        let openInner = await Self.height(of: SubagentBlock(tool: outer), state: state)
         #expect(open > closed + 5)
         #expect(openInner > open + 50)
     }
 
-    @Test func thinkingLineWithAnIdKeepsStoredExpansion() {
+    @Test func thinkingLineWithAnIdKeepsStoredExpansion() async {
         let text = (0..<20).map { "thought \($0)" }.joined(separator: "\n")
         let state = TranscriptRowState()
-        let collapsed = Self.height(of: ThinkingLine(text: text, isStreaming: false, id: "th"), state: state)
+        let collapsed = await Self.height(of: ThinkingLine(text: text, isStreaming: false, id: "th"), state: state)
         state.setExpanded("th", true)
-        let expanded = Self.height(of: ThinkingLine(text: text, isStreaming: false, id: "th"), state: state)
+        let expanded = await Self.height(of: ThinkingLine(text: text, isStreaming: false, id: "th"), state: state)
         #expect(expanded > collapsed + 50)
         // No id means no store: stays collapsed.
-        #expect(abs(Self.height(of: ThinkingLine(text: text, isStreaming: false), state: state) - collapsed) < 0.5)
+        #expect(abs(await Self.height(of: ThinkingLine(text: text, isStreaming: false), state: state) - collapsed) < 0.5)
     }
 
     @Test func toggleWritesTheStoreFromTheDefaultAndFiresOnChange() {
@@ -213,27 +216,27 @@ import AppKit
         #expect(fired == ["th9"])
     }
 
-    @Test func aToolLineToggledThroughTheStoreGrowsAndFiresOnChange() {
+    @Test func aToolLineToggledThroughTheStoreGrowsAndFiresOnChange() async {
         let state = TranscriptRowState()
         var fired: [String] = []
         state.onChange = { fired.append($0) }
         let hosted = Hosted(ToolLine(tool: Self.readTool(id: "r8")), state: state)
         defer { hosted.window.close() }
-        let before = hosted.settle()
+        let before = await hosted.settle()
         state.toggle("r8", default: false)
-        let after = hosted.settle()
+        let after = await hosted.settle()
         #expect(fired == ["r8"])
         #expect(after > before + 50)
     }
 
-    @Test func aSubagentBlockToggledThroughTheStoreUsesItsSubagentKey() {
+    @Test func aSubagentBlockToggledThroughTheStoreUsesItsSubagentKey() async {
         let state = TranscriptRowState()
         let outer = ToolRow(id: "o8", name: "Task", input: .object([:]), result: nil, children: [.tool(Self.readTool(id: "i8"))])
         let hosted = Hosted(SubagentBlock(tool: outer), state: state)
         defer { hosted.window.close() }
-        let before = hosted.settle()
+        let before = await hosted.settle()
         state.toggle("o8" + TranscriptRowState.subagentSuffix, default: false)
-        #expect(hosted.settle() > before + 5)
+        #expect(await hosted.settle() > before + 5)
     }
     #endif
 }

@@ -199,13 +199,9 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
             if first { receiveNext() }
         case .waiting(let error):
             // Fail fast: an unreachable host throws instead of hanging (retry is the client's reconnect loop).
-            settle(.failure(error))
-            continuation.finish(throwing: error)
-            connection.cancel()
+            end(throwing: error)
         case .failed(let error):
-            settle(.failure(error))
-            continuation.finish(throwing: error)
-            connection.cancel()
+            end(throwing: error)
         case .cancelled:
             settle(.failure(CancellationError()))
             continuation.finish()
@@ -246,8 +242,7 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
             var buffer = buffer
             if let data { buffer.append(data) }
             if buffer.count > limit, self.state.withLock({ $0.limited }) {
-                self.continuation.finish(throwing: WebSocketTransportError.handshakeMessageTooLarge(buffer.count))
-                self.connection.cancel()
+                self.end(throwing: WebSocketTransportError.handshakeMessageTooLarge(buffer.count))
                 return
             }
             if isComplete || error != nil || context == nil {
@@ -269,39 +264,42 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
                     throw FramedConnectionError.receiveBufferOverflow
                 }
             } catch {
-                continuation.finish(throwing: error)
-                connection.cancel()
+                end(throwing: error)
                 return
             }
         case .close:
-            continuation.finish()
-            connection.cancel()
+            end(throwing: nil)
             return
         case .ping, .pong:
             // Control frames carry no Percolator data (Network answers pings itself); keep receiving.
             break
         case .some:
-            continuation.finish(throwing: WebSocketTransportError.unexpectedOpcode)
-            connection.cancel()
+            end(throwing: WebSocketTransportError.unexpectedOpcode)
             return
         case nil:
             if let error {
-                continuation.finish(throwing: error)
-                connection.cancel()
+                end(throwing: error)
                 return
             }
             if isComplete {
-                continuation.finish()
-                connection.cancel()
+                end(throwing: nil)
                 return
             }
         }
         if let error {
-            continuation.finish(throwing: error)
-            connection.cancel()
+            end(throwing: error)
             return
         }
         receiveNext()
+    }
+
+    /// Ends the transport: `error`, or nil for the peer's clean close (a `CancellationError` to a later `start()`). The
+    /// phase records it first, so a `start()` after it (the handshake on an accepted connection the listener already
+    /// started) throws it at once, never `.ready` nor whichever error the `.cancelled` callback brings later (#452).
+    private func end(throwing error: (any Error)?) {
+        settle(.failure(error ?? CancellationError()))
+        if let error { continuation.finish(throwing: error) } else { continuation.finish() }
+        connection.cancel()
     }
 }
 

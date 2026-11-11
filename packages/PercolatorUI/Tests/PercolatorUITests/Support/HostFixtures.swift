@@ -46,10 +46,11 @@ import PercolatorProtocol
         ) { _, _ in NeverConnects() }
     }
 
-    /// Polls `condition` on the main actor until it holds, `timeout` passes or the test is cancelled.
-    static func eventually(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
+    /// Polls `condition` on the main actor until it holds, `timeout` passes (none by default: the test's `.timeLimit`
+    /// bounds a wait for a state, #452; a timeout is for asserting that something does NOT happen) or the test is cancelled.
+    static func eventually(timeout: Duration? = nil, _ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = timeout.map { ContinuousClock.now + $0 }
+        while deadline.map({ ContinuousClock.now < $0 }) ?? true {
             if condition() { return true }
             do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
         }

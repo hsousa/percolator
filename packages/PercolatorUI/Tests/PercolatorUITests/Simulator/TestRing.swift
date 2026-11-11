@@ -135,13 +135,13 @@ final class StopSignal: Sendable {
     func set() { flag.store(true, ordering: .releasing) }
 }
 
-/// Polls `condition` every 10 ms inside one awaited call; false after `timeout` (generous: the full suite keeps the
-/// main actor busy, and presents land on the main queue).
-@MainActor func waitUntil(timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
+/// Polls `condition` every 10 ms until it holds. No wall-clock deadline: the full suite keeps the main actor busy, so a
+/// condition that only needs main-actor turns must not fail because a loaded run was slow (#452). The test's
+/// `.timeLimit` bounds it: once the task is cancelled it returns the condition's last answer. Never use it to assert that
+/// something does NOT happen.
+@MainActor func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
+    while true {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+        do { try await Task.sleep(for: .milliseconds(10)) } catch { return condition() }
     }
-    return condition()
 }

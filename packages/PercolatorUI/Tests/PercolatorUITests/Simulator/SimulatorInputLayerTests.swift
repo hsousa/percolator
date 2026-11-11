@@ -187,7 +187,7 @@ import Testing
         #expect(typed.calls.isEmpty)
     }
 
-    @Test func focusFollowsTheKeyWindow() {
+    @Test func focusFollowsTheKeyWindow() async {
         let (view, window, typed) = makeKeyed(key: false)
         window.makeFirstResponder(view)
         #expect(typed.focus.isEmpty)                            // first responder, but the window is not key
@@ -195,7 +195,7 @@ import Testing
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
         window.keyState = false
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
-        for _ in 0..<2 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        _ = await waitUntil { typed.focus == [true, false] }
         #expect(typed.focus == [true, false])
     }
 

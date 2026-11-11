@@ -325,8 +325,7 @@ final class RecordingDestination: NSView {
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        let clock = ContinuousClock(), deadline = clock.now + .seconds(5)
-        while !(window.firstResponder is ComposerNSTextView), clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { window.firstResponder is ComposerNSTextView }
         let editor = try #require(window.firstResponder as? ComposerNSTextView)
         // The field would take a file drop itself (and insert the path): what made the drop target necessary.
         #expect(editor.registeredDraggedTypes.contains(Self.filenames) || editor.registeredDraggedTypes.contains(.fileURL))

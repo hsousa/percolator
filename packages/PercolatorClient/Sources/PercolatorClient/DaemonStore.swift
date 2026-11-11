@@ -537,6 +537,7 @@ public final class DaemonStore {
         case .browserViewer(let event): deliverBrowserViewer(event)
         case .layoutRevealed(let reveal): deliverLayoutReveal(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
+        case .personApprovalRequested, .personApprovalResolved: break  // mirrored by #492
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

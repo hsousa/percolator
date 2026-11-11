@@ -67,6 +67,8 @@ public enum Request: Sendable, Equatable {
     case browserSitesRevoke(BrowserSitesRevokeParams)
     case browserSitesAnswer(BrowserSitesAnswerParams)
     case browserSitesClear(BrowserSitesClearParams)
+    /// The person's answer to a `person.approval` -> `.accepted`. Person-only, never approvable. Added in 87 (#488, ADR 0005).
+    case personApprovalAnswer(PersonApprovalAnswerParams)
     /// The person's DevTools inspector of a tab (#416, 83): open (idempotent) / close, `.accepted`; the state rides
     /// `BrowserTab.inspector`. Person-only (tool scope refused).
     case browserInspectorOpen(BrowserTabTarget)
@@ -252,6 +254,7 @@ public enum Request: Sendable, Equatable {
         case .browserSitesRevoke: "browserSites.revoke"
         case .browserSitesAnswer: "browserSites.answer"
         case .browserSitesClear: "browserSites.clear"
+        case .personApprovalAnswer: "person.approval.answer"
         case .browserInspectorOpen: "browser.inspector.open"
         case .browserInspectorClose: "browser.inspector.close"
         case .agentPrompt: "agent.prompt"
@@ -390,6 +393,7 @@ public enum Request: Sendable, Equatable {
         case .browserSitesRevoke(let params): try container.encode(params, forKey: key)
         case .browserSitesAnswer(let params): try container.encode(params, forKey: key)
         case .browserSitesClear(let params): try container.encode(params, forKey: key)
+        case .personApprovalAnswer(let params): try container.encode(params, forKey: key)
         case .browserInspectorOpen(let target), .browserInspectorClose(let target): try container.encode(target, forKey: key)
         case .browserGeometry(let params): try container.encode(params, forKey: key)
         case .browserInput(let params): try container.encode(params, forKey: key)
@@ -516,6 +520,7 @@ public enum Request: Sendable, Equatable {
         case "browserSites.revoke": .browserSitesRevoke(try container.decode(BrowserSitesRevokeParams.self, forKey: key))
         case "browserSites.answer": .browserSitesAnswer(try container.decode(BrowserSitesAnswerParams.self, forKey: key))
         case "browserSites.clear": .browserSitesClear(try container.decode(BrowserSitesClearParams.self, forKey: key))
+        case "person.approval.answer": .personApprovalAnswer(try container.decode(PersonApprovalAnswerParams.self, forKey: key))
         case "browser.inspector.open": .browserInspectorOpen(try container.decode(BrowserTabTarget.self, forKey: key))
         case "browser.inspector.close": .browserInspectorClose(try container.decode(BrowserTabTarget.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
@@ -900,6 +905,11 @@ public enum Event: Sendable, Equatable {
     case browserApprovalResolved(String)
     /// A tab of a session was revealed (`layout.reveal`): windows showing the session select it. Carries no state. Added in 81 (#67).
     case layoutRevealed(LayoutRevealParams)
+    /// A person-only request from a client that isn't the person waits for the person's answer; shown until
+    /// `personApprovalResolved`. Added in 87 (#488, ADR 0005).
+    case personApprovalRequested(PersonApprovalRequest)
+    /// The person approval with this id was answered, expired or its asker disconnected; clients drop it. Added in 87.
+    case personApprovalResolved(String)
 
     public var name: String {
         switch self {
@@ -928,6 +938,8 @@ public enum Event: Sendable, Equatable {
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
+        case .personApprovalRequested: "person.approval"
+        case .personApprovalResolved: "person.approval.resolved"
         }
     }
 
@@ -959,6 +971,8 @@ public enum Event: Sendable, Equatable {
         case .browserApprovalRequested(let request): try container.encode(request, forKey: key)
         case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
         case .layoutRevealed(let params): try container.encode(params, forKey: key)
+        case .personApprovalRequested(let request): try container.encode(request, forKey: key)
+        case .personApprovalResolved(let id): try container.encode(id, forKey: key)
         }
     }
 
@@ -989,6 +1003,8 @@ public enum Event: Sendable, Equatable {
         case "browser.approval": .browserApprovalRequested(try container.decode(BrowserApprovalRequest.self, forKey: key))
         case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))
         case "layout.revealed": .layoutRevealed(try container.decode(LayoutRevealParams.self, forKey: key))
+        case "person.approval": .personApprovalRequested(try container.decode(PersonApprovalRequest.self, forKey: key))
+        case "person.approval.resolved": .personApprovalResolved(try container.decode(String.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

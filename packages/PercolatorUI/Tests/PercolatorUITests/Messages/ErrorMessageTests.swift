@@ -102,4 +102,10 @@ import Testing
     @Test func fileTooLargeHasItsOwnText() {
         #expect(ErrorMessage.text(for: ProtocolError(code: .fileTooLarge, message: "")) == "That file is too large to preview.")
     }
+
+    @Test func personCodesHaveTheirOwnText() {
+        #expect(ErrorMessage.text(for: ProtocolError(code: .personRequired, message: ""))
+            == "Only you can do that, from the Percolator app or a paired device.")
+        #expect(ErrorMessage.text(for: ProtocolError(code: .personDenied, message: "")) == "That wasn't approved.")
+    }
 }

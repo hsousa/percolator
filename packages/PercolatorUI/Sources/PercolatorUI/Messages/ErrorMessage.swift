@@ -87,6 +87,8 @@ public enum ErrorMessage {
         case .conversationStarted:
             String(localized: "This conversation has started, so it can't move to another provider. Start a new session instead.", bundle: #bundle)
         case .fileTooLarge: String(localized: "That file is too large to preview.", bundle: #bundle)
+        case .personRequired: String(localized: "Only you can do that, from the Percolator app or a paired device.", bundle: #bundle)
+        case .personDenied: String(localized: "That wasn't approved.", bundle: #bundle)
         }
     }
 

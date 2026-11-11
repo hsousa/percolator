@@ -422,7 +422,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 138
+    static let kindCount = 139
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -445,12 +445,14 @@ import PercolatorProtocol
         ]
     }
 
-    /// `browserSites.*` (#321): the person's, name no tab or session, so no `browserTarget`; a tool is refused all four.
+    /// `browserSites.*` (#321) and `person.approval.answer` (#488): the person's, name no tab or session, so no `browserTarget`; a tool is refused each.
     static let browserSitesSamples: [Request] = [
         .browserSitesList(BrowserSitesProject(project: "/p")),
         .browserSitesRevoke(BrowserSitesRevokeParams(project: "/p", site: "example.com")),
         .browserSitesAnswer(BrowserSitesAnswerParams(requestID: "r", answer: .deny)),
         .browserSitesClear(BrowserSitesClearParams(project: "/p", site: "example.com")),
+        // #488: answering a person approval is the person's.
+        .personApprovalAnswer(PersonApprovalAnswerParams(id: "r", allow: true)),
     ]
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
@@ -595,6 +597,7 @@ import PercolatorProtocol
         case .filesReadRange: 135
         case .filesWatch: 136
         case .filesUnwatch: 137
+        case .personApprovalAnswer: 138
         }
     }
 }

@@ -66,6 +66,7 @@ import Testing
         case .browserSitesClear: "browserSites.clear"
         case .browserInspectorOpen: "browser.inspector.open"
         case .browserInspectorClose: "browser.inspector.close"
+        case .personApprovalAnswer: "person.approval.answer"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -252,6 +253,8 @@ import Testing
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
+        case .personApprovalRequested: "person.approval"
+        case .personApprovalResolved: "person.approval.resolved"
         }
     }
 
@@ -385,6 +388,7 @@ import Testing
         84: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         85: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         86: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        87: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -429,6 +433,7 @@ import Testing
         84: ["mac", "ios", "cli", "test", "tool"],
         85: ["mac", "ios", "cli", "test", "tool"],
         86: ["mac", "ios", "cli", "test", "tool"],
+        87: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -470,6 +475,7 @@ import Testing
         84: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         85: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         86: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        87: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -625,6 +631,7 @@ import Testing
             .browserSitesClear(BrowserSitesClearParams(project: "/p", site: "example.com")),
             .browserInspectorOpen(BrowserTabTarget(tabID: browserTab)),
             .browserInspectorClose(BrowserTabTarget(tabID: browserTab)),
+            .personApprovalAnswer(PersonApprovalAnswerParams(id: "r", allow: true)),
         ]
     }
 
@@ -705,6 +712,8 @@ import Testing
             .browserApprovalRequested(BrowserApprovalRequest(id: "r", sessionID: session.id, tabID: browserTab, project: "/p", site: "example.com", url: "https://example.com/", firstGrant: true)),
             .browserApprovalResolved("r"),
             .layoutRevealed(LayoutRevealParams(sessionID: session.id, surface: .diff)),
+            .personApprovalRequested(PersonApprovalRequest(id: "r", summary: "s", origin: "o", provenance: "p", expiresAt: Date(timeIntervalSince1970: 0))),
+            .personApprovalResolved("r"),
         ]
     }
 
@@ -926,6 +935,10 @@ import Testing
              "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
              "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
+        87: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
+             "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -1036,6 +1049,8 @@ import Testing
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed"],
         86: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed"],
+        87: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
+             "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -1124,6 +1139,7 @@ import Testing
         84: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "notification", "browser.media.ended"],
         85: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "notification", "browser.media.ended"],
         86: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
+        87: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1196,6 +1212,7 @@ import Testing
         84: [96, 96, 96],
         85: [96, 96, 96],
         86: [96, 96, 96],
+        87: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1267,6 +1284,7 @@ import Testing
         84: ["expired": 1, "used": 2, "invalid": 3],
         85: ["expired": 1, "used": 2, "invalid": 3],
         86: ["expired": 1, "used": 2, "invalid": 3],
+        87: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1400,6 +1418,7 @@ import Testing
         84: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         85: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         86: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
+        87: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1512,5 +1531,6 @@ extension WireSurfaceTests {
         84: [64, 96, 96],
         85: [64, 96, 96],
         86: [64, 96, 96],
+        87: [64, 96, 96],
     ]
 }

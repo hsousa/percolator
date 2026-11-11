@@ -26,9 +26,9 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - Sidebar: `SidebarEntry` hand-coded with explicit `kind`; `SidebarLayout` decodes lossy, unknown sorts read `manual`; `SidebarOp` synthesized enum coding pinned by golden JSON (case/label rename = wire break).
 - Host settings: `HostSettingValue` is an object with exactly one of `bool/int/string/strings/unset` (`unset` must be `true`). Key allowlist enforced by the daemon (Core `Config/AGENTS.md`). `Snapshot.hostSettings` malformed -> nil, never fails welcome. Pool budgets are not in it.
 
-## Browser site approval (77, #321, `BrowserSites.swift`; daemon rules: Core `Browser/AGENTS.md`)
-- `browserSites.list{project}` -> `.browserSiteGrants{grants:[{site, decision allow|deny}], persisted: Bool?}` (nil/malformed = persisted); `revoke|clear{project, site}`; `answer{requestID, answer allow|allowOnce|deny}` (unknown answer fails decode) -> `.accepted`. Errors `siteDenied`, `approvalRequired` (messages carry the site name only).
-- Events `browser.approval` (`BrowserApprovalRequest{id, sessionID, tabID?, project, site, url?, firstGrant}`; `url` > `maxURLBytes` 2048 decodes nil; `firstGrant` missing = false), `browser.approval.resolved` (id string). `NotificationKind.browserApproval`. Pinned `[77]` in `WireSurfaceTests`; `BrowserSitesWireTests`.
+## Approvals
+- Browser site (77, #321, `BrowserSites.swift`; daemon: Core `Browser/AGENTS.md`): unknown answer fails decode; error messages carry the site name only. `BrowserSitesWireTests`.
+- Person (87, #488, ADR 0005, `PersonApproval.swift`): `Hello.personTicket` invalid -> nil, never encoded. `person.approval` text daemon-worded; `origin` display only, never trust. No `NotificationKind`: `HostNotification` needs a session; clients notify from the event. `PersonApprovalWireTests`.
 
 - File previews (86, #474, ADR 0004): `files.read|readRange|watch` take absolute/`~/` paths; `FileChunk.version` opaque (restart when it changes); `FileContent.oversized` without `type` and unknown `FileChange` decode tolerant. Pinned `FilePreviewWireTests`.
 
@@ -37,13 +37,13 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 ## Simulator
 
-- Ids are UDIDs, host from `sessionID`. Errors: `simulatorUnavailable`, `workerFuse`, `simulatorNotAttached` (connection holds no hold on the udid; re-attach + retry recovers; `percolator-mcp` matches the code, never the text).
+- Ids are UDIDs, host from `sessionID`. `simulatorNotAttached`: re-attach + retry recovers; `percolator-mcp` matches the code, never the text.
 - `SimulatorAttached.ringName` local connections only. `SimulatorRingLayout` = shared-memory ring constants only (magic "PCLR", v1, 64-byte header, 3 slots).
 - Video lane `SimulatorLaneMessage`: one `FrameKind.data` frame on a video stream: `TerminalData` header + tag u8 + BE body: 01 start, 02 config, 03 frame, 04 ack, 05 keyframeRequest, 06 stop; `laneVersion` 1, codec 1 hevc / 2 h264, `maxFramePayload` 4 MiB. `displayScale` = encoded width / native ring width (a downscale factor, NOT device scale). Decode bounds-checked: nil on non-video stream, unknown tag, short body, trailing bytes, overrun, unknown config codec; unknown start codec skipped; unknown stop reason = `.normal`. `SimulatorLaneWireTests`.
 - Frame `flags`: bit0 keyframe, bit1 refresh, bit3 region (4 x BE u16 after pts); bit2, 4-7 ignored. `start` optional tail after codecs: option byte (bit0 region, bit1 output w+h); unknown bits, short tail or trailing bytes make the whole message decode nil.
 - `SimulatorState` envelope is full replacement, newest-only. `SimulatorFoldParams.angle` 0...180 (daemon validates). `foldable`/`hinge`/`frames`/`litScreen` tolerant (nil = unknown/older daemon); UI picks screen by `hinge` when `litScreen` nil. `SimulatorFrame` rect in image-space points, top-left; PNG is 2x and draws buttons. UI-tree coords normalised 0-1 in displayed orientation. Placement/close via `layout.apply`.
 
-- Screenshot full capture (78, #312; cache rules: Core `Simulators/AGENTS.md`): `SimulatorScreenshot.full{id,size,path}` (malformed -> nil) only when the inline PNG was downscaled; `path` = daemon temp file, "" for remote. `simulator.screenshot.read{sessionID,udid,id,offset,length}` -> `.simulatorScreenshotChunk{data,total}`: `length` <= `SimulatorFullCapture.maxChunkBytes` 4 MiB; clients refuse `size` > `SimulatorFullCapture.maxSize` 64 MiB (constant only). Pinned: `WireSurfaceTests+MessageFields78.swift`, `SimulatorFullCaptureWireTests`.
+- Screenshot full capture (78, #312; cache: Core `Simulators/AGENTS.md`): `SimulatorScreenshot.full` (malformed -> nil) only when the inline PNG was downscaled; `path` "" for remote. `maxChunkBytes` 4 MiB; `maxSize` 64 MiB is a client-side refusal only. `SimulatorFullCaptureWireTests`.
 
 ## Browser
 

@@ -165,6 +165,9 @@ public struct RequestHandler: RequestHandling {
                 return try await handleBrowser(request, isTool: isTool, connection: connection, isRemote: isRemote)
             case .browserSitesList, .browserSitesRevoke, .browserSitesAnswer, .browserSitesClear:
                 return try await handleBrowserSites(request, isTool: isTool)
+            case .personApprovalAnswer:
+                // Nothing raises person approvals yet (#490): every id is unknown.
+                return .failure(ProtocolError(code: .notFound, message: "No such approval"))
             case .agentPrompt(let params):
                 try await manager.prompt(params)
                 return .accepted

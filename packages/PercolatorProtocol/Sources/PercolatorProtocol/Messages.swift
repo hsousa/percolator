@@ -17,10 +17,13 @@ public struct Hello: Codable, Hashable, Sendable {
     public var invitation: InvitationProof?
     /// The tool-session token a `.tool` client proves itself with. Added in 55 (#258); nil otherwise.
     public var token: String?
+    /// The single-use ticket from the XPC rendezvous that makes a local connection the person (`PersonTicket`). Added in
+    /// 87 (#488, ADR 0005); one that isn't `PersonTicket.isValid` decodes as nil and is never encoded.
+    public var personTicket: String?
 
     public init(
         protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil,
-        invitation: InvitationProof? = nil, token: String? = nil
+        invitation: InvitationProof? = nil, token: String? = nil, personTicket: String? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
@@ -28,6 +31,34 @@ public struct Hello: Codable, Hashable, Sendable {
         self.deviceName = deviceName
         self.invitation = invitation
         self.token = token
+        self.personTicket = personTicket
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case protocolVersion, clientKind, transport, deviceName, invitation, token, personTicket
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        protocolVersion = try container.decode(Int.self, forKey: .protocolVersion)
+        clientKind = try container.decode(ClientKind.self, forKey: .clientKind)
+        transport = try container.decodeIfPresent(String.self, forKey: .transport)
+        deviceName = try container.decodeIfPresent(String.self, forKey: .deviceName)
+        invitation = try container.decodeIfPresent(InvitationProof.self, forKey: .invitation)
+        token = try container.decodeIfPresent(String.self, forKey: .token)
+        let ticket = try? container.decodeIfPresent(String.self, forKey: .personTicket)
+        personTicket = ticket.flatMap { PersonTicket.isValid($0) ? $0 : nil }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(protocolVersion, forKey: .protocolVersion)
+        try container.encode(clientKind, forKey: .clientKind)
+        try container.encodeIfPresent(transport, forKey: .transport)
+        try container.encodeIfPresent(deviceName, forKey: .deviceName)
+        try container.encodeIfPresent(invitation, forKey: .invitation)
+        try container.encodeIfPresent(token, forKey: .token)
+        try container.encodeIfPresent(personTicket.flatMap { PersonTicket.isValid($0) ? $0 : nil }, forKey: .personTicket)
     }
 }
 
@@ -413,6 +444,12 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case conversationStarted
         /// Added in 86 (#474): `files.readRange` of a file over `FileChunk.maxFileBytes`.
         case fileTooLarge
+        /// Added in 87 (#488, ADR 0005): a person-only request from a client that isn't the person, and no person can be
+        /// asked (a `.tool` connection, an answer to an approval, or no person has ever connected or paired).
+        case personRequired
+        /// Added in 87 (#488, ADR 0005): the person denied the request's `person.approval`, it expired, or the asker
+        /// disconnected first.
+        case personDenied
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

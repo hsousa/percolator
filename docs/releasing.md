@@ -130,3 +130,60 @@ The Debug app (Percolator Dev) has no feed and never updates.
   Gatekeeper warning.
 - With an older published version installed, publish a newer one and choose Check for Updates…: Sparkle offers it and
   installs it, and the app relaunches on the new version.
+
+## iOS
+
+The iOS app ships through TestFlight (internal testing only for now) and later the App Store. No release script yet:
+the build/upload flow lands with the app target (#430) and CI (#207). Versions follow the same `YY.N` scheme with tags
+`ios/<version>` and `ios` release-note fragments. Design: `docs/adr/0002-ios-client-architecture.md`.
+
+| | Release | Debug |
+|---|---|---|
+| App ID | `com.butitworks.percolator.ios` | `com.butitworks.percolator.ios.debug` |
+| Extensions (reserved) | `<app id>.share`, `.widgets` (widgets + Live Activities), `.intents` | same, under the Debug id |
+| App Group | `group.com.butitworks.percolator.ios` | `group.com.butitworks.percolator.ios.debug` |
+| Keychain access group | `$(AppIdentifierPrefix)com.butitworks.percolator.ios` | `$(AppIdentifierPrefix)com.butitworks.percolator.ios.debug` |
+| App Store Connect record | "Percolator: Agentic IDE" ("Percolator" is taken), app id `6833256273`, SKU `PERCOLATOR-IOS` | none (development signing only) |
+| TestFlight | internal group `Internal` (all builds, feedback on) | none |
+
+Every target of a flavor (app and extensions) lists that flavor's App Group and keychain access group. Keychain
+Sharing needs no portal step (the group is the team prefix + an id of the team); App Groups do.
+
+### One-time setup
+
+All of it is done (#427); this records how, for a rebuild or a new flavor. Portal and App Store Connect work runs
+through the `asc` CLI (Homebrew) where the public API allows it; the rest needs an Apple web session
+(`asc web auth login --apple-id <apple id>` in a real terminal: interactive password + 2FA, Account Holder or Admin;
+no provider flag, the account has one).
+
+1. **App IDs** (public API): the 8 ids above, `asc bundle-ids create --identifier <id> --name "Percolator iOS …"`.
+   Capabilities: App Groups on all 8, Push Notifications on the two app ids (reserved for #281),
+   `asc bundle-ids capabilities add --bundle <resource id> --capability APP_GROUPS|PUSH_NOTIFICATIONS`.
+2. **App Groups** (web session): `asc web app-groups create --name … --identifier group.com.butitworks.percolator.ios[.debug] --confirm`,
+   then `asc web app-groups assign --group <group resource id> --bundle-id <bundle resource id> --confirm` for each of
+   the flavor's 4 ids.
+3. **App record** (web session): `asc web apps create --name "Percolator: Agentic IDE" --bundle-id com.butitworks.percolator.ios --sku PERCOLATOR-IOS --auto-rename=false`.
+   Then an internal TestFlight group with the developer's Apple ID: `asc testflight groups …` / `asc testflight testers …`.
+4. **API key**: an App Store Connect *Team* key with the App Manager role (Users and Access > Integrations > App Store
+   Connect API, or `asc web api-keys create --name Percolator --role APP_MANAGER --output-dir <dir>`): key `Percolator`,
+   id `234826U52B`, issuer `d61f93ca-7007-43de-9376-21d2da4aaa01`. The `.p8` lives outside the repo at
+   `~/.appstoreconnect/private_keys/AuthKey_234826U52B.p8` (mode 0600; the default lookup path of
+   `altool`/`notarytool`); scripts read the ids from `PERCOLATOR_ASC_KEY_ID` / `PERCOLATOR_ASC_ISSUER_ID`. The same
+   key serves `notarytool` for CI (#207). Locally it is the `asc` profile `percolator` (`asc --profile percolator …`;
+   not the default profile). Apple hands out the `.p8` once: back it up in the password manager; lost = revoke and
+   create a new key.
+
+### Decisions
+
+- **Export compliance:** `ITSAppUsesNonExemptEncryption = NO` in the Info.plist. The Noise transport uses only Apple's
+  CryptoKit (ChaCha20-Poly1305, X25519, SHA-256), i.e. the encryption within Apple's operating system; no proprietary
+  or bundled crypto. Revisit if a non-Apple crypto library is ever added.
+- **Usage strings** (Info.plist):
+  - `NSCameraUsageDescription`: "Percolator uses the camera to scan the pairing code shown on your Mac."
+  - `NSFaceIDUsageDescription`: "Percolator uses Face ID to unlock your paired hosts."
+  - `NSPhotoLibraryUsageDescription`: "Percolator attaches the photos you pick to agent messages." (only if the
+    picker needs full access; `PHPickerViewController` needs none)
+  - `NSLocalNetworkUsageDescription`: "Percolator connects to Percolator on Macs on your local network."
+  - No `NSBonjourServices`: pairing is by QR code or link, nothing browses Bonjour.
+- **Device name:** no `com.apple.developer.device-information.user-assigned-device-name` entitlement (`UIDevice.name`
+  stays generic); the person names the device at pairing (`HostsStore(deviceName:)`).

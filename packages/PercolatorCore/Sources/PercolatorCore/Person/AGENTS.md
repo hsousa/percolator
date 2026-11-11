@@ -13,3 +13,9 @@
 - Summaries are daemon-worded; client-chosen text only through `PersonOnly.quoted` (cleaned, <= 60 chars) / `hostSettingSummary` (plain key). Origin is `PersonOrigin.unknownLocal` until the peer pid is known (`NWConnection` hides it).
 - `PersonApprovals`: 60 s on the injected clock, first answer wins (later `notFound`), <= 4 open per asker (`tooMany` -> `personDenied`), cancellation = asker gone. Events through one serial chain via `StateStore.publishNotice`; every `requested` gets one `resolved`. Not for tools (`ToolScope.admits`); replayed after the welcome to non-tool connections (`pendingNotices`).
 - Disconnect: `askerGone` runs before the server drains in-flight requests (else each waits out 60 s); a later `ask` from that connection ends at once until `forget`.
+
+# Typing provenance (#491)
+- `TerminalTypists` (`supervisor.typists`, in memory, forgotten in `teardown` and on `restart`): `TerminalSupervisor.write(_:to:by:)` records the typist only when the bytes were queued. Only connection input is typing (data frames in `DaemonServer`; tools can't send any); an agent terminal's own output never is.
+- `Typist` per connection in `DaemonServer`: remote or ticket-verified local = `.person`, else `.unverifiedLocal`. Labels daemon-worded, never client text.
+- Rule: other typist replaces the record (`personTypedSince` false); person typing drops a record >= 30 s old, else marks it. Note `", after typing from <who>"` while < 30 s old or the person hasn't typed since.
+- Gate: `PersonConnections.enforce(provenance:)` = `typists.note(origin:)`; `Daemon.enforcePersonGate`'s `originTerminal` = nil for every connection until the peer pid resolves (#500), so production approvals carry no provenance yet.

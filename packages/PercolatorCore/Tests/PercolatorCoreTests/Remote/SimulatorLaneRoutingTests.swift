@@ -33,6 +33,7 @@ import Testing
     /// Records terminal input.
     actor RecordingTerminals: TerminalAttaching {
         private(set) var writes: [Data] = []
+        private(set) var typists: [Typist] = []
 
         func attach(_ id: TerminalID) async throws -> TerminalAttachment {
             let info = TerminalInfo(id: id, name: "t", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
@@ -40,8 +41,9 @@ import Testing
                                       subscriber: TerminalSubscriber(start: 0, limit: 1024), detach: {})
         }
 
-        func write(_ bytes: Data, to id: TerminalID) async -> Bool {
+        func write(_ bytes: Data, to id: TerminalID, by typist: Typist) async -> Bool {
             writes.append(bytes)
+            typists.append(typist)
             return true
         }
     }

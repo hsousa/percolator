@@ -400,6 +400,8 @@ public final class DaemonServer: @unchecked Sendable {
         // belong to the refused paste and stay dropped. An ID's latch goes when it leaves `retired` or on unsubscribe.
         var latched: Set<UInt32> = []
         var welcomed = false
+        // Who this connection types as (#491): a paired device or a ticket-verified local client is the person.
+        var typist: Typist = kind.isRemote ? .person : .unverifiedLocal
         // A `.tool` connection's scope and the token it proved (re-checked on every request and event: revocable).
         var toolScope: ToolScope?, toolToken = ""
         var frames = frames
@@ -473,7 +475,7 @@ public final class DaemonServer: @unchecked Sendable {
                             continue
                         }
                         guard !latched.contains(input.streamID) else { continue }
-                        if !(await terminals.write(input.bytes, to: terminal)) {
+                        if !(await terminals.write(input.bytes, to: terminal, by: typist)) {
                             latched.insert(input.streamID)
                             latched.insert(current)
                             for old in retired where old.terminal == terminal { latched.insert(old.stream) }
@@ -540,7 +542,7 @@ public final class DaemonServer: @unchecked Sendable {
                         // Before the welcome goes out, so the client's first request already counts as the person. Only a
                         // local, unscoped connection: a paired device is the person by pairing, a tool never is.
                         if case .welcome = response, !kind.isRemote, scope == nil, let persons = served.persons {
-                            await persons.verify(personTicket, connection: connectionID)
+                            if await persons.verify(personTicket, connection: connectionID) { typist = .person }
                         }
                         // Open person approvals (#490), after the welcome's watermark like the handler's; never to a tool.
                         if case .welcome = response, scope == nil, let persons = served.persons {

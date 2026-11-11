@@ -49,11 +49,12 @@ actor PersonApprovals {
 
     /// Raises an approval for `asker` and waits for its end. Registration and the `requested` event happen in one actor
     /// turn, so an answer or expiry can't precede the announcement.
-    func ask(summary: String, origin: String, asker: UUID) async -> Outcome {
+    func ask(summary: String, origin: String, provenance: String? = nil, asker: UUID) async -> Outcome {
         if gone.contains(asker) { return .askerGone }
         guard pending.values.filter({ $0.asker == asker }).count < Self.maxPendingPerAsker else { return .tooMany }
         let request = PersonApprovalRequest(
-            id: UUID().uuidString, summary: summary, origin: origin, expiresAt: now().addingTimeInterval(lifetime / .seconds(1))
+            id: UUID().uuidString, summary: summary, origin: origin, provenance: provenance,
+            expiresAt: now().addingTimeInterval(lifetime / .seconds(1))
         )
         let id = request.id
         return await withTaskCancellationHandler {

@@ -272,6 +272,32 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
         await expectProtocolError(.notFound) { try await f.terminals.attach(info.id) }
     }
 
+    /// Typing provenance (#491): input that reaches a terminal records its typist; closing the terminal forgets it.
+    @Test(.timeLimit(.minutes(1)))
+    func inputRecordsItsTypistAndCloseForgetsIt() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(openParams(session))
+        let watch = Watch(try await f.terminals.attach(info.id))
+        await watch.probe.waitFor("READY")
+        let typists = f.terminals.typists
+        #expect(await f.terminals.write(Data("echo hi\n".utf8), to: info.id, by: .unverifiedLocal))
+        #expect(typists.provenance(for: info.id) == ", after typing from a program outside the Percolator app")
+        try await f.terminals.close(info.id)
+        #expect(typists.provenance(for: info.id) == nil)
+        #expect(typists.count == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inputThatDoesntReachATerminalRecordsNoTypist() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let ghost = TerminalID(host: HostID(rawValue: "t"), local: "ghost")
+        #expect(await f.terminals.write(Data("x".utf8), to: ghost, by: .unverifiedLocal) == false)
+        #expect(f.terminals.typists.count == 0)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func closingAStoredTerminalWithNoLiveProcessRemovesItFromTheSession() async throws {
         let f = try await ManagerFixture.make()
@@ -512,10 +538,13 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
         let info = try await f.manager.openTerminal(openParams(session))
         let first = Watch(try await f.terminals.attach(info.id))
         await first.probe.waitFor("READY")
-        await send(f, info.id, "exit 3")
+        #expect(await f.terminals.write(Data("exit 3\n".utf8), to: info.id, by: .unverifiedLocal))
         #expect(await first.end() == .exited)
+        #expect(f.terminals.typists.count == 1)
 
         let restarted = try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 100, rows: 30))
+        // The new shell never got the old one's input (#491).
+        #expect(f.terminals.typists.provenance(for: info.id) == nil)
         #expect(restarted.id == info.id)
         #expect(restarted.state == .running)
         #expect(restarted.exitCode == nil && restarted.signal == nil)

@@ -73,7 +73,7 @@ struct RemoteFixture {
         gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
         simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
         browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
-        serverHandler: (any RequestHandling)? = nil
+        serverHandler: (any RequestHandling)? = nil, persons: PersonConnections? = nil
     ) async throws {
         temp = try TempDir()
         let key = Curve25519.KeyAgreement.PrivateKey()
@@ -107,7 +107,7 @@ struct RemoteFixture {
             socketPath: temp.url.appending(path: "d.sock"), handler: serverHandler ?? handler, hub: hub, conversations: conversations, terminals: terminals,
             diffs: diffs, files: files, ports: ports, slots: slots, notifications: notifications, remote: remote, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates,
-            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, beforeAdmission: seam
+            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, persons: persons, beforeAdmission: seam
         )
     }
 

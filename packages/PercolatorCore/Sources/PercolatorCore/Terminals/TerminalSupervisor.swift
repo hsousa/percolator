@@ -5,7 +5,8 @@ import PercolatorProtocol
 /// Supplies terminal streams for `terminal.subscribe` and takes input; implemented by `TerminalSupervisor`.
 protocol TerminalAttaching: Sendable {
     func attach(_ id: TerminalID) async throws -> TerminalAttachment
-    func write(_ bytes: Data, to id: TerminalID) async -> Bool
+    /// `typist` is who sent it (typing provenance, #491).
+    func write(_ bytes: Data, to id: TerminalID, by typist: Typist) async -> Bool
 }
 
 /// What a client gets when it attaches: the terminal's state, size, replay of the scrollback and a subscriber for
@@ -45,6 +46,8 @@ actor TerminalSupervisor: TerminalAttaching {
     nonisolated let hub = TerminalOutputHub()
     /// OSC 9/777 notifications from the terminals' output (#194), rate-limited per terminal.
     nonisolated let alerts: TerminalAlertRouter
+    /// Who other than the person last typed into each terminal (ADR 0005, #491); forgotten on teardown.
+    nonisolated let typists: TerminalTypists
     private let store: StateStore
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
@@ -97,9 +100,11 @@ actor TerminalSupervisor: TerminalAttaching {
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         now: @escaping @Sendable () -> Date = { Date() },
-        alertLimiter: TerminalAlertRateLimiter = TerminalAlertRateLimiter()
+        alertLimiter: TerminalAlertRateLimiter = TerminalAlertRateLimiter(),
+        typists: TerminalTypists = TerminalTypists()
     ) {
         self.alerts = TerminalAlertRouter(limiter: alertLimiter)
+        self.typists = typists
         self.store = store
         self.configs = configs
         self.environment = environment
@@ -389,6 +394,8 @@ actor TerminalSupervisor: TerminalAttaching {
             throw ProtocolError(code: .invalidRequest, message: "\(current.info.name) is still running")
         }
         hub.resume(id)
+        // The new shell never got the old one's input (typing provenance, #491).
+        typists.forget(id)
         hub.append(Data(Self.restartedMarker.utf8), to: id)
         do {
             try launch(running, in: session.id, projectID: session.projectID, configuration)
@@ -536,6 +543,7 @@ actor TerminalSupervisor: TerminalAttaching {
         observed[id] = nil
         dirtySince[id] = nil
         alerts.limiter.forget(id)
+        typists.forget(id)
         entry.scrollback?.remove(id)
         if let failure { throw Self.protocolError(failure) }
     }
@@ -587,10 +595,13 @@ actor TerminalSupervisor: TerminalAttaching {
         )
     }
 
-    /// Queues `bytes` as the terminal's input. False when the terminal is gone, has exited, or its input buffer is full.
-    func write(_ bytes: Data, to id: TerminalID) -> Bool {
+    /// Queues `bytes` as the terminal's input, recording `typist` once it is queued (#491). False when the terminal is
+    /// gone, has exited, or its input buffer is full.
+    func write(_ bytes: Data, to id: TerminalID, by typist: Typist) -> Bool {
         guard let entry = entries[id], !entry.closing, entry.info.state == .running else { return false }
-        return entry.process?.send(bytes) ?? false
+        guard entry.process?.send(bytes) == true else { return false }
+        typists.typed(id, by: typist)
+        return true
     }
 
     /// Process roots of every session's running terminals for port attribution (#257): the shell (or program) pid, sourced to

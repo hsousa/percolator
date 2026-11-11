@@ -32,7 +32,7 @@ actor FakeTerminals: TerminalAttaching {
         )
     }
 
-    func write(_ bytes: Data, to id: TerminalID) async -> Bool { true }
+    func write(_ bytes: Data, to id: TerminalID, by typist: Typist) async -> Bool { true }
 
     private func didDetach() { detached += 1 }
 }

@@ -44,7 +44,10 @@ import PercolatorClient
         let recorder: Recorder
         let hub: EventHub
 
-        init(enforcing: Bool = true, paired: Bool = false, toolTokens: ToolTokenRegistry? = nil) async throws {
+        init(
+            enforcing: Bool = true, paired: Bool = false, toolTokens: ToolTokenRegistry? = nil,
+            typists: TerminalTypists? = nil, originTerminal: TerminalID? = nil
+        ) async throws {
             temp = try TempDir()
             socket = temp.url.appending(path: "d.sock")
             persons = PersonConnections(verifier: FakeVerifier(Set(PersonGateTests.tickets)))
@@ -52,7 +55,9 @@ import PercolatorClient
             self.hub = hub
             approvals = PersonApprovals(publish: { _ = hub.publish($0) })
             let paired = Paired(paired)
-            if enforcing { await persons.enforce(approvals: approvals, paired: { paired.current }) }
+            if enforcing {
+                await persons.enforce(approvals: approvals, paired: { paired.current }, provenance: typists?.note(origin: { _ in originTerminal }))
+            }
             recorder = Recorder()
             server = DaemonServer(socketPath: socket, handler: recorder, hub: hub, toolTokens: toolTokens, persons: persons)
             try await server.start()
@@ -284,6 +289,45 @@ import PercolatorClient
         await person.close()
         await rig.stop()
     }
+
+    // MARK: Typing provenance (#491)
+
+    static let term = TerminalID(host: HostID(rawValue: "t"), local: "term")
+
+    /// Asks once as a stranger and returns the approval's provenance (the person then denies it).
+    static func askedProvenance(_ rig: Rig) async throws -> String? {
+        let person = try await rig.person()
+        let stranger = try await rig.stranger()
+        async let asked = stranger.request(Self.setting)
+        let request = try #require(await Self.nextApproval(person))
+        #expect(try await person.request(.personApprovalAnswer(PersonApprovalAnswerParams(id: request.id, allow: false))) == .accepted)
+        #expect(Self.failure(try await asked) == .personDenied)
+        await stranger.close()
+        await person.close()
+        await rig.stop()
+        return request.provenance
+    }
+
+    @Test func anApprovalNotesWhoTypedIntoItsOriginTerminal() async throws {
+        let typists = TerminalTypists(clock: ManualClock())
+        typists.typed(Self.term, by: .other("an agent"))
+        let rig = try await Rig(typists: typists, originTerminal: Self.term)
+        #expect(try await Self.askedProvenance(rig) == ", after typing from an agent")
+    }
+
+    @Test func noOriginTerminalMeansNoNote() async throws {
+        let typists = TerminalTypists(clock: ManualClock())
+        typists.typed(Self.term, by: .other("an agent"))
+        let rig = try await Rig(typists: typists, originTerminal: nil)
+        #expect(try await Self.askedProvenance(rig) == nil)
+    }
+
+    @Test func anOriginTerminalNobodyElseTypedIntoHasNoNote() async throws {
+        let typists = TerminalTypists(clock: ManualClock())
+        typists.typed(TerminalID(host: HostID(rawValue: "t"), local: "elsewhere"), by: .other("an agent"))
+        let rig = try await Rig(typists: typists, originTerminal: Self.term)
+        #expect(try await Self.askedProvenance(rig) == nil)
+    }
 }
 
 /// The daemon's own wiring (#490): approvals published through `StateStore` reach the person; the answer lets the
@@ -310,6 +354,31 @@ import PercolatorClient
         let answer = try await asked
         #expect(PersonGateTests.failure(answer) != nil)
         #expect(PersonGateTests.failure(answer) != .personDenied)
+        await stranger.close()
+        await person.close()
+        await daemon.stop()
+    }
+
+    /// Provenance (#491) reads the daemon's own terminal typists for the request's origin terminal.
+    @Test func aRealDaemonNotesWhoTypedIntoTheOriginTerminal() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        try await daemon.start()
+        let terminal = PersonGateTests.term
+        await daemon.enforcePersonGate(originTerminal: { _ in terminal })
+        daemon.terminals.typists.typed(terminal, by: .unverifiedLocal)
+        let (person, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .mac, personTicket: daemon.personTickets.issue())
+        let (stranger, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .cli)
+        async let asked = stranger.request(.pairingApprove(id: "nobody"))
+        let request = try #require(await PersonGateTests.nextApproval(person))
+        #expect(request.provenance == ", after typing from a program outside the Percolator app")
+        #expect(try await person.request(.personApprovalAnswer(PersonApprovalAnswerParams(id: request.id, allow: false))) == .accepted)
+        #expect(PersonGateTests.failure(try await asked) == .personDenied)
         await stranger.close()
         await person.close()
         await daemon.stop()

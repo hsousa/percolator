@@ -1,0 +1,1 @@
+INTERNAL: The daemon remembers who other than the person last typed into each terminal and can note it on person approvals (", after typing from …"); inactive until approvals know their origin terminal (#500). (#491)

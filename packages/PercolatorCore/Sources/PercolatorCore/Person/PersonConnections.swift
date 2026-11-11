@@ -17,6 +17,8 @@ actor PersonConnections {
         var approvals: PersonApprovals
         /// A device is paired (it can be asked, connected or not).
         var paired: @Sendable () async -> Bool
+        /// The typing provenance note for an asking connection (#491).
+        var provenance: (@Sendable (UUID) async -> String?)?
     }
 
     private let verifier: any PersonVerifier
@@ -27,10 +29,14 @@ actor PersonConnections {
         self.verifier = verifier
     }
 
-    /// Turns the person-only gate on: from now on unverified local clients ask the person through `approvals`.
-    func enforce(approvals: PersonApprovals, paired: @escaping @Sendable () async -> Bool) {
+    /// Turns the person-only gate on: from now on unverified local clients ask the person through `approvals`. An approval
+    /// carries `provenance`'s note for its asker (#491, `TerminalTypists.note`).
+    func enforce(
+        approvals: PersonApprovals, paired: @escaping @Sendable () async -> Bool,
+        provenance: (@Sendable (UUID) async -> String?)? = nil
+    ) {
         guard gate == nil else { return }
-        gate = Gate(approvals: approvals, paired: paired)
+        gate = Gate(approvals: approvals, paired: paired, provenance: provenance)
     }
 
     var isEnforcing: Bool { gate != nil }
@@ -108,7 +114,8 @@ actor PersonConnections {
     }
 
     private func ask(_ gate: Gate, summary: String, connection: UUID) async -> Admission {
-        let outcome = await gate.approvals.ask(summary: summary, origin: PersonOrigin.unknownLocal, asker: connection)
+        let provenance = await gate.provenance?(connection)
+        let outcome = await gate.approvals.ask(summary: summary, origin: PersonOrigin.unknownLocal, provenance: provenance, asker: connection)
         Self.logger.notice("person approval for connection \(connection.uuidString, privacy: .public): \(String(describing: outcome), privacy: .public)")
         let message: String
         switch outcome {

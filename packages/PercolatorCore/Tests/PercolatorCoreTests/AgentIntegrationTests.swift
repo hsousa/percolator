@@ -200,7 +200,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aTurnCutOffByARestartIsMarkedAndTheNextPromptResumes() async throws {
+    func aTurnCutOffByARestartIsContinuedByTheNextDaemonResumingItsConversation() async throws {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let first = try await setup.start()
@@ -213,17 +213,9 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         // `running` is published before the process spawns; wait until the fake has read the prompt so the turn is truly in flight.
         // initialize, get_settings, then the prompt.
         #expect(try await setup.fake.waitForStdin(count: 3).count == 3)
+        let claudeID = try #require(await first.manager.store.session(session.id)?.agents[0].conversationID)
         await client.close()
         await first.stop()
-
-        let second = try await setup.start()
-        defer { await second.stop() }
-        let (again, welcome) = try await DaemonClient.connect(socketPath: setup.paths.socket, clientKind: .test)
-        defer { Task { await again.close() } }
-        let restored = try #require(welcome.snapshot.sessions.first { $0.id == session.id })
-        #expect(restored.status == .stopped)
-        #expect(restored.agents[0].lastExit?.reason == .daemonRestart)
-        let claudeID = try #require(restored.agents[0].conversationID)
 
         // What Claude wrote before it was stopped.
         let transcript = setup.claudeHome.appending(path: "projects", directoryHint: .isDirectory)
@@ -232,18 +224,20 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)
 
-        let (snapshot, stream) = try await again.subscribe(agent: agent)
-        #expect(snapshot.conversation.pendingRequests.isEmpty)
-        #expect(snapshot.conversation.items.contains { if case let .user(message) = $0 { message.text == "Write a 400-word story about a lighthouse." } else { false } })
-
+        // The next daemon continues the cut turn on its own (#494), resuming the conversation.
         try setup.fake.enqueue(FakeLine.textTurn(reply: "Resumed"))
-        var streamed = stream.makeAsyncIterator()
-        #expect(try await again.request(.agentPrompt(AgentPromptParams(agentID: agent, text: "continue"))) == .accepted)
-        _ = await streamed.collect { if case .turnCompleted = $0 { true } else { false } }
-        #expect(setup.fake.launches().count == 2)
+        let second = try await setup.start()
+        defer { await second.stop() }
+        await second.continuationsSettledForTesting()
+        #expect(await TerminalProbe.eventually { setup.fake.launches().count == 2 })
         // The resume pair, wherever it sits (a daemon that finds percolator-mcp adds its flags after it).
         let last = try #require(setup.fake.launches().last)
         #expect(last.firstIndex(of: "--resume").map { last[$0 + 1] } == claudeID)
+        #expect(await TerminalProbe.eventually { await !second.agents.isInTurn(agent) })
+        let restored = try #require(await second.manager.store.session(session.id))
+        #expect(restored.agents[0].conversationID == claudeID)
+        let items = await second.agents.conversation(of: agent).items
+        #expect(items.contains { if case let .notice(notice) = $0 { notice.text == TurnContinuation.noticeText } else { false } })
     }
 
     @Test(.timeLimit(.minutes(1)))

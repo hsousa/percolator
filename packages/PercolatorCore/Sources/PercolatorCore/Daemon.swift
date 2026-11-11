@@ -148,6 +148,10 @@ public final class Daemon: Sendable {
     let attachmentStore: AttachmentStore
     private let attachmentSweeper = Mutex<Task<Void, Never>?>(nil)
     private let shutdownRequests: ShutdownRequests
+    /// "Restart when idle" (#494): the handler's, ended by `stop`.
+    private let drainer: DaemonDrainer
+    /// The start's continuation of turns the previous daemon cut short (#494); awaited by tests.
+    private let continuations = Mutex<Task<Void, Never>?>(nil)
     private enum Lifecycle { case fresh, started, stopped }
     /// fresh → started (`start()`) → stopped (`stop()`, also straight from fresh); `start()` runs only from fresh.
     /// `stop()` moves it to stopped first thing (a signal can land during a slow `start`): from then on `start` installs
@@ -305,8 +309,7 @@ public final class Daemon: Sendable {
         let browserMedia = await browser.media
         let portDiscovery = Self.makePorts(agents: agents, terminals: terminals)
         let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
-        await Self.installBrowserApprovals(
-            on: browser, store: store, paths: paths, ports: portDiscovery,
+        await Self.installBrowserApprovals(on: browser, store: store, paths: paths, ports: portDiscovery,
             notify: { [weak notifier] request in await notifier?.browserApprovalNotification(request: request) })
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
@@ -320,6 +323,7 @@ public final class Daemon: Sendable {
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
         self.shutdownRequests = shutdownRequests
+        self.drainer = handler.drainer
         self.toolTokens = toolTokens
         self.instanceLock = instanceLock
         self.registry = registry
@@ -784,6 +788,9 @@ public final class Daemon: Sendable {
             await remoteListener.start()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
             await probers.startAtLaunch()
+            // In the background, serving already: turns the previous daemon cut short go on, then the queues a drain held.
+            let manager = self.manager
+            try unlessStopped { continuations.withLock { $0 = Task { await manager.continueInterruptedTurns() } } }
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
             await stop()
@@ -873,6 +880,8 @@ public final class Daemon: Sendable {
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
         // Before terminals stop: their exit notices must not end hand-offs (that would remove the terminals from disk).
+        // Before the manager stops: a drain under way ends, its held queues stored to load running after a restart.
+        await drainer.takeOver()
         await manager.beginShutdown()
         // Before the server drains: no new remote connection arrives, live ones close and the ports are freed.
         await remoteListener.stop()
@@ -911,6 +920,8 @@ public final class Daemon: Sendable {
 
     #if DEBUG
     func setStartHookForTesting(_ hook: (@Sendable (StartStep) async -> Void)?) { startHook.withLock { $0 = hook } }
+    /// Waits for the start's continuations (#494) to have run.
+    func continuationsSettledForTesting() async { await continuations.withLock { $0 }?.value }
     /// Which of the heartbeat, conversation sweep and attachment sweep tasks are installed.
     var timersForTesting: [String] {
         var names: [String] = []

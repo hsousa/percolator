@@ -162,6 +162,9 @@ public enum Request: Sendable, Equatable {
     case invitationCancel(id: String)
     /// `daemon.shutdown`: stop (or restart) the daemon; local connections only; answered `.accepted`. Added in 36.
     case daemonShutdown(DaemonShutdownParams)
+    /// `daemon.cancelDrain`: give up a restart/quit waiting for idle agents (`DaemonShutdownParams.whenIdle`); local
+    /// connections only; answered `.accepted` (also when no drain runs). Added in 89 (#494).
+    case daemonCancelDrain
     /// `host.checkAccess`: re-probe whether the daemon has Full Disk Access; answered `.hostAccess`. Added in 44 (#243).
     case hostCheckAccess
     /// `providers.check`: capture the login-shell environment now and re-probe every provider; answered `.providers`
@@ -323,6 +326,7 @@ public enum Request: Sendable, Equatable {
         case .invitationCreate: "invitation.create"
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
+        case .daemonCancelDrain: "daemon.cancelDrain"
         case .hostCheckAccess: "host.checkAccess"
         case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
@@ -475,7 +479,8 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
-        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .providersCheck, .slotsSubscribe, .slotsUnsubscribe: break
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .providersCheck, .slotsSubscribe, .slotsUnsubscribe,
+            .daemonCancelDrain: break
         }
     }
 
@@ -593,6 +598,7 @@ public enum Request: Sendable, Equatable {
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
         case "providers.check": .providersCheck
+        case "daemon.cancelDrain": .daemonCancelDrain
         case "host.setSetting": .hostSetSetting(try container.decode(HostSettingParams.self, forKey: key))
         case "simulator.list": .simulatorList(try container.decode(SessionTarget.self, forKey: key))
         case "simulator.boot": .simulatorBoot(try container.decode(SimulatorDeviceParams.self, forKey: key))
@@ -897,6 +903,9 @@ public enum Event: Sendable, Equatable {
     case invitationResult(InvitationResult)
     /// A requested shutdown is about to run (`daemon.shutdown`). Carries no state; local connections only. Added in 36.
     case daemonStopping(DaemonStopping)
+    /// The drain (`Snapshot.drain`) started, changed or ended (`drain` nil). Carries state: a client replaces its
+    /// `Snapshot.drain` with it. Every connection gets it. Added in 89 (#494).
+    case daemonDrain(DaemonDrainEvent)
     /// The host's Full Disk Access state, pushed when it changes (the daemon re-probes on `host.checkAccess` and on every hello). Carries no state. Added in 44 (#243).
     case hostAccessUpdated(HostAccess)
     /// The host's settings (`Snapshot.hostSettings`), pushed whenever they change (a `host.setSetting`, or a re-resolve on a non-tool hello). Carries
@@ -940,6 +949,7 @@ public enum Event: Sendable, Equatable {
         case .remoteStatusUpdated: "remote.status"
         case .invitationResult: "invitation.result"
         case .daemonStopping: "daemon.stopping"
+        case .daemonDrain: "daemon.drain"
         case .hostAccessUpdated: "host.access"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
@@ -973,6 +983,7 @@ public enum Event: Sendable, Equatable {
         case .remoteStatusUpdated(let status): try container.encode(status, forKey: key)
         case .invitationResult(let result): try container.encode(result, forKey: key)
         case .daemonStopping(let notice): try container.encode(notice, forKey: key)
+        case .daemonDrain(let event): try container.encode(event, forKey: key)
         case .hostAccessUpdated(let access): try container.encode(access, forKey: key)
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         case .browserTabState(let state): try container.encode(state, forKey: key)
@@ -1005,6 +1016,7 @@ public enum Event: Sendable, Equatable {
         case "remote.status": .remoteStatusUpdated(try container.decode(RemoteStatus.self, forKey: key))
         case "invitation.result": .invitationResult(try container.decode(InvitationResult.self, forKey: key))
         case "daemon.stopping": .daemonStopping(try container.decode(DaemonStopping.self, forKey: key))
+        case "daemon.drain": .daemonDrain(try container.decode(DaemonDrainEvent.self, forKey: key))
         case "host.access": .hostAccessUpdated(try container.decode(HostAccess.self, forKey: key))
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))

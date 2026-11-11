@@ -180,13 +180,19 @@ func withDeadline<T>(
 final class ScriptedConnector: DaemonConnecting, Sendable {
     private let queue = Mutex<[Result<ScriptedLink, any Error>]>([])
     private let attemptCount = Mutex(0)
+    private let flags = Mutex<[Bool]>([])
 
     var attempts: Int { attemptCount.withLock { $0 } }
+    /// Each attempt's `restartWhenIdle` (#494), in order.
+    var restartWhenIdleFlags: [Bool] { flags.withLock { $0 } }
     func enqueue(_ link: ScriptedLink) { queue.withLock { $0.append(.success(link)) } }
     func enqueue(failure error: any Error) { queue.withLock { $0.append(.failure(error)) } }
 
-    func connect() async throws -> any DaemonLink {
+    func connect() async throws -> any DaemonLink { try await connect(restartWhenIdle: false) }
+
+    func connect(restartWhenIdle: Bool) async throws -> any DaemonLink {
         attemptCount.withLock { $0 += 1 }
+        flags.withLock { $0.append(restartWhenIdle) }
         let next = queue.withLock { $0.isEmpty ? nil : $0.removeFirst() }
         guard let next else {
             try await Task.sleep(for: .seconds(3600))

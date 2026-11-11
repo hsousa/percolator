@@ -11,19 +11,19 @@ import Testing
         "This app is Percolator 1.2 (34) (protocol 26); the daemon is 1.1 (protocol 25). Replace it to continue."
     static let nothingRunning = "Nothing is running in the daemon."
     static let unknownCounts = "This daemon can't report what's running. Any terminals and agents stop: terminals "
-        + "restart with a new shell and agents lose the turn in progress."
+        + "restart with a new shell and running agent turns are continued once it is back."
 
     private func model(
         connection: DaemonStore.Connection = .versionMismatch, details: VersionMismatch? = older, message: String = "differs",
         mismatch: Bool = true, awaitingReplace: Bool = false, mismatchPersists: Bool = false, isReplacing: Bool = false,
         isStartingDaemon: Bool = false, startFailed: Bool = false,
-        launchState: DaemonLauncher.State? = .enabled, canReplace: Bool = true
+        launchState: DaemonLauncher.State? = .enabled, canReplace: Bool = true, appProtocol: Int = 26
     ) -> ConnectionBannerModel {
         ConnectionBannerModel(
             connection: connection, mismatch: mismatch ? MismatchInfo(message: message, details: details) : nil,
             awaitingReplace: awaitingReplace, mismatchPersists: mismatchPersists, isReplacing: isReplacing,
             isStartingDaemon: isStartingDaemon, startFailed: startFailed, launchState: launchState,
-            canReplace: canReplace, app: Self.app, appProtocol: 26
+            canReplace: canReplace, app: Self.app, appProtocol: appProtocol
         )
     }
 
@@ -172,7 +172,7 @@ import Testing
 
     // MARK: Confirmation text
 
-    static let stops = " Replacing the daemon stops them: terminals restart with a new shell and agents lose the turn in progress."
+    static let stops = " Replacing the daemon stops them: terminals restart with a new shell and running agent turns are continued once it is back."
 
     @Test(arguments: [
         (0, 0, nothingRunning),
@@ -234,5 +234,40 @@ import Testing
     @Test func aMismatchOrRegistrationProblemWinsOverAStart() {
         #expect(model(awaitingReplace: true, isStartingDaemon: true).action == .replace)
         #expect(model(connection: .stopped, mismatch: false, isStartingDaemon: true, launchState: .requiresApproval).action == .openSettings)
+    }
+
+    // MARK: Restart when idle (#494)
+
+    static let draining = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"))])
+    static let drains = DaemonDrain.firstProtocol
+
+    @Test func aDaemonWaitingForIdleAgentsSaysWhatItWaitsForAndOffersRestartNow() {
+        let details = VersionMismatch(daemonVersion: "1.1", protocolVersion: Self.drains, runningTerminals: 1, busyAgents: 1, drain: Self.draining)
+        let banner = model(details: details, awaitingReplace: true, appProtocol: Self.drains + 1)
+        #expect(banner.message == "Restarting the daemon once agents are idle: waiting for 1 turn.")
+        #expect(banner.showsSpinner)
+        #expect(banner.action == .restartNow)
+        #expect(banner.confirmationMessage?.hasPrefix("1 terminal and 1 agent are running.") == true)
+        #expect(!banner.offersRestartWhenIdle)
+        // Nothing to offer without a replacer, or once it's idle (the daemon stops by itself).
+        #expect(model(details: details, canReplace: false, appProtocol: Self.drains + 1).action == nil)
+        var idle = details
+        idle.drain = DaemonDrain(action: .restart, blockers: [])
+        let stopping = model(details: idle, appProtocol: Self.drains + 1)
+        #expect(stopping.message == "Restarting the daemon…")
+        #expect(stopping.action == nil)
+        #expect(model(details: details, isReplacing: true, appProtocol: Self.drains + 1).message == "Replacing the daemon…")
+    }
+
+    @Test func anOlderDaemonThatDrainsOffersRestartWhenIdleBesideReplace() {
+        let details = VersionMismatch(daemonVersion: "1.1", protocolVersion: Self.drains, runningTerminals: 2, busyAgents: 0)
+        let banner = model(details: details, awaitingReplace: true, appProtocol: Self.drains + 1)
+        #expect(banner.action == .replace)
+        #expect(banner.offersRestartWhenIdle)
+        // Not a daemon that predates drains, a newer one, a persisting mismatch or without a replacer.
+        #expect(!model(awaitingReplace: true, appProtocol: Self.drains + 1).offersRestartWhenIdle)
+        #expect(!model(details: details, awaitingReplace: true, appProtocol: Self.drains).offersRestartWhenIdle)
+        #expect(!model(details: details, mismatchPersists: true, appProtocol: Self.drains + 1).offersRestartWhenIdle)
+        #expect(!model(details: details, awaitingReplace: true, canReplace: false, appProtocol: Self.drains + 1).offersRestartWhenIdle)
     }
 }

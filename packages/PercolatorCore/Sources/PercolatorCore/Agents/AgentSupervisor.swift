@@ -49,6 +49,8 @@ actor AgentSupervisor {
     /// Per agent: its queued prompts, loaded from `PromptQueueLog` on first use and kept through eviction (see `AgentSupervisor+Queue`;
     /// internal only because an extension in another file can't reach a private property).
     var queues: [AgentID: PromptQueue] = [:]
+    /// A drain held the queues for its restart (#494): every later write keeps them loading as stored.
+    var holdsQueuesForRestart = false
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
     var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?
     /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending
@@ -1600,5 +1602,31 @@ extension AgentSupervisor {
     func discardForkCopies(_ forkedAgent: AgentID, in session: Session) async {
         turnLog(for: session)?.remove(forkedAgent)
         await discardForkAttachments(forkedAgent, project: session.projectID)
+    }
+}
+
+/// "Restart when idle" (#494): what a drain waits for, and how a continuation is worded.
+extension AgentSupervisor {
+    /// What a drain still waits for among `sessions`' agents, in session then agent order: turns actively running
+    /// (`AgentRunner.drainBlocker`), then each running task of the agent's book (background commands and sub-agents outlive
+    /// the turn). Agents handed off to a terminal never block (they restart with the terminals).
+    func drainBlockers(in sessions: [Session]) async -> [DrainBlocker] {
+        var blockers: [DrainBlocker] = []
+        for session in sessions where session.status != .archived {
+            for agent in session.agents where mirrors[agent.id] == nil {
+                if let kind = await runners[agent.id]?.drainBlocker {
+                    blockers.append(DrainBlocker(kind: kind, sessionID: session.id, agentID: agent.id))
+                }
+                for task in books[agent.id]?.tasks ?? [] where task.isRunning {
+                    blockers.append(DrainBlocker(kind: .task, sessionID: session.id, agentID: agent.id, title: task.title))
+                }
+            }
+        }
+        return blockers
+    }
+
+    /// `body` as `agent`'s provider words a continuation; nil when its provider isn't registered.
+    func continuationPrompt(_ body: String, for agent: Agent) -> String? {
+        provider(for: agent)?.continuationPrompt(body)
     }
 }

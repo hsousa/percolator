@@ -156,7 +156,7 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
         var terminated = 0
         var exitCodes: [Int32] = []
         var parent: pid_t = 501
-        var answer = true
+        var answer: DaemonActionPrompt.Choice = .whenIdle
     }
 
     private func model(_ connector: any DaemonConnecting, recorder: Recorder, sleep: ManualSleep) -> MenuBarHelperModel {
@@ -186,7 +186,7 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
     @Test(arguments: [DaemonActionPrompt.Action.restart, .quit])
     func eachActionAsksFirstAndCancellingSendsNothing(action: DaemonActionPrompt.Action) async {
         let recorder = Recorder()
-        recorder.answer = false
+        recorder.answer = .cancel
         let (model, link) = await connected(recorder)
         #expect(model.isConnected)
         if action == .restart { await model.restartDaemon() } else { await model.quitDaemon() }
@@ -197,13 +197,19 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
         await model.store.stop()
     }
 
-    @Test(arguments: [(DaemonActionPrompt.Action.restart, true), (.quit, false)])
-    func aConfirmedActionSendsTheRequest(action: DaemonActionPrompt.Action, restart: Bool) async {
+    @Test(arguments: [
+        (DaemonActionPrompt.Action.restart, DaemonActionPrompt.Choice.whenIdle, true), (.quit, .whenIdle, false),
+        (.restart, .now, true), (.quit, .now, false),
+    ])
+    func aConfirmedActionSendsTheRequest(action: DaemonActionPrompt.Action, choice: DaemonActionPrompt.Choice, restart: Bool) async {
         let recorder = Recorder()
+        recorder.answer = choice
         let (model, link) = await connected(recorder)
         if action == .restart { await model.restartDaemon() } else { await model.quitDaemon() }
         #expect(recorder.prompts.map(\.action) == [action])
-        #expect(link.shutdowns == [.daemonShutdown(DaemonShutdownParams(restart: restart))])
+        // The default waits for idle agents (#494); "now" stops at once.
+        let whenIdle: Bool? = choice == .whenIdle ? true : nil
+        #expect(link.shutdowns == [.daemonShutdown(DaemonShutdownParams(restart: restart, whenIdle: whenIdle))])
         #expect(recorder.failures.isEmpty)
         await model.store.stop()
     }
@@ -228,7 +234,7 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
         let model = MenuBarHelperModel(
             store: DaemonStore(connector: connector, backoff: Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))),
             effects: MenuBarHelperModel.Effects(
-                confirm: { _ in true }, showFailure: { _ in }, terminate: { _ in }, parentPID: { 501 },
+                confirm: { _ in .whenIdle }, showFailure: { _ in }, terminate: { _ in }, parentPID: { 501 },
                 sleep: ManualSleep().sleeper)
         )
         model.start()
@@ -398,7 +404,7 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
         MenuBarHelperModel(
             store: DaemonStore(connector: ShutdownConnector(link: ShutdownLink())),
             effects: MenuBarHelperModel.Effects(
-                confirm: { _ in true }, showFailure: { recorder.failures.append($0) }, terminate: { _ in },
+                confirm: { _ in .whenIdle }, showFailure: { recorder.failures.append($0) }, terminate: { _ in },
                 parentPID: { 501 }, sleep: ManualSleep().sleeper
             ),
             slots: SlotQueue(source: { source })

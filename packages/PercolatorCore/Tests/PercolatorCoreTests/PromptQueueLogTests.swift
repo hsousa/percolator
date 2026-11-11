@@ -26,6 +26,33 @@ import PercolatorProtocol
         #expect(read.paused)
     }
 
+    @Test func aQueueADrainHeldReadsBackAsStoredUntilTheNextWrite() throws {
+        let (temp, log) = try make()
+        defer { temp.remove() }
+        try log.write(Self.queue(), for: Self.agent, resume: true)
+        #expect(log.read(Self.agent) == Self.queue())
+        // A queue held paused stays paused.
+        try log.write(Self.queue(paused: true), for: Self.agent, resume: true)
+        #expect(log.read(Self.agent).paused)
+        // Any later write drops the flag.
+        try log.write(Self.queue(), for: Self.agent)
+        #expect(log.read(Self.agent).paused)
+    }
+
+    @Test(arguments: [#""yes""#, "1", "false", "null"])
+    func aResumeFlagThatIsNotTrueLoadsPaused(flag: String) throws {
+        let (temp, log) = try make()
+        defer { temp.remove() }
+        try log.write(Self.queue(), for: Self.agent)
+        let url = try #require(log.url(for: Self.agent))
+        var text = try String(contentsOf: url, encoding: .utf8)
+        text.removeLast(text.hasSuffix("}\n") ? 2 : 1)
+        try (text + #","resume":\#(flag)}"#).write(to: url, atomically: true, encoding: .utf8)
+        let read = log.read(Self.agent)
+        #expect(read.items == Self.queue().items)
+        #expect(read.paused)
+    }
+
     @Test func attachmentsSurviveAWriteAndRead() throws {
         let (temp, log) = try make()
         defer { temp.remove() }

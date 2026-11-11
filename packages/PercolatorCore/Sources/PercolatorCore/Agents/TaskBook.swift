@@ -32,6 +32,8 @@ final class TaskBook: Sendable {
     private let log: TaskLog?
     private let state: Mutex<State>
     private let writeLock = Mutex<Void>(())
+    /// The tasks the log still had running at load: the previous daemon (or agent) died with them (#494 names them).
+    let stoppedAtLoad: [AgentTask]
 
     /// Loads the agent's log (if any). A task still `running` there lost its process with the daemon or the agent, so it is
     /// `stopped` as of `now`, and that is written back.
@@ -41,6 +43,7 @@ final class TaskBook: Sendable {
         let loaded = log?.read(agent) ?? []
         var entries = loaded
         let stamp = Self.whole(now)
+        stoppedAtLoad = loaded.map(\.task).filter(\.isRunning)
         for index in entries.indices where entries[index].task.isRunning {
             entries[index].task.status = .stopped
             entries[index].task.endedAt = stamp

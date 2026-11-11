@@ -71,6 +71,8 @@ public actor StateStore {
     public private(set) var fullDiskAccess: Bool?
     /// The host's settings (`HostSettingsService`); nil when this daemon runs none (tests).
     public private(set) var hostSettings: HostSettings?
+    /// The restart/quit waiting for idle agents (`DaemonDrainer`, #494); live, never persisted.
+    public private(set) var drain: DaemonDrain?
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
     /// The stored sidebar layout (`sidebar.json`, #304): manual order and sort modes, normalised but never sorted.
@@ -285,7 +287,7 @@ public actor StateStore {
             projects: projects, sessions: sessionsByID.values.sorted(by: Self.createdFirst), accounts: accounts,
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, sidebar: sidebar,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
-            fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings
+            fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain
         )
     }
 
@@ -731,6 +733,13 @@ public actor StateStore {
         guard value != hostSettings else { return }
         hostSettings = value
         hub.publish(.hostSettingsUpdated(value))
+    }
+
+    /// Records the drain (nil: none) and publishes `daemon.drain`, only when it changed.
+    func setDrain(_ value: DaemonDrain?) {
+        guard value != drain else { return }
+        drain = value
+        hub.publish(.daemonDrain(DaemonDrainEvent(drain: value)))
     }
 
     /// Replaces the provider list and publishes it (`providers`), only when it changed.

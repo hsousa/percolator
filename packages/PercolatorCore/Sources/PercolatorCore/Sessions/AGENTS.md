@@ -44,6 +44,11 @@
 - `agent.queueSendNow`: during a turn it interrupts and arms the prompt id (`sendNowArmed`); the turn's end starts it whatever the outcome, if still queued. Prompt beside a queue waits for the guard (`claimForPrompt`) instead of `sessionBusy`. `/clear` and restart account switch drop the queue.
 - Prompt validation (before guard): >`AttachmentLimits.maxPerPrompt`, number <1/repeated, or blank text without attachments -> `invalidRequest`; under the guard `checkAttachments` (`attachmentNotFound`). `markSent` runs in `AgentSupervisor.startTurn` after every refusal (`../Agents/Attachments/AGENTS.md`). A queued head with a vanished attachment fails dispatch, pauses, publishes a warning `AgentNotice`.
 
+## Restart when idle (#494, ADR 0006; `+Drain`, `Server/DaemonDrainer`)
+- Blockers (1 s poll): running turn without pending request, housekeeping turn, running task, session with a held guard; never hand-offs/terminals. No timeout.
+- `draining`: new turns queue; any new turn-start path must check it. Idle or any stop (`takeOver`) -> `holdQueuesForRestart` (`resume:true`).
+- Continuation (`ContinuationRules`): `TurnKind.continuation` after serving, then held queues. Once: mark `<project dir>/continuing/<agent>`, cleared on settle; found at start = skip.
+
 ## Browser tabs
 - `Session.browserTabs` daemon-owned (`BrowserTabs` rules; one save, one `session.upserted`). Live fields (`loading`, `canGoBack/Forward`, `contextID`, `viewport`, `agentActive`) memory only: `save` strips (`withoutLive`), only `setBrowserLive` sets them (publishes `browser.tabState`, no `upserted`). `contextID` stripped for remote/tool connections. Writer: `BrowserService` (`../Browser/AGENTS.md`).
 - Gate (`DaemonServer+Browser`): `browser.*` must name a `BrowserTarget` (else `invalidRequest`); remote needs `sub session:<owner>` (`notSubscribed`).

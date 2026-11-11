@@ -5,9 +5,11 @@ import Testing
 @testable import PercolatorUI
 
 private let restartStops =
-    " Restarting the daemon stops them: terminals restart with a new shell and agents lose the turn in progress."
+    " Restarting the daemon stops them: terminals restart with a new shell and running agent turns are continued once it is back."
+    + " Restart When Idle waits for running turns and background tasks to finish; prompts sent meanwhile are sent after the restart."
 private let quitStops =
-    " Quitting the daemon stops them: terminals restart with a new shell when it starts again and agents lose the turn in progress."
+    " Quitting the daemon stops them: terminals restart with a new shell when it starts again and running agent turns are continued then."
+    + " Quit When Idle waits for running turns and background tasks to finish."
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct DaemonActionPromptTests {
     static let host = HostID(rawValue: "h")
@@ -43,8 +45,28 @@ private let quitStops =
         let prompt = DaemonActionPrompt(action: .restart, sessions: [], connection: Self.connected, mismatch: nil)
         #expect(prompt.title == "Restart the daemon?")
         #expect(prompt.confirmTitle == "Restart")
+        #expect(prompt.nowTitle == nil)
         #expect(prompt.cancelTitle == "Cancel")
         #expect(prompt.message == "Nothing is running in the daemon. Percolator reconnects once it is back.")
+    }
+
+    @Test func returnCancelsWhileTerminalsMayRun() {
+        #expect(DaemonActionPrompt(action: .quit, work: LiveWork(runningTerminals: 1, busyAgents: 0)).returnCancels)
+        #expect(DaemonActionPrompt(action: .restart, work: nil).returnCancels)
+        #expect(!DaemonActionPrompt(action: .restart, work: LiveWork(runningTerminals: 0, busyAgents: 2)).returnCancels)
+        #expect(!DaemonActionPrompt(action: .quit, work: LiveWork(runningTerminals: 0, busyAgents: 0)).returnCancels)
+    }
+
+    @Test(arguments: [Optional(LiveWork(runningTerminals: 0, busyAgents: 1)), Optional(LiveWork(runningTerminals: 1, busyAgents: 0)), nil])
+    func workThatMayRunOffersWhenIdleFirstAndNowBeside(work: LiveWork?) {
+        let restart = DaemonActionPrompt(action: .restart, work: work)
+        #expect(restart.confirmTitle == "Restart When Idle")
+        #expect(restart.nowTitle == "Restart Now")
+        #expect(restart.nowIdentifier == "restart-daemon-confirm-now")
+        let quit = DaemonActionPrompt(action: .quit, work: work)
+        #expect(quit.confirmTitle == "Quit When Idle")
+        #expect(quit.nowTitle == "Quit Now")
+        #expect(quit.nowIdentifier == "quit-daemon-confirm-now")
     }
 
     @Test(arguments: [

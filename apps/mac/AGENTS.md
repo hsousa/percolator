@@ -35,8 +35,9 @@ XcodeGen: edit `project.yml`, never generated `Percolator.xcodeproj`/`Info.plist
 - `HostStateView` replaces content for `replacesContent` states except while reconnecting with shown page/pane content.
 
 ## Feature invariants
-- Menu bar helper (#110): separate process, own `DaemonStore`; confirmations via modal `NSAlert`; quit/restart only via `daemon.shutdown`, never `launchctl`. No UI test: verify by hand.
+- Menu bar helper (#110): separate process, own `DaemonStore`; confirmations via modal `NSAlert` (default = when idle, #494); quit/restart only via `daemon.shutdown`, never `launchctl`. No UI test: verify by hand.
 - Person ticket (#489): `PersonTicketFetcher` (Shared) only after the socket connects (a MachService message launches a stopped daemon); app only if `LaunchOptions.fetchesPersonTicket`, helper unless `PERCOLATOR_HOME`.
+- Drain (#494): `ConnectionBanner` = mismatch drain (`replace-daemon-now-button`), `restart-when-idle-button`, connected `DaemonDrainBanner` (`daemon-drain-*`).
 - Start daemon: `launchctl kickstart` without `-k`, retried 1 s x15; registration problem/mismatch beat generic messages.
 - Remove Project: `sessionBusy` re-asks with `afterBusy: true`; `StoreMembership` changes clean other windows' state.
 - `ProviderAvailability.composerBlock` (RAW providers: Client AGENTS.md); `AgentTab` always passes `onFork` (surface gates). New Session always sends explicit provider+account.

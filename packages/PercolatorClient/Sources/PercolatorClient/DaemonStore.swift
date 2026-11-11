@@ -56,6 +56,9 @@ public final class DaemonStore {
     public private(set) var fullDiskAccess: Bool?
     /// Build queue and Session naming (#212): Welcome, then `host.settings`; nil until connected or from an older daemon.
     public private(set) var hostSettings: HostSettings?
+    /// The restart/quit the connected daemon waits to make once its agents are idle (#494): Welcome, then `daemon.drain`.
+    /// Under a version mismatch see `mismatch?.drain`.
+    public private(set) var drain: DaemonDrain?
     /// The models each provider offers on this host; a provider is missing until known. Each `modelCatalog` event
     /// replaces only its provider's list (#220).
     public private(set) var modelCatalogs: [ProviderID: [ModelInfo]] = [:]
@@ -207,6 +210,15 @@ public final class DaemonStore {
     /// Loops started so far (each `run` is numbered by it).
     @ObservationIgnored private(set) var loopsStarted = 0
     @ObservationIgnored private var mismatchHookRan = false
+    /// This streak's hellos ask the mismatched daemon to restart once idle (#494, ADR 0006). Cleared on the next
+    /// connection and by `stop()`.
+    @ObservationIgnored private var asksRestartWhenIdle = false
+    /// This streak's answers carried a drain: hellos stop asking (only `requestRestartWhenIdle()` asks again).
+    @ObservationIgnored private var drainSeen = false
+    /// How often a mismatched daemon that drains is asked again (its answer carries the progress).
+    static let drainPollInterval: Duration = .seconds(1)
+    /// The protocol this app speaks, for the drain policy (tests stand in a newer app).
+    @ObservationIgnored var appProtocol = ProtocolVersion.current
 
     public init(
         connector: any DaemonConnecting,
@@ -333,6 +345,8 @@ public final class DaemonStore {
         mismatch = nil
         awaitingReplace = false
         mismatchHookRan = false
+        asksRestartWhenIdle = false
+        drainSeen = false
         blockingError = nil
         let current = link
         link = nil
@@ -355,7 +369,7 @@ public final class DaemonStore {
         while !Task.isCancelled {
             if connection != .versionMismatch { connection = attempt == 0 ? .connecting : .reconnecting(attempt: attempt) }
             do {
-                let link = try await connector.connect()
+                let link = try await connector.connect(restartWhenIdle: asksRestartWhenIdle && !drainSeen)
                 guard !Task.isCancelled else {
                     await link.close()
                     return
@@ -395,20 +409,13 @@ public final class DaemonStore {
                 guard !Task.isCancelled else { return }
                 attempt += 1
                 connection = .versionMismatch
-                let info = MismatchInfo(message: error.message, details: error.mismatch)
-                mismatch = info
-                // Replacing the daemon kills its terminals and agents: asked once per streak, never on a loop. Without a
-                // hook (a remote host) there is nothing to ask and neither flag is set.
-                if let onVersionMismatch {
-                    if mismatchHookRan {
-                        // A declined streak still waits for the person; only a replace that didn't take persists.
-                        if !awaitingReplace { mismatchPersists = true }
-                    } else {
-                        mismatchHookRan = true
-                        let replaced = await onVersionMismatch(info)
-                        guard !Task.isCancelled else { return }
-                        awaitingReplace = !replaced
-                    }
+                switch await handleMismatch(error) {
+                case .retryNow: continue
+                case .pollDrain:
+                    do { try await sleep(Self.drainPollInterval) } catch { return }
+                    continue
+                case .backOff: break
+                case .cancelled: return
                 }
             } catch let error as any PermanentConnectError {
                 guard !Task.isCancelled else { return }
@@ -422,6 +429,45 @@ public final class DaemonStore {
             }
             do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
         }
+    }
+
+    private enum MismatchStep { case retryNow, pollDrain, backOff, cancelled }
+
+    /// One mismatch of the run loop: records it, then follows a drain (#494), asks for one, or runs the replace hook.
+    private func handleMismatch(_ error: ProtocolError) async -> MismatchStep {
+        let info = MismatchInfo(message: error.message, details: error.mismatch)
+        mismatch = info
+        guard let onVersionMismatch else { return .backOff }
+        if let drain = info.drain, !drain.isIdle {
+            // The daemon waits for its agents: follow its progress, never replace it meanwhile. Asked once: later hellos
+            // only read progress, so a cancel from a same-version client sticks.
+            asksRestartWhenIdle = true
+            drainSeen = true
+            awaitingReplace = false
+            return .pollDrain
+        }
+        if drainSeen {
+            // Idle, or the drain ended (done or cancelled): the hook replaces the daemon from this copy (an idle one restarts
+            // its own job, which may run another copy's binary). Asked once per streak, as below.
+            asksRestartWhenIdle = true
+        }
+        if !asksRestartWhenIdle, DaemonReplacePolicy.mayRequestDrainAutomatically(info.details, appProtocol: appProtocol) {
+            // Nothing is lost waiting: ask at once. A daemon that can't drain answers without `drain` and gets the hook.
+            asksRestartWhenIdle = true
+            return .retryNow
+        }
+        // Replacing the daemon kills its terminals and agents: asked once per streak, never on a loop. Without a hook (a
+        // remote host) there is nothing to ask and neither flag is set.
+        if mismatchHookRan {
+            // A declined streak still waits for the person; only a replace that didn't take persists.
+            if !awaitingReplace { mismatchPersists = true }
+        } else {
+            mismatchHookRan = true
+            let replaced = await onVersionMismatch(info)
+            guard !Task.isCancelled else { return .cancelled }
+            awaitingReplace = !replaced
+        }
+        return .backOff
     }
 
     /// The connect-time refresh, inline (its answer must land before the events that follow) but bounded: past
@@ -468,6 +514,7 @@ public final class DaemonStore {
         providers = welcome.snapshot.providers
         fullDiskAccess = welcome.snapshot.fullDiskAccess
         hostSettings = welcome.snapshot.hostSettings
+        drain = welcome.snapshot.drain
         modelCatalogs = welcome.snapshot.modelCatalogs
         slashCommandsByProvider = welcome.snapshot.slashCommands
         slashCommandDetailsByProvider = welcome.snapshot.slashCommandDetails
@@ -483,6 +530,8 @@ public final class DaemonStore {
         epoch = welcome.epoch
         connection = .connected(daemonVersion: welcome.daemonVersion)
         mismatchHookRan = false
+        asksRestartWhenIdle = false
+        drainSeen = false
         mismatchPersists = false
         mismatch = nil
         awaitingReplace = false
@@ -533,6 +582,7 @@ public final class DaemonStore {
             invitationResult = result
         case .hostAccessUpdated(let access): fullDiskAccess = access.fullDiskAccess
         case .hostSettingsUpdated(let settings): hostSettings = settings
+        case .daemonDrain(let event): drain = event.drain
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)
         case .layoutRevealed(let reveal): deliverLayoutReveal(reveal)
@@ -787,10 +837,25 @@ public final class DaemonStore {
     /// Asks this daemon to quit, or to restart (`daemon.shutdown`; local connections only, a remote host refuses it).
     /// The daemon answers before it stops; a quit then arrives as `daemon.stopping`, which ends this store's loop
     /// (`.stopped`).
-    public func shutdownDaemon(restart: Bool) async throws {
-        guard case .accepted = try await send(.daemonShutdown(DaemonShutdownParams(restart: restart))) else {
+    /// `whenIdle` (#494): the daemon first waits for its agents (`drain`), and `cancelDrain()` gives that up.
+    public func shutdownDaemon(restart: Bool, whenIdle: Bool = false) async throws {
+        let params = DaemonShutdownParams(restart: restart, whenIdle: whenIdle ? true : nil)
+        guard case .accepted = try await send(.daemonShutdown(params)) else {
             throw ClientError.unexpectedResponse
         }
+    }
+
+    /// Gives up the daemon's restart/quit waiting for idle agents (`daemon.cancelDrain`, #494); held prompts go on.
+    public func cancelDrain() async throws {
+        guard case .accepted = try await send(.daemonCancelDrain) else { throw ClientError.unexpectedResponse }
+    }
+
+    /// Under a version mismatch the person chose "restart when idle" (#494): this store's hellos ask the daemon for it
+    /// from now on, the next one at once.
+    public func requestRestartWhenIdle() async {
+        await stop()
+        asksRestartWhenIdle = true
+        start()
     }
 
     /// Opens an invitation (`invitation.create`), replacing any open one, and clears the last result. Throws the

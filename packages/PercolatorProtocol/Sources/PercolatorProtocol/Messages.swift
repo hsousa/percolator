@@ -20,10 +20,14 @@ public struct Hello: Codable, Hashable, Sendable {
     /// The single-use ticket from the XPC rendezvous that makes a local connection the person (`PersonTicket`). Added in
     /// 87 (#488, ADR 0005); one that isn't `PersonTicket.isValid` decodes as nil and is never encoded.
     public var personTicket: String?
+    /// Asks a daemon of ANOTHER protocol version to restart once its agents are idle (ADR 0006): honoured only on the
+    /// local socket from a non-tool client, answered with `VersionMismatch.drain`. Frozen like the rest of `Hello`;
+    /// a wrong-typed value reads as nil. Added in 89 (#494).
+    public var restartWhenIdle: Bool?
 
     public init(
         protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil,
-        invitation: InvitationProof? = nil, token: String? = nil, personTicket: String? = nil
+        invitation: InvitationProof? = nil, token: String? = nil, personTicket: String? = nil, restartWhenIdle: Bool? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
@@ -32,10 +36,11 @@ public struct Hello: Codable, Hashable, Sendable {
         self.invitation = invitation
         self.token = token
         self.personTicket = personTicket
+        self.restartWhenIdle = restartWhenIdle
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, clientKind, transport, deviceName, invitation, token, personTicket
+        case protocolVersion, clientKind, transport, deviceName, invitation, token, personTicket, restartWhenIdle
     }
 
     public init(from decoder: any Decoder) throws {
@@ -48,6 +53,7 @@ public struct Hello: Codable, Hashable, Sendable {
         token = try container.decodeIfPresent(String.self, forKey: .token)
         let ticket = try? container.decodeIfPresent(String.self, forKey: .personTicket)
         personTicket = ticket.flatMap { PersonTicket.isValid($0) ? $0 : nil }
+        restartWhenIdle = (try? container.decodeIfPresent(Bool.self, forKey: .restartWhenIdle)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -59,6 +65,7 @@ public struct Hello: Codable, Hashable, Sendable {
         try container.encodeIfPresent(invitation, forKey: .invitation)
         try container.encodeIfPresent(token, forKey: .token)
         try container.encodeIfPresent(personTicket.flatMap { PersonTicket.isValid($0) ? $0 : nil }, forKey: .personTicket)
+        try container.encodeIfPresent(restartWhenIdle, forKey: .restartWhenIdle)
     }
 }
 
@@ -90,13 +97,16 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// The host's settings (`host.setSetting`); nil from a daemon that predates it, and when the field doesn't decode
     /// (a bad value never costs the whole welcome). Added in 65 (#212).
     public var hostSettings: HostSettings?
+    /// The daemon waiting for its agents to go idle before it restarts or quits; nil when none, from a daemon that
+    /// predates it, or when it doesn't decode. Live state, never persisted. Added in 89 (#494).
+    public var drain: DaemonDrain?
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
         providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], sidebar: SidebarLayout? = nil,
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
-        slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil
+        slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -111,11 +121,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.slashCommandDetails = slashCommandDetails
         self.fullDiskAccess = fullDiskAccess
         self.hostSettings = hostSettings
+        self.drain = drain
     }
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
-            hostSettings
+            hostSettings, drain
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -134,6 +145,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         slashCommandDetails = try container.decodeIfPresent([ProviderID: [SlashCommandDetail]].self, forKey: .slashCommandDetails) ?? [:]
         fullDiskAccess = try container.decodeIfPresent(Bool.self, forKey: .fullDiskAccess)
         hostSettings = (try? container.decodeIfPresent(HostSettings.self, forKey: .hostSettings)) ?? nil
+        drain = (try? container.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -151,6 +163,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         if !slashCommandDetails.isEmpty { try container.encode(slashCommandDetails, forKey: .slashCommandDetails) }
         try container.encodeIfPresent(fullDiskAccess, forKey: .fullDiskAccess)
         try container.encodeIfPresent(hostSettings, forKey: .hostSettings)
+        try container.encodeIfPresent(drain, forKey: .drain)
     }
 }
 
@@ -496,15 +509,21 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
     /// Local socket only; nil from a remote listener or an older daemon.
     public var runningTerminals: Int?
     public var busyAgents: Int?
+    /// The drain under way (`Hello.restartWhenIdle`, or one started otherwise); local socket only; nil when none or from
+    /// a daemon that predates it, and when it doesn't decode. Added in 89 (#494, ADR 0006).
+    public var drain: DaemonDrain?
 
-    public init(daemonVersion: String, protocolVersion: Int, runningTerminals: Int? = nil, busyAgents: Int? = nil) {
+    public init(
+        daemonVersion: String, protocolVersion: Int, runningTerminals: Int? = nil, busyAgents: Int? = nil, drain: DaemonDrain? = nil
+    ) {
         self.daemonVersion = daemonVersion
         self.protocolVersion = protocolVersion
         self.runningTerminals = runningTerminals
         self.busyAgents = busyAgents
+        self.drain = drain
     }
 
-    private enum CodingKeys: String, CodingKey { case daemonVersion, protocolVersion, runningTerminals, busyAgents }
+    private enum CodingKeys: String, CodingKey { case daemonVersion, protocolVersion, runningTerminals, busyAgents, drain }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -512,6 +531,7 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
         protocolVersion = try c.decode(Int.self, forKey: .protocolVersion)
         runningTerminals = Self.count(c, .runningTerminals)
         busyAgents = Self.count(c, .busyAgents)
+        drain = (try? c.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
     }
 
     /// A negative or wrong-typed count is unknown, not an error.

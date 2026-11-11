@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
@@ -9,6 +10,8 @@ struct ConnectionBanner: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirming = false
+    /// A refused Restart Now / Cancel Restart of a drain (#494).
+    @State private var drainError: String?
 
     private var model: ConnectionBannerModel {
         let store = app.local.store
@@ -21,14 +24,26 @@ struct ConnectionBanner: View {
         )
     }
 
+    /// The connected daemon waits for idle agents before it restarts or quits (#494).
+    private var connectedDrain: DaemonDrain? {
+        guard case .connected = app.local.store.connection else { return nil }
+        return app.local.store.drain
+    }
+
     var body: some View {
         let model = self.model
+        let drain = connectedDrain
         VStack(spacing: 0) {
             if let message = model.message {
                 banner(message, model: model)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+            if let drain {
+                drainBanner(drain)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: drain)
         // The whole model: the banner appearing, and what changes inside it (spinner, Replace, Open Settings,
         // Start Daemon).
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model)
@@ -43,9 +58,14 @@ struct ConnectionBanner: View {
         }
         // The daemon connected (replaced elsewhere) or a registration problem took over: nothing left to confirm.
         .onChange(of: model.action) { _, action in
-            if action != .replace { confirming = false }
+            if action != .replace, action != .restartNow { confirming = false }
         }
         .reportsPresentation("replace-daemon-confirm", isPresented: confirming)
+        .alert("The daemon didn't answer.", isPresented: Binding(get: { drainError != nil }, set: { if !$0 { drainError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(drainError ?? "")
+        }
     }
 
     private func banner(_ message: String, model: ConnectionBannerModel) -> some View {
@@ -57,11 +77,20 @@ struct ConnectionBanner: View {
             }
             Text(message)
             Spacer()
+            if model.offersRestartWhenIdle {
+                Button("Restart When Idle") { Task { await app.local.store.requestRestartWhenIdle() } }
+                    .help("Restart the daemon from this copy once its agents are idle. Running terminals restart.")
+                    .accessibilityIdentifier("restart-when-idle-button")
+            }
             switch model.action {
             case .replace?:
                 Button("Replace") { confirming = true }
                     .help("Restart the daemon from this copy. Running terminals and agents stop.")
                     .accessibilityIdentifier("replace-daemon-button")
+            case .restartNow?:
+                Button("Restart Now") { confirming = true }
+                    .help("Restart the daemon from this copy without waiting. Agents continue their turns after it.")
+                    .accessibilityIdentifier("replace-daemon-now-button")
             case .openSettings?:
                 Button("Open Settings") { app.launcher?.openLoginItemsSettings() }
             case .startDaemon?:
@@ -77,5 +106,33 @@ struct ConnectionBanner: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("connection-banner")
+    }
+
+    private func drainBanner(_ drain: DaemonDrain) -> some View {
+        let store = app.local.store
+        return DaemonDrainBanner(
+            drain: drain, sessions: store.sessionsByID,
+            onStopNow: { Task { await stopNow(drain) } },
+            onCancel: { Task { await cancelDrain() } }
+        )
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.m)
+        .background(.bar)
+    }
+
+    private func stopNow(_ drain: DaemonDrain) async {
+        do {
+            try await app.local.store.shutdownDaemon(restart: drain.action == .restart)
+        } catch {
+            drainError = ErrorMessage.text(for: error)
+        }
+    }
+
+    private func cancelDrain() async {
+        do {
+            try await app.local.store.cancelDrain()
+        } catch {
+            drainError = ErrorMessage.text(for: error)
+        }
     }
 }

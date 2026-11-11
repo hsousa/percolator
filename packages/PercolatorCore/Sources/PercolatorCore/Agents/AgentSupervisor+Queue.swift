@@ -25,7 +25,7 @@ extension AgentSupervisor {
         guard after != before else { return before }
         queues[agentID] = after
         do {
-            try queueLog(for: session)?.write(after, for: agentID)
+            try queueLog(for: session)?.write(after, for: agentID, resume: holdsQueuesForRestart)
         } catch {
             queueLogger.error("Couldn't store the queue of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
         }
@@ -130,6 +130,34 @@ extension AgentSupervisor {
     /// Pauses or resumes the agent's queue; an empty queue is never paused.
     func setQueuePaused(_ paused: Bool, agent agentID: AgentID, in session: Session) {
         mutateQueue(agentID, in: session) { queue in queue.paused = paused && !queue.isEmpty }
+    }
+
+    /// A drain (#494) is about to restart: every running queue (loaded, non-empty, not paused) of `sessions`' agents is
+    /// stored to load running in the next daemon, which sends it on. A failed write is logged (that queue loads paused).
+    func holdQueuesForRestart(in sessions: [Session]) {
+        holdsQueuesForRestart = true
+        for session in sessions where session.status != .archived {
+            for agent in session.agents {
+                guard let queue = queues[agent.id], !queue.isEmpty, !queue.paused else { continue }
+                do {
+                    try queueLog(for: session)?.write(queue, for: agent.id, resume: true)
+                } catch {
+                    queueLogger.error("Couldn't hold the queue of \(agent.id.description, privacy: .public): \(String(describing: error), privacy: .public)")
+                }
+            }
+        }
+    }
+
+    /// Agents of `sessions` whose queue, loaded from disk or memory, is running and non-empty (a drain held it, #494).
+    func runningQueues(in sessions: [Session]) -> [AgentID] {
+        var running: [AgentID] = []
+        for session in sessions where session.status != .archived {
+            for agent in session.agents {
+                let queue = queue(of: agent.id, in: session)
+                if !queue.isEmpty, !queue.paused { running.append(agent.id) }
+            }
+        }
+        return running
     }
 
     private static func notQueued(_ id: String) -> ProtocolError {

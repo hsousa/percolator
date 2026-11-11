@@ -29,6 +29,13 @@ extension DaemonLink {
 /// the wrong version.
 public protocol DaemonConnecting: Sendable {
     func connect() async throws -> any DaemonLink
+    /// `connect()` whose hello asks a daemon of another protocol version to restart once its agents are idle
+    /// (`Hello.restartWhenIdle`, #494). Only the local socket can ask; the default ignores the flag.
+    func connect(restartWhenIdle: Bool) async throws -> any DaemonLink
+}
+
+extension DaemonConnecting {
+    public func connect(restartWhenIdle: Bool) async throws -> any DaemonLink { try await connect() }
 }
 
 public struct DaemonClientLink: DaemonLink {
@@ -78,11 +85,15 @@ public struct SocketConnector: DaemonConnecting {
     }
 
     /// A socket path too long to dial throws `SocketPathTooLongError` (permanent); every other failure as thrown.
-    public func connect() async throws -> any DaemonLink {
+    public func connect() async throws -> any DaemonLink { try await connect(restartWhenIdle: false) }
+
+    public func connect(restartWhenIdle: Bool) async throws -> any DaemonLink {
         do {
             let connection = try await FramedConnection.connect(unixPath: socket.path)
             let ticket = await personTicket?()
-            let (client, welcome) = try await DaemonClient.connect(transport: connection, clientKind: clientKind, token: token, personTicket: ticket)
+            let (client, welcome) = try await DaemonClient.connect(
+                transport: connection, clientKind: clientKind, token: token, personTicket: ticket, restartWhenIdle: restartWhenIdle
+            )
             return DaemonClientLink(client: client, welcome: welcome)
         } catch FramedConnectionError.socketPathTooLong(let path, let bytes, let limit) {
             throw SocketPathTooLongError(path: path, bytes: bytes, limit: limit)

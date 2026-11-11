@@ -5,12 +5,15 @@ import PercolatorUI
 /// What `ConnectionBanner` shows for This Mac's connection: why the window may be stale or empty, and what the person
 /// can do about it. Pure: the banner renders it.
 struct ConnectionBannerModel: Equatable {
-    enum Action: Equatable { case replace, openSettings, startDaemon }
+    /// `restartNow`: replace a daemon that waits for idle agents (#494) anyway; confirmed like `replace`.
+    enum Action: Equatable { case replace, restartNow, openSettings, startDaemon }
     let message: String?
     let showsSpinner: Bool
     let action: Action?
     /// The confirmation alert's text (nil when there is no replace).
     let confirmationMessage: String?
+    /// Beside Replace: ask the older daemon to restart once its agents are idle (#494; it drains).
+    var offersRestartWhenIdle = false
 
     /// Connected: nothing to say. Then a registration problem (it explains the missing daemon, and a failed Replace
     /// lands there). A mismatch the person must decide (declined by the policy, or a replace that didn't take) names
@@ -43,6 +46,19 @@ struct ConnectionBannerModel: Equatable {
         case .enabled?, nil:
             break
         }
+        if case .versionMismatch = connection, let drain = mismatch?.drain {
+            // The daemon restarts itself once idle: say what it waits for; Restart Now replaces it anyway.
+            if isReplacing {
+                self.init(message: String(localized: "Replacing the daemon…"), showsSpinner: true, action: nil, confirmationMessage: nil)
+                return
+            }
+            let offersNow = canReplace && !drain.isIdle
+            self.init(
+                message: DaemonDrainMessage.summary(drain), showsSpinner: true, action: offersNow ? .restartNow : nil,
+                confirmationMessage: offersNow ? Self.confirmation(mismatch?.details) : nil
+            )
+            return
+        }
         if mismatchPersists || awaitingReplace {
             if isReplacing {
                 self.init(
@@ -59,6 +75,8 @@ struct ConnectionBannerModel: Equatable {
                 message: message, showsSpinner: false, action: canReplace ? .replace : nil,
                 confirmationMessage: canReplace ? Self.confirmation(mismatch?.details) : nil
             )
+            offersRestartWhenIdle = canReplace && !mismatchPersists
+                && DaemonReplacePolicy.canRequestDrain(mismatch?.details, appProtocol: appProtocol)
             return
         }
         if isStartingDaemon {

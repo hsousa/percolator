@@ -131,6 +131,7 @@ import Testing
         case .invitationCreate: "invitation.create"
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
+        case .daemonCancelDrain: "daemon.cancelDrain"
         case .hostCheckAccess: "host.checkAccess"
         case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
@@ -248,6 +249,7 @@ import Testing
         case .remoteStatusUpdated: "remote.status"
         case .invitationResult: "invitation.result"
         case .daemonStopping: "daemon.stopping"
+        case .daemonDrain: "daemon.drain"
         case .hostAccessUpdated: "host.access"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
@@ -392,6 +394,7 @@ import Testing
         86: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         87: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         88: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        89: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -438,6 +441,7 @@ import Testing
         86: ["mac", "ios", "cli", "test", "tool"],
         87: ["mac", "ios", "cli", "test", "tool"],
         88: ["mac", "ios", "cli", "test", "tool"],
+        89: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -481,6 +485,7 @@ import Testing
         86: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         87: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         88: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        89: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -587,6 +592,7 @@ import Testing
             .remoteConfigure(RemoteConfigureParams(enabled: true)), .remoteInterfaces,
             .invitationCreate, .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: true)),
+            .daemonCancelDrain,
             .hostCheckAccess,
             .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
@@ -713,6 +719,7 @@ import Testing
             .pairingResult(PairingResult(id: "p", outcome: .approved)), .devicesUpdated([]),
             .invitationResult(InvitationResult(id: "i", outcome: .paired)), .remoteStatusUpdated(RemoteStatus(enabled: false, listening: [], connections: 0)),
             .hostAccessUpdated(HostAccess(fullDiskAccess: true)), .daemonStopping(DaemonStopping(restart: false)),
+            .daemonDrain(DaemonDrainEvent(drain: DaemonDrain(action: .quit, blockers: []))),
             .hostSettingsUpdated(HostSettingsWireTests.sample),
             .browserTabState(BrowserTabState(sessionID: session.id, tab: BrowserTab(id: browserTab, url: ""))),
             .browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: browserTab, kind: .cursor(2))),
@@ -950,6 +957,10 @@ import Testing
              "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
              "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "previewTab", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
+        89: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
+             "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "previewTab", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -1064,6 +1075,8 @@ import Testing
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
         88: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
+        89: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping", "daemon.drain",
+             "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -1154,6 +1167,7 @@ import Testing
         86: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
         87: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
         88: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
+        89: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1228,6 +1242,7 @@ import Testing
         86: [96, 96, 96],
         87: [96, 96, 96],
         88: [96, 96, 96],
+        89: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1301,6 +1316,7 @@ import Testing
         86: ["expired": 1, "used": 2, "invalid": 3],
         87: ["expired": 1, "used": 2, "invalid": 3],
         88: ["expired": 1, "used": 2, "invalid": 3],
+        89: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1437,6 +1453,7 @@ import Testing
         86: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         87: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         88: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        89: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1551,5 +1568,6 @@ extension WireSurfaceTests {
         86: [64, 96, 96],
         87: [64, 96, 96],
         88: [64, 96, 96],
+        89: [64, 96, 96],
     ]
 }

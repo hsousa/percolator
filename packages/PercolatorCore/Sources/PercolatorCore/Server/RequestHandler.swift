@@ -65,6 +65,8 @@ public struct RequestHandler: RequestHandling {
     let hostSettings: HostSettingsService?
     /// Nil: no browser service (tests that build a bare handler): tab requests answer browserUnavailable.
     let browser: BrowserService?
+    /// "Restart when idle" (#494): refuses drains without a `shutdown` handler.
+    let drainer: DaemonDrainer
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -72,8 +74,13 @@ public struct RequestHandler: RequestHandling {
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
         simulators: SimulatorService? = nil, hostSettings: HostSettingsService? = nil, browser: BrowserService? = nil,
+        drainClock: any Clock<Duration> = ContinuousClock(),
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
     ) {
+        self.drainer = DaemonDrainer(
+            store: store, manager: manager, canStop: { shutdown?.isHandled ?? false },
+            stopDaemon: { restart in await shutdown?.stop(restart: restart, store: store) }, clock: drainClock
+        )
         self.manager = manager
         self.store = store
         self.agents = agents
@@ -241,8 +248,8 @@ public struct RequestHandler: RequestHandling {
                 return .providers(await agents.checkProviders())
             case .hostSetSetting(let params):
                 return try await setHostSetting(params)
-            case .daemonShutdown(let params):
-                return await requestShutdown(params)
+            case .daemonShutdown, .daemonCancelDrain:
+                return await daemonLifecycle(request)
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
                 .accountSetDefault:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
@@ -281,8 +288,12 @@ public struct RequestHandler: RequestHandling {
             guard hello.transport == ConnectionKind.localTransportName, hello.clientKind != .tool else {
                 return .failure(gate.mismatch(for: hello, live: nil))
             }
+            // Another version's app asks this daemon to restart once idle (ADR 0006): local, non-tool hellos only.
+            // One under way (maybe a quit) is left as it is.
+            if hello.restartWhenIdle == true, await !drainer.isDraining { await drainer.begin(.restart) }
             // Counted only on a mismatch: the person deciding whether to restart the daemon sees what would stop.
-            return .failure(gate.mismatch(for: hello, live: LiveWork.count(in: await store.welcomeState().snapshot)))
+            let snapshot = await store.welcomeState().snapshot
+            return .failure(gate.mismatch(for: hello, live: LiveWork.count(in: snapshot), drain: snapshot.drain))
         }
         // A tool's hello (`DaemonServer` filters its snapshot to its scope) touches no host state: no provider refresh, no probe.
         if hello.clientKind != .tool {
@@ -736,17 +747,32 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// `daemon.shutdown`. DaemonServer refuses it on a remote connection before it gets here.
+    /// `daemon.shutdown` and `daemon.cancelDrain` (#494). DaemonServer refuses both on a remote connection.
+    private func daemonLifecycle(_ request: Request) async -> Response {
+        switch request {
+        case .daemonShutdown(let params): return await requestShutdown(params)
+        case .daemonCancelDrain:
+            await drainer.cancel()
+            return .accepted
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a daemon request"))
+        }
+    }
+
+    /// With `whenIdle`, a drain (#494) that stops the daemon once its agents are idle; otherwise a stop now, which also
+    /// ends a drain under way (its held queues load running after a restart).
     private func requestShutdown(_ params: DaemonShutdownParams) async -> Response {
         let restart = params.restarts
-        guard let started = shutdown?.request(restart: restart) else {
+        guard let shutdown, shutdown.isHandled else {
             return .failure(ProtocolError(code: .invalidRequest, message: "This daemon can't be stopped by request"))
         }
-        // Only the request that started it is announced; the stop itself begins once the notice is published, after the coordinator's grace.
-        if started {
-            // The stop is released only after the notice is out, and always (defer), so it never stays unstarted.
-            defer { shutdown?.release() }
-            await store.publishNotice(.daemonStopping(DaemonStopping(restart: restart)))
+        if params.waitsForIdle {
+            // Nil only when a stop is already under way: nothing left to wait for.
+            await drainer.begin(restart ? .restart : .quit)
+            return .accepted
         }
+        await drainer.takeOver()
+        // The stop itself begins once the notice is published, after the coordinator's grace.
+        _ = await shutdown.stop(restart: restart, store: store)
         return .accepted
     }
 

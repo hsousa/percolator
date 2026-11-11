@@ -368,6 +368,7 @@ import PercolatorProtocol
             .invitationCreate,
             .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: false)),
+            .daemonCancelDrain,
             .hostCheckAccess,
             .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
@@ -424,7 +425,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 140
+    static let kindCount = 141
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -601,6 +602,7 @@ import PercolatorProtocol
         case .filesUnwatch: 137
         case .personApprovalAnswer: 138
         case .previewOpen: 139
+        case .daemonCancelDrain: 140
         }
     }
 }

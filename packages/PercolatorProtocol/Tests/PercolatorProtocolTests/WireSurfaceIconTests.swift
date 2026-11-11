@@ -524,6 +524,20 @@ extension WireSurfaceTests {
             "ProjectIconImageParamsPixels": #"{"path":"a\/b.png","pixels":128,"projectID":"h:p"}"#,
             "ImportProjectIconParamsSource": #"{"data":"","ext":"png","projectID":"h:p","sourcePath":"a\/Icon.icon"}"#,
         ],
+        89: [
+            "ProjectIconImage": #"{"data":"AQID","token":"t","type":"png"}"#,
+            "ImportProjectIconParams": #"{"data":"AQID","ext":"png","projectID":"h:p"}"#,
+            "ImportProjectIconResult": #"{"path":".percolator\/icon.png"}"#,
+            "ProjectSettings": #"{"entries":{},"localFileTracked":false,"resolvedIcon":{"image":"a.png","token":"t"},"sharedAvailable":true}"#,
+            "ResponseEnvelope": #"{"id":1,"ok":true,"result":{"kind":"projectIconImage","value":{"data":"AQID","token":"t","type":"png"}},"type":"res"}"#,
+            "ResolvedIconInEnvelope": #"{"image":"a.png","token":"t"}"#,
+            "IconCandidate": #"{"kind":"iconComposer","path":"a\/Icon.icon","token":"t"}"#,
+            "ProjectIconCandidatesParams": #"{"projectID":"h:p"}"#,
+            "ProjectIconCandidates": #"{"candidates":[{"kind":"file","path":"logo.png","token":"t"}]}"#,
+            "ProjectIconImageParamsPath": #"{"path":"a\/b.png","projectID":"h:p"}"#,
+            "ProjectIconImageParamsPixels": #"{"path":"a\/b.png","pixels":128,"projectID":"h:p"}"#,
+            "ImportProjectIconParamsSource": #"{"data":"","ext":"png","projectID":"h:p","sourcePath":"a\/Icon.icon"}"#,
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedIconGoldens() throws {

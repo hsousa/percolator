@@ -16,14 +16,14 @@ struct VersionGate: Sendable {
     }
 
     /// The `versionMismatch` error for a hello that `accepts` refused. `live` is given on the local socket only; every
-    /// remote connection, paired or not, gets versions only, so it never learns what runs.
-    func mismatch(for hello: Hello, live: LiveWork?) -> ProtocolError {
+    /// remote connection, paired or not, gets versions only, so it never learns what runs. `drain` likewise (#494).
+    func mismatch(for hello: Hello, live: LiveWork?, drain: DaemonDrain? = nil) -> ProtocolError {
         ProtocolError(
             code: .versionMismatch,
             message: "Daemon speaks protocol \(protocolVersion), client sent \(hello.protocolVersion)",
             mismatch: VersionMismatch(
                 daemonVersion: daemonVersion, protocolVersion: protocolVersion,
-                runningTerminals: live?.runningTerminals, busyAgents: live?.busyAgents
+                runningTerminals: live?.runningTerminals, busyAgents: live?.busyAgents, drain: live == nil ? nil : drain
             )
         )
     }

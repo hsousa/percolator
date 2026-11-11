@@ -523,6 +523,16 @@ extension WireSurfaceTests {
                 "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
             ],
         ],
+        89: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "drain", "fullDiskAccess", "hostSettings", "modelCatalogs", "projects", "providers",
+                "sessions", "sidebar", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProjectAndSnapshotFields() throws {
@@ -538,7 +548,8 @@ extension WireSurfaceTests {
         let snapshot = Snapshot(
             projects: [project], sessions: [], accounts: [], usage: [:], providers: [ProviderInfo.unknown("x")], modelCatalogs: [.claude: []],
             sidebar: SidebarLayout(), defaultAccountID: "work", defaultAccountIDs: [.claude: "work"], slashCommands: [.claude: ["compact"]],
-            fullDiskAccess: true, slashCommandDetails: [.claude: [SlashCommandDetail(name: "compact")]], hostSettings: HostSettingsWireTests.sample
+            fullDiskAccess: true, slashCommandDetails: [.claude: [SlashCommandDetail(name: "compact")]], hostSettings: HostSettingsWireTests.sample,
+            drain: DaemonDrain(action: .quit, blockers: [])
         )
         let current = try ["Project": keys(project), "Snapshot": keys(snapshot)]
         #expect(Self.projectAndSnapshotFields[ProtocolVersion.current] == current)

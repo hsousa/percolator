@@ -53,13 +53,13 @@ import Testing
         #expect(nulled == .request(id: 5, .daemonShutdown(DaemonShutdownParams())))
     }
 
-    @Test func shutdownParamsOfTheWrongTypeAreRefused() {
-        #expect(throws: (any Error).self) {
-            try PercolatorJSON.decoder().decode(
-                Envelope.self,
-                from: Data(#"{"id":6,"method":"daemon.shutdown","params":{"restart":"yes"},"type":"req"}"#.utf8)
-            )
-        }
+    /// Wrong-typed fields read as absent since 87 (a wrong `restart` is a quit); a non-object `params` is still refused.
+    @Test func shutdownParamsOfTheWrongTypeAreRefused() throws {
+        let tolerated = try PercolatorJSON.decoder().decode(
+            Envelope.self,
+            from: Data(#"{"id":6,"method":"daemon.shutdown","params":{"restart":"yes"},"type":"req"}"#.utf8)
+        )
+        #expect(tolerated == .request(id: 6, .daemonShutdown(DaemonShutdownParams())))
         #expect(throws: (any Error).self) {
             try PercolatorJSON.decoder().decode(
                 Envelope.self,

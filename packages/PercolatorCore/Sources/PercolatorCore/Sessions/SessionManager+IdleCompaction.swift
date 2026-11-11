@@ -8,6 +8,8 @@ private let idleLogger = Logger(subsystem: "dev.percolator.daemon", category: "i
 enum IdleCompactionSkip: Equatable, Sendable {
     /// The agent or its session is gone, or the daemon is shutting down.
     case gone
+    /// The daemon waits for idle agents to restart (#494): nothing new starts.
+    case draining
     /// Another operation holds the session's guard: a prompt, a clear, an archive, … (never waited for).
     case busy
     /// `agent.idleCompaction` is false.
@@ -59,6 +61,7 @@ extension SessionManager {
 
     private func startIdleCompaction(_ agentID: AgentID) async -> IdleCompactionSkip? {
         guard !shuttingDown, let session = await store.session(containingAgent: agentID) else { return .gone }
+        guard !draining else { return .draining }
         do { try await beginOperation(on: session.id) } catch { return .busy }
         // Like queue work: a prompt sent while the compaction launches waits for the guard (`claimForPrompt`) and then
         // queues behind it, instead of failing `sessionBusy` over something the person never asked for.

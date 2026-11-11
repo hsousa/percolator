@@ -8,12 +8,13 @@ public enum RunningWorkMessage {
 
     public static var nothingRunning: String { String(localized: "Nothing is running in the daemon.", bundle: #bundle) }
 
-    /// What the action stops, from the daemon's counts; nil (it couldn't report them) is not zero.
+    /// What the action stops, from the daemon's counts; nil (it couldn't report them) is not zero. Agent turns a stop
+    /// cuts short are continued by the next daemon (#494).
     public static func message(for work: LiveWork?, verb: Verb) -> String {
         guard let work else {
             return String(localized: """
                 This daemon can't report what's running. Any terminals and agents stop: terminals restart with a new \
-                shell and agents lose the turn in progress.
+                shell and running agent turns are continued once it is back.
                 """, bundle: #bundle)
         }
         let terminals = work.runningTerminals
@@ -26,16 +27,18 @@ public enum RunningWorkMessage {
         let stops = switch verb {
         case .replacing:
             String(localized: """
-                Replacing the daemon stops them: terminals restart with a new shell and agents lose the turn in progress.
+                Replacing the daemon stops them: terminals restart with a new shell and running agent turns are \
+                continued once it is back.
                 """, bundle: #bundle)
         case .restarting:
             String(localized: """
-                Restarting the daemon stops them: terminals restart with a new shell and agents lose the turn in progress.
+                Restarting the daemon stops them: terminals restart with a new shell and running agent turns are \
+                continued once it is back.
                 """, bundle: #bundle)
         case .stopping:
             String(localized: """
-                Quitting the daemon stops them: terminals restart with a new shell when it starts again and agents lose \
-                the turn in progress.
+                Quitting the daemon stops them: terminals restart with a new shell when it starts again and running \
+                agent turns are continued then.
                 """, bundle: #bundle)
         }
         return running + " " + stops

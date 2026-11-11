@@ -26,6 +26,8 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - Sidebar: `SidebarEntry` hand-coded with explicit `kind`; `SidebarLayout` decodes lossy, unknown sorts read `manual`; `SidebarOp` synthesized enum coding pinned by golden JSON (case/label rename = wire break).
 - Host settings: `HostSettingValue` is an object with exactly one of `bool/int/string/strings/unset` (`unset` must be `true`). Key allowlist enforced by the daemon (Core `Config/AGENTS.md`). `Snapshot.hostSettings` malformed -> nil, never fails welcome. Pool budgets are not in it.
 
+- Drain (89, #494, ADR 0006): `Hello.restartWhenIdle`/`VersionMismatch.drain` frozen (wrong type = nil). `DaemonDrainWireTests`.
+
 ## Approvals
 - Browser site (77, #321, `BrowserSites.swift`; daemon: `docs/internals/browser-daemon.md` site approval): unknown answer fails decode; error messages carry the site name only. `BrowserSitesWireTests`.
 - Person (87, #488, ADR 0005, `PersonApproval.swift`): `Hello.personTicket` invalid -> nil, never encoded. `person.approval` text daemon-worded; `origin` display only, never trust. No `NotificationKind`: `HostNotification` needs a session; clients notify from the event. `PersonApprovalWireTests`.
@@ -39,8 +41,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 - Ids are UDIDs, host from `sessionID`. `simulatorNotAttached`: re-attach + retry recovers; `percolator-mcp` matches the code, never the text.
 - `SimulatorAttached.ringName` local connections only. `SimulatorRingLayout` = shared-memory ring constants only (magic "PCLR", v1, 64-byte header, 3 slots).
-- Video lane `SimulatorLaneMessage`: one `FrameKind.data` frame on a video stream: `TerminalData` header + tag u8 + BE body: 01 start, 02 config, 03 frame, 04 ack, 05 keyframeRequest, 06 stop; `laneVersion` 1, codec 1 hevc / 2 h264, `maxFramePayload` 4 MiB. `displayScale` = encoded width / native ring width (a downscale factor, NOT device scale). Decode bounds-checked: nil on non-video stream, unknown tag, short body, trailing bytes, overrun, unknown config codec; unknown start codec skipped; unknown stop reason = `.normal`. `SimulatorLaneWireTests`.
-- Frame `flags`: bit0 keyframe, bit1 refresh, bit3 region (4 x BE u16 after pts); bit2, 4-7 ignored. `start` optional tail after codecs: option byte (bit0 region, bit1 output w+h); unknown bits, short tail or trailing bytes make the whole message decode nil.
+- Video lane `SimulatorLaneMessage` (one `FrameKind.data` frame on a video stream) + frame `flags`: byte layout and every decode-nil case pinned by `SimulatorLaneWireTests`. `displayScale` = encoded width / native ring width (a downscale factor, NOT device scale).
 - `SimulatorState` envelope is full replacement, newest-only. `SimulatorFoldParams.angle` 0...180 (daemon validates). `foldable`/`hinge`/`frames`/`litScreen` tolerant (nil = unknown/older daemon); UI picks screen by `hinge` when `litScreen` nil. `SimulatorFrame` rect in image-space points, top-left; PNG is 2x and draws buttons. UI-tree coords normalised 0-1 in displayed orientation. Placement/close via `layout.apply`.
 
 - Screenshot full capture (78, #312; cache: `docs/internals/simulators.md`): `SimulatorScreenshot.full` (malformed -> nil) only when the inline PNG was downscaled; `path` "" for remote. `maxChunkBytes` 4 MiB; `maxSize` 64 MiB is a client-side refusal only. `SimulatorFullCaptureWireTests`.

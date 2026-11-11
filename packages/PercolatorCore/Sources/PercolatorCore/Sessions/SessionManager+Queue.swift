@@ -40,6 +40,12 @@ extension SessionManager {
     func deliver(_ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project) async throws {
         let queue = await agents.queue(of: agentID, in: session)
         let inTurn = await agents.isInTurn(agentID)
+        if draining {
+            // Held for after the restart (or a cancelled drain): queued, the queue running, nothing started.
+            _ = try await agents.enqueuePrompt(text, attachments: attachments, agent: agentID, in: session)
+            if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
+            return
+        }
         guard inTurn || !queue.isEmpty else {
             try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project)
             return
@@ -91,6 +97,8 @@ extension SessionManager {
             throw ProtocolError(code: .inTerminal, message: "\(current.name)'s conversation is open in a terminal; return to the rendered view first.")
         }
         try await agents.moveQueuedToHead(target.id, agent: agent.id, in: current)
+        // Draining (#494): first in line after the restart, but nothing interrupted or started now.
+        guard !draining else { return }
         if await agents.isInTurn(agent.id) {
             // Armed before the interrupt: the turn may end at any moment from here on, and its end must find it armed.
             sendNowArmed[agent.id] = target.id
@@ -128,6 +136,8 @@ extension SessionManager {
     /// being refused, but only when there is something to do, so an empty queue never holds a prompt off. (A prompt that joins
     /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.)
     func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) async {
+        // A continuation that ran to its end (#494) is never mistaken for one a restart cut short.
+        if !housekeeping, !shuttingDown { await clearContinuationMark(agentID, session: sessionID) }
         guard !shuttingDown, let session = await store.session(sessionID), session.status != .archived else {
             sendNowArmed.removeValue(forKey: agentID)
             return
@@ -160,7 +170,10 @@ extension SessionManager {
             await agents.setQueuePaused(true, agent: agentID, in: current)
             return
         }
-        if let armed, queue.items.contains(where: { $0.id == armed }) {
+        if draining, armed != nil || (succeeded && !queue.paused) {
+            // Held for after the restart (#494): the queue stays running, so it goes on there (or on a cancel).
+            return
+        } else if let armed, queue.items.contains(where: { $0.id == armed }) {
             // Still queued: the head unless a later Send now moved another first (that one is armed now, not this).
             try? await agents.moveQueuedToHead(armed, agent: agentID, in: current)
             try? await dispatchHead(agentID, in: current, project: project)
@@ -169,6 +182,30 @@ extension SessionManager {
         } else {
             await agents.setQueuePaused(true, agent: agentID, in: current)
         }
+    }
+
+    /// Sends the head of a queue a drain held (#494: after its restart, or once it is cancelled), as a successful turn end
+    /// would: under the session's guard, only while the queue runs, the agent is idle and rendered and its session usable.
+    /// A start that fails pauses the queue (`dispatchHead`), logged only.
+    func startHeldQueue(_ agentID: AgentID) async {
+        guard !shuttingDown, !draining, let session = await store.session(containingAgent: agentID), session.status != .archived else { return }
+        await waitForOperation(on: session.id)
+        queueOperations.insert(session.id)
+        defer {
+            queueOperations.remove(session.id)
+            endOperation(on: session.id)
+        }
+        guard !shuttingDown, !draining, let current = await store.session(session.id), current.status != .archived,
+              let project = await store.project(current.projectID), let agent = current.agents.first(where: { $0.id == agentID }),
+              await !agents.isInTurn(agentID) else { return }
+        let queue = await agents.queue(of: agentID, in: current)
+        guard !queue.isEmpty, !queue.paused else { return }
+        // A hand-off or a missing workspace: nothing can start, so the queue waits paused (as a settle leaves it).
+        guard agent.mode == .rendered, current.status != .missing else {
+            await agents.setQueuePaused(true, agent: agentID, in: current)
+            return
+        }
+        try? await dispatchHead(agentID, in: current, project: project)
     }
 
     /// Starts the queue's head as the next turn, under the guard the caller holds. A turn that can't start (a launch failure,

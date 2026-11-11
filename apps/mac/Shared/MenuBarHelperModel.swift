@@ -13,7 +13,7 @@ import PercolatorUI
 @MainActor @Observable
 final class MenuBarHelperModel {
     struct Effects {
-        var confirm: @MainActor (DaemonActionPrompt) -> Bool
+        var confirm: @MainActor (DaemonActionPrompt) -> DaemonActionPrompt.Choice
         var showFailure: @MainActor (String) -> Void
         /// Ends the helper with this exit status (0, or `versionMismatchExitCode`).
         var terminate: @MainActor (Int32) -> Void
@@ -121,9 +121,10 @@ final class MenuBarHelperModel {
 
     private func perform(_ action: DaemonActionPrompt.Action) async {
         let prompt = DaemonActionPrompt(action: action, sessions: store.sessions, connection: store.connection, mismatch: store.mismatch)
-        guard effects.confirm(prompt) else { return }
+        let choice = effects.confirm(prompt)
+        guard choice != .cancel else { return }
         do {
-            try await store.shutdownDaemon(restart: action == .restart)
+            try await store.shutdownDaemon(restart: action == .restart, whenIdle: choice == .whenIdle)
         } catch {
             // The daemon publishes its quit notice before it writes the answer: handled first, the notice quits the
             // helper, whose stop closes the link under the request. The quit happened; nothing to report.

@@ -410,7 +410,12 @@ struct ClaudeAdapter {
             // Exactly one element: its first closing tag is the text's end.
             trimmed.hasPrefix("<\(tag)>") && trimmed.range(of: "</\(tag)>").map { $0.upperBound == trimmed.endIndex } == true
         }
-        guard taskNotification || tag == "task-notification" else { return tag == nil ? nil : "Injected context" }
+        guard taskNotification || tag == "task-notification" else {
+            guard let tag else { return nil }
+            // The daemon's own continuation after a restart (#494) reads as it did live.
+            let inner = trimmed.dropFirst(tag.count + 2).dropLast(tag.count + 3)
+            return TurnContinuation.isContinuation(String(inner)) ? TurnContinuation.noticeText : "Injected context"
+        }
         let status = element("status", in: trimmed)
         let summary = element("summary", in: trimmed)
         let text = switch (status, summary) {

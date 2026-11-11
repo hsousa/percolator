@@ -545,7 +545,8 @@ final class AppModel {
     /// a daemon that was just replaced.
     func replaceDaemon() async {
         let store = local.store
-        guard let replacer, !isReplacing, store.awaitingReplace || store.mismatchPersists else { return }
+        // A daemon waiting for idle agents (#494) may be replaced too: the person chose Restart Now.
+        guard let replacer, !isReplacing, store.awaitingReplace || store.mismatchPersists || store.mismatch?.drain != nil else { return }
         isReplacing = true
         defer { isReplacing = false }
         await replacer.restart()

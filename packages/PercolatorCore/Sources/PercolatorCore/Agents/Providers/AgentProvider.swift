@@ -116,6 +116,9 @@ protocol AgentProvider: Sendable {
     var mintsConversationID: Bool { get }
     /// What compacts a conversation as a turn, for the daemon's idle compaction (#449); nil: never compacted while idle.
     var idleCompactionPrompt: String? { get }
+    /// `body` (`TurnContinuation.body`) as the prompt that continues a turn a daemon restart cut short (#494), worded so
+    /// the provider's rebuilt history shows it as the continuation notice where it can.
+    func continuationPrompt(_ body: String) -> String
 
     // MARK: Hand-off
 
@@ -212,6 +215,9 @@ extension AgentProvider {
     /// What compacts this provider's conversation as a turn (Claude: `/compact`), sent as the daemon's idle compaction
     /// (#449, `IdleCompactor`); nil (the default): its agents are never compacted while idle.
     var idleCompactionPrompt: String? { nil }
+
+    /// Plain text (the default): a rebuilt history shows it as a prompt row.
+    func continuationPrompt(_ body: String) -> String { body }
 
     func namingModel(catalog: [ModelInfo]) -> String? { nil }
 

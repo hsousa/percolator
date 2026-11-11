@@ -68,6 +68,9 @@ enum TurnKind: Sendable, Equatable {
     /// The daemon's idle compaction (#449): no prompt row, no turn result, no exit or stop row; its compaction notice
     /// is logged (`TurnLog.IdleCompaction`) and the process retires once it ends.
     case idleCompaction
+    /// The daemon continuing a turn a restart cut short (#494): a turn like any other, except that its prompt row is an
+    /// info notice with this text.
+    case continuation(notice: String)
 }
 
 extension PendingRequestSummary {
@@ -363,8 +366,6 @@ actor AgentRunner {
     var endedProcessWaiterCount: Int { endedProcessWaiters }
     /// How many times `stop()` was called (for tests).
     var stopCount: Int { stopGeneration }
-    var isInTurn: Bool { inTurn }
-    var isBusy: Bool { inTurn || !pending.isEmpty }
     /// Whether the runner still holds a provider process: false once it handled that process's exit (tests).
     var holdsProcess: Bool { process != nil }
     /// The live provider process's pid (port attribution, #257); nil when none runs or it has exited.
@@ -463,7 +464,9 @@ actor AgentRunner {
         }
         // Queued, and delivered, before writing, so nothing the provider says in reply can be reported ahead of it.
         // A housekeeping turn has no prompt row.
-        if !silentTurn {
+        if case let .continuation(notice) = kind {
+            hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
+        } else if !silentTurn {
             let placed = PromptSegments.placed(text, attachments: attachments)
             hub.publish(.userMessage(UserMessage(
                 id: UUID().uuidString.lowercased(), text: PromptSegments.displayText(text, attachments: attachments), parentToolUseID: nil, sentAt: now(),
@@ -1266,5 +1269,18 @@ actor AgentRunner {
         retiringID = nil
         retiring = nil
         enqueue(.exited(nil))
+    }
+}
+
+extension AgentRunner {
+    var isInTurn: Bool { inTurn }
+    var isBusy: Bool { inTurn || !pending.isEmpty }
+
+    /// What a drain (#494) waits for in this runner: a housekeeping turn, a turn actively running, or nothing (no turn, or
+    /// one waiting on the person: the restart drops the request and the continuation asks again).
+    var drainBlocker: DrainBlocker.Kind? {
+        guard inTurn else { return nil }
+        if silentTurn { return .housekeeping }
+        return pending.isEmpty ? .turn : nil
     }
 }

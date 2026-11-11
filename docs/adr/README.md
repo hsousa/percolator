@@ -9,3 +9,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0003](0003-browser-inspector-transport.md) Browser inspector: frontend surface over a host loopback bridge (#399)
 - [0004](0004-file-previews.md) File previews: preview tabs and the touched-files read scope (#473)
 - [0005](0005-person-caller-trust.md) Only the signed app and paired devices act as the person (#482)
+- [0006](0006-restart-when-idle-over-hello.md) Restart when idle: drain requests travel on Hello (#494)

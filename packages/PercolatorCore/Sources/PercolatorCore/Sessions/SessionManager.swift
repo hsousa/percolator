@@ -27,6 +27,14 @@ public actor SessionManager {
     let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
     private(set) var shuttingDown = false
+    /// A restart/quit waits for idle agents (#494, `SessionManager+Drain`): prompts queue and nothing new starts.
+    var draining = false
+    /// The turns `reconcile` found cut short by the previous daemon's end, for `continueInterruptedTurns` (#494).
+    var interruptedAtStart: [InterruptedTurn] = []
+    /// The held queues a cancelled drain sends on (#494), run off the cancel's answer.
+    var heldQueueResume: Task<Void, Never>?
+    /// Agents whose continuation (#494) runs with its mark set: only their settle clears a mark.
+    var continuing: Set<AgentID> = []
     /// Agents whose Send now interrupted their turn, with the prompt it was for: that turn's end starts it whatever its
     /// outcome if still queued (`SessionManager+Queue`). Cleared by any dispatch and by the turn settling.
     var sendNowArmed: [AgentID: String] = [:]
@@ -325,6 +333,9 @@ public actor SessionManager {
         guard !busySessions.contains(id), openingTerminals[id] == nil else { throw await busyError(id) }
         busySessions.insert(id)
     }
+
+    /// Sessions an operation holds now (a prompt starting a turn, an archive, …): a drain waits for them (#494).
+    var sessionsInOperation: Set<SessionID> { busySessions }
 
     func endOperation(on id: SessionID) {
         busySessions.remove(id)
@@ -932,7 +943,13 @@ public actor SessionManager {
         for session in await store.snapshot.sessions where session.status == .archived && session.namePending != nil {
             try await store.updateSession(session.id) { $0.namePending = nil }
         }
+        interruptedAtStart = []
         for session in await store.snapshot.sessions where session.status != .archived {
+            // Same rule as below, from the copy read now (the continuation, #494, re-checks everything it needs).
+            let inTurnNow = session.agents.filter { $0.turn != nil }
+            let wasActive = session.status == .running || session.status == .waiting
+            let cut = !inTurnNow.isEmpty ? inTurnNow : wasActive ? session.agents.filter { $0.conversationID != nil } : []
+            interruptedAtStart += cut.map { InterruptedTurn(agentID: $0.id, sessionID: session.id, pendingRequest: $0.pendingRequest != nil) }
             var worktreeExists: Bool?
             if case let .worktree(path, _, _, _) = session.workspace {
                 worktreeExists = FileManager.default.fileExists(atPath: path)

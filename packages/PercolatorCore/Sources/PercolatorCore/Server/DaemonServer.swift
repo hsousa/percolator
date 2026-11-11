@@ -595,7 +595,7 @@ public final class DaemonServer: @unchecked Sendable {
                     case _ where toolScope != nil:
                         // Scoped: nothing is served here (streams, topics); the handler's allowlist decides.
                         break
-                    case .daemonShutdown where kind.isRemote:
+                    case .daemonShutdown where kind.isRemote, .daemonCancelDrain where kind.isRemote:
                         // Stopping the daemon must come from a person at the host.
                         let failure = ProtocolError(code: .invalidRequest, message: "\(request.method) is only accepted from this Mac")
                         try await send(.failure(failure), id: id, on: connection)

@@ -183,7 +183,10 @@ struct EditorTabStrip: View {
     }
 }
 
-private struct TabItem: View {
+struct TabItem: View {
+    /// The widest a tab gets (#355): a longer title truncates at the tail, its full text in the tooltip.
+    static let maxWidth: CGFloat = 200
+
     let surface: Surface
     let presentation: TabPresentation
     let isSelected: Bool
@@ -195,30 +198,13 @@ private struct TabItem: View {
     let move: (LayoutRegion) -> Void
 
     var body: some View {
-        HStack(spacing: Spacing.s) {
-            if let favicon = presentation.favicon.flatMap(TabFavicon.image) {
-                Image(nsImage: favicon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 14, height: 14)
-            } else {
-                Image(systemName: presentation.symbol)
-                    .foregroundStyle(presentation.isExited ? .secondary : .primary)
-            }
-            Text(presentation.title)
-                .font(.callout)
-                .lineLimit(1)
-            if isCloseable {
-                Button("Close Tab", systemImage: "xmark", action: close)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("tab-close-\(surface.id)")
-            }
+        CappedWidth(limit: Self.maxWidth - 2 * Spacing.m) {
+            content
         }
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.xs)
         .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+        .help(presentation.title)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onMiddleClick { if isCloseable { close() } }
@@ -238,11 +224,58 @@ private struct TabItem: View {
         .accessibilityAction(named: "Select Tab", select)
     }
 
+    private var content: some View {
+        HStack(spacing: Spacing.s) {
+            if let favicon = presentation.favicon.flatMap(TabFavicon.image) {
+                Image(nsImage: favicon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: presentation.symbol)
+                    .foregroundStyle(presentation.isExited ? .secondary : .primary)
+            }
+            Text(presentation.title)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if isCloseable {
+                Button("Close Tab", systemImage: "xmark", action: close)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("tab-close-\(surface.id)")
+            }
+        }
+    }
+
     private static func moveTitle(_ region: LayoutRegion) -> LocalizedStringKey {
         switch region {
         case .main: "Move to Main"
         case .bottom: "Move to Bottom"
         case .side: "Move to Side"
         }
+    }
+}
+
+/// Sizes its one child to the child's ideal width, at most `limit` (#355). A `.frame(maxWidth:)` would only clamp its own
+/// frame under the strip's scroll view (no width proposed), leaving the title overflowing untruncated; this proposes
+/// the capped width, so the title's `Text` truncates.
+private struct CappedWidth: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        return child.sizeThatFits(capped(proposal, child))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        child.place(at: bounds.origin, proposal: capped(ProposedViewSize(bounds.size), child))
+    }
+
+    private func capped(_ proposal: ProposedViewSize, _ child: LayoutSubview) -> ProposedViewSize {
+        let ideal = child.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width
+        return ProposedViewSize(width: min(ideal, proposal.width ?? ideal, limit), height: proposal.height)
     }
 }

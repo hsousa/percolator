@@ -39,6 +39,9 @@ actor BrowserHostClient {
     static let eventBuffer = 256
 
     private static let stoppedError = BrowserHostError.unavailable("stopped")
+    /// SIGTERM -> SIGKILL grace. Past the host's own 5 s hard exit (`main.mm` `kShutdownLimit`): a kill inside
+    /// `CefShutdown` drops the browser's pending profile writes (Preferences, History). A healthy host is gone in < 1.5 s.
+    static let defaultKillAfter: Duration = .seconds(6)
 
     private let launcher: any BrowserHostLaunching
     /// The bundle's current build (production: `BrowserHostLocation.buildProvider`), evaluated at each staleness decision.
@@ -87,7 +90,7 @@ actor BrowserHostClient {
 
     init(launcher: any BrowserHostLaunching, bundledBuild: @escaping @Sendable () -> String?, restartDelay: Duration = .seconds(1),
          healthyUptime: Duration = .seconds(60), idleTimeout: Duration = .seconds(60),
-         requestTimeout: Duration = .seconds(30), killAfter: Duration = .seconds(2), writeTimeout: Duration = .seconds(5),
+         requestTimeout: Duration = .seconds(30), killAfter: Duration = defaultKillAfter, writeTimeout: Duration = .seconds(5),
          clock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
         self.launcher = launcher
@@ -103,7 +106,7 @@ actor BrowserHostClient {
     /// A fixed bundled build (tests).
     init(launcher: any BrowserHostLaunching, bundledBuild: String?, restartDelay: Duration = .seconds(1),
          healthyUptime: Duration = .seconds(60), idleTimeout: Duration = .seconds(60),
-         requestTimeout: Duration = .seconds(30), killAfter: Duration = .seconds(2), writeTimeout: Duration = .seconds(5),
+         requestTimeout: Duration = .seconds(30), killAfter: Duration = defaultKillAfter, writeTimeout: Duration = .seconds(5),
          clock: any Clock<Duration> = ContinuousClock()) {
         self.init(launcher: launcher, bundledBuild: { bundledBuild }, restartDelay: restartDelay, healthyUptime: healthyUptime,
                   idleTimeout: idleTimeout, requestTimeout: requestTimeout, killAfter: killAfter, writeTimeout: writeTimeout,

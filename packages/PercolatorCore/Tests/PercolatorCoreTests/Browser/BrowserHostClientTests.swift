@@ -314,6 +314,17 @@ struct BrowserHostClientTests {
         await client.stop()
     }
 
+    // #453: the host's own quit path (cookie flush <= 2 s, CefShutdown, its 5 s hard exit from quit start) must finish
+    // before the daemon SIGKILLs it: a kill mid-CefShutdown drops the browser's pending Preferences/History writes.
+    @Test func defaultKillAfterOutlastsTheHostsOwnShutdownLimit() async throws {
+        let fake = FakeBrowserHost()
+        let client = BrowserHostClient(launcher: fake, bundledBuild: nil)
+        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload))
+        await client.stop()
+        #expect(fake.terminations == [FakeBrowserHost.Termination(launch: 1, killAfter: .seconds(6))])
+        #expect(BrowserHostClient.defaultKillAfter > .seconds(5))  // host main.mm kShutdownLimit
+    }
+
     // 7
     @Test func staleHostIsReplacedOnlyWhileNoTabsAreLive() async throws {
         let fake = FakeBrowserHost()

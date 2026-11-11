@@ -1748,11 +1748,9 @@ try:
     check(os.path.getsize(outp) == 0, "stdout empty")
     log = open(errp).read()
     check("leaving the message loop" in log, "SIGTERM with a held select leaves through the message loop")
-    # KNOWN #453: after an inspector session CefShutdown may hang until the 5 s hard exit (cookies already flushed).
-    # Restore the strict form (no "shutdown timed out", dt < 3) when it is fixed.
-    if "shutdown timed out" in log or dt >= 3:
-        print("KNOWN #453 CefShutdown hit the 5 s hard exit after an inspector session (all gone in %.2fs)" % dt)
-    check(dt < 7, "SIGTERM with a held select: all gone within the hard exit (%.2fs)" % dt)
+    # #453: a network service starved after an inspector session is killed 1 s after the loop, never the hard exit.
+    print("network service kill lines:", [l for l in log.splitlines() if "killing it (#453)" in l] or "none")
+    check("shutdown timed out" not in log and dt < 5, "SIGTERM with a held select: all gone, no hard exit (%.2fs)" % dt)
     check("UNEXPECTED" not in log, "never activated (no UNEXPECTED in log)")
     print("warm-up line:", [l for l in log.splitlines() if "warm-up" in l])
     print("flush line:", [l for l in log.splitlines() if "message loop" in l])
@@ -1762,6 +1760,9 @@ except StressDone:
     log = open(errp).read()
     stalls = [l for l in log.splitlines() if "main thread stall" in l]
     print("main thread stall lines:", stalls or "none")
+    print("network service kill lines:", [l for l in log.splitlines() if "killing it (#453)" in l] or "none")
+    check("leaving the message loop" in log and "shutdown timed out" not in log,
+          "SIGTERM: left through the message loop, no hard exit (#453)")
 finally:
     if p.poll() is None: p.kill()
     for x in pids():

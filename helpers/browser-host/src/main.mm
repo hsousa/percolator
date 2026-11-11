@@ -42,6 +42,7 @@
 #include "media_channel.h"
 #include "peer_verify.h"
 #include "protocol.h"
+#include "shutdown_children.h"
 #include "socket_server.h"
 #include "stall_watch.h"
 #include "tab_manager.h"
@@ -362,6 +363,16 @@ class Host final : public pbh::EventSink {
     left_ = true;
     Log("leaving the message loop (%s)", why);
     CefQuitMessageLoop();
+    // #453 (shutdown_children.h): off the main queue, which is inside CefShutdown by then. A healthy shutdown has
+    // exited long before (the process is gone, so nothing fires).
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(pbh::kNetworkServiceGraceSeconds * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                     for (pid_t pid : pbh::NetworkServiceChildren()) {
+                       Log("shutdown: network service %d still running %.1f s after the loop, killing it (#453)", pid,
+                           pbh::kNetworkServiceGraceSeconds);
+                       kill(pid, SIGKILL);
+                     }
+                   });
   }
 
   pbh::SocketServer server_;

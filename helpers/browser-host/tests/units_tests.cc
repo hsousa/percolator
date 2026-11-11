@@ -1,9 +1,10 @@
 // Tests for the host's small pure units: args.h (incl. ReadToken, LockInstance, tab op ranges: create w/h, geometry,
 // zoom, screencast), tab_manager.h TabLimitReached (17th tab), peer_verify.h (Team ID), page_rules.h, cdp_policy.h (incl.
 // CdpGate: refusal before rate limit, -32000), event_limiter.h, output_budget.h, nav_policy.h, rate_limiter.h,
-// input_policy.h, activity_counter.h, native_ui.h, remote_input.h.
+// input_policy.h, activity_counter.h, native_ui.h, remote_input.h, shutdown_children.h (#453: spawns /bin/sh children).
 #include <errno.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -30,6 +31,7 @@
 #include "../src/page_rules.h"
 #include "../src/rate_limiter.h"
 #include "../src/remote_input.h"
+#include "../src/shutdown_children.h"
 #include "../src/site_clear.h"
 #include "../src/stall_watch.h"
 #include "../src/protocol.h"
@@ -1533,6 +1535,86 @@ void TestNativeAnswerLines() {
   CHECK(a && a->dismiss);
 }
 
+// KERN_PROCARGS2 layout: native int argc, exec path, `pad` NULs, NUL-terminated strings (argv, then env).
+std::string ProcArgsBuffer(int argc, const std::string& exec, const std::vector<std::string>& strings, size_t pad = 3) {
+  std::string b(reinterpret_cast<const char*>(&argc), sizeof argc);
+  b += exec;
+  b.append(pad, '\0');
+  for (const auto& s : strings) b += s + std::string(1, '\0');
+  return b;
+}
+
+// A /bin/sh child blocked reading its stdin pipe, `args` after its $0. *in = the pipe's write end (close = exit).
+pid_t SpawnBlockedShell(const std::vector<std::string>& args, int* in) {
+  int fds[2];
+  if (pipe(fds) != 0) return -1;
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, fds[0], 0);
+  posix_spawn_file_actions_addclose(&fa, fds[1]);
+  std::vector<std::string> all = {"/bin/sh", "-c", "read x", "sh"};
+  all.insert(all.end(), args.begin(), args.end());
+  std::vector<char*> argv;
+  for (auto& a : all) argv.push_back(a.data());
+  argv.push_back(nullptr);
+  char* envp[] = {nullptr};
+  pid_t pid = -1;
+  if (posix_spawn(&pid, "/bin/sh", &fa, nullptr, argv.data(), envp) != 0) pid = -1;
+  posix_spawn_file_actions_destroy(&fa);
+  close(fds[0]);
+  *in = fds[1];
+  return pid;
+}
+
+bool HasPid(const std::vector<pid_t>& v, pid_t p) {
+  for (pid_t x : v) {
+    if (x == p) return true;
+  }
+  return false;
+}
+
+void TestShutdownChildren() {
+  using V = std::vector<std::string>;
+  // ParseProcArgs: argv only (env after it ignored), any padding; short/malformed buffers -> empty.
+  CHECK((pbh::ParseProcArgs(ProcArgsBuffer(2, "/x/Helper", {"/x/Helper", "--type=utility", "HOME=/h"})) ==
+         V{"/x/Helper", "--type=utility"}));
+  CHECK((pbh::ParseProcArgs(ProcArgsBuffer(1, "/a", {"a"}, 1)) == V{"a"}));  // only the path's own NUL
+  CHECK(pbh::ParseProcArgs("").empty());
+  CHECK(pbh::ParseProcArgs("ab").empty());  // shorter than argc
+  CHECK(pbh::ParseProcArgs(ProcArgsBuffer(0, "/a", {"a"})).empty());
+  CHECK(pbh::ParseProcArgs(ProcArgsBuffer(-1, "/a", {"a"})).empty());
+  CHECK(pbh::ParseProcArgs(ProcArgsBuffer(4097, "/a", {"a"})).empty());
+  CHECK(pbh::ParseProcArgs(ProcArgsBuffer(3, "/a", {"a", "b"})).empty());  // fewer strings than argc
+  CHECK(pbh::ParseProcArgs(ProcArgsBuffer(1, "/a", {}) + "abc").empty());   // last string without its NUL
+  CHECK(pbh::ParseProcArgs(ProcArgsBuffer(1, "/exec-without-nul", {}, 0)).empty());
+
+  // IsNetworkServiceProcess: both switches exactly, never argv[0], never a longer sub-type.
+  const std::string net = pbh::kNetworkServiceSubType;
+  CHECK(pbh::IsNetworkServiceProcess({"/h", "--type=utility", net, "--lang=en"}));
+  CHECK(pbh::IsNetworkServiceProcess({"/h", net, "--type=utility"}));
+  CHECK(!pbh::IsNetworkServiceProcess({"/h", net}));
+  CHECK(!pbh::IsNetworkServiceProcess({"/h", "--type=renderer", net}));
+  CHECK(!pbh::IsNetworkServiceProcess({"/h", "--type=utility", "--utility-sub-type=storage.mojom.StorageService"}));
+  CHECK(!pbh::IsNetworkServiceProcess({"/h", "--type=utility", net + "X"}));
+  CHECK(!pbh::IsNetworkServiceProcess({net, "--type=utility"}));
+  CHECK(!pbh::IsNetworkServiceProcess({}));
+
+  // NetworkServiceChildren: real children by argv; the storage decoy and a reaped child are never listed.
+  int net_in = -1, other_in = -1;
+  pid_t net_pid = SpawnBlockedShell({"--type=utility", net}, &net_in);
+  pid_t other_pid = SpawnBlockedShell({"--type=utility", "--utility-sub-type=storage.mojom.StorageService"}, &other_in);
+  CHECK(net_pid > 0 && other_pid > 0);
+  std::vector<pid_t> found = pbh::NetworkServiceChildren();
+  CHECK_CTX(HasPid(found, net_pid), ("network child " + std::to_string(net_pid) + " not listed").c_str());
+  CHECK(!HasPid(found, other_pid));
+  close(net_in);
+  close(other_in);
+  int st;
+  waitpid(net_pid, &st, 0);
+  waitpid(other_pid, &st, 0);
+  CHECK(!HasPid(pbh::NetworkServiceChildren(), net_pid));
+}
+
 void TestStallWatch() {
   using K = pbh::StallWatch::Report::Kind;
   pbh::StallWatch w(1.0, 5.0);
@@ -2064,5 +2146,6 @@ int main() {
   TestAppearanceScheme();
   TestTabOps();
   TestStallWatch();
+  TestShutdownChildren();
   return pbh_test::TestExit("units");
 }

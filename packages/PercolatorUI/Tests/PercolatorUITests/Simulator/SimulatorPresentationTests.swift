@@ -230,9 +230,17 @@ import Testing
         #expect(SimulatorScreenshotFlow.fileName(at: Date(timeIntervalSince1970: 1_793_000_000.9), calendar: calendar)
                 == "Simulator 2026-10-26 at 07.33.20.png")
         let saved = URL(fileURLWithPath: "/tmp/x.png")
-        #expect(SimulatorScreenshotFlow.canReveal(isLocalHost: true, saved: saved))
-        #expect(!SimulatorScreenshotFlow.canReveal(isLocalHost: false, saved: saved))
-        #expect(!SimulatorScreenshotFlow.canReveal(isLocalHost: true, saved: nil))
+        #expect(SimulatorScreenshotFlow.canReveal(saved: saved), "the file is on this Mac, whichever host captured it")
+        #expect(!SimulatorScreenshotFlow.canReveal(saved: nil))
+    }
+
+    /// The toast's confirmation (#392) names the file and its folder.
+    @Test func theSavedConfirmationNamesTheFileAndItsFolder() {
+        #expect(SimulatorScreenshotFlow.savedText(URL(filePath: "/Users/me/Desktop/Simulator 1.png"))
+                == "Saved “Simulator 1.png” to Desktop")
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "shot.png")
+        let folder = FileManager.default.displayName(atPath: tmp.deletingLastPathComponent().path)
+        #expect(SimulatorScreenshotFlow.savedText(tmp) == "Saved “shot.png” to \(folder)")
     }
 
     @MainActor @Test func aToastWithAFullCaptureStartsOnTheInlineImage() {

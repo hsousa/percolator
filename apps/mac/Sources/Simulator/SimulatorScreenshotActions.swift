@@ -36,13 +36,23 @@ struct SimulatorScreenshotActions {
         throw CocoaError(.fileWriteFileExists)
     }
 
-    /// The save panel (PNG, the default name); nil when cancelled. A failed write throws.
-    func saveWithPanel(_ png: Data, now: Date) async throws -> URL? {
+    /// Runs the configured panel and returns the chosen file (nil = cancelled). Test seam.
+    var choose: @MainActor (NSSavePanel, NSWindow?) async -> URL? = Self.present
+
+    /// A sheet on `window` (#392: a free-standing panel can open behind the window or on another Space, so Save…
+    /// looked like it did nothing); free-standing only without one.
+    static func present(_ panel: NSSavePanel, on window: NSWindow?) async -> URL? {
+        let response = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+        return response == .OK ? panel.url : nil
+    }
+
+    /// The save panel (PNG, the default name) on `window`; nil when cancelled. A failed write throws.
+    func saveWithPanel(_ png: Data, now: Date, window: NSWindow?) async throws -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = SimulatorScreenshotFlow.fileName(at: now)
         panel.canCreateDirectories = true
-        guard await panel.begin() == .OK, let url = panel.url else { return nil }
+        guard let url = await choose(panel, window) else { return nil }
         try png.write(to: url, options: .atomic)
         return url
     }

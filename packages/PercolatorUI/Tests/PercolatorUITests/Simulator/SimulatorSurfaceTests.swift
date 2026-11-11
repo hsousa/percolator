@@ -1144,6 +1144,21 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         }
     }
 
+    /// Once saved (#392) the toast adds a confirmation line: taller, never wider (a long name wraps).
+    @Test func aSavedToastAddsAConfirmationLineThatWraps() {
+        func fit(_ toast: SimulatorScreenshotToastModel.Toast) -> CGSize {
+            let view = SimulatorScreenshotToast(toast: toast, canReveal: true, actions: Self.inert, onDismiss: {})
+            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 200, height: 2000))
+        }
+        let base = SimulatorScreenshotToastModel.Toast(png: Data())
+        var saved = base
+        saved.savedURL = URL(filePath: "/Users/me/Desktop/\(String(repeating: "Simulator screenshot ", count: 6)).png")
+        let without = fit(base)
+        let with = fit(saved)
+        #expect(with.height > without.height, "\(with) vs \(without)")
+        #expect(with.width <= max(200, without.width), "\(with) vs \(without)")
+    }
+
     @MainActor @Test func theFullResolutionBindingReadsUseFullAndWritesOnlyThroughTheAction() {
         var toast = SimulatorScreenshotToastModel.Toast(png: Data())
         var performed: [Bool] = []

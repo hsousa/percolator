@@ -620,6 +620,28 @@ final class SimulatorUITests: PercolatorUITestCase {
         XCTAssertTrue(element("simulator-toast-save").exists)
         XCTAssertFalse(element("simulator-toast-fullres").exists, "a screenshot that was not downscaled has no toggle")
     }
+
+    /// Save… (#392) opens a save panel as a sheet on the window; Save writes the PNG and the toast names where it went.
+    func testSaveFromTheToastShowsAPanelAndConfirmsTheFile() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        element("simulator-screenshot").click()
+        XCTAssertTrue(element("simulator-toast").waitForExistence(timeout: 10), "a screenshot shows its toast")
+        element("simulator-toast-save").click()
+
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Save… shows the save panel as a sheet on the window")
+        XCTAssertTrue(element("simulator-toast").exists, "the toast stays while the panel is up")
+        sheet.buttons["OKButton"].click()
+
+        let saved = element("simulator-toast-saved")
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), "the toast confirms the saved file")
+        let path = try XCTUnwrap(saved.value as? String)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        XCTAssertTrue(saved.label.contains((path as NSString).lastPathComponent), "label: \(saved.label)")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path), "nothing at \(path)")
+        XCTAssertTrue(element("simulator-toast-reveal").exists, "a saved file offers Reveal")
+    }
 }
 
 private extension XCUIElement {

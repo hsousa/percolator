@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import PercolatorUI
 import Testing
+import UniformTypeIdentifiers
 @testable import Percolator_Dev
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct SimulatorScreenshotActionsTests {
@@ -42,6 +43,41 @@ import Testing
     @Test func saveDirectlyIntoAMissingFolderThrows() {
         let missing = FileManager.default.temporaryDirectory.appending(path: "percolator-missing-\(UUID().uuidString)/Desktop")
         #expect(throws: (any Error).self) { try SimulatorScreenshotActions(desktop: { missing }).saveDirectly(Self.png, now: Self.now) }
+    }
+
+    /// Save… (#392): the panel goes on the clicked window (a sheet, never a free panel behind it), PNG with the flow's
+    /// name; the chosen file is written.
+    @Test func saveWithPanelPresentsOnTheWindowAndWritesTheChosenFile() async throws {
+        let folder = try desktop()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appending(path: "picked.png")
+        let window = NSWindow()
+        var seen: [(name: String, types: [UTType], window: NSWindow?)] = []
+        var actions = SimulatorScreenshotActions()
+        actions.choose = { panel, on in
+            seen.append((panel.nameFieldStringValue, panel.allowedContentTypes, on))
+            return target
+        }
+        let url = try await actions.saveWithPanel(Self.png, now: Self.now, window: window)
+        #expect(url == target)
+        #expect(try Data(contentsOf: target) == Self.png)
+        #expect(seen.count == 1)
+        #expect(seen.first?.name == SimulatorScreenshotFlow.fileName(at: Self.now))
+        #expect(seen.first?.types == [.png])
+        #expect(seen.first?.window === window)
+    }
+
+    @Test func aCancelledPanelWritesNothing() async throws {
+        var actions = SimulatorScreenshotActions()
+        actions.choose = { _, _ in nil }
+        #expect(try await actions.saveWithPanel(Self.png, now: Self.now, window: nil) == nil)
+    }
+
+    @Test func aFailedPanelWriteThrows() async {
+        let missing = FileManager.default.temporaryDirectory.appending(path: "percolator-missing-\(UUID().uuidString)/x.png")
+        var actions = SimulatorScreenshotActions()
+        actions.choose = { _, _ in missing }
+        await #expect(throws: (any Error).self) { try await actions.saveWithPanel(Self.png, now: Self.now, window: nil) }
     }
 
     @Test func candidatesNumberBeforeTheExtension() {

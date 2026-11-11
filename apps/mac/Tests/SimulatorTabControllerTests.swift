@@ -326,6 +326,102 @@ private actor Gate {
         #expect(tab.toast.toast == nil)
     }
 
+    // MARK: Save… (#392)
+
+    /// The panel goes on the window the click came from; the chosen file holds the toast's PNG and the toast names it.
+    @Test func saveFromTheToastWritesOnTheWindowAndConfirmsTheFile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "percolator-save-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appending(path: "picked.png")
+        let board = pasteboard()
+        defer { board.releaseGlobally() }
+        let window = NSWindow()
+        var on: [NSWindow?] = []
+        var screenshots = SimulatorScreenshotActions(pasteboard: board)
+        screenshots.choose = { _, window in
+            on.append(window)
+            return target
+        }
+        let box = Box()
+        let device = FakeDevice()
+        let tab = controller(box: box, device: device, screenshots: screenshots)
+        await tab.takeScreenshot(device, trigger: .copyAndToast)
+        await tab.save(in: window)
+        #expect(on.count == 1 && on.first! === window)
+        #expect(tab.toast.toast?.savedURL == target)
+        #expect(try Data(contentsOf: target) == device.shot.png)
+        #expect(box.value.reports.isEmpty)
+    }
+
+    /// The click takes the toast it was on and holds it: a lifetime ending while the panel is up closes nothing, and a
+    /// screenshot replacing the toast after the click doesn't change what gets written.
+    @Test func saveTakesTheClickedToastAndHoldsItWhileThePanelIsUp() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "percolator-save-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appending(path: "picked.png")
+        let timer = Gate()
+        let panel = Gate()
+        var asked = 0
+        var screenshots = SimulatorScreenshotActions(pasteboard: pasteboard())
+        defer { screenshots.pasteboard.releaseGlobally() }
+        screenshots.choose = { _, _ in
+            asked += 1
+            await panel.wait()
+            return target
+        }
+        let device = FakeDevice()
+        device.shot = SimulatorScreenshot(png: Data([1, 2]), attachmentID: nil)
+        let tab = controller(device: device, screenshots: screenshots, sleep: { _ in await timer.wait() })
+        await tab.takeScreenshot(device, trigger: .copyAndToast)
+        let clicked = try #require(tab.toast.toast?.id)
+        tab.saveWithPanel()
+        await timer.open()
+        #expect(await HostScopeFixtures.eventually { asked == 1 })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(tab.toast.toast?.id == clicked, "the lifetime ended while the panel was up")
+        await panel.open()
+        #expect(await HostScopeFixtures.eventually { (try? Data(contentsOf: target)) == Data([1, 2]) })
+        try FileManager.default.removeItem(at: target)
+
+        // A new toast right after the click (before any await): the clicked one's bytes are written. (The open timer
+        // closes a toast at its first suspension: no await between the capture and the click.)
+        await tab.takeScreenshot(device, trigger: .copyAndToast)
+        tab.saveWithPanel()
+        tab.toast.show(png: Data([9]), full: nil)
+        #expect(await HostScopeFixtures.eventually { (try? Data(contentsOf: target)) == Data([1, 2]) })
+        tab.hide()
+    }
+
+    @Test func aCancelledSaveLeavesTheToastUnsaved() async {
+        var screenshots = SimulatorScreenshotActions(pasteboard: pasteboard())
+        defer { screenshots.pasteboard.releaseGlobally() }
+        screenshots.choose = { _, _ in nil }
+        let box = Box()
+        let device = FakeDevice()
+        let tab = controller(box: box, device: device, screenshots: screenshots)
+        await tab.takeScreenshot(device, trigger: .copyAndToast)
+        await tab.save(in: nil)
+        #expect(tab.toast.toast != nil)
+        #expect(tab.toast.toast?.savedURL == nil)
+        #expect(box.value.reports.isEmpty)
+    }
+
+    @Test func aFailedSaveFromTheToastShowsInTheAlert() async {
+        var screenshots = SimulatorScreenshotActions(pasteboard: pasteboard())
+        defer { screenshots.pasteboard.releaseGlobally() }
+        let missing = FileManager.default.temporaryDirectory.appending(path: "percolator-missing-\(UUID().uuidString)/x.png")
+        screenshots.choose = { _, _ in missing }
+        let box = Box()
+        let device = FakeDevice()
+        let tab = controller(box: box, device: device, screenshots: screenshots)
+        await tab.takeScreenshot(device, trigger: .copyAndToast)
+        await tab.save(in: nil)
+        #expect(box.value.reports.count == 1)
+        #expect(tab.toast.toast?.savedURL == nil)
+    }
+
     // MARK: Attach
 
     private func toasted(_ box: Box, _ device: FakeDevice,

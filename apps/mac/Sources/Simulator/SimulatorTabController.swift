@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import PercolatorClient
@@ -272,17 +273,31 @@ final class SimulatorTabController {
         }
     }
 
+    /// Save…: the panel goes on the window the click came from (the key window without a current event). The clicked
+    /// toast is taken and held busy now, so a lifetime ending or a new screenshot before the task runs changes nothing.
     func saveWithPanel() {
+        let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
+        guard let shown = toast.toast else { return }
+        let stamp = now()
+        toastBusy += 1
+        Task { await save(shown, at: stamp, in: window) }
+    }
+
+    /// `saveWithPanel()` with the current toast, awaitable (tests).
+    func save(in window: NSWindow?) async {
         guard let shown = toast.toast else { return }
         toastBusy += 1
-        Task {
-            defer { endToastAction() }
-            do {
-                guard let url = try await screenshots.saveWithPanel(shown.savePNG, now: now()) else { return }
-                update(shown.id) { $0.savedURL = url }
-            } catch {
-                hooks.report(ErrorMessage.text(for: error))
-            }
+        await save(shown, at: now(), in: window)
+    }
+
+    /// Runs the panel for `shown` (already counted busy); the toast then names the file.
+    private func save(_ shown: SimulatorScreenshotToastModel.Toast, at stamp: Date, in window: NSWindow?) async {
+        defer { endToastAction() }
+        do {
+            guard let url = try await screenshots.saveWithPanel(shown.savePNG, now: stamp, window: window) else { return }
+            update(shown.id) { $0.savedURL = url }
+        } catch {
+            hooks.report(ErrorMessage.text(for: error))
         }
     }
 
@@ -352,9 +367,9 @@ final class SimulatorTabController {
 
     private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
-    /// Reveal in Finder: This Mac's files only.
+    /// Reveal in Finder: the saved file (always on this Mac).
     func reveal() {
-        guard let url = toast.toast?.savedURL, SimulatorScreenshotFlow.canReveal(isLocalHost: isLocal, saved: url) else { return }
+        guard let url = toast.toast?.savedURL, SimulatorScreenshotFlow.canReveal(saved: url) else { return }
         screenshots.reveal(url)
     }
 

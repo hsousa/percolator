@@ -331,8 +331,15 @@ public enum SimulatorScreenshotFlow {
             + "at \(two(parts.hour)).\(two(parts.minute)).\(two(parts.second)).png"
     }
 
-    /// Reveal in Finder: This Mac only (a remote's path is on the remote), once saved.
-    public static func canReveal(isLocalHost: Bool, saved: URL?) -> Bool { isLocalHost && saved != nil }
+    /// Reveal in Finder once saved: the file is always on this Mac (Save… and Option-click write here, whichever host
+    /// captured it).
+    public static func canReveal(saved: URL?) -> Bool { saved != nil }
+
+    /// The toast's line once a file is written (#392): `Saved “<name>” to <folder>` (Finder's localized folder name).
+    public static func savedText(_ url: URL) -> String {
+        let folder = FileManager.default.displayName(atPath: url.deletingLastPathComponent().path)
+        return String(localized: "Saved “\(url.lastPathComponent)” to \(folder)", bundle: #bundle)
+    }
 }
 
 /// The screenshot toast: one at a time, a new screenshot replaces it (new id, fresh state).

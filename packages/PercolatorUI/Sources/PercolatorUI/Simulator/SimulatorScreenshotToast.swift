@@ -29,7 +29,7 @@ struct SimulatorToastAttachPresentation: Equatable {
 }
 
 /// After a screenshot was copied: thumbnail, "Copied to the clipboard", Attach to Message, Save…, Reveal in Finder
-/// (`canReveal`: This Mac, once saved) and close. Auto-dismiss is the host's.
+/// (`canReveal`: once saved) and close. Auto-dismiss is the host's.
 struct SimulatorScreenshotToast: View {
     let toast: SimulatorScreenshotToastModel.Toast
     let canReveal: Bool
@@ -79,6 +79,7 @@ struct SimulatorScreenshotToast: View {
                 details(attach)
             }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: toast.savedURL)
         .padding(Spacing.l)
         .glassEffect(in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .contain)
@@ -134,8 +135,17 @@ struct SimulatorScreenshotToast: View {
         .controlSize(.small)
     }
 
-    /// Full resolution row (#312) and the attach refusal, wrapping inside the column.
+    /// The saved-file line (#392), full resolution row (#312) and the attach refusal, wrapping inside the column.
     @ViewBuilder private func details(_ attach: SimulatorToastAttachPresentation) -> some View {
+        if let saved = toast.savedURL {
+            Text(verbatim: SimulatorScreenshotFlow.savedText(saved))
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(Text(verbatim: saved.path))
+                .accessibilityValue(Text(verbatim: saved.path))
+                .accessibilityIdentifier("simulator-toast-saved")
+                .transition(.opacity)
+        }
         if SimulatorToastFullResolution.isOffered(toast) { fullResolutionRow }
         if let failure = attach.failure {
             Label { Text(verbatim: failure) } icon: { Image(systemName: "exclamationmark.triangle.fill") }

@@ -461,7 +461,7 @@ public struct SimulatorSurface: View {
                     }
                     if let shown = toast.toast {
                         SimulatorScreenshotToast(
-                            toast: shown, canReveal: SimulatorScreenshotFlow.canReveal(isLocalHost: isLocalHost, saved: shown.savedURL),
+                            toast: shown, canReveal: SimulatorScreenshotFlow.canReveal(saved: shown.savedURL),
                             actions: actions, onDismiss: { toast.dismiss() })
                             .frame(maxHeight: .infinity, alignment: .bottom)
                             .padding([.horizontal, .top], Spacing.m)

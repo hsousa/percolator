@@ -42,9 +42,11 @@ actor FileFollowers {
 
     /// Changes to the file at `url` (canonical, as FSEvents reports paths) from now on, for `session` (`end(session:)`).
     /// After `shutdown` the stream ends at once. The first follower of a file waits for its first stamp (the baseline).
-    func follow(_ url: URL, session: SessionID) async -> AsyncStream<FileChange> {
+    /// A trailing slash (a resolved URL with a directory hint, #476) is dropped: FSEvents reports the plain path.
+    func follow(_ given: URL, session: SessionID) async -> AsyncStream<FileChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: FileChange.self, bufferingPolicy: .bufferingNewest(4))
-        let key = url.path(percentEncoded: false)
+        let key = Self.key(given)
+        let url = URL(filePath: key, directoryHint: .notDirectory)
         if entries[key] == nil, !shuttingDown {
             let baseline = await Self.stamp(url)
             // Another follower may have started it meanwhile.
@@ -155,6 +157,13 @@ actor FileFollowers {
         }
         entry.stamp = now
         for follower in entry.followers.values { follower.continuation.yield(change) }
+    }
+
+    /// The path a file is followed by: `url`'s, without trailing slashes (never the root's own).
+    static func key(_ url: URL) -> String {
+        var path = url.path(percentEncoded: false)
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
     }
 
     /// The file's `FileReader.stamp` (`lstat`: a symlink is stamped, never followed); nil when missing. On a GCD thread:

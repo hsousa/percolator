@@ -61,15 +61,8 @@ struct WorkspaceActions {
     /// (nil: the daemon's default, side), and selects and focuses it. A refusal shows in the window's alert.
     @discardableResult
     func openBrowser(url: String = "", region: LayoutRegion? = nil, in session: Session) async -> BrowserTabID? {
-        do {
-            let id = try await store.openBrowser(session: session.id, url: url, region: region)
-            // The session event may not be here yet: remember the tab as selected and focused where it lands.
-            let placed = store.session(session.id)?.effectiveLayout.region(of: .browser(id)) ?? region ?? .side
-            scene.willOpen(.browser(id), in: placed, session: session.id)
-            return id
-        } catch {
-            scene.errorMessage = ErrorMessage.text(for: error)
-            return nil
+        await openSideTab(Surface.browser, region: region, in: session) {
+            try await store.openBrowser(session: session.id, url: url, region: region)
         }
     }
 
@@ -77,16 +70,43 @@ struct WorkspaceActions {
     /// default), and selects and focuses it. A refusal shows in the window's alert.
     @discardableResult
     func openSimulator(udid: String? = nil, region: LayoutRegion? = nil, in session: Session) async -> SimulatorTabID? {
+        await openSideTab(Surface.simulator, region: region, in: session) {
+            try await store.openSimulatorTab(session: session.id, udid: udid, region: region)
+        }
+    }
+
+    /// Opens a file preview tab (`preview.open`, #476), or the session's tab already on that file, in `region` (nil: the
+    /// daemon's default, side), and selects and focuses it. `path` as `files.read` takes it. A refusal shows in the window's
+    /// alert.
+    @discardableResult
+    func openPreview(path: String, region: LayoutRegion? = nil, in session: Session) async -> PreviewTabID? {
+        await openSideTab(Surface.preview, region: region, in: session) {
+            try await store.openPreviewTab(session: session.id, path: path, region: region).id
+        }
+    }
+
+    /// A daemon-opened tab (browser, simulator, preview): asks with `open`, then selects and focuses it where it lands (the
+    /// session event may not be here yet: `region`, else the daemon's default side). A refusal shows in the window's alert.
+    private func openSideTab<ID>(
+        _ surface: (ID) -> Surface, region: LayoutRegion?, in session: Session, open: () async throws -> ID
+    ) async -> ID? {
         do {
-            let id = try await store.openSimulatorTab(session: session.id, udid: udid, region: region)
-            // The session event may not be here yet: remember the tab as selected and focused where it lands.
-            let placed = store.session(session.id)?.effectiveLayout.region(of: .simulator(id)) ?? region ?? .side
-            scene.willOpen(.simulator(id), in: placed, session: session.id)
+            let id = try await open()
+            let placed = store.session(session.id)?.effectiveLayout.region(of: surface(id)) ?? region ?? .side
+            scene.willOpen(surface(id), in: placed, session: session.id)
             return id
         } catch {
             scene.errorMessage = ErrorMessage.text(for: error)
             return nil
         }
+    }
+
+    /// A preview's Reveal in Files Tab: `path` (workspace-relative) selected in this window's Files tab with its folders
+    /// expanded, opening the tab (or focusing it). An open tab picks it up through `scene.filesReveals`.
+    func revealInFiles(_ path: String, in session: Session) async {
+        scene.state.setFilesState(scene.state.filesState(for: session.id).revealing(path), for: session.id)
+        scene.filesReveals[session.id] = path
+        await openFiles(in: session)
     }
 
     /// The device a simulator tab shows (`simulator.setTabDevice`); the change arrives with the session. A refusal shows

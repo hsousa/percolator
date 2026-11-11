@@ -524,6 +524,13 @@ import PercolatorProtocol
         #expect(state.filesState(for: SessionID(host: Fixtures.host, local: "nope")) == FilesViewState())
     }
 
+    /// #476: the preview's Reveal in Files Tab selects the file and expands its folders, keeping what was expanded.
+    @Test func revealingAFileExpandsItsFoldersAndSelectsIt() {
+        let state = FilesViewState(expanded: ["z"], selected: "old.txt")
+        #expect(state.revealing("docs/specs/a.md") == FilesViewState(expanded: ["docs", "docs/specs", "z"], selected: "docs/specs/a.md"))
+        #expect(state.revealing("top.md") == FilesViewState(expanded: ["z"], selected: "top.md"))
+    }
+
     @Test func anEmptyFilesStateIsNotStored() {
         var state = ClientSceneState()
         state.setFilesState(FilesViewState(expanded: ["a"]), for: Self.session.id)

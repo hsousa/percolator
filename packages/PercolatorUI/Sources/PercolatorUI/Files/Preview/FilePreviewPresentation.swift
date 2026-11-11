@@ -1,0 +1,215 @@
+import CoreGraphics
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// What a preview tab shows (#476, ADR 0004): the renderer for a file (extension × magic bytes), the placeholder and its
+/// reason, the toolbar's buttons and the scroll rules. Pure, so they are tested.
+public enum FilePreviewPresentation {
+    /// The renderer a file gets.
+    public enum Kind: Equatable, Sendable {
+        case markdown, pdf, image, text, other
+    }
+
+    static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn", "mdx"]
+    /// Extensions the daemon reads as an image or PDF (`FileReader`): past `FileChunk.maxFileBytes` it answers `binary`.
+    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg"]
+
+    public static func fileExtension(_ path: String) -> String {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "" }
+        return name[name.index(after: dot)...].lowercased()
+    }
+
+    public static func name(_ path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
+    }
+
+    /// Bytes decide over the extension (a `.png` holding a PDF is a PDF); text by extension (markdown or code/text).
+    public static func kind(path: String, content: FilePreviewSession.Content) -> Kind {
+        switch content {
+        case .text: markdownExtensions.contains(fileExtension(path)) ? .markdown : .text
+        case let .bytes(data, type, _): kind(magic: data, type: type)
+        case .binary, .tooLarge: .other
+        }
+    }
+
+    /// The bytes' kind by signature, else the daemon's MIME type.
+    static func kind(magic data: Data, type: String) -> Kind {
+        let head = [UInt8](data.prefix(16))
+        func starts(_ bytes: [UInt8], at offset: Int = 0) -> Bool {
+            head.count >= offset + bytes.count && Array(head[offset ..< offset + bytes.count]) == bytes
+        }
+        if starts(Array("%PDF-".utf8)) { return .pdf }
+        let images: [([UInt8], Int)] = [
+            ([0x89, 0x50, 0x4E, 0x47], 0), ([0xFF, 0xD8, 0xFF], 0), (Array("GIF8".utf8), 0), (Array("WEBP".utf8), 8),
+            (Array("ftyp".utf8), 4), ([0x49, 0x49, 0x2A, 0x00], 0), ([0x4D, 0x4D, 0x00, 0x2A], 0), (Array("BM".utf8), 0),
+        ]
+        if images.contains(where: { starts($0.0, at: $0.1) }) { return .image }
+        if type == "application/pdf" { return .pdf }
+        return type.hasPrefix("image/") ? .image : .other
+    }
+
+    /// The tab's icon: by extension (the tab has no content to look at).
+    public static func symbol(forPath path: String) -> String {
+        let ext = fileExtension(path)
+        if markdownExtensions.contains(ext) { return "doc.richtext" }
+        if ext == "pdf" { return "doc.text.image" }
+        if imageExtensions.contains(ext) { return "photo" }
+        if Languages.canonical(DiffPresentation.language(forPath: path)) != nil { return "chevron.left.forwardslash.chevron.right" }
+        return "doc.text"
+    }
+
+    // MARK: Body
+
+    /// A centred message in place of the file's content.
+    struct Placeholder: Equatable {
+        enum Reason: String, Equatable { case binary, tooLarge = "too-large", notFound = "not-found", refused, failed }
+
+        let reason: Reason
+        let title: LocalizedStringKey
+        let symbol: String
+        let description: String?
+        let retry: Bool
+
+        var id: String { "preview-placeholder-" + reason.rawValue }
+    }
+
+    enum Body: Equatable {
+        case loading
+        case markdown(String, truncated: Bool)
+        case text(String, truncated: Bool)
+        case pdf(Data)
+        case image(Data, size: Int64)
+        case placeholder(Placeholder)
+    }
+
+    static func body(path: String, content: FilePreviewSession.Content?, failure: ProtocolError?) -> Body {
+        if let failure { return .placeholder(placeholder(for: failure)) }
+        guard let content else { return .loading }
+        switch (kind(path: path, content: content), content) {
+        case let (.markdown, .text(text, truncated, _)): return .markdown(text, truncated: truncated)
+        case let (_, .text(text, truncated, _)): return .text(text, truncated: truncated)
+        case let (.pdf, .bytes(data, _, _)): return .pdf(data)
+        case let (.image, .bytes(data, _, size)): return .image(data, size: size)
+        case let (_, .tooLarge(size)): return .placeholder(tooLarge(size: size))
+        case let (_, .binary(size)) where size > Int64(FileChunk.maxFileBytes) && isImageOrPDF(path):
+            return .placeholder(tooLarge(size: size))
+        default: return .placeholder(binary(size: content.size))
+        }
+    }
+
+    static func isImageOrPDF(_ path: String) -> Bool {
+        let ext = fileExtension(path)
+        return ext == "pdf" || imageExtensions.contains(ext)
+    }
+
+    static func binary(size: Int64) -> Placeholder {
+        Placeholder(reason: .binary, title: "No Preview", symbol: "doc.zipper", description: FilePresentation.binaryText(size: size), retry: false)
+    }
+
+    static func tooLarge(size: Int64) -> Placeholder {
+        Placeholder(
+            reason: .tooLarge, title: "Too Large to Preview", symbol: "externaldrive.badge.exclamationmark",
+            description: String(
+                localized: "\(FilePresentation.sizeText(size)), over the \(FilePresentation.sizeText(Int64(FileChunk.maxFileBytes))) preview limit.",
+                bundle: #bundle
+            ),
+            retry: false
+        )
+    }
+
+    static func placeholder(for failure: ProtocolError) -> Placeholder {
+        switch failure.code {
+        case .notFound:
+            // Retry: the file may be there by now (the follow reloads on creation too).
+            Placeholder(
+                reason: .notFound, title: "File Not Found", symbol: "questionmark.folder",
+                description: String(localized: "Nothing is at this path.", bundle: #bundle), retry: true
+            )
+        case .outsideWorkspace, .permissionDenied:
+            Placeholder(
+                reason: .refused, title: "Can't Show This File", symbol: "lock",
+                description: refusalText(failure), retry: failure.code == .permissionDenied
+            )
+        default:
+            Placeholder(reason: .failed, title: "Can't Show This File", symbol: "exclamationmark.triangle", description: failure.message, retry: true)
+        }
+    }
+
+    static func refusalText(_ failure: ProtocolError) -> String {
+        failure.code == .outsideWorkspace
+            ? String(localized: "This session can only preview its own files and files its agents used.", bundle: #bundle)
+            : FilePresentation.failureText(code: failure.code, message: failure.message)
+    }
+
+    // MARK: Toolbar
+
+    /// The buttons a preview's toolbar offers.
+    public struct Toolbar: Equatable, Sendable {
+        public let name: String
+        public let path: String
+        /// Rendered markdown ⇄ its source.
+        public let sourceToggle: Bool
+        /// The file is on this Mac: hand it to its default app.
+        public let openInDefaultApp: Bool
+        /// A remote file: write the fetched bytes where the person picks.
+        public let save: Bool
+        /// A workspace file: select it in the session's Files tab.
+        public let revealInFiles: Bool
+    }
+
+    /// `path` is the tab's stored path (workspace-relative for a workspace file, else absolute).
+    public static func toolbar(path: String, kind: Kind?, onThisMac: Bool) -> Toolbar {
+        Toolbar(
+            name: name(path), path: path, sourceToggle: kind == .markdown, openInDefaultApp: onThisMac, save: !onThisMac,
+            revealInFiles: isWorkspacePath(path)
+        )
+    }
+
+    /// The daemon reads `~/…` as the home folder; `~draft.md` is a workspace file.
+    public static func isWorkspacePath(_ path: String) -> Bool { !path.hasPrefix("/") && !path.hasPrefix("~/") }
+
+    /// The file's absolute path on its host: a workspace-relative path under `workspaceRoot` (nil while the root is
+    /// unknown), an absolute one as stored.
+    public static func absolutePath(stored path: String, workspaceRoot: String?) -> String? {
+        guard isWorkspacePath(path) else { return path }
+        guard let workspaceRoot else { return nil }
+        return URL(filePath: workspaceRoot, directoryHint: .isDirectory).appending(path: path).path(percentEncoded: false)
+    }
+
+    // MARK: Image
+
+    /// The image fitted (never enlarged past its pixel size) and centred in `area` less `inset` on each side: the zoom's
+    /// content at fit (`SimulatorZoom`). Zero for a degenerate size.
+    static func fittedRect(imageSize: CGSize, area: CGSize, inset: CGFloat) -> CGRect {
+        let room = CGSize(width: area.width - 2 * inset, height: area.height - 2 * inset)
+        guard imageSize.width > 0, imageSize.height > 0, room.width > 0, room.height > 0 else { return .zero }
+        let scale = min(1, room.width / imageSize.width, room.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: (area.width - size.width) / 2, y: (area.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    // MARK: Live
+
+    /// A reload keeps the scroll position, clamped to the new content (a shorter file ends at its last screen).
+    static func keptOffset(_ offset: CGFloat, contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+        min(max(0, offset), max(0, contentHeight - viewportHeight))
+    }
+
+    /// A reloaded PDF stays on the page it showed, or its last page when it has fewer now.
+    static func keptPage(_ page: Int?, pageCount: Int) -> Int {
+        guard pageCount > 0 else { return 0 }
+        return min(max(0, page ?? 0), pageCount - 1)
+    }
+
+    /// Under the toolbar while the follow isn't running.
+    static func notLiveText(_ phase: FilePreviewSession.Phase) -> String? {
+        switch phase {
+        case .loading, .live: nil
+        case .reconnecting: String(localized: "Reconnecting…", bundle: #bundle)
+        case .notLive(let reason): String(localized: "Not following changes: \(reason)", bundle: #bundle)
+        }
+    }
+}

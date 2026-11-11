@@ -99,11 +99,13 @@ struct FilesPlaceholderView: View {
 }
 
 /// Text lines with a number gutter: plain at once, then highlighted once over the whole text off the main actor. Which
-/// lines show is `FilePreviewLines.shown`/`accept`.
-private struct FileTextView: View {
+/// lines show is `FilePreviewLines.shown`/`accept`. Shared by the Files tab and the preview tab (#476), which pass their
+/// own ids. A new text of the same path keeps the older lines (and the scroll view, so its offset) until it is drawn.
+struct FileTextView: View {
     let text: String
     let truncated: Bool
     let path: String
+    var idPrefix = "files-preview"
     @State private var rendered: FilePreviewLines.Rendered?
     @State private var viewportWidth: CGFloat = 0
 
@@ -137,10 +139,10 @@ private struct FileTextView: View {
                     .padding(.horizontal, Spacing.m)
                 }
                 if rendered.shortened {
-                    note(Text("Long lines are shortened.", bundle: .module)).accessibilityIdentifier("files-preview-shortened")
+                    note(Text("Long lines are shortened.", bundle: .module)).accessibilityIdentifier(idPrefix + "-shortened")
                 }
                 if truncated {
-                    note(Text("Showing the first 1 MiB.", bundle: .module)).accessibilityIdentifier("files-preview-truncated")
+                    note(Text("Showing the first 1 MiB.", bundle: .module)).accessibilityIdentifier(idPrefix + "-truncated")
                 }
             }
             .textSelection(.enabled)
@@ -148,7 +150,7 @@ private struct FileTextView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("files-preview-text")
+        .accessibilityIdentifier(idPrefix + "-text")
     }
 
     private func note(_ text: Text) -> some View {

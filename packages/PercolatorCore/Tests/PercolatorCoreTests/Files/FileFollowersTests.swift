@@ -49,6 +49,19 @@ import Testing
         #expect(await events.next() == .created)
     }
 
+    /// #476: `FileService.readable` can hand a resolved file URL with a directory hint (`spec.md/`); FSEvents reports the plain
+    /// path, so the follow must match it anyway.
+    @Test func aFileURLWithATrailingSlashStillMatchesItsEvents() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let hinted = URL(filePath: rig.file.path(percentEncoded: false), directoryHint: .isDirectory)
+        #expect(hinted.path(percentEncoded: false).hasSuffix("/"))
+        var events = await rig.followers.follow(hinted, session: Self.session).makeAsyncIterator()
+        try Data("ab".utf8).write(to: rig.file)
+        await rig.settle()
+        #expect(await events.next() == .modified)
+    }
+
     @Test func anAtomicRenameOverOfTheSameSizeIsAModification() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }

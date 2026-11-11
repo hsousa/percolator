@@ -41,12 +41,8 @@ struct SurfaceBody: View {
             }
         case .simulator(let id)?:
             SimulatorTab(tabID: id, session: session, scene: scene, host: host).id(id)
-        case .preview?:
-            // #475: the tab is the daemon's; its renderers come with the client sub-issue of #473.
-            ContentUnavailableView(
-                "File Preview", systemImage: "doc.text",
-                description: Text("This version of Percolator can't show file previews yet.")
-            )
+        case .preview(let id)?:
+            PreviewTab(tabID: id, session: session, scene: scene, host: host).id(id)
         case .unknown(let kind, _, _)?:
             ContentUnavailableView(
                 "Unsupported Tab", systemImage: "questionmark.square.dashed",

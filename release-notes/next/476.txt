@@ -1,0 +1,1 @@
+INTERNAL mac: File preview tabs render markdown (with a Source toggle), PDFs, zoomable images and code, follow the file as it changes and show when it is deleted; This Mac opens the file in its default app, a remote host saves it. The daemon now reports changes to a followed workspace file. (#476)

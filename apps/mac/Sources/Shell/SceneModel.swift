@@ -81,6 +81,8 @@ final class SceneModel {
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
     /// The Diff tab's selected file per session in this window (transient). Open in Diff sets it before showing the tab.
     var diffSelections: [SessionID: String] = [:]
+    /// A preview's Reveal in Files Tab (#476) for this window's open Files tab, by session: one-shot, the tab clears it.
+    var filesReveals: [SessionID: String] = [:]
     /// Remote media tabs (#317) on screen in this window, counted per tab (a tab moved between regions appears in the
     /// new place before it leaves the old one).
     private var shownMediaTabs: [BrowserTabID: Int] = [:]
@@ -361,6 +363,7 @@ final class SceneModel {
         composerDrafts.removeAll()
         pendingStored.removeAll()
         diffSelections.removeAll()
+        filesReveals.removeAll()
         confirmingRemoveProject = nil
         removeProjectKept = nil
         confirmingArchive = nil

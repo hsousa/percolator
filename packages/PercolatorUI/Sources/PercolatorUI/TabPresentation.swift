@@ -59,11 +59,11 @@ public struct TabPresentation: Equatable, Sendable {
             symbol = "iphone"
             isExited = false
         case .preview(let id):
-            // #475: the file's name (its stored path's last component).
+            // #475: the file's name (its stored path's last component); #476: its type's icon.
             let path = session.previewTabs?.first { $0.id == id }?.path ?? ""
             let name = path.split(separator: "/").last.map(String.init) ?? ""
             title = name.isEmpty ? String(localized: "Preview", bundle: #bundle) : name
-            symbol = "doc.text"
+            symbol = FilePreviewPresentation.symbol(forPath: path)
             isExited = false
         case .unknown(let kind, _, _):
             title = kind

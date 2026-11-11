@@ -57,6 +57,8 @@ public actor DaemonClient {
     var slotStream: SlotSubscription?
     /// `files.subscribe` streams by session (`DaemonClient+Files.swift`). Pushes are hints to re-list: nothing to order.
     var filesStreams: [SessionID: FilesSubscription] = [:]
+    /// `files.watch` streams by (session, path as sent) (`DaemonClient+FilePreview.swift`, #476).
+    var fileWatchStreams: [FileWatchKey: AsyncStream<FileChange>.Continuation] = [:]
     /// `ports.subscribe` streams by session (`DaemonClient+Ports.swift`); each snapshot replaces the last.
     var portsStreams: [SessionID: AsyncStream<PortsSnapshot>.Continuation] = [:]
     /// `simulator.subscribe` followers by session (`DaemonClient+Simulator.swift`, #290): one subscribe per session.
@@ -839,8 +841,7 @@ public actor DaemonClient {
         case let .diff(summary): deliverDiff(summary)
         case let .slots(snapshot): deliverSlots(snapshot)
         case let .filesChanged(change): deliverFiles(change)
-        // No client sends `files.watch` yet (the preview tab, #476, follows files): nothing to deliver to.
-        case .fileChanged: break
+        case let .fileChanged(change): deliverFile(change)
         case let .ports(snapshot): deliverPorts(snapshot)
         case let .notification(notification): deliverNotification(notification)
         case let .simulator(state): deliverSimulator(state)
@@ -908,6 +909,7 @@ public actor DaemonClient {
         slotStream?.continuation.finish()
         slotStream = nil
         finishFilesStreams()
+        finishFileWatchStreams()
         finishPortsStreams()
         finishSimulatorFollowers()
         finishNotificationStream()

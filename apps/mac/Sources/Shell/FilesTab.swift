@@ -32,8 +32,16 @@ struct FilesTab: View {
             diff = SessionLease.acquire(session.id, from: host.diffSessions)
             let made = Self.makeModel(files: lease.session, scene: scene, session: session.id)
             model = made
+            // A Reveal in Files Tab that opened this tab is in the restored state already (`WorkspaceActions.revealInFiles`).
+            scene.filesReveals[session.id] = nil
             // Immediate: `start` attaches before this returns, so an `onDisappear` right after always detaches it.
             Task.immediate { await made.start() }
+        }
+        // A Reveal in Files Tab while this tab is open (#476).
+        .onChange(of: scene.filesReveals[session.id]) { _, path in
+            guard let path, let model else { return }
+            scene.filesReveals[session.id] = nil
+            model.chooseResult(path)
         }
         // Unarchived while open: the follow the daemon refused (archived) is tried again.
         .onChange(of: session.status) { _, status in Self.statusChanged(to: status, files: files?.session) }

@@ -1,0 +1,148 @@
+import CoreGraphics
+import Foundation
+import Testing
+import PercolatorClient
+import PercolatorProtocol
+@testable import PercolatorUI
+
+@Suite(.timeLimit(.minutes(1))) struct FilePreviewPresentationTests {
+    typealias P = FilePreviewPresentation
+
+    static let pdf = Data("%PDF-1.7\n".utf8)
+    static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    static let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0])
+    static let gif = Data("GIF89a".utf8)
+    static let webp = Data("RIFF\u{0}\u{0}\u{0}\u{0}WEBPVP8 ".utf8)
+    static let heic = Data("\u{0}\u{0}\u{0}\u{18}ftypheic".utf8)
+
+    static func bytes(_ data: Data, _ type: String) -> FilePreviewSession.Content { .bytes(data, type: type, size: Int64(data.count)) }
+    static func text(_ text: String, truncated: Bool = false) -> FilePreviewSession.Content {
+        .text(text, truncated: truncated, size: Int64(text.utf8.count))
+    }
+
+    /// Extension × magic: bytes decide over the extension; text goes by extension.
+    @Test(arguments: [
+        ("spec.md", text("# Hi"), P.Kind.markdown),
+        ("README.MARKDOWN", text("# Hi"), .markdown),
+        ("notes.mdx", text("x"), .markdown),
+        ("main.swift", text("let a = 1"), .text),
+        ("Makefile", text("all:"), .text),
+        ("spec.md.txt", text("# Hi"), .text),
+        ("cv.pdf", bytes(pdf, "application/pdf"), .pdf),
+        ("shot.png", bytes(png, "image/png"), .image),
+        ("photo.jpg", bytes(jpeg, "image/jpeg"), .image),
+        ("anim.gif", bytes(gif, "image/gif"), .image),
+        ("pic.webp", bytes(webp, "image/webp"), .image),
+        ("pic.heic", bytes(heic, "image/heic"), .image),
+        // A PDF named .png renders as a PDF; a PNG named .pdf as an image.
+        ("misnamed.png", bytes(pdf, "image/png"), .pdf),
+        ("misnamed.pdf", bytes(png, "application/pdf"), .image),
+        // No signature (SVG is text): the daemon's type decides.
+        ("icon.svg", bytes(Data("<svg/>".utf8), "image/svg+xml"), .image),
+        ("odd.bin", bytes(Data([1, 2, 3]), "application/octet-stream"), .other),
+        ("odd.pdf", bytes(Data([1, 2, 3]), "application/pdf"), .pdf),
+        ("blob.md", .binary(size: 3), .other),
+        ("huge.png", .tooLarge(size: 1 << 30), .other),
+    ] as [(String, FilePreviewSession.Content, P.Kind)])
+    func kindDetection(path: String, content: FilePreviewSession.Content, expected: P.Kind) {
+        #expect(P.kind(path: path, content: content) == expected)
+    }
+
+    @Test func bodyFollowsTheKind() {
+        #expect(P.body(path: "a.md", content: Self.text("# A", truncated: true), failure: nil) == .markdown("# A", truncated: true))
+        #expect(P.body(path: "a.swift", content: Self.text("x"), failure: nil) == .text("x", truncated: false))
+        #expect(P.body(path: "a.pdf", content: Self.bytes(Self.pdf, "application/pdf"), failure: nil) == .pdf(Self.pdf))
+        #expect(P.body(path: "a.png", content: Self.bytes(Self.png, "image/png"), failure: nil) == .image(Self.png, size: 8))
+        #expect(P.body(path: "a.png", content: nil, failure: nil) == .loading)
+    }
+
+    /// Placeholder reasons: binary, over 64 MiB (an image the daemon answered `binary` past the chunk limit too), not
+    /// found, refused, other failures.
+    @Test func placeholderReasons() {
+        func reason(_ path: String, _ content: FilePreviewSession.Content?, _ failure: ProtocolError? = nil) -> P.Placeholder.Reason? {
+            if case .placeholder(let placeholder) = P.body(path: path, content: content, failure: failure) { return placeholder.reason }
+            return nil
+        }
+        #expect(reason("a.zip", .binary(size: 10)) == .binary)
+        #expect(reason("a.png", .binary(size: 10)) == .binary)
+        #expect(reason("a.png", .binary(size: Int64(FileChunk.maxFileBytes) + 1)) == .tooLarge)
+        #expect(reason("a.zip", .binary(size: Int64(FileChunk.maxFileBytes) + 1)) == .binary)
+        #expect(reason("a.pdf", .tooLarge(size: 1 << 30)) == .tooLarge)
+        #expect(reason("a.bin", Self.bytes(Data([1]), "application/octet-stream")) == .binary)
+        #expect(reason("a.md", nil, ProtocolError(code: .notFound, message: "x")) == .notFound)
+        #expect(reason("a.md", Self.text("old"), ProtocolError(code: .outsideWorkspace, message: "x")) == .refused)
+        #expect(reason("a.md", nil, ProtocolError(code: .permissionDenied, message: "x")) == .refused)
+        #expect(reason("a.md", nil, ProtocolError(code: .internalError, message: "timed out")) == .failed)
+    }
+
+    @Test func retryIsOfferedOnlyWhereReadingAgainCanHelp() {
+        #expect(P.placeholder(for: ProtocolError(code: .notFound, message: "")).retry)
+        #expect(!P.placeholder(for: ProtocolError(code: .outsideWorkspace, message: "")).retry)
+        #expect(P.placeholder(for: ProtocolError(code: .permissionDenied, message: "")).retry)
+        #expect(P.placeholder(for: ProtocolError(code: .internalError, message: "timed out")).description == "timed out")
+        #expect(!P.binary(size: 1).retry)
+        #expect(P.tooLarge(size: 1).id == "preview-placeholder-too-large")
+    }
+
+    @Test func openInDefaultAppIsForThisMacAndSaveForRemote() {
+        let local = P.toolbar(path: "docs/spec.md", kind: .markdown, onThisMac: true)
+        #expect(local.openInDefaultApp)
+        #expect(!local.save)
+        let remote = P.toolbar(path: "docs/spec.md", kind: .markdown, onThisMac: false)
+        #expect(!remote.openInDefaultApp)
+        #expect(remote.save)
+    }
+
+    @Test func sourceToggleIsForMarkdownAndRevealForWorkspaceFiles() {
+        #expect(P.toolbar(path: "a.md", kind: .markdown, onThisMac: true).sourceToggle)
+        #expect(!P.toolbar(path: "a.md", kind: nil, onThisMac: true).sourceToggle)
+        #expect(!P.toolbar(path: "a.swift", kind: .text, onThisMac: true).sourceToggle)
+        #expect(P.toolbar(path: "docs/a.md", kind: .markdown, onThisMac: true).revealInFiles)
+        #expect(!P.toolbar(path: "/tmp/a.md", kind: .markdown, onThisMac: true).revealInFiles)
+        #expect(!P.toolbar(path: "~/Downloads/a.md", kind: .markdown, onThisMac: true).revealInFiles)
+        #expect(P.toolbar(path: "~draft.md", kind: .markdown, onThisMac: true).revealInFiles)
+        #expect(P.absolutePath(stored: "~draft.md", workspaceRoot: "/p") == "/p/~draft.md")
+        #expect(P.toolbar(path: "/tmp/out/cv.pdf", kind: .pdf, onThisMac: true).name == "cv.pdf")
+    }
+
+    @Test func absolutePathJoinsWorkspaceFilesToTheRoot() {
+        #expect(P.absolutePath(stored: "docs/a b.md", workspaceRoot: "/Users/me/p") == "/Users/me/p/docs/a b.md")
+        #expect(P.absolutePath(stored: "/tmp/cv.pdf", workspaceRoot: "/Users/me/p") == "/tmp/cv.pdf")
+        #expect(P.absolutePath(stored: "/tmp/cv.pdf", workspaceRoot: nil) == "/tmp/cv.pdf")
+        #expect(P.absolutePath(stored: "a.md", workspaceRoot: nil) == nil)
+    }
+
+    @Test func aReloadKeepsTheScrollPositionClampedToTheNewContent() {
+        #expect(P.keptOffset(300, contentHeight: 2000, viewportHeight: 500) == 300)
+        #expect(P.keptOffset(1800, contentHeight: 1000, viewportHeight: 500) == 500)
+        #expect(P.keptOffset(300, contentHeight: 200, viewportHeight: 500) == 0)
+        #expect(P.keptOffset(-20, contentHeight: 2000, viewportHeight: 500) == 0)
+        #expect(P.keptPage(4, pageCount: 10) == 4)
+        #expect(P.keptPage(9, pageCount: 3) == 2)
+        #expect(P.keptPage(nil, pageCount: 3) == 0)
+        #expect(P.keptPage(2, pageCount: 0) == 0)
+    }
+
+    @Test func anImageFitsItsAreaWithoutGrowingPastItsPixels() {
+        #expect(P.fittedRect(imageSize: CGSize(width: 400, height: 200), area: CGSize(width: 220, height: 220), inset: 10) == CGRect(x: 10, y: 60, width: 200, height: 100))
+        #expect(P.fittedRect(imageSize: CGSize(width: 50, height: 50), area: CGSize(width: 500, height: 300), inset: 10) == CGRect(x: 225, y: 125, width: 50, height: 50))
+        #expect(P.fittedRect(imageSize: .zero, area: CGSize(width: 500, height: 300), inset: 10) == .zero)
+        #expect(P.fittedRect(imageSize: CGSize(width: 50, height: 50), area: CGSize(width: 10, height: 10), inset: 10) == .zero)
+    }
+
+    @Test func tabSymbolsByExtension() {
+        #expect(P.symbol(forPath: "a.md") == "doc.richtext")
+        #expect(P.symbol(forPath: "/tmp/cv.PDF") == "doc.text.image")
+        #expect(P.symbol(forPath: "shot.png") == "photo")
+        #expect(P.symbol(forPath: "main.swift") == "chevron.left.forwardslash.chevron.right")
+        #expect(P.symbol(forPath: "notes.txt") == "doc.text")
+        #expect(P.symbol(forPath: ".env") == "doc.text")
+    }
+
+    @Test func notLiveTextOnlyWhileNotFollowing() {
+        #expect(P.notLiveText(.live) == nil)
+        #expect(P.notLiveText(.loading) == nil)
+        #expect(P.notLiveText(.reconnecting) != nil)
+        #expect(P.notLiveText(.notLive("Too many files followed at once"))?.contains("Too many files followed at once") == true)
+    }
+}

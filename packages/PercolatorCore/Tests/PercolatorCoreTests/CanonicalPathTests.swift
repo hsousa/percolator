@@ -27,6 +27,18 @@ import Testing
         #expect(canonical(root + "/link/../..") == temp.url.canonicalized.path)
     }
 
+    /// #476: an existing regular file canonicalizes without a directory hint (`spec.md`, never `spec.md/`): `files.watch` keyed a
+    /// follow by it and no FSEvents path ever matched.
+    @Test func anExistingFileHasNoDirectoryHint() throws {
+        let (temp, root, _) = try makeTree()
+        defer { temp.remove() }
+        let file = URL(fileURLWithPath: root + "/spec.md")
+        try Data("a".utf8).write(to: file)
+        #expect(!file.canonicalized.hasDirectoryPath)
+        #expect(file.canonicalized.path(percentEncoded: false) == root + "/spec.md")
+        #expect(URL(fileURLWithPath: root + "/link").canonicalized.hasDirectoryPath)
+    }
+
     @Test func existingPathsResolveAsBefore() throws {
         let (temp, root, elsewhere) = try makeTree()
         defer { temp.remove() }

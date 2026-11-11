@@ -58,6 +58,17 @@ public struct FilesViewState: Codable, Equatable, Sendable {
 
     public var isEmpty: Bool { expanded.isEmpty && selected == nil }
 
+    /// `path` (workspace-relative) selected with every folder above it expanded (#476, a preview's Reveal in Files Tab).
+    public func revealing(_ path: String) -> FilesViewState {
+        var folders = Set(expanded)
+        var parent = path.split(separator: "/").dropLast()
+        while !parent.isEmpty {
+            folders.insert(parent.joined(separator: "/"))
+            parent = parent.dropLast()
+        }
+        return FilesViewState(expanded: folders, selected: path)
+    }
+
     private enum CodingKeys: String, CodingKey { case expanded, selected }
 
     /// Tolerant: a field in a form this version can't read is dropped, not the window's whole state; the bound and the

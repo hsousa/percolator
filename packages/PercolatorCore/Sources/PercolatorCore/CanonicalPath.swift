@@ -1,14 +1,15 @@
 import Foundation
 
 extension URL {
-    /// The canonical directory URL via realpath(3), matching what git and `realpath` report
+    /// The canonical URL via realpath(3), matching what git and `realpath` report
     /// (Foundation's `resolvingSymlinksInPath()` strips `/private` on macOS and disagrees).
     /// A path that doesn't exist yet is canonicalized through its deepest existing ancestor. `..` applies to what the
     /// component before it resolves to, as the kernel does (`root/link/..` = the parent of the link's target), never
     /// textually first; only a `..` that undoes a missing component is textual (nothing there exists to follow).
     public var canonicalized: URL {
         guard let (resolved, missing) = resolvedPrefix() else { return self }
-        var result = URL(fileURLWithPath: resolved, isDirectory: true)
+        // The hint from the file system: a directory keeps its trailing slash, a file never gets one (#476).
+        var result = URL(fileURLWithPath: resolved)
         for component in missing { result.append(path: component, directoryHint: .inferFromPath) }
         return result
     }

@@ -1,0 +1,46 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+import PercolatorClient
+@testable import PercolatorCore
+
+/// A preview tab's file model (#476) against a real daemon: it reads the file, reads it again when an editor saves it over
+/// (an atomic rename), and shows a deletion over the last content. Caught `files.watch` keying a workspace file by a
+/// directory-hinted URL (`spec.md/`), which no FSEvents path ever matched.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct FilePreviewIntegrationTests {
+    @Test func aPreviewFollowsSavesAndADeletionOfItsFile() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let daemon = try await setup.start()
+        let (client, session) = try await setup.connectWithSession()
+        let docs = setup.folder.appending(path: "docs", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        let file = docs.appending(path: "spec.md")
+        try "# Spec\n\nFirst draft\n".write(to: file, atomically: true, encoding: .utf8)
+
+        let preview = FilePreviewSession(key: FilePreviewKey(session: session.id, path: "docs/spec.md"), source: { client })
+        preview.start()
+        #expect(await waitFor { @MainActor in preview.content != nil })
+        #expect(preview.content == .text("# Spec\n\nFirst draft\n", truncated: false, size: 20))
+        #expect(preview.phase == .live)
+
+        // FSEvents may start a little after the watch answers: save until a change lands.
+        var count = 0
+        let changed = await waitFor { @MainActor in
+            if preview.revision >= 2 { return true }
+            count += 1
+            if count % 30 == 1 { try? "# Spec\n\nSecond draft \(count)\n".write(to: file, atomically: true, encoding: .utf8) }
+            return false
+        }
+        #expect(changed)
+        if case .text(let text, _, _)? = preview.content { #expect(text.contains("Second draft")) }
+
+        try FileManager.default.removeItem(at: file)
+        #expect(await waitFor { @MainActor in preview.isDeleted })
+        #expect(preview.content != nil)
+
+        await preview.stop()
+        await client.close()
+        await daemon.stop()
+    }
+}

@@ -63,9 +63,10 @@ import Testing
         session.previewTabs = [PreviewTab(id: id, path: "/tmp/out/cv.pdf")]
         let preview = TabPresentation(surface: .preview(id), session: session)
         #expect(preview.title == "cv.pdf")
-        #expect(preview.symbol == "doc.text")
+        #expect(preview.symbol == "doc.text.image")
         session.previewTabs = [PreviewTab(id: id, path: "docs/spec.md")]
         #expect(TabPresentation(surface: .preview(id), session: session).title == "spec.md")
+        #expect(TabPresentation(surface: .preview(id), session: session).symbol == "doc.richtext")
         #expect(TabPresentation(surface: .preview(PreviewTabID(host: Self.host, local: "gone")), session: session).title == "Preview")
     }
 

@@ -25,6 +25,8 @@ public final class HostScope {
     /// One `FilesSession` per session, shared by every window showing its Files tab.
     public let filesSessions: FilesSessionRegistry
     public let portsSessions: PortsSessionRegistry
+    /// One per previewed file (#476): two windows on one preview share its watch.
+    public let filePreviews: FilePreviewRegistry
     /// One `SimulatorSession` per (session, device), shared by every window showing it; no warm capacity: the last
     /// release detaches the device at once.
     public let simulatorSessions: SimulatorSessionRegistry
@@ -90,6 +92,7 @@ public final class HostScope {
         diffSessions = DiffSessionRegistry(store: store)
         filesSessions = FilesSessionRegistry(store: store)
         portsSessions = PortsSessionRegistry(store: store)
+        filePreviews = FilePreviewRegistry(store: store)
         simulatorSessions = SimulatorSessionRegistry(store: store)
         browserTabs = BrowserTabModelRegistry(store: store)
         #if os(macOS)

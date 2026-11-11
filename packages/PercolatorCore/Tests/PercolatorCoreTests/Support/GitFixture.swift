@@ -30,10 +30,12 @@ extension GitFixture {
         ] + arguments, in: repo)
     }
 
+    /// Writes in place, never atomically: an atomic write creates a sibling `<name>.sb-…` temp file that a diff computed
+    /// concurrently (a test rewriting a file while the daemon watches it) lists as untracked (#499).
     static func write(_ text: String, to name: String, in repo: URL) throws {
         let url = repo.appending(path: name)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try text.write(to: url, atomically: true, encoding: .utf8)
+        try Data(text.utf8).write(to: url)
     }
 
     static func commitAll(_ message: String, in repo: URL) async throws {

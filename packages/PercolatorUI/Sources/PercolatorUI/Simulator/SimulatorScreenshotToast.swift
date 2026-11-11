@@ -49,41 +49,35 @@ struct SimulatorScreenshotToast: View {
         self.onDismiss = onDismiss
     }
 
+    /// Wide: thumbnail | text column (centred on it) | close, one button row. Compact (the wide one doesn't fit, e.g. the
+    /// 200 pt side region): thumbnail + title + close header, stacked full-width buttons. Same inset on every edge; the
+    /// close box is square so its glyph sits equally far from the top and trailing edges.
     var body: some View {
         let attach = SimulatorToastAttachPresentation.make(toast.attach)
-        HStack(alignment: .top, spacing: Spacing.l) {
-            thumbnail
-            VStack(alignment: .leading, spacing: Spacing.s) {
-                Text("Copied to the clipboard", bundle: #bundle).font(.callout.weight(.medium))
-                HStack(spacing: Spacing.s) {
-                    Button { actions.toastAttach() } label: {
-                        HStack(spacing: Spacing.xs) {
-                            if attach.showsProgress { ProgressView().controlSize(.small) }
-                            Text(verbatim: attach.title)
-                        }
-                    }
-                    .disabled(!attach.enabled)
-                    .accessibilityIdentifier("simulator-toast-attach")
-                    Button { actions.toastSave() } label: { Text("Save…", bundle: #bundle) }
-                        .accessibilityIdentifier("simulator-toast-save")
-                    if canReveal {
-                        Button { actions.toastReveal() } label: { Text("Reveal in Finder", bundle: #bundle) }
-                            .accessibilityIdentifier("simulator-toast-reveal")
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: Spacing.l) {
+                HStack(alignment: .center, spacing: Spacing.l) {
+                    thumbnail(height: Self.wideThumbnailHeight, maxAspect: 1.5)
+                    VStack(alignment: .leading, spacing: Spacing.s) {
+                        title
+                        HStack(spacing: Spacing.s) { buttons(attach, fill: false) }
+                        details(attach)
                     }
                 }
-                .controlSize(.small)
-                if SimulatorToastFullResolution.isOffered(toast) { fullResolutionRow }
-                if let failure = attach.failure {
-                    Label { Text(verbatim: failure) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
-                        .font(.caption).foregroundStyle(.statusError)
-                        .accessibilityIdentifier("simulator-toast-attach-error")
-                }
+                closeButton
             }
-            Button { onDismiss() } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .help(Text("Close", bundle: #bundle))
-                .accessibilityLabel(Text("Close", bundle: #bundle))
-                .accessibilityIdentifier("simulator-toast-close")
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                HStack(alignment: .top, spacing: Spacing.m) {
+                    HStack(alignment: .center, spacing: Spacing.m) {
+                        thumbnail(height: Self.compactThumbnailHeight, maxAspect: 1)
+                        title
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    closeButton
+                }
+                VStack(spacing: Spacing.xs) { buttons(attach, fill: true) }
+                details(attach)
+            }
         }
         .padding(Spacing.l)
         .glassEffect(in: .rect(cornerRadius: 16))
@@ -92,6 +86,63 @@ struct SimulatorScreenshotToast: View {
         #if os(macOS)
         .task(id: toast.id) { image = NSImage(data: toast.png) }
         #endif
+    }
+
+    static let wideThumbnailHeight: CGFloat = 72
+    static let compactThumbnailHeight: CGFloat = 36
+    /// Square close box: the glyph centred in it is as far from the top edge as from the trailing one.
+    static let closeSide: CGFloat = 20
+
+    private var title: some View {
+        Text("Copied to the clipboard", bundle: #bundle).font(.callout.weight(.medium))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var closeButton: some View {
+        Button { onDismiss() } label: {
+            Image(systemName: "xmark").frame(width: Self.closeSide, height: Self.closeSide).contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .help(Text("Close", bundle: #bundle))
+        .accessibilityLabel(Text("Close", bundle: #bundle))
+        .accessibilityIdentifier("simulator-toast-close")
+    }
+
+    /// `fill`: each button as wide as the column (compact stack).
+    private func buttons(_ attach: SimulatorToastAttachPresentation, fill: Bool) -> some View {
+        Group {
+            Button { actions.toastAttach() } label: {
+                HStack(spacing: Spacing.xs) {
+                    if attach.showsProgress { ProgressView().controlSize(.small) }
+                    Text(verbatim: attach.title)
+                }
+                .frame(maxWidth: fill ? .infinity : nil)
+            }
+            .disabled(!attach.enabled)
+            .accessibilityIdentifier("simulator-toast-attach")
+            Button { actions.toastSave() } label: {
+                Text("Save…", bundle: #bundle).frame(maxWidth: fill ? .infinity : nil)
+            }
+            .accessibilityIdentifier("simulator-toast-save")
+            if canReveal {
+                Button { actions.toastReveal() } label: {
+                    Text("Reveal in Finder", bundle: #bundle).frame(maxWidth: fill ? .infinity : nil)
+                }
+                .accessibilityIdentifier("simulator-toast-reveal")
+            }
+        }
+        .controlSize(.small)
+    }
+
+    /// Full resolution row (#312) and the attach refusal, wrapping inside the column.
+    @ViewBuilder private func details(_ attach: SimulatorToastAttachPresentation) -> some View {
+        if SimulatorToastFullResolution.isOffered(toast) { fullResolutionRow }
+        if let failure = attach.failure {
+            Label { Text(verbatim: failure) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                .font(.caption).foregroundStyle(.statusError)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("simulator-toast-attach-error")
+        }
     }
 
     private var fullResolutionRow: some View {
@@ -115,12 +166,21 @@ struct SimulatorScreenshotToast: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: toast.fullState)
     }
 
-    @ViewBuilder private var thumbnail: some View {
+    /// The image's own aspect inside `height` tall × `maxAspect` × `height` wide: no empty band beside a portrait
+    /// screenshot, a landscape one shorter rather than wider.
+    static func thumbnailSize(image: CGSize, height: CGFloat, maxAspect: CGFloat) -> CGSize? {
+        guard image.width > 0, image.height > 0, image.width.isFinite, image.height.isFinite else { return nil }
+        let aspect = image.width / image.height
+        let width = min(height * aspect, height * maxAspect)
+        return CGSize(width: width, height: width / aspect)
+    }
+
+    @ViewBuilder private func thumbnail(height: CGFloat, maxAspect: CGFloat) -> some View {
         #if os(macOS)
-        if let image {
-            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                .frame(width: 48, height: 72)
-                .clipShape(.rect(cornerRadius: 6))
+        if let image, let size = Self.thumbnailSize(image: image.size, height: height, maxAspect: maxAspect) {
+            Image(nsImage: image).resizable().interpolation(.high)
+                .frame(width: size.width, height: size.height)
+                .clipShape(.rect(cornerRadius: height / 12))
                 .accessibilityHidden(true)
         }
         #endif

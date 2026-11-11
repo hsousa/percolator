@@ -1087,6 +1087,36 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
         #expect(SimulatorToastFullResolution.errorText(toast) == "Too big")
     }
 
+    @Test func theToastThumbnailKeepsTheImageAspectWithinItsBox() {
+        // Portrait: full height, as wide as the aspect (no empty band beside it).
+        #expect(SimulatorScreenshotToast.thumbnailSize(image: CGSize(width: 100, height: 200), height: 72, maxAspect: 1.5)
+            == CGSize(width: 36, height: 72))
+        // Landscape: capped width, shorter rather than wider.
+        #expect(SimulatorScreenshotToast.thumbnailSize(image: CGSize(width: 300, height: 100), height: 72, maxAspect: 1.5)
+            == CGSize(width: 108, height: 36))
+        #expect(SimulatorScreenshotToast.thumbnailSize(image: CGSize(width: 300, height: 100), height: 36, maxAspect: 1)
+            == CGSize(width: 36, height: 12))
+        for broken in [CGSize.zero, CGSize(width: 10, height: 0), CGSize(width: CGFloat.nan, height: 10), CGSize(width: 10, height: CGFloat.infinity)] {
+            #expect(SimulatorScreenshotToast.thumbnailSize(image: broken, height: 72, maxAspect: 1.5) == nil)
+        }
+    }
+
+    /// Narrow (the 200 pt side region): the compact stack fits the offered width instead of truncating the buttons;
+    /// wide: one button row, so the toast is shorter.
+    @Test func theToastFitsTheNarrowRegionAndUsesOneRowWhenWide() {
+        var toast = SimulatorScreenshotToastModel.Toast(png: Data())
+        toast.full = SimulatorFullCapture(id: "c", size: 1, path: "/p")
+        func fit(_ width: CGFloat) -> CGSize {
+            let view = SimulatorScreenshotToast(toast: toast, canReveal: true, actions: Self.inert, onDismiss: {})
+            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 2000))
+        }
+        let narrow = fit(200)
+        let wide = fit(900)
+        #expect(narrow.width <= 200, "\(narrow)")
+        #expect(wide.width <= 900 && wide.width > 200, "\(wide)")
+        #expect(wide.height < narrow.height, "\(wide) vs \(narrow)")
+    }
+
     /// The extra row adds height, never width: a long failure wraps inside the offered width.
     @Test(arguments: [SimulatorScreenshotToastModel.FullState.idle, .loading,
                       .failed(String(repeating: "Too large to load. ", count: 8))])

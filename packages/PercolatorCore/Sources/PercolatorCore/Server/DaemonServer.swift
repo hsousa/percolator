@@ -372,6 +372,7 @@ public final class DaemonServer: @unchecked Sendable {
         var streams: [AgentID: AgentStream] = [:]
         var diffStreams: [SessionID: Task<Void, Never>] = [:]
         var filesStreams: [SessionID: Task<Void, Never>] = [:]
+        var fileWatches = FileWatchStreams()
         var portsStreams: [SessionID: Task<Void, Never>] = [:]
         var simulatorStreams: [SessionID: Task<Void, Never>] = [:]
         // The `notifications.subscribe` subscription, its pump and request chain; host-level, one per connection.
@@ -407,6 +408,7 @@ public final class DaemonServer: @unchecked Sendable {
             for task in diffStreams.values { task.cancel() }
             slotsStream?.cancel()
             for task in filesStreams.values { task.cancel() }
+            fileWatches.cancelAll()
             for task in portsStreams.values { task.cancel() }
             for task in simulatorStreams.values { task.cancel() }
             notificationsFollow.cancel()
@@ -619,7 +621,7 @@ public final class DaemonServer: @unchecked Sendable {
                         stopping += [
                             Self.standIn(for: session, in: &diffStreams), Self.standIn(for: session, in: &filesStreams),
                             Self.standIn(for: session, in: &portsStreams), Self.standIn(for: session, in: &simulatorStreams)
-                        ].compactMap { $0 }
+                        ].compactMap { $0 } + fileWatches.stop(session: session)
                         for terminal in terminalSessions.filter({ $0.value == session }).keys {
                             terminalSessions[terminal] = nil
                             let removed = terminalStreams.filter { $0.value.terminal == terminal }
@@ -855,6 +857,22 @@ public final class DaemonServer: @unchecked Sendable {
                             await previous?.value
                             _ = try? await send(.accepted, id: id, on: connection)
                         }
+                        continue
+                    case .filesWatch(let params):
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                        guard let files else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Files aren't available")), id: id, on: connection)
+                            continue
+                        }
+                        if let refusal = fileWatches.watch(params, requestID: id, files: files, on: connection) {
+                            try await send(.failure(refusal), id: id, on: connection)
+                        }
+                        continue
+                    case .filesUnwatch(let params):
+                        fileWatches.unwatch(params, requestID: id, on: connection)
                         continue
                     case .portsSubscribe(let target):
                         if kind.isRemote, !topics.contains(target.sessionID) {

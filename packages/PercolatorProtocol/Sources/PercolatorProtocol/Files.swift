@@ -1,7 +1,9 @@
 import Foundation
 
 /// `files.list` / `files.read`: one workspace path of a session. `path` is workspace-relative (`""` = the workspace
-/// root); the daemon refuses one that leaves the workspace (`outsideWorkspace`). Added in 48 (#226).
+/// root); the daemon refuses one that leaves the workspace (`outsideWorkspace`). Added in 48 (#226). From 86 (#474,
+/// ADR 0004) `files.read`, `files.readRange` and `files.watch` also take an absolute path (or `~/…`): inside the workspace,
+/// or one the session's agents touched; anything else is `outsideWorkspace`.
 public struct FilePathParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var path: String
@@ -72,7 +74,10 @@ public enum FileContent: Hashable, Sendable {
     case text(String, truncated: Bool, size: Int64)
     /// An image (png, jpeg, gif, webp, heic, svg, pdf) of at most `maxImageBytes`; `type` is its MIME type.
     case image(Data, type: String, size: Int64)
-    /// Anything else: not UTF-8, a NUL in its first 8 KiB, an image over `maxImageBytes`, or not a regular file.
+    /// An image or PDF over `maxImageBytes` but within `FileChunk.maxFileBytes`: read it with `files.readRange`. Added in
+    /// 86 (#474).
+    case oversized(type: String, size: Int64)
+    /// Anything else: not UTF-8, a NUL in its first 8 KiB, an image over `FileChunk.maxFileBytes`, or not a regular file.
     case binary(size: Int64)
 
     public static let maxTextBytes = 1 << 20
@@ -80,7 +85,7 @@ public enum FileContent: Hashable, Sendable {
 
     public var size: Int64 {
         switch self {
-        case .text(_, _, let size), .image(_, _, let size), .binary(let size): size
+        case .text(_, _, let size), .image(_, _, let size), .oversized(_, let size), .binary(let size): size
         }
     }
 }
@@ -88,7 +93,7 @@ public enum FileContent: Hashable, Sendable {
 extension FileContent: Codable {
     private enum CodingKeys: String, CodingKey { case kind, text, truncated, data, type, size }
 
-    /// Tolerant: a kind from a newer peer decodes as `.binary`.
+    /// Tolerant: a kind from a newer peer (or an `oversized` without its type) decodes as `.binary`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let size = try container.decodeIfPresent(Int64.self, forKey: .size) ?? 0
@@ -100,6 +105,12 @@ extension FileContent: Codable {
             )
         case "image":
             self = .image(try container.decode(Data.self, forKey: .data), type: try container.decode(String.self, forKey: .type), size: size)
+        case "oversized":
+            if let type = try? container.decodeIfPresent(String.self, forKey: .type) {
+                self = .oversized(type: type, size: size)
+            } else {
+                self = .binary(size: size)
+            }
         default:
             self = .binary(size: size)
         }
@@ -116,6 +127,10 @@ extension FileContent: Codable {
         case let .image(data, type, size):
             try container.encode("image", forKey: .kind)
             try container.encode(data, forKey: .data)
+            try container.encode(type, forKey: .type)
+            try container.encode(size, forKey: .size)
+        case let .oversized(type, size):
+            try container.encode("oversized", forKey: .kind)
             try container.encode(type, forKey: .type)
             try container.encode(size, forKey: .size)
         case let .binary(size):
@@ -153,4 +168,70 @@ public struct FilesChanged: Codable, Hashable, Sendable {
         self.dirs = dirs
         self.overflow = overflow
     }
+}
+
+/// `files.readRange`: up to `length` bytes of a file from `offset`; the path rule is `files.read`'s. Added in 86 (#474).
+public struct FileRangeParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var path: String
+    public var offset: Int
+    /// 1...`FileChunk.maxLength`.
+    public var length: Int
+
+    public init(sessionID: SessionID, path: String, offset: Int, length: Int) {
+        self.sessionID = sessionID
+        self.path = path
+        self.offset = offset
+        self.length = length
+    }
+}
+
+/// `files.readRange`'s answer. Added in 86 (#474).
+public struct FileChunk: Codable, Hashable, Sendable {
+    /// Largest `length` a request may ask for (the base64 answer stays well under the frame).
+    public static let maxLength = 4 << 20
+    /// Files over this are refused (`fileTooLarge`).
+    public static let maxFileBytes = 64 << 20
+
+    /// At most `length` bytes; fewer at the end of the file, none at or past it.
+    public var data: Data
+    /// The file's size when this chunk was read.
+    public var total: Int64
+    /// Opaque: differs when the file was replaced or changed between two chunks, so the reader starts over.
+    public var version: String
+
+    public init(data: Data, total: Int64, version: String) {
+        self.data = data
+        self.total = total
+        self.version = version
+    }
+}
+
+/// What happened to a followed file. Added in 86 (#474).
+public enum FileChange: String, Codable, Hashable, Sendable {
+    case modified, deleted, created
+
+    /// Tolerant: a change from a newer peer decodes as `.modified` (the reader reads again).
+    public init(from decoder: any Decoder) throws {
+        self = FileChange(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .modified
+    }
+}
+
+/// Pushed (`file` envelope) to a connection that sent `files.watch` for `path` (echoed as sent). Added in 86 (#474).
+public struct FileChanged: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var path: String
+    public var change: FileChange
+
+    public init(sessionID: SessionID, path: String, change: FileChange) {
+        self.sessionID = sessionID
+        self.path = path
+        self.change = change
+    }
+}
+
+/// `files.watch` limits. Added in 86 (#474).
+public enum FileWatchLimits {
+    /// Files one connection may follow at once; past it `files.watch` is `invalidRequest`.
+    public static let maxPerConnection = 32
 }

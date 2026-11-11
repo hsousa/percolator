@@ -36,6 +36,8 @@ struct TestAliasProvider: AgentProvider {
         self.loginScratch = loginScratch
     }
 
+    func touchedPaths(in use: ToolUse) -> [String] { claude.touchedPaths(in: use) }
+
     func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
         ProviderInfo(
             id: id, displayName: id.rawValue.prefix(1).uppercased() + id.rawValue.dropFirst(), available: true,

@@ -7,3 +7,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0001](0001-agents-drive-their-own-workspace.md) Agents drive their own session's workspace (#67)
 - [0002](0002-ios-client-architecture.md) iOS client architecture (#23)
 - [0003](0003-browser-inspector-transport.md) Browser inspector: frontend surface over a host loopback bridge (#399)
+- [0004](0004-file-previews.md) File previews: preview tabs and the touched-files read scope (#473)

@@ -95,21 +95,122 @@ import Testing
         }
     }
 
-    @Test func anImageOverEightMiBIsBinary() throws {
+    @Test func anImageOverEightMiBIsOversizedWithItsType() throws {
         let temp = try TempDir()
         defer { temp.remove() }
         var data = Self.png
         data.append(Data(count: FileContent.maxImageBytes))
         let url = try write(data, "huge.png", in: temp)
-        #expect(try FileReader.content(at: url, path: "huge.png") == .binary(size: Int64(data.count)))
+        #expect(try FileReader.content(at: url, path: "huge.png") == .oversized(type: "image/png", size: Int64(data.count)))
     }
 
-    @Test func anImageOverTheLimitIsBinaryWithItsFullSizeWithoutBeingRead() throws {
+    @Test func anImageOverTheLimitIsOversizedWithItsFullSizeWithoutBeingRead() throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let size = FileContent.maxImageBytes + 1
         let url = try write(Self.png + Data(count: size - Self.png.count), "huge2.png", in: temp)
-        #expect(try FileReader.content(at: url, path: "huge2.png") == .binary(size: Int64(size)))
+        #expect(try FileReader.content(at: url, path: "huge2.png") == .oversized(type: "image/png", size: Int64(size)))
+    }
+
+    /// Sparse: a 64 MiB file costs no disk.
+    private func sparse(_ head: Data, size: Int, _ name: String, in temp: TempDir) throws -> URL {
+        let url = try write(head, name, in: temp)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(size))
+        try handle.close()
+        return url
+    }
+
+    @Test func aPDFAtTheChunkedLimitIsOversizedAndOneByteOverIsBinary() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let head = Data("%PDF-1.7\n".utf8)
+        let atLimit = try sparse(head, size: FileChunk.maxFileBytes, "a.pdf", in: temp)
+        #expect(try FileReader.content(at: atLimit, path: "a.pdf") == .oversized(type: "application/pdf", size: Int64(FileChunk.maxFileBytes)))
+        let over = try sparse(head, size: FileChunk.maxFileBytes + 1, "b.pdf", in: temp)
+        #expect(try FileReader.content(at: over, path: "b.pdf") == .binary(size: Int64(FileChunk.maxFileBytes + 1)))
+    }
+
+    // MARK: Ranges (#474)
+
+    private func rangeCode(_ url: URL, offset: Int = 0, length: Int = 1) -> ProtocolError.Code? {
+        do {
+            _ = try FileReader.range(at: url, path: url.lastPathComponent, offset: offset, length: length)
+            return nil
+        } catch let error as ProtocolError {
+            return error.code
+        } catch {
+            return .internalError
+        }
+    }
+
+    @Test func rangesReadTheFirstMiddleAndLastChunkWithTheTotal() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = try write(Data(0 ..< 10), "a.bin", in: temp)
+        let first = try FileReader.range(at: url, path: "a.bin", offset: 0, length: 4)
+        #expect(first.data == Data([0, 1, 2, 3]))
+        #expect(first.total == 10)
+        #expect(try FileReader.range(at: url, path: "a.bin", offset: 4, length: 4).data == Data([4, 5, 6, 7]))
+        let last = try FileReader.range(at: url, path: "a.bin", offset: 8, length: 4)
+        #expect(last.data == Data([8, 9]))
+        #expect(try FileReader.range(at: url, path: "a.bin", offset: 10, length: 4).data.isEmpty)
+        #expect(try FileReader.range(at: url, path: "a.bin", offset: 99, length: 4).data.isEmpty)
+        #expect(first.version == last.version)
+    }
+
+    @Test func aRangeLengthOutsideOneToTheCapOrANegativeOffsetIsInvalid() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = try write(Data(0 ..< 10), "a.bin", in: temp)
+        #expect(rangeCode(url, length: 0) == .invalidRequest)
+        #expect(rangeCode(url, length: FileChunk.maxLength + 1) == .invalidRequest)
+        #expect(rangeCode(url, offset: -1) == .invalidRequest)
+        #expect(rangeCode(url, length: FileChunk.maxLength) == nil)
+    }
+
+    @Test func theVersionChangesWhenTheFileChangesOrIsReplaced() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = try write(Data(0 ..< 10), "a.bin", in: temp)
+        let before = try FileReader.range(at: url, path: "a.bin", offset: 0, length: 4)
+        // Grows in place: size differs.
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data([10]))
+        try handle.close()
+        let grown = try FileReader.range(at: url, path: "a.bin", offset: 0, length: 4)
+        #expect(grown.total == 11)
+        #expect(grown.version != before.version)
+        // Replaced by a rename (an atomic save) of the same size: another inode.
+        let other = try write(Data(0 ..< 11), "b.bin", in: temp)
+        #expect(rename(other.path, url.path) == 0)
+        let replaced = try FileReader.range(at: url, path: "a.bin", offset: 0, length: 4)
+        #expect(replaced.version != grown.version)
+    }
+
+    @Test func aFileOverTheChunkedLimitIsTooLargeAtExactlyItIsRead() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let atLimit = try sparse(Data([1]), size: FileChunk.maxFileBytes, "a.bin", in: temp)
+        #expect(rangeCode(atLimit) == nil)
+        let over = try sparse(Data([1]), size: FileChunk.maxFileBytes + 1, "b.bin", in: temp)
+        #expect(rangeCode(over) == .fileTooLarge)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRangeOfAFolderFIFOMissingFileOrSymlinkIsRefusedWithoutBlocking() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fifo = temp.url.appending(path: "pipe")
+        #expect(mkfifo(fifo.path, 0o644) == 0)
+        #expect(rangeCode(fifo) == .invalidRequest)
+        #expect(rangeCode(temp.url) == .invalidRequest)
+        #expect(rangeCode(temp.url.appending(path: "missing")) == .notFound)
+        let target = try write(Data([1]), "t.bin", in: temp)
+        let link = temp.url.appending(path: "link.bin")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        #expect(rangeCode(link) == .notFound)
     }
 
     @Test func anSVGWithoutAnSVGTagIsText() throws {

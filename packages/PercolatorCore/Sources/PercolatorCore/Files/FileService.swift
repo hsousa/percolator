@@ -10,6 +10,21 @@ protocol FilesServing: Sendable {
     /// Batches of folders whose listing may have changed; ends when the session is archived or deleted, or the service
     /// shuts down.
     func subscribe(_ session: SessionID) async throws -> AsyncStream<FilesChanged>
+    /// `files.readRange` (#474): one chunk of a file `read` may read.
+    func readRange(_ session: SessionID, path: String, offset: Int, length: Int) async throws -> FileChunk
+    /// `files.watch` (#474): changes to one file `read` may read; ends when the session is archived or deleted, or the
+    /// service shuts down.
+    func watch(_ session: SessionID, path: String) async throws -> AsyncStream<FileChange>
+}
+
+extension FilesServing {
+    func readRange(_ session: SessionID, path: String, offset: Int, length: Int) async throws -> FileChunk {
+        throw ProtocolError(code: .invalidRequest, message: "Ranged reads aren't available")
+    }
+
+    func watch(_ session: SessionID, path: String) async throws -> AsyncStream<FileChange> {
+        throw ProtocolError(code: .invalidRequest, message: "File watches aren't available")
+    }
 }
 
 /// `files.list`, `files.read`, `files.search`, `files.subscribe` (#226): one session's workspace, read-only, every path
@@ -65,6 +80,12 @@ actor FileService: FilesServing {
     private let hub: EventHub?
     /// Follows the hub for archived sessions while the service lives (`followArchives`).
     private var archives: Task<Void, Never>?
+    /// The absolute paths a session's agents touched (ADR 0004; the daemon's is `AgentSupervisor.touchedPaths(in:)`).
+    private let touched: @Sendable (SessionID) async -> Set<String>
+    /// What `~/` in a request expands to.
+    private let home: String
+    /// `files.watch`'s per-file follows.
+    private let followers: FileFollowers
 
     /// `checkIgnoreTimeout`, `maxListed`, `lister` and `reader` are test seams (slow git, a small cap, a hung volume); the
     /// defaults list through `DirectoryLister.listConfined` (no symlink in any component) and read through `FileReader`.
@@ -74,8 +95,14 @@ actor FileService: FilesServing {
         hub: EventHub? = nil, coalesce: Duration = .milliseconds(200), timeout: Double = FileService.timeoutSeconds,
         checkIgnoreTimeout: Duration = FileService.checkIgnoreTimeout, maxListed: Int = FileListing.maxEntries,
         lister: @escaping @Sendable (URL) throws -> [DirectoryLister.Entry] = { try DirectoryLister().listConfined($0) },
-        reader: @escaping @Sendable (URL, String) throws -> FileContent = { try FileReader.content(at: $0, path: $1) }
+        reader: @escaping @Sendable (URL, String) throws -> FileContent = { try FileReader.content(at: $0, path: $1) },
+        touched: @escaping @Sendable (SessionID) async -> Set<String> = { _ in [] },
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
+        followers: FileFollowers = FileFollowers()
     ) {
+        self.touched = touched
+        self.home = home
+        self.followers = followers
         self.maxListed = maxListed
         self.store = store
         self.computer = computer
@@ -248,12 +275,86 @@ actor FileService: FilesServing {
     // MARK: Read
 
     func read(_ sessionID: SessionID, path: String) async throws -> FileContent {
-        let workspace = try await resolve(sessionID)
         let reader = self.reader
-        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
-            try reader(try Confinement.resolve(relative: path, in: workspace.root), path)
+        return try await explaining(path) {
+            let target = try await readTarget(sessionID, path: path)
+            return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) { try reader(try target(), path) }
         }
     }
+
+    func readRange(_ sessionID: SessionID, path: String, offset: Int, length: Int) async throws -> FileChunk {
+        try await explaining(path) {
+            let target = try await readTarget(sessionID, path: path)
+            return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+                try FileReader.range(at: try target(), path: path, offset: offset, length: length)
+            }
+        }
+    }
+
+    // MARK: Watch
+
+    func watch(_ sessionID: SessionID, path: String) async throws -> AsyncStream<FileChange> {
+        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        let url = try await explaining(path) { try await readable(sessionID, path: path) }
+        followArchives()
+        let events = await followers.follow(url, session: sessionID)
+        // Archived between `readable`'s check and the follow (which `followArchives` would have missed): end it now.
+        if await store.session(sessionID).map({ $0.status == .archived }) ?? true { await followers.end(session: sessionID) }
+        return events
+    }
+
+    // MARK: Read scope (ADR 0004)
+
+    /// The URL `path` names, if this session may read it: workspace-relative (`Confinement`), or absolute / `~/…` and
+    /// inside the workspace, or one of the paths the session's agents touched (`touched`), compared as written (standardized)
+    /// and canonically (`/tmp` = `/private/tmp`). Anything else is `outsideWorkspace`, never echoing the path. The URL is
+    /// canonical; readers still open it with `O_NOFOLLOW_ANY`.
+    func readable(_ sessionID: SessionID, path: String) async throws -> URL {
+        let target = try await readTarget(sessionID, path: path)
+        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) { try target() }
+    }
+
+    /// `readable`'s answer as work for the caller's own deadline (canonicalizing a workspace path can stall on a hung
+    /// volume, so it runs inside the read's one deadline). An absolute path is checked here, under deadlines of its own.
+    private func readTarget(_ sessionID: SessionID, path: String) async throws -> @Sendable () throws -> URL {
+        let workspace = try await resolve(sessionID)
+        guard path.hasPrefix("/") || path.hasPrefix("~/") else {
+            return { try Confinement.resolve(relative: path, in: workspace.root) }
+        }
+        let home = self.home
+        let absolute = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+            try Confinement.resolve(absolute: path, in: workspace.root, home: home)
+        }
+        let url = absolute.url
+        if absolute.inside { return { url } }
+        let touched = await touched(sessionID)
+        if touched.contains(absolute.lexical) { return { url } }
+        // Spelled another way (`/tmp` vs `/private/tmp`): compare folders canonically, only for touched paths with the same
+        // file name, never canonicalizing one macOS guards with a privacy prompt (that would prompt on the host's screen).
+        let name = url.lastPathComponent
+        let candidates = touched.filter { URL(filePath: $0).lastPathComponent == name && !HostBrowser.isPrivacyProtected($0, home: home) }
+        guard !candidates.isEmpty else { throw Confinement.outsideError }
+        let allowed = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+            candidates.contains { Confinement.parentCanonicalized($0).path(percentEncoded: false) == url.path(percentEncoded: false) }
+        }
+        guard allowed else { throw Confinement.outsideError }
+        return { url }
+    }
+
+    /// A permission denial or timeout on a path macOS guards with a privacy prompt (Downloads, Documents, …) says macOS
+    /// needs permission, as `host.browse` does.
+    private func explaining<T: Sendable>(_ path: String, _ work: () async throws -> T) async throws -> T {
+        do {
+            return try await work()
+        } catch let error as ProtocolError
+            where error.code == .permissionDenied || (error.code == .internalError && error.message == Self.timeoutMessage) {
+            let expanded = path.hasPrefix("~/") ? home + path.dropFirst() : path
+            guard path.hasPrefix("/") || path.hasPrefix("~/"), HostBrowser.isPrivacyProtected(expanded, home: home) else { throw error }
+            throw ProtocolError(code: .permissionDenied, message: Self.privacyMessage)
+        }
+    }
+
+    static let privacyMessage = "macOS needs permission for Percolator to open this file."
 
     // MARK: Search
 
@@ -444,8 +545,10 @@ actor FileService: FilesServing {
     /// store says so), not on its next file change. Started with the first watch; without a hub only `flush` checks.
     private func followArchives() {
         guard archives == nil, let hub else { return }
+        // Subscribed here, not in the task: an archive right after this call must not slip past.
+        let first = hub.subscribe()
         archives = Task { [weak self] in
-            var events = hub.subscribe()
+            var events = first
             while !Task.isCancelled {
                 for await event in events {
                     if case let .sessionUpserted(session) = event.event, session.status == .archived {
@@ -460,22 +563,24 @@ actor FileService: FilesServing {
         }
     }
 
-    private func endIfFollowed(_ sessionID: SessionID) {
+    private func endIfFollowed(_ sessionID: SessionID) async {
         if subscriptions[sessionID] != nil { end(sessionID) }
+        await followers.end(session: sessionID)
     }
 
     private func endArchivedOrGone() async {
-        for sessionID in Array(subscriptions.keys) {
+        for sessionID in Set(subscriptions.keys).union(await followers.sessions()) {
             let current = await store.session(sessionID)
-            if current == nil || current?.status == .archived { end(sessionID) }
+            if current == nil || current?.status == .archived { await endIfFollowed(sessionID) }
         }
     }
 
-    func shutdown() {
+    func shutdown() async {
         shuttingDown = true
         archives?.cancel()
         archives = nil
         for sessionID in Array(subscriptions.keys) { end(sessionID) }
+        await followers.shutdown()
     }
 
     // MARK: Lookup

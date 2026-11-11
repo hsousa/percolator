@@ -177,7 +177,7 @@ public struct RequestHandler: RequestHandling {
             case .agentHistory(let params):
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
-                .filesUnsubscribe, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub, .notificationsSubscribe,
+                .filesUnsubscribe, .filesWatch, .filesUnwatch, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub, .notificationsSubscribe,
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .attachmentDerive, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
@@ -204,7 +204,7 @@ public struct RequestHandler: RequestHandling {
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
                 return .diffFile(try await diffs.file(params.sessionID, path: params.path))
-            case .filesList, .filesRead, .filesSearch:
+            case .filesList, .filesRead, .filesSearch, .filesReadRange:
                 return try await routeFiles(request)
             case .agentOpenInTerminal(let params):
                 return .terminal(try await manager.openAgentInTerminal(params))
@@ -469,6 +469,9 @@ public struct RequestHandler: RequestHandling {
         case .filesSearch(let params):
             guard let files else { return unavailable }
             return .fileSearch(try await files.search(params.sessionID, query: params.query))
+        case .filesReadRange(let params):
+            guard let files else { return unavailable }
+            return .fileChunk(try await files.readRange(params.sessionID, path: params.path, offset: params.offset, length: params.length))
         default:
             return unavailable
         }

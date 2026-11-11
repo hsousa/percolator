@@ -104,7 +104,9 @@ actor FakeTerminals: TerminalAttaching {
         expectRefused(try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1))))
         expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        #expect(await rig.files.watches == 0)
         #expect(await rig.conversations.calls == 0)
         #expect(await rig.terminals.attached == 0)
         #expect(await rig.diffs.calls == 0)
@@ -135,6 +137,10 @@ actor FakeTerminals: TerminalAttaching {
         await rig.files.push(FilesChanged(sessionID: Self.sessionA, dirs: ["Sources"]))
         guard case .filesChanged(let change)? = await peer.next() else { Issue.record("expected a files push"); return }
         #expect(change.dirs == ["Sources"])
+        #expect(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "/tmp/a.md"))) == .accepted)
+        await rig.files.change("/tmp/a.md", .deleted)
+        guard case .fileChanged(let fileChange)? = await peer.next() else { Issue.record("expected a file push"); return }
+        #expect(fileChange == FileChanged(sessionID: Self.sessionA, path: "/tmp/a.md", change: .deleted))
         #expect(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))) == .accepted)
         guard case .ports(let ports)? = await peer.next() else { Issue.record("expected a ports snapshot"); return }
         #expect(ports.sessionID == Self.sessionA)
@@ -155,6 +161,7 @@ actor FakeTerminals: TerminalAttaching {
         _ = try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1)))
         _ = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA)))
         _ = try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA)))
+        #expect(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))) == .accepted)
         _ = try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA)))
         guard case .ports? = await peer.next() else { Issue.record("expected a ports snapshot"); return }
 
@@ -162,6 +169,8 @@ actor FakeTerminals: TerminalAttaching {
         #expect(await pollUntil { await rig.terminals.detached == 1 })
         #expect(await pollUntil { await rig.diffs.ended == 1 })
         #expect(await pollUntil { await rig.files.ended == 1 })
+        #expect(await pollUntil { await rig.files.watchesEnded == 1 })
+        await rig.files.change("a.md", .modified)
         #expect(await pollUntil { await rig.ports.allReleased })
         feed.yield(AgentStreamEvent(agentID: Self.agentA, seq: 2, event: .streamDropped(StreamDrop(reason: "late"))))
         await rig.diffs.push(HeldDiffs.summary(Self.sessionA, revision: 5))
@@ -174,6 +183,7 @@ actor FakeTerminals: TerminalAttaching {
         // And the topic is gone: subscribing is refused again.
         expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
         await rig.f.finish()
     }

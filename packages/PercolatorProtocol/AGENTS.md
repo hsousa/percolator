@@ -30,6 +30,8 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - `browserSites.list{project}` -> `.browserSiteGrants{grants:[{site, decision allow|deny}], persisted: Bool?}` (nil/malformed = persisted); `revoke|clear{project, site}`; `answer{requestID, answer allow|allowOnce|deny}` (unknown answer fails decode) -> `.accepted`. Errors `siteDenied`, `approvalRequired` (messages carry the site name only).
 - Events `browser.approval` (`BrowserApprovalRequest{id, sessionID, tabID?, project, site, url?, firstGrant}`; `url` > `maxURLBytes` 2048 decodes nil; `firstGrant` missing = false), `browser.approval.resolved` (id string). `NotificationKind.browserApproval`. Pinned `[77]` in `WireSurfaceTests`; `BrowserSitesWireTests`.
 
+- File previews (86, #474, ADR 0004): `files.read|readRange|watch` take absolute/`~/` paths; `FileChunk.version` opaque (restart when it changes); `FileContent.oversized` without `type` and unknown `FileChange` decode tolerant. Pinned `FilePreviewWireTests`.
+
 ## Layout reveal (81, #67, ADR 0001)
 - `layout.reveal{sessionID, surface}` -> `.session`; event `layout.revealed` (same `LayoutRevealParams`) is one-shot UI: never persisted, clients ignore a surface they don't show (unknown kinds decode `.unknown`). Not `isLocalOnly`, no topic gate (like `layout.apply`); tools may send it, `ToolScope.admits` doesn't forward the event to them. Pinned `LayoutRevealWireTests`.
 

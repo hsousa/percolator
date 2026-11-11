@@ -121,6 +121,12 @@ public enum Request: Sendable, Equatable {
     case filesSubscribe(SessionTarget)
     /// Added in 48 (#226). Result: .accepted.
     case filesUnsubscribe(SessionTarget)
+    /// Added in 86 (#474). Result: .fileChunk.
+    case filesReadRange(FileRangeParams)
+    /// Added in 86 (#474). Result: .accepted, then `file` envelopes for that path until `files.unwatch`.
+    case filesWatch(FilePathParams)
+    /// Added in 86 (#474). Result: .accepted.
+    case filesUnwatch(FilePathParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
@@ -282,6 +288,9 @@ public enum Request: Sendable, Equatable {
         case .filesSearch: "files.search"
         case .filesSubscribe: "files.subscribe"
         case .filesUnsubscribe: "files.unsubscribe"
+        case .filesReadRange: "files.readRange"
+        case .filesWatch: "files.watch"
+        case .filesUnwatch: "files.unwatch"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -416,6 +425,8 @@ public enum Request: Sendable, Equatable {
         case .filesList(let params), .filesRead(let params): try container.encode(params, forKey: key)
         case .filesSearch(let params): try container.encode(params, forKey: key)
         case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
+        case .filesReadRange(let params): try container.encode(params, forKey: key)
+        case .filesWatch(let params), .filesUnwatch(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .accountList: break
@@ -541,6 +552,9 @@ public enum Request: Sendable, Equatable {
         case "files.search": .filesSearch(try container.decode(FileSearchParams.self, forKey: key))
         case "files.subscribe": .filesSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "files.unsubscribe": .filesUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "files.readRange": .filesReadRange(try container.decode(FileRangeParams.self, forKey: key))
+        case "files.watch": .filesWatch(try container.decode(FilePathParams.self, forKey: key))
+        case "files.unwatch": .filesUnwatch(try container.decode(FilePathParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))
@@ -680,6 +694,8 @@ public enum Response: Sendable, Equatable {
     case fileContent(FileContent)
     /// files.search's answer. Added in 48 (#226).
     case fileSearch(FileSearchResult)
+    /// files.readRange's answer. Added in 86 (#474).
+    case fileChunk(FileChunk)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -751,6 +767,7 @@ public enum Response: Sendable, Equatable {
         case .fileListing(let value): try put("fileListing", value)
         case .fileContent(let value): try put("fileContent", value)
         case .fileSearch(let value): try put("fileSearch", value)
+        case .fileChunk(let value): try put("fileChunk", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
         case .accountLoginURL(let value): try put("accountLoginURL", value)
@@ -813,6 +830,7 @@ public enum Response: Sendable, Equatable {
         case "fileListing": .fileListing(try container.decode(FileListing.self, forKey: key))
         case "fileContent": .fileContent(try container.decode(FileContent.self, forKey: key))
         case "fileSearch": .fileSearch(try container.decode(FileSearchResult.self, forKey: key))
+        case "fileChunk": .fileChunk(try container.decode(FileChunk.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))
@@ -1002,6 +1020,8 @@ public enum Envelope: Sendable, Equatable {
     /// Folders of a session whose listing may have changed, pushed to connections subscribed with `files.subscribe`.
     /// Added in 48 (#226).
     case filesChanged(FilesChanged)
+    /// A followed file changed, pushed to connections that sent `files.watch` for it. Added in 86 (#474).
+    case fileChanged(FileChanged)
     /// A session's discovered dev servers, pushed to connections subscribed with `ports.subscribe`. Added in 54 (#257).
     case ports(PortsSnapshot)
     /// A session's simulator devices and attached-device state, pushed to connections subscribed with `simulator.subscribe`;
@@ -1061,6 +1081,8 @@ extension Envelope: Codable {
             self = .slots(try container.decode(SlotSnapshot.self, forKey: .payload))
         case "files":
             self = .filesChanged(try container.decode(FilesChanged.self, forKey: .payload))
+        case "file":
+            self = .fileChanged(try container.decode(FileChanged.self, forKey: .payload))
         case "ports":
             self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
         case "simulator":
@@ -1116,6 +1138,9 @@ extension Envelope: Codable {
             try container.encode(snapshot, forKey: .payload)
         case let .filesChanged(change):
             try container.encode("files", forKey: .type)
+            try container.encode(change, forKey: .payload)
+        case let .fileChanged(change):
+            try container.encode("file", forKey: .type)
             try container.encode(change, forKey: .payload)
         case let .ports(snapshot):
             try container.encode("ports", forKey: .type)

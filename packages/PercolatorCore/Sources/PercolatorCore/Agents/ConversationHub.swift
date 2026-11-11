@@ -17,7 +17,12 @@ final class ConversationHub: Sendable {
     /// Events a subscriber may have queued before it is considered too slow and cut off.
     static let defaultCapacity = 4096
 
+    /// Hands every channel its own `generation`, hub-wide (a dropped and recreated channel never repeats one).
+    private static let generations = Atomic<UInt64>(0)
+
     private struct Channel {
+        /// Unique per channel: a conversation evicted, removed (archive, clear) and rebuilt comes back under another one.
+        let generation = ConversationHub.generations.add(1, ordering: .relaxed).newValue
         var conversation = Conversation()
         var seq: UInt64 = 0
         /// Set once an event is published or a transcript seeded; a bare subscription doesn't count.
@@ -127,6 +132,16 @@ final class ConversationHub: Sendable {
 
     func conversation(_ agent: AgentID) -> Conversation {
         channels.withLock { $0[agent]?.conversation ?? Conversation() }
+    }
+
+    /// The agent's channel generation and conversation (`TouchedPathIndex`); nil without a channel.
+    func generationAndConversation(_ agent: AgentID) -> (generation: UInt64, conversation: Conversation)? {
+        channels.withLock { channels in channels[agent].map { ($0.generation, $0.conversation) } }
+    }
+
+    /// The agent's channel generation; nil without a channel.
+    func generation(_ agent: AgentID) -> UInt64? {
+        channels.withLock { $0[agent]?.generation }
     }
 
     func publish(_ event: AgentEvent, for agent: AgentID) {

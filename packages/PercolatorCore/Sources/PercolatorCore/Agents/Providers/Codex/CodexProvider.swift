@@ -22,6 +22,15 @@ struct CodexProvider: AgentProvider {
 
     var id: ProviderID { .codex }
 
+    /// A `fileChange` item's `changes[].path`; an `imageView` item's `path` (ADR 0004).
+    func touchedPaths(in use: ToolUse) -> [String] {
+        switch use.name {
+        case "fileChange": (use.input["changes"]?.arrayValue ?? []).compactMap { $0["path"]?.stringValue }
+        case "imageView": use.input["path"]?.stringValue.map { [$0] } ?? []
+        default: []
+        }
+    }
+
     /// Codex reads images by path: the stored file when its format is native and upright, else its cached PNG sibling.
     @concurrent func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
         attachments.map { attachment in

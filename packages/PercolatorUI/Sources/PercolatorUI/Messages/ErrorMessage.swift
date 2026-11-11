@@ -86,6 +86,7 @@ public enum ErrorMessage {
         case .approvalRequired: String(localized: "This site needs your approval before an agent can use it.", bundle: #bundle)
         case .conversationStarted:
             String(localized: "This conversation has started, so it can't move to another provider. Start a new session instead.", bundle: #bundle)
+        case .fileTooLarge: String(localized: "That file is too large to preview.", bundle: #bundle)
         }
     }
 

@@ -390,6 +390,18 @@ import PercolatorProtocol
             return
         }
         #expect(found.paths == ["README.md"])
+        let range = FileRangeParams(sessionID: session, path: "README.md", offset: 1, length: 3)
+        guard case .fileChunk(let chunk) = await handler.handle(.filesReadRange(range)) else {
+            Issue.record("expected a chunk")
+            return
+        }
+        #expect(chunk.data == Data("ell".utf8))
+        #expect(chunk.total == 6)
+        // Watches are the server's (connection-scoped), never the handler's.
+        guard case .failure = await handler.handle(.filesWatch(FilePathParams(sessionID: session, path: "README.md"))) else {
+            Issue.record("expected the handler to refuse a watch")
+            return
+        }
     }
 
     @Test func filesRequestsWithoutAFileServiceAreRefused() async throws {
@@ -401,5 +413,10 @@ import PercolatorProtocol
             return
         }
         #expect(error.code == .invalidRequest)
+        guard case .failure(let range) = await handler(f).handle(.filesReadRange(FileRangeParams(sessionID: session, path: "a", offset: 0, length: 1))) else {
+            Issue.record("expected a refusal")
+            return
+        }
+        #expect(range.code == .invalidRequest)
     }
 }

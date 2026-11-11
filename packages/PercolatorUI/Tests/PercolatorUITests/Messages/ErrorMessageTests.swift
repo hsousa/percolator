@@ -98,4 +98,8 @@ import Testing
         #expect(ErrorMessage.text(for: ProtocolError(code: .forkPointNotFound, message: ""))
             == "That reply can't be forked: its turn isn't finished or it isn't in the saved conversation.")
     }
+
+    @Test func fileTooLargeHasItsOwnText() {
+        #expect(ErrorMessage.text(for: ProtocolError(code: .fileTooLarge, message: "")) == "That file is too large to preview.")
+    }
 }

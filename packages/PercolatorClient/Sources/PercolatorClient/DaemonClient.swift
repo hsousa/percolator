@@ -827,6 +827,8 @@ public actor DaemonClient {
         case let .diff(summary): deliverDiff(summary)
         case let .slots(snapshot): deliverSlots(snapshot)
         case let .filesChanged(change): deliverFiles(change)
+        // No client sends `files.watch` yet (the preview tab, #476, follows files): nothing to deliver to.
+        case .fileChanged: break
         case let .ports(snapshot): deliverPorts(snapshot)
         case let .notification(notification): deliverNotification(notification)
         case let .simulator(state): deliverSimulator(state)

@@ -7,6 +7,15 @@ import PercolatorProtocol
 struct ClaudeProvider: AgentProvider {
     var id: ProviderID { .claude }
 
+    /// Read, Write, Edit and MultiEdit's `file_path`; NotebookEdit's `notebook_path` (ADR 0004).
+    func touchedPaths(in use: ToolUse) -> [String] {
+        switch use.name {
+        case "Read", "Write", "Edit", "MultiEdit": use.input["file_path"]?.stringValue.map { [$0] } ?? []
+        case "NotebookEdit": use.input["notebook_path"]?.stringValue.map { [$0] } ?? []
+        default: []
+        }
+    }
+
     @concurrent func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
         let limits = ImageNormalizer.Limits.claude(imageCount: attachments.filter { $0.info.kind == .image }.count)
         return attachments.map { attachment in

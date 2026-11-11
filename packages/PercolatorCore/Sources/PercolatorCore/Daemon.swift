@@ -289,7 +289,7 @@ public final class Daemon: Sendable {
         let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
-        let files = FileService(store: store, watches: watches, hub: hub)
+        let files = FileService(store: store, watches: watches, hub: hub, touched: { [agents] in await agents.touchedPaths(in: $0) })
         let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
             simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory,
             pollInterval: simulatorStatePollInterval, chrome: deviceChrome ?? NoDeviceChrome())

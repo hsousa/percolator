@@ -21,6 +21,28 @@ enum Confinement {
         return resolved
     }
 
+    /// An absolute `path` (or `~/…`, expanded against `home`) as `lexical` (`TouchedPaths.lexical`: as written, empty and
+    /// `.` components dropped) and `url` (`parentCanonicalized`), and whether `url` is `root` or under it (ADR 0004: a path
+    /// outside it is readable only when the session's agents touched it). NUL `invalidRequest`; any `..` component
+    /// `outsideWorkspace`, as `resolve`.
+    static func resolve(absolute path: String, in root: URL, home: String) throws -> (url: URL, lexical: String, inside: Bool) {
+        guard !path.contains("\0") else { throw ProtocolError(code: .invalidRequest, message: "A path can't contain NUL") }
+        let expanded = path.hasPrefix("~/") ? home + "/" + path.dropFirst(2) : path
+        guard expanded.hasPrefix("/"), let lexical = TouchedPaths.lexical(expanded) else { throw outsideError }
+        let resolved = parentCanonicalized(lexical)
+        let base = root.canonicalized
+        return (resolved, lexical, isInside(resolved.path, base.path, caseInsensitive: base.isOnCaseInsensitiveVolume))
+    }
+
+    /// `path` (absolute, lexical) with its folder canonicalized (`/tmp/a` -> `/private/tmp/a`) but its last component
+    /// kept: a file that is (or became) a symlink stays one, so a reader's `O_NOFOLLOW_ANY` refuses it instead of reading
+    /// whatever it points at.
+    static func parentCanonicalized(_ path: String) -> URL {
+        let url = URL(filePath: path)
+        guard url.pathComponents.count > 1 else { return url }
+        return url.deletingLastPathComponent().canonicalized.appending(path: url.lastPathComponent)
+    }
+
     /// `path` with `.` and empty components dropped (`src`, `src/`, `./src` → `src`), as `resolve` reads it. A path
     /// `resolve` refuses for its shape (NUL, leading `/`) comes back unchanged, so it is still refused.
     static func normalized(_ path: String) -> String {
@@ -40,7 +62,8 @@ enum Confinement {
         }
     }
 
-    private static func outside(_ path: String) -> ProtocolError {
-        ProtocolError(code: .outsideWorkspace, message: "That path is outside the session's folder.")
-    }
+    private static func outside(_ path: String) -> ProtocolError { outsideError }
+
+    /// Never names the path.
+    static let outsideError = ProtocolError(code: .outsideWorkspace, message: "That path is outside the session's folder.")
 }

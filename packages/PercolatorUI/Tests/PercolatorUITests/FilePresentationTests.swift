@@ -100,6 +100,14 @@ import Testing
         #expect(FilePresentation.header(for: preview)?.size == FilePresentation.sizeText(2048))
     }
 
+    /// The Files tab has no ranged reader (#474 added `oversized`; the preview tab, #476, reads them in chunks).
+    @Test func anOversizedImageReadsAsBinaryWithItsSize() {
+        let preview = FileTreeModel.Preview.content(path: "a.pdf", .oversized(type: "application/pdf", size: 9 << 20))
+        #expect(FilePresentation.body(for: preview) == .placeholder(.init(
+            title: "No Preview", symbol: "doc.zipper", description: FilePresentation.binaryText(size: 9 << 20), id: "files-preview-binary", retry: false
+        )))
+    }
+
     @Test func anImageThePlatformCantDecodeReadsAsBinary() {
         #expect(FilePresentation.undecodableImage(size: 10) == .init(
             title: "No Preview", symbol: "photo", description: FilePresentation.binaryText(size: 10), id: "files-preview-binary", retry: false

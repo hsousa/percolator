@@ -377,7 +377,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case permissionDenied
         /// Added in 43 (#228): no provider could resolve the link.
         case previewUnavailable
-        /// Added in 48 (#226): a `files.*` path leaves the session's workspace (`..`, an absolute path, or a symlink).
+        /// Added in 48 (#226): a `files.*` path leaves the session's workspace (`..`, an absolute path, or a symlink) and,
+        /// from 85 (#474), isn't a path the session's agents touched either.
         case outsideWorkspace
         /// Added in 48 (#226): a remote connection asked for a session's stream (agent, terminal, diff, files) without
         /// joining its topic (`sub session:<id>`) first. Joining and asking again recovers.
@@ -410,6 +411,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 85 (#457): `agent.setProvider` on an agent whose conversation started (outside a project home, or a
         /// home without `clearConversation`); a conversation can't move between providers.
         case conversationStarted
+        /// Added in 86 (#474): `files.readRange` of a file over `FileChunk.maxFileBytes`.
+        case fileTooLarge
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

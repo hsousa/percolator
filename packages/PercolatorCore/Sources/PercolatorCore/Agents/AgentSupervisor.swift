@@ -42,6 +42,10 @@ actor AgentSupervisor {
     /// Where per-project turn logs live; nil records no turn results.
     private let paths: PercolatorPaths?
     private var books: [AgentID: TaskBook] = [:]
+    /// Per agent: the absolute paths its conversation touched (ADR 0004, `touchedPaths(in:)`); dropped with the conversation.
+    private var touchedIndexes: [AgentID: TouchedPathIndex] = [:]
+    /// What `~/` in a touched path expands to: the daemon user's home.
+    private let touchedHome = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
     /// Per agent: its queued prompts, loaded from `PromptQueueLog` on first use and kept through eviction (see `AgentSupervisor+Queue`;
     /// internal only because an extension in another file can't reach a private property).
     var queues: [AgentID: PromptQueue] = [:]
@@ -560,6 +564,7 @@ actor AgentSupervisor {
             await mcp?.tokens.revoke(agent: id)
             if let session = await store.session(containingAgent: id) { dropQueue(id, in: session) } else { queues[id] = nil }
             hub.remove(id)
+            touchedIndexes[id] = nil
         }
     }
 
@@ -632,6 +637,38 @@ actor AgentSupervisor {
     /// agent points at now).
     func discardConversation(_ agentID: AgentID) {
         hub.remove(agentID)
+        touchedIndexes[agentID] = nil
+    }
+
+    // MARK: Touched paths (ADR 0004)
+
+    /// Every absolute path `sessionID`'s agents touched (`TouchedPaths`), from each agent's conversation as the hub holds it
+    /// (loaded first when evicted). Empty for an unknown or archived session. Each agent's index rescans only what changed
+    /// (`TouchedPathIndex`); the scan runs off the actor.
+    func touchedPaths(in sessionID: SessionID) async -> Set<String> {
+        guard let session = await store.session(sessionID), session.status != .archived else { return [] }
+        var all = Set<String>()
+        for agent in session.agents {
+            // Only an evicted conversation is loaded: `ensureLoaded` on a loaded one would `touch` it, so a preview's
+            // reads (every chunk) would keep the session's conversations from ever being evicted.
+            if !hub.isLoaded(agent.id) { try? await ensureLoaded(agent.id) }
+            guard let state = hub.generationAndConversation(agent.id) else { continue }
+            let index = await Self.index(touchedIndexes[agent.id] ?? TouchedPathIndex(), state: state, provider: provider(for: agent), home: touchedHome)
+            all.formUnion(index.paths)
+            // Removed, cleared or reloaded during the scan: the index belongs to a conversation that is gone.
+            guard hub.generation(agent.id) == state.generation else { continue }
+            touchedIndexes[agent.id] = index
+        }
+        return all
+    }
+
+    @concurrent
+    private static func index(
+        _ index: TouchedPathIndex, state: (generation: UInt64, conversation: Conversation), provider: (any AgentProvider)?, home: String
+    ) async -> TouchedPathIndex {
+        var index = index
+        index.update(with: state.conversation, generation: state.generation, home: home) { provider?.touchedPaths(in: $0) ?? [] }
+        return index
     }
 
     /// First half of `/clear` (`SessionManager.clearAgent`, under the session's operation guard, with the agent idle): stops the

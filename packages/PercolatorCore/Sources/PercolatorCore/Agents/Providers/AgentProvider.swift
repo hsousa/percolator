@@ -195,6 +195,9 @@ protocol AgentProvider: Sendable {
     /// Readies a turn's attachments (image conversion/encoding) before the runner writes the prompt. Called from a
     /// `@concurrent` step, never on an actor; must not block on anything but its own work.
     func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment]
+    /// The paths (as the tool call wrote them) one of this provider's tool calls read or wrote, for the session's preview
+    /// read scope (ADR 0004, `TouchedPaths`). The default: none.
+    func touchedPaths(in use: ToolUse) -> [String]
 
     // MARK: Naming
 
@@ -215,6 +218,8 @@ extension AgentProvider {
     func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? { nil }
 
     func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] { attachments }
+
+    func touchedPaths(in use: ToolUse) -> [String] { [] }
 
     func makeAccountLogin(
         store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry

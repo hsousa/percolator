@@ -82,6 +82,7 @@
 /// 83: QuestionOption.preview, PermissionDecision.answers([QuestionAnswer]) replacing answer([String: String]), ToolResult.questionAnswers (#407)
 /// 84: browser.inspector.open/close (BrowserTabTarget), BrowserTab.inspector (BrowserInspector), BrowserSurface page|inspector as `surface` on BrowserGeometryParams/BrowserInputParams/BrowserViewerAttachParams/BrowserMediaAttachParams/BrowserViewerEvent (#416)
 /// 85: providers.check (answered providers), agent.setProvider (AgentSetProviderParams), error code conversationStarted, ProviderInfo.unavailableKind (ProviderUnavailableKind) + searchedPath, host settings claude.binaryPath/codex.binaryPath (#457)
+/// 86: files.readRange (FileRangeParams, answered fileChunk), files.watch/unwatch (FilePathParams) + `file` envelope (FileChanged, FileChange), FileContent kind oversized, ErrorCode fileTooLarge; files.read/readRange/watch accept absolute paths the session's agents touched (#474, ADR 0004)
 public enum ProtocolVersion {
-    public static let current = 85
+    public static let current = 86
 }

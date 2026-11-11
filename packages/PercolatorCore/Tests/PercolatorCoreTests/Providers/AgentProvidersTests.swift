@@ -91,4 +91,14 @@ private struct MarkedProvider: AgentProvider {
         }
         #expect(ShellQuoting.quote("it's") == #"'it'\''s'"#)
     }
+
+    /// ADR 0004: a provider that says nothing about its tool calls touches no paths through them; the test alias
+    /// answers as Claude.
+    @Test func touchedPathsDefaultToNoneAndTheAliasAnswersAsClaude() throws {
+        let read = ToolUse(id: "t", name: "Read", input: .object(["file_path": .string("/tmp/a")]))
+        #expect(MarkedProvider(id: "x", marker: "m").touchedPaths(in: read).isEmpty)
+        let temp = try TempDir()
+        defer { temp.remove() }
+        #expect(TestAliasProvider("alias", loginScratch: temp.url).touchedPaths(in: read) == ["/tmp/a"])
+    }
 }

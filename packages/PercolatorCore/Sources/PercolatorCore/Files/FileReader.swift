@@ -74,7 +74,9 @@ enum FileReader {
             throw error(errno: code, path: path)
         case let .content(data, size):
             if let image, image.matches(data) {
-                return size <= Int64(FileContent.maxImageBytes) ? .image(data, type: image.mimeType, size: size) : .binary(size: size)
+                if size <= Int64(FileContent.maxImageBytes) { return .image(data, type: image.mimeType, size: size) }
+                // Too big for one answer: the client reads it with `files.readRange` (#474).
+                return size <= Int64(FileChunk.maxFileBytes) ? .oversized(type: image.mimeType, size: size) : .binary(size: size)
             }
             let head = data.prefix(FileContent.maxTextBytes)
             let truncated = data.count > FileContent.maxTextBytes
@@ -83,6 +85,54 @@ enum FileReader {
             }
             return .text(text, truncated: truncated, size: size)
         }
+    }
+
+    /// `files.readRange` (#474): up to `length` (1...`FileChunk.maxLength`) bytes from `offset` (>= 0) of a regular file
+    /// of at most `FileChunk.maxFileBytes` (else `fileTooLarge`), opened like `content` (no symlink in any component, never
+    /// blocking). `version` = device, inode, size and modification time, so a change or a rename-over between two chunks
+    /// shows. Folders and non-regular files are `invalidRequest`.
+    static func range(at url: URL, path: String, offset: Int, length: Int) throws -> FileChunk {
+        guard offset >= 0 else { throw ProtocolError(code: .invalidRequest, message: "A read can't start before the file") }
+        guard (1 ... FileChunk.maxLength).contains(length) else {
+            throw ProtocolError(code: .invalidRequest, message: "A read takes 1 to \(FileChunk.maxLength) bytes")
+        }
+        var descriptor: Int32
+        repeat {
+            descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+        } while descriptor < 0 && errno == EINTR
+        guard descriptor >= 0 else { throw error(errno: errno == ELOOP ? ENOENT : errno, path: path) }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw error(errno: errno, path: path) }
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR: throw ProtocolError(code: .invalidRequest, message: "\(path) is a folder")
+        case S_IFREG: break
+        default: throw ProtocolError(code: .invalidRequest, message: "\(path) isn't a regular file")
+        }
+        let total = Int64(info.st_size)
+        guard total <= Int64(FileChunk.maxFileBytes) else {
+            throw ProtocolError(code: .fileTooLarge, message: "\(path) is too large to preview")
+        }
+        let version = stamp(info)
+        let count = Int(max(0, min(Int64(length), total - Int64(offset))))
+        var data = Data(count: count)
+        var read = 0
+        while read < count {
+            let got = data.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress! + read, count - read, off_t(offset + read)) }
+            if got < 0 {
+                if errno == EINTR { continue }
+                throw error(errno: errno, path: path)
+            }
+            if got == 0 { break }
+            read += got
+        }
+        data.count = read
+        return FileChunk(data: data, total: total, version: version)
+    }
+
+    /// Device, inode, size and modification time (ns): equal stamps = the same unchanged file.
+    static func stamp(_ info: stat) -> String {
+        "\(info.st_dev)-\(info.st_ino)-\(info.st_size)-\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
     }
 
     /// `data` as UTF-8; when `truncated`, a character the cut split (up to 3 trailing bytes) is dropped. Nil: not UTF-8.

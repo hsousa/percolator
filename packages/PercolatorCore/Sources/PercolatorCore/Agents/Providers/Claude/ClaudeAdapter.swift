@@ -195,11 +195,13 @@ struct ClaudeAdapter {
                 costUSD: json["total_cost_usd"]?.doubleValue
             )
             let window = contextWindow(json["modelUsage"]).map { [ProviderOutput.contextWindow($0.window, model: $0.model)] } ?? []
+            // A turn a background task's notification woke the idle agent for (#484), said right before its end.
+            let woken: [ProviderOutput] = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin ? [.taskNotificationTurn] : []
             // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
             if result.isError, let limit = LimitDetector.limit(fromResultText: result.text, apiErrorStatus: json["api_error_status"]?.intValue) {
-                return window + [.event(.limitReached(limit)), .event(.turnCompleted(result))]
+                return window + [.event(.limitReached(limit))] + woken + [.event(.turnCompleted(result))]
             }
-            return window + [.event(.turnCompleted(result))]
+            return window + woken + [.event(.turnCompleted(result))]
         case "control_response":
             return controlResponse(json["response"] ?? .null).map { [$0] } ?? []
         case "control_request":

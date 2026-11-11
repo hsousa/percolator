@@ -850,6 +850,8 @@ actor AgentSupervisor {
         defer { if let settled { announceSettled(agentID, session: sessionID, succeeded: settled || silent, housekeeping: silent) } }
         if silent, Self.isTurnState(update) { return }
         let timestamp = now()
+        // A quiet turn (#484) sets no `Agent.turn` but is one: what it waits on belongs to it.
+        let holdsTurn = agentsInTurn.contains(agentID)
         do {
             let stored = try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
@@ -869,11 +871,13 @@ actor AgentSupervisor {
                     guard session.agents[index].turn == .waiting else { return }
                     session.agents[index].turn = .running
                     session.status = Self.status(of: session.agents)
-                case .turnEnded:
+                case .turnEnded, .quietTurnEnded:
                     session.agents[index].turn = nil
                     session.agents[index].turnStartedAt = nil
                     session.agents[index].pendingRequest = nil
                     session.status = Self.status(of: session.agents)
+                    // A task's progress turn (#484): only what it showed (a wait on the person) goes; unread stays as it was.
+                    guard update != .quietTurnEnded else { return }
                     session.lastActivityAt = timestamp
                     session.unread = true
                 case .sessionIdentified(let id):
@@ -897,9 +901,9 @@ actor AgentSupervisor {
                     session.agents[index].runningTasks = count > 0 ? count : nil
                 case .pendingRequest(let summary):
                     // A late summary after the turn ended or the process exited would outlive what it describes.
-                    guard session.agents[index].turn != nil else { return }
+                    guard session.agents[index].turn != nil || holdsTurn else { return }
                     session.agents[index].pendingRequest = summary
-                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
+                case .quietTurnStarted, .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
                      .cacheTTL, .housekeeping:
                     break
                 }
@@ -1404,7 +1408,7 @@ extension AgentSupervisor {
     /// The updates that change the turn state the person sees; a housekeeping turn's are dropped (`silentTurns`).
     fileprivate static func isTurnState(_ update: AgentRunnerUpdate) -> Bool {
         switch update {
-        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .exited, .pendingRequest: true
+        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .quietTurnStarted, .quietTurnEnded, .exited, .pendingRequest: true
         default: false
         }
     }
@@ -1416,7 +1420,7 @@ extension AgentSupervisor {
         case .turnStarted:
             cacheTTLs[agentID] = nil
             await idleCompactor.cancel(agentID)
-        case .turnEnded:
+        case .turnEnded, .quietTurnEnded:
             guard stored.status != .archived, let agent = stored.agents.first(where: { $0.id == agentID }) else { return }
             await idleCompactor.arm(agentID, endedAt: timestamp, cacheTTL: cacheTTLs[agentID], contextTokens: agent.context?.usedTokens)
         case .exited(.some):
@@ -1557,7 +1561,7 @@ extension AgentSupervisor {
 extension AgentSupervisor {
     /// Writes `destination`'s conversation from `agent`'s (#147): its current conversation first, then its earlier ones
     /// newest first (turns before a `/clear` stay forkable), read in `session`'s workspace and account environment. Only
-    /// the current conversation's last turn can be open (`Agent.turn` set). The kept turns' results in `agent`'s
+    /// the current conversation's last turn can be open (`Agent.turn` set, or the runner in a turn). The kept turns' results in `agent`'s
     /// `TurnLog` are copied to `forkedAgent`'s (same project) when the cut came from the current conversation (a `/clear`
     /// drops the log, so it holds only that one's), so the fork's rebuilt history keeps their footers. `agent`'s attachment
     /// store is copied to `forkedAgent`'s (`copyForkAttachments`) so the fork's attachments resolve against its own store.
@@ -1571,7 +1575,10 @@ extension AgentSupervisor {
             for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session)
         )
         let ids = (agent.conversationID.map { [$0] } ?? []) + agent.previousConversationIDs.reversed()
-        let sources = ids.map { ConversationForkSource(conversationID: $0, turnOpen: $0 == agent.conversationID && agent.turn != nil) }
+        // A quiet turn a task woke the agent for (#484) sets no `Agent.turn`, but its transcript is open all the same.
+        let running = await isInTurn(agent.id)
+        let turnOpen = agent.turn != nil || running
+        let sources = ids.map { ConversationForkSource(conversationID: $0, turnOpen: $0 == agent.conversationID && turnOpen) }
         let fork = try await provider.forkConversation(from: sources, messageID: messageID, into: destination, context: history)
         if fork.sourceConversationID == agent.conversationID, let log = turnLog(for: session) {
             let kept = { (at: Date) -> Bool in

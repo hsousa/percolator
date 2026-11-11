@@ -14,6 +14,13 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case resumed
     /// The turn finished; `succeeded` is false for an error result (an interrupt, a failure, a usage limit).
     case turnEnded(succeeded: Bool)
+    /// The idle agent started a turn on its own (Claude: for a background task's notification, #484) that shows nothing
+    /// yet: the runner holds it (`isInTurn`, prompts queue), but the session's turn state and unread mark stay as they were.
+    /// Followed by `.quietTurnEnded`, or by `.turnStarted` … `.turnEnded` when it turns out to be news.
+    case quietTurnStarted
+    /// The `.quietTurnStarted` turn ended with nothing new for the person (a running task's progress): what it showed (a
+    /// wait on the person) goes, the session's unread mark stays as it was.
+    case quietTurnEnded
     /// The conversation id the provider reported (Claude: its session id; it changes on /clear and similar).
     case sessionIdentified(String)
     /// The process is gone. Non-nil when it ended abnormally (crash, or mid-turn).
@@ -55,7 +62,7 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     var isStatus: Bool {
         switch self {
         case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective, .cacheTTL: true
-        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks,
+        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .quietTurnStarted, .quietTurnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks,
              .pendingRequest, .housekeeping: false
         }
     }
@@ -276,6 +283,16 @@ actor AgentRunner {
     /// `pending`'s ids in the order the requests arrived (a dictionary has none), for the summary's first request.
     private var pendingOrder: [String] = []
     private var inTurn = false
+    /// The turn in flight is one the agent started on its own while idle (`beginWokenTurn`, #484); nil otherwise.
+    private var wokenTurn: WokenTurn?
+    /// The person interrupted the quiet woken turn (an interrupt, Send now): its error result is theirs, not news.
+    private var wokenInterrupted = false
+    /// The ending turn's result said a background task's notification started it (`ProviderOutput.taskNotificationTurn`).
+    private var taskNotificationResult = false
+    /// A background task stopped running since the last turn ended: the turn it wakes is news.
+    private var taskEndedSinceTurn = false
+    /// `startTurn` calls waiting for a woken turn that began under them to end (#484).
+    private var wokenTurnWaiters: [CheckedContinuation<Void, Never>] = []
     /// The turn in flight is a housekeeping one (`TurnKind.idleCompaction`); cleared, with `.housekeeping(false)`, at its end.
     private var silentTurn = false
     /// What the housekeeping turn sent, and the compaction notice it published (logged at its end).
@@ -401,6 +418,11 @@ actor AgentRunner {
         launchWithSettings launch: SettingsLauncher
     ) async throws {
         let generation = stopGeneration
+        // A turn the agent woke for on its own can begin after the caller saw it idle (#484): this prompt goes once that
+        // turn ends, unless it waits on the person (then busy, like any turn).
+        while wokenTurn != nil, pending.isEmpty {
+            await withCheckedContinuation { wokenTurnWaiters.append($0) }
+        }
         guard !inTurn else {
             throw ProtocolError(code: .sessionBusy, message: "The agent is still working on the previous prompt")
         }
@@ -601,6 +623,7 @@ actor AgentRunner {
     /// written) there is nothing for the provider to stop yet, so the start takes it (`interruptWhileStarting`).
     func interrupt() {
         guard inTurn else { return }
+        if wokenTurn == .quiet { wokenInterrupted = true }
         if starting {
             interruptWhileStarting = true
             return
@@ -1016,6 +1039,9 @@ actor AgentRunner {
                 let reported = AgentSettings(model: info.model, effort: info.effort, permissionMode: info.permissionMode)
                 if !reported.isEmpty { enqueue(.effective(reported)) }
                 mergeCommands(info.slashCommands, from: source)
+                // Claude starts every turn with an `init`; one while nothing was sent is a turn a background task woke it for.
+                // A provider without background tasks (Codex) starts none on its own.
+                if !inTurn, !starting, connection.capabilities.backgroundTasks { beginWokenTurn() }
             case .limitReached(let limit):
                 enqueue(.limitReached(limit))
             case .turnCompleted(let result):
@@ -1029,9 +1055,13 @@ actor AgentRunner {
                 interruptUnsent = false
                 // Without a turn to end, nothing else clears the owner's summary.
                 if hadPending, !inTurn { enqueue(.pendingRequest(nil)) }
+                // A running task's progress (or the person's own interrupt of it): nothing the person needs to hear about.
+                let quiet = wokenTurn == .quiet && taskNotificationResult && !taskEndedSinceTurn && (!result.isError || wokenInterrupted)
+                taskEndedSinceTurn = false
+                defer { endWokenTurn() }
                 guard inTurn else { return }
                 inTurn = false
-                enqueue(.turnEnded(succeeded: !result.isError))
+                enqueue(quiet ? .quietTurnEnded : .turnEnded(succeeded: !result.isError))
                 scheduleIdleTimer()
                 if silentTurn {
                     // Housekeeping done: the process (and its MCP server) has no reason to stay for the idle timeout.
@@ -1057,6 +1087,8 @@ actor AgentRunner {
             pending[request.id] = original
             publishPendingSummary()
             enqueue(.waitingForUser)
+            // A prompt waiting for a woken turn doesn't wait on the person too (`startTurn`).
+            releaseWokenTurnWaiters()
         case let .unsupportedControlRequest(id, subtype):
             try? source.write(connection.rejectUnsupported(requestID: id, message: "Percolator doesn't handle \(subtype) requests"))
         case .controlCancelled(let requestID):
@@ -1066,9 +1098,11 @@ actor AgentRunner {
             hub.publish(.permissionResolved(PermissionResolution(requestID: requestID, outcome: .cancelled)), for: agentID)
             if pending.isEmpty, inTurn { enqueue(.resumed) }
         case let .task(signal):
-            publishTasks(tasks.apply(signal, at: now()))
+            applyTaskChange { tasks.apply(signal, at: now()) }
         case let .liveTasks(live):
-            publishTasks(tasks.reconcile(live: live, at: now()))
+            applyTaskChange { tasks.reconcile(live: live, at: now()) }
+        case .taskNotificationTurn:
+            taskNotificationResult = true
         case .contextUsage(let used):
             enqueue(.contextUsage(used))
         case .cacheTTL(let seconds):
@@ -1156,6 +1190,7 @@ actor AgentRunner {
         if silent { Self.logger.info("idle compaction of \(self.agentID.local, privacy: .public) ended with its process") }
         let wasInTurn = inTurn
         inTurn = false
+        endWokenTurn()
         interruptUnsent = false
         // In a turn whose prompt wasn't published yet: the start's launch, which has no turn to end.
         let launching = wasInTurn && !promptPublished
@@ -1213,6 +1248,21 @@ actor AgentRunner {
         for event in connection.processEnded(stopped: stopped) { hub.publish(event, for: agentID) }
     }
 
+    private var retiringID: UUID?
+
+    private func finishRetiring(_ id: UUID) {
+        guard retiringID == id else { return }
+        retiringID = nil
+        retiring = nil
+        enqueue(.exited(nil))
+    }
+}
+
+// The idle timer, retirement and woken turns, beside the actor body to keep it short (same file: they reach its private state).
+extension AgentRunner {
+    /// A turn the agent started on its own: `quiet` shows nothing yet (`.quietTurnStarted`), `shown` reported `.turnStarted`.
+    enum WokenTurn: Sendable { case quiet, shown }
+
     private func cancelIdleTimer() {
         idleTimer?.cancel()
         idleTimer = nil
@@ -1231,6 +1281,40 @@ actor AgentRunner {
             }
             await self?.retireIfIdle(generation: generation)
         }
+    }
+
+    /// A turn the idle agent started on its own (#484): held like a prompted one (prompts queue, the idle timer waits, a
+    /// crash is a crash), shown from its start only when a task ended before it; else quiet until its end decides.
+    private func beginWokenTurn() {
+        inTurn = true
+        wokenTurn = taskEndedSinceTurn ? .shown : .quiet
+        promptPublished = true
+        interruptUnsent = false
+        turnCacheTTL = nil
+        cancelIdleTimer()
+        enqueue(wokenTurn == .shown ? .turnStarted : .quietTurnStarted)
+    }
+
+    /// Forgets the woken turn (its end, or its process's) and lets the prompts that waited for it go.
+    private func endWokenTurn() {
+        wokenTurn = nil
+        wokenInterrupted = false
+        taskNotificationResult = false
+        releaseWokenTurnWaiters()
+    }
+
+    private func releaseWokenTurnWaiters() {
+        let waiters = wokenTurnWaiters
+        wokenTurnWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// Applies a task change; one that stops a background task makes the next turn the agent wakes for news (#484). A
+    /// foreground task (a subagent the turn waits on) ending is part of its turn.
+    private func applyTaskChange(_ change: () -> [AgentTask]) {
+        let running = tasks.runningBackgroundKeys
+        publishTasks(change())
+        if !running.subtracting(tasks.runningBackgroundKeys).isEmpty { taskEndedSinceTurn = true }
     }
 
     /// Ends an idle process; the next prompt launches a new one that resumes the session.
@@ -1261,19 +1345,12 @@ actor AgentRunner {
             await self?.finishRetiring(id)
         }
     }
-
-    private var retiringID: UUID?
-
-    private func finishRetiring(_ id: UUID) {
-        guard retiringID == id else { return }
-        retiringID = nil
-        retiring = nil
-        enqueue(.exited(nil))
-    }
 }
 
 extension AgentRunner {
     var isInTurn: Bool { inTurn }
+    /// `startTurn` calls waiting for a woken turn to end (for tests).
+    var promptsWaitingForWokenTurn: Int { wokenTurnWaiters.count }
     var isBusy: Bool { inTurn || !pending.isEmpty }
 
     /// What a drain (#494) waits for in this runner: a housekeeping turn, a turn actively running, or nothing (no turn, or

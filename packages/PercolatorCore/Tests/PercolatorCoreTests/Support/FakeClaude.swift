@@ -302,6 +302,11 @@ enum FakeLine {
         #"{"type":"result","subtype":"success","is_error":false,"result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#
     }
 
+    /// The result of a turn a background task's notification woke the idle agent for (`origin.kind` "task-notification", #484).
+    static func wokenResult(_ text: String, isError: Bool = false) -> String {
+        #"{"type":"result","subtype":"success","is_error":\#(isError),"result":"\#(text)","duration_ms":5,"total_cost_usd":0,"origin":{"kind":"task-notification","producer":"session-task"}}"#
+    }
+
     /// A turn that failed with `text`, as `claude -p` reports an API error (an expired login, say).
     static func errorResult(_ text: String) -> String {
         #"{"type":"result","subtype":"success","is_error":true,"result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#

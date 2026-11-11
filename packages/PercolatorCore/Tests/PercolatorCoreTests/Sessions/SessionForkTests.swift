@@ -76,6 +76,30 @@ import Testing
         #expect(await forkErrorCode { try await f.fork(running, at: ManagerFixture.lastReply) } == .forkPointNotFound)
     }
 
+    /// A quiet turn a background task woke the agent for (#484) sets no `Agent.turn`; its transcript is still open.
+    @Test func aQuietWokenTurnKeepsTheLastTurnOpen() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let source = try await f.rootSession()
+        try await f.installForkSource(source)
+        let agent = source.agents[0].id
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(), FakeLine.result("ok"),
+            FakeLine.initialize(), FakeLine.text("tick", messageID: "msg_tick"), "#waitfile go", FakeLine.wokenResult("tick"),
+        ])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "watch"))
+        _ = await events.statuses(of: source.id, from: .idle, until: .idle)
+        #expect(await TerminalProbe.eventually { await f.agents.conversation(of: agent).items.contains { item in
+            if case let .assistant(message) = item { message.id == "msg_tick" } else { false }
+        } })
+        let current = try #require(await f.store.session(source.id))
+        #expect(current.agents[0].turn == nil)
+        #expect(await forkErrorCode { try await f.fork(current, at: ManagerFixture.lastReply) } == .forkPointNotFound)
+        try f.fake.touch("go")
+        await f.agents.stop([agent])
+    }
+
     @Test func aReplyFromBeforeAClearIsFoundInAPreviousConversation() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

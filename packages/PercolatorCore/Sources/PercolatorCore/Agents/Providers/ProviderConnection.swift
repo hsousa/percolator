@@ -15,6 +15,9 @@ enum ProviderOutput: Equatable, Sendable {
     case task(TaskSignal)
     /// The full list of live background tasks, to reconcile against.
     case liveTasks([LiveTask])
+    /// Right before a turn's `turnCompleted`: a background task's notification started that turn, not a prompt (Claude:
+    /// the result's `origin.kind` "task-notification"; the idle agent was woken for it, #484).
+    case taskNotificationTurn
     /// Tokens the context held after a top-level assistant message: input + cache reads + cache writes + output.
     case contextUsage(usedTokens: Int)
     /// The prompt cache TTL (seconds) a top-level assistant message's request wrote its cache with (Claude: 3600 or 300);

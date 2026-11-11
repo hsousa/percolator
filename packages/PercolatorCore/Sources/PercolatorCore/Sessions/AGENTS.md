@@ -1,6 +1,6 @@
 # Sessions (SessionManager)
 
-- `Session.unread` daemon-owned: set when a turn ends; cleared when the next starts or by `session.markSeen`.
+- `Session.unread` daemon-owned: set when a turn ends; cleared when the next starts or by `session.markSeen`. A task's progress turn (`.quietTurnStarted`/`.quietTurnEnded`, `../Agents/AGENTS.md` Woken turns) touches neither way.
 
 ## Prompt-first create + naming (#209)
 - `session.create` with `prompt`: placeholder name/branch (`PromptExcerpt.make`, `<id>-<slug>`), prompt sent as typed, `promptError` on failure (never rollback), `SessionNamer` renames async via the session's own provider. `.existingBranch` must exist, not checked out elsewhere; worktree owned with nil `baseRef` marker: archive removes worktree, never the branch.

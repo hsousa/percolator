@@ -55,6 +55,8 @@ final class TaskBook: Sendable {
 
     var tasks: [AgentTask] { state.withLock { $0.entries.map(\.task) } }
     var hasRunning: Bool { state.withLock { $0.entries.contains { $0.task.isRunning } } }
+    /// The keys of the running background tasks (`Entry.isBackground`).
+    var runningBackgroundKeys: Set<String> { state.withLock { Set($0.entries.filter { $0.task.isRunning && $0.isBackground }.map(\.task.key)) } }
 
     func entry(taskID: String) -> Entry? {
         let id = Self.cutID(taskID)

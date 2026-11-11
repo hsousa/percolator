@@ -10,6 +10,8 @@
 #   --interrupt          send an interrupt at the first streamed delta
 #   --stop-task          after the first background command starts (system/task_started, local_bash), send a stop_task control request for it
 #   --then PROMPT        after the first result, send PROMPT as a second turn
+#   --idle SECS          after the last result, keep recording for SECS seconds (turns a background task wakes the idle
+#                        agent for, each a `result` with `origin.kind` "task-notification")
 #   --model MODEL        default: haiku
 #   --notes TEXT         AskUserQuestion answers also carry `annotations`: TEXT as each question's notes, plus the first
 #                        option's preview when it has one
@@ -24,7 +26,7 @@ set -euo pipefail
 root=${0:A:h:h}
 name=$1 prompt=$2
 shift 2
-mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 extra=()
+mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 idle=0 extra=()
 while (( $# )); do
   case $1 in
     --mode) mode=$2; shift 2 ;;
@@ -32,6 +34,7 @@ while (( $# )); do
     --interrupt) interrupt=1; shift ;;
     --stop-task) stoptask=1; shift ;;
     --then) followup=$2; shift 2 ;;
+    --idle) idle=$2; shift 2 ;;
     --model) model=$2; shift 2 ;;
     --notes) notes=$2; shift 2 ;;
     --transcript) transcript=1; shift ;;
@@ -56,8 +59,16 @@ args+=("${extra[@]}")
 
 coproc command claude "${args[@]}" 2>"$work/stderr"
 jq -cn --arg p "$prompt" '{type:"user",message:{role:"user",content:$p}}' >&p
-interrupted=0 results=0
-while IFS= read -r line <&p; do
+interrupted=0 results=0 deadline=0
+while true; do
+  if (( deadline )); then
+    (( SECONDS < deadline )) || break
+    # A timeout (status > 128) keeps waiting; end of output (claude gone) stops.
+    IFS= read -r -t 2 line <&p
+    case $? in 0) ;; 1) break ;; *) continue ;; esac
+  else
+    IFS= read -r line <&p || break
+  fi
   print -r -- "$line" >> "$raw"
   kind=$(print -r -- "$line" | jq -r '.type + "/" + (.request.subtype // .subtype // .event.type // "")')
   case $kind in
@@ -86,7 +97,9 @@ while IFS= read -r line <&p; do
       results=$((results + 1))
       if (( results == 1 )) && [[ -n $followup ]]; then
         jq -cn --arg p "$followup" '{type:"user",message:{role:"user",content:$p}}' >&p
-      else
+      elif (( idle && !deadline )); then
+        deadline=$((SECONDS + idle))
+      elif (( !deadline )); then
         break
       fi ;;
   esac

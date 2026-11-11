@@ -45,12 +45,16 @@ extension AgentSupervisor {
     /// with its outcome, an exit settles (unsuccessfully) only a turn that was running.
     func settlement(of update: AgentRunnerUpdate, agent agentID: AgentID) -> Bool? {
         switch update {
-        case .turnStarted:
+        case .turnStarted, .quietTurnStarted:
             agentsInTurn.insert(agentID)
             return nil
         case .turnEnded(let succeeded):
             agentsInTurn.remove(agentID)
             return succeeded
+        case .quietTurnEnded:
+            // Prompts queued behind a task's progress turn go once it ends (#484).
+            agentsInTurn.remove(agentID)
+            return true
         case .exited:
             return agentsInTurn.remove(agentID) != nil ? false : nil
         default:

@@ -20,7 +20,7 @@ import PercolatorProtocol
         return conversation
     }
 
-    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool", "background-tasks", "background-tasks-stop", "ask-question-preview"])
+    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool", "background-tasks", "background-tasks-stop", "ask-question-preview", "monitor-wakes"])
     func recordedOutputIsFullyUnderstood(_ fixture: String) throws {
         let outputs = try ClaudeFixtures.decode(fixture)
         let unrecognized = events(outputs).filter { if case .unrecognized = $0 { true } else { false } }
@@ -457,6 +457,26 @@ import PercolatorProtocol
         // A foreground command gets a notification too (no update), with an empty output file.
         #expect(all[11].isBackgrounded == false)
         #expect(all[14].status == "completed")
+    }
+
+    /// `monitor-wakes` (`--idle`): after the person's turn, each Monitor event wakes the idle agent for a turn of its own
+    /// (`init` … `result` with `origin.kind` "task-notification"), and so does the monitor's end (#484).
+    @Test func aTurnABackgroundTaskWokeIsMarkedRightBeforeItsResult() throws {
+        let outputs = try ClaudeFixtures.decode("monitor-wakes")
+        let marks = outputs.indices.filter { outputs[$0] == .taskNotificationTurn }
+        let results = outputs.indices.filter { if case .event(.turnCompleted) = outputs[$0] { true } else { false } }
+        #expect(results.count == 5)
+        // The person's own turn (the first) carries no mark; every woken one does, just before its result.
+        #expect(marks == results.dropFirst().map { $0 - 1 })
+        // The last woke after the monitor's terminal notification.
+        let notification = try #require(outputs.lastIndex { if case let .task(signal) = $0 { signal.kind == .notification } else { false } })
+        #expect(notification > results[3] && notification < results[4])
+    }
+
+    @Test func aResultOfAnotherOriginIsNotMarked() {
+        var adapter = ClaudeAdapter()
+        let line = #"{"type":"result","subtype":"success","is_error":false,"result":"x","origin":{"kind":"something-else"}}"#
+        #expect(!adapter.decode(Data(line.utf8)).contains(.taskNotificationTurn))
     }
 
     @Test func aBackgroundCommandsToolResultNamesItsOutputFile() throws {

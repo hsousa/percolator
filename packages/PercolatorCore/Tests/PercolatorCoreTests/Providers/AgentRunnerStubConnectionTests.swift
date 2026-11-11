@@ -244,6 +244,29 @@ struct StubConnection: ProviderConnection {
 
     // (b)
 
+    /// Only a provider with background tasks wakes on its own (#484): an idle session start from one without them (Codex)
+    /// starts no turn, so nothing holds the runner and its stray result ends nothing.
+    @Test(.timeLimit(.minutes(1)))
+    func withoutBackgroundTasksAnIdleSessionStartIsNoTurn() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: Self.sessionID), FakeLine.result("ok"),
+            FakeLine.initialize(sessionID: Self.sessionID), FakeLine.text("stray", messageID: "msg_2"), "#waitfile go", FakeLine.wokenResult("stray"),
+            "#await", FakeLine.result("next"),
+        ])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start("hi")
+        _ = await updates.collect { $0.endsTurn }
+        #expect(await TerminalProbe.eventually { f.hub.conversation(AgentRunnerTests.agent).items.contains { if case .assistant = $0 { true } else { false } } })
+        #expect(await !f.runner.isInTurn)
+        try f.fake.touch("go")
+        try await f.start("next")
+        let next = await updates.collect { $0.endsTurn }
+        #expect(!next.contains(.quietTurnStarted) && !next.contains(.quietTurnEnded))
+        await f.runner.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func unhandledOutputIsRejectedOrIgnoredWithoutEndingTheTurn() async throws {
         let f = try Fixture()

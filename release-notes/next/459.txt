@@ -1,0 +1,1 @@
+INTERNAL: The browser host's local-fonts permission check no longer flakes under load: it reads the stored grant instead of waiting for Chromium's font enumeration. (#459)

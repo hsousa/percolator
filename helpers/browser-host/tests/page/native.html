@@ -54,6 +54,15 @@
     navigator.mediaDevices.getUserMedia({audio: true}).then(() => mic = 'granted', e => mic = 'denied:' + e.name);
     return 1;
   };
+  // The stored permission state (Permissions API, answered by the browser at once): __queryPerm(name) starts a query,
+  // __permState(name) reads 'querying' until it settles.
+  const pstate = {};
+  window.__queryPerm = n => {
+    pstate[n] = 'querying';
+    navigator.permissions.query({name: n}).then(s => pstate[n] = s.state, e => pstate[n] = 'err:' + e.name);
+    return 1;
+  };
+  window.__permState = n => pstate[n] || 'none';
   window.__perm = () => perm;
   window.__mic = () => mic;
   window.__geo = () => geo;

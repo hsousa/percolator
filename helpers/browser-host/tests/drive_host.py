@@ -1677,9 +1677,19 @@ try:
     check(page("__geo()") == "pending" and not any(x["event"] == "permission" for x in allev[m11:]),
           "a second permission request waits in Chromium's queue while one is open (%s)" % page("__geo()"))
     check(alive(), "permission pending: main thread alive")
+    # The allow is checked as the origin's stored state (prompt -> granted), not queryLocalFonts settling: after the
+    # grant Chromium enumerates the system fonts on a BEST_EFFORT ThreadPool sequence (FontEnumerationCache::Create),
+    # starved under machine load (measured #459, load average ~150: 7 s to > 40 s, the browser's background workers
+    # stalled and no CoreText frame in a sample while pending).
+    def fonts_state():
+        page("__queryPerm('local-fonts')")
+        poll(lambda: page("__permState('local-fonts')") != "querying", 3)
+        return page("__permState('local-fonts')")
+    before = fonts_state()
     m12 = mark()
     r = req("answer", "n1", id=e["data"]["id"] if e else "1", allow="true")
-    check(r["ok"] and r["result"]["applied"] == "true" and poll(lambda: page("__perm()") == "granted"), "allowed permission reaches the page (%s)" % page("__perm()"))
+    check(before == "prompt" and r["ok"] and r["result"]["applied"] == "true" and poll(lambda: fonts_state() == "granted"),
+          "allowed permission reaches the page (%s -> %s)" % (before, fonts_state()))
     e = native("permission", m12)
     check(e is not None and json.loads(e["data"]["kinds"]) == ["geolocation"], "the queued geolocation -> permission{geolocation} %s" % (e and e["data"]))
     req("answer", "n1", id=e["data"]["id"] if e else "1", allow="false")

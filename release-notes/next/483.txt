@@ -1,0 +1,1 @@
+INTERNAL: The daemon sends the browser host token only to the host process it spawned, so a process squatting the host socket gets nothing. (#483)

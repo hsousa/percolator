@@ -3,6 +3,10 @@
 // tests/peer_verify_tests.mm only.
 // Real impl: the peer's audit token (getsockopt LOCAL_PEERTOKEN, never the racy pid) -> SecCodeCopyGuestWithAttributes
 // (kSecGuestAttributeAudit) -> SecCodeCheckValidity against TeamRequirement(<our own Team ID>). Any error = reject.
+// Defence in depth, NOT proof of the daemon (#483): LOCAL_PEERTOKEN describes whichever process last used the other end,
+// so a same-uid process can connect, keep the socket in a forked child and exec a suspended signed percolatord in its
+// own place (POSIX_SPAWN_SETEXEC|POSIX_SPAWN_START_SUSPENDED) and pass. The per-launch token (--token-fd) is the gate;
+// the daemon sends it only after checking this listener is the host it spawned (pid + start time).
 #pragma once
 
 #include <memory>

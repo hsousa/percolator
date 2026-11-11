@@ -89,6 +89,8 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     let extraHostArguments: [String]
     /// Test seam: the clock reading behind every launch deadline (sleeps stay real).
     let now: @Sendable () -> ContinuousClock.Instant
+    /// Vets each connected socket before the token goes out (#483). Test seam: rigs bind the listener in-process.
+    let peerCheck: HostPeerCheck
 
     static let pollInterval: Duration = .milliseconds(50)
     /// SIGTERM → SIGKILL grace when a launch fails after the process started.
@@ -97,9 +99,11 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
     init(
         appURL: URL, socketURL: URL, profileURL: URL, connectTimeout: Duration = .seconds(15), logURL: URL? = nil,
         logLimit: off_t = HostLog.maxBytes, stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit,
-        extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+        extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        peerCheck: HostPeerCheck = .spawnedHost
     ) {
         self.now = now
+        self.peerCheck = peerCheck
         self.appURL = appURL
         self.socketURL = socketURL
         self.profileURL = profileURL
@@ -239,10 +243,16 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
             throw BrowserHostError.unavailable("launch failed")
         }
         let logDrained = HostLog.drain(process, to: logURL, maxBytes: logLimit)
+        // Right after the spawn, so the start time is the host's; a host already exited and reaped here fails closed.
+        let isHost = peerCheck.forHost(process.pid)
         do {
             guard let fd = try await connect(path, process: process, deadline: deadline) else {
                 await process.terminate(grace: .zero) // exited already: reaps stragglers of its group
                 return .locked
+            }
+            guard isHost(fd) else {
+                close(fd)
+                throw HostPeerCheck.notTheHost
             }
             let pending: Data
             do {
@@ -253,7 +263,7 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
             }
             return .connected(UnixSocketHostConnection(fd: fd, process: process, stuckWriteLimit: stuckWriteLimit,
                                                        logDrained: logDrained, pending: pending,
-                                                       media: .init(socketPath: path, token: token)))
+                                                       media: .init(socketPath: path, token: token, isHost: isHost)))
         } catch {
             await process.terminate(grace: Self.failedLaunchGrace)
             throw error
@@ -620,6 +630,8 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     struct MediaAccess: Sendable {
         var socketPath: String
         var token: String
+        /// The launch's `HostPeerCheck` verdict for this host: a media socket failing it never gets the token.
+        var isHost: @Sendable (Int32) -> Bool
     }
 
     private let media: MediaAccess?
@@ -714,6 +726,7 @@ final class UnixSocketHostConnection: BrowserHostConnection {
         guard let fd = descriptor else { throw BrowserHostError.unavailable("media connect timed out") }
         do {
             if process.termination != nil { throw gone }
+            guard media.isHost(fd) else { throw HostPeerCheck.notTheHost }
             let afterAuth = try await HostAuth.authenticate(fd, token: media.token, deadline: deadline, now: now)
             let refused = BrowserHostError.unavailable("host refused the media channel")
             var request = BrowserHostRequest(op: BrowserHostOp.media)

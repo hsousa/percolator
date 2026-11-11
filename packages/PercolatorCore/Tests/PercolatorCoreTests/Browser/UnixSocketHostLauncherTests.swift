@@ -57,8 +57,9 @@ struct UnixSocketHostLauncherTests {
             try contents.write(to: executable)
         }
 
-        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = TestNow().now) -> UnixSocketHostLauncher {
-            UnixSocketHostLauncher(appURL: app, socketURL: socket, profileURL: profile, connectTimeout: timeout, logURL: log, stuckWriteLimit: stuckWriteLimit, extraHostArguments: extraHostArguments, now: now)
+        /// `peerCheck` defaults to `.anyPeer`: the rig's listener is this test process, never the spawned script.
+        func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = TestNow().now, peerCheck: HostPeerCheck = .anyPeer) -> UnixSocketHostLauncher {
+            UnixSocketHostLauncher(appURL: app, socketURL: socket, profileURL: profile, connectTimeout: timeout, logURL: log, stuckWriteLimit: stuckWriteLimit, extraHostArguments: extraHostArguments, now: now, peerCheck: peerCheck)
         }
 
         /// The fake host started directly (no launcher), as the launcher would.
@@ -643,6 +644,42 @@ struct UnixSocketHostLauncherTests {
             }
         }
         #expect(tokens.count == 2 && tokens[0] != tokens[1])
+    }
+
+    /// #483: a same-uid process bound on the socket path (here: this test process, not the spawned host) gets nothing:
+    /// the launch fails before the token goes out, and the spawned host is terminated.
+    @Test func aListenerThatIsNotTheSpawnedHostNeverGetsTheToken() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let launcher = rig.launcher(peerCheck: .spawnedHost)
+        let launching = Task { try await launcher.launch() }
+        let listener = try await rig.bindOnceStarted()
+        defer { listener.close() }
+        let peer = try #require(await listener.accept())
+        defer { peer.close() }
+        await #expect(throws: HostPeerCheck.notTheHost) { _ = try await Self.value(of: launching) }
+        #expect(await peer.readLineResult() == .endOfFile, "closed without a byte")
+        let pid = try #require(rig.text("pid").flatMap { pid_t($0) })
+        #expect(await Self.gone(pid))
+    }
+
+    /// The check is built from the spawned host's pid and vets the launch connection.
+    @Test func thePeerCheckVetsTheLaunchConnectionWithTheSpawnedPid() async throws {
+        let rig = try Rig()
+        let seen = Mutex<[pid_t]>([])
+        let vetted = Atomic<Int>(0)
+        let check = HostPeerCheck { pid in
+            seen.withLock { $0.append(pid) }
+            return { _ in
+                vetted.add(1, ordering: .relaxed)
+                return true
+            }
+        }
+        try await Self.withHost(rig, launcher: rig.launcher(peerCheck: check)) { _ in
+            let pid = try #require(rig.text("pid").flatMap { pid_t($0) })
+            #expect(seen.withLock { $0 } == [pid])
+            #expect(vetted.load(ordering: .relaxed) == 1)
+        }
     }
 
     @Test func theTokenPipeReadEndSitsAt16OrAboveAndHoldsJustTheTokenLine() throws {

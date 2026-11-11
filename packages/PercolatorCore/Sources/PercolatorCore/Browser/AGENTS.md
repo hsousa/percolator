@@ -4,6 +4,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 
 ## Invariants (every change)
 - Mirrors to keep in sync with host C++: `BrowserHostInputTests.hostRowsMatch` = `units_tests.cc` `TestInputPolicy`; `HostMediaCodec` goldens = `media_tests.cc`; `HostMediaControl.isValid` ranges (`HostMediaCodec.bitrateRange` etc.) = host `args.h`/`media_channel.h`/`media_tests.cc`; other twins listed in the host AGENTS.md Layout.
+- No byte (token above all) goes to a host socket before `HostPeerCheck` passes on it (launch and media; #483). Production launchers keep `.spawnedHost`.
 - Never use the default home from a daemon (reap would hit the real host). Terminate = SIGTERM host pid alone, group kill only after the wait; `BrowserHostClient.defaultKillAfter` (6 s) stays above the host's 5 s hard exit. Child env only `HOME`; `extraHostArguments` never pass sandbox-off/debugging/socket/token switches.
 - `BrowserService.stop()` is required (follow tasks hold it strongly); `start()` after `notifier.start()`, `stop()` after `simulators.shutdownAll()`, media stopped first.
 - Media lane `start` connects OFF `route` (an inline connect stalls the connection's read loop). Sids never reused. `tabGone` is NOT tab closed (also fires for `tab.dropped`).

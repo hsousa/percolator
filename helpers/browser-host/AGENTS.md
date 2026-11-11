@@ -19,7 +19,7 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 - Real host: `python3 -I tests/drive_host.py <absolute app path> tests/page <pbhtool>` (header = usage; needs Pillow else exit 2; SKIPs without Accessibility trust/active display; `PBH_INSPECTOR=1` = ready + t1 + the inspector block only). Via Swift: real-host suites (`PercolatorCore/Browser/AGENTS.md`). Run both after any host change; `RealBrowserHostLaunchTests` test 1 (net log) on a CEF bump.
 
 ## Invariants (every change)
-- Token never in argv/env/logs; token fd always closed. Socket bound BEFORE `CefInitialize`. Never set `CefSettings.no_sandbox`/`--no-sandbox`; `ForbiddenSwitches()` refused (exit 64), never stripped.
+- Token never in argv/env/logs; token fd always closed. The token is the only real gate: the `PeerVerifier` signature check is defence in depth (an exec handoff fools `LOCAL_PEERTOKEN`, #483), never relax the token because of it. Socket bound BEFORE `CefInitialize`. Never set `CefSettings.no_sandbox`/`--no-sandbox`; `ForbiddenSwitches()` refused (exit 64), never stripped.
 - Never block the CEF UI thread (only exception: the held `<select>` nested run loop). `media_mu` never held across a wait. Signal the host pid alone, never its process group first. Never `_exit` inside `CefShutdown` (drops profile writes; #453 kills only the network service child instead).
 - Person-path ops (`input`, `remoteinput`, `appearance`, inspector frontend) dispatch in `Handle` BEFORE the `GivesAgentControl` line; any `cdp` op (even refused) flips the tab to Agent rules, so never send person actions as `cdp`.
 - Agent `Network.*`/`Storage.*` never enabled or forwarded; no debugging port except `InspectorBridge`; inspector secret/frontend URL never logged or in an event.

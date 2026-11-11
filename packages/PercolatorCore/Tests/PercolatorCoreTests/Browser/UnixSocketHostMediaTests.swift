@@ -192,6 +192,23 @@ extension UnixSocketHostLauncherTests {
         }
     }
 
+    /// #483: the socket was taken over after launch (same-uid squatter): the media connection fails the launch's peer
+    /// check and is closed before the token goes out.
+    @Test func aMediaPeerThatFailsTheHostCheckNeverGetsTheToken() async throws {
+        let rig = try Rig()
+        let vetted = Atomic<Int>(0)
+        // The launch connection passes, every later one fails.
+        let check = HostPeerCheck { _ in { _ in vetted.add(1, ordering: .relaxed).newValue == 1 } }
+        try await Self.withHost(rig, launcher: rig.launcher(peerCheck: check)) { host in
+            let opening = Task { try await host.connection.openMedia(timeout: .seconds(5), now: TestNow().now) }
+            let peer = try #require(await host.listener.accept(), "no media connection")
+            defer { peer.close() }
+            await Self.expectRefused(HostPeerCheck.notTheHost) { _ = try await opening.value }
+            #expect(await peer.readLineResult() == .endOfFile, "closed without a byte")
+            #expect(vetted.load(ordering: .relaxed) == 2)
+        }
+    }
+
     @Test func noMediaReplyWithinTheDeadlineThrows() async throws {
         let rig = try Rig()
         try await Self.withHost(rig) { host in

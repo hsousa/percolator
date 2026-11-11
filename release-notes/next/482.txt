@@ -1,0 +1,1 @@
+INTERNAL: Recorded who counts as the person for sensitive daemon requests (ADR 0005). (#482)

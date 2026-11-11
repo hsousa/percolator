@@ -83,7 +83,8 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         // Picking System deviates from the global default, so that row names it.
         let other = openNewSession(named: "personal")
         other.click()
-        app.menuItems["System"].click()
+        // Claude's System: the harness's unavailable Codex lists its own System row, disabled (#457).
+        app.menuItems.matching(NSPredicate(format: "title == 'System' AND isEnabled == true")).firstMatch.click()
         element("new-session-create").click()
         let personal = element("session-row-personal")
         XCTAssertTrue(personal.waitForExistence(timeout: 20))

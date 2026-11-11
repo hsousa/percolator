@@ -75,6 +75,7 @@ import Testing
         case .agentOpenInTerminal: "agent.openInTerminal"
         case .agentReturnToRendered: "agent.returnToRendered"
         case .agentClear: "agent.clear"
+        case .agentSetProvider: "agent.setProvider"
         case .agentQueueSendNow: "agent.queueSendNow"
         case .agentQueueCancel: "agent.queueCancel"
         case .agentQueueTake: "agent.queueTake"
@@ -126,6 +127,7 @@ import Testing
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
+        case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
         case .simulatorList: "simulator.list"
         case .simulatorBoot: "simulator.boot"
@@ -213,6 +215,7 @@ import Testing
         case .remoteInterfaces: "remoteInterfaces"
         case .invitation: "invitation"
         case .hostAccess: "hostAccess"
+        case .providers: "providers"
         case .slotSnapshot: "slotSnapshot"
         case .failure: "failure"
         }
@@ -375,6 +378,7 @@ import Testing
         82: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         83: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         84: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        85: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -417,6 +421,7 @@ import Testing
         82: ["mac", "ios", "cli", "test", "tool"],
         83: ["mac", "ios", "cli", "test", "tool"],
         84: ["mac", "ios", "cli", "test", "tool"],
+        85: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -456,6 +461,7 @@ import Testing
         82: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         83: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         84: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        85: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -510,6 +516,7 @@ import Testing
             .agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: false, cols: 80, rows: 24)),
             .agentReturnToRendered(target),
             .agentClear(target),
+            .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
             .agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueCancel(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueTake(QueuedPromptTarget(agentID: agent, id: "q")),
@@ -558,6 +565,7 @@ import Testing
             .invitationCreate, .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: true)),
             .hostCheckAccess,
+            .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting], viewing: [session.id])),
             .slotsSubscribe, .slotsUnsubscribe,
@@ -662,6 +670,7 @@ import Testing
             .remoteInterfaces([RemoteInterface(name: "en0", address: "192.168.1.5", label: "Wi-Fi", kind: .wifi)]),
             .invitation(Invitation(id: "i", link: "percolator://pair", urls: [], hostKey: "k", expiresAt: Date(timeIntervalSince1970: 0))),
             .hostAccess(HostAccess(fullDiskAccess: false)),
+            .providers([ProviderInfo(id: .claude, displayName: "Claude", available: true)]),
             .slotSnapshot(SlotsWireTests.snapshot),
             .failure(ProtocolError(code: .internalError, message: "")),
         ]
@@ -896,6 +905,10 @@ import Testing
              "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
              "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        85: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
+             "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -1002,6 +1015,8 @@ import Testing
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed"],
         84: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed"],
+        85: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
+             "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -1088,6 +1103,7 @@ import Testing
         82: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "notification", "browser.media.ended"],
         83: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "notification", "browser.media.ended"],
         84: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "notification", "browser.media.ended"],
+        85: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "notification", "browser.media.ended"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1158,6 +1174,7 @@ import Testing
         82: [96, 96, 96],
         83: [96, 96, 96],
         84: [96, 96, 96],
+        85: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1227,6 +1244,7 @@ import Testing
         82: ["expired": 1, "used": 2, "invalid": 3],
         83: ["expired": 1, "used": 2, "invalid": 3],
         84: ["expired": 1, "used": 2, "invalid": 3],
+        85: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1358,6 +1376,7 @@ import Testing
         82: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         83: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         84: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
+        85: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1468,5 +1487,6 @@ extension WireSurfaceTests {
         82: [64, 96, 96],
         83: [64, 96, 96],
         84: [64, 96, 96],
+        85: [64, 96, 96],
     ]
 }

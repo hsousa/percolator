@@ -21,6 +21,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 - `AgentNoticeLevel`: unknown string -> `.info`; non-string fails the enclosing `AgentEvent`/`ConversationItem` into `.unrecognized`.
 - `session.fork`: `ProviderInfo.fork` missing = false; error `forkPointNotFound`.
+- Provider recovery (85, #457): `providers.check` (no params) -> `.providers([ProviderInfo])`; `agent.setProvider{agentID, provider, clearConversation?}` (false omitted) -> `.agent`, error `conversationStarted`. `ProviderInfo.unavailableKind` (unknown/non-string -> nil) + `searchedPath` (malformed -> nil); `HostSettings.binaryPaths` (`[ProviderID: String]`, malformed -> nil). Pinned `ProviderRecoveryWireTests`.
 - Notifications: `notifications.subscribe` replaces the connection's subscription (empty kinds = off); unknown `kinds` dropped. `NotificationKind.terminal` `title`/`body` = daemon-sanitized terminal text (OSC 9/777), the only content on that wire. `Session.firstPendingRequest`/`activeLimit(at:)` shared by `NotificationPolicy` and client.
 - Sidebar: `SidebarEntry` hand-coded with explicit `kind`; `SidebarLayout` decodes lossy, unknown sorts read `manual`; `SidebarOp` synthesized enum coding pinned by golden JSON (case/label rename = wire break).
 - Host settings: `HostSettingValue` is an object with exactly one of `bool/int/string/strings/unset` (`unset` must be `true`). Key allowlist enforced by the daemon (Core `Config/AGENTS.md`). `Snapshot.hostSettings` malformed -> nil, never fails welcome. Pool budgets are not in it.

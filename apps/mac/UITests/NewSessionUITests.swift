@@ -217,11 +217,20 @@ final class NewSessionUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-\(Self.generatedTitle)").waitForExistence(timeout: 20))
     }
 
-    /// A Claude-only host offers no provider choice (#222); the two-provider cases are `NewSessionTwoProvidersUITests`.
-    func testNoProviderPickerOnAClaudeOnlyHost() async throws {
+    /// The harness's Codex can't run: the picker still lists it (#457), disabled, with a "Set up Codex…" item; the
+    /// two-provider cases are `NewSessionTwoProvidersUITests`.
+    func testAnUnavailableProviderStaysInThePickerDisabled() async throws {
         try await openSheet()
         XCTAssertTrue(element("new-session-workspace-picker").waitForExistence(timeout: 5))
-        XCTAssertFalse(element("new-session-account").exists, "an account picker with one provider and no accounts")
+        let picker = element("new-session-account")
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "the picker dropped the unavailable Codex")
+        picker.click()
+        let setUp = app.menuItems["Set up Codex…"]
+        XCTAssertTrue(setUp.waitForExistence(timeout: 5), "no Set up Codex… item")
+        let codexRows = app.menuItems.allElementsBoundByIndex.filter { $0.title == "System" }
+        XCTAssertEqual(codexRows.count, 2, "one System row per provider")
+        XCTAssertEqual(codexRows.filter(\.isEnabled).count, 1, "the unavailable Codex's System row is pickable")
+        app.typeKey(.escape, modifierFlags: [])
     }
 }
 

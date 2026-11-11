@@ -12,6 +12,8 @@ struct NewSessionSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppModel.self) private var app
+    @Environment(\.openSettings) private var openSettings
     let project: Project
     let host: HostScope
     /// The created session and the prompt that was sent with it (nil: none).
@@ -59,7 +61,9 @@ struct NewSessionSheet: View {
                 nameRows
                 workspaceRows
                 if offersAccountPicker {
-                    ProviderAccountPicker(title: "Account", id: "new-session-account", groups: accountGroups, selection: $target)
+                    ProviderAccountPicker(
+                        title: "Account", id: "new-session-account", groups: accountGroups, selection: $target,
+                        onSetUp: { app.openAgentsSettings(host: host.ref, provider: $0, open: openSettings) })
                         .transition(.opacity)
                 }
             }
@@ -290,7 +294,7 @@ struct NewSessionSheet: View {
                     projectID: project.id, name: name, prompt: sent, workspace: workspace,
                     // The account is sent explicitly (System included): nil would mean the project's default account.
                     accountID: target.accountID ?? Account.systemID(for: target.provider),
-                    provider: NewSessionHints.providerToSend(target.provider, pickerShown: availableProviders.count >= 2)
+                    provider: NewSessionHints.providerToSend(target.provider, pickerShown: host.store.providers.count >= 2)
                 )
                 onCreated(created, sent)
                 dismiss()

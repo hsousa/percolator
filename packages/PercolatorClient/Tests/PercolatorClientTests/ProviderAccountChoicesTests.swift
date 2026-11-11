@@ -69,6 +69,26 @@ import PercolatorProtocol
         let ghost = groups(selection: .init(provider: "ghost", accountID: nil))
         #expect(ghost.map(\.id) == [.claude, Self.codex, "ghost"])
         #expect(ghost.last?.provider.available == false)
+        // Only a listed provider can be set up in Settings > Agents.
+        #expect(ghost.map(\.isListed) == [true, true, false])
+        #expect(gone.map(\.isListed) == [true, true])
+    }
+
+    /// #457: an unavailable provider is never dropped: it stays in the host's order, disabled (but for the current pick)
+    /// and says why.
+    @Test func anUnavailableProviderStaysListedDisabledWithItsReason() {
+        let notFound = ProviderInfo(id: "gone", displayName: "Gone", available: false, unavailableKind: .notFound, searchedPath: ["/usr/bin"])
+        let result = groups(providers: [notFound, Self.claudeInfo])
+        #expect(result.map(\.id) == ["gone", .claude])
+        #expect(result[0].unavailableReason == "Gone wasn't found on PATH.")
+        #expect(result[1].unavailableReason == nil)
+        let selection = ProviderAccountChoice(provider: .claude, accountID: nil)
+        #expect(result[0].rows.allSatisfy { !result[0].isSelectable($0, selection: selection) })
+        #expect(result[1].rows.allSatisfy { result[1].isSelectable($0, selection: selection) })
+        let picked = ProviderAccountChoice(provider: "gone", accountID: Account.systemID(for: "gone"))
+        #expect(result[0].rows.filter { result[0].isSelectable($0, selection: picked) }.map(\.choice) == [picked])
+        #expect(groups(providers: [Self.goneInfo])[0].unavailableReason == "not installed")
+        #expect(groups(providers: [ProviderInfo(id: "x", displayName: "X", available: false)])[0].unavailableReason == "It can't run on this host right now.")
     }
 
     @Test func aDanglingAccountGetsAnUnavailableRow() {

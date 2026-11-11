@@ -50,7 +50,7 @@ public final class DaemonStore {
     /// Claude usage windows per account (empty until the daemon reports them, or for an older daemon).
     public private(set) var usage: [AccountID: AccountUsage] = [:]
     /// The providers this host knows, available or not (Welcome, then the `providers` event, which replaces the list) (#220).
-    public private(set) var providers: [ProviderInfo] = []
+    public internal(set) var providers: [ProviderInfo] = []
     /// Whether this host's daemon has Full Disk Access: from Welcome, `host.access` and `checkFullDiskAccess()`'s answer;
     /// nil from a daemon that doesn't report it (older), and until connected.
     public private(set) var fullDiskAccess: Bool?
@@ -1019,7 +1019,7 @@ public final class DaemonStore {
     }
 
     /// Puts `agent` in its session (nothing happens for one the mirror doesn't know).
-    private func replace(_ agent: Agent) {
+    func replace(_ agent: Agent) {
         for var session in sessionStore.values {
             guard let index = session.agents.firstIndex(where: { $0.id == agent.id }) else { continue }
             session.agents[index] = agent

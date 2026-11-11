@@ -87,6 +87,31 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains(#""model": "sonnet""#) == true)
     }
 
+    /// #457: the Agents pane sets each provider's binary path; blank or unset removes it.
+    @Test func binaryPathsSetTrimAndUnset() async throws {
+        try await set(HostSettingKey.binaryPath(.claude), .string("  ~/bin/claude "))
+        try await set(HostSettingKey.binaryPath(.codex), .string("/opt/codex"))
+        let config = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
+        #expect(config.claudeBinaryPath == "~/bin/claude")
+        #expect(config.codexBinaryPath == "/opt/codex")
+        #expect(published.last?.binaryPaths == [.claude: "~/bin/claude", .codex: "/opt/codex"])
+        try await set(HostSettingKey.binaryPath(.claude), .unset)
+        try await set(HostSettingKey.binaryPath(.codex), .string("  "))
+        #expect(published.last?.binaryPaths == [:])
+        #expect(configText()?.contains("binaryPath") == false)
+    }
+
+    @Test(arguments: ["bin/claude", "./claude", "~claude", "/a\u{7}b", "/" + String(repeating: "a", count: 1024)])
+    func invalidBinaryPathsAreRejected(path: String) async {
+        await expectInvalid(HostSettingKey.binaryPath(.claude), .string(path))
+        #expect(configText() == nil)
+    }
+
+    @Test func binaryPathsTakeOnlyStrings() async {
+        await expectInvalid(HostSettingKey.binaryPath(.codex), .bool(true))
+        await expectInvalid("gh.binaryPath", .string("/x"))
+    }
+
     @Test func autoNameInstructionsSetAndUnset() async throws {
         try await set(HostSettingKey.autoNameInstructions, .string("Short titles"))
         #expect(published.last?.autoName.instructions == "Short titles")

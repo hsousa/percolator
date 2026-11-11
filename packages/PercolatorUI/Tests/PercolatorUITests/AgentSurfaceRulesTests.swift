@@ -76,4 +76,22 @@ import Testing
     @MainActor @Test func theBannerNamesTheProviderAndTheReason() {
         #expect(ProviderUnavailableBanner.message(for: Self.block) == "Codex isn't available: codex not found")
     }
+
+    /// #457: the line under the headline says what this conversation can do; a CLI not found shows where it was looked for.
+    @Test func theBannerNoteFollowsTheSwitchOffer() {
+        let codex = ProviderInfo(id: .codex, displayName: "Codex", available: true)
+        #expect(ProviderBannerText.note(for: Self.block, offer: .inPlace([codex])) == "Nothing has been sent yet, so you can switch provider.")
+        #expect(ProviderBannerText.note(for: Self.block, offer: .clearing([codex]))
+            == "Switching starts a new conversation; this one stays in the session's history.")
+        #expect(ProviderBannerText.note(for: Self.block, offer: .locked)
+            == "This conversation can't move to another provider. Its transcript stays readable.")
+        #expect(ProviderBannerText.note(for: Self.block, offer: .none)
+            == "This conversation can't continue here until Codex runs. Its transcript stays readable.")
+        #expect(ProviderBannerText.switchTitle(codex, clearing: false) == "Switch to Codex")
+        #expect(ProviderBannerText.switchTitle(codex, clearing: true) == "Switch to Codex…")
+        #expect(ProviderBannerText.help(for: Self.block) == nil)
+        var notFound = Self.block
+        notFound.searchedPath = "~/bin, /usr/bin"
+        #expect(ProviderBannerText.help(for: notFound) == "Searched: ~/bin, /usr/bin")
+    }
 }

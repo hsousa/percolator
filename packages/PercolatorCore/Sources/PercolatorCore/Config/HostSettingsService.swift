@@ -73,8 +73,27 @@ actor HostSettingsService {
                 references: config.autoName.references.map(\.pattern)
             ),
             xcslotShims: config.xcslot.shims, userShimsInstalled: await probes.userShimsInstalled(),
-            appleModelAvailable: await probes.appleModelAvailable()
+            appleModelAvailable: await probes.appleModelAvailable(),
+            binaryPaths: Self.binaryPaths(config)
         )
+    }
+
+    /// The configured `<provider>.binaryPath`s, the set ones only.
+    static func binaryPaths(_ config: ResolvedConfig) -> [ProviderID: String] {
+        var paths: [ProviderID: String] = [:]
+        for provider in HostSettingKey.binaryPathProviders {
+            if let path = configuredBinaryPath(provider, in: config), !path.isEmpty { paths[provider] = path }
+        }
+        return paths
+    }
+
+    /// The config field behind `<provider>.binaryPath`.
+    private static func configuredBinaryPath(_ provider: ProviderID, in config: ResolvedConfig) -> String? {
+        switch provider {
+        case .claude: config.claudeBinaryPath
+        case .codex: config.codexBinaryPath
+        default: nil
+        }
     }
 
     /// Resolves and publishes (the store publishes `host.settings` only on change). Chained: a call returns once its own
@@ -144,6 +163,10 @@ actor HostSettingsService {
             return .config(["sessions", "autoName", "references"], .array(try references(patterns, existing: existingReferences)))
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
+        case (_, .string(let path)) where binaryPathProvider(of: key) != nil:
+            return .config([binaryPathProvider(of: key)?.rawValue ?? "", "binaryPath"], try validBinaryPath(path, key: key).map { .string($0) })
+        case (_, .unset) where binaryPathProvider(of: key) != nil:
+            return .config([binaryPathProvider(of: key)?.rawValue ?? "", "binaryPath"], nil)
         default:
             guard let pool = HostSettingKey.pool(fromBudgetKey: key) else {
                 if knownKeys.contains(key) { throw invalid("\(key) doesn't take \(describe(params.value))") }
@@ -156,10 +179,35 @@ actor HostSettingsService {
         }
     }
 
-    private static let knownKeys: Set<String> = [
+    private static let knownKeys: Set<String> = Set([
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims,
-    ]
+    ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
+
+    /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.
+    static func binaryPathProvider(of key: String) -> ProviderID? {
+        HostSettingKey.binaryPathProviders.first { HostSettingKey.binaryPath($0) == key }
+    }
+
+    /// Whether `key` names a provider's binary path (a change re-checks the providers, #457).
+    static func isBinaryPathKey(_ key: String) -> Bool { binaryPathProvider(of: key) != nil }
+
+    /// A binary path as written (#457): trimmed; blank removes it (nil); else absolute or `~`-relative, at most
+    /// `maxBinaryPathBytes`, no control characters.
+    private static func validBinaryPath(_ path: String, key: String) throws(ProtocolError) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard trimmed.utf8.count <= maxBinaryPathBytes else { throw invalid("\(key) is over \(maxBinaryPathBytes) bytes") }
+        guard !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw invalid("\(key) can't contain control characters")
+        }
+        guard trimmed.hasPrefix("/") || trimmed == "~" || trimmed.hasPrefix("~/") else {
+            throw invalid("\(key) must be an absolute path or start with ~/")
+        }
+        return trimmed
+    }
+
+    static let maxBinaryPathBytes = 1024
 
     private static func invalid(_ message: String) -> ProtocolError {
         ProtocolError(code: .invalidRequest, message: message)

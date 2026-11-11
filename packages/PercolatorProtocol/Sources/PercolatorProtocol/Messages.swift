@@ -407,6 +407,9 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case siteDenied
         /// Added in 77 (#321): the site needs the person's approval and none could be asked (no viewing client) or it timed out.
         case approvalRequired
+        /// Added in 85 (#457): `agent.setProvider` on an agent whose conversation started (outside a project home, or a
+        /// home without `clearConversation`); a conversation can't move between providers.
+        case conversationStarted
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -494,6 +497,37 @@ public struct AgentPromptParams: Codable, Hashable, Sendable {
 public struct AgentTarget: Codable, Hashable, Sendable {
     public var agentID: AgentID
     public init(agentID: AgentID) { self.agentID = agentID }
+}
+
+/// `agent.setProvider` (85, #457): the agent's new provider. `clearConversation` (a project home only, after the person
+/// confirmed) clears a started conversation first, as `agent.clear`; without it a started conversation is refused
+/// `conversationStarted`.
+public struct AgentSetProviderParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var provider: ProviderID
+    public var clearConversation: Bool
+
+    public init(agentID: AgentID, provider: ProviderID, clearConversation: Bool = false) {
+        self.agentID = agentID
+        self.provider = provider
+        self.clearConversation = clearConversation
+    }
+
+    private enum CodingKeys: String, CodingKey { case agentID, provider, clearConversation }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agentID = try container.decode(AgentID.self, forKey: .agentID)
+        provider = try container.decode(ProviderID.self, forKey: .provider)
+        clearConversation = try container.decodeIfPresent(Bool.self, forKey: .clearConversation) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(agentID, forKey: .agentID)
+        try container.encode(provider, forKey: .provider)
+        if clearConversation { try container.encode(true, forKey: .clearConversation) }
+    }
 }
 
 /// The user's answer to a `PermissionRequest`.

@@ -67,6 +67,29 @@ extension ShellEnvironmentTests {
         _ = await environment.environment()
         #expect(await environment.known().failure == nil)
     }
+
+    /// `providers.check` (#457): a current capture is taken again after `invalidate()`; meanwhile `known()` still answers the
+    /// last one, not current.
+    @Test(.timeLimit(.minutes(1)))
+    func invalidateMakesTheNextEnvironmentCaptureAgain() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let count = temp.url.appending(path: "count").path
+        let shell = try fakeShell(in: temp, body: #"echo x >> '\#(count)'; eval "$4""#)
+        let environment = ShellEnvironment(shell: shell, startupFiles: [])
+        _ = await environment.environment()
+        _ = await environment.environment()
+        #expect(try String(contentsOfFile: count, encoding: .utf8).split(separator: "\n").count == 1)
+        #expect(await environment.known().isCurrent)
+
+        await environment.invalidate()
+        let known = await environment.known()
+        #expect(!known.isCurrent)
+        #expect(!known.environment.isEmpty)
+        _ = await environment.environment()
+        #expect(try String(contentsOfFile: count, encoding: .utf8).split(separator: "\n").count == 2)
+        #expect(await environment.known().isCurrent)
+    }
 }
 
 extension Result where Failure == ShellEnvironment.CaptureFailure {

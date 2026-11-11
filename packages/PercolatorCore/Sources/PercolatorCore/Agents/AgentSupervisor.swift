@@ -20,6 +20,9 @@ actor AgentSupervisor {
     private let environment: EnvironmentProvider
     /// What `refreshProviders` reads (a hello and startup never wait on a shell capture); see `refreshProviders`.
     private let knownEnvironment: KnownEnvironmentProvider
+    /// Drops the cached login-shell capture so the next `environment()` captures again (joining one in flight):
+    /// `checkProviders`' forced capture (`ShellEnvironment.invalidate`).
+    private let invalidateEnvironment: @Sendable () async -> Void
     /// The background capture `refreshProviders` starts when the known environment isn't current (one at a time).
     private var environmentCapture: Task<Void, Never>?
     /// The periodic provider re-check (`startProviderRechecks`).
@@ -105,8 +108,10 @@ actor AgentSupervisor {
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
         knownEnvironment: KnownEnvironmentProvider? = nil, attachments: AttachmentStore? = nil,
-        attachmentPrepareHook: (@Sendable () -> Void)? = nil, mcp: McpServerSetup? = nil
+        attachmentPrepareHook: (@Sendable () -> Void)? = nil, mcp: McpServerSetup? = nil,
+        invalidateEnvironment: @escaping @Sendable () async -> Void = {}
     ) {
+        self.invalidateEnvironment = invalidateEnvironment
         self.attachmentPrepareHook = attachmentPrepareHook
         self.attachmentStore = attachments
         self.mcp = mcp
@@ -280,11 +285,13 @@ actor AgentSupervisor {
     }
 
     /// `providerInfo(_:project:)` in the base environment `base`.
-    private func providerInfo(_ id: ProviderID, project: Project?, base: [String: String]) async -> ProviderInfo {
+    private func providerInfo(
+        _ id: ProviderID, project: Project?, base: [String: String], failure: ShellEnvironment.CaptureFailure? = nil
+    ) async -> ProviderInfo {
         guard let provider = providers[id] else { return .unknown(id) }
         let config = if let project { await configs.config(for: project) } else { configs.loader.load(repositoryRoot: nil).config }
         let agentEnvironment = provider.launchEnvironment(base: base, config: config, accountOverlay: [:])
-        return await providers.info(for: id, config: config, environment: agentEnvironment)
+        return ProviderSearchPath.naming(failure, in: await providers.info(for: id, config: config, environment: agentEnvironment))
     }
 
     /// `providerInfo` for a registered provider (available or not: what it accepts doesn't depend on its binary), nil for
@@ -296,13 +303,14 @@ actor AgentSupervisor {
 
     /// Every registered provider's `providerInfo` under the global config, in registration order (`Snapshot.providers`).
     func providerInfos() async -> [ProviderInfo] {
-        await providerInfos(base: await environment())
+        let base = await environment()
+        return await providerInfos(base: base, failure: await knownEnvironment().failure)
     }
 
-    private func providerInfos(base: [String: String]) async -> [ProviderInfo] {
+    private func providerInfos(base: [String: String], failure: ShellEnvironment.CaptureFailure?) async -> [ProviderInfo] {
         var infos: [ProviderInfo] = []
         for id in providers.ids {
-            infos.append(await providerInfo(id, project: nil, base: base))
+            infos.append(await providerInfo(id, project: nil, base: base, failure: failure))
         }
         return infos
     }
@@ -316,18 +324,39 @@ actor AgentSupervisor {
         let generation = providerRefreshesStarted
         let known = await knownEnvironment()
         if !known.isCurrent { startEnvironmentCapture() }
-        await applyProviders(base: known.environment, generation: generation, publish: publish)
+        await applyProviders(base: known.environment, failure: known.failure, generation: generation, publish: publish)
     }
 
-    private func applyProviders(base: [String: String], generation: Int, publish: Bool) async {
-        let infos = await providerInfos(base: base)
-        guard generation > providerRefreshApplied else { return }
+    /// `providers.check` (#457): captures the login-shell environment now (ending a #455 retry wait; a capture already
+    /// running is joined, never doubled), re-reads every provider in it, publishes on change and returns the list. A
+    /// capture that fails again restarts the retry loop.
+    func checkProviders() async -> [ProviderInfo] {
+        environmentCapture?.cancel()
+        environmentCapture = nil
+        await invalidateEnvironment()
+        let base = await environment()
+        let failure = await knownEnvironment().failure
+        // Numbered after the capture: a hello's refresh meanwhile read the stale environment and must not win.
+        providerRefreshesStarted += 1
+        let generation = providerRefreshesStarted
+        let infos = await applyProviders(base: base, failure: failure, generation: generation, publish: true)
+        if failure != nil { startEnvironmentCapture(retryFirst: true) }
+        return infos
+    }
+
+    @discardableResult
+    private func applyProviders(
+        base: [String: String], failure: ShellEnvironment.CaptureFailure?, generation: Int, publish: Bool
+    ) async -> [ProviderInfo] {
+        let infos = await providerInfos(base: base, failure: failure)
+        guard generation > providerRefreshApplied else { return infos }
         providerRefreshApplied = generation
         if publish {
             await store.setProviders(infos)
         } else {
             await store.restoreProviders(infos)
         }
+        return infos
     }
 
     /// The full environment, in the background: once it lands, the providers' info is recomputed in it and published.
@@ -335,16 +364,21 @@ actor AgentSupervisor {
     /// `captureRetryDelay` on `clock` and captures again until one succeeds (#455): without it nothing but a hello or a
     /// create would capture again, and a connected app would show providers unavailable indefinitely. The task holds
     /// `environmentCapture` through its waits, so a hello meanwhile starts no second capture; shutdown cancels it.
-    private func startEnvironmentCapture() {
+    /// `retryFirst`: the capture just failed (`checkProviders`), so the task starts with the retry wait.
+    private func startEnvironmentCapture(retryFirst: Bool = false) {
         guard environmentCapture == nil, !shuttingDown else { return }
         let environment = environment, knownEnvironment = knownEnvironment, clock = clock
         environmentCapture = Task { [weak self] in
             var attempt = 0
+            if retryFirst {
+                do { try await clock.sleep(for: Self.captureRetryDelay(attempt: 0)) } catch { return }
+                attempt = 1
+            }
             while true {
                 let captured = await environment()
                 guard !Task.isCancelled else { return }
                 let failure = await knownEnvironment().failure
-                guard let self, await self.environmentCaptured(captured, settled: failure == nil) else { return }
+                guard let self, await self.environmentCaptured(captured, failure: failure) else { return }
                 let delay = Self.captureRetryDelay(attempt: attempt)
                 Self.logger.notice(
                     "Providers use the fallback PATH (login shell \(failure?.description ?? "failed", privacy: .public)); capturing again in \(delay, privacy: .public)")
@@ -361,11 +395,14 @@ actor AgentSupervisor {
 
     /// Publishes the providers' info in `base`. `settled` (the capture succeeded) ends the capture task; returns whether
     /// it should retry (not settled and not shutting down).
-    private func environmentCaptured(_ base: [String: String], settled: Bool) async -> Bool {
+    private func environmentCaptured(_ base: [String: String], failure: ShellEnvironment.CaptureFailure?) async -> Bool {
+        // A capture `checkProviders` replaced (cancelled) must not touch the replacement's slot or publish.
+        guard !Task.isCancelled else { return false }
+        let settled = failure == nil
         if settled || shuttingDown { environmentCapture = nil }
         guard !shuttingDown else { return false }
         providerRefreshesStarted += 1
-        await applyProviders(base: base, generation: providerRefreshesStarted, publish: true)
+        await applyProviders(base: base, failure: failure, generation: providerRefreshesStarted, publish: true)
         return !settled
     }
 
@@ -604,6 +641,13 @@ actor AgentSupervisor {
         mirrorRequests[agentID] = nil
         await mirrors.removeValue(forKey: agentID)?.stop()
         await runners[agentID]?.stop(recordStop: false)
+    }
+
+    /// `agent.setProvider` (#457, under the session's operation guard, the agent idle): stops the agent's process and drops
+    /// its runner, whose connection speaks the old provider's format; the next prompt launches the new provider.
+    func stopForProviderChange(_ agentID: AgentID) async {
+        await stopForClear(agentID)
+        runners[agentID] = nil
     }
 
     /// Second half, once the store already holds the cleared agent: bumps the agent's clear epoch (a load that read the old agent
@@ -1177,6 +1221,8 @@ extension AgentSupervisor {
 extension AgentSupervisor {
     var bookCountForTesting: Int { books.count }
     var runnerCountForTesting: Int { runners.count }
+    /// A background login-shell capture (or its retry wait) is pending (for tests).
+    var hasEnvironmentCaptureForTesting: Bool { environmentCapture != nil }
     func taskBookForTesting(_ agentID: AgentID, in session: Session) -> TaskBook { book(for: agentID, in: session) }
     func setBeforeRecordForTesting(_ hook: (@Sendable (AgentRunnerUpdate) async -> Void)?) { beforeRecord = hook }
     /// Runs in a structured launch once its settings are resolved, just before Claude is spawned with them.

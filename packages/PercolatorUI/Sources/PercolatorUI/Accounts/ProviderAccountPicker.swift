@@ -4,46 +4,63 @@ import SwiftUI
 
 /// The grouped provider/account picker (#231): a menu of accounts under their provider's heading, closed as
 /// `[logo] Provider (Account)`. `id` is the menu's accessibility id; the caller builds `groups` (`ProviderAccountChoices.groups`).
+/// An unavailable provider's group stays listed, its rows disabled (but for the current pick) with the reason as help;
+/// `onSetUp` adds a "Set up <name>…" item per such provider (#457).
 public struct ProviderAccountPicker: View {
     private let groups: [ProviderAccountGroup]
     @Binding private var selection: ProviderAccountChoice
     private let title: LocalizedStringKey
     private let identifier: String
+    private let onSetUp: ((ProviderID) -> Void)?
 
-    public init(title: LocalizedStringKey, id: String, groups: [ProviderAccountGroup], selection: Binding<ProviderAccountChoice>) {
+    public init(
+        title: LocalizedStringKey, id: String, groups: [ProviderAccountGroup], selection: Binding<ProviderAccountChoice>,
+        onSetUp: ((ProviderID) -> Void)? = nil
+    ) {
         self.title = title
         self.identifier = id
         self.groups = groups
         self._selection = selection
+        self.onSetUp = onSetUp
     }
 
     public var body: some View {
         LabeledContent(title) { menu }
     }
 
+    /// One section per provider. Rows are checkmark toggles, not an inline `Picker`: a menu ignores `.disabled` on a
+    /// picker's tagged rows, and an unavailable provider's rows (but the current pick) must not be pickable (#457).
     private var menuContent: some View {
-        Picker(selection: $selection) {
-            ForEach(groups) { group in
-                Section {
-                    ForEach(group.rows) { row in
-                        ProviderAccountRowLabel(row: row).tag(row.choice)
+        ForEach(groups) { group in
+            Section {
+                ForEach(group.rows) { row in
+                    Toggle(isOn: Binding(get: { selection == row.choice }, set: { if $0 { selection = row.choice } })) {
+                        ProviderAccountRowLabel(row: row)
                     }
-                } header: {
-                    Text(verbatim: group.provider.available
-                        ? ProviderDisplay.name(for: group.provider)
-                        : "\(ProviderDisplay.name(for: group.provider)) (\(String(localized: "unavailable", bundle: #bundle)))")
+                    .disabled(!group.isSelectable(row, selection: selection))
+                    .help(group.unavailableReason ?? "")
                 }
+            } header: {
+                Text(verbatim: group.provider.available
+                    ? ProviderDisplay.name(for: group.provider)
+                    : "\(ProviderDisplay.name(for: group.provider)) (\(String(localized: "unavailable", bundle: #bundle)))")
+                    .help(group.unavailableReason ?? "")
             }
-        } label: {
-            EmptyView()
         }
-        .pickerStyle(.inline)
-        .labelsHidden()
     }
 
     private var menu: some View {
         Menu {
             menuContent
+            if let onSetUp {
+                let unavailable = groups.filter { !$0.provider.available && $0.isListed }
+                if !unavailable.isEmpty { Divider() }
+                ForEach(unavailable) { group in
+                    Button(String(localized: "Set up \(ProviderDisplay.name(for: group.provider))…", bundle: #bundle)) { onSetUp(group.id) }
+                        .help(group.unavailableReason ?? "")
+                        .accessibilityIdentifier("\(identifier)-setup-\(group.id.rawValue)")
+                }
+            }
         } label: {
             closedLabel
         }

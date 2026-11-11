@@ -319,6 +319,7 @@ import PercolatorProtocol
             .agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: false, cols: 80, rows: 24)),
             .agentReturnToRendered(target),
             .agentClear(target),
+            .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
             .agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueCancel(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueTake(QueuedPromptTarget(agentID: agent, id: "q")),
@@ -362,6 +363,7 @@ import PercolatorProtocol
             .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: false)),
             .hostCheckAccess,
+            .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
             .slotsSubscribe,
             .slotsUnsubscribe,
@@ -416,7 +418,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 133
+    static let kindCount = 135
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -584,6 +586,8 @@ import PercolatorProtocol
         case .attachmentDerive: 130
         case .browserInspectorOpen: 131
         case .browserInspectorClose: 132
+        case .agentSetProvider: 133
+        case .providersCheck: 134
         }
     }
 }

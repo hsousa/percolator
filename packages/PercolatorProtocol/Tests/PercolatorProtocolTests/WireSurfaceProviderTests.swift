@@ -578,6 +578,20 @@ extension WireSurfaceTests {
             "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
             "LinkPreviewParams": ["url"],
         ],
+        85: [
+            "ProviderInfo": [
+                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "fork", "icon", "id", "liveSettings",
+                "loginNeedsCode", "permissionModes", "searchedPath", "slashCommands", "terminalHandoff", "unavailableKind", "unavailableReason",
+                "usageURL", "usageWindows", "version",
+            ],
+            "ModeInfo": ["dangerous", "label", "value"],
+            "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
+            "modelCatalog": ["models", "provider"],
+            "slashCommands": ["details", "names", "provider"],
+            "SlashCommandDetail": ["argumentHint", "description", "name"],
+            "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
+            "LinkPreviewParams": ["url"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProviderFields() throws {
@@ -589,7 +603,7 @@ extension WireSurfaceTests {
             return ((json as? [String: Any])?["payload"] as? [String: Any])?.keys.sorted() ?? []
         }
         let info = ProviderInfo(
-            id: .claude, displayName: "Claude", available: false, unavailableReason: "r", version: "1",
+            id: .claude, displayName: "Claude", available: false, unavailableReason: "r", unavailableKind: .notFound, searchedPath: ["/b"], version: "1",
             permissionModes: [ModeInfo(value: "v", label: "l", dangerous: true)], effortLevels: ["low"],
             usageURL: URL(string: "https://example.com/usage"), icon: "claude"
         )

@@ -34,14 +34,46 @@ public enum ProviderAvailability {
         }
         return ProviderBlock(
             provider: provider, name: name,
-            reason: explanation(listed: info) ?? String(localized: "It can't run on this host right now."))
+            reason: info.map(reasonText) ?? explanation(listed: nil) ?? genericReason,
+            kind: info?.unavailableKind, searchedPath: info.flatMap(searchedPathSummary))
     }
 
     /// Why a provider can't run, when there is something specific to say: the host doesn't offer it (unlisted, `info`
-    /// nil), or the host's own reason (`reason(of:)`). Nil for a listed provider with no reason.
+    /// nil), the reason kind's sentence (#457: not found on PATH, login shell failed or timed out), else the host's own
+    /// reason (`reason(of:)`; also for `incompatible`, whose detail only the host knows). Nil for a listed provider with
+    /// neither.
     public static func explanation(listed info: ProviderInfo?) -> String? {
         guard let info else { return String(localized: "This host doesn't offer it.") }
-        return reason(of: info)
+        switch info.unavailableKind {
+        case .notFound? where info.searchedPath == nil:
+            // A configured binary path that doesn't resolve: nothing was searched.
+            return String(localized: "\(ProviderDisplay.name(for: info)) wasn't found at its configured binary path.")
+        case .notFound?: return String(localized: "\(ProviderDisplay.name(for: info)) wasn't found on PATH.")
+        case .captureFailed?: return String(localized: "Your login shell couldn't be read, so its PATH isn't known.")
+        case .captureTimedOut?: return String(localized: "Your login shell took too long to start, so its PATH isn't known.")
+        case .incompatible?, nil: return reason(of: info)
+        }
+    }
+
+    /// The one wording for why a listed provider can't run (banner, pickers, Settings > Agents): `explanation`, else
+    /// `genericReason`.
+    public static func reasonText(_ info: ProviderInfo) -> String {
+        explanation(listed: info) ?? genericReason
+    }
+
+    /// Said when the host gives no reason.
+    public static var genericReason: String { String(localized: "It can't run on this host right now.") }
+
+    /// How many searched directories `searchedPathSummary` names before "and N more".
+    public static let searchedPathShown = 6
+
+    /// A `notFound` provider's searched directories (`ProviderInfo.searchedPath`) for help text and Settings: the first
+    /// `searchedPathShown`, comma-separated, then "and N more". Nil for another kind or nothing searched.
+    public static func searchedPathSummary(_ info: ProviderInfo) -> String? {
+        guard info.unavailableKind == .notFound, let path = info.searchedPath, !path.isEmpty else { return nil }
+        let shown = path.prefix(searchedPathShown).joined(separator: ", ")
+        let rest = path.count - searchedPathShown
+        return rest > 0 ? String(localized: "\(shown) and \(rest) more") : shown
     }
 
     /// The host's `unavailableReason`, trimmed; nil when absent or blank.
@@ -60,10 +92,16 @@ public struct ProviderBlock: Equatable, Sendable {
     /// The host's `unavailableReason` (trimmed, blank = none), else a generic sentence; "This host doesn't offer it." for
     /// an unlisted provider.
     public var reason: String
+    /// What kind of failure it is (#457); nil when the host gives none (older daemon, unlisted provider).
+    public var kind: ProviderUnavailableKind?
+    /// `ProviderAvailability.searchedPathSummary` of a `notFound` provider; nil otherwise.
+    public var searchedPath: String?
 
-    public init(provider: ProviderID, name: String, reason: String) {
+    public init(provider: ProviderID, name: String, reason: String, kind: ProviderUnavailableKind? = nil, searchedPath: String? = nil) {
         self.provider = provider
         self.name = name
         self.reason = reason
+        self.kind = kind
+        self.searchedPath = searchedPath
     }
 }

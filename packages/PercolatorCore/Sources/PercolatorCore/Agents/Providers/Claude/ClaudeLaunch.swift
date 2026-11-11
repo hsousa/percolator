@@ -107,14 +107,13 @@ enum ClaudeLaunch {
     /// commits under `.claude/`; Percolator doesn't filter it (`--setting-sources` would also drop the project's permission
     /// rules), and the per-project trust prompt (#37) is where a repo's other commands are gated.
     static func resolveBinary(configured: String?, environment: [String: String]) -> URL? {
-        let fileManager = FileManager.default
         if let configured, !configured.isEmpty {
             let path = (configured as NSString).expandingTildeInPath
-            return fileManager.isExecutableFile(atPath: path) ? URL(fileURLWithPath: path) : nil
+            return ProviderSearchPath.isRunnableFile(path) ? URL(fileURLWithPath: path) : nil
         }
         for directory in (environment["PATH"] ?? "").split(separator: ":") where !directory.isEmpty {
             let candidate = URL(fileURLWithPath: String(directory), isDirectory: true).appending(path: "claude")
-            if fileManager.isExecutableFile(atPath: candidate.path) { return candidate }
+            if ProviderSearchPath.isRunnableFile(candidate.path) { return candidate }
         }
         return nil
     }

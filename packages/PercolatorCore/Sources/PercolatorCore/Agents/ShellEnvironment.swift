@@ -78,6 +78,8 @@ actor ShellEnvironment {
     private let clock: any Clock<Duration>
     private var cached: Capture?
     private var inFlight: Task<Capture, Never>?
+    /// Set by `invalidate()`: the cached capture is never current until the next capture lands.
+    private var invalidated = false
 
     init(
         shell: String = ShellEnvironment.loginShell(), timeout: Duration = .seconds(10),
@@ -105,7 +107,7 @@ actor ShellEnvironment {
     }
 
     private func isCurrent(_ capture: Capture) -> Bool {
-        now() - capture.at < (capture.failed ? retryAfter : maxAge) && capture.fingerprint == fingerprint()
+        !invalidated && now() - capture.at < (capture.failed ? retryAfter : maxAge) && capture.fingerprint == fingerprint()
     }
 
     /// What is known without running the shell: the last capture (current while `environment()` would return it as is),
@@ -136,7 +138,15 @@ actor ShellEnvironment {
         let result = await task.value
         cached = result
         inFlight = nil
+        invalidated = false
         return result.environment
+    }
+
+    /// Forgets the last capture, so the next `environment()` captures again (`providers.check`, #457). A capture in
+    /// flight is kept: the next `environment()` joins it, so two never run at once.
+    /// `known()` keeps answering the last capture (not current) meanwhile.
+    func invalidate() {
+        invalidated = true
     }
 
     /// `captureResult()`'s environment, nil on any failure.

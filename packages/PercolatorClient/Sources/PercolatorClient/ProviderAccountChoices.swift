@@ -30,20 +30,34 @@ public struct ProviderAccountGroup: Equatable, Sendable, Identifiable {
     public var provider: ProviderInfo
     public var rows: [Row]
     public var id: ProviderID { provider.id }
+    /// Why the provider can't run here (`ProviderAvailability.explanation`, else a generic sentence); nil while it can.
+    /// The picker shows such a group disabled (all but the current selection) with a "Set up…" action (#457).
+    public var unavailableReason: String? {
+        provider.available ? nil : ProviderAvailability.reasonText(provider)
+    }
+    /// The host lists the provider (false: the selection's provider the host doesn't offer, `ProviderInfo.unknown`):
+    /// only a listed one can be set up in Settings > Agents.
+    public var isListed = true
+
+    /// Whether `row` can be picked: every row of an available provider; of an unavailable one only the current
+    /// selection (so the picker can still show it).
+    public func isSelectable(_ row: Row, selection: ProviderAccountChoice) -> Bool {
+        provider.available || row.choice == selection
+    }
 }
 
 /// The grouped provider/account picker's rows, labels and selections for the project default and New Session. Pure.
 public enum ProviderAccountChoices {
     public static var systemLabel: String { AccountDisplay.systemLabel }
 
-    /// The groups: the available providers in the host's order, plus the selection's provider when it isn't one of them
-    /// (unavailable or unlisted), each with its rows: the inherit row (`offersInherit`), System, then the provider's
+    /// The groups: every provider the host lists, in its order (an unavailable one stays, shown disabled with its reason
+    /// and a way to set it up, #457), plus the selection's provider when the host doesn't list it, each with its rows: the inherit row (`offersInherit`), System, then the provider's
     /// accounts in list order, then "Unavailable account" when the selection names an account that isn't listed.
     public static func groups(
         providers: [ProviderInfo], accounts: [Account], globalDefaults: [ProviderID: AccountID],
         offersInherit: Bool, selection: ProviderAccountChoice
     ) -> [ProviderAccountGroup] {
-        var shown = providers.filter(\.available)
+        var shown = providers
         if !shown.contains(where: { $0.id == selection.provider }) {
             shown.append(providers.first { $0.id == selection.provider } ?? .unknown(selection.provider))
         }
@@ -72,7 +86,9 @@ public enum ProviderAccountChoices {
                 rows.append(.init(
                     choice: selection, title: AccountDisplay.unavailableLabel, caption: nil, needsReauth: false, isUnavailable: true))
             }
-            return ProviderAccountGroup(provider: info, rows: rows)
+            var group = ProviderAccountGroup(provider: info, rows: rows)
+            group.isListed = providers.contains { $0.id == info.id }
+            return group
         }
     }
 

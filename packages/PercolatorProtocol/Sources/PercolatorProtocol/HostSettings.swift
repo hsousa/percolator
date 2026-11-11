@@ -39,15 +39,22 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var userShimsInstalled: Bool?
     /// Read-only: whether the on-device model (`apple`) can answer now (Apple Intelligence on, model downloaded); nil = unknown.
     public var appleModelAvailable: Bool?
+    /// Each provider's configured `<provider>.binaryPath` as written in the global config (only the set ones); nil from a
+    /// daemon older than 85 or when malformed. Added in 85 (#457).
+    public var binaryPaths: [ProviderID: String]?
 
-    public init(autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil) {
+    public init(
+        autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
+        binaryPaths: [ProviderID: String]? = nil
+    ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
         self.userShimsInstalled = userShimsInstalled
         self.appleModelAvailable = appleModelAvailable
+        self.binaryPaths = binaryPaths
     }
 
-    private enum CodingKeys: String, CodingKey { case autoName, xcslotShims, userShimsInstalled, appleModelAvailable }
+    private enum CodingKeys: String, CodingKey { case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -55,6 +62,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         xcslotShims = try container.decodeIfPresent(Bool.self, forKey: .xcslotShims) ?? true
         userShimsInstalled = try container.decodeIfPresent(Bool.self, forKey: .userShimsInstalled)
         appleModelAvailable = try container.decodeIfPresent(Bool.self, forKey: .appleModelAvailable)
+        binaryPaths = try? container.decodeIfPresent([ProviderID: String].self, forKey: .binaryPaths)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -63,6 +71,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encode(xcslotShims, forKey: .xcslotShims)
         try container.encodeIfPresent(userShimsInstalled, forKey: .userShimsInstalled)
         try container.encodeIfPresent(appleModelAvailable, forKey: .appleModelAvailable)
+        try container.encodeIfPresent(binaryPaths, forKey: .binaryPaths)
     }
 }
 
@@ -127,6 +136,10 @@ public enum HostSettingKey {
     public static let autoNameInstructions = "sessions.autoName.instructions"
     public static let autoNameReferences = "sessions.autoName.references"
     public static let xcslotShims = "xcslot.shims"
+    /// `<provider>.binaryPath` (`claude.binaryPath`, `codex.binaryPath`): a string (absolute or `~`) or unset. Added in 85 (#457).
+    public static func binaryPath(_ provider: ProviderID) -> String { "\(provider.rawValue).binaryPath" }
+    /// The providers whose binary path `host.setSetting` edits (a new provider with a `binaryPath` config key joins here).
+    public static let binaryPathProviders: [ProviderID] = [.claude, .codex]
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.

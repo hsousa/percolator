@@ -24,6 +24,8 @@ struct ClaudeProvider: AgentProvider {
         let capabilities = ClaudeConnection().capabilities
         return ProviderInfo(
             id: id, displayName: "Claude", available: available, unavailableReason: available ? nil : missingBinaryMessage,
+            unavailableKind: available ? nil : .notFound,
+            searchedPath: available ? nil : ProviderSearchPath.searched(configured: config.claudeBinaryPath, environment: environment),
             permissionModes: AgentSettings.permissionModes.map { mode in
                 ModeInfo(value: mode, label: Self.modeLabels[mode] ?? mode, dangerous: mode == "bypassPermissions")
             },

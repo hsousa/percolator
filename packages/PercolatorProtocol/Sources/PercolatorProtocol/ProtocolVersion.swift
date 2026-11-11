@@ -81,6 +81,7 @@
 /// 82: attachment.derive (AttachmentDeriveParams, answered attachment), ImageSizePreset, SimulatorScreenshotParams.imageSize, SimulatorScreenshot.attachmentSource, ProjectSettingKey attachments.imageSize + ProjectUserSettings.imageSize (#271)
 /// 83: QuestionOption.preview, PermissionDecision.answers([QuestionAnswer]) replacing answer([String: String]), ToolResult.questionAnswers (#407)
 /// 84: browser.inspector.open/close (BrowserTabTarget), BrowserTab.inspector (BrowserInspector), BrowserSurface page|inspector as `surface` on BrowserGeometryParams/BrowserInputParams/BrowserViewerAttachParams/BrowserMediaAttachParams/BrowserViewerEvent (#416)
+/// 85: providers.check (answered providers), agent.setProvider (AgentSetProviderParams), error code conversationStarted, ProviderInfo.unavailableKind (ProviderUnavailableKind) + searchedPath, host settings claude.binaryPath/codex.binaryPath (#457)
 public enum ProtocolVersion {
-    public static let current = 84
+    public static let current = 85
 }

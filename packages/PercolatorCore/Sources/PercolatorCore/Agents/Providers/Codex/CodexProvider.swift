@@ -44,9 +44,12 @@ struct CodexProvider: AgentProvider {
     static let efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
 
     func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
-        func make(available: Bool, reason: String?, version: String?) -> ProviderInfo {
+        func make(available: Bool, reason: String?, version: String?, kind: ProviderUnavailableKind? = .incompatible) -> ProviderInfo {
             ProviderInfo(
-                id: id, displayName: "Codex", available: available, unavailableReason: reason, version: version,
+                id: id, displayName: "Codex", available: available, unavailableReason: reason,
+                unavailableKind: available ? nil : kind,
+                searchedPath: kind == .notFound ? ProviderSearchPath.searched(configured: config.codexBinaryPath, environment: environment) : nil,
+                version: version,
                 permissionModes: Self.modes, effortLevels: Self.efforts,
                 terminalHandoff: true, liveSettings: false, backgroundTasks: false, slashCommands: false, askQuestion: false,
                 cost: false, loginNeedsCode: false, usageWindows: true,
@@ -54,7 +57,7 @@ struct CodexProvider: AgentProvider {
             )
         }
         guard let binary = resolveBinary(config: config, environment: environment) else {
-            return make(available: false, reason: missingBinaryMessage, version: nil)
+            return make(available: false, reason: missingBinaryMessage, version: nil, kind: .notFound)
         }
         // Availability is what the binary can do, never its version number: it must say a `codex-cli X.Y.Z` version and
         // have the `app-server` subcommand Percolator speaks to.
@@ -155,14 +158,13 @@ struct CodexProvider: AgentProvider {
 
     /// The configured path when set (nil if it isn't executable), else the first `codex` on `environment`'s `PATH`.
     func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? {
-        let fileManager = FileManager.default
         if let configured = config.codexBinaryPath, !configured.isEmpty {
             let path = (configured as NSString).expandingTildeInPath
-            return fileManager.isExecutableFile(atPath: path) ? URL(fileURLWithPath: path) : nil
+            return ProviderSearchPath.isRunnableFile(path) ? URL(fileURLWithPath: path) : nil
         }
         for directory in (environment["PATH"] ?? "").split(separator: ":") where !directory.isEmpty {
             let candidate = URL(fileURLWithPath: String(directory), isDirectory: true).appending(path: "codex")
-            if fileManager.isExecutableFile(atPath: candidate.path) { return candidate }
+            if ProviderSearchPath.isRunnableFile(candidate.path) { return candidate }
         }
         return nil
     }

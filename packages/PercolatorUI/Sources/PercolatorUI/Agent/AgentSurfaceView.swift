@@ -38,6 +38,7 @@ public struct AgentSurfaceView: View {
     let providerBlock: ProviderBlock?
     let onNewSessionInstead: ((String) -> Void)?
     let onArchiveInstead: (() -> Void)?
+    let providerRecovery: ProviderRecovery
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
     @State private var composerFocused = false
@@ -72,6 +73,7 @@ public struct AgentSurfaceView: View {
     /// `providerBlock` (#235: the agent's provider can't run on the host, `ProviderAvailability.composerBlock`) shows
     /// `ProviderUnavailableBanner` and disables send, slash commands, Retry, Fork and queue edits; Interrupt stays.
     /// `onNewSessionInstead` gets the last prompt (`""` when none); `onArchiveInstead` nil hides Archive… (the home).
+    /// `providerRecovery` (#457): the banner's Check Again, Open Settings and Switch.
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, hasSurfaceFocus: Bool = true, onFocusGained: (() -> Void)? = nil,
@@ -87,8 +89,10 @@ public struct AgentSurfaceView: View {
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
         linkPreviewer: LinkPreviewer? = nil, onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
         attachments: ComposerAttachmentsInput? = nil, providerBlock: ProviderBlock? = nil,
-        onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil
+        onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil,
+        providerRecovery: ProviderRecovery = ProviderRecovery()
     ) {
+        self.providerRecovery = providerRecovery
         self.providerBlock = providerBlock
         self.onNewSessionInstead = onNewSessionInstead
         self.onArchiveInstead = onArchiveInstead
@@ -132,6 +136,7 @@ public struct AgentSurfaceView: View {
             if let providerBlock {
                 ProviderUnavailableBanner(
                     block: providerBlock,
+                    recovery: providerRecovery,
                     onNewSession: onNewSessionInstead.map { open in
                         { [session] in open(AgentSurfaceRules.newSessionPrompt(in: session.conversation)) }
                     },

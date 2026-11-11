@@ -18,6 +18,7 @@ struct SettingsView: View {
                 }
                 Section("Host") {
                     HostPicker()
+                    row("Agents", "cpu", .agents, id: "agents")
                     row("Accounts", "person.2", .accounts, id: "accounts")
                     row("Devices", "iphone.and.arrow.forward", .devices, id: "devices")
                     row("Remote access", "antenna.radiowaves.left.and.right", .remoteAccess, id: "remote-access")
@@ -50,6 +51,7 @@ struct SettingsView: View {
         switch app.settingsTab {
         case .general: GeneralPane()
         case .hosts: HostsPane()
+        case .agents: HostPaneContainer { AgentsPane(host: $0).id($0.ref) }
         case .accounts: HostPaneContainer { AccountsPane(host: $0).id($0.ref) }
         case .devices: HostPaneContainer { DevicesPane(host: $0).id($0.ref) }
         case .remoteAccess: HostPaneContainer { RemoteAccessPane(host: $0).id($0.ref) }

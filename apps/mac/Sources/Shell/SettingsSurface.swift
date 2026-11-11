@@ -213,6 +213,8 @@ private struct AgentDefaultsSection: View {
     let project: Project
     let scene: SceneModel
     let host: HostScope
+    @Environment(AppModel.self) private var app
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let defaults = SettingsModel.agentDefaults(project.settings, provider: host.store.settingsProvider(for: project.defaultProvider))
@@ -225,7 +227,9 @@ private struct AgentDefaultsSection: View {
         Section {
             LabeledContent("Provider & Account") {
                 HStack(spacing: Spacing.m) {
-                    ProviderAccountPicker(title: "Provider & Account", id: "settings-default-account", groups: accountGroups, selection: defaultSelection)
+                    ProviderAccountPicker(
+                        title: "Provider & Account", id: "settings-default-account", groups: accountGroups, selection: defaultSelection,
+                        onSetUp: { app.openAgentsSettings(host: host.ref, provider: $0, open: openSettings) })
                         .labelsHidden()
                     HostScopeCell(id: "settings-scope-default-account")
                 }

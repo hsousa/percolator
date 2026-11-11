@@ -212,6 +212,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.returnAgentToRendered(target))
             case .agentClear(let target):
                 return .agent(try await manager.clearAgent(target))
+            case .agentSetProvider(let params):
+                return .agent(try await manager.setAgentProvider(params))
             case .agentQueueSendNow, .agentQueueCancel, .agentQueueTake:
                 return try await handleQueue(request)
             case .taskOutput(let params):
@@ -227,10 +229,10 @@ public struct RequestHandler: RequestHandling {
                 return await handleRemote(request)
             case .hostCheckAccess:
                 return await checkFullDiskAccess()
+            case .providersCheck:
+                return .providers(await agents.checkProviders())
             case .hostSetSetting(let params):
-                guard let hostSettings else { return .failure(ProtocolError(code: .invalidRequest, message: "Host settings aren't available")) }
-                try await hostSettings.set(params)
-                return .accepted
+                return try await setHostSetting(params)
             case .daemonShutdown(let params):
                 return await requestShutdown(params)
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
@@ -699,6 +701,14 @@ public struct RequestHandler: RequestHandling {
         if let remote, let response = await remote.handle(request) { return response }
         if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }
         return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
+    }
+
+    /// `host.setSetting`; a provider's binary path re-checks the providers (#457).
+    private func setHostSetting(_ params: HostSettingParams) async throws -> Response {
+        guard let hostSettings else { return .failure(ProtocolError(code: .invalidRequest, message: "Host settings aren't available")) }
+        try await hostSettings.set(params)
+        if HostSettingsService.isBinaryPathKey(params.key) { await agents.refreshProviders() }
+        return .accepted
     }
 
     /// `host.checkAccess`: probes again and stores the answer (`host.access` on change).

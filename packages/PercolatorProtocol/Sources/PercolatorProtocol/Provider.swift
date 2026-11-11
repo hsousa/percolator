@@ -77,6 +77,19 @@ public struct ModeInfo: Codable, Hashable, Sendable {
     }
 }
 
+/// Why a provider can't run (`ProviderInfo.unavailableKind`). Added in 85 (#457). A kind this build doesn't know, or a
+/// value that isn't a string, decodes as no kind (the client then words it generically).
+public enum ProviderUnavailableKind: String, Codable, Hashable, Sendable, CaseIterable {
+    /// The CLI isn't on the searched PATH and no configured binary path resolves (`ProviderInfo.searchedPath`).
+    case notFound
+    /// The login shell that supplies PATH failed (launch, exit, no environment); the fallback PATH has no CLI.
+    case captureFailed
+    /// The login shell took too long; the fallback PATH has no CLI.
+    case captureTimedOut
+    /// The binary resolves but can't be used (e.g. Codex without `app-server`, or an unreadable version).
+    case incompatible
+}
+
 /// What the host knows about one provider: whether it can run, and what it supports (`Snapshot.providers`, the
 /// `providers` event). Added in 39.
 public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
@@ -85,6 +98,11 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
     public var available: Bool
     /// Why `available` is false (shown to the person); nil when available.
     public var unavailableReason: String?
+    /// What kind of failure `unavailableReason` describes; nil when available, unknown or from a daemon older than 85.
+    public var unavailableKind: ProviderUnavailableKind?
+    /// With `notFound`: the directories searched for the CLI, home abbreviated `~`, de-duplicated, the daemon's own shim
+    /// directories left out. Nil otherwise or when malformed. Added in 85 (#457).
+    public var searchedPath: [String]?
     /// The CLI's version, when known.
     public var version: String?
     public var permissionModes: [ModeInfo]
@@ -113,7 +131,8 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
     public var fork: Bool
 
     public init(
-        id: ProviderID, displayName: String, available: Bool, unavailableReason: String? = nil, version: String? = nil,
+        id: ProviderID, displayName: String, available: Bool, unavailableReason: String? = nil,
+        unavailableKind: ProviderUnavailableKind? = nil, searchedPath: [String]? = nil, version: String? = nil,
         permissionModes: [ModeInfo] = [], effortLevels: [String] = [],
         terminalHandoff: Bool = false, liveSettings: Bool = false, backgroundTasks: Bool = false, slashCommands: Bool = false,
         askQuestion: Bool = false, cost: Bool = false, loginNeedsCode: Bool = false, usageWindows: Bool = false,
@@ -123,6 +142,8 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         self.displayName = displayName
         self.available = available
         self.unavailableReason = unavailableReason
+        self.unavailableKind = unavailableKind
+        self.searchedPath = searchedPath
         self.version = version
         self.permissionModes = permissionModes
         self.effortLevels = effortLevels
@@ -145,7 +166,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, displayName, available, unavailableReason, version, permissionModes, effortLevels
+        case id, displayName, available, unavailableReason, unavailableKind, searchedPath, version, permissionModes, effortLevels
         case terminalHandoff, liveSettings, backgroundTasks, slashCommands, askQuestion, cost, loginNeedsCode, usageWindows, usageURL, icon, fork
     }
 
@@ -156,6 +177,8 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? id.rawValue
         available = try container.decodeIfPresent(Bool.self, forKey: .available) ?? false
         unavailableReason = try container.decodeIfPresent(String.self, forKey: .unavailableReason)
+        unavailableKind = (try? container.decodeIfPresent(String.self, forKey: .unavailableKind)).flatMap(ProviderUnavailableKind.init(rawValue:))
+        searchedPath = try? container.decodeIfPresent([String].self, forKey: .searchedPath)
         version = try container.decodeIfPresent(String.self, forKey: .version)
         permissionModes = try container.decodeIfPresent([ModeInfo].self, forKey: .permissionModes) ?? []
         effortLevels = try container.decodeIfPresent([String].self, forKey: .effortLevels) ?? []

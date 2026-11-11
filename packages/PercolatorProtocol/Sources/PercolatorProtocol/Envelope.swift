@@ -81,6 +81,9 @@ public enum Request: Sendable, Equatable {
     case agentReturnToRendered(AgentTarget)
     /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
     case agentClear(AgentTarget)
+    /// `agent.setProvider`: move an agent that has no conversation (or, with `clearConversation`, a project home's agent)
+    /// to another provider; answered with `.agent`. Added in 85 (#457).
+    case agentSetProvider(AgentSetProviderParams)
     /// `agent.queueSendNow`: send a queued prompt now, interrupting the running turn. Added in 33.
     case agentQueueSendNow(QueuedPromptTarget)
     /// `agent.queueCancel`: drop a queued prompt. Added in 33.
@@ -151,6 +154,9 @@ public enum Request: Sendable, Equatable {
     case daemonShutdown(DaemonShutdownParams)
     /// `host.checkAccess`: re-probe whether the daemon has Full Disk Access; answered `.hostAccess`. Added in 44 (#243).
     case hostCheckAccess
+    /// `providers.check`: capture the login-shell environment now and re-probe every provider; answered `.providers`
+    /// (also published as `providers` when it changed). Added in 85 (#457).
+    case providersCheck
     /// `host.setSetting`: change one allowlisted host setting (`HostSettingKey`); answered `.accepted`, then `host.settings`. Added in 65 (#212).
     case hostSetSetting(HostSettingParams)
     /// Simulator surface (#24), added in 60. `simulator.list` answers `.simulators`, `simulator.screenshot` answers
@@ -251,6 +257,7 @@ public enum Request: Sendable, Equatable {
         case .agentOpenInTerminal: "agent.openInTerminal"
         case .agentReturnToRendered: "agent.returnToRendered"
         case .agentClear: "agent.clear"
+        case .agentSetProvider: "agent.setProvider"
         case .agentQueueSendNow: "agent.queueSendNow"
         case .agentQueueCancel: "agent.queueCancel"
         case .agentQueueTake: "agent.queueTake"
@@ -302,6 +309,7 @@ public enum Request: Sendable, Equatable {
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
+        case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
         case .simulatorList: "simulator.list"
         case .simulatorBoot: "simulator.boot"
@@ -386,6 +394,7 @@ public enum Request: Sendable, Equatable {
         case .agentOpenInTerminal(let params): try container.encode(params, forKey: key)
         case .agentReturnToRendered(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
+        case .agentSetProvider(let params): try container.encode(params, forKey: key)
         case .agentQueueSendNow(let params): try container.encode(params, forKey: key)
         case .agentQueueCancel(let params): try container.encode(params, forKey: key)
         case .agentQueueTake(let params): try container.encode(params, forKey: key)
@@ -447,7 +456,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
-        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .slotsSubscribe, .slotsUnsubscribe: break
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .providersCheck, .slotsSubscribe, .slotsUnsubscribe: break
         }
     }
 
@@ -507,6 +516,7 @@ public enum Request: Sendable, Equatable {
         case "agent.openInTerminal": .agentOpenInTerminal(try container.decode(OpenInTerminalParams.self, forKey: key))
         case "agent.returnToRendered": .agentReturnToRendered(try container.decode(AgentTarget.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.setProvider": .agentSetProvider(try container.decode(AgentSetProviderParams.self, forKey: key))
         case "agent.queueSendNow": .agentQueueSendNow(try container.decode(QueuedPromptTarget.self, forKey: key))
         case "agent.queueCancel": .agentQueueCancel(try container.decode(QueuedPromptTarget.self, forKey: key))
         case "agent.queueTake": .agentQueueTake(try container.decode(QueuedPromptTarget.self, forKey: key))
@@ -558,6 +568,7 @@ public enum Request: Sendable, Equatable {
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
+        case "providers.check": .providersCheck
         case "host.setSetting": .hostSetSetting(try container.decode(HostSettingParams.self, forKey: key))
         case "simulator.list": .simulatorList(try container.decode(SessionTarget.self, forKey: key))
         case "simulator.boot": .simulatorBoot(try container.decode(SimulatorDeviceParams.self, forKey: key))
@@ -682,6 +693,8 @@ public enum Response: Sendable, Equatable {
     case invitation(Invitation)
     /// `host.checkAccess`'s answer: the host's Full Disk Access state now. Added in 44 (#243).
     case hostAccess(HostAccess)
+    /// `providers.check`'s answer: every registered provider's info after the check. Added in 85 (#457).
+    case providers([ProviderInfo])
     /// `slots.subscribe`'s answer: the queue now. Added in 46 (#192).
     case slotSnapshot(SlotSnapshot)
     case failure(ProtocolError)
@@ -747,6 +760,7 @@ public enum Response: Sendable, Equatable {
         case .remoteInterfaces(let value): try put("remoteInterfaces", value)
         case .invitation(let value): try put("invitation", value)
         case .hostAccess(let value): try put("hostAccess", value)
+        case .providers(let value): try put("providers", value)
         case .slotSnapshot(let value): try put("slotSnapshot", value)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
@@ -808,6 +822,7 @@ public enum Response: Sendable, Equatable {
         case "remoteInterfaces": .remoteInterfaces(try container.decode([RemoteInterface].self, forKey: key))
         case "invitation": .invitation(try container.decode(Invitation.self, forKey: key))
         case "hostAccess": .hostAccess(try container.decode(HostAccess.self, forKey: key))
+        case "providers": .providers(try container.decode([ProviderInfo].self, forKey: key))
         case "slotSnapshot": .slotSnapshot(try container.decode(SlotSnapshot.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }

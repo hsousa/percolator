@@ -84,6 +84,8 @@ public enum ErrorMessage {
         case .browserTaken: String(localized: "The person took control of this browser tab. Read the page again, then retry.", bundle: #bundle)
         case .siteDenied: String(localized: "This site is blocked for the project.", bundle: #bundle)
         case .approvalRequired: String(localized: "This site needs your approval before an agent can use it.", bundle: #bundle)
+        case .conversationStarted:
+            String(localized: "This conversation has started, so it can't move to another provider. Start a new session instead.", bundle: #bundle)
         }
     }
 

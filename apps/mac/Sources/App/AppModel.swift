@@ -27,6 +27,17 @@ final class AppModel {
     }
     /// The tab the Settings window shows (the host popover's "Manage" asks for Hosts).
     var settingsTab: SettingsTab = .accounts
+    /// The provider Settings > Agents scrolls to next (the unavailable-provider banner's Open Settings, #457); the pane
+    /// clears it once shown.
+    var settingsAgentProvider: ProviderID?
+
+    /// Opens Settings > Agents on `host`, scrolled to `provider` (the banner's Open Settings, the pickers' Set up…, #457).
+    func openAgentsSettings(host: HostRef, provider: ProviderID, open: OpenSettingsAction) {
+        settingsHost = host
+        settingsAgentProvider = provider
+        settingsTab = .agents
+        open()
+    }
     /// The project (canonical path) Settings > Browser sites showed last, per host (in memory).
     var browserSitesProject: [HostRef: String] = [:]
     /// The host the active main window shows (`RootView` reports it while its window is active): the Settings host
@@ -681,7 +692,7 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable {
-    case general, hosts, accounts, devices, remoteAccess, buildQueue, sessionNaming, browserSites
+    case general, hosts, agents, accounts, devices, remoteAccess, buildQueue, sessionNaming, browserSites
 }
 
 /// Which host and session each window is showing, shared with the notification controllers (which are built before

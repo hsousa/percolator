@@ -68,6 +68,7 @@ private struct AgentTab: View {
     let scene: SceneModel
     let host: HostScope
     @Environment(AppModel.self) private var app
+    @Environment(\.openSettings) private var openSettings
     @State private var lease: SessionLease<AgentSession>?
     /// Opens the transcript's links for this session's window (`HostScope.linkPreviewer(scene:session:)`); made on appear.
     @State private var linkPreviewer: LinkPreviewer?
@@ -147,8 +148,8 @@ private struct AgentTab: View {
                     },
                     attachments: attachmentsInput,
                     providerBlock: providerBlock,
-                    // New Session… (#235): the same project, prefilled with the last prompt; the sheet offers only
-                    // available providers (`ProviderAccountChoices`).
+                    // New Session… (#235): the same project, prefilled with the last prompt; the sheet's picker lists
+                    // unavailable providers disabled (`ProviderAccountChoices`, #457).
                     onNewSessionInstead: { [scene, projectID = session.projectID] prompt in
                         scene.requestNewSession(in: projectID, prompt: prompt)
                     },
@@ -156,7 +157,8 @@ private struct AgentTab: View {
                     onArchiveInstead: isHome ? nil : { [scene, store = host.store, sessionID = session.id] in
                         guard let current = store.session(sessionID) else { return }
                         scene.confirmingArchive = current
-                    }
+                    },
+                    providerRecovery: providerRecovery
                 )
                 .id(agentID)
             }
@@ -207,6 +209,26 @@ private struct AgentTab: View {
     /// unavailable Claude as the built-in one.
     private var providerBlock: ProviderBlock? {
         ProviderAvailability.composerBlock(provider: provider, providers: host.store.providers)
+    }
+
+    /// The banner's Check Again, Open Settings (this host's Agents pane, at the agent's provider) and Switch (#457).
+    private var providerRecovery: ProviderRecovery {
+        guard let agent = session.agents.first(where: { $0.id == agentID }) else { return ProviderRecovery() }
+        let store = host.store
+        return ProviderRecovery(
+            checkAgain: { [store] in
+                do { try await store.checkProviders(); return nil } catch { return ErrorMessage.text(for: error) }
+            },
+            openSettings: { [app, openSettings, hostRef = host.ref, provider] in
+                app.openAgentsSettings(host: hostRef, provider: provider, open: openSettings)
+            },
+            offer: ProviderSwitchOffer.offer(for: agent, in: session, isHome: isHome, providers: store.providers),
+            onSwitch: { [store, agentID] target, clearing in
+                do { try await store.setAgentProvider(agentID, to: target, clearConversation: clearing); return nil } catch {
+                    return ErrorMessage.text(for: error)
+                }
+            }
+        )
     }
 
     /// The project's home is never archived from its own tab (as in the sidebar).

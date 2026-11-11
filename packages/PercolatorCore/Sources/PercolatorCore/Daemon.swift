@@ -230,7 +230,7 @@ public final class Daemon: Sendable {
         let providers = testProviders.isEmpty ? AgentProviders.default : AgentProviders([ClaudeProvider()] + testProviders.map { TestAliasProvider($0, loginScratch: loginScratch) })
         let accountsProvider = AgentProviders.accountsProvider
         let loader = ConfigLoader(paths: paths)
-        let (base, knownBase) = Self.baseEnvironments(
+        let (base, knownBase, invalidateBase) = Self.baseEnvironments(
             providers: providers, paths: paths, environment: environment, knownEnvironment: knownEnvironment,
             xcslotBinary: xcslotBinary, loader: loader
         )
@@ -238,7 +238,8 @@ public final class Daemon: Sendable {
         let agents = AgentSupervisor(
             store: store, accounts: accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase,
-            attachments: attachmentService.store, mcp: Self.makeMcpSetup(paths: paths, tokens: toolTokens)
+            attachments: attachmentService.store, mcp: Self.makeMcpSetup(paths: paths, tokens: toolTokens),
+            invalidateEnvironment: invalidateBase
         )
         let terminals = TerminalSupervisor(
             store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), environment: base,
@@ -497,7 +498,10 @@ public final class Daemon: Sendable {
     private static func baseEnvironments(
         providers: AgentProviders, paths: PercolatorPaths, environment: (@Sendable () async -> [String: String])?,
         knownEnvironment: (@Sendable () async -> KnownEnvironment)?, xcslotBinary: URL?, loader: ConfigLoader
-    ) -> (base: @Sendable () async -> [String: String], knownBase: @Sendable () async -> KnownEnvironment) {
+    ) -> (
+        base: @Sendable () async -> [String: String], knownBase: @Sendable () async -> KnownEnvironment,
+        invalidate: @Sendable () async -> Void
+    ) {
         let shell = ShellEnvironment()
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot
@@ -515,7 +519,12 @@ public final class Daemon: Sendable {
             known.environment = prepare(known.environment)
             return known
         }
-        return (base, knownBase)
+        // An injected environment has no capture to take again.
+        let injected = environment != nil
+        let invalidate: @Sendable () async -> Void = {
+            if !injected { await shell.invalidate() }
+        }
+        return (base, knownBase, invalidate)
     }
 
     /// The remote listener, bound to nothing until configured: without a host key no remote connection could be served

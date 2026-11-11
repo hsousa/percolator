@@ -858,7 +858,9 @@ public final class Daemon: Sendable {
     /// 0005): each peer that meets `PersonRequirement` gets a ticket. Call after `start` (clients connect their socket
     /// first). Throws when the requirement can't be built (no bundle, no identifier, unreadable signature) or the
     /// listener can't start (the service isn't this job's).
-    public func startPersonRendezvous(service: String, daemonDirectory: URL?, menuBarExecutable: URL?) throws {
+    public func startPersonRendezvous(service: String, daemonDirectory: URL?, menuBarExecutable: URL?) async throws {
+        // First, even if the rendezvous fails: a daemon meant to have a person never falls back to the open gate (#490).
+        await enforcePersonGate()
         let bundles = PersonRequirement.personBundles(daemonDirectory: daemonDirectory, menuBarExecutable: menuBarExecutable)
         let requirement = try PersonRequirement.resolve(bundles: bundles, own: try PersonRequirement.ownSignature())
         let rendezvous = try PersonRendezvous(service: service, requirement: requirement, tickets: personTickets)

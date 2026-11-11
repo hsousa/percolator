@@ -542,6 +542,10 @@ public final class DaemonServer: @unchecked Sendable {
                         if case .welcome = response, !kind.isRemote, scope == nil, let persons = served.persons {
                             await persons.verify(personTicket, connection: connectionID)
                         }
+                        // Open person approvals (#490), after the welcome's watermark like the handler's; never to a tool.
+                        if case .welcome = response, scope == nil, let persons = served.persons {
+                            catchUp += await persons.pendingNotices()
+                        }
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
@@ -932,7 +936,18 @@ public final class DaemonServer: @unchecked Sendable {
                     group.addTask { [attachmentWork] in
                         var response: Response
                         if let attachmentWork { response = await attachmentWork() } else {
-                            response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote, scope: scope)
+                            // The person-only gate (ADR 0005, #490) before any lookup or change; it may wait for the person.
+                            var admission = PersonConnections.Admission.proceed
+                            if let persons = served.persons, await persons.isEnforcing {
+                                admission = await persons.admit(
+                                    request, as: await handler.personOnly(request), connection: connectionID,
+                                    isRemote: kind.isRemote, isTool: scope != nil
+                                )
+                            }
+                            switch admission {
+                            case .proceed: response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote, scope: scope)
+                            case .respond(let answer): response = answer
+                            }
                         }
                         response = Self.asSeen(response, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
                         _ = try? await send(response, id: id, on: connection)
@@ -941,6 +956,8 @@ public final class DaemonServer: @unchecked Sendable {
             } catch {
                 // Connection dropped or sent garbage; tear it down.
             }
+            // Its open person approvals end now (`personDenied`), or the drain below would wait each one out.
+            await served.persons?.askerGone(connectionID)
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
         await served.videoConnectionEnded()

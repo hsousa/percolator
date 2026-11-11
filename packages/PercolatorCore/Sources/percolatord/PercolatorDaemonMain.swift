@@ -70,7 +70,7 @@ struct PercolatorDaemonMain {
             // Before the helper starts, so its first connect can get a ticket. Without it no one is verified as the person.
             if let service = arguments.personService {
                 do {
-                    try daemon.startPersonRendezvous(
+                    try await daemon.startPersonRendezvous(
                         service: service, daemonDirectory: ExecutableLocation.directory(), menuBarExecutable: arguments.menuBarHelper
                     )
                 } catch {

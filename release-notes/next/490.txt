@@ -1,0 +1,1 @@
+INTERNAL: The daemon gates person-only requests (pairing, widening remote access, trusting projects, looser permission modes, host settings, answers): tools are refused, other local clients wait for a person approval (60 s). The approval prompt is #492. (#490)

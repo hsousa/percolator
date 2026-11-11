@@ -22,6 +22,9 @@ public protocol RequestHandling: Sendable {
     /// Events a connection that just said hello needs to catch up on, sent to it alone before the live stream (pending
     /// browser approvals, #321). Taken after the welcome snapshot, so an end the snapshot reflects isn't replayed.
     func pendingNotices(scope: ToolScope?) async -> [Event]
+    /// Whether `request` is the person's alone right now (ADR 0005, #490): nil = open. The default is
+    /// `PersonOnly.candidate` (every listed kind, either direction: fails closed); a handler wrapping another forwards it.
+    func personOnly(_ request: Request) async -> PersonOnly?
     /// The connection ended; every request it sent has returned.
     func connectionEnded(_ connection: UUID) async
 }
@@ -36,6 +39,7 @@ extension RequestHandling {
         return await handle(request, connection: connection, isRemote: isRemote)
     }
     public func pendingNotices(scope: ToolScope?) async -> [Event] { [] }
+    public func personOnly(_ request: Request) async -> PersonOnly? { PersonOnly.candidate(request) }
     public func connectionEnded(_ connection: UUID) async {}
 }
 
@@ -173,7 +177,7 @@ public struct RequestHandler: RequestHandling {
             case .browserSitesList, .browserSitesRevoke, .browserSitesAnswer, .browserSitesClear:
                 return try await handleBrowserSites(request, isTool: isTool)
             case .personApprovalAnswer:
-                // Nothing raises person approvals yet (#490): every id is unknown.
+                // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
             case .agentPrompt(let params):
                 try await manager.prompt(params)

@@ -98,7 +98,8 @@ import Testing
     }
 
     /// The daemon's entry point refuses before any listener exists when a person bundle can't be read (the test binary
-    /// has no team, so it takes the cdhash path), and leaves no rendezvous behind.
+    /// has no team, so it takes the cdhash path), and leaves no rendezvous behind. The gate is on all the same (#490):
+    /// a daemon meant to have a person never falls back to every client's authority.
     @Test func theDaemonRefusesARendezvousWhoseBundlesCantBePinned() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
@@ -107,13 +108,15 @@ import Testing
             paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
             ledger: ProcessGroupLedger(url: paths.processGroupsFile)
         )
+        #expect(await !daemon.persons.isEnforcing)
         let missing = temp.url.appending(path: "Nope.app/Contents/Helpers", directoryHint: .isDirectory)
-        #expect(throws: PersonRequirement.ResolveError.self) {
-            try daemon.startPersonRendezvous(service: "com.butitworks.percolator.tests.none", daemonDirectory: missing, menuBarExecutable: nil)
+        await #expect(throws: PersonRequirement.ResolveError.self) {
+            try await daemon.startPersonRendezvous(service: "com.butitworks.percolator.tests.none", daemonDirectory: missing, menuBarExecutable: nil)
         }
-        #expect(throws: PersonRequirement.ResolveError.noBundles) {
-            try daemon.startPersonRendezvous(service: "com.butitworks.percolator.tests.none", daemonDirectory: nil, menuBarExecutable: nil)
+        await #expect(throws: PersonRequirement.ResolveError.noBundles) {
+            try await daemon.startPersonRendezvous(service: "com.butitworks.percolator.tests.none", daemonDirectory: nil, menuBarExecutable: nil)
         }
+        #expect(await daemon.persons.isEnforcing)
         await daemon.stop()
     }
 

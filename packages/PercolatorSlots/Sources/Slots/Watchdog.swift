@@ -43,14 +43,14 @@ public enum WatchdogVerdict: Sendable, Equatable {
 /// Watchdog decisions, pure (times are monotonic seconds; the CLI feeds `ContinuousClock` readings and samples).
 /// - Run cap: `now - start ≥ maxRun` (time `xcslot` spent stopped by job control does not count).
 /// - Idle: no activity for `maxIdle`. Activity = output marker changed, the set of tree pids changed, or the tree's CPU
-///   grew by at least `minimumCPUShare` of the wall time since the previous sample (a hung process with a runloop
-///   timer still burns a few ms; that is not progress). CPU of processes in both samples only (one that exited took
-///   its CPU with it; the pid change already counts).
+///   grew by at least `minimumCPUShare` of the wall time since the previous sample (a hung test tree with idle runtime
+///   threads and leftover children still burns 1–1.5 %, #470; one working thread is ≥ 100 %). CPU of processes in both
+///   samples only (one that exited took its CPU with it; the pid change already counts).
 /// - Publishing: the latest activity time, at most every `publishInterval` and only when there was new activity.
 public struct WatchdogState: Sendable {
     public static let defaultSampleInterval: Double = 5
     public static let publishInterval: Double = 5
-    public static let minimumCPUShare = 0.01
+    public static let minimumCPUShare = 0.05
 
     public let maxRun: Duration?
     public let maxIdle: Duration?

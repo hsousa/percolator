@@ -70,12 +70,25 @@ final class Tracked {
     @Test func cpuGrowthCountsOnlyAboveShareOfWallTime() {
         let state = Tracked(maxRun: nil, maxIdle: .seconds(10), start: 0)
         state.record(sample([1: 0, 2: 0]), at: 0)
-        // 5 s wall: 1 % = 50 ms. 40 ms spread over two processes is a runloop tick, not progress.
-        #expect(!state.record(sample([1: 20_000_000, 2: 20_000_000]), at: 5))
-        #expect(state.record(sample([1: 50_000_000, 2: 40_000_000]), at: 10), "50 ms in 5 s")
+        // 5 s wall: 5 % = 250 ms. 240 ms spread over two processes is background noise, not progress.
+        #expect(!state.record(sample([1: 120_000_000, 2: 120_000_000]), at: 5))
+        #expect(state.record(sample([1: 250_000_000, 2: 240_000_000]), at: 10), "250 ms in 5 s")
         // A busy process keeps it alive.
         #expect(state.record(sample([1: 5_000_000_000, 2: 40_000_000]), at: 15))
         #expect(state.lastActivity == 15)
+    }
+
+    /// A hung test tree (blocked in `waitpid`, ~30 idle children, runtime threads) still burns 1–1.5 % of wall time with
+    /// no output and no pid churn (#470): that background level is not progress.
+    @Test func steadyBackgroundCPUIsIdle() {
+        let state = Tracked(maxRun: nil, maxIdle: .seconds(60), start: 0)
+        var cpu: UInt64 = 0
+        state.record(sample([1: cpu, 2: 0]), at: 0)
+        for tick in 1...12 {
+            cpu += tick.isMultiple(of: 2) ? 75_000_000 : 50_000_000 // 1–1.5 % of each 5 s
+            #expect(!state.record(sample([1: cpu, 2: 0]), at: Double(tick) * 5))
+        }
+        #expect(state.verdict(at: 60) == .idle(.seconds(60)))
     }
 
     @Test func cpuOfExitedProcessIgnored() {

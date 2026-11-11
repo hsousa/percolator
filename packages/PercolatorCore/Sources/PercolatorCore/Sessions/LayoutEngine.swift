@@ -59,6 +59,10 @@ enum LayoutEngine {
             guard session.simulatorTabs?.contains(where: { $0.id == id }) == true else {
                 throw ProtocolError(code: .notFound, message: "No such simulator tab \(id) in this session")
             }
+        case .preview(let id):
+            guard session.previewTabs?.contains(where: { $0.id == id }) == true else {
+                throw ProtocolError(code: .notFound, message: "No such file preview \(id) in this session")
+            }
         case .diff, .files, .settings, .home:
             break
         case .unknown(let kind, _, _):

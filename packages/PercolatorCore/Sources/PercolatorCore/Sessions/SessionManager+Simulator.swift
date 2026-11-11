@@ -8,6 +8,12 @@ extension SessionManager {
         try await store.openSimulatorTab(udid: params.udid, region: params.region ?? .side, in: params.sessionID, newID: SimulatorTabID(host: hostID))
     }
 
+    /// `preview.open` (#475): a new tab, or the session's tab already on `path` (the read scope's stored form,
+    /// `FileService.previewPath`), in `region` (nil: side). The id is this daemon's (`hostID`).
+    public func openPreviewTab(path: String, region: LayoutRegion?, in session: SessionID) async throws -> PreviewTab {
+        try await store.openPreviewTab(path: path, region: region ?? .side, in: session, newID: PreviewTabID(host: hostID))
+    }
+
     /// `simulator.setTabDevice` (#290): the device a tab shows.
     public func setSimulatorTabDevice(_ params: SimulatorTabDeviceParams) async throws {
         try await store.setSimulatorTabDevice(params)

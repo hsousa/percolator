@@ -105,6 +105,7 @@ actor FakeTerminals: TerminalAttaching {
         expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))))
+        expectRefused(try await peer.request(.previewOpen(PreviewOpenParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
         #expect(await rig.files.watches == 0)
         #expect(await rig.conversations.calls == 0)
@@ -137,6 +138,10 @@ actor FakeTerminals: TerminalAttaching {
         await rig.files.push(FilesChanged(sessionID: Self.sessionA, dirs: ["Sources"]))
         guard case .filesChanged(let change)? = await peer.next() else { Issue.record("expected a files push"); return }
         #expect(change.dirs == ["Sources"])
+        // #475: past the topic gate, `preview.open` reaches the rig's handler.
+        if case .failure(let previewError) = try await peer.request(.previewOpen(PreviewOpenParams(sessionID: Self.sessionA, path: "a.md"))) {
+            #expect(previewError.code != .notSubscribed)
+        }
         #expect(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "/tmp/a.md"))) == .accepted)
         await rig.files.change("/tmp/a.md", .deleted)
         guard case .fileChanged(let fileChange)? = await peer.next() else { Issue.record("expected a file push"); return }

@@ -68,6 +68,27 @@ import PercolatorProtocol
         #expect(text.contains("side (collapsed, 30% of the window's width): no tabs"), "\(text)")
     }
 
+    /// #475: a preview tab is listed by its sanitized path and can be closed by its reference.
+    @Test func aFilePreviewIsListedByItsPathAndClosesByItsReference() async throws {
+        let context = FakeToolContext()
+        let preview = PreviewTabID(host: Self.host, local: "p1")
+        var session = try await context.session()
+        session.previewTabs = [PreviewTab(id: preview, path: "/tmp/\"cv\"\n.pdf")]
+        await context.setSession(session)
+        try await context.place([.preview(preview)], in: .side, collapsed: false)
+        let text = await run(context, "workspace_layout").text ?? ""
+        #expect(text.contains(#"preview:p1 - file preview of "/tmp/\"cv\" .pdf""#), "\(text)")
+        // A surface whose record is missing (a cache caught between events) still gets a line.
+        var stale = session
+        stale.previewTabs = nil
+        stale.layout = try await context.session().layout
+        let described = WorkspaceTab.describe(stale, agent: nil)
+        #expect(described.contains("preview:p1 - file preview") && !described.contains("file preview of"), "\(described)")
+        let closed = await run(context, "workspace_close", #"{"tab": "preview:p1"}"#)
+        #expect(closed.text == "Closed preview:p1 and collapsed the empty side region.")
+        #expect(await context.workspaceCalls == [.closeTab(.preview(preview), [.closeTab(.preview(preview)), .setCollapsed(.side, true)])])
+    }
+
     // MARK: workspace_open
 
     /// Diff and files default to the side region (next to the conversation, not over it); a named region is honoured.

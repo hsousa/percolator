@@ -288,6 +288,7 @@ enum WorkspaceTab {
         case .terminal(let id): "terminal:\(id.local)"
         case .browser(let id): "browser:\(id.local)"
         case .simulator(let id): "simulator:\(id.local)"
+        case .preview(let id): "preview:\(id.local)"
         case .unknown(let kind, _, _): "unknown:\(SimulatorFormat.sanitized(kind, max: 40))"
         }
     }
@@ -331,6 +332,7 @@ enum WorkspaceTab {
         case "terminal": return id().map(Surface.terminal)
         case "browser": return id().map(Surface.browser)
         case "simulator": return id().map(Surface.simulator)
+        case "preview": return id().map(Surface.preview)
         default: return nil
         }
     }
@@ -376,6 +378,9 @@ enum WorkspaceTab {
         case .simulator(let id):
             guard let udid = session.simulatorTabs?.first(where: { $0.id == id })?.udid else { return "simulator, no device chosen" }
             return "simulator \(SimulatorFormat.sanitized(udid, max: 64))"
+        case .preview(let id):
+            guard let path = session.previewTabs?.first(where: { $0.id == id })?.path else { return "file preview" }
+            return "file preview of \"\(SimulatorFormat.sanitized(path, max: 200))\""
         case .diff: return "the session's changes"
         case .files: return "the session's files"
         case .settings: return "session settings (the person's)"

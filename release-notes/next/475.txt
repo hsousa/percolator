@@ -1,0 +1,1 @@
+INTERNAL: The daemon keeps file preview tabs in each session's layout: opening a file already open reveals its tab, and tabs survive restarts. (#475)

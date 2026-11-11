@@ -15,6 +15,8 @@ public enum BrowserTabTag {}
 public enum GroupTag {}
 /// Added in 67 (#290).
 public enum SimulatorTabTag {}
+/// Added in 88 (#475).
+public enum PreviewTabTag {}
 
 /// An ID that is unique across hosts. Wire form: `"<host>:<local>"`.
 public struct QualifiedID<Tag>: Hashable, Sendable, CustomStringConvertible {
@@ -61,6 +63,8 @@ public typealias BrowserTabID = QualifiedID<BrowserTabTag>
 public typealias GroupID = QualifiedID<GroupTag>
 /// A tab of `Session.simulatorTabs`. Added in 67 (#290).
 public typealias SimulatorTabID = QualifiedID<SimulatorTabTag>
+/// A tab of `Session.previewTabs`. Added in 88 (#475).
+public typealias PreviewTabID = QualifiedID<PreviewTabTag>
 
 /// Identifier of a Claude account in the host's registry: a slug of `[a-z0-9-]` (at most 64 characters, plus a `-N`
 /// suffix when that slug is taken or was retired), `"default"` for the machine's own login. Deliberately not a

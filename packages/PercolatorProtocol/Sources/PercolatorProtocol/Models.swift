@@ -442,6 +442,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var browserTabs: [BrowserTab]?
     /// The session's simulator tabs; nil when it has none. Added in 67 (#290).
     public var simulatorTabs: [SimulatorTab]?
+    /// The session's file preview tabs; nil when it has none. Added in 88 (#475).
+    public var previewTabs: [PreviewTab]?
 
     public init(
         id: SessionID,
@@ -460,7 +462,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         retitle: Retitle? = nil,
         git: GitSummary? = nil,
         browserTabs: [BrowserTab]? = nil,
-        simulatorTabs: [SimulatorTab]? = nil
+        simulatorTabs: [SimulatorTab]? = nil,
+        previewTabs: [PreviewTab]? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -479,11 +482,12 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.git = git
         self.browserTabs = browserTabs
         self.simulatorTabs = simulatorTabs
+        self.previewTabs = previewTabs
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs
+            simulatorTabs, previewTabs
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -506,6 +510,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         git = (try? container.decodeIfPresent(GitSummary.self, forKey: .git)) ?? nil
         browserTabs = (try? container.decodeIfPresent([BrowserTab].self, forKey: .browserTabs)) ?? nil
         simulatorTabs = (try? container.decodeIfPresent([SimulatorTab].self, forKey: .simulatorTabs)) ?? nil
+        previewTabs = container.decodeLossyPreviewTabs(forKey: .previewTabs)
     }
 }
 

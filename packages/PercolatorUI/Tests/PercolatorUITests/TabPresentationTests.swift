@@ -56,6 +56,19 @@ import Testing
         #expect(presentation.symbol == "questionmark.square.dashed")
     }
 
+    /// #475: a file preview tab is named after its file; a tab the session no longer has still gets a title.
+    @Test func aPreviewTabIsNamedAfterItsFile() {
+        var session = Self.session()
+        let id = PreviewTabID(host: Self.host, local: "p")
+        session.previewTabs = [PreviewTab(id: id, path: "/tmp/out/cv.pdf")]
+        let preview = TabPresentation(surface: .preview(id), session: session)
+        #expect(preview.title == "cv.pdf")
+        #expect(preview.symbol == "doc.text")
+        session.previewTabs = [PreviewTab(id: id, path: "docs/spec.md")]
+        #expect(TabPresentation(surface: .preview(id), session: session).title == "spec.md")
+        #expect(TabPresentation(surface: .preview(PreviewTabID(host: Self.host, local: "gone")), session: session).title == "Preview")
+    }
+
     @Test func filesTabIsNamedFiles() {
         let presentation = TabPresentation(surface: .files, session: Self.session())
         #expect(presentation.title == "Files")

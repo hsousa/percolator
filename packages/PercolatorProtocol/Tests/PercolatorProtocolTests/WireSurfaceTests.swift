@@ -104,6 +104,7 @@ import Testing
         case .filesReadRange: "files.readRange"
         case .filesWatch: "files.watch"
         case .filesUnwatch: "files.unwatch"
+        case .previewOpen: "preview.open"
         case .portsSubscribe: "ports.subscribe"
         case .notificationsSubscribe: "notifications.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
@@ -211,6 +212,7 @@ import Testing
         case .fileContent: "fileContent"
         case .fileSearch: "fileSearch"
         case .fileChunk: "fileChunk"
+        case .previewTab: "previewTab"
         case .accounts: "accounts"
         case .account: "account"
         case .accountLoginURL: "accountLoginURL"
@@ -389,6 +391,7 @@ import Testing
         85: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         86: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         87: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        88: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -434,6 +437,7 @@ import Testing
         85: ["mac", "ios", "cli", "test", "tool"],
         86: ["mac", "ios", "cli", "test", "tool"],
         87: ["mac", "ios", "cli", "test", "tool"],
+        88: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -476,6 +480,7 @@ import Testing
         85: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         86: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         87: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        88: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -558,6 +563,7 @@ import Testing
             .filesReadRange(FileRangeParams(sessionID: session.id, path: "a", offset: 0, length: 1)),
             .filesWatch(FilePathParams(sessionID: session.id, path: "a")),
             .filesUnwatch(FilePathParams(sessionID: session.id, path: "a")),
+            .previewOpen(PreviewOpenParams(sessionID: session.id, path: "a")),
             .portsSubscribe(SessionTarget(sessionID: session.id)),
             .portsUnsubscribe(SessionTarget(sessionID: session.id)),
             .accountList,
@@ -680,6 +686,7 @@ import Testing
             .diffFile(DiffFile(sessionID: session.id, path: "a", hash: "h", isBinary: false, tooLarge: false, hunks: [])),
             .fileListing(FileListing(entries: [])), .fileContent(.binary(size: 0)), .fileSearch(FileSearchResult(paths: [], truncated: false)),
             .fileChunk(FileChunk(data: Data(), total: 0, version: "v")),
+            .previewTab(PreviewTab(id: PreviewTabID(host: session.id.host, local: "p"), path: "a")),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
             .accountLoginURL("https://claude.ai/oauth/authorize"),
@@ -939,6 +946,10 @@ import Testing
              "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
              "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
+        88: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
+             "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "previewTab", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -1051,6 +1062,8 @@ import Testing
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed"],
         87: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
+        88: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
+             "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -1140,6 +1153,7 @@ import Testing
         85: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "simulator", "notification", "browser.media.ended"],
         86: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
         87: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
+        88: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1213,6 +1227,7 @@ import Testing
         85: [96, 96, 96],
         86: [96, 96, 96],
         87: [96, 96, 96],
+        88: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1285,6 +1300,7 @@ import Testing
         85: ["expired": 1, "used": 2, "invalid": 3],
         86: ["expired": 1, "used": 2, "invalid": 3],
         87: ["expired": 1, "used": 2, "invalid": 3],
+        88: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1360,12 +1376,13 @@ import Testing
         case .files: "files"
         case .browser: "browser"
         case .simulator: "simulator"
+        case .preview: "preview"
         case .unknown(let kind, _, _): kind
         }
     }
 
     static func allSurfaces() -> [Surface] {
-        [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .home, .files, .browser(browserTab), .simulator(simulatorTab)]
+        [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .home, .files, .browser(browserTab), .simulator(simulatorTab), .preview(PreviewTabID(host: agent.host, local: "p"))]
     }
 
     /// Layout surface kinds; pinned from version 24 (a kind a peer doesn't know is kept as `.unknown`).
@@ -1419,6 +1436,7 @@ import Testing
         85: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         86: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
         87: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator"],
+        88: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1532,5 +1550,6 @@ extension WireSurfaceTests {
         85: [64, 96, 96],
         86: [64, 96, 96],
         87: [64, 96, 96],
+        88: [64, 96, 96],
     ]
 }

@@ -129,6 +129,8 @@ public enum Request: Sendable, Equatable {
     case filesWatch(FilePathParams)
     /// Added in 86 (#474). Result: .accepted.
     case filesUnwatch(FilePathParams)
+    /// A file preview tab (ADR 0004): the session's tab already on that file, else a new one. Added in 88 (#475). Result: .previewTab.
+    case previewOpen(PreviewOpenParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
@@ -294,6 +296,7 @@ public enum Request: Sendable, Equatable {
         case .filesReadRange: "files.readRange"
         case .filesWatch: "files.watch"
         case .filesUnwatch: "files.unwatch"
+        case .previewOpen: "preview.open"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -431,6 +434,7 @@ public enum Request: Sendable, Equatable {
         case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
         case .filesReadRange(let params): try container.encode(params, forKey: key)
         case .filesWatch(let params), .filesUnwatch(let params): try container.encode(params, forKey: key)
+        case .previewOpen(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .accountList: break
@@ -560,6 +564,7 @@ public enum Request: Sendable, Equatable {
         case "files.readRange": .filesReadRange(try container.decode(FileRangeParams.self, forKey: key))
         case "files.watch": .filesWatch(try container.decode(FilePathParams.self, forKey: key))
         case "files.unwatch": .filesUnwatch(try container.decode(FilePathParams.self, forKey: key))
+        case "preview.open": .previewOpen(try container.decode(PreviewOpenParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))
@@ -701,6 +706,8 @@ public enum Response: Sendable, Equatable {
     case fileSearch(FileSearchResult)
     /// files.readRange's answer. Added in 86 (#474).
     case fileChunk(FileChunk)
+    /// preview.open's answer: the tab showing the file. Added in 88 (#475).
+    case previewTab(PreviewTab)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -773,6 +780,7 @@ public enum Response: Sendable, Equatable {
         case .fileContent(let value): try put("fileContent", value)
         case .fileSearch(let value): try put("fileSearch", value)
         case .fileChunk(let value): try put("fileChunk", value)
+        case .previewTab(let value): try put("previewTab", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
         case .accountLoginURL(let value): try put("accountLoginURL", value)
@@ -836,6 +844,7 @@ public enum Response: Sendable, Equatable {
         case "fileContent": .fileContent(try container.decode(FileContent.self, forKey: key))
         case "fileSearch": .fileSearch(try container.decode(FileSearchResult.self, forKey: key))
         case "fileChunk": .fileChunk(try container.decode(FileChunk.self, forKey: key))
+        case "previewTab": .previewTab(try container.decode(PreviewTab.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))

@@ -807,6 +807,12 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(refusal), id: id, on: connection)
                             continue
                         }
+                    case .previewOpen(let params):
+                        // #475: a remote opens a session's preview only once it holds that session's topic.
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
                     case _ where request.method.hasPrefix("browser."):
                         // Handled off the read loop below. Fails closed (#319): no target, or (remote) the target's session
                         // topic not held, is refused here, for `browser.open` too.

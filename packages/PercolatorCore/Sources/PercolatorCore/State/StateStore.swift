@@ -140,7 +140,8 @@ public actor StateStore {
                     issues.append(StateIssue(file: sessionsURL.path, message: "Session \(session.id) belongs to project \(session.projectID); skipped"))
                     continue
                 }
-                sessionsByID[session.id] = session
+                // #475: a preview tab the layout doesn't place, or a preview surface without its tab, is dropped.
+                sessionsByID[session.id] = PreviewTabs.loaded(session)
             }
         }
         logIssues(issues)
@@ -474,6 +475,8 @@ public actor StateStore {
         updated.browserTabs = BrowserTabs.removingClosed(by: ops, from: current, layout: layout)
         // Closing a simulator tab's surface removes its record in this same write (#290).
         updated.simulatorTabs = SimulatorTabs.removingClosed(by: ops, from: current, layout: layout)
+        // Closing a preview tab's surface removes its record in this same write (#475).
+        updated.previewTabs = PreviewTabs.removingClosed(by: ops, from: current, layout: layout)
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.sessionUpserted(updated))
@@ -594,6 +597,21 @@ public actor StateStore {
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let isHome = projectsByID[current.projectID]?.homeSessionID == id
         let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID, isHome: isHome)
+        if updated != current {
+            try save(updated)
+            hub.publish(.sessionUpserted(updated))
+        }
+        return tab
+    }
+
+    /// `preview.open` (#475): adds the tab (or reuses the session's tab already on `path`, the stored form the read scope
+    /// answered), places and shows it, then persists and publishes the session once. Unknown session `notFound`; archived
+    /// `invalidRequest`.
+    public func openPreviewTab(path: String, region: LayoutRegion, in id: SessionID, newID: PreviewTabID) throws -> PreviewTab {
+        guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let isHome = projectsByID[current.projectID]?.homeSessionID == id
+        let (updated, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID, isHome: isHome)
         if updated != current {
             try save(updated)
             hub.publish(.sessionUpserted(updated))

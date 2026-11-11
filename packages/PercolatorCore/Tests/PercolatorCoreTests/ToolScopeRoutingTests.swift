@@ -343,6 +343,8 @@ import PercolatorProtocol
             .filesReadRange(FileRangeParams(sessionID: rig.mine.id, path: "a", offset: 0, length: 1)),
             .filesWatch(FilePathParams(sessionID: rig.mine.id, path: "a")),
             .filesUnwatch(FilePathParams(sessionID: rig.mine.id, path: "a")),
+            // #475: allowed in its own session only (`PreviewTabRequestTests`).
+            .previewOpen(PreviewOpenParams(sessionID: rig.other.id, path: "a")),
             .accountList,
             .accountCreate(AccountCreateParams(label: "l")),
             .accountRename(AccountRenameParams(accountID: "a", label: "l")),
@@ -422,7 +424,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 139
+    static let kindCount = 140
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -598,6 +600,7 @@ import PercolatorProtocol
         case .filesWatch: 136
         case .filesUnwatch: 137
         case .personApprovalAnswer: 138
+        case .previewOpen: 139
         }
     }
 }

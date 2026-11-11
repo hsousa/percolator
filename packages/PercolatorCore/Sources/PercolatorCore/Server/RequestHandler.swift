@@ -192,6 +192,11 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
+            case .previewOpen(let params):
+                // #475: the read scope decides, and answers the stored form (one file, one tab).
+                guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
+                let path = try await files.previewPath(params.sessionID, path: params.path)
+                return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -298,7 +303,7 @@ public struct RequestHandler: RequestHandling {
 
     /// The allowlist of a scoped (`.tool`) connection. Default deny: a request kind not listed here, including any added
     /// later, is refused. Allowed: the agent browser tools' requests (`allowsBrowser`); `layout.apply` on its own session
-    /// whose ops (at least one) all pass `toolMayApply`; `layout.reveal` of its own session (#67, ADR 0001);
+    /// whose ops (at least one) all pass `toolMayApply`; `layout.reveal` and `preview.open` (#475) of its own session (#67, ADR 0001);
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
     /// terminal its session holds, never a hand-off's; read-only `diff.file`/`files.*` of its own session; the agent
     /// simulator tools' requests (`allowsSimulator`).
@@ -310,6 +315,8 @@ public struct RequestHandler: RequestHandling {
             guard params.sessionID == scope.sessionID, !params.ops.isEmpty, let session = await store.session(scope.sessionID) else { return false }
             return Self.toolMayApply(params.ops, in: session, agent: scope.agentID)
         case .layoutReveal(let params):
+            return params.sessionID == scope.sessionID
+        case .previewOpen(let params):
             return params.sessionID == scope.sessionID
         case .terminalOpen(let params):
             return params.sessionID == scope.sessionID
@@ -341,7 +348,7 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// One op of a tool's batch, against `layout` (the session's as the batch's earlier ops leave it). Open: diff, files,
-    /// the tool's own agent's tasks while not open (opening an open tab moves it), a browser/simulator tab the session
+    /// the tool's own agent's tasks while not open (opening an open tab moves it), a browser/simulator/preview tab the session
     /// holds (terminals open through `terminal.open`). Move: any of those plus plain terminals, settings and home. Close:
     /// like open, minus tasks (terminals close through `terminal.close`, which ends the shell). Region size and collapse:
     /// always. Agent, tasks and hand-off terminal (`TerminalInfo.agentID`: an agent's TUI) tabs are never closed or
@@ -354,6 +361,7 @@ public struct RequestHandler: RequestHandling {
             case .tasks(let id): id == agent && session.agents.contains { $0.id == id }
             case .browser(let id): (session.browserTabs ?? []).contains { $0.id == id }
             case .simulator(let id): (session.simulatorTabs ?? []).contains { $0.id == id }
+            case .preview(let id): (session.previewTabs ?? []).contains { $0.id == id }
             case .agent, .terminal, .settings, .home, .unknown: false
             }
         }

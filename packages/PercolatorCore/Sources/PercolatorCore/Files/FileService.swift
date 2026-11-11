@@ -15,6 +15,8 @@ protocol FilesServing: Sendable {
     /// `files.watch` (#474): changes to one file `read` may read; ends when the session is archived or deleted, or the
     /// service shuts down.
     func watch(_ session: SessionID, path: String) async throws -> AsyncStream<FileChange>
+    /// `preview.open` (#475): `path` if `read` may read it, in the form a preview tab stores (its dedup key).
+    func previewPath(_ session: SessionID, path: String) async throws -> String
 }
 
 extension FilesServing {
@@ -24,6 +26,10 @@ extension FilesServing {
 
     func watch(_ session: SessionID, path: String) async throws -> AsyncStream<FileChange> {
         throw ProtocolError(code: .invalidRequest, message: "File watches aren't available")
+    }
+
+    func previewPath(_ session: SessionID, path: String) async throws -> String {
+        throw ProtocolError(code: .invalidRequest, message: "File previews aren't available")
     }
 }
 
@@ -312,6 +318,32 @@ actor FileService: FilesServing {
     func readable(_ sessionID: SessionID, path: String) async throws -> URL {
         let target = try await readTarget(sessionID, path: path)
         return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) { try target() }
+    }
+
+    /// `preview.open` (#475): `path` checked by the read scope (`readable`), as a preview tab stores it, so one file has one
+    /// tab however it is spelled: a workspace file workspace-relative (`a.md`, `./a.md` and `<root>/a.md` alike), anything
+    /// else its absolute path with the folder canonicalized (`/tmp/a` and `/private/tmp/a` alike; the stored form is still
+    /// readable: `readTarget` matches it canonically). The workspace root itself `invalidRequest`.
+    func previewPath(_ sessionID: SessionID, path: String) async throws -> String {
+        try await explaining(path) {
+            _ = try await readable(sessionID, path: path)
+            let stored: String
+            if path.hasPrefix("/") || path.hasPrefix("~/") {
+                let root = try await resolve(sessionID).root
+                let home = self.home
+                stored = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+                    let absolute = try Confinement.resolve(absolute: path, in: root, home: home)
+                    guard absolute.inside else { return absolute.url.path(percentEncoded: false) }
+                    return absolute.url.pathComponents.dropFirst(root.canonicalized.pathComponents.count).joined(separator: "/")
+                }
+            } else {
+                stored = Confinement.normalized(path)
+            }
+            guard !stored.isEmpty else {
+                throw ProtocolError(code: .invalidRequest, message: "Only a file can be previewed")
+            }
+            return stored
+        }
     }
 
     /// `readable`'s answer as work for the caller's own deadline (canonicalizing a workspace path can stall on a hung

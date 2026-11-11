@@ -199,6 +199,19 @@ import Testing
         } throws: { !($0 is ProcessRunner.LaunchFailed) }
     }
 
+    /// A command killed by a signal reads as 128 + n (the shell's convention), never as an exit status n: a git killed by
+    /// SIGHUP reported `failed (1)`, which reads as git's own exit 1 (#504).
+    @Test func aSignalDeathIsNotMistakenForAnExitStatus() async throws {
+        let killed = try await ProcessRunner().run(
+            URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "kill -HUP $$"], currentDirectory: nil, environment: nil, timeout: nil
+        )
+        #expect(killed.status == 128 + SIGHUP)
+        let exited = try await ProcessRunner().run(
+            URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "exit 1"], currentDirectory: nil, environment: nil, timeout: nil
+        )
+        #expect(exited.status == 1)
+    }
+
     /// A command that finishes on its own is a normal result even though cancellation support is installed.
     @Test func aCommandCompletesNormallyWhenNotCancelled() async throws {
         let result = try await Task {

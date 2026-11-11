@@ -4,9 +4,20 @@ public struct GitError: Error, Equatable, Sendable, CustomStringConvertible {
     public let arguments: [String]
     public let status: Int32
     public let stderr: String
+    /// Kept for the description only: some failures (`commit` with nothing to commit) explain themselves on stdout.
+    public let stdout: String
+
+    public init(arguments: [String], status: Int32, stderr: String, stdout: String = "") {
+        self.arguments = arguments
+        self.status = status
+        self.stderr = stderr
+        self.stdout = stdout
+    }
 
     public var description: String {
-        "git \(arguments.joined(separator: " ")) failed (\(status)): \(stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+        let stderr = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reason = stderr.isEmpty ? stdout.trimmingCharacters(in: .whitespacesAndNewlines) : stderr
+        return "git \(arguments.joined(separator: " ")) failed (\(status)): \(reason)"
     }
 }
 
@@ -48,7 +59,7 @@ public struct Git: Sendable {
             timeout: timeout ?? self.timeout, input: input
         )
         guard result.status == 0 else {
-            throw GitError(arguments: arguments, status: result.status, stderr: result.stderr)
+            throw GitError(arguments: arguments, status: result.status, stderr: result.stderr, stdout: result.stdout)
         }
         return result.stdout
     }

@@ -30,6 +30,17 @@ import Testing
         #expect(timeouts[2] == Git.defaultTimeout)
     }
 
+    /// `git commit` with nothing staged exits 1 and says why on stdout only; the error used to read `failed (1):` (#504).
+    @Test func aFailureThatExplainsItselfOnStdoutKeepsTheExplanation() async throws {
+        let runner = StubRunner(status: 1, stdout: "On branch main\nnothing to commit, working tree clean\n")
+        let error = await #expect(throws: GitError.self) {
+            try await Git(runner: runner).run(["commit", "-m", "init"], in: URL(fileURLWithPath: "/tmp"))
+        }
+        #expect(error?.description == "git commit -m init failed (1): On branch main\nnothing to commit, working tree clean")
+        let both = GitError(arguments: ["x"], status: 1, stderr: "err\n", stdout: "out\n")
+        #expect(both.description == "git x failed (1): err", "stderr, when there is any, is the whole story")
+    }
+
     @Test func aGitThatOutlivesItsDeadlineThrowsTimedOut() async throws {
         let sleeper = URL(fileURLWithPath: "/bin/sleep")
         await #expect(throws: CommandTimedOut(timeout: .milliseconds(200))) {

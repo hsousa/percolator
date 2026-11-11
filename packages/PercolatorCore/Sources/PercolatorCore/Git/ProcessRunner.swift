@@ -125,7 +125,9 @@ public struct ProcessRunner: CommandRunning {
         let flags = RunFlags()
         process.terminationHandler = { finished in
             flags.state.withLock { $0.exited = true }
-            exit.yield(finished.terminationStatus)
+            // `terminationStatus` is the signal number for a signal death: SIGHUP would read as exit 1 (#504).
+            let signaled = finished.terminationReason == .uncaughtSignal
+            exit.yield(signaled ? 128 + finished.terminationStatus : finished.terminationStatus)
             exit.finish()
         }
         let pipes: (input: Pipe?, output: Pipe, error: Pipe)

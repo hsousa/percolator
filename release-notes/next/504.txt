@@ -1,0 +1,1 @@
+FIXED: A git command killed by a signal is no longer read as a normal git answer (SIGHUP looked like exit 1, e.g. "branch not found"), and git errors that explain themselves only on stdout now say why. (#504)

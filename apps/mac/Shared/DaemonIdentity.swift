@@ -10,6 +10,8 @@ enum DaemonIdentity {
     #endif
 
     static var plistName: String { "\(label).plist" }
+    /// The plist's MachService the daemon's person rendezvous listens on (ADR 0005); `embed-daemon.sh` writes the same.
+    static var personServiceName: String { "\(label).person" }
     static let helperPath = "Contents/Helpers/percolatord"
 
     /// The menu bar helper (#110) embedded at `Contents/Helpers/<name>.app`, per configuration like the label.

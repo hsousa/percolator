@@ -50,6 +50,26 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: directory.appending(path: binary.lastPathComponent).path))
     }
 
+    @Test func thePersonServiceIsReadAlongsideTheMenuBar() {
+        let arguments = DaemonArguments(
+            ["percolatord", "--menu-bar", "/tmp/h", "--person-service", "com.example.daemon.person"], executableDirectory: Self.helpers
+        )
+        #expect(arguments.personService == "com.example.daemon.person")
+        #expect(arguments.menuBarHelper?.path == "/tmp/h")
+        #expect(arguments.problems.isEmpty)
+    }
+
+    @Test func noPersonServiceFlagMeansNoRendezvous() {
+        #expect(DaemonArguments(["percolatord", "--menu-bar", "/tmp/h"], executableDirectory: Self.helpers).personService == nil)
+    }
+
+    @Test(arguments: [["percolatord", "--person-service"], ["percolatord", "--person-service", ""], ["percolatord", "--person-service", "--menu-bar"]])
+    func aPersonServiceFlagWithoutANameIsReportedAndIgnored(argv: [String]) {
+        let arguments = DaemonArguments(argv, executableDirectory: Self.helpers)
+        #expect(arguments.personService == nil)
+        #expect(arguments.problems.contains("--person-service needs the Mach service name; no person rendezvous"))
+    }
+
     @Test func theEqualsFormIsNotRecognised() {
         let arguments = DaemonArguments(["percolatord", "--menu-bar=/tmp/helper"], executableDirectory: Self.helpers)
         #expect(arguments.menuBarHelper == nil)

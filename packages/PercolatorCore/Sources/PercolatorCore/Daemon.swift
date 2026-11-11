@@ -129,6 +129,11 @@ public final class Daemon: Sendable {
     let remoteListener: RemoteListener
     /// Tokens of `.tool` connections (the percolator MCP server each agent runs); in memory only.
     let toolTokens: ToolTokenRegistry
+    /// Person tickets the XPC rendezvous issues (`startPersonRendezvous`) and local hellos redeem (ADR 0005); in memory only.
+    let personTickets = PersonTickets(clock: ContinuousClock())
+    /// Live local connections verified as the person.
+    let persons: PersonConnections
+    private let personRendezvous = Mutex<PersonRendezvous?>(nil)
     private let server: DaemonServer
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "daemon")
     private let instanceLock: SingleInstanceLock
@@ -338,11 +343,13 @@ public final class Daemon: Sendable {
         self.slots = slots
         self.remote = remote
         self.notifier = notifier
+        let persons = PersonConnections(verifier: personTickets)
+        self.persons = persons
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
             ports: portDiscovery, slots: slots, notifications: notifier,
             remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, simulatorStates: simulatorStates,
-            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, toolTokens: toolTokens
+            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, toolTokens: toolTokens, persons: persons
         )
         self.attachmentStore = attachmentService.store
         self.server = server
@@ -840,6 +847,23 @@ public final class Daemon: Sendable {
     /// must not use up the shutdown deadline while child processes keep running. Terminals record nothing, so sessions
     /// still list them as running on disk (as after a crash). Safe to call more than once, and during `start` (which then
     /// throws `DaemonError.stopped` without installing anything more). Final: `start()` then throws `DaemonError.stopped`.
+    /// Listens on the LaunchAgent's MachService `service` for the app holding the daemon and its menu bar helper (ADR
+    /// 0005): each peer that meets `PersonRequirement` gets a ticket. Call after `start` (clients connect their socket
+    /// first). Throws when the requirement can't be built (no bundle, no identifier, unreadable signature) or the
+    /// listener can't start (the service isn't this job's).
+    public func startPersonRendezvous(service: String, daemonDirectory: URL?, menuBarExecutable: URL?) throws {
+        let bundles = PersonRequirement.personBundles(daemonDirectory: daemonDirectory, menuBarExecutable: menuBarExecutable)
+        let requirement = try PersonRequirement.resolve(bundles: bundles, own: try PersonRequirement.ownSignature())
+        let rendezvous = try PersonRendezvous(service: service, requirement: requirement, tickets: personTickets)
+        // Under the lifecycle lock: `stop` flips it before cancelling the rendezvous, so none outlives a stop.
+        let installed = lifecycle.withLock { state -> Bool in
+            guard state != .stopped else { return false }
+            personRendezvous.withLock { $0?.cancel(); $0 = rendezvous }
+            return true
+        }
+        if !installed { rendezvous.cancel() }
+    }
+
     public func stop() async {
         // Only the first stop holds the lock: a later one must not touch shared home state (the ledger) another daemon owns.
         let holdsLock = lifecycle.withLock { state in
@@ -854,6 +878,8 @@ public final class Daemon: Sendable {
         await remoteListener.stop()
         // No tool connection (an agent's percolator-mcp) is admitted or served from here on.
         await toolTokens.revokeAll()
+        // No ticket is issued from here on.
+        personRendezvous.withLock { $0?.cancel(); $0 = nil }
         // Simulator state streams end (polling stops) before the workers do.
         await simulatorStates.stop()
         // Before the server drains: attached simulator workers stop and no new input reaches them.

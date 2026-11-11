@@ -22,6 +22,18 @@ import Testing
         #expect(LaunchOptions(arguments: ["Percolator", "-UITesting", "-PercolatorUITestAttachFile"], environment: [:]).uiTestAttachFile == nil)
     }
 
+    /// Only a launch whose socket is the LaunchAgent's daemon asks its rendezvous (#489).
+    @Test func onlyTheAgentsOwnDaemonIsAskedForAPersonTicket() {
+        #expect(LaunchOptions(arguments: ["Percolator"], environment: [:]).fetchesPersonTicket)
+        #expect(LaunchOptions(arguments: ["Percolator"], environment: ["PERCOLATOR_HOME": ""]).fetchesPersonTicket)
+        #expect(!LaunchOptions(arguments: ["Percolator"], environment: ["PERCOLATOR_HOME": "/tmp/h"]).fetchesPersonTicket)
+        #if DEBUG
+        #expect(!LaunchOptions(arguments: ["Percolator", "-UITesting"], environment: [:]).fetchesPersonTicket)
+        #expect(!LaunchOptions(arguments: ["Percolator", "-SkipDaemonRegistration"], environment: [:]).fetchesPersonTicket)
+        #expect(!LaunchOptions(arguments: ["Percolator"], environment: ["XCTestConfigurationFilePath": "/tmp/x"]).fetchesPersonTicket)
+        #endif
+    }
+
     @Test func noFlagsMeansNormalLaunch() {
         let options = LaunchOptions(arguments: ["Percolator"], environment: [:])
         #expect(!options.isUITesting)

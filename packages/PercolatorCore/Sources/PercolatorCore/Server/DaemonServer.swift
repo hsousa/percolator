@@ -60,6 +60,8 @@ public final class DaemonServer: @unchecked Sendable {
     private let gate: VersionGate
     /// Validates `.tool` hellos; nil: every `.tool` hello is refused.
     private let toolTokens: ToolTokenRegistry?
+    /// Marks local connections whose hello carried a redeemed person ticket (ADR 0005); nil: none is ever the person.
+    private let persons: PersonConnections?
     private let streamStopTimeout: Duration
     /// Times `streamStopTimeout` (tests drive it).
     private let clock: any Clock<Duration>
@@ -86,7 +88,7 @@ public final class DaemonServer: @unchecked Sendable {
          simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
          browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
-         toolTokens: ToolTokenRegistry? = nil,
+         toolTokens: ToolTokenRegistry? = nil, persons: PersonConnections? = nil,
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, clock: any Clock<Duration> = ContinuousClock(),
          beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
@@ -108,6 +110,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.attachments = attachments
         self.gate = gate
         self.toolTokens = toolTokens
+        self.persons = persons
         self.streamStopTimeout = streamStopTimeout
         self.clock = clock
         self.beforeAdmission = beforeAdmission
@@ -200,10 +203,10 @@ public final class DaemonServer: @unchecked Sendable {
             guard !stopped else { return false }
             // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
             // swiftlint:disable:next line_length
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, streamStopTimeout, clock, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, persons, streamStopTimeout, clock, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
-                    ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments,
+                    ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, persons: persons, sessions: sessions, attachments: attachments,
                     simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams,
                     connectionID: id, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
@@ -315,7 +318,7 @@ public final class DaemonServer: @unchecked Sendable {
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil,
         ports: (any PortSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, slots: (any SlotSubscribing)? = nil,
-        toolTokens: ToolTokenRegistry? = nil,
+        toolTokens: ToolTokenRegistry? = nil, persons: PersonConnections? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
         simulatorLanes: SimulatorLanes? = nil,
         simulatorStates: (any SimulatorStateSubscribing)? = nil, browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
@@ -330,7 +333,7 @@ public final class DaemonServer: @unchecked Sendable {
             notifications: notifications, slots: slots, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
             connectionID: connectionID, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, toolTokens: toolTokens,
-            deviceID: deviceID
+            persons: persons, deviceID: deviceID
         )
         switch kind {
         case .local:
@@ -505,7 +508,10 @@ public final class DaemonServer: @unchecked Sendable {
                             continue
                         }
                         let token = hello.token
+                        // Spent only here, never seen by the handler (ADR 0005).
+                        let personTicket = hello.personTicket
                         hello.token = nil
+                        hello.personTicket = nil
                         request = .hello(hello)
                         let scope: ToolScope?
                         do {
@@ -531,6 +537,11 @@ public final class DaemonServer: @unchecked Sendable {
                         // After the welcome's watermark: an end the snapshot reflects is never replayed as pending (#321).
                         var catchUp: [Event] = []
                         if case .welcome = response { catchUp = await handler.pendingNotices(scope: scope) }
+                        // Before the welcome goes out, so the client's first request already counts as the person. Only a
+                        // local, unscoped connection: a paired device is the person by pairing, a tool never is.
+                        if case .welcome = response, !kind.isRemote, scope == nil, let persons = served.persons {
+                            await persons.verify(personTicket, connection: connectionID)
+                        }
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
@@ -933,6 +944,7 @@ public final class DaemonServer: @unchecked Sendable {
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
         await served.videoConnectionEnded()
+        await served.persons?.forget(connectionID)
         // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
         await handler.connectionEnded(connectionID)
     }

@@ -18,11 +18,18 @@ struct LaunchOptions: Equatable, Sendable {
     var registersDaemon: Bool { !skipDaemonRegistration && !isUnitTesting }
     /// Whether the app connects its store to the daemon at launch.
     var connectsToDaemon: Bool { !isUnitTesting }
+    /// `PERCOLATOR_HOME` is set: the socket may belong to a daemon other than this build's LaunchAgent.
+    var overridesHome = false
+    /// Whether each connect asks the LaunchAgent's rendezvous for a person ticket (ADR 0005): only when the socket is that
+    /// agent's daemon. A harness daemon (UI tests, `-SkipDaemonRegistration`, `PERCOLATOR_HOME`) has no rendezvous, and a
+    /// message to the agent's MachService would launch the agent's daemon.
+    var fetchesPersonTicket: Bool { registersDaemon && !isUITesting && !overridesHome }
 
     init(
         arguments: [String] = ProcessInfo.processInfo.arguments,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
+        overridesHome = !(environment["PERCOLATOR_HOME"] ?? "").isEmpty
         #if DEBUG
         isUITesting = arguments.contains("-UITesting")
         skipDaemonRegistration = arguments.contains("-SkipDaemonRegistration")

@@ -21,7 +21,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorClient/` DaemonStore, Hosts, per-session models + topics
   - `packages/PercolatorProtocol/` wire, Noise
   - `packages/PercolatorSlots/` `xcslot` build/test slot queue store, admission, watchdog
-  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`; fixtures), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Diff/`, `Sessions/` (unread), `Accounts/`, `Terminals/`, `MenuBar/`, `Files/` (Full Disk Access), `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/`, `Notifications/`, `Browser/` (`BrowserHostClient`, `UnixSocketHostLauncher`), `Simulators/`
+  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`; fixtures), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Diff/`, `Sessions/` (unread), `Accounts/`, `Terminals/`, `MenuBar/`, `Files/` (Full Disk Access), `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/`, `Notifications/`, `Person/`, `Browser/` (`BrowserHostClient`, `UnixSocketHostLauncher`), `Simulators/`
   - `packages/PercolatorCore/Sources/PercolatorMCPKit/` `percolator-mcp` (agent browser, simulator, workspace tools MCP server, stdio)
   - `helpers/browser-host/` CEF browser host (only non-Swift code: Obj-C++/C++20), build/sign/fetch scripts `scripts/browser-host/`
   - `packages/PercolatorCore/Sources/PercolatorSimWorkerKit/` `percolator-sim-worker` (per-simulator worker, embedded in `Contents/Helpers`)

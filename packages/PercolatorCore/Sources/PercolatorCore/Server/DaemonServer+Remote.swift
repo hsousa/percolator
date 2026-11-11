@@ -36,6 +36,8 @@ extension DaemonServer {
         let remote: RemoteService?
         /// Validates a `.tool` hello's token (nil: every `.tool` hello is refused).
         let toolTokens: ToolTokenRegistry?
+        /// Redeems a local hello's person ticket and marks the connection (nil: no connection is ever the person).
+        let persons: PersonConnections?
         /// The paired device this connection was admitted as (nil: local, or not yet admitted).
         let deviceID: @Sendable () -> String?
     }

@@ -47,7 +47,10 @@ import Testing
         let object = try launchAgentPlist()
         #expect(object["BundleProgram"] as? String == DaemonIdentity.helperPath)
         // Relative to percolatord's own directory (Contents/Helpers): the plist can't know where the bundle is.
-        #expect(object["ProgramArguments"] as? [String] == ["percolatord", "--menu-bar", DaemonIdentity.menuBarExecutablePath])
+        // `--person-service`: the MachService the person rendezvous listens on (#489).
+        #expect(object["ProgramArguments"] as? [String] == [
+            "percolatord", "--menu-bar", DaemonIdentity.menuBarExecutablePath, "--person-service", DaemonIdentity.personServiceName,
+        ])
         #expect(!DaemonIdentity.menuBarExecutablePath.hasPrefix("/"))
     }
 

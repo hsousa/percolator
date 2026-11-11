@@ -67,6 +67,16 @@ struct PercolatorDaemonMain {
             started = false
         }
         if started {
+            // Before the helper starts, so its first connect can get a ticket. Without it no one is verified as the person.
+            if let service = arguments.personService {
+                do {
+                    try daemon.startPersonRendezvous(
+                        service: service, daemonDirectory: ExecutableLocation.directory(), menuBarExecutable: arguments.menuBarHelper
+                    )
+                } catch {
+                    FileHandle.standardError.write(Data("percolatord: no person rendezvous on \(service): \(error)\n".utf8))
+                }
+            }
             // After the socket listens, so the helper's first connect finds it.
             await menuBar?.start()
             FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))

@@ -61,17 +61,28 @@ public struct SocketConnector: DaemonConnecting {
     public let clientKind: ClientKind
     /// A `.tool` client's session token (#258); nil for every other client.
     public let token: String?
+    /// Fetches a fresh person ticket (ADR 0005) on every connect, reconnects included (a ticket is single use and the
+    /// daemon may have restarted); nil from it connects unverified. Only the app and its menu bar helper pass one. Called
+    /// once the socket is connected, never before: the XPC rendezvous is a launchd MachService, so a message to it would
+    /// launch a daemon the person stopped.
+    public let personTicket: (@Sendable () async -> String?)?
 
-    public init(socket: URL = PercolatorHome.socket(), clientKind: ClientKind = .mac, token: String? = nil) {
+    public init(
+        socket: URL = PercolatorHome.socket(), clientKind: ClientKind = .mac, token: String? = nil,
+        personTicket: (@Sendable () async -> String?)? = nil
+    ) {
         self.socket = socket
         self.clientKind = clientKind
         self.token = token
+        self.personTicket = personTicket
     }
 
     /// A socket path too long to dial throws `SocketPathTooLongError` (permanent); every other failure as thrown.
     public func connect() async throws -> any DaemonLink {
         do {
-            let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: clientKind, token: token)
+            let connection = try await FramedConnection.connect(unixPath: socket.path)
+            let ticket = await personTicket?()
+            let (client, welcome) = try await DaemonClient.connect(transport: connection, clientKind: clientKind, token: token, personTicket: ticket)
             return DaemonClientLink(client: client, welcome: welcome)
         } catch FramedConnectionError.socketPathTooLong(let path, let bytes, let limit) {
             throw SocketPathTooLongError(path: path, bytes: bytes, limit: limit)

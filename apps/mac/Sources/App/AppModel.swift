@@ -153,7 +153,7 @@ final class AppModel {
         windows = WindowStateStore(file: Self.windowsFile(options: options))
         self.hosts = hosts ?? Self.makeHosts(
             options: options,
-            local: connector ?? SocketConnector(socket: PercolatorHome.socket()),
+            local: connector ?? Self.localConnector(options: options),
             onLocalVersionMismatch: Self.versionMismatchHook(replacer: replacer)
         )
         let viewing = self.viewing
@@ -273,6 +273,12 @@ final class AppModel {
             await replacer.restart()
             return true
         }
+    }
+
+    /// This Mac's socket; each connect also fetches a person ticket when the socket is this build's agent's daemon (#489).
+    static func localConnector(options: LaunchOptions) -> SocketConnector {
+        let fetch: @Sendable () async -> String? = { await PersonTicketFetcher.fetch() }
+        return SocketConnector(socket: PercolatorHome.socket(), personTicket: options.fetchesPersonTicket ? fetch : nil)
     }
 
     /// The real hosts: This Mac over `local`, the remotes in `hosts.json` with this install's identity.

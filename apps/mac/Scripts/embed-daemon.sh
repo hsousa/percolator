@@ -55,7 +55,8 @@ done
 
 plist="$contents/Library/LaunchAgents/$PERCOLATOR_DAEMON_LABEL.plist"
 # percolatord runs the menu bar helper from this path, relative to its own directory (Contents/Helpers) since the
-# bundle's location isn't known here (#110).
+# bundle's location isn't known here (#110). The MachService `<label>.person` is the person rendezvous (ADR 0005, #489):
+# the app and menu bar helper fetch a ticket there (DaemonIdentity.personServiceName names the same service).
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -70,7 +71,14 @@ cat > "$plist" <<PLIST
     <string>percolatord</string>
     <string>--menu-bar</string>
     <string>$PERCOLATOR_MENU_BAR_NAME.app/Contents/MacOS/$PERCOLATOR_MENU_BAR_NAME</string>
+    <string>--person-service</string>
+    <string>$PERCOLATOR_DAEMON_LABEL.person</string>
   </array>
+  <key>MachServices</key>
+  <dict>
+    <key>$PERCOLATOR_DAEMON_LABEL.person</key>
+    <true/>
+  </dict>
   <key>AssociatedBundleIdentifiers</key>
   <array>
     <string>$PRODUCT_BUNDLE_IDENTIFIER</string>

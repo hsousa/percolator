@@ -159,23 +159,27 @@ public actor DaemonClient {
         self.prelude = holdsPrelude ? Prelude() : nil
     }
 
-    /// `token`: a `.tool` client's session token (#258), sent in its hello; nil for every other client.
+    /// `token`: a `.tool` client's session token (#258), sent in its hello; nil for every other client. `personTicket`:
+    /// the single-use ticket the app or menu bar helper got over the daemon's XPC rendezvous (ADR 0005); nil otherwise.
     public static func connect(
-        socketPath: URL, clientKind: ClientKind, token: String? = nil, eventCapacity: Int = defaultEventCapacity
+        socketPath: URL, clientKind: ClientKind, token: String? = nil, personTicket: String? = nil,
+        eventCapacity: Int = defaultEventCapacity
     ) async throws -> (client: DaemonClient, welcome: Welcome) {
         let connection = try await FramedConnection.connect(unixPath: socketPath.path)
-        return try await connect(transport: connection, clientKind: clientKind, token: token, eventCapacity: eventCapacity)
+        return try await connect(transport: connection, clientKind: clientKind, token: token, personTicket: personTicket, eventCapacity: eventCapacity)
     }
 
     /// Says hello over an already started transport (the dialers return started ones).
     public static func connect(
-        transport connection: any FrameTransport, clientKind: ClientKind, token: String? = nil, eventCapacity: Int = defaultEventCapacity
+        transport connection: any FrameTransport, clientKind: ClientKind, token: String? = nil, personTicket: String? = nil,
+        eventCapacity: Int = defaultEventCapacity
     ) async throws -> (client: DaemonClient, welcome: Welcome) {
         precondition(eventCapacity > 0, "eventCapacity must be positive")
         let client = DaemonClient(connection: connection, eventCapacity: eventCapacity)
         await client.startReading()
         do {
-            let response = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind, token: token)))
+            let hello = Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind, token: token, personTicket: personTicket)
+            let response = try await client.request(.hello(hello))
             switch response {
             case .welcome(let welcome):
                 return (client, welcome)

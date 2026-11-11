@@ -25,7 +25,7 @@ struct PercolatorMenuBarApp: App {
 final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
     let model = MenuBarHelperModel(
         // A local daemon gates no stream on a session topic (#226).
-        store: DaemonStore(connector: SocketConnector(socket: PercolatorHome.socket()), joinsTopics: false),
+        store: DaemonStore(connector: MenuBarHelperDelegate.connector(), joinsTopics: false),
         effects: MenuBarHelperModel.Effects(
             confirm: DaemonActionAlert.confirm,
             showFailure: DaemonActionAlert.showFailure,
@@ -35,6 +35,14 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
             sleep: { try await Task.sleep(for: $0) }
         )
     )
+
+    /// Only the LaunchAgent's daemon runs the helper, so its rendezvous is the socket's daemon (ADR 0005), unless
+    /// `PERCOLATOR_HOME` points the socket elsewhere.
+    static func connector() -> SocketConnector {
+        let ownDaemon = (ProcessInfo.processInfo.environment["PERCOLATOR_HOME"] ?? "").isEmpty
+        let fetch: @Sendable () async -> String? = { await PersonTicketFetcher.fetch() }
+        return SocketConnector(socket: PercolatorHome.socket(), personTicket: ownDaemon ? fetch : nil)
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)

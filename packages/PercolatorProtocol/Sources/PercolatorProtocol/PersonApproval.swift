@@ -10,6 +10,18 @@ public enum PersonTicket {
     }
 }
 
+/// The XPC rendezvous's request (#489): carries nothing; a peer that meets the daemon's code requirement gets a
+/// `PersonTicketReply`. Not the socket wire (no `ProtocolVersion` bump): the app and the daemon ship in one bundle.
+public struct PersonTicketRequest: Codable, Sendable, Equatable {
+    public init() {}
+}
+
+/// The rendezvous's answer: one fresh ticket.
+public struct PersonTicketReply: Codable, Sendable, Equatable {
+    public var ticket: String
+    public init(ticket: String) { self.ticket = ticket }
+}
+
 /// A person-only request from a client that isn't the person, raised to the person as the `person.approval` event; ends
 /// with `person.approval.resolved` (its `id`). All text is daemon-worded. Added in 87 (#488, ADR 0005).
 public struct PersonApprovalRequest: Codable, Hashable, Sendable, Identifiable {

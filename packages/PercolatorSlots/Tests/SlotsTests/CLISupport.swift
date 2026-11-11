@@ -49,7 +49,7 @@ final class CLIJob: Sendable {
     /// Exit status (a signal death n is reported as 128+n), or nil if still running after `seconds`.
     func wait(seconds: Double = 20) async -> Int32? {
         let deadline = Date().addingTimeInterval(seconds)
-        while process.isRunning, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        while process.isRunning, Date() < deadline { do { try await Task.sleep(for: .milliseconds(20)) } catch { break } }
         guard !process.isRunning else { return nil }
         return process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
     }

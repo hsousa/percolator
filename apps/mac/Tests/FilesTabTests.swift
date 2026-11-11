@@ -198,13 +198,13 @@ import Testing
         let source = RefusingOnceSource()
         let files = FilesSession(session: Self.session.id, source: { source })
         files.start()
-        for _ in 0 ..< 500 where files.phase != .unavailable("archived") { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 500 where files.phase != .unavailable("archived") { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
         #expect(files.phase == .unavailable("archived"))
         // Still archived: nothing to retry.
         FilesTab.statusChanged(to: .archived, files: files)
         #expect(files.phase == .unavailable("archived"))
         FilesTab.statusChanged(to: .idle, files: files)
-        for _ in 0 ..< 500 where files.phase != .live { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 500 where files.phase != .live { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
         #expect(files.phase == .live)
         #expect(source.follows.withLock { $0 } == 2)
         FilesTab.statusChanged(to: .idle, files: nil)

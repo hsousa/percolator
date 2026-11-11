@@ -75,5 +75,5 @@ final class FakeAttachmentTransport: AttachmentTransport {
 
 /// Re-checks `condition` every millisecond (for state outside Observation, e.g. a `Mutex`); the suite's time limit bounds it.
 @MainActor func poll(_ condition: @MainActor () -> Bool) async {
-    while !condition() { try? await Task.sleep(for: .milliseconds(1)) }
+    while !condition() { do { try await Task.sleep(for: .milliseconds(1)) } catch { break } }
 }

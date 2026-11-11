@@ -9,38 +9,46 @@ import Testing
     /// `realpath` of the temp root (`/var/folders/…` is `/private/var/folders/…`).
     var base: URL { URL(fileURLWithPath: WorkspaceIdentity.canonicalPath(temp.url.path)) }
 
-    func git(_ arguments: [String], in directory: URL) throws {
+    /// Runs git and waits for it by suspending (never `waitUntilExit`: it blocks a pool thread and ignores the time limit).
+    /// Cancelled: terminates git and throws.
+    func git(_ arguments: [String], in directory: URL) async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"] + arguments
         process.currentDirectoryURL = directory
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let (exited, continuation) = AsyncStream<Never>.makeStream()
+        process.terminationHandler = { _ in continuation.finish() }
         try process.run()
-        process.waitUntilExit()
+        for await _ in exited {}
+        if process.isRunning {
+            process.terminate()
+            throw CancellationError()
+        }
         #expect(process.terminationStatus == 0, "git \(arguments)")
     }
 
-    func makeRepo(_ name: String) throws -> URL {
+    func makeRepo(_ name: String) async throws -> URL {
         let repo = base.appending(path: name)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        try git(["init", "-q"], in: repo)
-        try git(["commit", "-q", "--allow-empty", "-m", "init"], in: repo)
+        try await git(["init", "-q"], in: repo)
+        try await git(["commit", "-q", "--allow-empty", "-m", "init"], in: repo)
         return repo
     }
 
-    @Test func mainCheckout() throws {
-        let repo = try makeRepo("myproj")
+    @Test func mainCheckout() async throws {
+        let repo = try await makeRepo("myproj")
         let sub = repo.appending(path: "a/b")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         #expect(WorkspaceIdentity.detect(from: repo) == WorkspaceIdentity(project: "myproj", worktree: repo.path))
         #expect(WorkspaceIdentity.detect(from: sub) == WorkspaceIdentity(project: "myproj", worktree: repo.path))
     }
 
-    @Test func linkedWorktree() throws {
-        let repo = try makeRepo("myproj")
+    @Test func linkedWorktree() async throws {
+        let repo = try await makeRepo("myproj")
         let worktree = base.appending(path: "wts/feature-1")
-        try git(["worktree", "add", "-q", "-b", "f1", worktree.path], in: repo)
+        try await git(["worktree", "add", "-q", "-b", "f1", worktree.path], in: repo)
         let sub = worktree.appending(path: "deep")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         #expect(WorkspaceIdentity.detect(from: worktree) == WorkspaceIdentity(project: "myproj", worktree: worktree.path))
@@ -53,8 +61,8 @@ import Testing
         #expect(WorkspaceIdentity.detect(from: dir) == WorkspaceIdentity(project: "dir", worktree: dir.path))
     }
 
-    @Test func symlinkedCwdCanonicalized() throws {
-        let repo = try makeRepo("real")
+    @Test func symlinkedCwdCanonicalized() async throws {
+        let repo = try await makeRepo("real")
         let link = base.appending(path: "link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: repo)
         #expect(WorkspaceIdentity.detect(from: link) == WorkspaceIdentity(project: "real", worktree: repo.path))

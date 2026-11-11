@@ -98,7 +98,7 @@ final class FakeSimulatorSource: SimulatorSource, @unchecked Sendable {
             return (answers[method], ticket)
         }
         while lock.withLock({ gated.contains(method) || ticket.map { heldTickets.contains($0) } == true }) {
-            if lock.withLock({ deaf.contains(method) }) { try? await Task.sleep(for: .milliseconds(5)) } else {
+            if lock.withLock({ deaf.contains(method) }) { await pauseIgnoringCancellation(for: .milliseconds(5)) } else {
                 try await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -131,7 +131,8 @@ final class FakeSimulatorSource: SimulatorSource, @unchecked Sendable {
 
     func closeSimulatorLane(_ lane: SimulatorLane) async {
         lock.withLock { _closedLanes += 1 }
-        while lock.withLock({ closesGated }) { try? await Task.sleep(for: .milliseconds(5)) }
+        // The gate holds through cancellation, as a non-throwing close would (`stop()` may run from a cancelled task).
+        while lock.withLock({ closesGated }) { await pauseIgnoringCancellation(for: .milliseconds(5)) }
         let owned: Bool = lock.withLock {
             guard routed[lane.streamID] === lane else { return false }
             routed[lane.streamID] = nil
@@ -182,7 +183,7 @@ final class FakeLaneHandle: Sendable {
         let lane = lane
         let sink = sink
         Task {
-            for _ in 0..<1000 where lane.currentState == .idle { try? await Task.sleep(for: .milliseconds(5)) }
+            for _ in 0..<1000 where lane.currentState == .idle { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
             let config = SimulatorLaneMessage.config(codec: .hevc, pixelWidth: 4, pixelHeight: 2, displayScale: 1,
                                                      orientationDegrees: 0, epoch: 1, parameterSets: [])
             switch state {

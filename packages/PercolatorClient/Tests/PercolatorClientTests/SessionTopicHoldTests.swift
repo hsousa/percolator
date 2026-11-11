@@ -17,7 +17,7 @@ import PercolatorProtocol
     /// returns whether it held, so call sites `#require` it and a timeout reads as one.
     private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async -> Bool {
         let end = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(10)) }
+        while !condition(), ContinuousClock.now < end { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
         return condition()
     }
 

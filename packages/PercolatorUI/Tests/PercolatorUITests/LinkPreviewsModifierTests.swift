@@ -31,7 +31,7 @@ import Testing
             Color.clear.frame(width: 100, height: 100).task {
                 // As a click would: after the view has appeared, one link at a time.
                 for url in urls {
-                    try? await Task.sleep(for: .milliseconds(100))
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
                     openURL(url)
                 }
             }

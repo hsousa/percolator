@@ -43,7 +43,7 @@ final class OpenGate: Sendable {
 func pollUntil(_ condition: @Sendable () async -> Bool) async -> Bool {
     for _ in 0..<1000 {
         if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+        do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
     }
     return await condition()
 }

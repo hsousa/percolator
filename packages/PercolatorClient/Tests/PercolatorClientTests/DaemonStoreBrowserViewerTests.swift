@@ -73,7 +73,7 @@ import PercolatorProtocol
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
             if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
         }
         return condition()
     }

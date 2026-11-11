@@ -34,7 +34,10 @@ import PercolatorProtocol
                 Issue.record("condition not met within 5 s", sourceLocation: sourceLocation)
                 return
             }
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch {
+                Issue.record("cancelled before the condition held", sourceLocation: sourceLocation)
+                return
+            }
         }
     }
 

@@ -24,7 +24,7 @@ import Testing
 
     /// `FakeAgentSource.follows` isn't observable, so `waitUntil` can't watch it: poll for the second follow, then for `live`.
     func secondFollow(_ source: FakeAgentSource, _ session: AgentSession) async {
-        while source.follows < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        while source.follows < 2 { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
         await waitUntil { session.phase == .live }
     }
 
@@ -98,7 +98,7 @@ import Testing
                 try await Task.sleep(for: duration)
             })
         session.start()
-        while backoffs.withLock({ $0 }) == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+        while backoffs.withLock({ $0 }) == 0 { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
         #expect(source.follows == 1)
         #expect(session.phase == .reconnecting)
         await session.stop()
@@ -149,7 +149,7 @@ import Testing
                 try await Task.sleep(for: duration)
             })
         session.start()
-        while backoffs.withLock({ $0 }) == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+        while backoffs.withLock({ $0 }) == 0 { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
         #expect(source.follows == 4)
         #expect(session.phase == .reconnecting)
         await session.stop()

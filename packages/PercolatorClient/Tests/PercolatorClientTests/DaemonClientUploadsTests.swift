@@ -37,7 +37,7 @@ import Testing
             switch request {
             case .attachmentBegin:
                 Task {
-                    while self.holdBegin.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(1)) }
+                    while self.holdBegin.withLock({ $0 }) { do { try await Task.sleep(for: .milliseconds(1)) } catch { break } }
                     try? await end.send(Envelope.response(id: id, .attachmentUpload(AttachmentUpload(uploadID: 9))).frame())
                 }
             case .attachmentFinish:

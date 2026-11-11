@@ -89,7 +89,7 @@ import PercolatorProtocol
     private static func waitFor(_ condition: @Sendable () async -> Bool) async {
         for _ in 0..<500 {
             if await condition() { return }
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
         }
         Issue.record("condition not met in time")
     }

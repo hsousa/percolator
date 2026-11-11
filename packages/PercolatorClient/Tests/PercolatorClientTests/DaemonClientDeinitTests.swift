@@ -7,7 +7,7 @@ import PercolatorProtocol
     private static func waitForCancel(_ transport: LoopbackTransport, atLeast count: Int = 1) async -> Bool {
         for _ in 0..<500 {
             if transport.cancelCount >= count { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
         }
         return false
     }
@@ -85,7 +85,7 @@ import PercolatorProtocol
                 released = true
                 break
             }
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
         }
         #expect(released, "the closed client was never deinitialized")
         var iterator = events.makeAsyncIterator()

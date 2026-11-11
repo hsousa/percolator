@@ -87,7 +87,8 @@ final class InvitationUITests: PercolatorUITestCase {
         let deadline = Date().addingTimeInterval(duration)
         while Date() < deadline {
             guard try await check() else { return false }
-            try? await Task.sleep(for: .milliseconds(200))
+            // Cancelled before the window ran out: nothing proven.
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return false }
         }
         return true
     }

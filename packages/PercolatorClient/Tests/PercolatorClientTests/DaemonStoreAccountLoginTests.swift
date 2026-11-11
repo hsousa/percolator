@@ -169,7 +169,7 @@ import PercolatorProtocol
                     holder.link?.emit(1, .accountLoginNeedsCode(AccountTarget(accountID: "work")))
                 }
                 let expected: AccountLoginState = failed ? .finished(error: "Nope") : .needsCode
-                while await MainActor.run(body: { holder.store?.accountLogins["work"] }) != expected { try? await Task.sleep(for: .milliseconds(5)) }
+                while await MainActor.run(body: { holder.store?.accountLogins["work"] }) != expected { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
             })
             holder.link = link
             let connector = ScriptedConnector()

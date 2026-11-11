@@ -217,7 +217,7 @@ struct SilentSpeechSynthesizerTests {
         var finishes = 0
         silent.onFinish = { finishes += 1 }
         silent.speak("hi")
-        for _ in 0..<500 where finishes == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<500 where finishes == 0 { do { try await Task.sleep(for: .milliseconds(20)) } catch { break } }
         #expect(finishes == 1)
     }
 }

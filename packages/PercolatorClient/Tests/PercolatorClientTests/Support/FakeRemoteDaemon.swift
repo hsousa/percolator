@@ -143,7 +143,7 @@ final class FakeRemoteDaemon: Sendable {
             return state.stuck
         }
         for dial in waiting { dial.resume() }
-        while state.withLock({ $0.stuckDials > 0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+        while state.withLock({ $0.stuckDials > 0 }) { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
     }
 
     /// Waits until every connection served so far has ended (the client closed it or the script did). Cancelling the

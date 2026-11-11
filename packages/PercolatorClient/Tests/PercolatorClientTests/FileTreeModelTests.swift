@@ -47,7 +47,7 @@ import PercolatorProtocol
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0 ..< 500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 500 where !condition() { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
     }
 
     private func row(_ model: FileTreeModel, _ path: String) -> FileTreeModel.Row? { model.rows.first { $0.path == path } }

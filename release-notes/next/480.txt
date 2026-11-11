@@ -1,0 +1,1 @@
+INTERNAL: The cancellable-wait guard now covers every package's and app's tests: polling loops end with the test's time limit instead of spinning, and the remaining blocking process wait suspends. (#480)

@@ -57,7 +57,7 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         do {
             let transport = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
             transport.cancel()
-            try? await Task.sleep(for: .milliseconds(50))
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
         } catch {
             return true
         }
@@ -364,7 +364,7 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         // The transport's phase follows the connection's `.cancelled` callback; wait (bounded) for it.
         var threw = false
         for _ in 0..<500 where !threw {
-            do { try await server.start(); try await Task.sleep(for: .milliseconds(10)) } catch { threw = true }
+            do { try await server.start(); try await Task.sleep(for: .milliseconds(10)) } catch { threw = true; break }
         }
         #expect(threw)
     }

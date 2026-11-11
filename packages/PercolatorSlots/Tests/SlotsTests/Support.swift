@@ -63,7 +63,7 @@ func eventually(within seconds: Double = 5, _ condition: () -> Bool) async -> Bo
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
     }
     return condition()
 }

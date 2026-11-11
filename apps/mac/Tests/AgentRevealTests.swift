@@ -1,0 +1,138 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Synchronization
+import Testing
+@testable import Percolator_Dev
+
+/// `WorkspaceActions.revealAgent` (#394: a simulator screenshot attached to the agent's draft shows its agent tab)
+/// against a fake daemon: what it sends and what the window selects and focuses.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AgentRevealTests {
+    nonisolated static let host = HostID(rawValue: "h")
+    nonisolated static let agent = AgentID(host: host, local: "a")
+
+    nonisolated static func session(_ layout: SessionLayout) -> Session {
+        var session = Session(
+            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main",
+            workspace: .root, status: .idle, agents: [],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+        session.layout = layout
+        return session
+    }
+
+    /// Answers `layout.apply` with the session's side region uncollapsed, or refuses it; records those requests.
+    private final class LayoutLink: DaemonLink, Sendable {
+        let welcome: Welcome
+        let events = AsyncStream<SequencedEvent>.makeStream().stream
+        private let session: Session
+        private let refuses: Bool
+        private let sent = Mutex<[Request]>([])
+        var requests: [Request] { sent.withLock { $0 } }
+
+        init(session: Session, refuses: Bool = false) {
+            self.session = session
+            self.refuses = refuses
+            welcome = Welcome(
+                protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: AgentRevealTests.host,
+                snapshot: Snapshot(projects: [], sessions: [session]), seq: 0
+            )
+        }
+
+        func request(_ request: Request) async throws -> Response {
+            guard case .layoutApply = request else { return .accepted }
+            sent.withLock { $0.append(request) }
+            if refuses { throw ProtocolError(code: .notFound, message: "No such session.") }
+            var updated = session
+            updated.layout?.sideCollapsed = false
+            return .session(updated)
+        }
+
+        func close() async {}
+    }
+
+    private final class SingleLinkConnector: DaemonConnecting, Sendable {
+        let link: any DaemonLink
+        init(_ link: any DaemonLink) { self.link = link }
+        func connect() async throws -> any DaemonLink { link }
+    }
+
+    private static func connectedStore(_ link: LayoutLink) async -> DaemonStore {
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        _ = await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } }
+        return store
+    }
+
+    @Test func anAgentTabInACollapsedRegionIsRevealedSelectedAndFocused() async {
+        let session = Self.session(SessionLayout(main: [.home], side: [.files, .agent(Self.agent)], sideCollapsed: true))
+        let link = LayoutLink(session: session)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        await WorkspaceActions(store: store, scene: scene).revealAgent(Self.agent, in: session.id)
+        #expect(link.requests == [.layoutApply(LayoutApplyParams(sessionID: session.id, op: .setCollapsed(.side, false)))])
+        var shown = session
+        shown.layout?.sideCollapsed = false
+        #expect(scene.state.selection(in: shown).side == .agent(Self.agent))
+        #expect(scene.state.focus(in: shown) == .agent(Self.agent))
+        #expect(scene.errorMessage == nil)
+        await store.stop()
+    }
+
+    @Test func anAgentTabBehindAnotherTabIsSelectedWithoutAskingTheDaemon() async {
+        let session = Self.session(SessionLayout(main: [.home, .agent(Self.agent)]))
+        let link = LayoutLink(session: session)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        scene.select(.home, in: session)
+        await WorkspaceActions(store: store, scene: scene).revealAgent(Self.agent, in: session.id)
+        #expect(link.requests.isEmpty)
+        #expect(scene.state.selection(in: session).main == .agent(Self.agent))
+        #expect(scene.state.focus(in: session) == .agent(Self.agent))
+        await store.stop()
+    }
+
+    /// Already on screen: nothing changes, focus stays where the person left it (the simulator tab, say).
+    @Test func aShownAgentTabChangesNothing() async {
+        let session = Self.session(SessionLayout(main: [.agent(Self.agent)], side: [.files]))
+        let link = LayoutLink(session: session)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        scene.select(.agent(Self.agent), in: session)
+        scene.select(.files, in: session)
+        let before = scene.state
+        await WorkspaceActions(store: store, scene: scene).revealAgent(Self.agent, in: session.id)
+        #expect(link.requests.isEmpty)
+        #expect(scene.state == before)
+        #expect(scene.state.focus(in: session) == .files)
+        await store.stop()
+    }
+
+    @Test func aSessionOrAgentTabTheStoreDoesNotKnowChangesNothing() async {
+        let session = Self.session(SessionLayout(main: [.home], side: [.files], sideCollapsed: true))
+        let link = LayoutLink(session: session)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        let before = scene.state
+        let actions = WorkspaceActions(store: store, scene: scene)
+        await actions.revealAgent(Self.agent, in: SessionID(host: Self.host, local: "gone"))
+        await actions.revealAgent(Self.agent, in: session.id)   // no agent tab in its layout
+        #expect(link.requests.isEmpty)
+        #expect(scene.state == before)
+        #expect(scene.errorMessage == nil)
+        await store.stop()
+    }
+
+    @Test func aRefusedRevealIsReportedAndSelectsNothing() async {
+        let session = Self.session(SessionLayout(main: [.home], side: [.files, .agent(Self.agent)], sideCollapsed: true))
+        let link = LayoutLink(session: session, refuses: true)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        await WorkspaceActions(store: store, scene: scene).revealAgent(Self.agent, in: session.id)
+        #expect(link.requests.count == 1)
+        #expect(scene.errorMessage != nil)
+        #expect(scene.state.selection(in: session).side == .files)
+        #expect(scene.state.focus(in: session) != .agent(Self.agent))
+        await store.stop()
+    }
+}

@@ -97,20 +97,6 @@ extension WorkspaceActions {
         }
         await openBrowser(url: url.absoluteString, in: session)
     }
-
-    /// Selects and focuses `surface`, revealing its region first when it is collapsed.
-    private func show(_ surface: Surface, in session: Session) async {
-        var target = session
-        if let region = session.effectiveLayout.region(of: surface), session.effectiveLayout.isCollapsed(region) {
-            do {
-                target = try await store.applyLayout(.setCollapsed(region, false), to: session.id)
-            } catch {
-                scene.errorMessage = ErrorMessage.text(for: error)
-                return
-            }
-        }
-        scene.select(surface, in: target)
-    }
 }
 
 extension HostScope {

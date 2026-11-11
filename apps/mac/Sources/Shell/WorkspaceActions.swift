@@ -99,6 +99,32 @@ struct WorkspaceActions {
         }
     }
 
+    /// Shows `agent`'s tab in this window (#394: a simulator screenshot just landed in its draft): un-collapses its
+    /// region and selects and focuses it. A tab already on screen, a session gone or an agent tab its layout lacks
+    /// changes nothing (agent tabs are never opened: the daemon never closes them).
+    func revealAgent(_ agent: AgentID, in sessionID: SessionID) async {
+        guard let session = store.session(sessionID) else { return }
+        let surface = Surface.agent(agent)
+        let layout = session.effectiveLayout
+        guard let region = layout.region(of: surface) else { return }
+        if !layout.isCollapsed(region), scene.state.selection(in: session)[region] == surface { return }
+        await show(surface, in: session)
+    }
+
+    /// Selects and focuses `surface`, revealing its region first when it is collapsed.
+    func show(_ surface: Surface, in session: Session) async {
+        var target = session
+        if let region = session.effectiveLayout.region(of: surface), session.effectiveLayout.isCollapsed(region) {
+            do {
+                target = try await store.applyLayout(.setCollapsed(region, false), to: session.id)
+            } catch {
+                scene.errorMessage = ErrorMessage.text(for: error)
+                return
+            }
+        }
+        scene.select(surface, in: target)
+    }
+
     /// True when the daemon accepted the change.
     @discardableResult
     func setCollapsed(_ region: LayoutRegion, _ collapsed: Bool, in session: Session) async -> Bool {

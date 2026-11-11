@@ -50,6 +50,8 @@ final class SimulatorTabController {
         var report: @MainActor (String) -> Void
         /// The window's "Show device frame" toggle (#351, `SceneModel.setSimulatorShowsFrame`: kept in its scene state).
         var setShowsFrame: @MainActor (Bool) -> Void = { _ in }
+        /// Shows the agent's tab in this window once a screenshot landed in its draft (#394, `WorkspaceActions.revealAgent`).
+        var reveal: @MainActor (AgentID) async -> Void = { _ in }
     }
 
     /// Before the toast closes on its own, restarted when an action on it ends.
@@ -264,6 +266,7 @@ final class SimulatorTabController {
                 $0.fullState = .idle
                 $0.attach = .attached
             }
+            await hooks.reveal(agent)
         } catch {
             update(id) { $0.attach = .failed(ErrorMessage.text(for: error)) }
         }

@@ -96,6 +96,7 @@ private actor Gate {
         var attached: [(AttachmentInfo, AgentID)] = []
         var stored: [StoredAttachment] = []
         var reports: [String] = []
+        var revealed: [AgentID] = []
     }
 
     private final class Box {
@@ -120,7 +121,8 @@ private actor Gate {
                 return box.attachNotice
             },
             imageSize: { _ in box.imageSize },
-            report: { box.value.reports.append($0) }
+            report: { box.value.reports.append($0) },
+            reveal: { box.value.revealed.append($0) }
         )
         return SimulatorTabController(
             sessionID: Self.session, isLocal: isLocal, registry: registry ?? self.registry(), source: { nil }, hooks: hooks,
@@ -348,6 +350,7 @@ private actor Gate {
         #expect(box.value.attached.map(\.1) == [Self.agent])
         #expect(tab.toast.toast?.attach == .attached)
         #expect(tab.toast.toast?.png == Data([5]))
+        #expect(box.value.revealed == [Self.agent])   // #394: the agent tab shows the new chip
         tab.hide()
     }
 
@@ -382,6 +385,7 @@ private actor Gate {
         #expect(tab.toast.toast?.attach == .failed("This session has no agent"))
         #expect(device.calls == ["screenshot nil"])
         #expect(box.value.attached.isEmpty)
+        #expect(box.value.revealed.isEmpty)
         tab.hide()
     }
 
@@ -397,6 +401,7 @@ private actor Gate {
         device.attachedShot = SimulatorScreenshot(png: Data([5]), attachmentID: nil)
         await tab.attach()
         #expect(tab.toast.toast?.attach == .failed("The screenshot couldn't be attached"))
+        #expect(box.value.revealed.isEmpty)   // nothing landed: the window's tabs stay as they are
         tab.hide()
     }
 

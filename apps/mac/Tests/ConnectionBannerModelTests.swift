@@ -194,16 +194,6 @@ import Testing
         #expect(model(details: details, awaitingReplace: true).confirmationMessage == Self.unknownCounts)
     }
 
-    // MARK: AppVersion
-
-    @Test func theAppVersionReadsTheBundleKeys() {
-        let version = AppVersion(info: ["CFBundleShortVersionString": "3.1", "CFBundleVersion": "77"])
-        #expect(version == AppVersion(short: "3.1", build: "77"))
-        #expect(version.display == "3.1 (77)")
-        #expect(AppVersion(info: nil).display == "? (?)")
-        #expect(AppVersion(info: ["CFBundleVersion": 5]).display == "? (?)")
-    }
-
     @Test func aStoppedDaemonOffersStartDaemon() {
         let banner = model(connection: .stopped, mismatch: false)
         #expect(banner.message == "The daemon is stopped.")

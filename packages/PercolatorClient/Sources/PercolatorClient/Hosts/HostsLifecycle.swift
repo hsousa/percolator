@@ -64,6 +64,14 @@ public final class HostsLifecycle {
         for stop in stops { await stop.value }
     }
 
+    /// `enterBackground` from a synchronous caller (a scene phase handler). Runs at once up to its first suspension, so
+    /// `inBackground` is set before this returns: an `enterForeground` right after starts the hosts again (a plain `Task`
+    /// would run later and stop every host while in the foreground). The task ends once the links are closed.
+    @discardableResult
+    public func sceneEnteredBackground() -> Task<Void, Never> {
+        Task.immediate { await self.enterBackground() }
+    }
+
     /// Starts the hosts `enterBackground` stopped; otherwise nothing changes.
     public func enterForeground() {
         guard inBackground else { return }

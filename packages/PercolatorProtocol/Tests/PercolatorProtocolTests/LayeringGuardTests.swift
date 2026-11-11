@@ -42,10 +42,10 @@ import Testing
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
     /// Client apps (`apps/<name>`, ADR 0002) held to `allowedAppImports`, each with its own module names, which excuse
     /// only themselves. Mac: the app in each configuration (`@testable import Percolator_Dev` in the unit tests) and the
-    /// menu bar helper (#110). iOS: none until its scaffold (#430) adds them.
+    /// menu bar helper (#110). iOS: the app in both configurations (`PRODUCT_MODULE_NAME`, #430).
     static let appModuleNames: [String: Set<String>] = [
         "mac": ["Percolator", "Percolator_Dev", "Percolator_Menu", "Percolator_Dev_Menu"],
-        "ios": [],
+        "ios": ["PercolatorIOS"],
     ]
     static let apps = ["ios", "mac"]
 

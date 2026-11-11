@@ -134,7 +134,8 @@ The Debug app (Percolator Dev) has no feed and never updates.
 ## iOS
 
 The iOS app ships through TestFlight (internal testing only for now) and later the App Store. No release script yet:
-the build/upload flow lands with the app target (#430) and CI (#207). Versions follow the same `YY.N` scheme with tags
+the build/upload flow lands with #440 and CI (#207); `scripts/build.sh --ios --release` builds Release for the
+simulator only. Versions follow the same `YY.N` scheme with tags
 `ios/<version>` and `ios` release-note fragments. Design: `docs/adr/0002-ios-client-architecture.md`.
 
 | | Release | Debug |

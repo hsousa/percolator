@@ -34,8 +34,8 @@ scripts/test.sh PercolatorCore --filter Config 2>&1 | xcsift -f toon -E   # one 
 scripts/test.sh --host            # browser host C++ tests only; plain text, not xcsift: read `<suite>: N checks, M failures` + exit code
 scripts/diff-coverage.sh PercolatorCore   # changed lines no test executes, exit 1 = some
 swift build --package-path packages/PercolatorCore && swift run --package-path packages/PercolatorCore percolatord   # also builds percolator-pty-helper (terminals need it next to percolatord)
-scripts/build.sh [--release]      # Mac app
-scripts/test.sh --mac             # unit tests hosted by Debug app
+scripts/build.sh [--release] [--ios]   # Mac app; --ios: iOS app (simulator)
+scripts/test.sh --mac|--ios       # unit tests hosted by the Debug app (iOS: apps/ios/AGENTS.md)
 scripts/test.sh --ui              # UI tests: apps/mac/UITests/AGENTS.md
 scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release, docs/releasing.md
 ```
@@ -43,7 +43,7 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release, d
 - Queue: `test.sh`, `build.sh`, `test-vm.sh` run through `scripts/xcslot` = machine-wide slots shared by all worktrees (`scripts/xcslot status`). A queued command may wait: long Bash timeout or background + wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command (default 60 min run / 10 min no output+CPU): test.sh prints the newest hang report (tests started, not finished; last output; samples): report the hung test, never retry blindly. Caps/env: `scripts/AGENTS.md`, `packages/PercolatorSlots/AGENTS.md`.
 - UI tests: never `xcodebuild` directly, never set `PERCOLATOR_UI`/`PERCOLATOR_ALLOW_LOCAL`, never start the local (screen-taking) lane on your own where the VM lane exists. Read `apps/mac/UITests/AGENTS.md` before any `--ui` run.
 - Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome`); `PERCOLATOR_HOME` overrides; never shared. Pipe app/ui scripts through `xcsift -f toon -E`.
-- Lint: SwiftLintBuildToolPlugin on every package target incl. tests and the Mac app target. One config root `.swiftlint.yml`, symlinked at each package root and `apps/mac`; tests use `packages/swiftlint-tests.yml` (symlink `Tests/.swiftlint.yml` in each package and `apps/mac/{Tests,UITests}`, excluded in `project.yml`). Mac test targets run no lint plugin: from `apps/mac` run `<plugin swiftlint> lint Sources Tests UITests`. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh` or `.build/artifacts/swiftlintplugins/.../swiftlint lint Sources Tests` from a package root.
+- Lint: SwiftLintBuildToolPlugin on every package target incl. tests and the Mac and iOS app targets. One config root `.swiftlint.yml`, symlinked at each package root and app dir; tests use `packages/swiftlint-tests.yml` (symlinked in each test dir, excluded in `project.yml`). App test targets run no lint plugin: from the app dir run `<plugin swiftlint> lint Sources Tests [UITests]`. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh` or `.build/artifacts/swiftlintplugins/.../swiftlint lint Sources Tests` from a package root.
 
 ## Layout (one-way deps, `LayeringGuardTests` enforces)
 

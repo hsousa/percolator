@@ -62,6 +62,29 @@ import PercolatorProtocol
         await fixture.cleanUp()
     }
 
+    /// A scene phase handler can't await: `sceneEnteredBackground` marks the background before it returns, so a
+    /// foreground right after (before the links finish closing) still starts them again, never leaving every host
+    /// stopped in the foreground.
+    @Test(.timeLimit(.minutes(1)))
+    func aForegroundRightAfterABackgroundStartsTheHostsAgain() async throws {
+        let fixture = try Fixture()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 3))
+        fixture.connector.enqueue(first)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+
+        let closing = fixture.lifecycle.sceneEnteredBackground()
+        #expect(fixture.lifecycle.inBackground)
+        let second = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 9))
+        fixture.connector.enqueue(second)
+        fixture.lifecycle.enterForeground()
+        await closing.value
+        #expect(!fixture.lifecycle.inBackground)
+        #expect(first.closed)
+        await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 9 }
+        await fixture.cleanUp()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func foregroundWithoutABackgroundChangesNothing() async throws {
         let fixture = try Fixture()

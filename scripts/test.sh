@@ -12,6 +12,8 @@
 #   scripts/test.sh BrowserHost                  only the browser host's C++ tests (scripts/browser-host/test.sh);
 #                                                `--host` is the same. Queued like a package (weight 1).
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
+#   scripts/test.sh --ios                        iOS app unit tests (PercolatorIOSTests) on this worktree's own simulator
+#                                                (scripts/ios-simulator.sh); extra args go to xcodebuild; Debug only
 #   scripts/test.sh --ui                         Mac app UI tests: in the Tart VM (scripts/test-vm.sh) when this Mac has
 #                                                one, else on this Mac's own screen. PERCOLATOR_UI=vm|local|auto overrides
 #                                                (local is refused without PERCOLATOR_ALLOW_LOCAL=1: it takes over the screen)
@@ -22,7 +24,7 @@
 #
 # Run cap per lane (xcslot kills a run past it, exit 124): PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN >
 # lane default (--ui: 3h) > xcslot's own (XCSLOT_MAX_RUN, else 60m). <LANE> = package name upper-cased
-# (PERCOLATORCORE), BROWSERHOST, MAC, UI. Durations as xcslot: 90, 90s, 30m, 2h; 0 = no cap. Invalid → exit 2.
+# (PERCOLATORCORE), BROWSERHOST, MAC, IOS, UI. Durations as xcslot: 90, 90s, 30m, 2h; 0 = no cap. Invalid → exit 2.
 # The VM --ui lane passes the UI cap to test-vm.sh as PERCOLATOR_VM_MAX_RUN (its inner xcode ticket; default 3h there).
 # On exit 124 this run's newest hang report for the lane's label (`test <lane>`, VM lane `ui vm`) is named, with the
 # tests it saw start but not finish.
@@ -87,6 +89,54 @@ report_hang() {
   [[ -n "$tests" ]] && echo "test.sh: tests started, not finished: $tests" >&2
   return 0
 }
+# Release refused: the unit tests are hosted by the Debug app only (TEST_HOST), so a Release run fails with an
+# unrelated "bundle loader" error.
+refuse_release() {
+  local previous="" argument
+  for argument in "$@"; do
+    if [[ "$argument" == "-configuration=Release" || ( "$previous" == "-configuration" && "$argument" == "Release" ) ]]; then
+      echo "test.sh: $lane_flag runs only in Debug (the unit tests are hosted by the Debug app); drop '-configuration Release'." >&2
+      exit 2
+    fi
+    previous="$argument"
+  done
+}
+if [[ $# -gt 0 && "$1" == "--ios" ]]; then
+  lane_flag=--ios
+  shift
+  refuse_release "$@"
+  limit_for IOS
+  (cd "$root/apps/ios" && xcodegen generate --spec project.yml --quiet)
+  # This worktree's own simulator (scripts/ios-simulator.sh), by UDID: a name can resolve to another runtime's device.
+  udid=$("$root/scripts/ios-simulator.sh") || { echo "test.sh: no iOS simulator for this worktree" >&2; exit 1; }
+  xcrun=${PERCOLATOR_XCRUN:-xcrun}
+  sim_state() {
+    "$xcrun" simctl list devices -j 2> /dev/null \
+      | jq -r --arg u "$udid" '[.devices[][] | select(.udid == $u) | .state] | first // empty' 2> /dev/null || true
+  }
+  booted_before=0
+  [[ "$(sim_state)" == Booted ]] && booted_before=1
+  scope=(-only-testing:PercolatorIOSTests)
+  for argument in "$@"; do
+    [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
+  done
+  rc=0
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test --ios" -- xcodebuild test \
+    -project "$root/apps/ios/PercolatorIOS.xcodeproj" \
+    -scheme PercolatorIOS \
+    -destination "platform=iOS Simulator,id=$udid" \
+    -skipPackagePluginValidation \
+    ${scope[@]+"${scope[@]}"} \
+    "$@" || rc=$?
+  [[ $rc -eq 124 ]] && report_hang "test --ios"
+  # xcodebuild boots the simulator and leaves it running: shut it down again, unless the caller chose it, it was
+  # booted before this run (someone uses it), or another run is still testing on it.
+  if [[ -z "${PERCOLATOR_IOS_SIMULATOR:-}" && $booted_before -eq 0 ]] \
+    && ! "${PERCOLATOR_PGREP:-pgrep}" -f -- "id=$udid" > /dev/null 2>&1; then
+    "$xcrun" simctl shutdown "$udid" > /dev/null 2>&1 || true
+  fi
+  exit $rc
+fi
 if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   mode="$1"; shift
   if [[ "$mode" == "--ui" && -z "${PERCOLATOR_UI_IN_VM:-}" ]]; then
@@ -118,16 +168,8 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     fi
   fi
   if [[ "$mode" == "--mac" ]]; then
-    # The unit tests are hosted by the Debug app (PercolatorMacTests has TEST_HOST for Debug only), so a Release
-    # test run would fail with an unrelated "bundle loader" error.
-    previous=""
-    for argument in "$@"; do
-      if [[ "$argument" == "-configuration=Release" || ( "$previous" == "-configuration" && "$argument" == "Release" ) ]]; then
-        echo "test.sh: --mac runs only in Debug (the unit tests are hosted by the Debug app); drop '-configuration Release'." >&2
-        exit 2
-      fi
-      previous="$argument"
-    done
+    lane_flag=--mac
+    refuse_release "$@"
   fi
   (cd "$root/apps/mac" && xcodegen generate --spec project.yml --quiet)
   only=PercolatorMacTests

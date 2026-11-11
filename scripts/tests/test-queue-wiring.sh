@@ -66,14 +66,31 @@ case "$1" in
 esac
 exit 0
 STUB
+# The --ios lane's simulator (scripts/ios-simulator.sh + test.sh's shutdown): `sim-xcrun` lists $STUB_SIM_DEVICES
+# (default: none) and no device types; `sim-xcslot` answers the registry; `sim-lockf` runs its command; `sim-pgrep`
+# exits STUB_PGREP_RC (1 = no other run). jq is the real one.
+cat > "$work/bin/sim-xcrun" << 'STUB'
+#!/usr/bin/env bash
+echo "sim-xcrun $*" >> "$STUB_LOG"
+case "$2 $3" in
+  "list devices") devices=${STUB_SIM_DEVICES:-}; [[ -n "$devices" ]] || devices='{"devices":{}}'; echo "$devices" ;;
+  "list devicetypes") echo '{"devicetypes":[]}' ;;
+  "list runtimes") echo '{"runtimes":[]}' ;;
+esac
+exit 0
+STUB
+printf '#!/usr/bin/env bash\necho "sim-xcslot $*" >> "$STUB_LOG"\n[[ "$1 $2" == "sim list" ]] && echo "[]"\nexit 0\n' > "$work/bin/sim-xcslot"
+printf '#!/usr/bin/env bash\nshift 4\nexec "$@"\n' > "$work/bin/sim-lockf"
+printf '#!/usr/bin/env bash\necho "sim-pgrep $*" >> "$STUB_LOG"\nexit "${STUB_PGREP_RC:-1}"\n' > "$work/bin/sim-pgrep"
 chmod +x "$work/bin/"*
+ln -s "$(command -v jq)" "$work/bin/jq"
 
 run() { # run <env assignments...> <script> [args]; sets $status, log in $work/log, output in $work/out
   : > "$work/log"
   env -u CI -u PERCOLATOR_UI_IN_VM -u XCSLOT_MAX_RUN -u PERCOLATOR_TEST_MAX_RUN -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCORE \
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORSLOTS -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORUI -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORPROTOCOL \
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCLIENT -u PERCOLATOR_TEST_MAX_RUN_BROWSERHOST -u PERCOLATOR_TEST_MAX_RUN_MAC \
-    -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
+    -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_TEST_MAX_RUN_IOS -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
     -u PERCOLATOR_VM_QUEUED PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
     TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
     PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
@@ -301,8 +318,66 @@ rm -f "$other" "$work/home/v1/hangs/"xcode-7-*
 run env FAKE_RC124_LABEL="test PercolatorCore" FAKE_REPORT='  (unknown: output not captured)\n  (stuck)\n' "$test_sh" PercolatorCore
 grep -qx 'test.sh: tests started, not finished: (stuck)' "$work/out"; check "124: placeholders dropped, a name starting with '(' kept" $?
 
+# --ios: hosted unit tests on this worktree's simulator, by UDID (ios-simulator.sh; PERCOLATOR_IOS_SIMULATOR skips it).
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
+check "--ios: exits 0" $((status == 0 ? 0 : 1))
+logged "^xcslot run --weight 1 --label test --ios -- xcodebuild test -project $root/apps/ios/PercolatorIOS.xcodeproj -scheme PercolatorIOS -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorIOSTests\$"
+check "--ios: weight 1, label 'test --ios', the simulator by UDID, PercolatorIOSTests only" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios -only-testing:PercolatorIOSTests/AppFlavorTests -quiet
+logged ' -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorIOSTests/AppFlavorTests -quiet$'
+check "--ios: a caller's -only-testing replaces the default scope; extra args reach xcodebuild" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios -configuration Release
+check "--ios: Release refused (exit 2)" $((status == 2 ? 0 : 1))
+! logged '^xcslot' && grep -q -- '--ios runs only in Debug' "$work/out"; check "--ios: refused Release queues nothing" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 STUB_XCODEBUILD_RC=65 "$test_sh" --ios
+check "--ios: the exit status passes through" $((status == 65 ? 0 : 1))
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
+logged '^limit test --ios unset$'; check "--ios: no cap by default" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_TEST_MAX_RUN=1h PERCOLATOR_TEST_MAX_RUN_IOS=20m "$test_sh" --ios
+logged '^limit test --ios 20m$'; check "--ios: PERCOLATOR_TEST_MAX_RUN_IOS wins" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_TEST_MAX_RUN_IOS=x "$test_sh" --ios
+check "--ios: invalid cap exits 2" $((status == 2 ? 0 : 1))
+rm -f "$work/home/v1/hangs/"xcode-7-*
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 FAKE_RC124_LABEL="test --ios" "$test_sh" --ios
+check "--ios: 124 passes through" $((status == 124 ? 0 : 1))
+grep -q 'test --ios hung (xcslot exit 124); hang report: ' "$work/out"; check "--ios: 124 names the report" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
+# This worktree's simulator from the real ios-simulator.sh over stubs.
+sim=(PERCOLATOR_XCRUN="$work/bin/sim-xcrun" PERCOLATOR_XCSLOT="$work/bin/sim-xcslot" PERCOLATOR_LOCKF="$work/bin/sim-lockf"
+  PERCOLATOR_PGREP="$work/bin/sim-pgrep")
+case "$(basename "$root")" in percolator) sim_name=ptr-main-iPhone ;; ptr-?*) sim_name="$(basename "$root")-iPhone" ;; *) sim_name="ptr-$(basename "$root")-iPhone" ;; esac
+sim_devices() { printf '{"devices":{"rt":[{"name":"%s","udid":"SIM-9","isAvailable":true,"state":"%s"}]}}' "$sim_name" "$1"; }
+# No simulator and none can be made (no device type): nothing queues.
+run env "${sim[@]}" "$test_sh" --ios
+check "--ios: no simulator exits 1" $((status == 1 ? 0 : 1))
+grep -q "no simulator device type named 'iPhone 17'" "$work/out" && grep -q 'no iOS simulator for this worktree' "$work/out"
+check "--ios: no simulator says why" $?
+! logged '^xcslot run'; check "--ios: no simulator queues nothing" $?
+# xcodebuild boots the simulator; the lane shuts it down after, unless it was booted before or another run uses it.
+run env "${sim[@]}" STUB_SIM_DEVICES="$(sim_devices Shutdown)" "$test_sh" --ios
+logged ' -destination platform=iOS Simulator,id=SIM-9 ' && logged '^sim-pgrep -f -- id=SIM-9$' && logged '^sim-xcrun simctl shutdown SIM-9$'
+check "--ios: the worktree's simulator by UDID, shut down after the run" $?
+in_order 'label test --ios' 'simctl shutdown SIM-9'; check "--ios: shut down only after the run" $?
+run env "${sim[@]}" STUB_SIM_DEVICES="$(sim_devices Shutdown)" STUB_XCODEBUILD_RC=65 "$test_sh" --ios
+check "--ios: a failed run still exits with its status" $((status == 65 ? 0 : 1))
+logged '^sim-xcrun simctl shutdown SIM-9$'; check "--ios: a failed run still shuts the simulator down" $?
+run env "${sim[@]}" STUB_SIM_DEVICES="$(sim_devices Booted)" "$test_sh" --ios
+! logged 'simctl shutdown'; check "--ios: a simulator booted before the run stays booted" $?
+run env "${sim[@]}" STUB_SIM_DEVICES="$(sim_devices Shutdown)" STUB_PGREP_RC=0 "$test_sh" --ios
+! logged 'simctl shutdown'; check "--ios: another run on the simulator keeps it booted" $?
+run env "${sim[@]}" PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
+! logged 'simctl shutdown'; check "--ios: a caller-chosen simulator is never shut down" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --mac -configuration Release
+grep -q -- '--mac runs only in Debug' "$work/out"; check "--mac: Release refusal still names --mac" $?
+
 run env "$build_sh"
 logged '^xcslot run --weight 1 --label build -- xcodebuild build'; check "build.sh: weight 1, label 'build'" $?
+run env "$build_sh" --ios
+logged "^xcslot run --weight 1 --label build --ios -- xcodebuild build -project $root/apps/ios/PercolatorIOS.xcodeproj -scheme PercolatorIOS -configuration Debug -destination generic/platform=iOS Simulator -skipPackagePluginValidation\$"
+check "build.sh --ios: the iOS app for the generic simulator (label 'build --ios')" $?
+run env "$build_sh" --ios --release -quiet
+logged ' -scheme PercolatorIOS -configuration Release -destination generic/platform=iOS Simulator -skipPackagePluginValidation -quiet$'
+check "build.sh --ios --release: Release, extra args pass through" $?
 
 run env STUB_XCODEBUILD_RC=9 "$build_sh"
 check "build.sh: the exit status passes through" $((status == 9 ? 0 : 1))

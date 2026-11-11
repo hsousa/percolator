@@ -1,0 +1,32 @@
+import SwiftUI
+
+@main
+struct PercolatorApp: App {
+    @State private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView(model: model)
+        }
+        .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(to: phase) }
+    }
+}
+
+struct RootView: View {
+    let model: AppModel
+
+    var body: some View {
+        switch model.phase {
+        case .ready(let hosts, let flavor):
+            ShellView(hosts: hosts, flavor: flavor)
+        case .unavailable(let reason):
+            ContentUnavailableView {
+                Label("Percolator can't open its storage", systemImage: "externaldrive.badge.exclamationmark")
+            } description: {
+                Text(reason)
+            }
+            .accessibilityIdentifier("storage.unavailable")
+        }
+    }
+}

@@ -673,10 +673,9 @@ struct BrowserHostClientTests {
         let client = makeClient(fake, writeTimeout: .milliseconds(100))
         try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
         fake.stallWrites(BrowserHostOp.reload)
-        let startedAt = ContinuousClock.now
         let failure = await hostError { _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1")) }
         #expect(failure == .unavailable("write failed"))
-        #expect(ContinuousClock.now - startedAt < .seconds(2))
+        // "write failed" names the write watchdog as the cause (a request timeout reads otherwise): no wall-clock bound (#461).
         #expect(await eventually { fake.terminateOrder == [1] })
         #expect(await client.status == .restarting)
         // Crash path: the next request relaunches and replays.

@@ -26,7 +26,7 @@ import Testing
         let capabilities = try await client.capabilities()
         #expect(capabilities.isSubset(of: ["accessibility", "axSettings", "framebuffer", "hid", "keyboard", "rotation"]))
         #expect(capabilities.contains("keyboard") == capabilities.contains("hid"))
-        #expect(capabilities.contains("axSettings") == Self.hostHasSimulatorSDK())
+        #expect(await capabilities.contains("axSettings") == Self.hostHasSimulatorSDK())
         let coreSimulator = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator"
         #expect(capabilities.contains("framebuffer") == FileManager.default.fileExists(atPath: coreSimulator))
         #expect(!capabilities.contains("rotation") || FileManager.default.fileExists(atPath: coreSimulator))
@@ -44,16 +44,10 @@ import Testing
         #expect(await client.status == .stopped)
     }
 
-    private static func hostHasSimulatorSDK() -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        process.arguments = ["--sdk", "iphonesimulator", "--show-sdk-path"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return false }
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        return process.terminationStatus == 0 && output.hasPrefix("/")
+    private static func hostHasSimulatorSDK() async -> Bool {
+        // Off the cooperative pool, ended by the time limit (#461).
+        guard let result = try? await TestProcess.run(URL(fileURLWithPath: "/usr/bin/xcrun"), ["--sdk", "iphonesimulator", "--show-sdk-path"])
+        else { return false }
+        return result.status == 0 && result.text.hasPrefix("/")
     }
 }

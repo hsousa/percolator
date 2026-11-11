@@ -66,7 +66,7 @@ extension RealBrowserHostTests {
                         seen.formUnion(host.pids())
                         if tick % 10 == 0 { others.formUnion(foreignHosts(host.scope)) }
                         tick += 1
-                        try? await Task.sleep(for: .milliseconds(50))
+                        do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
                     }
                     return (seen.union(host.pids()), others.union(foreignHosts(host.scope)))
                 }
@@ -120,8 +120,8 @@ extension RealBrowserHostTests {
             // Visibility guard: the host's LaunchServices check-in names its bundle id on every launch (measured, macOS 27;
             // same guard as RealLaunchAgentTests' signature check). None = `log show` is blind for this run, and an empty
             // usernoted result proves nothing.
-            let seen = try Self.logEntries {
-                try UnifiedLog.entries(processes: [], pids: run.pids, since: run.start, grep: [Self.bundleID])
+            let seen = try await Self.logEntries {
+                try await UnifiedLog.entries(processes: [], pids: run.pids, since: run.start, grep: [Self.bundleID])
             }
             print("host lines naming \(Self.bundleID) (visibility guard): \(seen.count)")
             if seen.isEmpty {
@@ -129,8 +129,8 @@ extension RealBrowserHostTests {
             }
             // usernoted naming the host (bundle id + a code-sign clone path, no pid: `RunAttribution`); the host's own
             // processes talking to it (not grepped for the id: their check-in lines name it).
-            let daemon = try Self.logEntries {
-                try UnifiedLog.entries(processes: ["usernoted"], pids: [], since: run.start, grep: Self.hostNames + run.markers)
+            let daemon = try await Self.logEntries {
+                try await UnifiedLog.entries(processes: ["usernoted"], pids: [], since: run.start, grep: Self.hostNames + run.markers)
             }
             let split = RunAttribution.split(daemon, markers: run.markers, pids: run.pids, names: Self.hostNames,
                                              foreignHosts: run.foreignHosts)
@@ -140,8 +140,8 @@ extension RealBrowserHostTests {
                     not failed, can't be tied to this run: \(split.unattributed.prefix(10))
                     """)
             }
-            let host = try Self.logEntries {
-                try UnifiedLog.entries(processes: [], pids: run.pids, since: run.start,
+            let host = try await Self.logEntries {
+                try await UnifiedLog.entries(processes: [], pids: run.pids, since: run.start,
                                        grep: ["usernoted", "UserNotification", "usernotifications"])
             }
             let entries = split.failing + host
@@ -163,8 +163,8 @@ extension RealBrowserHostTests {
             // (measured, macOS 27: every app launch makes the agent log `handleDistributedNotification:
             // bundleIdentifier:<private>`); a `<private>` line without a pid is invisible to this check. Lines naming a
             // run marker / host `pid=N` fail; host bundle id/app name fail unless another host ran (`RunAttribution`).
-            let all = try Self.logEntries {
-                try UnifiedLog.entries(processes: ["backgroundtaskmanagementd", "BackgroundTaskManagementAgent"], pids: [],
+            let all = try await Self.logEntries {
+                try await UnifiedLog.entries(processes: ["backgroundtaskmanagementd", "BackgroundTaskManagementAgent"], pids: [],
                                        since: run.start, grep: [])
             }
             if all.isEmpty {
@@ -231,9 +231,9 @@ extension RealBrowserHostTests {
         }
 
         /// `log show` failing (not the query finding nothing) is reported as such, never as a pass.
-        static func logEntries(_ query: () throws -> [String]) throws -> [String] {
+        static func logEntries(_ query: () async throws -> [String]) async throws -> [String] {
             do {
-                return try query()
+                return try await query()
             } catch {
                 Issue.record("unified log unreadable, check not done: \(error)")
                 throw error

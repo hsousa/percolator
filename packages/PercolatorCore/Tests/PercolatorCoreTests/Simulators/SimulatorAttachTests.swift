@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import PercolatorProtocol
+import Synchronization
 @testable import PercolatorSimWorkerKit
 import Testing
 @testable import PercolatorCore
@@ -14,9 +15,11 @@ import Testing
     private func device(_ udid: String = "A1") -> SimulatorDeviceParams { SimulatorDeviceParams(sessionID: session, udid: udid) }
 
     private func make(_ worker: any SimWorking, ringStopBudget: Duration = .seconds(2),
-                      warmGrace: Duration = SimulatorService.warmGrace) -> SimulatorService {
+                      warmGrace: Duration = SimulatorService.warmGrace,
+                      ringStopClock: any Clock<Duration> = ContinuousClock()) -> SimulatorService {
         SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in worker }, attachments: RecordingAttacher(),
-                         validator: SimulatorProvider.validateLoose, ringStopBudget: ringStopBudget, warmGrace: warmGrace)
+                         validator: SimulatorProvider.validateLoose, ringStopBudget: ringStopBudget, warmGrace: warmGrace,
+                         ringStopClock: ringStopClock)
     }
 
     private func expectUnavailable(_ message: String, sourceLocation: SourceLocation = #_sourceLocation,
@@ -313,12 +316,19 @@ import Testing
         defer { ring.close() }
         let worker = StubWorker(hangRingStop: true, capabilities: ["framebuffer"])
         await worker.setReply("ringStart", result: reply(ring))
-        let service = make(worker, ringStopBudget: .milliseconds(100))
+        let clock = ManualClock()
+        let service = make(worker, ringStopBudget: .milliseconds(100), ringStopClock: clock)
         _ = try await service.attach(device(), wantsRing: true, streamID: stream)
-        let clock = ContinuousClock()
-        let elapsed = try await clock.measure { try await service.detach(device()) }
-        #expect(elapsed >= .milliseconds(90))
-        #expect(elapsed < .seconds(5))
+        let detached = Atomic(false)
+        let detach = Task {
+            try await service.detach(device())
+            detached.store(true, ordering: .releasing)
+        }
+        await clock.waitForSleepers(1) // the budget runs: the hung ringStop holds the detach
+        clock.advance(by: .milliseconds(99))
+        #expect(clock.sleeperCount == 1 && !detached.load(ordering: .acquiring), "not before the budget")
+        clock.advance(by: .milliseconds(1))
+        try #require(try await untilCancelled(detach) != nil)
         #expect(await worker.stopped)
         #expect(!isLinked(ring.name))
     }

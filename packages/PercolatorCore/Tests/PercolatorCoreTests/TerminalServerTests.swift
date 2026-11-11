@@ -321,7 +321,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(2)))
     func aSlowSubscriberLosesOnlyItsOwnStream() async throws {
-        let rig = try await Rig.make(pendingLimit: 512 * 1024)
+        let rig = try await Rig.make(pendingLimit: 64 * 1024)
         let id = rig.terminal.id
         let hub = rig.f.terminals.hub
         let healthy = try await RawClient.connect(rig.socket)
@@ -334,11 +334,12 @@ private struct Rig {
         #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 2 })
 
         // `slow` reads nothing while the shell floods the terminal.
-        // In chunks the healthy client reads out before the next starts, so neither its hub backlog (512 KiB limit) nor its
+        // In chunks (~26 KB each) the healthy client reads out before the next starts, so neither its hub backlog (64 KiB limit) nor its
         // connection's frame queue (`FramedConnection.defaultFrameCapacity`, one frame per read at worst, past which the
         // client is dropped) can fill however loaded the machine is; only `slow`, which reads nothing, accumulates
-        // (~2.6 MB against a 512 KiB limit).
-        for chunk in 1 ... 100 {
+        // (~520 KB against a 64 KiB limit). 20 chunks, not 100 against 512 KiB: each is a shell round trip, and 100 of them
+        // passed the 2 min limit on a loaded machine (#461).
+        for chunk in 1 ... 20 {
             try await healthy.input("spew 400\necho MARK\(chunk)\n", stream: 2)
             let seen = await healthy.collect(stream: 2, until: "MARK\(chunk)\r\n")
             let complete = seen.text.hasSuffix("MARK\(chunk)\r\n") && seen.notices.isEmpty

@@ -186,12 +186,13 @@ public struct ProcessRunner: CommandRunning {
     /// meanwhile. The spawn itself is outside the gate: `Process` gives the child stdio only, so it needs no exclusion from
     /// descriptor setup (`SpawnGatePipeTests`).
     private static func spawn(_ process: Process, withInput: Bool) async throws -> (input: Pipe?, output: Pipe, error: Pipe) {
-        try await withCheckedThrowingContinuation { continuation in
+        let gate = SpawnGate.current
+        return try await withCheckedThrowingContinuation { continuation in
             Thread.detachNewThread {
                 continuation.resume(with: Result {
-                    let inPipe = withInput ? SpawnGate.makePipe() : nil
-                    let outPipe = SpawnGate.makePipe()
-                    let errPipe = SpawnGate.makePipe()
+                    let inPipe = withInput ? gate.makePipe() : nil
+                    let outPipe = gate.makePipe()
+                    let errPipe = gate.makePipe()
                     process.standardInput = inPipe ?? FileHandle.nullDevice
                     process.standardOutput = outPipe
                     process.standardError = errPipe

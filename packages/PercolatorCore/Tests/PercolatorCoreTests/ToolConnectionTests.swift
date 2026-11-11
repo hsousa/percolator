@@ -76,7 +76,7 @@ import PercolatorClient
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             do { _ = try await client.request(.remoteStatus) } catch { return true }
-            try? await Task.sleep(for: .milliseconds(20))
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
         }
         return false
     }

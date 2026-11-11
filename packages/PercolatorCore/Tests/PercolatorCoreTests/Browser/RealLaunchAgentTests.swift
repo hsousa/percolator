@@ -61,7 +61,7 @@ struct RealLaunchAgentTests {
     @Test func hostLaunchedByTheLaunchAgentDaemonIsItsFunctionalChildWithOnlyBenignSignatureLogAndNoBackgroundItem() async throws {
         guard let daemon = Self.prerequisite() else { return }
         // BTM before anything is loaded (opt-in: sfltool asks for an administrator's password).
-        let btmBefore = try Self.btmSnapshot()
+        let btmBefore = try await Self.btmSnapshot()
 
         try await Self.withAgent(daemon: daemon) { agent in
             let server = try await LoopbackHTTPServer.start(RealBrowserHostTests.serve)
@@ -94,7 +94,7 @@ struct RealLaunchAgentTests {
                 while !Task.isCancelled {
                     let now = agent.hostPIDs()
                     seenHostPIDs.withLock { $0.formUnion(now) }
-                    try? await Task.sleep(for: .milliseconds(100))
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
                 }
             }
             defer { sampler.cancel() }
@@ -118,17 +118,17 @@ struct RealLaunchAgentTests {
                 """)
             print("functional: tab \(tab) context \(context.withLock { $0 }.map(String.init) ?? welcomeContext.map(String.init) ?? "none")")
             try await Task.sleep(for: .seconds(2))  // helpers up, BTM/syspolicy reactions logged
-            let job = try #require(agent.fixture.job, "the LaunchAgent is not loaded")
+            let job = try #require(await agent.fixture.job(), "the LaunchAgent is not loaded")
             let daemonPID = try #require(job.pid, "launchctl print shows no pid for \(agent.fixture.target)")
             #expect(job.state == "running")
             sampler.cancel()
             let hostPIDs = seenHostPIDs.withLock { $0 }.union(agent.hostPIDs()).union([hostPID])
             let pids = Array(Set(agent.pids()).union(hostPIDs).union([daemonPID])).sorted()
 
-            Self.expectOnlyBenignSignatureErrors(agent: agent, pids: pids, daemonPID: daemonPID, hostPIDs: hostPIDs, hostPID: hostPID)
-            Self.expectNoBackgroundItemLogged(agent: agent, daemonPID: daemonPID, hostPIDs: pids.filter { $0 != daemonPID })
-            Self.expectNoBackgroundItem(before: btmBefore, label: agent.fixture.label)
-            Self.expectAttributedToTheDaemon(hostPID: hostPID, daemonPID: daemonPID)
+            await Self.expectOnlyBenignSignatureErrors(agent: agent, pids: pids, daemonPID: daemonPID, hostPIDs: hostPIDs, hostPID: hostPID)
+            await Self.expectNoBackgroundItemLogged(agent: agent, daemonPID: daemonPID, hostPIDs: pids.filter { $0 != daemonPID })
+            await Self.expectNoBackgroundItem(before: btmBefore, label: agent.fixture.label)
+            await Self.expectAttributedToTheDaemon(hostPID: hostPID, daemonPID: daemonPID)
         }
     }
 
@@ -142,19 +142,19 @@ struct RealLaunchAgentTests {
                                              arguments: ["120"])
         var pid: pid_t?
         do {
-            try fixture.bootstrap()
-            #expect(await RealBrowserHostTests.eventually(timeout: .seconds(5)) { fixture.job?.pid != nil }, "agent never ran")
-            pid = fixture.job?.pid
-            #expect(LaunchAgentFixture.listed(label, inList: try LaunchEffectsTool.run("/bin/launchctl", ["list"]).output))
+            try await fixture.bootstrap()
+            #expect(await RealBrowserHostTests.eventually(timeout: .seconds(5)) { await fixture.job()?.pid != nil }, "agent never ran")
+            pid = await fixture.job()?.pid
+            #expect(LaunchAgentFixture.listed(label, inList: try await LaunchEffectsTool.run("/bin/launchctl", ["list"]).output))
         } catch {
-            _ = try? fixture.bootout()
+            _ = try? await fixture.bootout()
             throw error
         }
-        #expect(try fixture.bootout() == true)
-        #expect(try fixture.bootout() == false, "second bootout must be a no-op")
-        #expect(!fixture.isLoaded)
+        #expect(try await fixture.bootout() == true)
+        #expect(try await fixture.bootout() == false, "second bootout must be a no-op")
+        #expect(await !fixture.isLoaded())
         #expect(!FileManager.default.fileExists(atPath: fixture.plist.path), "plist left in LaunchAgents")
-        #expect(!LaunchAgentFixture.listed(label, inList: try LaunchEffectsTool.run("/bin/launchctl", ["list"]).output))
+        #expect(!LaunchAgentFixture.listed(label, inList: try await LaunchEffectsTool.run("/bin/launchctl", ["list"]).output))
         if let pid {
             let gone = await RealBrowserHostTests.eventually(timeout: .seconds(5)) { kill(pid, 0) != 0 }
             #expect(gone, "agent process \(pid) still running after bootout")
@@ -172,13 +172,13 @@ struct RealLaunchAgentTests {
     /// `SignatureLog.benignHostBound`, no other signature error; and the host is functional (the caller's context check:
     /// a -67030 with a dead host fails there). Plus syspolicyd/amfid/taskgated/kernel lines naming this run. Covers only
     /// what the unified log shows; observed lines are printed so a CEF bump that changes them is visible.
-    static func expectOnlyBenignSignatureErrors(agent: Agent, pids: [pid_t], daemonPID: pid_t, hostPIDs: Set<pid_t>, hostPID: pid_t) {
+    static func expectOnlyBenignSignatureErrors(agent: Agent, pids: [pid_t], daemonPID: pid_t, hostPIDs: Set<pid_t>, hostPID: pid_t) async {
         let codes = [SignatureLog.benignCode, "Code Signature Invalid", "CSSMERR_TP_NOT_TRUSTED"]
         do {
             // Not vacuous: the host's LaunchServices check-in names its bundle id on every launch.
-            let seen = try UnifiedLog.entries(processes: [], pids: [hostPID], since: agent.start, grep: [hostBundleID])
+            let seen = try await UnifiedLog.entries(processes: [], pids: [hostPID], since: agent.start, grep: [hostBundleID])
             #expect(!seen.isEmpty, "unified log shows nothing of host pid \(hostPID): the signature check can't see it")
-            let own = try UnifiedLog.entries(processes: [], pids: pids, since: agent.start, grep: codes)
+            let own = try await UnifiedLog.entries(processes: [], pids: pids, since: agent.start, grep: codes)
             // The query is scoped to this run's pids (daemon + everything under its bin dir), so on a real run the
             // "foreign pid" rule can only trip for a run process outside the host scope (none exist today) or an
             // unparseable line; it is defended by the always-on `SignatureLog` unit tests, not by this run.
@@ -192,7 +192,7 @@ struct RealLaunchAgentTests {
             // Scoped to this run: its unique `pla-<id>` dir (daemon copy, host clone) or its pids. A bare
             // "percolatord"/"Percolator Browser Host" would also match another worktree's host or Percolator Dev.
             let marker = agent.root.lastPathComponent
-            let system = try UnifiedLog.entries(processes: ["syspolicyd", "amfid", "taskgated", "kernel"], pids: [],
+            let system = try await UnifiedLog.entries(processes: ["syspolicyd", "amfid", "taskgated", "kernel"], pids: [],
                                                 since: agent.start, grep: codes)
             let naming = system.filter { line in
                 line.contains(marker) || pids.contains { UnifiedLog.line(line, namesPID: $0) || line.contains("[\($0)]") }
@@ -211,8 +211,8 @@ struct RealLaunchAgentTests {
     /// printed as such; `expectNoBackgroundItemLogged` still runs. 120 s for the person to answer, then SIGTERM.
     static let btmOptIn = ProcessInfo.processInfo.environment["PERCOLATOR_REAL_LAUNCHAGENT_BTM"] == "1"
 
-    static func btmDump() throws -> [BTMSnapshot.Item]? {
-        let dump = try LaunchEffectsTool.run("/usr/bin/sfltool", ["dumpbtm"], timeout: .seconds(120))
+    static func btmDump() async throws -> [BTMSnapshot.Item]? {
+        let dump = try await LaunchEffectsTool.run("/usr/bin/sfltool", ["dumpbtm"], timeout: .seconds(120))
         guard dump.status == 0 else {
             Issue.record("sfltool dumpbtm exited \(dump.status) (15 = no answer to the auth dialog): \(dump.error.prefix(300))")
             return nil
@@ -220,7 +220,7 @@ struct RealLaunchAgentTests {
         return BTMSnapshot.items(sfltoolDump: dump.output)
     }
 
-    static func btmSnapshot() throws -> Set<String>? {
+    static func btmSnapshot() async throws -> Set<String>? {
         guard btmOptIn else {
             print("""
                 BTM item comparison SKIPPED: sfltool dumpbtm needs an administrator's authorization (password dialog); \
@@ -228,7 +228,7 @@ struct RealLaunchAgentTests {
                 """)
             return nil
         }
-        guard let items = try btmDump() else { return nil }
+        guard let items = try await btmDump() else { return nil }
         if items.isEmpty { Issue.record("sfltool dumpbtm listed no item at all: format changed, the BTM comparison sees nothing") }
         return Set(items.map(\.key))
     }
@@ -240,12 +240,12 @@ struct RealLaunchAgentTests {
     /// - the host (fails): a host/helper `pid=N` or the run's host clone path (`pla-<id>/bin/Percolator Browser Host.app`).
     /// - the host's bundle id or app name without a run marker: printed loudly, not failed (another worktree's host or
     ///   an install can log those; btm prints most ids `<private>`).
-    static func expectNoBackgroundItemLogged(agent: Agent, daemonPID: pid_t, hostPIDs: [pid_t]) {
+    static func expectNoBackgroundItemLogged(agent: Agent, daemonPID: pid_t, hostPIDs: [pid_t]) async {
         let label = agent.fixture.label
         let hostClone = agent.root.lastPathComponent + "/bin/" + BrowserHostLocation.appName
         let names = ["Percolator Browser Host", hostBundleID]
         do {
-            let entries = try UnifiedLog.entries(
+            let entries = try await UnifiedLog.entries(
                 processes: ["backgroundtaskmanagementd", "BackgroundTaskManagementAgent"], pids: [], since: agent.start,
                 grep: [label, agent.root.lastPathComponent, "pid=\(daemonPID)"] + names + hostPIDs.map { "pid=\($0)" }
                     + ["registerItem", "notification", "notice"])
@@ -266,12 +266,12 @@ struct RealLaunchAgentTests {
     }
 
     /// 2b. No Background Item beyond the test agent's own (its plist item and the developer item BTM files it under).
-    static func expectNoBackgroundItem(before: Set<String>?, label: String) {
+    static func expectNoBackgroundItem(before: Set<String>?, label: String) async {
         guard let before else {
             if btmOptIn { Issue.record("BTM comparison not done: no snapshot before the launch") }
             return
         }
-        guard let items = try? btmDump() else { return }
+        guard let items = try? await btmDump() else { return }
         let ownSeen = items.contains { [$0.identifier, $0.url ?? ""].contains { $0.contains(label) } }
         print("BTM: the test agent's own item \(ownSeen ? "is listed" : "is not listed (yet)") after the launch")
         let added = BTMSnapshot.unexplained(before: before, after: items, excusing: label)
@@ -282,11 +282,11 @@ struct RealLaunchAgentTests {
     /// the LaunchAgent's daemon responsible for it; the daemon is launchd's child and its own responsible process; the
     /// Percolator Mac app (if running) is no ancestor. `launchctl print` lists only the job's pid (no process tree): the
     /// host shows up under the agent only through `ps` parentage and responsibility.
-    static func expectAttributedToTheDaemon(hostPID: pid_t, daemonPID: pid_t) {
-        let ps = (try? LaunchEffectsTool.run("/bin/ps", ["-o", "ppid=,pid=,comm=", "-p", "\(hostPID)"]).output) ?? ""
+    static func expectAttributedToTheDaemon(hostPID: pid_t, daemonPID: pid_t) async {
+        let ps = (try? await LaunchEffectsTool.run("/bin/ps", ["-o", "ppid=,pid=,comm=", "-p", "\(hostPID)"]).output) ?? ""
         let host = ResponsibleProcess.parse(psOutput: ps).first
         #expect(host?.ppid == daemonPID, "host \(hostPID) parent is \(host.map { String($0.ppid) } ?? "unknown"), not percolatord \(daemonPID)")
-        let rows = ResponsibleProcess.snapshot()
+        let rows = await ResponsibleProcess.snapshot()
         let chain = ResponsibleProcess.ancestors(of: hostPID, in: rows)
         #expect(chain == [daemonPID, 1], "host ancestry \(chain): expected percolatord \(daemonPID) under launchd")
         let apps = RealBrowserHostTests.processes { command in
@@ -337,7 +337,7 @@ struct RealLaunchAgentTests {
         let home = root.appending(path: "home", directoryHint: .isDirectory)
         let daemonCopy = bin.appending(path: "percolatord")
         let app = bin.appending(path: BrowserHostLocation.appName, directoryHint: .isDirectory)
-        let others = LaunchAgentFixture.testLabels()
+        let others = await LaunchAgentFixture.testLabels()
         if !others.isEmpty { print("other dev.percolator.test agents loaded (not touched): \(others)") }
         var fixture: LaunchAgentFixture?
         var thrown: (any Error)?
@@ -361,7 +361,7 @@ struct RealLaunchAgentTests {
             } ?? LaunchAgentFixture(label: label, daemon: daemonCopy, home: home, launchctl: launchctl)
             fixture = made
             let agent = Agent(fixture: made, root: root, daemon: daemonCopy, app: app, home: home, start: Date())
-            try made.bootstrap()
+            try await made.bootstrap()
             try await body(agent)
         } catch {
             thrown = error
@@ -370,14 +370,14 @@ struct RealLaunchAgentTests {
         // Detached: a tripped time limit cancels the test task; the teardown must still run.
         let (bootoutError, leftovers) = await Task.detached { () -> ((any Error)?, [pid_t]) in
             var bootoutError: (any Error)?
-            do { try loaded?.bootout() } catch { bootoutError = error }
+            do { try await loaded?.bootout() } catch { bootoutError = error }
             _ = await RealBrowserHostTests.eventually(timeout: .seconds(10)) { runPIDs(bin: bin).isEmpty }
             let left = runPIDs(bin: bin)
             for pid in left { kill(pid, SIGKILL) }
             // Once more after the kills: a bootout that failed while its processes hung can succeed now.
-            if let loaded, loaded.isLoaded || FileManager.default.fileExists(atPath: loaded.plist.path) {
+            if let loaded, await loaded.isLoaded() || FileManager.default.fileExists(atPath: loaded.plist.path) {
                 do {
-                    try loaded.bootout()
+                    try await loaded.bootout()
                 } catch {
                     bootoutError = bootoutError ?? error
                 }
@@ -392,7 +392,7 @@ struct RealLaunchAgentTests {
             }
         }
         try? FileManager.default.removeItem(at: root)
-        let list = (try? LaunchEffectsTool.run("/bin/launchctl", ["list"]).output) ?? ""
+        let list = (try? await LaunchEffectsTool.run("/bin/launchctl", ["list"]).output) ?? ""
         #expect(!LaunchAgentFixture.listed(label, inList: list), "\(label) still in launchctl list")
         #expect(fixture.map { !FileManager.default.fileExists(atPath: $0.plist.path) } ?? true, "plist left in ~/Library/LaunchAgents")
         if let thrown { throw thrown }
@@ -413,7 +413,7 @@ struct RealLaunchAgentTests {
             do {
                 return try await DaemonClient.connect(socketPath: socket, clientKind: .test)
             } catch {
-                let job = agent.fixture.job
+                let job = await agent.fixture.job()
                 let exited = ran && job?.pid == nil
                 ran = ran || job?.pid != nil
                 if ContinuousClock.now >= deadline || exited {

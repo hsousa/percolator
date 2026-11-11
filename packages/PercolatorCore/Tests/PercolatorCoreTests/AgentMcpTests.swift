@@ -390,19 +390,10 @@ import Testing
 
     /// Runs `command` with `environment` as Claude would, sends `requests` (JSON-RPC lines), closes its input and returns
     /// its answers.
-    static func runServer(_ command: String, environment: [String: String], requests: [String]) throws -> [JSONValue] {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: command)
-        process.environment = environment
-        let stdin = Pipe(), stdout = Pipe()
-        process.standardInput = stdin
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        try stdin.fileHandleForWriting.write(contentsOf: Data((requests.joined(separator: "\n") + "\n").utf8))
-        try stdin.fileHandleForWriting.close()
-        let output = try stdout.fileHandleForReading.readToEnd() ?? Data()
-        process.waitUntilExit()
+    static func runServer(_ command: String, environment: [String: String], requests: [String]) async throws -> [JSONValue] {
+        // Off the cooperative pool, ended by the time limit (#461).
+        let output = try await TestProcess.run(URL(fileURLWithPath: command), environment: environment,
+                                               input: Data((requests.joined(separator: "\n") + "\n").utf8)).output
         return output.split(separator: 0x0A).compactMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0)) }
     }
 
@@ -435,7 +426,7 @@ import Testing
             let envObject = try #require(server["env"]?.objectValue)
             let environment = envObject.compactMapValues { $0.stringValue }
 
-            let answers = try Self.runServer(command, environment: environment, requests: Self.openRequests("https://example.com/"))
+            let answers = try await Self.runServer(command, environment: environment, requests: Self.openRequests("https://example.com/"))
             let result = try #require(answers.last?["result"])
             #expect(result["isError"] == .bool(false), "\(result)")
             let tabs = try #require(await f.store.session(rig.session.id)?.browserTabs)
@@ -445,7 +436,7 @@ import Testing
             // The same token presented for another session is refused there.
             var elsewhere = environment
             elsewhere[McpServerLaunch.sessionVariable] = other.id.description
-            let refused = try Self.runServer(command, environment: elsewhere, requests: Self.openRequests("https://example.org/"))
+            let refused = try await Self.runServer(command, environment: elsewhere, requests: Self.openRequests("https://example.org/"))
             #expect(refused.last?["result"]?["isError"] == .bool(true))
             #expect(await f.store.session(other.id)?.browserTabs == nil)
 

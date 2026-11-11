@@ -138,7 +138,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
                 try? FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? Data().write(to: transcript)
             }
-            for _ in 0 ..< 500 where await agents.isProcessRunning(agent) { try? await Task.sleep(for: .milliseconds(10)) }
+            _ = await waitFor { await !agents.isProcessRunning(agent) }
         }
 
         await expectAccountError(.launchFailed) {

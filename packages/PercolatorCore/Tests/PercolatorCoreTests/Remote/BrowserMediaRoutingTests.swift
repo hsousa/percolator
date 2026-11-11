@@ -151,7 +151,7 @@ import Testing
             }
             var bounded = 0
             while !answered.withLock({ $0 }), bounded < 500, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(10))
+                do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
                 bounded += 1
             }
             #expect(answered.withLock { $0 }, "the request after the start was answered while the connect was pending")

@@ -166,7 +166,7 @@ import Testing
         let drain = Task.detached { for await _ in process.output {} }
         #expect(await TerminalProbe.eventually { process.stdoutText.hasSuffix("Paste code > ") })
         try process.write(Data("abc\n".utf8))
-        #expect(await process.waitForExit() == .exited(0))
+        #expect(await untilCancelled { await process.waitForExit() } == .exited(0))
         #expect(process.stdoutText == "one\nPaste code > got abc\n")
         drain.cancel()
     }
@@ -202,7 +202,7 @@ import Testing
         try process.write(Data("hello\n".utf8))
         process.closeInput()
         #expect(await collect(process) == ["hello"])
-        #expect(await process.waitForExit() == .exited(0))
+        #expect(await untilCancelled { await process.waitForExit() } == .exited(0))
         #expect(throws: ManagedProcessError.inputClosed) { try process.write(Data("late\n".utf8)) }
     }
 
@@ -211,7 +211,7 @@ import Testing
         let process = try ManagedProcess.launch(ProcessConfiguration(
             executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], environment: [:], currentDirectory: URL(fileURLWithPath: "/")
         ))
-        #expect(await process.waitForExit() == .exited(0))
+        #expect(await untilCancelled { await process.waitForExit() } == .exited(0))
         #expect(throws: ManagedProcessError.writeFailed(errno: EPIPE)) { try process.write(Data("x\n".utf8)) }
     }
 
@@ -262,12 +262,13 @@ import Testing
             outputHighWater: 1024
         )
         // A consumer that reads one line, then is cancelled while waiting for more (as a runner's reader is when it gives up).
-        let consumer = Task { for await _ in process.output { try? await Task.sleep(for: .seconds(60)) } }
+        // `continue`, not `break`: the cancelled `next()` is what ends the stream (a `break` only drops the iterator).
+        let consumer = Task { for await _ in process.output { do { try await Task.sleep(for: .seconds(60)) } catch { continue } } }
         try await Task.sleep(for: .milliseconds(200))
         consumer.cancel()
-        await consumer.value
+        await untilCancelled(consumer)
         // Cancelling the stream dropped what was queued and unblocked the reader, which now drains the pipe; the child can finish.
-        #expect(await process.waitForExit() == .exited(0))
+        #expect(await untilCancelled { await process.waitForExit() } == .exited(0))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -345,7 +346,7 @@ import Testing
         guard case let .line(data)? = await lines.next(), let member = pid_t(String(decoding: data, as: UTF8.self)) else {
             Issue.record("expected the member pid"); return
         }
-        #expect(await process.waitForExit() == .exited(0))
+        #expect(await untilCancelled { await process.waitForExit() } == .exited(0))
         #expect(kill(member, 0) == 0)
         await process.terminate(grace: .milliseconds(300))
         #expect(try await waitUntilGone(member))
@@ -367,12 +368,12 @@ import Testing
         let process = try launch(#"trap "" TERM; echo ready; while :; do sleep 0.1; done"#)
         var lines = process.output.makeAsyncIterator()
         _ = await lines.next()
-        let started = ContinuousClock.now
-        let task = Task { await process.terminate(grace: .seconds(30)) }
+        // Cancelling skips the grace: a grace far past the time limit means a cancel that didn't skip it ends the test as a
+        // time-limit failure (no wall-clock bound to trip on a loaded machine, #461).
+        defer { process.group.signal(SIGKILL) } // a no-op once the group is gone
+        let task = Task { await process.terminate(grace: .seconds(3600)) }
         task.cancel()
-        #expect(await task.value == .signaled(SIGKILL))
-        // Cancelling skips the grace: the kill comes at once, not after 30 s.
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        #expect(await untilCancelled(task) == .signaled(SIGKILL))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -380,7 +381,7 @@ import Testing
         // 4 MiB of stderr, far past the pipe's buffer: without a reader the child would block on write forever.
         let process = try launch(#"head -c 4194304 /dev/zero | tr '\0' e >&2; echo >&2; echo END >&2; echo done"#)
         #expect(await collect(process) == ["done"])
-        #expect(await process.waitForExit() == .exited(0))
+        #expect(await untilCancelled { await process.waitForExit() } == .exited(0))
         // Only the tail is kept, and it runs to the very end of the stream.
         #expect(process.stderrText.utf8.count == ManagedProcess.stderrTailLength)
         #expect(process.stderrText.hasSuffix("eee\nEND\n"))

@@ -96,12 +96,10 @@ private final class KillRecorder: Sendable {
             })
         }
         // The group never empties on its own: it dies only once SIGKILL has been recorded.
-        let deadline = ContinuousClock.now + .seconds(60)
-        while recorder.signals.last != SIGKILL, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
-        #expect(recorder.signals.last == SIGKILL)
+        #expect(await waitFor { recorder.signals.last == SIGKILL })
         recorder.markGone()
         group.reaped(.signaled(SIGKILL))
-        #expect(await task.value == .signaled(SIGKILL))
+        #expect(await untilCancelled(task) == .signaled(SIGKILL))
         #expect(recorder.signals == [SIGHUP, SIGTERM, SIGKILL])
         #expect(order.withLock { $0 } == ["beforeKill:[\(SIGHUP), \(SIGTERM)]"])
         #expect(registry.live.isEmpty)
@@ -131,13 +129,23 @@ private struct Seen: Sendable {
         self.fd = fd
         var info = stat()
         inode = fstat(fd, &info) == 0 ? info.st_ino : 0
-        // Marks this open file description, so a number reused by a parallel test's descriptor is never mistaken for ours.
-        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+        // Marks this open file description, so a number reused by a parallel test's descriptor (even a recycled pipe
+        // inode) is never mistaken for ours. `O_APPEND` does nothing on a pipe and nothing else sets it on one;
+        // `F_SETNOSIGPIPE` was no mark: `ProcessRunner` and `ManagedProcess` set it on their stdin ends (#461).
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_APPEND)
+    }
+
+    /// As first seen with this inode, unmarked: a descriptor the scanner never touched.
+    init(recorded fd: Int32, inode: UInt64) {
+        self.fd = fd
+        self.inode = inode
     }
 
     var isClosed: Bool {
         var info = stat()
-        return fstat(fd, &info) != 0 || info.st_ino != inode || fcntl(fd, F_GETNOSIGPIPE) != 1
+        guard fstat(fd, &info) == 0, info.st_ino == inode else { return true }
+        let flags = fcntl(fd, F_GETFL)
+        return flags < 0 || flags & O_APPEND == 0
     }
 }
 
@@ -153,6 +161,20 @@ private struct Injected: Error {}
 
     static func configuration(directory: URL = root) -> ProcessConfiguration {
         ProcessConfiguration(executable: shell, arguments: ["-c", "true"], environment: [:], currentDirectory: directory)
+    }
+
+    /// Our number, closed, reused by a pipe whose (recycled) inode matches ours and that production marked as its own
+    /// (`ProcessRunner`'s and `ManagedProcess`'s stdin write ends get `F_SETNOSIGPIPE`): still closed (#461).
+    @Test func aReusedNumberOnAProductionMarkedRecycledPipeReadsAsClosed() {
+        var fds: [Int32] = [0, 0]
+        #expect(pipe(&fds) == 0)
+        defer { fds.forEach { close($0) } }
+        #expect(fcntl(fds[1], F_SETNOSIGPIPE, 1) == 0)
+        var info = stat()
+        #expect(fstat(fds[1], &info) == 0)
+        #expect(Seen(recorded: fds[1], inode: info.st_ino).isClosed)
+        // Ours (marked when first seen) is open.
+        #expect(!Seen(fds[0]).isClosed)
     }
 
     @Test func spawnFailureClosesEveryDescriptor() {
@@ -209,12 +231,12 @@ private struct Injected: Error {}
         #expect(fds.allSatisfy { $0.isClosed })
     }
 
-    /// Takes the gate on another thread and returns once it holds it; signal the result to release it.
-    private static func holdGate() -> DispatchSemaphore {
+    /// Takes `gate` on another thread and returns once it holds it; signal the result to release it.
+    private static func hold(_ gate: SpawnGate) -> DispatchSemaphore {
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
-            SpawnGate.withLock {
+            gate.withLock {
                 entered.signal()
                 release.wait()
             }
@@ -223,58 +245,60 @@ private struct Injected: Error {}
         return release
     }
 
-    /// Holds the gate on another thread, runs `operation`, and checks it could not finish before the gate was released.
-    /// `operation` must call its `started` argument right before the gated call; the 500 ms negative window opens only then,
-    /// so an operation that is slow to begin cannot pass vacuously (a gated operation never wins the race).
-    /// `saturating` > 0 first parks that many cooperative-pool tasks on the held gate, as parallel tests spawning do.
-    private func expectGated(saturating: Int = 0, _ operation: @escaping @Sendable (_ started: @Sendable () -> Void) async -> Void) async {
-        let release = Self.holdGate()
-        let blocked = (0 ..< saturating).map { _ in Task.detached { SpawnGate.withLock {} } }
+    /// Runs `operation` with a private gate held and bound as `SpawnGate.current`, waits until the operation blocks on
+    /// it (the gate's `onWait`), checks it had not finished, then releases. Private, so no other test's spawn ever waits on
+    /// it, and released as soon as the operation waits: no fixed window (#461).
+    /// `saturating` > 0 first parks that many cooperative-pool tasks on a second held gate, as parallel tests waiting on
+    /// a gate would; they hold the pool only until the operation waits.
+    private func expectGated(saturating: Int = 0, _ operation: @escaping @Sendable () async -> Void) async {
         let events = Mutex<[String]>([])
-        let finished = DispatchSemaphore(value: 0)
-        let started = DispatchSemaphore(value: 0)
-        // `operation` runs on its own thread, not the cooperative pool: while the gate is held, parallel tests reaching it
-        // (any spawn, `ProcessRunner`'s pipes) park pool threads; once all are parked a pool task never starts, the release
-        // below waits out its 60 s, and the whole test process stalls (mass time-limit failures in full-package runs).
-        // An unstructured Task keeps the test's task-locals, so #expect/Issue.record inside `operation` attribute to it.
+        let finished = Atomic(false)
+        let waiting = DispatchSemaphore(value: 0)
+        let gate = SpawnGate(onWait: { waiting.signal() })
+        let release = Self.hold(gate)
+        let blocker = SpawnGate()
+        let releaseBlocker = Self.hold(blocker)
+        let blocked = (0 ..< saturating).map { _ in Task.detached { blocker.withLock {} } }
+        // `operation` runs on its own thread, not the cooperative pool, which `saturating` may fill. An unstructured Task
+        // keeps the test's task-locals (`SpawnGate.current`, and #expect/Issue.record attribute to the test).
         let executor = ThreadTaskExecutor()
         defer { executor.shutdown() }
-        let task = Task(executorPreference: executor) {
-            await operation { started.signal() }
-            events.withLock { $0.append("operation finished") }
-            finished.signal()
+        let task = SpawnGate.$current.withValue(gate) {
+            Task(executorPreference: executor) {
+                await operation()
+                events.withLock { $0.append("operation finished") }
+                finished.store(true, ordering: .releasing)
+                waiting.signal() // an operation that never waited ends the wait now and fails below
+            }
         }
-        // The release happens on a dedicated thread, not after resuming on the cooperative pool or on a global dispatch
-        // queue: parallel tests blocked on the gate can occupy every cooperative thread, and with enough of them the
-        // global queue's worker limit is reached too, so nothing would ever run the release.
+        // Released from a dedicated thread: the cooperative pool may be full of blocked tasks until then.
         let finishedEarly = await withCheckedContinuation { continuation in
             Thread.detachNewThread {
-                if started.wait(timeout: .now() + .seconds(60)) == .timedOut {
-                    events.withLock { $0.append("never started") }
+                if waiting.wait(timeout: .now() + .seconds(30)) == .timedOut {
+                    events.withLock { $0.append("never waited") }
                 }
-                let early = finished.wait(timeout: .now() + .milliseconds(500)) == .success
+                let early = finished.load(ordering: .acquiring)
                 events.withLock { $0.append("gate released") }
                 release.signal()
+                releaseBlocker.signal()
                 continuation.resume(returning: early)
             }
         }
-        await task.value
-        for task in blocked { await task.value }
+        await untilCancelled(task)
+        for task in blocked { await untilCancelled(task) }
         #expect(!finishedEarly)
         #expect(events.withLock { $0 } == ["gate released", "operation finished"])
     }
 
     @Test func processRunnerWaitsForTheGate() async {
-        await expectGated { started in
-            started()
+        await expectGated {
             let result = try? await ProcessRunner().run(Self.truePath, arguments: [], currentDirectory: nil)
             #expect(result?.status == 0)
         }
     }
 
     @Test func managedProcessLaunchWaitsForTheGate() async {
-        await expectGated { started in
-            started()
+        await expectGated {
             guard let process = try? ManagedProcess.launch(Self.configuration(), registry: ProcessGroupRegistry()) else {
                 Issue.record("launch failed")
                 return
@@ -284,12 +308,37 @@ private struct Injected: Error {}
         }
     }
 
-    /// Every cooperative thread parked on the gate (more blocked tasks than the pool has threads) must not keep the gated
-    /// operation from starting: the gate is released only once it has, so the whole test process would stall for the
-    /// 60 s `started` timeout (seen in full-package runs: 18 pool threads in `SpawnGate.makePipe`, mass test timeouts).
+    /// The gate is read before the hop to a dispatch queue, where the task-local would read `shared`.
+    @Test func simctlRunnerWaitsForTheGate() async {
+        await expectGated {
+            var runner = ProcessSimctlRunner()
+            runner.executable = Self.truePath
+            runner.prefixArguments = []
+            #expect((try? await runner.run([])) != nil)
+        }
+    }
+
+    /// An operation that never takes the gate fails `expectGated` at once instead of passing or waiting out a window.
+    @Test func anUngatedOperationFailsTheGateCheck() async {
+        await withKnownIssue {
+            await expectGated {}
+        }
+    }
+
+    /// A private gate leaves the shared one free: a spawn under `SpawnGate.shared` goes ahead while a test holds its own.
+    @Test func aHeldPrivateGateNeverBlocksTheSharedOne() async throws {
+        let release = Self.hold(SpawnGate())
+        defer { release.signal() }
+        #expect(SpawnGate.current === SpawnGate.shared)
+        let result = try await ProcessRunner().run(Self.truePath, arguments: [], currentDirectory: nil)
+        #expect(result.status == 0)
+    }
+
+    /// Every cooperative thread parked on a gate (more blocked tasks than the pool has threads) must not keep the gated
+    /// operation from starting: the gate is released only once it waits, so the whole test process would stall (seen in
+    /// full-package runs: 18 pool threads in `SpawnGate.makePipe`, mass test timeouts).
     @Test func aGatedLaunchStartsWhileEveryPoolThreadWaitsOnTheGate() async {
-        await expectGated(saturating: 2 * ProcessInfo.processInfo.activeProcessorCount) { started in
-            started()
+        await expectGated(saturating: 2 * ProcessInfo.processInfo.activeProcessorCount) {
             guard let process = try? ManagedProcess.launch(Self.configuration(), registry: ProcessGroupRegistry()) else {
                 Issue.record("launch failed")
                 return

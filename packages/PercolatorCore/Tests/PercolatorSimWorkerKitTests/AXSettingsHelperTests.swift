@@ -527,7 +527,7 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
             if kill(pid, 0) != 0 && errno == ESRCH { return true }
-            try? await Task.sleep(for: .milliseconds(50))
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
         }
         return false
     }

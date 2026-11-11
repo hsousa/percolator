@@ -157,7 +157,7 @@ private func filesEventually(timeout: Duration = .seconds(5), _ condition: @Send
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
     }
     return await condition()
 }

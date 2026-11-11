@@ -385,7 +385,7 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         let streaming = Task {
             while !Task.isCancelled {
                 f.terminals.hub.append(Data("tick\n".utf8), to: info.id)
-                try? await Task.sleep(for: .milliseconds(10))
+                do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
             }
         }
         #expect(await TerminalProbe.eventually { flushedOffset(store, info.id) > before })

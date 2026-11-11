@@ -412,7 +412,7 @@ private final class CallCounter: Sendable {
     func wait(past previous: Int, limit: Duration = .seconds(30)) async -> Bool {
         let deadline = ContinuousClock.now + limit
         while count <= previous, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
         }
         return count > previous
     }

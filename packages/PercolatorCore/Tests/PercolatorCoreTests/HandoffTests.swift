@@ -8,7 +8,7 @@ private func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable
     // A cancelled task (time limit) sleeps no more: stop instead of spinning to the deadline.
     while ContinuousClock.now < deadline, !Task.isCancelled {
         if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
     }
     return await condition()
 }

@@ -463,7 +463,7 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.url.path).isEmpty, "nothing written")
     }
 
-    @Test func fixtureWritesThePlistItWillLoad() throws {
+    @Test func fixtureWritesThePlistItWillLoad() async throws {
         let dir = try TempDir()
         defer { dir.remove() }
         let label = LaunchAgentFixture.uniqueLabel()
@@ -480,9 +480,9 @@ import Testing
         #expect(plist["StandardErrorPath"] as? String == dir.url.appending(path: "agent-stderr.log").path)
         #expect(fixture.target == "gui/\(getuid())/\(label)")
         // Never loaded: bootout is a no-op that still removes the plist, and can repeat.
-        #expect(try fixture.bootout() == false)
+        #expect(try await fixture.bootout() == false)
         #expect(!FileManager.default.fileExists(atPath: fixture.plist.path))
-        #expect(try fixture.bootout() == false)
+        #expect(try await fixture.bootout() == false)
     }
 
     // MARK: SignatureLog
@@ -607,26 +607,34 @@ import Testing
 
     // MARK: LaunchEffectsTool
 
-    // Load-proof: lower bounds only (a full-package run took 8-10 s for a 1 s timeout); `sleep 30` exiting on its own
-    // (status 0) instead of SIGTERM means the timeout never fired, so no upper bound is needed.
+    // The timeout runs on an injected clock (#461): no wall-clock bound. `sleep 30` exiting on its own (status 0) instead
+    // of SIGTERM means the timeout never fired.
 
-    @Test func timeoutTerminatesTheTool() throws {
-        let start = ContinuousClock.now
-        let result = try LaunchEffectsTool.run("/bin/sleep", ["30"], timeout: .seconds(1))
-        let elapsed = ContinuousClock.now - start
+    @Test func timeoutTerminatesTheTool() async throws {
+        let clock = ManualClock()
+        let run = Task { try await LaunchEffectsTool.run("/bin/sleep", ["30"], timeout: .milliseconds(500), clock: clock) }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(499))
+        #expect(clock.sleeperCount == 1, "not before its time")
+        clock.advance(by: .milliseconds(1))
+        let result = try #require(try await untilCancelled(run))
         #expect(result.status == SIGTERM, "not terminated by the timeout")
-        #expect(elapsed >= .milliseconds(900), "took \(elapsed)")
     }
 
-    @Test func subSecondTimeoutKeepsItsFraction() throws {
-        let start = ContinuousClock.now
-        let result = try LaunchEffectsTool.run("/bin/sleep", ["30"], timeout: .milliseconds(500))
-        let elapsed = ContinuousClock.now - start
-        #expect(result.status == SIGTERM, "not terminated by the timeout")
-        // Whole seconds only would kill it at once (0 s).
-        #expect(elapsed >= .milliseconds(450), "took \(elapsed)")
-        let quick = try LaunchEffectsTool.run("/bin/echo", ["hi"], timeout: .seconds(3600))
-        #expect(quick.output == "hi\n" && quick.status == 0, "a tool finishing first is untouched")
+    @Test func aToolFinishingFirstIsUntouchedAndItsTimerEnds() async throws {
+        let clock = ManualClock()
+        let quick = try await LaunchEffectsTool.run("/bin/echo", ["hi"], timeout: .seconds(3600), clock: clock)
+        #expect(quick.output == "hi\n" && quick.status == 0)
+        #expect(await waitFor { clock.sleeperCount == 0 }, "the timer is cancelled once the tool is done")
+    }
+
+    /// Cancelling the caller kills the tool rather than waiting for it (the test's time limit then ends a hung tool).
+    @Test func cancellingTheCallerKillsTheTool() async throws {
+        let clock = ManualClock()
+        let run = Task { try await LaunchEffectsTool.run("/bin/sleep", ["30"], timeout: .seconds(3600), clock: clock) }
+        await clock.waitForSleepers(1) // running
+        run.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await untilCancelled(run) }
     }
 
     // MARK: withAgent teardown (scripted launchctl, no launchd job)
@@ -662,7 +670,7 @@ import Testing
         await #expect(throws: (any Error).self) {
             try await RealLaunchAgentTests.withAgent(daemon: URL(fileURLWithPath: "/bin/sleep"), app: app, launchctl: launchctl,
                                                      agentsDirectory: agents) { agent in
-                #expect(agent.fixture.isLoaded)
+                #expect(await agent.fixture.isLoaded())
                 throw BodyFailed()
             }
         }

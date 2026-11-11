@@ -195,13 +195,12 @@ extension UnixSocketHostLauncherTests {
     @Test func noMediaReplyWithinTheDeadlineThrows() async throws {
         let rig = try Rig()
         try await Self.withHost(rig) { host in
-            let started = ContinuousClock.now
             await Self.expectRefused {
                 let (media, peer) = try await Self.openMedia(host, rig: rig, timeout: .milliseconds(400), .silent)
                 peer.close()
                 await media.close()
             }
-            #expect(ContinuousClock.now - started < .seconds(4))
+            // No upper bound (#461): `openMedia` is cancellable, so a deadline that never fires fails at the time limit.
         }
         let silentAuth = try Rig()
         try await Self.withHost(silentAuth) { host in
@@ -244,10 +243,8 @@ extension UnixSocketHostLauncherTests {
             let opening = Task { try await host.connection.openMedia(timeout: .seconds(30)) }
             let peer = try await Self.answerMedia(host, rig: rig, .silent)
             defer { peer.close() }
-            let started = ContinuousClock.now
             opening.cancel()
             await #expect(throws: CancellationError.self) { _ = try await opening.value }
-            #expect(ContinuousClock.now - started < .seconds(2))
             #expect(await Self.seesEOF(peer))
         }
     }

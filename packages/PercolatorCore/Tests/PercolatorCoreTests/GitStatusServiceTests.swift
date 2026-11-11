@@ -8,7 +8,7 @@ private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
     }
     return await condition()
 }
@@ -129,14 +129,14 @@ private struct Rig {
 
     static func make(
         watching custom: (any FileWatching)? = nil, pollInterval: Duration = .seconds(30), delay: Duration = .zero,
-        maxConcurrent: Int = 2
+        maxConcurrent: Int = 2, clock: any Clock<Duration> = ContinuousClock()
     ) async throws -> Rig {
         let f = try await ManagerFixture.make()
         let watching = FakeWatching()
         let runner = RecordingRunner(delay: delay)
         let service = GitStatusService(
             store: f.store, hub: f.hub, git: Git(runner: runner), watching: custom ?? watching, debounce: .milliseconds(50),
-            pollInterval: pollInterval, maxConcurrent: maxConcurrent, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService())
+            pollInterval: pollInterval, maxConcurrent: maxConcurrent, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()), clock: clock
         )
         return Rig(f: f, watching: watching, runner: runner, service: service)
     }
@@ -252,7 +252,7 @@ private struct Rig {
         let churn = Task {
             for _ in 0..<100 {
                 rig.watching.fire()
-                try? await Task.sleep(for: .milliseconds(10))
+                do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
             }
         }
         await churn.value
@@ -276,15 +276,20 @@ private struct Rig {
     /// A quiet repo still publishes one debounce after a single change, not later.
     @Test(.timeLimit(.minutes(1)))
     func aSingleChangePublishesPromptly() async throws {
-        let rig = try await Rig.make()
+        // The debounce on a manual clock: "one debounce, not later" without a wall-clock window (#461).
+        let clock = ManualClock()
+        let rig = try await Rig.make(clock: clock)
         defer { rig.f.temp.remove() }
         let session = try await rig.f.rootSession()
         await rig.service.start()
-        #expect(await eventually { await rig.git(session.id) != nil })
-        try await Task.sleep(for: .milliseconds(200))
+        #expect(await waitFor { await rig.git(session.id) != nil })
         try GitFixture.write("hello\nmore\n", to: "README.md", in: rig.f.repo)
         rig.watching.fire()
-        #expect(await eventually(timeout: .seconds(2)) { (await rig.git(session.id)?.additions ?? 0) > 0 })
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(49))
+        #expect((await rig.git(session.id)?.additions ?? 0) == 0, "not before the debounce (\(clock.sleeperCount) sleeping)")
+        clock.advance(by: .milliseconds(1))
+        #expect(await waitFor { (await rig.git(session.id)?.additions ?? 0) > 0 })
         await rig.service.stop()
     }
 

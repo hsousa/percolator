@@ -99,7 +99,7 @@ final class TerminalProbe: Sendable {
         let deadline = ContinuousClock.now + timeout
         while !condition() {
             if ContinuousClock.now >= deadline || Task.isCancelled { return false }
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { return false }
         }
         return true
     }
@@ -109,7 +109,7 @@ final class TerminalProbe: Sendable {
         let deadline = ContinuousClock.now + timeout
         while !(await condition()) {
             if ContinuousClock.now >= deadline || Task.isCancelled { return false }
-            try? await Task.sleep(for: .milliseconds(5))
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { return false }
         }
         return true
     }

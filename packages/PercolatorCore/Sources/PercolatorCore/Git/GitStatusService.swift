@@ -43,6 +43,8 @@ actor GitStatusService {
     private let watching: any FileWatching
     private let debounce: Duration
     private let pollInterval: Duration
+    /// Times the debounce and the poll (tests inject a `ManualClock`).
+    private let clock: any Clock<Duration>
     private let configs: ProjectConfigs?
     private var watches: [SessionID: Watch] = [:]
     private var consumer: Task<Void, Never>?
@@ -55,7 +57,7 @@ actor GitStatusService {
     init(
         store: StateStore, hub: EventHub, git: Git = Git(), watching: any FileWatching = FSEventsWatching(),
         debounce: Duration = .milliseconds(500), pollInterval: Duration = .seconds(30), maxConcurrent: Int = 2,
-        configs: ProjectConfigs? = nil
+        configs: ProjectConfigs? = nil, clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.store = store
         self.hub = hub
@@ -64,6 +66,7 @@ actor GitStatusService {
         self.watching = watching
         self.debounce = debounce
         self.pollInterval = pollInterval
+        self.clock = clock
         self.configs = configs
     }
 
@@ -146,10 +149,10 @@ actor GitStatusService {
         watch.handle = handle
         if !handle.isWatching {
             Self.logger.notice("Polling git status of \(id, privacy: .public): its workspace can't be watched")
-            let interval = pollInterval
+            let interval = pollInterval, clock = clock
             watch.poll = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: interval)
+                    try? await clock.sleep(for: interval)
                     guard !Task.isCancelled else { return }
                     await self?.changed(id)
                 }
@@ -164,9 +167,9 @@ actor GitStatusService {
         guard let watch = watches[id] else { return }
         watch.dirty = true
         guard !watch.refreshing, watch.debounce == nil else { return }
-        let delay = debounce
+        let delay = debounce, clock = clock
         watch.debounce = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            try? await clock.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await self?.refreshWatched(id, viaDebounce: true)
         }
@@ -202,7 +205,7 @@ actor GitStatusService {
             guard watch.dirty, watches[id] === watch, !Task.isCancelled else { return }
             // Changes arrived during the run: wait a debounce before the next one (still `refreshing`, so further
             // changes only mark it dirty), so continuous churn runs git at most once per debounce, never back to back.
-            try? await Task.sleep(for: debounce)
+            try? await clock.sleep(for: debounce)
             guard watches[id] === watch, !Task.isCancelled else { return }
         }
     }

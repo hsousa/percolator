@@ -38,7 +38,7 @@ func simulatorStatesEventually(timeout: Duration = .seconds(5), _ condition: @Se
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
     }
     return await condition()
 }

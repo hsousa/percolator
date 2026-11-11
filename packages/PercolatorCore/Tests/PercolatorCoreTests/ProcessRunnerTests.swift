@@ -269,7 +269,7 @@ import Testing
                 URL(fileURLWithPath: "/usr/bin/pgrep"), arguments: ["-f", pattern], currentDirectory: nil
             )
             if found?.status != 0 { return true }
-            try? await Task.sleep(for: .milliseconds(100))
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
         }
         return false
     }

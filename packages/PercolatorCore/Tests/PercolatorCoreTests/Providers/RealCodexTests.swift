@@ -249,7 +249,7 @@ private final class Run: Sendable {
         let deadline = ContinuousClock.now + timeout
         while !(await condition()) {
             if ContinuousClock.now >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(100))
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
         }
         return true
     }

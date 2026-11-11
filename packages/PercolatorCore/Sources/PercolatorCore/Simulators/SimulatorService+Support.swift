@@ -72,10 +72,10 @@ extension SimulatorService {
     }
 
     /// `ringStop`, bounded by `ringStopBudget` (the send is cancelled past it).
-    static func stopRing(_ worker: any SimWorking, budget: Duration) async {
+    static func stopRing(_ worker: any SimWorking, budget: Duration, clock: any Clock<Duration>) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { _ = try? await worker.send(SimWorkerRequest(op: "ringStop", args: [:])) }
-            group.addTask { try? await Task.sleep(for: budget) }
+            group.addTask { try? await clock.sleep(for: budget) }
             await group.next()
             group.cancelAll()
         }

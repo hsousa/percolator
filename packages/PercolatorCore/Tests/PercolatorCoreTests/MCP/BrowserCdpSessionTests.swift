@@ -218,26 +218,16 @@ import PercolatorProtocol
     @Test func theExecutableReadsATabThroughTheDaemon() async throws {
         let executable = try #require(BrowserToolsTests.executable(), "percolator-mcp isn't built next to the test bundle")
         try await Self.withSetup(reply: Self.snapshotAnswer) { s in
-            let process = Process()
-            process.executableURL = executable
-            process.environment = [
-                "PERCOLATOR_MCP_SOCKET": s.rig.socket.path, "PERCOLATOR_MCP_TOKEN": s.token, "PERCOLATOR_MCP_SESSION": "\(s.rig.mine.id)",
-            ]
-            let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-            process.standardInput = stdin
-            process.standardOutput = stdout
-            process.standardError = stderr
-            try process.run()
             let requests = [
                 #"{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}"#,
                 #"{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "browser_snapshot", "arguments": {"tab": "\#(s.tab)"}}}"#,
             ]
-            try stdin.fileHandleForWriting.write(contentsOf: Data((requests.joined(separator: "\n") + "\n").utf8))
-            try stdin.fileHandleForWriting.close()
-            let output = try stdout.fileHandleForReading.readToEnd() ?? Data()
-            process.waitUntilExit()
-            #expect(process.terminationStatus == 0)
-            let lines = output.split(separator: 0x0A).map { try? JSONValue.decode(Data($0)) }
+            // Off the cooperative pool, ended by the time limit (#461).
+            let result = try await TestProcess.run(executable, environment: [
+                "PERCOLATOR_MCP_SOCKET": s.rig.socket.path, "PERCOLATOR_MCP_TOKEN": s.token, "PERCOLATOR_MCP_SESSION": "\(s.rig.mine.id)",
+            ], input: Data((requests.joined(separator: "\n") + "\n").utf8))
+            #expect(result.status == 0)
+            let lines = result.output.split(separator: 0x0A).map { try? JSONValue.decode(Data($0)) }
             let text = lines.last??["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue
             #expect(lines.last??["result"]?["isError"] == .bool(false), "\(text ?? "")")
             #expect(text == "\(BrowserPage.untrustedLine)\nPage \"Shop\" at https://example.com/\nbutton \"Pay\" [ref=e1]")

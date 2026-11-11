@@ -8,3 +8,4 @@ packages/*/Package.resolved
 /build/
 helpers/browser-host/out/
 helpers/browser-host/tests/manual/logs/
+*.profraw

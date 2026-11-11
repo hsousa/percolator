@@ -33,7 +33,7 @@ import PercolatorProtocol
     }
 
     private func waitFor(_ count: Int, in collected: Collected) async {
-        for _ in 0 ..< 500 where collected.json.count < count { try? await Task.sleep(for: .milliseconds(10)) }
+        while collected.json.count < count { do { try await Task.sleep(for: .milliseconds(10)) } catch { return } }
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -89,7 +89,7 @@ import PercolatorProtocol
         let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10), publish: { event in seen.withLock { $0.append(event) } })
         await tail.start()
         try append(#"{"type":"user","uuid":"u1","timestamp":"2026-10-19T13:38:02.226Z","message":{"role":"user","content":"hi"}}"# + "\n", to: url)
-        for _ in 0 ..< 500 where seen.withLock({ $0.isEmpty }) { try? await Task.sleep(for: .milliseconds(10)) }
+        while seen.withLock({ $0.isEmpty }) { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
         await tail.stop()
         let expected = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z"))
         #expect(seen.withLock { $0 } == [.userMessage(UserMessage(id: "u1", text: "hi", parentToolUseID: nil, sentAt: expected))])

@@ -165,7 +165,7 @@ struct RealSimulatorFPSTests {
                 await send("move", from + (to - from) * Double(step) / Double(steps))
                 deadline += period
                 if deadline < clock.now - period / 2 { deadline = clock.now }
-                try? await clock.sleep(until: deadline)
+                do { try await clock.sleep(until: deadline) } catch { break }
             }
             await send("up", to)
             downwards.toggle()

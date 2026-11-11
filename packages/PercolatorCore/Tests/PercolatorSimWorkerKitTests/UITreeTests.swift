@@ -227,7 +227,7 @@ final class CancelAwareAccessibility: AccessibilityProvider, @unchecked Sendable
         lock.withLock { running += 1; started = true }
         defer { lock.withLock { running -= 1 } }
         await withTaskCancellationHandler {
-            while !stop.cancelled { try? await Task.sleep(for: .milliseconds(2)) }
+            while !stop.cancelled { do { try await Task.sleep(for: .milliseconds(2)) } catch { break } }
         } onCancel: {
             stop.cancel()
         }
@@ -240,7 +240,7 @@ final class CancelAwareAccessibility: AccessibilityProvider, @unchecked Sendable
         let provider = CancelAwareAccessibility()
         let ops = WorkerOpTable(developerDir: "/dev", loader: { nil }).withAccessibility(provider)
         let task = Task { await ops.handle(WorkerRequest(id: 9, op: "uiTree", udid: "29538E17-8269-4C7D-8A36-EB05753DA1A2")) }
-        for _ in 0..<500 where !provider.hasStarted { try? await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<500 where !provider.hasStarted { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
         #expect(provider.hasStarted)
         task.cancel()
         let reply = await task.value

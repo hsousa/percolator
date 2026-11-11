@@ -93,6 +93,8 @@ actor SimulatorService {
     let bootStateNow: @Sendable () -> ContinuousClock.Instant
 
     private let ringStopBudgetValue: Duration
+    /// Times `ringStopBudget` (tests inject a `ManualClock`).
+    private let ringStopClock: any Clock<Duration>
 
     private let warmGraceValue: Duration
     private let graceClock: any Clock<Duration>
@@ -123,13 +125,14 @@ actor SimulatorService {
          axPendingTTL: Duration = .seconds(10), axReadClock: any Clock<Duration> = ContinuousClock(),
          warmGrace: Duration = SimulatorService.warmGrace, graceClock: any Clock<Duration> = ContinuousClock(),
          chrome: any DeviceChromeResolving = NoDeviceChrome(), frameClock: any Clock<Duration> = ContinuousClock(),
-         screenshotCache: ScreenshotCache = ScreenshotCache()) {
+         screenshotCache: ScreenshotCache = ScreenshotCache(), ringStopClock: any Clock<Duration> = ContinuousClock()) {
         self.screenshotCache = screenshotCache
         self.chrome = chrome
         self.frameClock = frameClock
         self.warmGraceValue = warmGrace
         self.graceClock = graceClock
         self.ringStopBudgetValue = ringStopBudget
+        self.ringStopClock = ringStopClock
         self.axReadBudget = axReadBudget
         self.axReadClock = axReadClock
         self.axRecheckDelay = axRecheckDelay
@@ -790,11 +793,11 @@ actor SimulatorService {
         axRechecks.removeValue(forKey: udid)?.cancel()
         clearInputSeq(udid: udid)
         inputTail[udid] = nil
-        let onDetach = onDetach, budget = ringStopBudgetValue
+        let onDetach = onDetach, budget = ringStopBudgetValue, stopClock = ringStopClock
         let settle = Task {
             await onDetach?(udid)
             guard let ring else { return }
-            await Self.stopRing(worker, budget: budget)
+            await Self.stopRing(worker, budget: budget, clock: stopClock)
             shm_unlink(ring.name)
         }
         warm[udid] = WarmEntry(token: token, settle: settle)
@@ -857,7 +860,7 @@ actor SimulatorService {
             if let ring { shm_unlink(ring.name) }
             return
         }
-        if ring != nil { await Self.stopRing(worker, budget: ringStopBudgetValue) }
+        if ring != nil { await Self.stopRing(worker, budget: ringStopBudgetValue, clock: ringStopClock) }
         await worker.stop()
         // The worker unlinks on ringStop/EOF; a wedged or SIGKILLed one can't: best effort by the recorded name.
         if let ring { shm_unlink(ring.name) }

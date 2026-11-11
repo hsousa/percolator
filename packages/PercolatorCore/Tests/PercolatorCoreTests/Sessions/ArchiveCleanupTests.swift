@@ -46,7 +46,7 @@ final class HangingCleaner: WorktreeArtifactCleaning {
     private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
         for _ in 0..<200 {
             if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(25))
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { break }
         }
         return condition()
     }

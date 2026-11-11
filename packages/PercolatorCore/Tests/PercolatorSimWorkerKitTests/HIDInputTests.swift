@@ -105,7 +105,7 @@ private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
     let end = ContinuousClock.now + .seconds(5)
     while ContinuousClock.now < end {
         if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
+        do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
     }
     return false
 }

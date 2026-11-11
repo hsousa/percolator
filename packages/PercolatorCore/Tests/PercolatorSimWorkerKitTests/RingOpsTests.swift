@@ -171,7 +171,7 @@ private final class Flag: @unchecked Sendable {
     func set() { lock.withLock { value = true } }
     /// Real-time wait (the pump is suspended meanwhile, so virtual time stands still).
     func wait() async {
-        while !isSet { try? await Task.sleep(for: .milliseconds(1)) }
+        while !isSet { do { try await Task.sleep(for: .milliseconds(1)) } catch { break } }
     }
 }
 

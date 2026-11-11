@@ -54,7 +54,7 @@ import Testing
 
     /// Spawns `perl` with its stdout on a pipe, with SIGUSR2 ignored and SIGUSR1 blocked in the caller (restored afterwards)
     /// so the reset/empty-mask behaviour is observable, and returns what the child printed.
-    private func runPerl(_ script: String, environment: [String: String]) throws -> String {
+    private func runPerl(_ script: String, environment: [String: String]) async throws -> String {
         // Everything from creating the pipe to restoring SIGUSR2 runs under `SpawnGate`, as `ManagedProcess.makePipes` does:
         // - both ends are CLOEXEC before any other gated spawn can run, so none inherits them (a leaked write end would
         //   keep this read from ever seeing EOF); the adddup2 action still gives the child its stdout.
@@ -89,23 +89,30 @@ import Testing
                 throw error
             }
         }
-        defer { close(readEnd) }
-        var data = Data()
-        var chunk = [UInt8](repeating: 0, count: 1024)
-        while true {
-            let count = read(readEnd, &chunk, chunk.count)
-            if count < 0, errno == EINTR { continue }
-            guard count > 0 else { break }
-            data.append(contentsOf: chunk[0 ..< count])
-        }
-        var status: Int32 = 0
-        while waitpid(pid, &status, 0) == -1, errno == EINTR {}
-        #expect(Termination(waitStatus: status) == .exited(0))
+        // The blocking read and the reap run off the cooperative pool and end with the test's time limit (#461, #469).
+        let data = await untilCancelled {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Data, Never>) in
+                Thread.detachNewThread {
+                    defer { close(readEnd) }
+                    var data = Data()
+                    var chunk = [UInt8](repeating: 0, count: 1024)
+                    while true {
+                        let count = read(readEnd, &chunk, chunk.count)
+                        if count < 0, errno == EINTR { continue }
+                        guard count > 0 else { break }
+                        data.append(contentsOf: chunk[0 ..< count])
+                    }
+                    continuation.resume(returning: data)
+                }
+            }
+        } ?? Data()
+        let status = await reapChild(pid)
+        #expect(status.map { Termination(waitStatus: $0) } == .exited(0))
         return String(bytes: data, encoding: .utf8) ?? ""
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func spawnedChildGetsEnvironmentDefaultSignalsAndEmptyMask() throws {
+    func spawnedChildGetsEnvironmentDefaultSignalsAndEmptyMask() async throws {
         let script = """
         $s = POSIX::SigSet->new; sigprocmask(SIG_BLOCK, undef, $s);
         print "mask=", join(",", grep { $s->ismember($_) } 1 .. 31), "\\n";
@@ -113,7 +120,7 @@ import Testing
         print "env=$ENV{PERCOLATOR_SPAWN_TEST}\\n";
         print "keys=", join(",", sort keys %ENV), "\\n";
         """
-        let output = try runPerl(script, environment: ["PERCOLATOR_SPAWN_TEST": "a=b=c"])
+        let output = try await runPerl(script, environment: ["PERCOLATOR_SPAWN_TEST": "a=b=c"])
         let lines = output.split(separator: "\n").map(String.init)
         #expect(lines.contains("mask="))
         #expect(lines.contains("sig=HUP:default,INT:default,QUIT:default,PIPE:default,ALRM:default,TERM:default,CHLD:default,USR1:default,USR2:default"))

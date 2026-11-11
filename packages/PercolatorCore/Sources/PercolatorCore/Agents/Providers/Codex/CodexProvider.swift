@@ -256,6 +256,9 @@ struct CodexProvider: AgentProvider {
     /// `historyTimeout` twice (spawn + `initialize`, then the first request) plus `historySlack` for the rest.
     var historyDeadline: Duration { historyTimeout * 2 + historySlack }
 
+    /// Times the history requests and `historyDeadline` (a seam for tests: a `ManualClock`).
+    var historyClock: any Clock<Duration> = ContinuousClock()
+
     /// The hand-off mirror polls no more often than this, whatever interval the supervisor asks for (each poll is a
     /// request to Codex, not a file read; a seam for tests).
     var mirrorMinimumInterval: Duration = .seconds(1)
@@ -276,7 +279,7 @@ struct CodexProvider: AgentProvider {
     /// be read.
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
         guard isValidConversationID(conversationID), let configuration = historyServer(context) else { return nil }
-        return await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry) { server in
+        return await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry, clock: historyClock) { server in
             await CodexHistory.rebuild(threadID: conversationID, server: server, byteBudget: byteBudget, attachmentDirectory: context.attachmentDirectory)
         }
     }
@@ -300,7 +303,7 @@ struct CodexProvider: AgentProvider {
         var cwds = [context.workspace.path]
         let resolved = context.workspace.resolvingSymlinksInPath().path
         if resolved != cwds[0] { cwds.append(resolved) }
-        return await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry) { server in
+        return await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry, clock: historyClock) { server in
             await CodexHistory.threadsCreated(since: since, cwds: cwds, excluding: excluding, server: server)
         } ?? []
     }
@@ -317,7 +320,7 @@ struct CodexProvider: AgentProvider {
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
         guard isValidConversationID(conversationID) else { return false }
         guard let configuration = historyServer(context) else { return true }
-        let gone = await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry) { server -> Bool? in
+        let gone = await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry, clock: historyClock) { server -> Bool? in
             switch await server.send(CodexWire.threadRead, params: CodexHistory.readParams(threadID: conversationID)) {
             case .success: return false
             case .failure(let failure): return failure.refused || server.hasExited

@@ -23,7 +23,7 @@ import PercolatorProtocol
         }
         publisher.cancel()
         await publisher.value
-        for _ in 0 ..< 500 where hub.subscriberCount > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { hub.subscriberCount == 0 }
         #expect(hub.subscriberCount == 0)
     }
 
@@ -47,7 +47,7 @@ import PercolatorProtocol
         }
         publisher.cancel()
         await publisher.value
-        for _ in 0 ..< 500 where hub.subscriberCount(agent) > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { hub.subscriberCount(agent) == 0 }
         #expect(hub.subscriberCount(agent) == 0)
     }
 

@@ -11,7 +11,7 @@ import Testing
     }
 
     private func waitUntil(_ condition: @Sendable () -> Bool) async {
-        for _ in 0 ..< 400 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { condition() }
     }
 
     @Test(.timeLimit(.minutes(1))) func exitsZeroAfterStop() async {

@@ -141,7 +141,7 @@ final class StalledPeer: @unchecked Sendable {
         var last = count()
         var since = clock.now
         while clock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
             let now = count()
             if now != last {
                 last = now

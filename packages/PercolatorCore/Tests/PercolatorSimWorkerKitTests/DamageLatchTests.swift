@@ -92,7 +92,7 @@ private func waitForWaiter(_ latch: DamageLatch) async throws {
         for round in 0..<200 {
             let wait = Task { try await latch.next(timeout: .microseconds(500)) }
             let fire = Task.detached {
-                try? await Task.sleep(for: .microseconds(Int64(round % 10) * 100))
+                do { try await Task.sleep(for: .microseconds(Int64(round % 10) * 100)) } catch { return }
                 latch.fire()
             }
             let woken = try await wait.value

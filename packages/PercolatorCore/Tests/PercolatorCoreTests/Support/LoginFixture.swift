@@ -64,10 +64,9 @@ final class LoginReports: Sendable {
     var onNeedsCode: @Sendable () async -> Void { { [self] in reports.withLock { $0.append(.needsCode) } } }
     var onEnd: @Sendable (AccountLoginService.End) async -> Void { { [self] end in reports.withLock { $0.append(.ended(end)) } } }
 
-    /// Polls until at least `count` reports arrived (10 s at most).
+    /// Polls until at least `count` reports arrived (the test's time limit bounds it).
     func wait(for count: Int) async -> [Report] {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while all.count < count, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = await waitFor { all.count >= count }
         return all
     }
 }

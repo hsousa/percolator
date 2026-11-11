@@ -200,7 +200,7 @@ final class MediaInbox: Sendable {
             }
             for _ in 0..<500 where !Task.isCancelled {
                 if done.withLock({ $0 }) { return true }
-                try? await Task.sleep(for: .milliseconds(10))
+                do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
             }
             return done.withLock { $0 }
         }

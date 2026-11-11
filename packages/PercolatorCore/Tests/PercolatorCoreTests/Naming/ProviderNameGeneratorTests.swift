@@ -88,10 +88,9 @@ import Testing
         }
     }
 
-    /// Waits (bounded) until `pid` no longer exists: a SIGTERMed grandchild is reaped by launchd, not by us.
+    /// Waits until `pid` no longer exists (the test's time limit bounds it): a SIGTERMed grandchild is reaped by launchd, not by us.
     static func expectGone(_ pid: pid_t) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while kill(pid, 0) == 0, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = await waitFor { kill(pid, 0) != 0 }
         #expect(kill(pid, 0) == -1 && errno == ESRCH, "pid \(pid) still exists")
     }
 

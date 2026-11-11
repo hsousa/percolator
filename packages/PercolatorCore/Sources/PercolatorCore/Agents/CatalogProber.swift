@@ -39,6 +39,8 @@ actor CatalogProber {
     private let now: @Sendable () -> Date
     /// Between usage-only re-probes after the startup pass; nil = none (Claude has no no-turn usage source, #295).
     private let usageRefreshInterval: Duration?
+    /// Paces the refresh loop (tests inject a `ManualClock`).
+    private let clock: any Clock<Duration>
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var stopped = false
 
@@ -47,7 +49,8 @@ actor CatalogProber {
         registry: ProcessGroupRegistry,
         accounts: AccountStore, hostCache: any HostCaching,
         config: @escaping @Sendable () -> ResolvedConfig, environment: @escaping @Sendable () async -> [String: String],
-        home: URL, now: @escaping @Sendable () -> Date = { Date() }, usageRefreshInterval: Duration? = nil
+        home: URL, now: @escaping @Sendable () -> Date = { Date() }, usageRefreshInterval: Duration? = nil,
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.enabled = enabled
         self.provider = provider
@@ -61,6 +64,7 @@ actor CatalogProber {
         self.home = home
         self.now = now
         self.usageRefreshInterval = usageRefreshInterval
+        self.clock = clock
     }
 
     /// A prober with this one's settings (switch, timeout, registry, accounts, cache, config, environment, home) for
@@ -68,7 +72,7 @@ actor CatalogProber {
     nonisolated func sibling(probing provider: any AgentProvider, scope: Scope, usageRefreshInterval: Duration? = nil) -> CatalogProber {
         CatalogProber(
             enabled: enabled, provider: provider, scope: scope, timeout: timeout, registry: registry, accounts: accounts, hostCache: hostCache,
-            config: config, environment: environment, home: home, now: now, usageRefreshInterval: usageRefreshInterval
+            config: config, environment: environment, home: home, now: now, usageRefreshInterval: usageRefreshInterval, clock: clock
         )
     }
 
@@ -85,7 +89,7 @@ actor CatalogProber {
     private func refreshUsageRepeatedly() async {
         guard let interval = usageRefreshInterval else { return }
         while !Task.isCancelled {
-            do { try await Task.sleep(for: interval) } catch { return }
+            do { try await clock.sleep(for: interval) } catch { return }
             if Task.isCancelled { return }
             await refreshUsageNow()
         }

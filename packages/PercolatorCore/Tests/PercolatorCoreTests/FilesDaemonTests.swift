@@ -79,7 +79,7 @@ import PercolatorClient
         let writer = Task {
             for attempt in 0 ..< 200 where !Task.isCancelled {
                 try? "x\(attempt)".write(to: target, atomically: false, encoding: .utf8)
-                try? await Task.sleep(for: .milliseconds(100))
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
             }
         }
         defer { writer.cancel() }

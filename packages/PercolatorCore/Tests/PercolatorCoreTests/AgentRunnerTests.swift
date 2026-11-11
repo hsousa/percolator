@@ -243,15 +243,16 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func stopReturnsPromptlyWhenADescendantEscapedTheGroupAndHoldsStdout() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#holder 40", "#hang"])
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#holder 600", "#hang"])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("go")
         let holder = try await f.fake.waitForHolder()
         defer { kill(holder, SIGKILL) }
 
-        let started = ContinuousClock.now
-        await f.runner.stop()
-        #expect(ContinuousClock.now - started < .seconds(8))
+        // The holder outlives the test's time limit, so only the bounded drain can end `stop` in time: no wall-clock bound
+        // to trip on a loaded machine (#461); a regression is a time-limit failure, not a hang.
+        let runner = f.runner
+        #expect(await untilCancelled { await runner.stop() } != nil, "stop waited on the escaped holder")
         #expect(await updates.collect { $0 == .exited(nil) }.last == .exited(nil))
         #expect(await !f.runner.isProcessRunning)
         #expect(kill(holder, 0) == 0, "the escaped holder is still alive, so only the bounded drain ended the reader")

@@ -87,10 +87,11 @@ struct ProcessSimctlRunner: SimctlRunning {
         let state = RunState(process)
         let seconds = Double(deadline.components.seconds) + Double(deadline.components.attoseconds) / 1e18
         let limit = outputLimit
+        let gate = SpawnGate.current // read before the queue hop: task-locals stay on this task
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global().async {
-                    continuation.resume(with: Result { try Self.runBlocking(process, state: state, deadline: seconds, limit: limit) })
+                    continuation.resume(with: Result { try Self.runBlocking(process, state: state, deadline: seconds, limit: limit, gate: gate) })
                 }
             }
         } onCancel: {
@@ -100,8 +101,8 @@ struct ProcessSimctlRunner: SimctlRunning {
 
     private static let killQueue = DispatchQueue(label: "percolator.simctl.deadline", qos: .userInitiated)
 
-    private static func runBlocking(_ process: Process, state: RunState, deadline: Double, limit: Int) throws -> Data {
-        let out = SpawnGate.makePipe(), err = SpawnGate.makePipe()
+    private static func runBlocking(_ process: Process, state: RunState, deadline: Double, limit: Int, gate: SpawnGate) throws -> Data {
+        let out = gate.makePipe(), err = gate.makePipe()
         process.standardOutput = out
         process.standardError = err
         process.standardInput = FileHandle.nullDevice

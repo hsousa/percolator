@@ -326,29 +326,20 @@ import PercolatorProtocol
 /// `FakeClaude`'s control-reply directives.
 @Suite(.timeLimit(.minutes(1))) struct FakeClaudeControlTests {
     /// Runs the fake with `steps`, writes `input` lines to its stdin, and returns its stdout lines.
-    private func run(_ steps: [String], input: [String]) throws -> (stdout: [String], fake: FakeClaude) {
-        let temp = FileManager.default.temporaryDirectory.appending(path: "fake-control-\(UUID().uuidString.prefix(6))", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-        let fake = try FakeClaude.make(in: temp)
+    private func run(_ steps: [String], input: [String]) async throws -> (stdout: [String], fake: FakeClaude) {
+        // Under the run root (`TempDir`): `scripts/test.sh` removes it afterwards.
+        let temp = try TempDir()
+        let fake = try FakeClaude.make(in: temp.url)
         try fake.enqueue(steps)
-        let process = Process()
-        process.executableURL = fake.executable
-        process.environment = fake.environment
-        let stdin = Pipe(), stdout = Pipe()
-        process.standardInput = stdin
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        stdin.fileHandleForWriting.write(Data((input.joined(separator: "\n") + "\n").utf8))
-        try stdin.fileHandleForWriting.close()
-        let output = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        return (output.split(separator: "\n").map(String.init), fake)
+        // Off the cooperative pool, ended by the time limit (#461).
+        let result = try await TestProcess.run(fake.executable, environment: fake.environment,
+                                               input: Data((input.joined(separator: "\n") + "\n").utf8))
+        return (result.text.split(separator: "\n").map(String.init), fake)
     }
 
-    @Test func controlAnswersARequestWithTheSameID() throws {
+    @Test func controlAnswersARequestWithTheSameID() async throws {
         let request = String(decoding: ClaudeAdapter.setPermissionMode("plan", requestID: "req-42").dropLast(), as: UTF8.self)
-        let (stdout, fake) = try run([#"#control {"mode":"plan"}"#], input: [request])
+        let (stdout, fake) = try await run([#"#control {"mode":"plan"}"#], input: [request])
         defer { try? FileManager.default.removeItem(at: fake.directory.deletingLastPathComponent()) }
         try #require(stdout.count == 1)
         var adapter = ClaudeAdapter()
@@ -356,12 +347,12 @@ import PercolatorProtocol
         #expect(fake.stdinLines() == [request])
     }
 
-    @Test func controlErrorAndSilentAndTheHelpers() throws {
+    @Test func controlErrorAndSilentAndTheHelpers() async throws {
         let first = String(decoding: ClaudeAdapter.getSettings(requestID: "a1").dropLast(), as: UTF8.self)
         let second = String(decoding: ClaudeAdapter.setEffort("high", requestID: "a2").dropLast(), as: UTF8.self)
         let third = String(decoding: ClaudeAdapter.initialize(requestID: "a3").dropLast(), as: UTF8.self)
         let models = [ModelInfo(value: "opus", resolvedModel: "claude-opus-5", displayName: "Opus", effortLevels: ["low"])]
-        let (stdout, fake) = try run([
+        let (stdout, fake) = try await run([
             "#control-error Unsupported control request subtype: set_effort",
             "#control-silent",
             "#control " + FakeLine.initializeResponse(models: models, mode: "plan"),

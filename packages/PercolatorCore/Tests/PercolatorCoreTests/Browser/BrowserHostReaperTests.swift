@@ -164,12 +164,12 @@ struct BrowserHostReaperTests {
         var pid: pid_t = 0
         let argv: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("30"), nil]
         defer { argv.forEach { free($0) } }
-        #expect(posix_spawn(&pid, "/bin/sleep", nil, nil, argv, environ) == 0)
-        defer {
-            kill(pid, SIGKILL)
-            var status: Int32 = 0
-            waitpid(pid, &status, 0)
-        }
+        try #require(posix_spawn(&pid, "/bin/sleep", nil, nil, argv, environ) == 0)
+        let child = pid
+        // Killed on every path (only while unreaped: a reaped pid may be reused); reaped below, not by a blocking
+        // `waitpid` in a defer, which the time limit can't end (#469).
+        var killed = false
+        defer { if !killed { kill(child, SIGKILL) } }
         #expect(getpgid(pid) == getpgrp())
         let start = try #require(ProcessGroupLedger.processStartTime(pid))
         let file = temp.url.appending(path: BrowserHostReaper.fileName)
@@ -177,6 +177,10 @@ struct BrowserHostReaperTests {
         #expect(await BrowserHostReaper.reap(pidFile: file, grace: .milliseconds(100)) == nil)
         #expect(UnixSocketHostLauncherTests.alive(pid))
         #expect(!Self.exists(file))
+        kill(child, SIGKILL)
+        killed = true
+        let status = await reapChild(child)
+        #expect(status.map { Termination(waitStatus: $0) } == .signaled(SIGKILL))
     }
 
     /// A symlink in the record's place is not followed (the link goes, its target stays), nor is an oversize file read.

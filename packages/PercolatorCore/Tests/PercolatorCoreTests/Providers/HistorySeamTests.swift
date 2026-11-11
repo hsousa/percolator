@@ -47,7 +47,7 @@ private actor MirrorGate {
     }
 
     func waitUntilEntered(_ count: Int) async {
-        while waiting.count < count { try? await Task.sleep(for: .milliseconds(5)) }
+        while waiting.count < count { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
     }
 
     func releaseAll() {

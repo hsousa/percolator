@@ -111,7 +111,7 @@ func slotEventually(timeout: Duration = TestTiming.prompt, _ condition: @Sendabl
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
     }
     return await condition()
 }
@@ -121,7 +121,7 @@ func slotEventually(timeout: Duration = TestTiming.prompt, _ condition: @Sendabl
 func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> Bool {
     let deadline = ContinuousClock.now + timeout
     while process.isRunning, ContinuousClock.now < deadline {
-        try? await Task.sleep(for: .milliseconds(20))
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
     }
     return !process.isRunning
 }

@@ -53,10 +53,9 @@ actor StubGenerator: NameGenerating {
         waiter = nil
     }
 
-    /// Waits (bounded) until `generate` has been called `count` times.
+    /// Waits until `generate` has been called `count` times (the test's time limit bounds it).
     func waitForCalls(_ count: Int = 1) async {
-        let deadline = ContinuousClock.now + TestTiming.prompt
-        while calls.count < count, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        while calls.count < count { do { try await Task.sleep(for: .milliseconds(10)) } catch { return } }
     }
 }
 
@@ -513,10 +512,7 @@ actor AttemptLog {
         _ = try await f.store.updateSession(created.id) { $0.namePending = true }
 
         await namer.start(session: created.id, prompt: "fix", match: nil, renameBranch: false)
-        let deadline = ContinuousClock.now + TestTiming.prompt
-        while !FileManager.default.fileExists(atPath: childFile.path), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        _ = await waitFor { FileManager.default.fileExists(atPath: childFile.path) }
         let pid = try #require(pid_t(try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         let child = try #require(pid_t(try String(contentsOf: childFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
 

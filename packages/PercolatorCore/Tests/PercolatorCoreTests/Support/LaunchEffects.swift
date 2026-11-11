@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Synchronization
+@testable import PercolatorCore
 
 // Pure probes for the browser host's launch-time effects (#339): network destinations in a Chromium net log, the
 // frontmost app (`lsappinfo`), unified log entries (`log show`), the host's Info.plist keys. Used by `RealBrowserHostLaunchTests` (opt-in);
@@ -191,9 +192,9 @@ enum NetLogScan {
 
 /// The frontmost app, from LaunchServices (`lsappinfo`).
 enum FrontmostProbe {
-    static func frontmostBundleID() -> String? {
-        guard let asn = parseASN(run(["front"])) else { return nil }
-        return parseBundleID(run(["info", "-only", "bundleid", asn]))
+    static func frontmostBundleID() async -> String? {
+        guard let asn = parseASN(await run(["front"])) else { return nil }
+        return parseBundleID(await run(["info", "-only", "bundleid", asn]))
     }
 
     /// `lsappinfo front`: `ASN:0x0-0x12012:` (first line).
@@ -214,18 +215,18 @@ enum FrontmostProbe {
     }
 
     /// Samples `provider` every `every` until `done` (checked after each sample); every distinct id seen.
-    static func poll(every: Duration, provider: @Sendable () -> String? = { frontmostBundleID() },
+    static func poll(every: Duration, provider: @Sendable () async -> String? = { await frontmostBundleID() },
                      until done: () async -> Bool) async -> Set<String> {
         var seen: Set<String> = []
         while true {
-            if let id = provider() { seen.insert(id) }
+            if let id = await provider() { seen.insert(id) }
             if await done() { return seen }
-            try? await Task.sleep(for: every)
+            do { try await Task.sleep(for: every) } catch { return seen }
         }
     }
 
-    private static func run(_ arguments: [String]) -> String {
-        (try? LaunchEffectsTool.run("/usr/bin/lsappinfo", arguments).output) ?? ""
+    private static func run(_ arguments: [String]) async -> String {
+        (try? await LaunchEffectsTool.run("/usr/bin/lsappinfo", arguments).output) ?? ""
     }
 }
 
@@ -252,13 +253,13 @@ enum UnifiedLog {
     }
 
     /// Entries (info + debug included) since `since` (1 s earlier: `--start` takes whole seconds) matching the predicate.
-    static func entries(processes: [String], pids: [pid_t], since: Date, grep: [String]) throws -> [String] {
+    static func entries(processes: [String], pids: [pid_t], since: Date, grep: [String]) async throws -> [String] {
         precondition(!processes.isEmpty || !pids.isEmpty, "a log query needs a process or pids")
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         let start = formatter.string(from: since.addingTimeInterval(-1))
-        let result = try LaunchEffectsTool.run("/usr/bin/log", ["show", "--start", start, "--info", "--debug", "--style", "compact",
+        let result = try await LaunchEffectsTool.run("/usr/bin/log", ["show", "--start", start, "--info", "--debug", "--style", "compact",
                                                                 "--predicate", predicate(processes: processes, pids: pids, grep: grep)])
         guard result.status == 0 else {
             throw Failed(description: "log show exited \(result.status): \(result.error.prefix(500))")
@@ -338,36 +339,17 @@ enum LaunchPlist {
 }
 
 enum LaunchEffectsTool {
-    /// Runs `tool` to completion; stdout, stderr (read concurrently: no pipe deadlock) and the exit status.
-    /// `timeout`: SIGTERM after that long (status then 15), for tools that may wait on a person (an auth dialog).
-    static func run(_ tool: String, _ arguments: [String], timeout: Duration? = nil) throws -> (output: String, error: String, status: Int32) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        let out = Pipe()
-        let err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        try process.run()
-        let deadline = timeout.map { limit in
-            let item = DispatchWorkItem { [process] in if process.isRunning { process.terminate() } }
-            let (seconds, attoseconds) = limit.components
-            let nanoseconds = max(0, Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000))
-            DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: item)
-            return item
+    /// Runs `tool` to completion (`TestProcess.run`: off the cooperative pool, cancellable); stdout, stderr and the exit
+    /// status. `timeout` (on `clock`), for tools that may wait on a person (an auth dialog): the tool is killed and the
+    /// status reads SIGTERM (15), output empty.
+    static func run(_ tool: String, _ arguments: [String], timeout: Duration? = nil,
+                    clock: any Clock<Duration> = ContinuousClock()) async throws -> (output: String, error: String, status: Int32) {
+        do {
+            let result = try await TestProcess.run(URL(fileURLWithPath: tool), arguments, timeout: timeout, clock: clock)
+            return (result.text, result.errorText, result.status)
+        } catch is CommandTimedOut {
+            return ("", "timed out", SIGTERM)
         }
-        defer { deadline?.cancel() }
-        let errorData = Mutex(Data())
-        let group = DispatchGroup()
-        DispatchQueue.global().async(group: group) {
-            let data = err.fileHandleForReading.readDataToEndOfFile()
-            errorData.withLock { $0 = data }
-        }
-        let output = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        group.wait()
-        return (String(decoding: output, as: UTF8.self), String(decoding: errorData.withLock { $0 }, as: UTF8.self),
-                process.terminationStatus)
     }
 }
 
@@ -474,8 +456,8 @@ enum ResponsibleProcess {
     }
 
     /// Every process now (`ps -axo ppid=,pid=,comm=`).
-    static func snapshot() -> [Row] {
-        parse(psOutput: (try? LaunchEffectsTool.run("/bin/ps", ["-axo", "ppid=,pid=,comm="]).output) ?? "")
+    static func snapshot() async -> [Row] {
+        parse(psOutput: (try? await LaunchEffectsTool.run("/bin/ps", ["-axo", "ppid=,pid=,comm="]).output) ?? "")
     }
 
     /// The process the system holds responsible for `pid` (TCC prompts, BTM attribution): libsystem's
@@ -555,8 +537,8 @@ final class LaunchAgentFixture: Sendable {
     var target: String { "\(domain)/\(label)" }
 
     /// `launchctl bootstrap gui/<uid> <plist>`.
-    func bootstrap() throws {
-        let result = try LaunchEffectsTool.run(launchctl, ["bootstrap", domain, plist.path])
+    func bootstrap() async throws {
+        let result = try await LaunchEffectsTool.run(launchctl, ["bootstrap", domain, plist.path])
         guard result.status == 0 else {
             throw Failed(description: "launchctl bootstrap \(domain) \(plist.path) exited \(result.status): \(result.error)")
         }
@@ -565,12 +547,12 @@ final class LaunchAgentFixture: Sendable {
     /// `launchctl bootout gui/<uid>/<label>` when loaded, then the plist removed. Safe to repeat; throws only when the
     /// job is still loaded afterwards. Returns whether a loaded job was booted out.
     @discardableResult
-    func bootout() throws -> Bool {
-        let wasLoaded = isLoaded
+    func bootout() async throws -> Bool {
+        let wasLoaded = await isLoaded()
         var failure: String?
         if wasLoaded {
-            let result = try LaunchEffectsTool.run(launchctl, ["bootout", target])
-            if result.status != 0, isLoaded { failure = "launchctl bootout \(target) exited \(result.status): \(result.error)" }
+            let result = try await LaunchEffectsTool.run(launchctl, ["bootout", target])
+            if result.status != 0, await isLoaded() { failure = "launchctl bootout \(target) exited \(result.status): \(result.error)" }
         }
         try? FileManager.default.removeItem(at: plist)
         if let failure { throw Failed(description: failure) }
@@ -578,15 +560,15 @@ final class LaunchAgentFixture: Sendable {
     }
 
     /// `launchctl print gui/<uid>/<label>` (status non-zero = not loaded).
-    func printInfo() -> (output: String, status: Int32) {
-        guard let result = try? LaunchEffectsTool.run(launchctl, ["print", target]) else { return ("", -1) }
+    func printInfo() async -> (output: String, status: Int32) {
+        guard let result = try? await LaunchEffectsTool.run(launchctl, ["print", target]) else { return ("", -1) }
         return (result.output, result.status)
     }
 
-    var isLoaded: Bool { printInfo().status == 0 }
+    func isLoaded() async -> Bool { await printInfo().status == 0 }
 
-    var job: Job? {
-        let info = printInfo()
+    func job() async -> Job? {
+        let info = await printInfo()
         return info.status == 0 ? Self.job(fromPrint: info.output) : nil
     }
 
@@ -616,8 +598,8 @@ final class LaunchAgentFixture: Sendable {
     }
 
     /// Every `dev.percolator.test.*` label `launchctl list` shows (leftovers of any run of these tests).
-    static func testLabels() -> [String] {
-        let output = (try? LaunchEffectsTool.run("/bin/launchctl", ["list"]).output) ?? ""
+    static func testLabels() async -> [String] {
+        let output = (try? await LaunchEffectsTool.run("/bin/launchctl", ["list"]).output) ?? ""
         return output.split(whereSeparator: \.isNewline).compactMap { $0.split(separator: "\t").last.map(String.init) }
             .filter { $0.hasPrefix("dev.percolator.test.") }
     }

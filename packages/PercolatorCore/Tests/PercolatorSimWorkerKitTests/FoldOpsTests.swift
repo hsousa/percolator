@@ -203,7 +203,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let poses = FakePoses(cover: .landscapeLeft)
         let ops = table(ScriptedScreens(), poses: poses)   // cover lit, its own uiOrientation portrait
         _ = await ops.handle(udidRequest(1, "foldStatus"))
-        for _ in 0..<200 where ops.fold.snapshot.coverPose == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<200 where ops.fold.snapshot.coverPose == nil { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
         #expect(ops.fold.snapshot.coverPose == .landscapeLeft)
         #expect(await ops.handle(udidRequest(2, "foldStatus")).result?["degrees"] == "270")
     }
@@ -213,7 +213,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let poses = FakePoses(cover: .portrait)
         let ops = table(ScriptedScreens(), poses: poses)
         _ = await ops.handle(udidRequest(1, "foldStatus"))
-        for _ in 0..<200 where poses.reads == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<200 where poses.reads == 0 { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
         let before = poses.reads
         await ops.fold.afterRotate?()
         #expect(poses.reads == before)
@@ -225,7 +225,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let provider = ScriptedScreens(swapAfter: 0, orientations: [1: .portrait])
         let ops = table(provider, poses: poses)
         _ = await ops.handle(udidRequest(1, "foldStatus"))   // the look starts a background pose read for the inner screen too
-        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
         #expect(ops.fold.snapshot.innerPose == .landscapeRight)
         #expect(FoldState.shown(ops.fold.snapshot, tracked: .portrait) == .landscapeRight)
     }
@@ -235,7 +235,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let provider = ScriptedScreens(swapAfter: 0, orientations: [1: .portrait, 3: .landscapeRight])
         let ops = table(provider, poses: poses)
         _ = await ops.handle(udidRequest(1, "foldStatus"))
-        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
         #expect(ops.fold.snapshot.innerPose == .landscapeLeft)   // the read landed, so the next check is not vacuous
         #expect(FoldState.shown(ops.fold.snapshot, tracked: .portrait) == .landscapeRight)
     }

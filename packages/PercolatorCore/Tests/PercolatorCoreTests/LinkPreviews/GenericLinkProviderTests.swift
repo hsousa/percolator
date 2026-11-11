@@ -481,7 +481,7 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     static func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
         for _ in 0..<2000 {
             if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
         }
         return condition()
     }

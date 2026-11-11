@@ -502,14 +502,12 @@ private final class Counter: Sendable {
         #expect(await TerminalProbe.eventually { fds.allSatisfy { $0.isClosed } })
     }
 
-    /// A stand-in helper: a shell script given the real helper's argv (`$1` is the status descriptor). Written under
-    /// `SpawnGate`: a spawn running while the script is still open for writing inherits that descriptor, and executing the
-    /// script then fails with ETXTBSY. Blocks on the gate, so call it from a dedicated thread.
+    /// A stand-in helper: a shell script given the real helper's argv (`$1` is the status descriptor). Needs no
+    /// `SpawnGate` (#461): `FakeExecutable` writes through an `O_CLOEXEC` descriptor and closes it before linking, so no
+    /// concurrent spawn can inherit a writable descriptor (ETXTBSY).
     private static func fakeHelper(_ body: String, in temp: TempDir) throws -> URL {
         let url = temp.url.appending(path: "fake-pty-helper")
-        try SpawnGate.withLock {
-            try FakeExecutable.install("#!/bin/sh\n\(body)\n", at: url)
-        }
+        try FakeExecutable.install("#!/bin/sh\n\(body)\n", at: url)
         return url
     }
 

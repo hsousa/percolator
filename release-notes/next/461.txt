@@ -1,0 +1,1 @@
+INTERNAL: Core tests no longer stall the test process: waits end with the test's time limit, blocking work moved off the shared pool, timers on injected clocks, and a guard test keeps it that way. (#461, #467, #469)

@@ -66,6 +66,8 @@ struct SessionsSidebar: View {
                     .controlSize(.large)
                     .accessibilityIdentifier("sessions.pair")
             }
+            // A container of its own: the id would otherwise replace the Pair button's.
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("sessions.empty")
         } else {
             // Placeholder until the sessions list (#434): one row per host.
@@ -96,6 +98,7 @@ struct HostRow: View {
             Image(systemName: "desktopcomputer")
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("sessions.host")
     }
 
     @ViewBuilder private var status: some View {

@@ -1,0 +1,221 @@
+import Foundation
+import Network
+@testable import PercolatorUIHarnessKit
+import Testing
+
+/// Records what the routes asked for; answers from its script.
+private actor FakeFixtures: FixtureProvider {
+    var started: [FixtureSpec] = []
+    var stopped: [String] = []
+    var failure: (any Error)?
+    var known: Set<String> = ["f1"]
+
+    func fail(with error: any Error) { failure = error }
+
+    func start(_ spec: FixtureSpec) async throws -> FixtureInfo {
+        started.append(spec)
+        if let failure { throw failure }
+        return FixtureInfo(
+            id: "f1", link: "percolator-dev://pair?x", hostID: "ui-f1", project: spec.project,
+            sessions: [.init(id: "ui-f1:s1", name: spec.project)], remotePort: 4242)
+    }
+
+    func stop(_ id: String) async -> Bool {
+        stopped.append(id)
+        return known.remove(id) != nil
+    }
+}
+
+private struct Boom: Error, CustomStringConvertible {
+    var description: String { "the daemon exploded" }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct HarnessRouterTests {
+    private func error(_ response: HarnessResponse) -> String? {
+        (try? JSONDecoder().decode([String: String].self, from: response.body))?["error"]
+    }
+
+    @Test func healthAnswers() async {
+        let response = await HarnessRouter(fixtures: FakeFixtures()).handle(HarnessRequest(method: "GET", path: "/health"))
+        #expect(response.status == 200)
+    }
+
+    @Test func postStartsTheSpecAndReturnsItsInfo() async throws {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"project":"app","sessions":["main","feature"]}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        let info = try JSONDecoder().decode(FixtureInfo.self, from: response.body)
+        #expect(info.id == "f1" && info.project == "app" && info.remotePort == 4242)
+        #expect(await fixtures.started == [FixtureSpec(project: "app", sessions: ["main", "feature"])])
+    }
+
+    @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        _ = await router.handle(HarnessRequest(method: "POST", path: "/daemons"))
+        _ = await router.handle(HarnessRequest(method: "POST", path: "/daemons?x=1", body: Data("{}".utf8)))
+        #expect(await fixtures.started == [FixtureSpec(), FixtureSpec()])
+    }
+
+    @Test(arguments: [
+        #"{"project":"../etc"}"#, #"{"project":""}"#, #"{"sessions":[]}"#, #"{"sessions":["a","a"]}"#,
+        #"{"sessions":["a b"]}"#, #"{"sessions":["-x"]}"#, #"{"project":7}"#, "not json",
+        #"{"sessions":["a","b","c","d","e","f","g","h","i"]}"#,
+    ])
+    func badSpecsAreRefusedWithoutStarting(body: String) async {
+        let fixtures = FakeFixtures()
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: Data(body.utf8)))
+        #expect(response.status == 400)
+        #expect(error(response) != nil)
+        #expect(await fixtures.started.isEmpty)
+    }
+
+    @Test func aFailedStartIs500WithTheReason() async {
+        let fixtures = FakeFixtures()
+        await fixtures.fail(with: Boom())
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons"))
+        #expect(response.status == 500)
+        #expect(error(response) == "the daemon exploded")
+    }
+
+    @Test func deleteStopsAKnownFixtureOnce() async {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "DELETE", path: "/daemons/f1")).status == 204)
+        #expect(await router.handle(HarnessRequest(method: "DELETE", path: "/daemons/f1")).status == 404)
+        #expect(await fixtures.stopped == ["f1", "f1"])
+    }
+
+    @Test(arguments: [("GET", "/daemons", 405), ("PUT", "/daemons/f1", 405), ("POST", "/health", 405), ("GET", "/nope", 404),
+                      ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404)])
+    func otherRoutesAreRefused(method: String, path: String, status: Int) async {
+        let fixtures = FakeFixtures()
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: method, path: path))
+        #expect(response.status == status)
+        #expect(await fixtures.started.isEmpty)
+        #expect(await fixtures.stopped.isEmpty)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct HarnessCommandTests {
+    @Test func parsesEveryFlag() throws {
+        let command = try HarnessCommand(arguments: ["--daemon", "/bin/d", "--port-file", "/tmp/p", "--home-root", "/tmp/r", "--port", "80"])
+        #expect(command.daemon.path == "/bin/d" && command.portFile.path == "/tmp/p" && command.homeRoot.path == "/tmp/r" && command.port == 80)
+    }
+
+    @Test func homeRootAndPortDefault() throws {
+        let command = try HarnessCommand(arguments: ["--port-file", "/tmp/p", "--daemon", "/bin/d"])
+        #expect(command.homeRoot.path == "/tmp" && command.port == 0)
+    }
+
+    @Test(arguments: [
+        [String](), ["--daemon", "/bin/d"], ["--port-file", "/tmp/p"], ["--daemon"], ["--daemon", "", "--port-file", "/p"],
+        ["--daemon", "/d", "--port-file", "/p", "--port", "70000"], ["--daemon", "/d", "--port-file", "/p", "--verbose"],
+    ])
+    func refusesBadArguments(arguments: [String]) {
+        #expect(throws: HarnessCommand.UsageError.self) { try HarnessCommand(arguments: arguments) }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct HarnessServerTests {
+    @Test func parsesTheRequestLineAndLength() throws {
+        let (request, length) = try #require(HarnessServer.parse(head: "POST /daemons HTTP/1.1\r\nHost: x\r\nContent-length: 12"))
+        #expect(request.method == "POST" && request.path == "/daemons" && length == 12)
+        #expect(HarnessServer.parse(head: "GET /health HTTP/1.1")?.length == 0)
+    }
+
+    @Test(arguments: ["GET /x", "GET x HTTP/1.1", "GET /x SPDY/3", "POST /x HTTP/1.1\r\nContent-Length: -1", "POST /x HTTP/1.1\r\nContent-Length: z"])
+    func refusesMalformedHeads(head: String) {
+        #expect(HarnessServer.parse(head: head) == nil)
+    }
+
+    @Test func servesOverLoopback() async throws {
+        let server = try await HarnessServer.start { request in
+            HarnessResponse(status: 200, body: Data("\(request.method) \(request.path) \(request.body.count)".utf8))
+        }
+        defer { server.stop() }
+        var post = URLRequest(url: URL(string: "http://127.0.0.1:\(server.port)/daemons")!)
+        post.httpMethod = "POST"
+        post.httpBody = Data(#"{"project":"x"}"#.utf8)
+        let (data, response) = try await URLSession.shared.data(for: post)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        #expect(String(decoding: data, as: UTF8.self) == "POST /daemons 15")
+    }
+
+    @Test func refusesAnOversizedBodyWithoutCallingTheHandler() async throws {
+        let called = CallCount()
+        let server = try await HarnessServer.start { _ in
+            await called.add()
+            return HarnessResponse(status: 200)
+        }
+        defer { server.stop() }
+        // Only the head: the server answers from the declared length, before any body.
+        let head = "POST /daemons HTTP/1.1\r\nContent-Length: \(HarnessServer.maxBodyBytes + 1)\r\n\r\n"
+        let answer = await Self.exchange(port: server.port, Data(head.utf8))
+        #expect(answer.hasPrefix("HTTP/1.1 413 "))
+        #expect(await called.count == 0)
+    }
+
+    @Test func answersAMalformedRequestWith400() async throws {
+        let server = try await HarnessServer.start { _ in HarnessResponse(status: 200) }
+        defer { server.stop() }
+        let answer = await Self.exchange(port: server.port, Data("HELLO\r\n\r\n".utf8))
+        #expect(answer.hasPrefix("HTTP/1.1 400 "))
+    }
+
+    @Test func readsABodyThatArrivesAfterTheHead() async throws {
+        let server = try await HarnessServer.start { request in
+            HarnessResponse(status: 200, body: request.body)
+        }
+        defer { server.stop() }
+        let answer = await Self.exchange(port: server.port, [
+            Data("POST /daemons HTTP/1.1\r\nContent-Length: 11\r\n\r\n".utf8), Data("hello".utf8), Data(" world".utf8),
+        ])
+        #expect(answer.hasPrefix("HTTP/1.1 200 "))
+        #expect(answer.hasSuffix("\r\n\r\nhello world"))
+    }
+
+    @Test func aPortInUseFailsTheStart() async throws {
+        let first = try await HarnessServer.start { _ in HarnessResponse(status: 200) }
+        defer { first.stop() }
+        await #expect(throws: (any Error).self) {
+            let second = try await HarnessServer.start(port: first.port) { _ in HarnessResponse(status: 200) }
+            second.stop()
+        }
+    }
+
+    /// Sends `bytes` on a raw connection and returns everything the server wrote until it closed.
+    static func exchange(port: UInt16, _ bytes: Data) async -> String {
+        await exchange(port: port, [bytes])
+    }
+
+    /// Sends each part as its own write, 50 ms apart (so the server reads them separately).
+    static func exchange(port: UInt16, _ parts: [Data]) async -> String {
+        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        connection.start(queue: .global())
+        defer { connection.cancel() }
+        for (index, part) in parts.enumerated() {
+            if index > 0 {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return "" }
+            }
+            connection.send(content: part, completion: .idempotent)
+        }
+        var received = Data()
+        while true {
+            let chunk: Data? = await withCheckedContinuation { continuation in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, error in
+                    continuation.resume(returning: error == nil && data?.isEmpty == false ? data : nil)
+                }
+            }
+            guard let chunk else { break }
+            received.append(chunk)
+        }
+        return String(decoding: received, as: UTF8.self)
+    }
+}
+
+private actor CallCount {
+    var count = 0
+    func add() { count += 1 }
+}

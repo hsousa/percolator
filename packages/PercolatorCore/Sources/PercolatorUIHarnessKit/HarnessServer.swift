@@ -1,0 +1,133 @@
+import Foundation
+import Network
+import Synchronization
+
+/// The harness's HTTP/1.1 listener on `127.0.0.1` (the simulator shares the Mac's loopback): one request per
+/// connection, `Content-Length` bodies only, every answer `Connection: close`.
+public final class HarnessServer: Sendable {
+    /// Bodies past this are refused (a spec is a few hundred bytes).
+    static let maxBodyBytes = 64 * 1024
+    static let maxHeadBytes = 16 * 1024
+
+    private let listener: NWListener
+    private let handler: @Sendable (HarnessRequest) async -> HarnessResponse
+    private let queue = DispatchQueue(label: "percolator.ui-harness.http")
+    private let boundPort = Mutex<UInt16>(0)
+
+    public var port: UInt16 { boundPort.withLock { $0 } }
+
+    /// Listens on `port` (0 = any free one) and returns once bound.
+    public static func start(
+        port: UInt16 = 0, _ handler: @escaping @Sendable (HarnessRequest) async -> HarnessResponse
+    ) async throws -> HarnessServer {
+        let server = try HarnessServer(port: port, handler: handler)
+        try await server.run()
+        return server
+    }
+
+    private init(port: UInt16, handler: @escaping @Sendable (HarnessRequest) async -> HarnessResponse) throws {
+        self.handler = handler
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port) ?? .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    private func run() async throws {
+        let listener = listener
+        let queue = queue
+        let resumed = Mutex(false)
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return connection.cancel() }
+            connection.start(queue: queue)
+            Task { await self.serve(connection) }
+        }
+        try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, any Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                let claim = { resumed.withLock { done in defer { done = true }; return !done } }
+                switch state {
+                case .ready:
+                    guard claim() else { return }
+                    self?.boundPort.withLock { $0 = listener.port?.rawValue ?? 0 }
+                    ready.resume()
+                case .failed(let error):
+                    if claim() { ready.resume(throwing: error) }
+                case .cancelled:
+                    if claim() { ready.resume(throwing: CancellationError()) }
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    public func stop() {
+        listener.cancel()
+    }
+
+    private func serve(_ connection: NWConnection) async {
+        defer { connection.cancel() }
+        let response: HarnessResponse
+        switch await Self.read(connection) {
+        case .request(let request): response = await handler(request)
+        case .tooLarge: response = .error(413, "request too large")
+        case .malformed: response = .error(400, "malformed request")
+        case .closed: return
+        }
+        let reason = HTTPURLResponse.localizedString(forStatusCode: response.status).capitalized
+        var head = "HTTP/1.1 \(response.status) \(reason)\r\nContent-Length: \(response.body.count)\r\nConnection: close\r\n"
+        if !response.body.isEmpty { head += "Content-Type: application/json\r\n" }
+        head += "\r\n"
+        await withCheckedContinuation { (sent: CheckedContinuation<Void, Never>) in
+            connection.send(content: Data(head.utf8) + response.body, completion: .contentProcessed { _ in sent.resume() })
+        }
+    }
+
+    enum ReadResult {
+        case request(HarnessRequest)
+        case tooLarge, malformed, closed
+    }
+
+    static func read(_ connection: NWConnection) async -> ReadResult {
+        var buffer = Data()
+        let marker = Data("\r\n\r\n".utf8)
+        while buffer.range(of: marker) == nil {
+            guard buffer.count <= maxHeadBytes else { return .tooLarge }
+            guard let more = await receive(connection) else { return buffer.isEmpty ? .closed : .malformed }
+            buffer.append(more)
+        }
+        let end = buffer.range(of: marker)!
+        let head = String(decoding: buffer[buffer.startIndex..<end.lowerBound], as: UTF8.self)
+        var body = Data(buffer[end.upperBound...])
+        guard case let (request, length)? = parse(head: head) else { return .malformed }
+        guard length <= maxBodyBytes else { return .tooLarge }
+        while body.count < length {
+            guard let more = await receive(connection) else { return .malformed }
+            body.append(more)
+        }
+        return .request(HarnessRequest(method: request.method, path: request.path, body: Data(body.prefix(length))))
+    }
+
+    /// The request line and `Content-Length` (0 when absent); nil when the head isn't HTTP/1.x.
+    static func parse(head: String) -> (request: HarnessRequest, length: Int)? {
+        let lines = head.components(separatedBy: "\r\n")
+        let parts = lines[0].split(separator: " ")
+        guard parts.count == 3, parts[2].hasPrefix("HTTP/1."), parts[1].hasPrefix("/") else { return nil }
+        var length = 0
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            guard line[..<colon].lowercased() == "content-length" else { continue }
+            guard let value = Int(line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)), value >= 0 else { return nil }
+            length = value
+        }
+        return (HarnessRequest(method: String(parts[0]), path: String(parts[1])), length)
+    }
+
+    private static func receive(_ connection: NWConnection) async -> Data? {
+        await withCheckedContinuation { continuation in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, error in
+                continuation.resume(returning: error == nil && data?.isEmpty == false ? data : nil)
+            }
+        }
+    }
+}

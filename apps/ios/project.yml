@@ -130,6 +130,31 @@ targets:
           TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Percolator Dev.app/Percolator Dev"
           BUNDLE_LOADER: "$(TEST_HOST)"
 
+  # XCUITest runner in the simulator (#431): no `Process` there, so it asks the Mac-side `percolator-ui-harness`
+  # (`scripts/test.sh --ui-ios`, `TEST_RUNNER_PERCOLATOR_UI_HARNESS` = its loopback port) for each test's daemon.
+  PercolatorIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes: [.swiftlint.yml, Info.plist]
+    dependencies:
+      - target: PercolatorIOS
+    info:
+      path: UITests/Info.plist
+      properties:
+        # The harness answers over plain HTTP on 127.0.0.1.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator.ios.uitests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: PercolatorIOS
+        # As the Mac UI tests: XCTestCase's lifecycle is nonisolated in this SDK, so no Swift 6 complete checking here.
+        SWIFT_VERSION: "5"
+        SWIFT_STRICT_CONCURRENCY: minimal
+
 schemes:
   PercolatorIOS:
     build:
@@ -141,5 +166,6 @@ schemes:
       config: Debug
       targets:
         - PercolatorIOSTests
+        - PercolatorIOSUITests
     archive:
       config: Release

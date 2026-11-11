@@ -1,0 +1,1 @@
+INTERNAL: iOS UI tests run in the simulator against Mac-hosted fixture daemons (`scripts/test.sh --ui-ios`, `percolator-ui-harness`); the app pairs from an invitation link at launch under `-UITesting`. (#431)

@@ -13,6 +13,8 @@ let package = Package(
         .executable(name: "percolator-mcp", targets: ["percolator-mcp"]),
         // Per-simulator worker the daemon supervises (#288). Ships next to percolatord.
         .executable(name: "percolator-sim-worker", targets: ["percolator-sim-worker"]),
+        // The iOS UI-test lane's fixture server on the Mac (#431). Test tooling: never shipped.
+        .executable(name: "percolator-ui-harness", targets: ["percolator-ui-harness"]),
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
@@ -70,6 +72,21 @@ let package = Package(
             dependencies: ["PercolatorMCPKit"],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
+        // percolator-ui-harness's logic (#431; notes: apps/ios/AGENTS.md). A daemon client like percolator-mcp: Protocol
+        // and Client only.
+        .target(
+            name: "PercolatorUIHarnessKit",
+            dependencies: [
+                .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
+                .product(name: "PercolatorClient", package: "PercolatorClient"),
+            ],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        .executableTarget(
+            name: "percolator-ui-harness",
+            dependencies: ["PercolatorUIHarnessKit"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
         // percolator-sim-worker's logic (#288). Foundation only: never Protocol/Client/Core; Core never imports it.
         .target(
             name: "PercolatorSimWorkerKit",
@@ -92,6 +109,7 @@ let package = Package(
                 "PercolatorCore",
                 "PercolatorMCPKit",
                 "PercolatorSimWorkerKit",
+                "PercolatorUIHarnessKit",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
                 .product(name: "Slots", package: "PercolatorSlots"),

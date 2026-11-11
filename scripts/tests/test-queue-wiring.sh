@@ -49,6 +49,7 @@ cat > "$work/bin/xcodebuild" << 'STUB'
 #!/usr/bin/env bash
 echo "xcodebuild $*" >> "$STUB_LOG"
 echo "xcodebuild-cwd $PWD" >> "$STUB_LOG"
+[[ -n "${TEST_RUNNER_PERCOLATOR_UI_HARNESS:-}" ]] && echo "xcodebuild-harness $TEST_RUNNER_PERCOLATOR_UI_HARNESS" >> "$STUB_LOG"
 [[ -n "${STUB_XCODEBUILD_FAIL_SCHEME:-}" && " $* " == *" -scheme $STUB_XCODEBUILD_FAIL_SCHEME "* ]] && exit 65
 exit "${STUB_XCODEBUILD_RC:-0}"
 STUB
@@ -82,7 +83,20 @@ STUB
 printf '#!/usr/bin/env bash\necho "sim-xcslot $*" >> "$STUB_LOG"\n[[ "$1 $2" == "sim list" ]] && echo "[]"\nexit 0\n' > "$work/bin/sim-xcslot"
 printf '#!/usr/bin/env bash\nshift 4\nexec "$@"\n' > "$work/bin/sim-lockf"
 printf '#!/usr/bin/env bash\necho "sim-pgrep $*" >> "$STUB_LOG"\nexit "${STUB_PGREP_RC:-1}"\n' > "$work/bin/sim-pgrep"
-chmod +x "$work/bin/"*
+# --ui-ios's fixture harness (PERCOLATOR_UI_HARNESS_BIN=$work/hbin): logs its argv, writes port 4242 (not with
+# STUB_HARNESS_SILENT; exits 1 at once with STUB_HARNESS_DIES), logs "harness stopped" on SIGTERM.
+mkdir -p "$work/hbin"
+cat > "$work/hbin/percolator-ui-harness" << 'STUB'
+#!/usr/bin/env bash
+echo "harness $*" >> "$STUB_LOG"
+echo "harness-groups $(ps -o pgid= -p $$ | tr -d ' ') $(ps -o pgid= -p $PPID | tr -d ' ')" >> "$STUB_LOG"
+[[ -n "${STUB_HARNESS_DIES:-}" ]] && exit 1
+while [[ $# -gt 0 ]]; do [[ "$1" == --port-file ]] && port_file=$2; shift; done
+trap 'echo "harness stopped" >> "$STUB_LOG"; rm -f "$port_file"; exit 0' TERM
+[[ -n "${STUB_HARNESS_SILENT:-}" ]] || echo 4242 > "$port_file"
+while true; do sleep 0.1; done
+STUB
+chmod +x "$work/bin/"* "$work/hbin/"*
 ln -s "$(command -v jq)" "$work/bin/jq"
 
 run() { # run <env assignments...> <script> [args]; sets $status, log in $work/log, output in $work/out
@@ -90,7 +104,8 @@ run() { # run <env assignments...> <script> [args]; sets $status, log in $work/l
   env -u CI -u PERCOLATOR_UI_IN_VM -u XCSLOT_MAX_RUN -u PERCOLATOR_TEST_MAX_RUN -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCORE \
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORSLOTS -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORUI -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORPROTOCOL \
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCLIENT -u PERCOLATOR_TEST_MAX_RUN_BROWSERHOST -u PERCOLATOR_TEST_MAX_RUN_MAC \
-    -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_TEST_MAX_RUN_IOS -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
+    -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_TEST_MAX_RUN_IOS -u PERCOLATOR_TEST_MAX_RUN_UI_IOS -u PERCOLATOR_UI_HARNESS_BIN \
+    -u PERCOLATOR_UI_HARNESS_WAIT -u TEST_RUNNER_PERCOLATOR_UI_HARNESS -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
     -u PERCOLATOR_VM_QUEUED PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
     TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
     PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
@@ -367,6 +382,47 @@ run env "${sim[@]}" STUB_SIM_DEVICES="$(sim_devices Shutdown)" STUB_PGREP_RC=0 "
 ! logged 'simctl shutdown'; check "--ios: another run on the simulator keeps it booted" $?
 run env "${sim[@]}" PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
 ! logged 'simctl shutdown'; check "--ios: a caller-chosen simulator is never shut down" $?
+# --ui-ios: UI tests on the same simulator, weight 2, against the Mac-side fixture harness (#431).
+ui_ios=(PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_UI_HARNESS_BIN="$work/hbin")
+run env "${ui_ios[@]}" "$test_sh" --ui-ios
+check "--ui-ios: exits 0" $((status == 0 ? 0 : 1))
+logged "^xcslot run --weight 2 --label test --ui-ios -- xcodebuild test -project $root/apps/ios/PercolatorIOS.xcodeproj -scheme PercolatorIOS -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorIOSUITests\$"
+check "--ui-ios: weight 2, label 'test --ui-ios', the simulator by UDID, PercolatorIOSUITests only" $?
+harness_root=$(sed -n 's|^harness --daemon [^ ]* --port-file [^ ]* --home-root \(/tmp/pt-[A-Za-z0-9]\{6\}\)$|\1|p' "$work/log")
+logged "^harness --daemon $work/hbin/percolatord --port-file $harness_root/harness.port --home-root $harness_root\$"
+check "--ui-ios: the harness runs the built percolatord under a run temp root" $?
+read -r _ harness_group parent_group < <(grep '^harness-groups ' "$work/log")
+[[ -n "$harness_group" && "$harness_group" != "$parent_group" ]]
+check "--ui-ios: the harness runs in its own process group (the reap spares test.sh's)" $?
+logged '^xcodebuild-harness 4242$'; check "--ui-ios: the runner gets the harness port (TEST_RUNNER_PERCOLATOR_UI_HARNESS)" $?
+in_order 'label test --ui-ios' 'harness stopped'; check "--ui-ios: the harness is stopped after the run" $?
+[[ -n "$harness_root" && ! -e "$harness_root" ]]; check "--ui-ios: the temp root is removed" $?
+! logged '^xcslot run .*swift build'; check "--ui-ios: PERCOLATOR_UI_HARNESS_BIN skips the build" $?
+run env "${ui_ios[@]}" STUB_XCODEBUILD_RC=65 "$test_sh" --ui-ios
+check "--ui-ios: the exit status passes through" $((status == 65 ? 0 : 1))
+logged '^harness stopped$'; check "--ui-ios: a failed run still stops the harness" $?
+run env "${ui_ios[@]}" STUB_HARNESS_DIES=1 "$test_sh" --ui-ios
+check "--ui-ios: a harness that dies exits 1" $((status == 1 ? 0 : 1))
+grep -q 'percolator-ui-harness exited before listening' "$work/out" && ! logged 'label test --ui-ios'
+check "--ui-ios: a dead harness says so and queues no test" $?
+run env "${ui_ios[@]}" STUB_HARNESS_SILENT=1 PERCOLATOR_UI_HARNESS_WAIT=1 "$test_sh" --ui-ios
+check "--ui-ios: a harness that never listens exits 1" $((status == 1 ? 0 : 1))
+grep -q 'did not listen in time' "$work/out" && logged '^harness stopped$' && ! logged 'label test --ui-ios'
+check "--ui-ios: a silent harness is stopped and no test queues" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ui-ios
+logged "^xcslot run --weight 1 --label build percolatord -- swift build --package-path $root/packages/PercolatorCore --product percolatord\$" \
+  && logged "^xcslot run --weight 1 --label build percolator-ui-harness -- swift build --package-path $root/packages/PercolatorCore --product percolator-ui-harness\$"
+check "--ui-ios: builds percolatord and the harness, each queued" $?
+run env "${ui_ios[@]}" "$test_sh" --ui-ios -configuration Release
+check "--ui-ios: Release refused (exit 2)" $((status == 2 ? 0 : 1))
+grep -q -- '--ui-ios runs only in Debug' "$work/out" && ! logged '^harness'; check "--ui-ios: refused Release starts nothing" $?
+run env "${ui_ios[@]}" PERCOLATOR_TEST_MAX_RUN_IOS=5m PERCOLATOR_TEST_MAX_RUN_UI_IOS=20m "$test_sh" --ui-ios
+logged '^limit test --ui-ios 20m$'; check "--ui-ios: PERCOLATOR_TEST_MAX_RUN_UI_IOS caps it" $?
+run env "${ui_ios[@]}" FAKE_RC124_LABEL="test --ui-ios" "$test_sh" --ui-ios
+check "--ui-ios: 124 passes through" $((status == 124 ? 0 : 1))
+grep -q 'test --ui-ios hung (xcslot exit 124); hang report: ' "$work/out"; check "--ui-ios: 124 names the report" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
+
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --mac -configuration Release
 grep -q -- '--mac runs only in Debug' "$work/out"; check "--mac: Release refusal still names --mac" $?
 

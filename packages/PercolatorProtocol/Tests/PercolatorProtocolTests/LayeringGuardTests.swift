@@ -29,14 +29,14 @@ import Testing
         "PercolatorCore": ["PercolatorProtocol", "Slots"],
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
-    /// Core's tool targets (#258): `percolator-mcp` and its kit are daemon clients built in Core's package, so they
-    /// import Protocol and Client like the app and never Core or Slots; nothing else in Core imports them, except
-    /// Core's tests.
-    static let coreToolTargets = ["PercolatorMCPKit", "percolator-mcp"]
+    /// Core's tool targets (#258, #431): `percolator-mcp`, `percolator-ui-harness` and their kits are daemon clients
+    /// built in Core's package, so they import Protocol and Client like the app and never Core or Slots; nothing else in
+    /// Core imports them, except Core's tests.
+    static let coreToolTargets = ["PercolatorMCPKit", "percolator-mcp", "PercolatorUIHarnessKit", "percolator-ui-harness"]
     /// The sim worker kit (#288) imports no Percolator module at all; Core's tests may use it.
     static let simWorkerTargets = ["PercolatorSimWorkerKit", "percolator-sim-worker"]
     static let simWorkerKitAllowedImports: Set<String> = []
-    static let allowedToolTargetImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorMCPKit"]
+    static let allowedToolTargetImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorMCPKit", "PercolatorUIHarnessKit"]
     /// Module names the import parser collects besides `Percolator*`.
     static let otherGuardedModules: Set<String> = ["Slots"]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
@@ -313,7 +313,7 @@ import Testing
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageTestsImportOnlyLowerLayers(package: String) throws {
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
-        if package == "PercolatorCore" { allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit"]) }
+        if package == "PercolatorCore" { allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit"]) }
         try Self.expectImports(in: "packages/\(package)/Tests", within: allowed)
     }
 
@@ -352,8 +352,8 @@ import Testing
     /// The iOS app (ADR 0002) gets the Mac app's rule: never Core, Slots, or the Core-package tool kits; the Mac
     /// app's module names don't excuse it.
     @Test func iosAppRuleRejectsCoreSlotsAndMacModules() {
-        let source = "import PercolatorUI\nimport PercolatorCore\nimport Slots\nimport PercolatorMCPKit\nimport Percolator_Dev\n"
-        #expect(Self.disallowedAppImports(in: source, app: "ios") == ["PercolatorCore", "Slots", "PercolatorMCPKit", "Percolator_Dev"])
+        let source = "import PercolatorUI\nimport PercolatorCore\nimport Slots\nimport PercolatorMCPKit\nimport PercolatorUIHarnessKit\nimport Percolator_Dev\n"
+        #expect(Self.disallowedAppImports(in: source, app: "ios") == ["PercolatorCore", "Slots", "PercolatorMCPKit", "PercolatorUIHarnessKit", "Percolator_Dev"])
     }
 
     /// The menu bar helper (#110) is held to the app's rule: its sources and `Shared` are walked, and its module names

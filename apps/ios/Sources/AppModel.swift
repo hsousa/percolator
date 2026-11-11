@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PercolatorClient
+import PercolatorProtocol
 import SwiftUI
 import UIKit
 
@@ -17,12 +18,17 @@ final class AppModel {
     let phase: Phase
     @ObservationIgnored private let lifecycle: HostsLifecycle?
 
-    init() {
+    init(options: LaunchOptions = LaunchOptions()) {
         do {
             let flavor = try AppFlavor.current()
-            let storage = try HostStorage.appGroup(flavor.appGroup, keychainAccessGroup: flavor.keychainAccessGroup)
+            let storage = try options.isUITesting
+                ? Self.uiTestStorage()
+                : HostStorage.appGroup(flavor.appGroup, keychainAccessGroup: flavor.keychainAccessGroup)
             // A placeholder: the person names this device when pairing (#433); no device-name entitlement.
             let hosts = HostsStore(registry: storage.makeRegistry(), identity: storage.makeIdentity(), deviceName: UIDevice.current.model)
+            if let link = options.pairingLink {
+                try hosts.addHost(link: PairingLink.parse(link))
+            }
             let lifecycle = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths())
             self.lifecycle = lifecycle
             phase = .ready(hosts, flavor)
@@ -31,6 +37,14 @@ final class AppModel {
             lifecycle = nil
             phase = .unavailable(String(describing: error))
         }
+    }
+
+    /// `-UITesting` (#431): a registry in a fresh temporary directory and in-memory secrets, so every launch starts
+    /// unpaired and nothing reaches the App Group or keychain.
+    static func uiTestStorage() throws -> HostStorage {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ui-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return HostStorage(registryFile: directory.appending(path: "hosts.json"), secrets: InMemorySecretStore())
     }
 
     /// The app's aggregate scene phase: background closes every link, active starts them again.

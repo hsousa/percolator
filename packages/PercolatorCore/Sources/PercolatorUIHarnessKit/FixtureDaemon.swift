@@ -1,0 +1,255 @@
+import Darwin
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+public enum FixtureError: Error, Equatable, CustomStringConvertible {
+    case daemonExited(log: String)
+    case daemonDidNotStart(lastError: String)
+    case listenerFailed(String)
+    case git(String)
+    case unexpectedResponse(String)
+
+    public var description: String {
+        switch self {
+        case .daemonExited(let log): "percolatord exited during startup:\n\(log)"
+        case .daemonDidNotStart(let lastError): "percolatord did not accept connections in time (last error: \(lastError))"
+        case .listenerFailed(let reason): "the remote listener did not bind: \(reason)"
+        case .git(let output): "git failed: \(output)"
+        case .unexpectedResponse(let what): "unexpected daemon answer to \(what)"
+        }
+    }
+}
+
+/// One real `percolatord` for a UI test, in a throwaway home under `homeRoot` (never `~/.percolator-dev`), with remote
+/// access on `127.0.0.1:<remotePort>`, a stub `claude`, host tools off and its own `xcslot` store. The iOS lane's
+/// counterpart of the Mac UI tests' `TestDaemon`.
+actor FixtureDaemon {
+    let id: String
+    let home: URL
+    let remotePort: UInt16
+    let hostID: String
+    private let binary: URL
+    private var process: Process?
+
+    /// Creates the home and its files; nothing runs until `start()`.
+    init(binary: URL, homeRoot: URL, remotePort: UInt16) throws {
+        let id = UUID().uuidString.prefix(8).lowercased()
+        self.id = String(id)
+        self.binary = binary
+        self.remotePort = remotePort
+        // Unique per fixture: two daemons on one Mac would otherwise derive one HostID from the machine name.
+        hostID = "ui-\(id)"
+        // Short: the daemon's Unix socket lives here (paths < 104 bytes).
+        home = homeRoot.appending(path: "pci-\(id)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        do {
+            try Self.writeFiles(into: home, hostID: hostID, remotePort: remotePort)
+        } catch {
+            try? FileManager.default.removeItem(at: home)
+            throw error
+        }
+    }
+
+    var socket: URL { home.appending(path: "daemon.sock") }
+    var log: URL { home.appending(path: "daemon.log") }
+
+    // MARK: Files
+
+    static func writeFiles(into home: URL, hostID: String, remotePort: UInt16) throws {
+        let stub = home.appending(path: "claude-stub")
+        try executable(#"#!/bin/sh\#n[ "$1" = auth ] && echo '{"loggedIn":true,"email":"ui@example.com"}'\#nexit 0\#n"#, at: stub)
+        try executable("#!/bin/zsh -f\nstty -echo\nprint -r -- READY\nexec cat\n", at: home.appending(path: "fake-shell"))
+        try Data(configJSON(claude: stub.path, remotePort: remotePort).utf8).write(to: home.appending(path: "config.json"))
+        try Data(#"{"id":"\#(hostID)"}"#.utf8).write(to: home.appending(path: "host.json"))
+        // Readable = Full Disk Access granted, so the Mac's real TCC state never reaches a test.
+        try Data().write(to: home.appending(path: "fda-probe"))
+        FileManager.default.createFile(atPath: home.appending(path: "daemon.log").path, contents: nil)
+    }
+
+    private static func executable(_ script: String, at url: URL) throws {
+        try Data(script.utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+
+    /// The global config: the stub `claude`, no real `codex`/`gh`/network (as the Mac harness's `hostToolsOff`), remote
+    /// access on loopback only.
+    static func configJSON(claude: String, remotePort: UInt16) -> String {
+        """
+        {"claude":{"binaryPath":"\(claude)"},\
+        "codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"},\
+        "linkPreviews":{"generic":false,"ghBinaryPath":"/nonexistent/percolator-ui-test-gh"},\
+        "remote":{"enabled":true,"bind":["127.0.0.1"],"port":\(remotePort)}}
+        """
+    }
+
+    /// The daemon's whole environment: the throwaway home for state and `HOME` (no dotfiles of the real person), the
+    /// DEBUG knobs that keep startup quiet, a throwaway build/test queue.
+    static func environment(home: URL) -> [String: String] {
+        [
+            "PERCOLATOR_HOME": home.path,
+            "HOME": home.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
+            "PERCOLATOR_TERMINAL_SHELL": home.appending(path: "fake-shell").path,
+            "PERCOLATOR_CATALOG_PROBE": "0",
+            "PERCOLATOR_AUTONAME": "0",
+            "PERCOLATOR_SYSTEM_STATUS": "0",
+            "PERCOLATOR_GIT_STATUS": "0",
+            "PERCOLATOR_FULL_DISK_ACCESS_PROBE": home.appending(path: "fda-probe").path,
+            "XCSLOT_HOME": home.appending(path: "xcslot", directoryHint: .isDirectory).path,
+            "PERCOLATOR_SLOTS_PID_LIVENESS": "1",
+        ]
+    }
+
+    // MARK: Lifecycle
+
+    /// Runs the daemon and waits until it accepts a connection and its remote listener is bound.
+    func start(timeout: Duration) async throws {
+        let process = Process()
+        process.executableURL = binary
+        process.environment = Self.environment(home: home)
+        // Its cwd is under the home root, so `reap-test-root.sh` also kills a daemon the harness couldn't stop.
+        process.currentDirectoryURL = home
+        let output = try FileHandle(forWritingTo: log)
+        defer { try? output.close() }
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        self.process = process
+
+        let deadline = ContinuousClock.now + timeout
+        var lastError = "none"
+        while true {
+            guard process.isRunning else { throw FixtureError.daemonExited(log: logText()) }
+            do {
+                let response = try await withClient { try await $0.request(.remoteStatus) }
+                guard case let .remoteStatus(status) = response else { throw FixtureError.unexpectedResponse("remote.status") }
+                if !status.listening.isEmpty { return }
+                if let failure = status.failure ?? status.bindFailures?.values.first { throw FixtureError.listenerFailed(failure) }
+                lastError = "remote listener not bound yet"
+            } catch let error as FixtureError {
+                throw error
+            } catch {
+                lastError = String(describing: error)
+            }
+            guard ContinuousClock.now < deadline else { throw FixtureError.daemonDidNotStart(lastError: lastError) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// A committed git repo registered as a project, plus one worktree session per name after the first, then an
+    /// invitation.
+    func seed(_ spec: FixtureSpec) async throws -> FixtureInfo {
+        let repo = home.appending(path: "repos/\(spec.project)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try Data("# \(spec.project)\n".utf8).write(to: repo.appending(path: "README.md"))
+        try await git(["init", "-b", "main"], in: repo)
+        try await git(["add", "README.md"], in: repo)
+        try await git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
+
+        return try await withClient { client in try await self.populate(client, spec: spec, repo: repo) }
+    }
+
+    /// Runs `body` on a fresh local connection, closed however `body` ends.
+    private func withClient<T: Sendable>(_ body: (DaemonClient) async throws -> T) async throws -> T {
+        let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        do {
+            let result = try await body(client)
+            await client.close()
+            return result
+        } catch {
+            await client.close()
+            throw error
+        }
+    }
+
+    private func populate(_ client: DaemonClient, spec: FixtureSpec, repo: URL) async throws -> FixtureInfo {
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
+            throw FixtureError.unexpectedResponse("project.add")
+        }
+        var sessions: [FixtureInfo.SessionInfo] = []
+        if let homeID = project.homeSessionID {
+            sessions.append(.init(id: homeID.description, name: spec.project))
+        }
+        for name in spec.sessions.dropFirst() {
+            let params = SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))
+            guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {
+                throw FixtureError.unexpectedResponse("session.create \(name)")
+            }
+            sessions.append(.init(id: created.session.id.description, name: created.session.name))
+        }
+        let invitation: Invitation
+        switch try await client.request(.invitationCreate) {
+        case .invitation(let created): invitation = created
+        case .failure(let error): throw error
+        default: throw FixtureError.unexpectedResponse("invitation.create")
+        }
+        return FixtureInfo(
+            id: id, link: invitation.link, hostID: hostID, project: spec.project, sessions: sessions, remotePort: remotePort)
+    }
+
+    /// SIGTERM, SIGKILL after `grace`, then the home is removed. Safe to repeat.
+    func stop(grace: Duration = .seconds(10)) async {
+        if let process, process.isRunning {
+            process.terminate()
+            if !(await Self.waitForExit(process, timeout: grace)) {
+                kill(process.processIdentifier, SIGKILL)
+                _ = await Self.waitForExit(process, timeout: grace)
+            }
+        }
+        process = nil
+        await OffPool.perform { [home] in try? FileManager.default.removeItem(at: home) }
+    }
+
+    var isRunning: Bool { process?.isRunning ?? false }
+    var processIdentifier: Int32? { process?.processIdentifier }
+
+    func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
+
+    /// Polls (cancellable) until `process` is gone.
+    static func waitForExit(_ process: Process, timeout: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if !process.isRunning { return true }
+            if kill(process.processIdentifier, 0) == -1, errno == ESRCH { return true }
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { break }
+        }
+        return !process.isRunning
+    }
+
+    private func git(_ arguments: [String], in directory: URL) async throws {
+        let result = try await OffPool.run { () throws -> (Int32, String) in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = arguments
+            process.currentDirectoryURL = directory
+            process.environment = ["HOME": directory.path, "PATH": "/usr/bin:/bin"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+        }
+        guard result.0 == 0 else { throw FixtureError.git(result.1) }
+    }
+}
+
+/// Blocking file and process work on a thread of its own, never the cooperative pool.
+enum OffPool {
+    static func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            Thread.detachNewThread { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    static func perform(_ work: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { continuation in
+            Thread.detachNewThread {
+                work()
+                continuation.resume()
+            }
+        }
+    }
+}

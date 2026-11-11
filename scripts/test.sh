@@ -14,6 +14,11 @@
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
 #   scripts/test.sh --ios                        iOS app unit tests (PercolatorIOSTests) on this worktree's own simulator
 #                                                (scripts/ios-simulator.sh); extra args go to xcodebuild; Debug only
+#   scripts/test.sh --ui-ios                     iOS app UI tests (PercolatorIOSUITests) on that simulator, weight 2: builds
+#                                                percolatord + percolator-ui-harness, runs the harness under a temp root
+#                                                (TEST_RUNNER_PERCOLATOR_UI_HARNESS = its port), stops it after. Takes no
+#                                                screen; any agent may run it. PERCOLATOR_UI_HARNESS_BIN=<dir> skips the
+#                                                build (dir holds both binaries); PERCOLATOR_UI_HARNESS_WAIT=<s> (60).
 #   scripts/test.sh --ui                         Mac app UI tests: in the Tart VM (scripts/test-vm.sh) when this Mac has
 #                                                one, else on this Mac's own screen. PERCOLATOR_UI=vm|local|auto overrides
 #                                                (local is refused without PERCOLATOR_ALLOW_LOCAL=1: it takes over the screen)
@@ -24,7 +29,7 @@
 #
 # Run cap per lane (xcslot kills a run past it, exit 124): PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN >
 # lane default (--ui: 3h) > xcslot's own (XCSLOT_MAX_RUN, else 60m). <LANE> = package name upper-cased
-# (PERCOLATORCORE), BROWSERHOST, MAC, IOS, UI. Durations as xcslot: 90, 90s, 30m, 2h; 0 = no cap. Invalid → exit 2.
+# (PERCOLATORCORE), BROWSERHOST, MAC, IOS, UI_IOS, UI. Durations as xcslot: 90, 90s, 30m, 2h; 0 = no cap. Invalid → exit 2.
 # The VM --ui lane passes the UI cap to test-vm.sh as PERCOLATOR_VM_MAX_RUN (its inner xcode ticket; default 3h there).
 # On exit 124 this run's newest hang report for the lane's label (`test <lane>`, VM lane `ui vm`) is named, with the
 # tests it saw start but not finish.
@@ -34,7 +39,15 @@ export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
 # A test.sh stopped mid-package (Ctrl-C, TERM) still reaps that package run's temp root (#462).
 test_root=""
-trap 'if [[ -n "$test_root" ]]; then "$root/scripts/reap-test-root.sh" "$test_root"; fi' EXIT
+# --ui-ios: the fixture harness (stopped first, so it stops its daemons; the reap is the backstop).
+harness_pid=""
+stop_harness() {
+  [[ -n "$harness_pid" ]] || return 0
+  kill -TERM "$harness_pid" 2> /dev/null || true
+  wait "$harness_pid" 2> /dev/null || true
+  harness_pid=""
+}
+trap 'stop_harness; if [[ -n "$test_root" ]]; then "$root/scripts/reap-test-root.sh" "$test_root"; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # Hang reports stamped before this run (`<pool>-<seq>-<pid>-<yyyyMMdd-HHmmss>.txt`, local time) are not ours.
@@ -101,11 +114,17 @@ refuse_release() {
     previous="$argument"
   done
 }
-if [[ $# -gt 0 && "$1" == "--ios" ]]; then
-  lane_flag=--ios
+if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
+  lane_flag=$1
   shift
   refuse_release "$@"
-  limit_for IOS
+  if [[ "$lane_flag" == --ios ]]; then
+    limit_for IOS
+    only=PercolatorIOSTests weight=1
+  else
+    limit_for UI_IOS
+    only=PercolatorIOSUITests weight=2
+  fi
   (cd "$root/apps/ios" && xcodegen generate --spec project.yml --quiet)
   # This worktree's own simulator (scripts/ios-simulator.sh), by UDID: a name can resolve to another runtime's device.
   udid=$("$root/scripts/ios-simulator.sh") || { echo "test.sh: no iOS simulator for this worktree" >&2; exit 1; }
@@ -116,19 +135,60 @@ if [[ $# -gt 0 && "$1" == "--ios" ]]; then
   }
   booted_before=0
   [[ "$(sim_state)" == Booted ]] && booted_before=1
-  scope=(-only-testing:PercolatorIOSTests)
+  if [[ "$lane_flag" == --ui-ios ]]; then
+    # The runner (in the simulator) can't start processes: each test asks percolator-ui-harness on this Mac for a
+    # fresh percolatord over loopback (apps/ios/AGENTS.md). Its daemons live under this run's temp root (reaped on exit).
+    core="$root/packages/PercolatorCore"
+    bin=${PERCOLATOR_UI_HARNESS_BIN:-}
+    if [[ -z "$bin" ]]; then
+      for product in percolatord percolator-ui-harness; do
+        rc=0
+        "$root/scripts/xcslot" run --weight 1 --label "build $product" -- swift build --package-path "$core" --product "$product" || rc=$?
+        [[ $rc -eq 0 ]] || { echo "test.sh: building $product failed" >&2; exit $rc; }
+      done
+      bin=$(swift build --package-path "$core" --show-bin-path)
+    fi
+    test_root=$(mktemp -d /tmp/pt-XXXXXX)
+    # Its own process group (job control on for the launch): reap-test-root.sh spares test.sh's group, so a harness
+    # killed outright would otherwise leave its daemons behind.
+    set -m
+    "$bin/percolator-ui-harness" --daemon "$bin/percolatord" --port-file "$test_root/harness.port" --home-root "$test_root" &
+    harness_pid=$!
+    set +m
+    waited=0
+    until [[ -s "$test_root/harness.port" ]]; do
+      if ! kill -0 "$harness_pid" 2> /dev/null; then
+        wait "$harness_pid" 2> /dev/null || true
+        harness_pid=""
+        echo "test.sh: percolator-ui-harness exited before listening" >&2
+        exit 1
+      fi
+      # PERCOLATOR_UI_HARNESS_WAIT: seconds (default 60).
+      if [[ $waited -ge $((${PERCOLATOR_UI_HARNESS_WAIT:-60} * 10)) ]]; then
+        echo "test.sh: percolator-ui-harness did not listen in time" >&2
+        exit 1
+      fi
+      sleep 0.1
+      waited=$((waited + 1))
+    done
+    # xcodebuild hands TEST_RUNNER_* to the runner without the prefix.
+    export TEST_RUNNER_PERCOLATOR_UI_HARNESS
+    TEST_RUNNER_PERCOLATOR_UI_HARNESS=$(tr -d '[:space:]' < "$test_root/harness.port")
+  fi
+  scope=("-only-testing:$only")
   for argument in "$@"; do
     [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
   done
   rc=0
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test --ios" -- xcodebuild test \
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $lane_flag" -- xcodebuild test \
     -project "$root/apps/ios/PercolatorIOS.xcodeproj" \
     -scheme PercolatorIOS \
     -destination "platform=iOS Simulator,id=$udid" \
     -skipPackagePluginValidation \
     ${scope[@]+"${scope[@]}"} \
     "$@" || rc=$?
-  [[ $rc -eq 124 ]] && report_hang "test --ios"
+  [[ $rc -eq 124 ]] && report_hang "test $lane_flag"
+  stop_harness
   # xcodebuild boots the simulator and leaves it running: shut it down again, unless the caller chose it, it was
   # booted before this run (someone uses it), or another run is still testing on it.
   if [[ -z "${PERCOLATOR_IOS_SIMULATOR:-}" && $booted_before -eq 0 ]] \

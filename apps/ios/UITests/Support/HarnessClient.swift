@@ -1,0 +1,76 @@
+import Foundation
+
+/// What a test asks the Mac-side harness for (`FixtureSpec` in PercolatorUIHarnessKit): a project and its sessions,
+/// `sessions[0]` being the project's home session (named after the project).
+struct FixtureSpec: Encodable {
+    var project = "demo"
+    var sessions = ["main"]
+}
+
+/// The harness's answer (`FixtureInfo`): one fresh `percolatord` on the Mac with the fixture and an open invitation.
+struct Fixture: Decodable {
+    struct Session: Decodable {
+        var id: String
+        var name: String
+    }
+
+    var id: String
+    /// The invitation link (single use): `-PercolatorPairingLink` pairs the app with it.
+    var link: String
+    var hostID: String
+    var project: String
+    var sessions: [Session]
+    var remotePort: UInt16
+}
+
+enum HarnessError: Error, CustomStringConvertible {
+    case notConfigured
+    case refused(status: Int, message: String)
+
+    var description: String {
+        switch self {
+        case .notConfigured:
+            "PERCOLATOR_UI_HARNESS is not set: run the iOS UI tests through `scripts/test.sh --ui-ios` (it starts the harness)"
+        case let .refused(status, message):
+            "the harness answered \(status): \(message)"
+        }
+    }
+}
+
+/// Talks to `percolator-ui-harness` over the loopback the simulator shares with the Mac. Its port arrives as
+/// `TEST_RUNNER_PERCOLATOR_UI_HARNESS` on xcodebuild's side (prefix stripped in the runner).
+struct HarnessClient {
+    let base: URL
+
+    init(environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+        guard let port = environment["PERCOLATOR_UI_HARNESS"].flatMap(UInt16.init) else { throw HarnessError.notConfigured }
+        base = URL(string: "http://127.0.0.1:\(port)")!
+    }
+
+    func start(_ spec: FixtureSpec) async throws -> Fixture {
+        var request = URLRequest(url: base.appending(path: "daemons"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(spec)
+        // A daemon start plus git and worktrees on a loaded Mac.
+        request.timeoutInterval = 120
+        let data = try await send(request, expecting: 200)
+        return try JSONDecoder().decode(Fixture.self, from: data)
+    }
+
+    func stop(_ fixture: Fixture) async throws {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)"))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = 60
+        _ = try await send(request, expecting: 204)
+    }
+
+    private func send(_ request: URLRequest, expecting status: Int) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == status else {
+            let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? String(decoding: data, as: UTF8.self)
+            throw HarnessError.refused(status: code, message: message)
+        }
+        return data
+    }
+}

@@ -17,9 +17,7 @@ import Testing
         }
 
         static func makeExecutable(_ url: URL) throws {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("#!/bin/sh\n".utf8).write(to: url)
-            #expect(chmod(url.path, 0o755) == 0)
+            try FakeExecutable.install("#!/bin/sh\n", at: url)
         }
 
         func shim(_ tool: ShimTool) -> URL { dir.appending(path: tool.rawValue) }

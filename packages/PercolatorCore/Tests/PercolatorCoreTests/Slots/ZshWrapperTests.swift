@@ -14,9 +14,7 @@ import Testing
             shims = temp.url.appending(path: "home/xcslot/shims")
             wrapper = temp.url.appending(path: "home/xcslot/zsh")
             binary = temp.url.appending(path: "bin/xcslot")
-            try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("#!/bin/sh\n".utf8).write(to: binary)
-            #expect(chmod(binary.path, 0o755) == 0)
+            try FakeExecutable.install("#!/bin/sh\n", at: binary)
         }
 
         var daemonShims: DaemonShims { DaemonShims(directory: shims, binary: binary) }

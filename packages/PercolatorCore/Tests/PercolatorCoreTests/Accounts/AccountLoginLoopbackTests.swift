@@ -328,7 +328,7 @@ import Testing
         try Data().write(to: scratch.appending(path: "percolator-login-file"))
         try Data("keep".utf8).write(to: scratch.appending(path: "notes.txt"))
         try manager.createDirectory(at: scratch.appending(path: "other"), withIntermediateDirectories: false)
-        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.path)
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.path) // not-an-executable
 
         try LoginBrowserCapture.prepareScratch(scratch)
         #expect(Set(try manager.contentsOfDirectory(atPath: scratch.path)) == ["notes.txt", "other"])

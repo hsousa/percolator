@@ -27,15 +27,14 @@ import Testing
         func install(_ body: String) throws {
             let script = """
             #!/bin/sh
-            echo $$ > "\(file("pid").path)"
-            printf '%s\\0' "$@" > "\(file("argv").path)"
-            pwd > "\(file("cwd").path)"
-            printf '%s' "${CLAUDE_CONFIG_DIR:-none}" > "\(file("config-dir").path)"
-            cat > "\(file("stdin").path)"
+            echo $$ > "${0%/*}/pid"
+            printf '%s\\0' "$@" > "${0%/*}/argv"
+            pwd > "${0%/*}/cwd"
+            printf '%s' "${CLAUDE_CONFIG_DIR:-none}" > "${0%/*}/config-dir"
+            cat > "${0%/*}/stdin"
             \(body)
             """
-            try script.write(to: claude, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+            try FakeExecutable.install(script, at: claude)
         }
 
         func request(binary: URL? = nil, model: String = "haiku", environment: [String: String] = [:]) -> NameRequest {

@@ -28,8 +28,7 @@ import Testing
             rm -f "$dir/exit-now"
             exit 1
             """
-            try script.write(to: executable, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+            try FakeExecutable.install(script, at: executable)
             try setMode(mode)
         }
 

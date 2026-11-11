@@ -63,8 +63,7 @@ import Testing
         init() throws {
             dir = FileManager.default.temporaryDirectory.appending(path: "gh-stub-\(UUID().uuidString)", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try "#!/bin/sh\n".write(to: gh, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+            try FakeExecutable.install("#!/bin/sh\n", at: gh)
         }
         func remove() { try? FileManager.default.removeItem(at: dir) }
     }

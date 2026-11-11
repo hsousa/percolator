@@ -23,9 +23,7 @@ import Testing
             wrapper = temp.url.appending(path: "pc [home]*/xcslot/zsh", directoryHint: .isDirectory)
             lookalike = temp.url.appending(path: "pc h/xcslot/shims").path
             binary = temp.url.appending(path: "bin/xcslot")
-            try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("#!/bin/sh\n".utf8).write(to: binary)
-            #expect(chmod(binary.path, 0o755) == 0)
+            try FakeExecutable.install("#!/bin/sh\n", at: binary)
         }
 
         /// Clean env: PATH, HOME (+ `extra`) through `apply`, then `TERM=dumb`.

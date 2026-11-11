@@ -139,8 +139,7 @@ import Testing
             let f = rig.f
             // Resolves (it is an executable file) but can't be spawned: its interpreter doesn't exist.
             let unspawnable = f.temp.url.appending(path: "unspawnable")
-            try Data("#!/nonexistent/interpreter\n".utf8).write(to: unspawnable)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: unspawnable.path)
+            try FakeExecutable.install(Data("#!/nonexistent/interpreter\n".utf8), at: unspawnable)
             try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: unspawnable.path)
 
             let error = await #expect(throws: ProtocolError.self) {

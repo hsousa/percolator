@@ -508,8 +508,7 @@ private final class Counter: Sendable {
     private static func fakeHelper(_ body: String, in temp: TempDir) throws -> URL {
         let url = temp.url.appending(path: "fake-pty-helper")
         try SpawnGate.withLock {
-            try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            try FakeExecutable.install("#!/bin/sh\n\(body)\n", at: url)
         }
         return url
     }

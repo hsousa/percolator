@@ -501,7 +501,7 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         let info = try await handOff(f, idle.agent)
         // claude moved while the daemon was down.
         let moved = f.fake.directory.appending(path: "claude-moved")
-        try FileManager.default.copyItem(at: f.fake.executable, to: moved)
+        try FakeExecutable.install(FakeClaude.script, at: moved)
         try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: moved.path)
 
         let next = await restartDaemon(f)

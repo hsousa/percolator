@@ -30,6 +30,11 @@ set -euo pipefail
 # swiftc colors diagnostics even when piped; xcsift can't parse colored warnings and reports 0.
 export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
+# A test.sh stopped mid-package (Ctrl-C, TERM) still reaps that package run's temp root (#462).
+test_root=""
+trap 'if [[ -n "$test_root" ]]; then "$root/scripts/reap-test-root.sh" "$test_root"; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # Hang reports stamped before this run (`<pool>-<seq>-<pid>-<yyyyMMdd-HHmmss>.txt`, local time) are not ours.
 run_stamp=$(date +%Y%m%d-%H%M%S)
 
@@ -212,8 +217,13 @@ for package in "${packages[@]}"; do
       case "$argument" in --filter|--filter=*|--skip|--skip=*) weight=1 ;; esac
     done
   fi
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $package" -- \
-    "$root/scripts/test-package.sh" ${ios[@]+"${ios[@]}"} "$dir" "$@" || rc=$?
+  # One temp root per package run (tests' TempDir, fake executables): whatever the run leaves there, processes
+  # included, is reaped once it ends however it ended (#462). Short: Unix socket paths under it stay < 104 bytes.
+  test_root=$(mktemp -d /tmp/pt-XXXXXX)
+  env PERCOLATOR_TEST_ROOT="$test_root" ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" \
+    --label "test $package" -- "$root/scripts/test-package.sh" ${ios[@]+"${ios[@]}"} "$dir" "$@" || rc=$?
+  "$root/scripts/reap-test-root.sh" "$test_root"
+  test_root=""
   if [[ $rc -eq 75 ]]; then
     echo "test.sh: queue full (xcslot exit 75), stopping" >&2
     exit 75

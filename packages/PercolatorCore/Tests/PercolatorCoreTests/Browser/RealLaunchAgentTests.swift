@@ -342,8 +342,16 @@ struct RealLaunchAgentTests {
         var fixture: LaunchAgentFixture?
         var thrown: (any Error)?
         do {
-            try RealBrowserHostTests.run("/bin/cp", ["-c", daemon.path, daemonCopy.path])
-            try RealBrowserHostTests.run("/bin/cp", ["-c", "-R", source.path, app.path])
+            // Hard links, not clones: a new executable file waits for its own Gatekeeper scan (#458, #460). A clone only
+            // where no link can be made (another volume; a SIP-protected system binary standing in for the daemon).
+            for (from, to) in [(daemon, daemonCopy), (source, app)] {
+                do {
+                    try FileManager.default.linkItem(at: from, to: to)
+                } catch {
+                    try? FileManager.default.removeItem(at: to) // a bundle linked halfway
+                    try RealBrowserHostTests.run("/bin/cp", ["-c", "-R", from.path, to.path]) // not-an-executable: fallback
+                }
+            }
             for socket in [PercolatorPaths(root: home).socket, home.appending(path: "run/browser-host.sock")] {
                 try #require(socket.path.utf8.count <= PercolatorHome.maxSocketPathBytes,
                              "socket path \(socket.path) over \(PercolatorHome.maxSocketPathBytes) bytes")

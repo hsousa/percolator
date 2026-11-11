@@ -116,8 +116,7 @@ struct ManagerFixture {
     /// launch fails (`launchFailed`). The path, for `writeConfig(binaryPath:)`.
     func unrunnableBinary() throws -> String {
         let bogus = temp.url.appending(path: "not-claude")
-        try Data([0, 1, 2, 3]).write(to: bogus)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bogus.path)
+        try FakeExecutable.install(Data([0, 1, 2, 3]), at: bogus)
         return bogus.path
     }
 

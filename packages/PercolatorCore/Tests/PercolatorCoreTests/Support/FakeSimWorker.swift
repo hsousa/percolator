@@ -34,7 +34,7 @@ final class FakeSimWorker: Sendable {
         let reads = neverReads ? "sleep 600\nexit 0\n" : ""
         let script = """
         #!/bin/zsh -f
-        LOG='\(logURL.path)'
+        LOG=${0:h}/log
         hangs=(\(hangs))
         print -r -- "launch $1" >> "$LOG"
         \(reads)
@@ -63,8 +63,7 @@ final class FakeSimWorker: Sendable {
           fi
         done
         """
-        try script.write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        try FakeExecutable.install(script, at: executable)
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }

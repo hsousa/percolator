@@ -8,8 +8,7 @@ import Testing
         let dir = FileManager.default.temporaryDirectory.appending(path: "sim-override-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let script = dir.appending(path: "fake-simctl")
-        try "#!/bin/zsh -f\nprint -r -- \"$*\"\n".write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try FakeExecutable.install("#!/bin/zsh -f\nprint -r -- \"$*\"\n", at: script)
         return (dir, script)
     }
 
@@ -27,7 +26,9 @@ import Testing
     @Test func aMissingOrNonExecutablePathIsIgnored() throws {
         let (dir, script) = try Self.echoScript()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: script.path)
+        // Its own non-executable file: a chmod of the link would change every test's shared copy.
+        try FileManager.default.removeItem(at: script)
+        try Data("#!/bin/zsh -f\n".utf8).write(to: script)
         let env = ["PERCOLATOR_SIMCTL": script.path, "PERCOLATOR_SIM_WORKER": dir.appending(path: "missing").path]
         #expect(SimulatorOverride.simctl(environment: env, debug: true) == nil)
         #expect(SimulatorOverride.workerFactory(environment: env, debug: true) == nil)

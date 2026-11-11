@@ -351,7 +351,7 @@ extension UnixSocketHostLauncherTests {
         try await Self.withHost(rig) { host in
             let pid = try #require(await rig.pid())
             kill(pid, SIGKILL)
-            await host.connection.logFlushed()
+            await untilCancelled { [connection = host.connection] in await connection.logFlushed() }
             await Self.expectRefused(.unavailable("host exited")) { _ = try await host.connection.openMedia(timeout: .seconds(5)) }
         }
     }

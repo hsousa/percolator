@@ -635,19 +635,18 @@ import Testing
     /// exists), `bootout` unloads, `print` answers only while loaded.
     static func fakeLaunchctl(in dir: URL) throws -> String {
         let script = dir.appending(path: "launchctl")
-        let base = dir.path
-        try """
+        try FakeExecutable.install("""
         #!/bin/sh
-        echo "$@" >> '\(base)/calls'
+        base=${0%/*}
+        echo "$@" >> "$base/calls"
         case "$1" in
-          bootstrap) [ -f '\(base)/fail-bootstrap' ] && { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }
-                     touch '\(base)/loaded'; exit 0 ;;
-          bootout) rm -f '\(base)/loaded'; exit 0 ;;
-          print) [ -f '\(base)/loaded' ] || exit 113; printf 'gui/501/x = {\\n\\tstate = running\\n}\\n'; exit 0 ;;
+          bootstrap) [ -f "$base/fail-bootstrap" ] && { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }
+                     touch "$base/loaded"; exit 0 ;;
+          bootout) rm -f "$base/loaded"; exit 0 ;;
+          print) [ -f "$base/loaded" ] || exit 113; printf 'gui/501/x = {\\n\\tstate = running\\n}\\n'; exit 0 ;;
         esac
         exit 64
-        """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        """, at: script)
         return script.path
     }
 

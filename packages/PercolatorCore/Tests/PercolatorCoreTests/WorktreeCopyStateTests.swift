@@ -46,7 +46,7 @@ import Testing
         try Data([9, 8, 7, 0, 255]).write(to: repo.appending(path: "data.bin")) // binary modification
         try GitFixture.write("nested\n", to: "a/b/new.txt", in: repo) // untracked, nested
         try GitFixture.write("#!/bin/sh\n", to: "a/b/tool.sh", in: repo)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: repo.appending(path: "a/b/tool.sh").path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: repo.appending(path: "a/b/tool.sh").path) // not-an-executable: mode copy, never run
         try GitFixture.write("noise\n", to: "debug.log", in: repo) // ignored
 
         try await service.copyWorkingState(from: repo, to: fork)

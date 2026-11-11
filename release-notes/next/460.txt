@@ -1,0 +1,1 @@
+INTERNAL: Test fakes are written once per run (each new executable waits for a Gatekeeper scan), waits on a fake host end at the test's time limit, and test.sh reaps every process a killed run leaves behind. (#460, #458, #462)

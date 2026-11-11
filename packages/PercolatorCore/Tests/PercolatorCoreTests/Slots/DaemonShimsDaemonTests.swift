@@ -35,8 +35,7 @@ import Testing
         let shell = try FakeShell(directory: shellDirectory)
         let xcslot = setup.temp.url.appending(path: "bin/xcslot")
         try FileManager.default.createDirectory(at: xcslot.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\n".utf8).write(to: xcslot)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: xcslot.path)
+        try FakeExecutable.install(Data("#!/bin/sh\n".utf8), at: xcslot)
         let home = setup.temp.url.path
         let daemon = try await Daemon(
             paths: setup.paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },

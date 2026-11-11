@@ -14,8 +14,7 @@ import Testing
         let xcslot = temp.url.appending(path: "xcslot", directoryHint: .isDirectory)
         let log = temp.url.appending(path: "xcrun.log")
         let xcrun = temp.url.appending(path: "fake-xcrun")
-        try "#!/bin/sh\necho \"$@\" >> '\(log.path)'\n".write(to: xcrun, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: xcrun.path)
+        try FakeExecutable.install("#!/bin/sh\necho \"$@\" >> \"${0%/*}/xcrun.log\"\n", at: xcrun) // `log`, beside it
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let path = try StubClaude.path(in: temp.url)
         let home = temp.url.path, xcslotPath = xcslot.path, xcrunPath = xcrun.path

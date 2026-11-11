@@ -8,8 +8,7 @@ enum StubClaude {
         let bin = directory.appending(path: "stub-claude-bin", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let claude = bin.appending(path: "claude")
-        try "#!/bin/sh\nexit 1\n".write(to: claude, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        try FakeExecutable.install("#!/bin/sh\nexit 1\n", at: claude)
         return "\(bin.path):/usr/bin:/bin"
     }
 
@@ -19,8 +18,7 @@ enum StubClaude {
     static let environment: @Sendable () async -> [String: String] = { shared }
 
     private static let shared: [String: String] = {
-        let directory = FileManager.default.temporaryDirectory.appending(
-            path: "percolator-stub-claude-\(getpid())", directoryHint: .isDirectory)
+        let directory = TestRoot.url.appending(path: "percolator-stub-claude-\(getpid())", directoryHint: .isDirectory)
         return ["PATH": (try? path(in: directory)) ?? "/usr/bin:/bin", "HOME": NSHomeDirectory()]
     }()
 }

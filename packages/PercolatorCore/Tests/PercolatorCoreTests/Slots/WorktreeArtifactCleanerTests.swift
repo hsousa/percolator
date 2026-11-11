@@ -134,7 +134,9 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
         let rig = try Rig()
         defer { rig.temp.remove() }
         // temp.url is canonical (/private/tmp/...); the stored path may come through the /tmp symlink.
-        let viaSymlink = "/tmp/" + rig.temp.url.lastPathComponent + "/wt"
+        let canonical = rig.temp.url.path
+        try #require(canonical.hasPrefix("/private/tmp/"))
+        let viaSymlink = "/tmp/" + canonical.dropFirst("/private/tmp/".count) + "/wt"
         try rig.folder("match", workspace: rig.worktree + "/A.xcodeproj")
         try rig.registry.register(udid: "IN", worktree: rig.worktree)
         let runner = SimctlRunner()

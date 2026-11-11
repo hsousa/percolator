@@ -7,8 +7,7 @@ import Testing
         let temp = try TempDir()
         defer { temp.remove() }
         let shell = temp.url.appending(path: "shell")
-        try "#!/bin/sh\n".write(to: shell, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        try FakeExecutable.install("#!/bin/sh\n", at: shell)
         let environment = ["PERCOLATOR_TERMINAL_SHELL": shell.path]
         #expect(TerminalShellOverride.url(environment: environment, debug: true) == shell)
     }

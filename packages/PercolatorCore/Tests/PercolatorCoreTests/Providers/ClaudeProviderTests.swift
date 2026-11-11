@@ -16,8 +16,7 @@ import Testing
         let bin = temp.url.appending(path: "bin", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let claude = bin.appending(path: "claude")
-        try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        try FakeExecutable.install("#!/bin/sh\n", at: claude)
         return claude
     }
 

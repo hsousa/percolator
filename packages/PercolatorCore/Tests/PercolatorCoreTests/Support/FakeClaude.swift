@@ -93,8 +93,7 @@ struct FakeClaude {
         let directory = parent.appending(path: "fake-claude-\(UUID().uuidString.prefix(6).lowercased())", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let fake = FakeClaude(directory: directory)
-        try script.write(to: fake.executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.executable.path)
+        try FakeExecutable.install(script, at: fake.executable)
         return fake
     }
 

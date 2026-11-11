@@ -41,6 +41,7 @@ STUB
 cat > "$work/bin/swift" << 'STUB'
 #!/usr/bin/env bash
 echo "swift $*" >> "$STUB_LOG"
+[[ -d "${PERCOLATOR_TEST_ROOT:-/nonexistent}" ]] && echo "swift-root $PERCOLATOR_TEST_ROOT" >> "$STUB_LOG"
 [[ -n "${STUB_FAIL_PKG:-}" && "$*" == *"/packages/$STUB_FAIL_PKG"* ]] && exit 1
 exit 0
 STUB
@@ -95,6 +96,12 @@ for pkg in PercolatorSlots PercolatorCore; do
   check "package lane queues $pkg (weight $weight, label 'test $pkg', no iOS build)" $?
   ! logged "-scheme $pkg "; check "$pkg: no iOS build" $?
 done
+# #462: each package run gets its own /tmp/pt-XXXXXX temp root, reaped (removed) once the run ends.
+roots=$(grep '^swift-root ' "$work/log" | cut -d' ' -f2 | sort -u)
+[[ $(echo "$roots" | grep -c '^/tmp/pt-[A-Za-z0-9]\{6\}$') -eq $(grep -c '^swift test ' "$work/log") ]]
+check "every package run sees its own PERCOLATOR_TEST_ROOT" $?
+leftover=0; for dir in $roots; do [[ -e "$dir" ]] && leftover=1; done
+check "every run's temp root is removed after it" $leftover
 # ADR 0002: Protocol, Client and UI also build for iOS, inside the package's own ticket, right after its swift test.
 ios_build() { echo "^xcodebuild build -quiet -scheme $1 -destination generic/platform=iOS -skipPackagePluginValidation\$"; }
 for pkg in PercolatorProtocol PercolatorClient PercolatorUI; do

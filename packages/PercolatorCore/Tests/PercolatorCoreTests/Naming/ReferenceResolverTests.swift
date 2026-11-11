@@ -22,8 +22,7 @@ import Testing
         @discardableResult
         func script(named name: String = "resolve", _ body: String) throws -> URL {
             let url = bin.appending(path: name)
-            try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            try FakeExecutable.install("#!/bin/sh\n\(body)\n", at: url)
             return url
         }
 

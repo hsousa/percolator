@@ -21,30 +21,40 @@ struct UnixSocketHostLauncherTests {
         var out: URL { temp.url.appending(path: "out") }
         var log: URL { temp.url.appending(path: "logs/browser-host.log") }
 
-        /// `prelude` runs before the pid is written (a run that exits there is never "started" for `bindOnceStarted`).
-        /// The token the launcher passed on fd 3 lands in `$OUT/token` (empty without fd 3), never exported.
-        init(prelude: String = "", body: String = "exec sleep 30") throws {
-            temp = try TempDir()
-            try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-            let script = """
+        /// One script for every rig (`FakeExecutable`, #460): `$OUT` is `<rig>/out`, found from its own path
+        /// (`<rig>/Fake.app/Contents/MacOS/…`); `prelude` and `body` are sourced from `$OUT/prelude` and `$OUT/body`.
+        static let script = """
             #!/bin/sh
-            OUT='\(out.path)'
+            OUT="${0%/Fake.app/*}/out"
             echo "$@" > "$OUT/args"
             env > "$OUT/env"
             echo x >> "$OUT/spawns"
             TOKEN=
             { IFS= read -r TOKEN <&3; } 2>/dev/null
             printf '%s' "$TOKEN" > "$OUT/token"
-            \(prelude)
+            . "$OUT/prelude"
             echo $$ > "$OUT/pid"
             pwd > "$OUT/cwd"
             echo started
-            \(body)
+            . "$OUT/body"
 
             """
-            try Data(script.utf8).write(to: executable)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+
+        /// `prelude` runs before the pid is written (a run that exits there is never "started" for `bindOnceStarted`).
+        /// The token the launcher passed on fd 3 lands in `$OUT/token` (empty without fd 3), never exported.
+        init(prelude: String = "", body: String = "exec sleep 30") throws {
+            temp = try TempDir()
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            try Data((prelude + "\n").utf8).write(to: out.appending(path: "prelude"))
+            try Data((body + "\n").utf8).write(to: out.appending(path: "body"))
+            try FakeExecutable.install(Self.script, at: executable)
+        }
+
+        /// Replaces the shared executable with this rig's own copy (never run), for tests that change its mtime.
+        func ownExecutable() throws {
+            let contents = try Data(contentsOf: executable)
+            try FileManager.default.removeItem(at: executable)
+            try contents.write(to: executable)
         }
 
         func launcher(timeout: Duration = .seconds(20), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit, extraHostArguments: [String] = [], now: @escaping @Sendable () -> ContinuousClock.Instant = TestNow().now) -> UnixSocketHostLauncher {
@@ -133,10 +143,11 @@ struct UnixSocketHostLauncherTests {
         }
     }
 
-    /// `task.value`, cancelling `task` when the caller is cancelled (the time limit): awaiting an unstructured task's
-    /// value alone ignores cancellation, so a wait inside it that never ends would hang the run.
+    /// `task.value`, or `CancellationError` as soon as the caller is cancelled (the time limit), even while a wait inside
+    /// `task` doesn't observe it (`untilCancelled`).
     static func value<T: Sendable>(of task: Task<T, any Error>) async throws -> T {
-        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        guard let value = try await untilCancelled(task) else { throw CancellationError() }
+        return value
     }
 
     /// The test's end of one launch: binds once the script started, accepts, answers `auth`.
@@ -166,27 +177,35 @@ struct UnixSocketHostLauncherTests {
         removeRig: Bool = true, _ body: (Host) async throws -> Void
     ) async throws {
         let serving = serve(rig, after: delay, auth: auth)
-        var connection: (any BrowserHostConnection)?
+        let launcher = launcher ?? rig.launcher()
+        let launching = Task { try await launcher.launch() }
         do {
-            let launched = try await (launcher ?? rig.launcher()).launch()
-            connection = launched
+            let launched = try await value(of: launching)
             let (listener, peer) = try await value(of: serving)
             try await body(Host(connection: try #require(launched as? UnixSocketHostConnection), listener: listener, peer: peer))
         } catch {
-            await cleanUp(rig, serving, connection, removeRig: removeRig)
+            await cleanUp(rig, serving, launching, removeRig: removeRig)
             throw error
         }
-        await cleanUp(rig, serving, connection, removeRig: removeRig)
+        await cleanUp(rig, serving, launching, removeRig: removeRig)
     }
 
-    private static func cleanUp(_ rig: Rig, _ serving: Task<(TestListener, TestPeer), any Error>, _ connection: (any BrowserHostConnection)?, removeRig: Bool) async {
+    /// In its own task, never cancelled: after a time limit cancelled the test it still terminates a host whose launch
+    /// returned late, closes both ends, and only then removes the rig. The test waits for it unless cancelled itself.
+    private static func cleanUp(
+        _ rig: Rig, _ serving: Task<(TestListener, TestPeer), any Error>, _ launching: Task<any BrowserHostConnection, any Error>,
+        removeRig: Bool
+    ) async {
         serving.cancel()
-        await connection?.terminate(killAfter: .seconds(2))
-        if let (listener, peer) = try? await serving.value {
-            peer.close()
-            listener.close()
+        let work = Task {
+            if let connection = try? await launching.value { await connection.terminate(killAfter: .seconds(2)) }
+            if let (listener, peer) = try? await serving.value {
+                peer.close()
+                listener.close()
+            }
+            if removeRig { rig.remove() }
         }
-        if removeRig { rig.remove() }
+        await untilCancelled(work)
     }
 
     static func alive(_ pid: pid_t) -> Bool {
@@ -239,6 +258,19 @@ struct UnixSocketHostLauncherTests {
 
     // MARK: - Connect
 
+    /// A host that never gets to run (#460: an exec held before dyld; here it stops itself first) fails its test at the
+    /// time limit: the cancellation ends `withHost` at once, and the launch it abandons still kills the host.
+    @Test func aHostThatNeverRunsEndsWithHostOnCancellation() async throws {
+        let rig = try Rig(prelude: "echo $$ > \"$OUT/early\"; kill -STOP $$")
+        defer { rig.remove() }
+        let test = Task { try await Self.withHost(rig, removeRig: false) { _ in Issue.record("never connected") } }
+        #expect(await Self.eventually { rig.text("early").flatMap { pid_t($0) } != nil })
+        let stopped = try #require(rig.text("early").flatMap { pid_t($0) })
+        test.cancel()
+        await #expect(throws: CancellationError.self) { try await test.value } // before this test's own limit
+        #expect(await Self.gone(stopped), "the abandoned launch killed it")
+    }
+
     @Test func connectsWhenTheSocketAppearsLateAndPassesArgumentsEnvironmentAndDirectory() async throws {
         let rig = try Rig(body: "echo to-stderr >&2\nexec sleep 30")
         try await Self.withHost(rig, bindAfter: .milliseconds(300)) { host in
@@ -263,7 +295,7 @@ struct UnixSocketHostLauncherTests {
             await host.connection.terminate(killAfter: .seconds(5))
             #expect(await Self.gone(pid))
             // stdout, then the exit and the stderr tail, went to the log.
-            await host.connection.logFlushed()
+            await untilCancelled { [connection = host.connection] in await connection.logFlushed() }
             let log = try String(contentsOf: rig.log, encoding: .utf8)
             #expect(log.contains("started\n"))
             #expect(log.contains("[browser host \(pid) ended: "))
@@ -363,7 +395,7 @@ struct UnixSocketHostLauncherTests {
     @Test func aFailedSpawnLeavesNoPidRecord() async throws {
         let rig = try Rig()
         defer { rig.remove() }
-        try Data("#!/nonexistent/interpreter\n".utf8).write(to: rig.executable)
+        try FakeExecutable.install("#!/nonexistent/interpreter\n", at: rig.executable)
         let launcher = rig.launcher(timeout: .seconds(2))
         await Self.expectUnavailable { _ = try await launcher.launch() }
         #expect(FileManager.default.fileExists(atPath: rig.runDirectory.path), "the spawn was attempted")
@@ -388,7 +420,7 @@ struct UnixSocketHostLauncherTests {
         defer { rig.remove() }
         let directory = rig.temp.url.appending(path: name)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        #expect(chmod(directory.path, 0o777) == 0)
+        #expect(chmod(directory.path, 0o777) == 0) // not-an-executable
         await Self.expectUnavailable { _ = try await rig.launcher(timeout: .seconds(1)).launch() }
         #expect(rig.text("pid") == nil)
     }
@@ -777,7 +809,7 @@ struct UnixSocketHostLauncherTests {
         try FileManager.default.createDirectory(at: rig.log.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(String(repeating: "OLD\n", count: 50).utf8).write(to: rig.log)
         let process = try rig.process()
-        await HostLog.drain(process, to: rig.log, maxBytes: 100).value
+        await untilCancelled(HostLog.drain(process, to: rig.log, maxBytes: 100))
         let log = try String(contentsOf: rig.log, encoding: .utf8)
         #expect(!log.contains("OLD"))
         #expect(log.hasPrefix("started\nline-two\n[browser host \(process.pid) ended: "))
@@ -790,7 +822,7 @@ struct UnixSocketHostLauncherTests {
         try FileManager.default.createDirectory(at: rig.log.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("OLD\n".utf8).write(to: rig.log)
         let process = try rig.process()
-        await HostLog.drain(process, to: rig.log, maxBytes: 100).value
+        await untilCancelled(HostLog.drain(process, to: rig.log, maxBytes: 100))
         let log = try String(contentsOf: rig.log, encoding: .utf8)
         #expect(log.hasPrefix("OLD\nstarted\n[browser host \(process.pid) ended: "))
         #expect(!log.contains("[stderr tail]"))
@@ -808,7 +840,7 @@ struct UnixSocketHostLauncherTests {
         let finished = await Self.eventually { rig.text("done") != nil }
         // Unblocks the drain task (it waits for the exit) when the host was stuck.
         if !finished { await process.terminate(grace: .seconds(1)) }
-        await drained.value
+        await untilCancelled(drained)
         #expect(finished)
         #expect(!FileManager.default.fileExists(atPath: rig.log.path))
     }
@@ -982,7 +1014,7 @@ struct UnixSocketHostLauncherTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
         let app = directory.appending(path: BrowserHostLocation.appName)
-        try FileManager.default.copyItem(at: rig.app, to: app)
+        try FileManager.default.copyItem(at: rig.app, to: app) // not-an-executable: never run, chmodded below
 
         #expect(BrowserHostLocation.locate(in: [empty, directory])?.path == app.path)
         #expect(BrowserHostLocation.locate(in: [empty]) == nil)
@@ -1031,6 +1063,7 @@ struct UnixSocketHostLauncherTests {
     @Test func buildProviderRereadsTheBundleEachCall() throws {
         let rig = try Rig()
         defer { rig.remove() }
+        try rig.ownExecutable()
         let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": "7"], format: .xml, options: 0)
         try plist.write(to: rig.app.appending(path: "Contents/Info.plist"))
         let provider = BrowserHostLocation.buildProvider(of: rig.app)
@@ -1044,6 +1077,7 @@ struct UnixSocketHostLauncherTests {
     @Test func buildCombinesBundleVersionAndExecutableMtime() throws {
         let rig = try Rig()
         defer { rig.remove() }
+        try rig.ownExecutable()
         let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": "42"], format: .xml, options: 0)
         try plist.write(to: rig.app.appending(path: "Contents/Info.plist"))
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: rig.executable.path)

@@ -15,8 +15,7 @@ struct FakeShell {
     /// `ignoreTerm` makes the shell ignore SIGTERM and SIGHUP so only SIGKILL stops it.
     init(directory: URL, ignoreTerm: Bool = false) throws {
         self.directory = directory
-        try Self.script(ignoreTerm: ignoreTerm).write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        try FakeExecutable.install(Self.script(ignoreTerm: ignoreTerm), at: executable)
     }
 
     static func script(ignoreTerm: Bool) -> String {

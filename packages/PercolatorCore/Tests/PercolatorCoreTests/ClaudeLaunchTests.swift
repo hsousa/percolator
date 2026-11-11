@@ -81,8 +81,7 @@ import Testing
         let bin = temp.url.appending(path: "bin", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let claude = bin.appending(path: "claude")
-        try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        try FakeExecutable.install("#!/bin/sh\n", at: claude)
 
         #expect(ClaudeLaunch.resolveBinary(configured: nil, environment: ["PATH": "/nope:\(bin.path)"])?.path == claude.path)
         #expect(ClaudeLaunch.resolveBinary(configured: claude.path, environment: [:])?.path == claude.path)
@@ -167,8 +166,7 @@ import Testing
         let bin = temp.url.appending(path: "bin", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let claude = bin.appending(path: "claude")
-        try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        try FakeExecutable.install("#!/bin/sh\n", at: claude)
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
         try #"{"env": {"PATH": "\#(bin.path)"}}"#.write(to: paths.configFile, atomically: true, encoding: .utf8)
@@ -205,8 +203,7 @@ import Testing
     /// A stand-in login shell: ignores `-l -i -c`, prints startup noise, exports a variable, runs the command.
     func fakeShell(in temp: TempDir, body: String) throws -> String {
         let shell = temp.url.appending(path: "fake-shell")
-        try "#!/bin/sh\n\(body)\n".write(to: shell, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        try FakeExecutable.install("#!/bin/sh\n\(body)\n", at: shell)
         return shell.path
     }
 
@@ -266,7 +263,7 @@ import Testing
         let temp = try TempDir()
         defer { temp.remove() }
         let spawns = temp.url.appending(path: "spawns").path
-        let shell = try fakeShell(in: temp, body: "echo x >> '\(spawns)'; sleep 0.3; eval \"$4\"")
+        let shell = try fakeShell(in: temp, body: #"echo x >> "${0%/*}/spawns"; sleep 0.3; eval "$4""#) // `spawns`, beside it
         let environment = ShellEnvironment(shell: shell)
         async let a = environment.environment()
         async let b = environment.environment()
@@ -324,7 +321,7 @@ extension ShellEnvironmentTests {
         let temp = try TempDir()
         defer { temp.remove() }
         let pidFile = temp.url.appending(path: "shell.pid").path
-        let shell = try fakeShell(in: temp, body: "echo $$ > '\(pidFile)'; sleep 30")
+        let shell = try fakeShell(in: temp, body: #"echo $$ > "${0%/*}/shell.pid"; sleep 30"#) // `pidFile`, beside it
         let task = Task { await ShellEnvironment(shell: shell).capture() }
         var pid: pid_t?
         for _ in 0 ..< 200 where pid == nil {
@@ -401,9 +398,9 @@ final class TestClock: Sendable {
         try "one".write(to: rc, atomically: true, encoding: .utf8)
         let spawns = temp.url.appending(path: "spawns").path
         let shell = temp.url.appending(path: "fake-shell")
-        let body = "echo x >> '\(spawns)'; export FROM_RC=\"$(cat '\(rc.path)')\"; eval \"$4\""
-        try "#!/bin/sh\n\(body)\n".write(to: shell, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        // Paths from $0 (the shell sits beside both), so every fixture shares one executable.
+        let body = #"echo x >> "${0%/*}/spawns"; export FROM_RC="$(cat "${0%/*}/.zshrc")"; eval "$4""#
+        try FakeExecutable.install("#!/bin/sh\n\(body)\n", at: shell)
         return (temp, shell.path, rc, spawns)
     }
 

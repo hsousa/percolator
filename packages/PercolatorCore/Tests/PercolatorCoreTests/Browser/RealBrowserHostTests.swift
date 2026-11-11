@@ -114,12 +114,15 @@ struct RealBrowserHostTests {
     @Test func staleHostIsReplacedOnlyWithNoTabLive() async throws {
         let dir = try TempDir()
         defer { dir.remove() }
-        // A clone (APFS, cheap) so mtime changes don't touch the shared build.
+        // Hard links to the built bundle, never a clone or copy: a new executable file waits for its own Gatekeeper scan
+        // (seconds for this bundle) and under load that scan may never answer (#458, #460). Only Info.plist is the
+        // test's own file: the "update" bumps its CFBundleVersion (the executable's mtime is the shared build's).
         let app = dir.url.appending(path: BrowserHostLocation.appName, directoryHint: .isDirectory)
-        try Self.run("/bin/cp", ["-c", "-R", Self.builtApp.path, app.path])
-        let executable = BrowserHostLocation.executable(in: app)
-        let now = Date()
-        try Self.setModified(executable, now)
+        try FileManager.default.linkItem(at: Self.builtApp, to: app)
+        let plist = app.appending(path: "Contents/Info.plist")
+        let info = try Data(contentsOf: plist)
+        try FileManager.default.removeItem(at: plist)
+        try info.write(to: plist)
         let current = try #require(BrowserHostLocation.build(of: app))
         // The production provider: the bundle re-read at each staleness decision (an update under a running daemon).
         try await withHost(app: app, bundledBuild: BrowserHostLocation.buildProvider(of: app)) { host in
@@ -130,7 +133,7 @@ struct RealBrowserHostTests {
             #expect(await client.isStale == false)
             let staleHost = try #require(host.hostPID())
 
-            try Self.setModified(executable, now.addingTimeInterval(3600)) // "updated" bundle
+            try Self.bumpBundleVersion(plist) // "updated" bundle
             let newer = try #require(BrowserHostLocation.build(of: app))
             #expect(newer != current)
             #expect(await client.isStale)
@@ -678,8 +681,12 @@ struct RealBrowserHostTests {
         return String(decoding: data, as: UTF8.self)
     }
 
-    static func setModified(_ url: URL, _ date: Date) throws {
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    /// Appends `.1` to the bundle's CFBundleVersion (rewrites `plist`, which must be the test's own file).
+    static func bumpBundleVersion(_ plist: URL) throws {
+        var info = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any])
+        let version = try #require(info["CFBundleVersion"] as? String)
+        info["CFBundleVersion"] = version + ".1"
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist, options: .atomic)
     }
 
     static func mode(_ path: String) -> mode_t? {

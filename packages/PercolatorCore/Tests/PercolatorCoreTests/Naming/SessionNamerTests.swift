@@ -495,12 +495,11 @@ actor AttemptLog {
         let pidFile = f.temp.url.appending(path: "oneshot.pid")
         let childFile = f.temp.url.appending(path: "oneshot.child")
         let script = f.temp.url.appending(path: "slow-claude")
-        try """
+        try FakeExecutable.install("""
         #!/bin/sh
-        echo $$ > "\(pidFile.path)"
-        sleep 60 & echo $! > "\(childFile.path)"; wait
-        """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        echo $$ > "${0%/*}/oneshot.pid"
+        sleep 60 & echo $! > "${0%/*}/oneshot.child"; wait
+        """, at: script)
         let config = ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(#"{"claude": {"binaryPath": "\#(script.path)"}}"#.utf8)))
         let home = f.temp.url.path
         let oneShot = ProviderNameGenerator(

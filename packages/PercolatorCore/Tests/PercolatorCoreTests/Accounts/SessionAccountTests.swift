@@ -99,8 +99,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         if spawnFails {
             // Found and executable, but not something the kernel can run: the spawn itself fails.
             let bogus = f.temp.url.appending(path: "not-claude")
-            try Data([0, 1, 2, 3]).write(to: bogus)
-            #expect(chmod(bogus.path, 0o755) == 0)
+            try FakeExecutable.install(Data([0, 1, 2, 3]), at: bogus)
             binary = bogus.path
         } else {
             binary = "/nonexistent/claude"

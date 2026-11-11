@@ -27,8 +27,7 @@ import UniformTypeIdentifiers
         let script = "#!/bin/zsh\n"
             + "if [[ $1 == app-server && $2 == --help ]]; then print -r -- '\(appServer)'; exit \(appServerStatus); fi\n"
             + (sleep > 0 ? "sleep \(sleep)\n" : "") + "print -r -- '\(output)'\nexit \(status)\n"
-        try script.write(to: codex, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codex.path)
+        try FakeExecutable.installOwn(script, at: codex) // own: these tests set its mtime
         return codex
     }
 
@@ -115,7 +114,7 @@ import UniformTypeIdentifiers
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: binary.path)
         #expect(await CodexProvider.hasAppServer(binary, environment: [:]))
         // Same path and mtime: the cache answers, though the binary has now lost the subcommand.
-        try "#!/bin/zsh\nprint 'Usage: codex [OPTIONS] [PROMPT]'\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FakeExecutable.installOwn("#!/bin/zsh\nprint 'Usage: codex [OPTIONS] [PROMPT]'\n", at: binary)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: binary.path)
         #expect(await CodexProvider.hasAppServer(binary, environment: [:]))
         try FileManager.default.setAttributes([.modificationDate: modified.addingTimeInterval(60)], ofItemAtPath: binary.path)
@@ -127,7 +126,7 @@ import UniformTypeIdentifiers
         defer { temp.remove() }
         let binary = try stub(in: temp, output: "codex-cli 0.165.0")
         let modified = Date(timeIntervalSince1970: 1_700_000_000)
-        try "#!/bin/zsh -f\nif [[ $1 == app-server ]]; then sleep 30; fi\nprint 'codex-cli 0.165.0'\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FakeExecutable.installOwn("#!/bin/zsh -f\nif [[ $1 == app-server ]]; then sleep 30; fi\nprint 'codex-cli 0.165.0'\n", at: binary)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: binary.path)
         // The version is read (and cached) with the normal timeout first, so only the app-server check meets the short one.
         #expect(await CodexProvider.version(of: binary, environment: [:]) == CodexVersion(0, 165, 0))
@@ -141,7 +140,7 @@ import UniformTypeIdentifiers
         #expect(info.version == "0.165.0")
         #expect(info.unavailableReason?.contains("app-server") == true)
         // Nothing was cached: the same path and mtime, now answering at once, is checked afresh.
-        try "#!/bin/zsh\nprint -r -- 'Usage: codex app-server [OPTIONS]'\nprint -r -- '--listen <URL>'\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FakeExecutable.installOwn("#!/bin/zsh\nprint -r -- 'Usage: codex app-server [OPTIONS]'\nprint -r -- '--listen <URL>'\n", at: binary)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: binary.path)
         #expect(await CodexProvider.hasAppServer(binary, environment: [:]))
     }
@@ -216,7 +215,7 @@ import UniformTypeIdentifiers
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: binary.path)
         #expect(await CodexProvider.version(of: binary, environment: environment) == CodexVersion(0, 165, 1))
         // Same path and mtime: the cache answers, whatever the script now prints.
-        try "#!/bin/zsh\nprint 'codex-cli 0.200.0'\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FakeExecutable.installOwn("#!/bin/zsh\nprint 'codex-cli 0.200.0'\n", at: binary)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: binary.path)
         #expect(await CodexProvider.version(of: binary, environment: environment) == CodexVersion(0, 165, 1))
         // A new mtime (a reinstall) runs it again.
@@ -267,7 +266,7 @@ import UniformTypeIdentifiers
 
         // Nothing was cached: the same path and mtime, now answering at once, is read afresh.
         let modified = Date(timeIntervalSince1970: 1_700_000_000)
-        try "#!/bin/zsh\nprint 'codex-cli 0.165.2'\n".write(to: slow, atomically: true, encoding: .utf8)
+        try FakeExecutable.installOwn("#!/bin/zsh\nprint 'codex-cli 0.165.2'\n", at: slow)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: slow.path)
         #expect(await CodexProvider.version(of: slow, environment: [:], timeout: .seconds(5)) == CodexVersion(0, 165, 2))
     }

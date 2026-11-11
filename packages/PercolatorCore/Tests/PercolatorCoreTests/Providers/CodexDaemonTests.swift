@@ -67,8 +67,9 @@ import Testing
             await agents.conversation(of: session.agents[0].id)
         }
 
+        /// Bounded by the test's time limit only (`waitFor`): a 30 s wall-clock deadline failed under load (#496).
         func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
-            await TerminalProbe.eventually(condition)
+            await waitFor(condition)
         }
 
         /// Waits until the session's agent has no turn running (its turn ended, or its process went).
@@ -481,8 +482,13 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func aSlowCheckResumesTheThreadRatherThanSplittingTheConversation() async throws {
+        // The check's request times out on a manual clock, advanced only once the check's server has the request: with a
+        // real 300 ms timeout a slowly started check was given up before it took its script, and the agent's server took
+        // the check's script instead (#496).
+        let clock = ManualClock()
         var codex = CodexProvider.patient
         codex.historyTimeout = .milliseconds(300)
+        codex.historyClock = clock
         codex.mirrorMinimumInterval = .zero
         let f = try await Fixture.make(codex: codex)
         defer { f.base.temp.remove() }
@@ -492,10 +498,22 @@ import Testing
         try f.codex.enqueue(fixture: "resume", launch: 1, dropping: ["thread/items/list", "thread/turns/list"])
         var events = f.base.hub.subscribe().makeAsyncIterator()
 
-        try await f.prompt(session, "what was it?")
+        // Two short-lived servers read the thread on the same clock: the rebuild (`sessionWithStoredThread`'s script), then
+        // the check. Advance only once the rebuild's server is gone and the check's has the `thread/read`.
+        let launched = f.codex.launches().count
+        let reads = f.codex.sentMethods().filter { $0 == "thread/read" }.count
+        let prompting = Task { try await f.prompt(session, "what was it?") }
+        #expect(await f.eventually {
+            f.codex.launches().count >= launched + 2 && f.codex.launchHasExited(launched)
+                && f.codex.sentMethods().filter { $0 == "thread/read" }.count >= reads + 2
+        })
+        // The check's overall deadline and its pending `thread/read`.
+        await clock.waitForSleepers(2)
+        clock.advance(by: .milliseconds(300))
+        try #require(try await untilCancelled(prompting) != nil)
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
         #expect(f.codex.sentMethods().suffix(7) == ["initialize", "initialized", "thread/read", "initialize", "initialized", "thread/resume", "turn/start"])
-        #expect(f.codex.launchHasExited(1), "the check's server is gone")
+        #expect(f.codex.launchHasExited(launched + 1), "the check's server is gone")
         let agent = try #require(await f.agent(session))
         #expect(agent.conversationID == CodexRecorded.thread)
         #expect(agent.previousConversationIDs.isEmpty)
@@ -588,18 +606,18 @@ import Testing
         let thread = try #require(await f.agent(session)?.conversationID)
         let before = await f.conversation(session)
 
-        // The mirror's server (it reads the thread's newest page, then pages forward), then the TUI.
+        // The mirror's server (it reads the thread's newest page, then pages forward) and the TUI (no scenario: the fake
+        // TUI only logs), started in either order.
         let newest = try CodexRecorded.entries()
         try f.codex.enqueue(try CodexHistoryTests.mirrorScript(newest: newest, backwards: "anchor"))
         try f.codex.answer("page", with: CodexRecorded.served(CodexRecorded.page([newest[0]])))
-        try f.codex.enqueue(["#hang"])
         let info = try await f.manager.openAgentInTerminal(OpenInTerminalParams(agentID: agentID, interrupt: false, cols: 100, rows: 30))
         #expect(info.agentID == agentID)
         #expect(await f.eventually { f.codex.launches().count == 3 })
-        let tui = f.codex.launches()[2]
-        #expect(tui.first == "resume")
+        let started = Array(f.codex.launches().dropFirst())
+        let tui = try #require(started.first { $0.first == "resume" })
         #expect(Array(tui.suffix(2)) == ["--", thread])
-        #expect(f.codex.launches()[1] == ["app-server", "--listen", "stdio://"])
+        #expect(started.contains(["app-server", "--listen", "stdio://"]))
         #expect(await f.store.session(session.id)?.agents[0].mode == .terminal)
 
         // A turn in the TUI reaches the rendered view.
@@ -619,8 +637,9 @@ import Testing
         #expect(returned.agents[0].previousConversationIDs.isEmpty)
         #expect(returned.terminals.isEmpty)
         #expect(CodexHistoryTests.assistantTexts(await f.conversation(session)).suffix(2) == ["answered in the TUI", "just before the return"])
-        #expect(f.codex.launchHasExited(1), "the mirror's server is gone")
-        #expect(await f.eventually { f.codex.launchHasExited(2) }, "the TUI is gone")
+        let tuiLaunch = try #require(f.codex.launches().firstIndex { $0.first == "resume" })
+        #expect(f.codex.launchHasExited(3 - tuiLaunch), "the mirror's server is gone")
+        #expect(await f.eventually { f.codex.launchHasExited(tuiLaunch) }, "the TUI is gone")
         #expect(await f.eventually { f.codex.launchHasExited(3) }, "the adoption lookup is gone")
         let lookup = try #require(f.codex.stdinMessages().last { $0["method"] == .string("thread/list") })
         #expect(lookup["params"]?["cwd"]?.arrayValue?.isEmpty == false)
@@ -648,7 +667,6 @@ import Testing
 
         try f.codex.enqueue(try CodexHistoryTests.mirrorScript(newest: [], backwards: nil))
         try f.codex.answer("page", with: CodexRecorded.served(CodexRecorded.page([])))
-        try f.codex.enqueue(["#hang"])
         _ = try await f.manager.openAgentInTerminal(OpenInTerminalParams(agentID: agentID, interrupt: false, cols: 100, rows: 30))
         #expect(await f.eventually { f.codex.launches().count == 3 })
 

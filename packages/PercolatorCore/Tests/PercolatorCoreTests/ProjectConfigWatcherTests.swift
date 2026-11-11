@@ -138,8 +138,12 @@ import Testing
 
     // MARK: Real FSEvents
 
+    /// The real stream reaches the callback for both config files, never for another file, and stops on unwatch. How a
+    /// burst coalesces is `aBurstOfEventsBecomesOneCallbackAfterTheDebounce`'s (fake stream, manual clock): here five
+    /// saves under load can straddle the 200 ms window, or an earlier save's event can land after `settled`'s quiet
+    /// second, so an exact count flaked (#496).
     @Test(.timeLimit(.minutes(3)))
-    func realStreamCoalescesABurstAndIgnoresOtherFilesAndStopsOnUnwatch() async throws {
+    func realStreamReportsBothConfigFilesIgnoresOtherFilesAndStopsOnUnwatch() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let repo = try await GitFixture.makeRepository(in: temp.url)
@@ -150,13 +154,12 @@ import Testing
         // The stream starts asynchronously: rewrite until it reports.
         #expect(try await calls.rewrite(repo.appending(path: ".percolator.local.json"), untilPast: 0))
 
-        // Five atomic saves (temp file + rename) inside the debounce window: one callback.
+        // Atomic saves (temp file + rename) of the local file report.
         let baseline = try await calls.settled()
         for index in 0 ..< 5 {
             try GitFixture.write("{\"n\": \(index)}\n", to: ".percolator.local.json", in: repo)
         }
         #expect(await calls.wait(past: baseline))
-        #expect(try await calls.settled() == baseline + 1)
 
         // Another file under the root: nothing.
         #expect(try await calls.staysQuiet { try GitFixture.write("x\n", to: "README.md", in: repo) })
@@ -409,12 +412,9 @@ private final class CallCounter: Sendable {
 
     func record() { calls.add(1, ordering: .relaxed) }
 
-    func wait(past previous: Int, limit: Duration = .seconds(30)) async -> Bool {
-        let deadline = ContinuousClock.now + limit
-        while count <= previous, ContinuousClock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-        }
-        return count > previous
+    /// Bounded by the test's time limit only (`waitFor`), not a wall-clock deadline a loaded machine could miss.
+    func wait(past previous: Int) async -> Bool {
+        await waitFor { count > previous }
     }
 
     /// Rewrites `url` until a callback arrives, with a doubling gap: each rewrite restarts the debounce window, so a fixed

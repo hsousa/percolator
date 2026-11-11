@@ -35,6 +35,19 @@ struct OutputLogTests {
         #expect(summary.dropped == 4995)
     }
 
+    /// Every time-limit line counts, also once evicted from the kept tail; a line split across chunks counts once.
+    @Test func countsTimeLimitLinesOverTheWholeStream() {
+        var log = OutputLog(maxLines: 1, maxBytes: 1000)
+        log.feed(Array("✘ Test a() recorded an issue at A.swift:1:1: Time limit was exceeded: 60.000 seconds\nother\n".utf8))
+        log.feed(Array("✘ Test b() … Time limit was ex".utf8))
+        #expect(log.summary().timeLimitHits == 1, "half a marker is no hit")
+        log.feed(Array("ceeded: 60.000 seconds".utf8))
+        #expect(log.summary().timeLimitHits == 2, "the summary completes the pending line")
+        log.feed(Array("\n".utf8))
+        #expect(log.summary().timeLimitHits == 2)
+        #expect(Self.log("Time limit was\nexceeded\n").summary().timeLimitHits == 0)
+    }
+
     @Test func lineSplitAcrossChunks() {
         var log = OutputLog()
         for chunk in ["hel", "lo wo", "rld\nsec", "ond\n"] { log.feed(Array(chunk.utf8)) }
@@ -99,6 +112,15 @@ struct OutputLogTests {
     }
 
     // MARK: - Unfinished tests
+
+    /// `swift test` prints an SF Symbol and two spaces before `Test` (a stall report of a real Core run listed none, #496).
+    @Test func swiftTestingWithTwoSpacesAfterTheSymbol() {
+        let text = "􀟈  Test stuck() started.\n􀟈  Test done() started.\n􁁛  Test done() passed after 0.1 seconds.\n"
+            + "􀟈  Suite Slow started.\n"
+        let summary = Self.log(text).summary()
+        #expect(summary.unfinishedTests == ["stuck()"])
+        #expect(summary.unfinishedSuites == ["Slow"])
+    }
 
     @Test func swiftTestingInterleavedParallelTests() {
         let text = """

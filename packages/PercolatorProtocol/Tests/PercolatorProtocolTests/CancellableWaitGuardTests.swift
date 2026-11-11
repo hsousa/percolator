@@ -121,6 +121,60 @@ import Testing
         return findings
     }
 
+    /// Calls whose closure observes cancellation: a continuation inside one is resumed (or abandoned) when the test is.
+    static let cancellationScopes: Set<Substring> = ["withTaskCancellationHandler", "untilCancelled"]
+    static let continuationCalls: Set<Substring> = [
+        "withCheckedContinuation", "withCheckedThrowingContinuation", "withUnsafeContinuation", "withUnsafeThrowingContinuation",
+    ]
+
+    /// Whether `name` is a test-side wait helper: `wait` + an uppercase letter (`waitForCalls`, `waitUntilEntered`). A bare
+    /// `wait()` is a gate the code under test passes, which must keep ignoring cancellation as the work it fakes does.
+    static func isWaitHelper(_ name: Substring) -> Bool {
+        name.hasPrefix("wait") && name.dropFirst(4).first?.isUppercase == true
+    }
+
+    /// Lines of each continuation inside a test-side wait helper (`isWaitHelper`) that isn't inside a
+    /// `withTaskCancellationHandler` or `untilCancelled` closure opened on the same line (#496): a test parked in one waits
+    /// forever once its time limit cancels it, and that one test keeps the whole run from ending (a full Core run sat
+    /// 18 min in `ScriptedShell.waitForCaptures`).
+    static func uncancellableContinuationFindings(in source: String) -> [Int] {
+        let tokens = SuiteTimeLimitGuardTests.tokens(of: LayeringGuardTests.blankingCommentsAndStrings(in: source))
+        var findings: [Int] = []
+        struct Scope {
+            var inWaitHelper: Bool
+            var cancellable: Bool
+        }
+        var scopes: [Scope] = []
+        var headerStart = 0
+        for (index, token) in tokens.enumerated() {
+            switch token.text {
+            case "{":
+                // The header: this line's tokens since the last brace or `;` (an earlier statement never counts).
+                var start = headerStart
+                while start < index, tokens[start].line != token.line { start += 1 }
+                let header = tokens[start..<index]
+                let outer = scopes.last ?? Scope(inWaitHelper: false, cancellable: false)
+                let opensWaitHelper = zip(header, header.dropFirst()).contains { $0.text == "func" && isWaitHelper($1.text) }
+                scopes.append(Scope(
+                    inWaitHelper: outer.inWaitHelper || opensWaitHelper,
+                    cancellable: !opensWaitHelper && (outer.cancellable || header.contains { cancellationScopes.contains($0.text) })
+                ))
+                headerStart = index + 1
+            case "}":
+                _ = scopes.popLast()
+                headerStart = index + 1
+            case ";":
+                headerStart = index + 1
+            default:
+                if continuationCalls.contains(token.text), let scope = scopes.last, scope.inWaitHelper, !scope.cancellable,
+                   index == 0 || tokens[index - 1].text != "func" {
+                    findings.append(token.line)
+                }
+            }
+        }
+        return findings
+    }
+
     /// Files that may block on a process: `reapChild` (on a thread of its own), and the opt-in real-host
     /// suites (`Real*Tests.swift`, env-gated, never in a default run).
     static func mayBlockOnAProcess(_ relativePath: String) -> Bool {
@@ -143,13 +197,15 @@ import Testing
                 if !Self.mayBlockOnAProcess(String(relative)) {
                     problems += Self.blockingWaitFindings(in: source).map { "\(relative):\($0): blocking process wait" }
                 }
+                problems += Self.uncancellableContinuationFindings(in: source).map { "\(relative):\($0): wait helper without a cancellation handler" }
             }
         }
         #expect(files > 200, "scanned only \(files) test files: wrong repo root?")
         #expect(problems.isEmpty, """
             A loop sleeping with `try?` (or an empty catch) never ends when the test is cancelled: use `waitFor` or \
             `do { try await … } catch { return }`; a blocking process wait can't be cancelled: use `TestProcess.run` or \
-            `reapChild` (#461, #469):
+            `reapChild` (#461, #469); a test-side `wait…` helper's continuation needs `withTaskCancellationHandler` \
+            (resume it on cancel) or `untilCancelled` around it (#496):
             \(problems.joined(separator: "\n"))
             """)
     }
@@ -210,6 +266,42 @@ import Testing
             let s = "waitpid(1, nil, 0)"
             """
         #expect(Self.blockingWaitFindings(in: source) == [1, 2])
+    }
+
+    @Test func aWaitHelpersContinuationOutsideACancellationScopeIsFlagged() {
+        let source = """
+            func waitForCalls(_ n: Int) async { await withCheckedContinuation { waiters.append($0) } }
+            func waitUntilInside() async {
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { waiters.append($0) }
+                } onCancel: { cancelAll() }
+            }
+            func waitParked() async -> Int? { await untilCancelled { await withCheckedContinuation { parked = $0 } } }
+            func waitUntilDone(_ task: Task<Void, Never>) async {
+                _ = await untilCancelled(task)
+                await withCheckedContinuation { done = $0 }
+            }
+            func waitForIt() async {
+                await withTaskCancellationHandler(operation: { await g() }, onCancel: { await withUnsafeContinuation { _ in } })
+            }
+            """
+        #expect(Self.uncancellableContinuationFindings(in: source) == [1, 10, 13])
+    }
+
+    /// Gates the code under test passes (`wait()`, `hold()`, `subscribe`) stand in for work that ignores cancellation
+    /// and stay free to; only test-side waits are held to it.
+    @Test func gatesAndCommentsAreNotFlagged() {
+        let source = """
+            func wait() async { await withCheckedContinuation { waiters.append($0) } }
+            func subscribe() async { if held { await withCheckedContinuation { releaseWaiters.append($0) } } }
+            let x = try await withCheckedThrowingContinuation { c in f(c) }
+            func waiting() async { await withCheckedContinuation { w = $0 } }
+            func waitForCalls() async {
+                // await withCheckedContinuation { _ in }
+                let s = "withUnsafeContinuation"
+            }
+            """
+        #expect(Self.uncancellableContinuationFindings(in: source).isEmpty)
     }
 
     @Test(arguments: [

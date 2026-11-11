@@ -24,12 +24,31 @@ actor HeldFiles: FilesServing {
 
     func fail(with error: ProtocolError?) { failure = error }
 
+    /// Wakes the parked `waitFor…` calls so each re-checks (or sees its cancellation): a cancelled test returns instead
+    /// of waiting forever (#496). Never opens a hold.
+    private func wakeCallWaiters() {
+        callWaiters.forEach { $0.resume() }
+        callWaiters = []
+    }
+
     func waitForCalls(_ count: Int) async {
-        while calls < count { await withCheckedContinuation { callWaiters.append($0) } }
+        while calls < count, !Task.isCancelled {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { callWaiters.append($0) }
+            } onCancel: {
+                Task { await self.wakeCallWaiters() }
+            }
+        }
     }
 
     func waitForWatches(_ count: Int) async {
-        while watches < count { await withCheckedContinuation { callWaiters.append($0) } }
+        while watches < count, !Task.isCancelled {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { callWaiters.append($0) }
+            } onCancel: {
+                Task { await self.wakeCallWaiters() }
+            }
+        }
     }
 
     func push(_ change: FilesChanged) {

@@ -552,8 +552,19 @@ private actor EnvironmentGate {
         return ["PATH": "/usr/bin:/bin", "HOME": home]
     }
 
+    /// Returns once `environment()` was entered, or once the caller is cancelled (#496).
     func waitUntilEntered() async {
-        if !entered { await withCheckedContinuation { enteredWaiters.append($0) } }
+        guard !entered else { return }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { enteredWaiters.append($0) }
+        } onCancel: {
+            Task { await self.wakeEnteredWaiters() }
+        }
+    }
+
+    private func wakeEnteredWaiters() {
+        enteredWaiters.forEach { $0.resume() }
+        enteredWaiters = []
     }
 
     func release() {

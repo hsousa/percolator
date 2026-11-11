@@ -31,7 +31,16 @@ private actor SimctlParkGate {
     }
     func waitParked() async {
         if isParked { return }
-        await withCheckedContinuation { waiter = $0 }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waiter = $0 }
+        } onCancel: {
+            Task { await self.wakeWaiter() }
+        }
+    }
+    /// The cancelled `waitParked` returns (#496); the park itself stays shut.
+    private func wakeWaiter() {
+        waiter?.resume()
+        waiter = nil
     }
     func open() {
         parked?.resume()

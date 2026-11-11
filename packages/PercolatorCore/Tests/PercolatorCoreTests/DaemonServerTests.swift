@@ -31,9 +31,19 @@ actor GatedHandler: RequestHandling {
         await withCheckedContinuation { release = $0 }
     }
 
+    /// Returns once a request is held, or once the caller is cancelled (#496).
     func waitUntilInside() async {
         if isInside { return }
-        await withCheckedContinuation { entered = $0 }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { entered = $0 }
+        } onCancel: {
+            Task { await self.wakeEntered() }
+        }
+    }
+
+    private func wakeEntered() {
+        entered?.resume()
+        entered = nil
     }
 
     func open() {

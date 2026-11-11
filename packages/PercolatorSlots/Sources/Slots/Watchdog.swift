@@ -228,12 +228,33 @@ public enum HangReport {
         .prefix(max(0, limit)).map(\.pid)
     }
 
+    /// Up to `limit` pids for a stall report, most CPU first: the test process itself, not the idle leaves (a `sleep` of
+    /// a fake) a hang report's leaf-first order would pick in a busy test run; ties by pid.
+    public static func stallSampleOrder(_ tree: [TreeProcess], limit: Int = maxSamples) -> [Int32] {
+        tree.sorted { $0.cpuNanoseconds != $1.cpuNanoseconds ? $0.cpuNanoseconds > $1.cpuNanoseconds : $0.pid < $1.pid }
+            .prefix(max(0, limit)).map(\.pid)
+    }
+
     /// Hang report header + tree; sample sections are appended by the caller.
     public static func header(verdict: WatchdogVerdict, ticket: Ticket, childPid: Int32, date: Date, tree: [TreeProcess]) -> String {
+        header(reason: verdict.message, ticket: ticket, childPid: childPid, date: date, tree: tree)
+    }
+
+    /// Reason of a stall report: written once per run when the first test exceeds its time limit, without a kill. A
+    /// whole-run stall (most tests timing out at once, #496) is only explainable by what the process did then; by the
+    /// time an idle or run-cap kill reports, the stall is long over.
+    public static let stallReason = "a test exceeded its time limit (stall snapshot; the job keeps running)"
+
+    /// `stall-` + `fileName(…)`: never taken for a hang report (`scripts/test.sh` prints the newest of those on 124).
+    public static func stallFileName(pool: String, seq: UInt64, pid: Int32, date: Date, timeZone: TimeZone = .current) -> String {
+        "stall-" + fileName(pool: pool, seq: seq, pid: pid, date: date, timeZone: timeZone)
+    }
+
+    public static func header(reason: String, ticket: Ticket, childPid: Int32, date: Date, tree: [TreeProcess]) -> String {
         let at = date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: false))
         var text = """
             xcslot hang report
-            reason: \(verdict.message)
+            reason: \(reason)
             time: \(at)
             ticket: \(ticket.pool):\(ticket.seq) (xcslot pid \(ticket.pid), child pid \(childPid))
             label: \(ticket.label)

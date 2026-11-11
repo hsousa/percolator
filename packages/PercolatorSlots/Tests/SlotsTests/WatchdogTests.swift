@@ -171,10 +171,18 @@ final class Tracked {
         #expect(!order.contains(1000))
     }
 
+    /// A stall report samples the busy test process, not a fake's idle `sleep` leaves (#496).
+    @Test func stallSampleOrderIsMostCPUFirstAndCapped() {
+        #expect(HangReport.stallSampleOrder(tree) == [101, 100, 103, 102, 200])
+        #expect(HangReport.stallSampleOrder(tree, limit: 1) == [101])
+    }
+
     @Test func fileNameFormat() {
         let date = Date(timeIntervalSince1970: 1_800_000_000)  // 2027-01-15 08:00:00 UTC
         let name = HangReport.fileName(pool: "xcode", seq: 42, pid: 777, date: date, timeZone: TimeZone(identifier: "UTC")!)
         #expect(name == "xcode-42-777-20270115-080000.txt")
+        let stall = HangReport.stallFileName(pool: "xcode", seq: 42, pid: 777, date: date, timeZone: TimeZone(identifier: "UTC")!)
+        #expect(stall == "stall-xcode-42-777-20270115-080000.txt", "scripts/test.sh skips `stall-*` when naming a hang report")
     }
 
     @Test func headerHasReasonTicketAndTree() {

@@ -146,6 +146,46 @@ struct WatchdogCLITests {
         #expect(!text.contains("\u{1B}"))
     }
 
+    /// The first test time limit writes one stall report (#496) and the job runs on to its own exit status.
+    @Test func aTimeLimitWritesOneStallReportWithoutAKill() async throws {
+        let fixture = try Fixture()
+        let script = #"$| = 1; print "◇ Test slow() started.\n✘ Test slow() recorded an issue at A.swift:1:1: Time limit was exceeded: 60.000 seconds\n"; "#
+            + #"sleep 2; print "✘ Test other() recorded an issue at A.swift:2:1: Time limit was exceeded: 60.000 seconds\n"; sleep 1; exit 3"#
+        let job = try fixture.launchPiped(["run", "--max-idle", "30s", "--", "perl", "-e", script], status: "status")
+        #expect(await job.wait() == 0)
+        #expect(fixture.read("status") == "3", "not killed: the child's own status")
+        let files = fixture.hangFiles()
+        #expect(files.count == 1, "one stall report per run: \(files)")
+        let report = try #require(files.first)
+        #expect(report.hasPrefix("stall-xcode-1-") && report.hasSuffix(".txt"))
+        #expect(job.stdout.contains("a test exceeded its time limit; stall report: \(fixture.hangsDir.appending(path: report).path)\n"), "output: \(job.stdout)")
+        let text = try String(contentsOf: fixture.hangsDir.appending(path: report), encoding: .utf8)
+        #expect(text.contains("reason: \(HangReport.stallReason)"))
+        #expect(text.contains("\(HangReport.unfinishedTestsHeading)\n  slow()\n"))
+        #expect(text.contains("FAKE SAMPLE "))
+    }
+
+    /// A stall report that can't be written (`hangs` is a file) is named as such and the job still runs to its status.
+    @Test func anUnwritableStallReportIsReportedAndTheJobRunsOn() async throws {
+        let fixture = try Fixture()
+        try FileManager.default.createDirectory(at: fixture.hangsDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: fixture.hangsDir)
+        let script = #"$| = 1; print "✘ Test slow() recorded an issue at A.swift:1:1: Time limit was exceeded: 60.000 seconds\n"; sleep 2; exit 3"#
+        let job = try fixture.launchPiped(["run", "--max-idle", "30s", "--", "perl", "-e", script], status: "status")
+        #expect(await job.wait() == 0)
+        #expect(fixture.read("status") == "3")
+        #expect(job.stdout.contains("xcslot: stall report not written ("), "output: \(job.stdout)")
+    }
+
+    /// stdout a regular file (read back, not relayed): its tail still shows the time limit.
+    @Test func aTimeLimitInRegularFileOutputWritesAStallReport() async throws {
+        let fixture = try Fixture()
+        let script = #"$| = 1; print "✘ Test slow() recorded an issue at A.swift:1:1: Time limit was exceeded: 60.000 seconds\n"; sleep 2; exit 3"#
+        let (status, _) = try await fixture.box.run(["run", "--max-idle", "30s", "--", "perl", "-e", script], env: fixture.env)
+        #expect(status == 3)
+        #expect(fixture.hangFiles().count == 1 && fixture.hangFiles().allSatisfy { $0.hasPrefix("stall-") }, "\(fixture.hangFiles())")
+    }
+
     @Test func capOnlyRunReadsTailOfRegularFileOutput() async throws {
         let fixture = try Fixture()
         // stdout is a regular file here: read back at capture (cap-only: no interposition).

@@ -330,6 +330,13 @@ run env FAKE_RC124_LABEL="test PercolatorSlots" "$test_sh" PercolatorSlots
 grep -q "hang report: $work/home/v1/hangs/xcode-7-" "$work/out" && ! grep -q 'other()' "$work/out"
 check "124 ignores another lane's newer report" $?
 rm -f "$other" "$work/home/v1/hangs/"xcode-7-*
+# The same lane's stall snapshot (first time limit, no kill), newer than the kill's report: never taken for it.
+stall="$work/home/v1/hangs/stall-xcode-7-7-29991231-235959.txt"
+printf 'xcslot hang report\nlabel: test PercolatorSlots\n\n== tests started, not finished (most recent first) ==\n  stalled()\n\n' > "$stall"
+run env FAKE_RC124_LABEL="test PercolatorSlots" "$test_sh" PercolatorSlots
+grep -q "hang report: $work/home/v1/hangs/xcode-7-" "$work/out" && ! grep -q 'stalled()' "$work/out"
+check "124 ignores the lane's stall snapshot" $?
+rm -f "$stall" "$work/home/v1/hangs/"xcode-7-*
 run env FAKE_RC124_LABEL="test PercolatorCore" FAKE_REPORT='  (unknown: output not captured)\n  (stuck)\n' "$test_sh" PercolatorCore
 grep -qx 'test.sh: tests started, not finished: (stuck)' "$work/out"; check "124: placeholders dropped, a name starting with '(' kept" $?
 

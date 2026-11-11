@@ -188,6 +188,34 @@ import Testing
         #expect(fake.stdinLines() == ["hello"])
     }
 
+    /// Launches racing for the queue each claim their own scenario, and a hand-off TUI (`resume`) claims none (#496: the
+    /// TUI and the mirror's server start together, and the mirror got the TUI's script under load).
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentLaunchesClaimDistinctScenariosAndATuiClaimsNone() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fake = try FakeCodex.make(in: temp.url)
+        let count = 6
+        for index in 0 ..< count { try fake.enqueue([#"{"n":\#(index)}"#, "#exit 0"]) }
+        func launch(_ arguments: [String]) throws -> ManagedProcess {
+            try ManagedProcess.launch(ProcessConfiguration(
+                executable: fake.executable, arguments: arguments, environment: fake.environment, currentDirectory: temp.url
+            ), registry: ProcessGroupRegistry())
+        }
+        let tui = try launch(["resume", "--", "t"])
+        let servers = try (0 ..< count).map { _ in try launch(["app-server", "--listen", "stdio://"]) }
+        var printed: [String] = []
+        for server in servers {
+            for await output in server.output { if case .line(let line) = output { printed.append(String(decoding: line, as: UTF8.self)) } }
+            #expect(await untilCancelled { await server.waitForExit() } == .exited(0))
+        }
+        #expect(Set(printed) == Set((0 ..< count).map { #"{"n":\#($0)}"# }), "each scenario ran exactly once: \(printed)")
+        try tui.write(Data("typed\n".utf8))
+        tui.closeInput()
+        #expect(await untilCancelled { await tui.waitForExit() } == .exited(0))
+        #expect(fake.stdinLines() == ["typed"])
+    }
+
     // MARK: Through the runner
 
     @Test(.timeLimit(.minutes(1)))

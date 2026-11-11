@@ -1,0 +1,1 @@
+FIXED: An agent process the daemon let go of without stopping it now exits instead of running on. (#496)

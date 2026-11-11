@@ -27,9 +27,22 @@ private actor ScriptedShell {
         held = nil
     }
 
+    /// Returns once `count` captures started, or once the caller is cancelled (its time limit): a cancelled wait that
+    /// never returned kept a whole Core run from ending (#496).
     func waitForCaptures(_ count: Int) async {
         guard captures < count else { return }
-        await withCheckedContinuation { countWaiters.append((count, $0)) }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { countWaiters.append((count, $0)) }
+        } onCancel: {
+            Task { await self.resumeAll() }
+        }
+    }
+
+    /// Ends every wait (cancellation): the waiters and a held capture.
+    private func resumeAll() {
+        countWaiters.forEach { $0.1.resume() }
+        countWaiters = []
+        release()
     }
 
     init(failures: Int, failure: ShellEnvironment.CaptureFailure = .timedOut, landed: [String: String]) {
@@ -45,7 +58,11 @@ private actor ScriptedShell {
         for (_, waiter) in ready { waiter.resume() }
         if holding {
             holding = false
-            await withCheckedContinuation { held = $0 }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { held = $0 }
+            } onCancel: {
+                Task { await self.resumeAll() }
+            }
         }
         if failures > 0 {
             failures -= 1

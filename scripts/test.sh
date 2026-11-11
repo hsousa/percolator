@@ -81,6 +81,7 @@ report_hang() {
   hangs=${store:-$HOME/Library/Application Support/xcslot/v1}/hangs
   for file in "$hangs"/*.txt; do
     [[ -f "$file" ]] || continue
+    [[ ${file##*/} == stall-* ]] && continue  # a stall snapshot (first time limit), not the kill's report
     stamp=${file%.txt}
     stamp=${stamp: -15}
     [[ "$stamp" < "$run_stamp" || "$stamp" < "$newest_stamp" ]] && continue

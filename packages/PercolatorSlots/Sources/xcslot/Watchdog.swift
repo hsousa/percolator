@@ -36,6 +36,8 @@ final class RunWatchdog: Sendable {
         var state: WatchdogState
         var stopped = false
         var verdict: WatchdogVerdict?
+        /// The stall report (first test time limit) is written once per run.
+        var stallCaptured = false
     }
 
     let settings: Settings
@@ -146,12 +148,22 @@ final class RunWatchdog: Sendable {
                 return shared.state.publication(at: at)
             }
             if let publish { try? held.touchActivity(at: Date(timeIntervalSinceNow: publish - now())) }
+            captureStallIfTimedOut(pid)
         }
         let at = now()
         guard let verdict = shared.withLock({ $0.stopped ? nil : $0.state.verdict(at: at) }) else { return true }
         if Self.hasExited(pid) { return false }
         kill(pid, verdict: verdict)
         return false
+    }
+
+    /// Once the output first shows a test time limit, a stall report (tree, output, samples; `HangReport.stallReason`)
+    /// without a kill (#496). Once per run, on this thread: that one tick's verdict waits for the capture (<= ~13 s).
+    private func captureStallIfTimedOut(_ pid: pid_t) {
+        guard !shared.withLock({ $0.stallCaptured }), output.sawTimeLimit() else { return }
+        shared.withLock { $0.stallCaptured = true }
+        HangDiagnostics(settings: settings, ticket: held.ticket, childPid: pid)
+            .captureStall(tree: ProcessTree.snapshot(root: pid), output: output.summary())
     }
 
     /// The child's exit is already pending (not reaped: `supervise` waits for us before reaping).
@@ -210,19 +222,42 @@ struct HangDiagnostics {
         for line in HangReport.treeLines(tree) { stderr.write(line) }
         if let line = HangReport.unfinishedTestsLine(output) { stderr.write(line) }
         let file = settings.hangsDir.appending(path: HangReport.fileName(pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, date: date))
-        var text = HangReport.header(verdict: verdict, ticket: ticket, childPid: childPid, date: date, tree: tree)
-        text += HangReport.outputSections(output)
+        let text = HangReport.header(verdict: verdict, ticket: ticket, childPid: childPid, date: date, tree: tree)
+            + HangReport.outputSections(output)
         do {
-            try FileManager.default.createDirectory(at: settings.hangsDir, withIntermediateDirectories: true)
-            let names = Dictionary(tree.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
-            for (pid, output) in samples(HangReport.sampleOrder(tree)) {
-                text += HangReport.sampleSection(pid: pid, name: names[pid] ?? "?", output: output)
-            }
-            try Data(text.utf8).write(to: file)
+            try write(text, sampling: HangReport.sampleOrder(tree), of: tree, to: file)
             stderr.write("xcslot: hang report: \(file.path)")
         } catch {
             stderr.write("xcslot: hang report not written (\(error.localizedDescription))")
         }
+    }
+
+    /// The stall report: `stall-<hang report name>` with `HangReport.stallReason`, and one stderr line naming it. The
+    /// job keeps running.
+    func captureStall(tree: [TreeProcess], output: OutputLog.Summary?) {
+        let date = Date()
+        sweepOldFiles(now: date)
+        let stderr = BoundedStderr(wall: 3)
+        let file = settings.hangsDir.appending(path: HangReport.stallFileName(pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, date: date))
+        let text = HangReport.header(reason: HangReport.stallReason, ticket: ticket, childPid: childPid, date: date, tree: tree)
+            + HangReport.outputSections(output)
+        do {
+            try write(text, sampling: HangReport.stallSampleOrder(tree), of: tree, to: file)
+            stderr.write("xcslot: \(ticket.pool):\(ticket.seq) a test exceeded its time limit; stall report: \(file.path)")
+        } catch {
+            stderr.write("xcslot: stall report not written (\(error.localizedDescription))")
+        }
+    }
+
+    /// `text` plus a `sample` section per pid of `pids` (processes of `tree`), written to `file`.
+    private func write(_ text: String, sampling pids: [Int32], of tree: [TreeProcess], to file: URL) throws {
+        try FileManager.default.createDirectory(at: settings.hangsDir, withIntermediateDirectories: true)
+        var text = text
+        let names = Dictionary(tree.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
+        for (pid, output) in samples(pids) {
+            text += HangReport.sampleSection(pid: pid, name: names[pid] ?? "?", output: output)
+        }
+        try Data(text.utf8).write(to: file)
     }
 
     /// Temp files of crashed captures (`.tmp-sample-*`, older than 60 s) and hang reports older than 14 days go.

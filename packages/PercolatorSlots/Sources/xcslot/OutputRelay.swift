@@ -93,6 +93,14 @@ final class OutputMonitor: Sendable {
         return bytes
     }
 
+    /// Whether a time-limit line was seen: the relays' count is cheap (read every tick); regular-file output is only seen
+    /// in the tail `summary()` re-reads, so a marker followed by more than its 64 KiB within one tick is missed there.
+    func sawTimeLimit() -> Bool {
+        if log.timeLimitHits > 0 { return true }
+        guard !files.isEmpty else { return false }
+        return (summary()?.timeLimitHits ?? 0) > 0
+    }
+
     /// `(source, target)` dup2 pairs for the child's file actions.
     var redirections: [(source: Int32, target: Int32)] {
         relays.flatMap { relay in relay.targets.withLock { $0 }.map { (relay.writeFd, $0) } }
@@ -133,6 +141,8 @@ final class SharedOutputLog: Sendable {
     }
 
     func snapshot() -> OutputLog { state.withLock { $0 } }
+
+    var timeLimitHits: Int { state.withLock { $0.timeLimitHits } }
 }
 
 /// One interposed pipe: the child writes `writeFd` (dup'd onto `targets`); a thread forwards everything to our

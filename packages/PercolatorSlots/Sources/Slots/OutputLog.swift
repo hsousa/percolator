@@ -16,7 +16,12 @@ public struct OutputLog: Sendable {
         /// Most recent start first.
         public var unfinishedTests: [String]
         public var unfinishedSuites: [String]
+        /// Lines reporting a Swift Testing time limit (`Time limit was exceeded`) seen so far.
+        public var timeLimitHits = 0
     }
+
+    /// Swift Testing's issue text when a test's `.timeLimit` cancels it.
+    static let timeLimitMarker = Array("Time limit was exceeded".utf8)
 
     let maxLines: Int
     let maxBytes: Int
@@ -27,6 +32,8 @@ public struct OutputLog: Sendable {
     private var pending: [Int: [UInt8]] = [:]
     private var truncated: Set<Int> = []
     private var progress = TestProgress()
+    /// Complete lines reporting a time limit so far (`Summary.timeLimitHits` also counts a pending partial line).
+    public private(set) var timeLimitHits = 0
 
     public init(maxLines: Int = defaultMaxLines, maxBytes: Int = defaultMaxBytes) {
         self.maxLines = max(1, maxLines)
@@ -63,6 +70,7 @@ public struct OutputLog: Sendable {
         var line = pending.removeValue(forKey: source) ?? []
         if truncated.remove(source) != nil { line += Array(" …".utf8) }
         progress.consume(line)
+        if TestProgress.contains(line, Self.timeLimitMarker) { timeLimitHits += 1 }
         ring.append(line)
         keptBytes += line.count
         while ring.count - first > maxLines || (keptBytes > maxBytes && ring.count - first > 1) {
@@ -85,7 +93,8 @@ public struct OutputLog: Sendable {
             lines: copy.ring[copy.first...].map(TerminalText.clean),
             dropped: copy.dropped,
             unfinishedTests: copy.progress.unfinished(.test, limit: limit),
-            unfinishedSuites: copy.progress.unfinished(.suite, limit: limit)
+            unfinishedSuites: copy.progress.unfinished(.suite, limit: limit),
+            timeLimitHits: copy.timeLimitHits
         )
     }
 }
@@ -163,11 +172,12 @@ public struct TestProgress: Sendable {
         return nil
     }
 
-    /// `<symbol> Test <rest>` / `<symbol> Suite <rest>`: the kind and `<rest>`.
+    /// `<symbol> Test <rest>` / `<symbol> Suite <rest>`: the kind and `<rest>`. `swift test` puts two spaces after the
+    /// symbol (an SF Symbol), so any run of them counts.
     static func swiftTesting(_ line: String) -> (Kind, Substring)? {
         let trimmed = line.drop { $0 == " " || $0 == "\t" }
         guard let space = trimmed.firstIndex(of: " ") else { return nil }
-        let rest = trimmed[trimmed.index(after: space)...]
+        let rest = trimmed[space...].drop { $0 == " " }
         if rest.hasPrefix("Test ") { return (.test, rest.dropFirst(5)) }
         if rest.hasPrefix("Suite ") { return (.suite, rest.dropFirst(6)) }
         return nil

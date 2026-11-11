@@ -100,22 +100,40 @@ actor StubWorker: SimWorking {
         self.hangRingStop = hangRingStop
     }
 
+    /// Ends the `waitUntil…` waits of a cancelled test (#496); the holds themselves stay.
+    private func wakeWaiters() {
+        for waiter in [heldWaiter, helloWaiter, ringStartWaiter] { waiter?.resume() }
+        (heldWaiter, helloWaiter, ringStartWaiter) = (nil, nil, nil)
+    }
+
     /// Returns once the first touch is suspended (immediately if it already is).
     func waitUntilHeld() async {
         if held { return }
-        await withCheckedContinuation { heldWaiter = $0 }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { heldWaiter = $0 }
+        } onCancel: {
+            Task { await self.wakeWaiters() }
+        }
     }
 
     /// Returns once `capabilities()` is suspended (immediately if it already is).
     func waitUntilHelloHeld() async {
         if helloHeld { return }
-        await withCheckedContinuation { helloWaiter = $0 }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { helloWaiter = $0 }
+        } onCancel: {
+            Task { await self.wakeWaiters() }
+        }
     }
 
     /// Returns once `ringStart` is suspended (immediately if it already is).
     func waitUntilRingStartHeld() async {
         if ringStartHeld { return }
-        await withCheckedContinuation { ringStartWaiter = $0 }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { ringStartWaiter = $0 }
+        } onCancel: {
+            Task { await self.wakeWaiters() }
+        }
     }
 
     func releaseRingStart() {

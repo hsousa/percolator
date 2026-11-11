@@ -227,15 +227,29 @@ final class ManagedProcess: Sendable {
     /// Bytes of stdout waiting for the consumer.
     var bufferedOutputBytes: Int { outputBuffer.bufferedBytes }
     private let input: Mutex<Int32>
-    private let stderrTail = Mutex(Data())
-    private let stderrDrained = Mutex(false)
-    /// Whether `stdoutTail` is kept (`launch(keepsStdoutTail:)`): a sign-in reads its link and prompt from it.
+    /// Whether the stdout tail is kept (`launch(keepsStdoutTail:)`): a sign-in reads its link and prompt from it.
     private let keepsStdoutTail: Bool
-    /// The last `stdoutTailLength` bytes of stdout, unterminated last line included (`output` only yields whole lines).
-    private let stdoutTail = Mutex(Data())
-    private let stdoutDrained = Mutex(false)
+    /// What the reader threads fill. They hold only this, never the process: a reader holding it would keep `deinit`
+    /// (which closes stdin) from running while the child lives, and a child reading stdin until EOF would never exit (#496).
+    private let tails = Tails()
     /// Serialises writers; held for a whole write but never by `closeInput`, so closing can't wait on a stuck writer.
     private let writeGate = Mutex(())
+
+    /// The bounded stderr tail and the stdout tail (unterminated last line included: `output` only yields whole lines),
+    /// with whether each reader has drained its pipe.
+    private final class Tails: Sendable {
+        let stderr = Mutex(Data())
+        let stderrDrained = Mutex(false)
+        let stdout = Mutex(Data())
+        let stdoutDrained = Mutex(false)
+
+        static func append(_ bytes: some Collection<UInt8>, to tail: borrowing Mutex<Data>, limit: Int) {
+            tail.withLock { tail in
+                tail.append(contentsOf: bytes)
+                if tail.count > limit { tail.removeFirst(tail.count - limit) }
+            }
+        }
+    }
 
     private init(group: ProcessGroup, input: Int32, outputBuffer: OutputBuffer, keepsStdoutTail: Bool) {
         self.group = group
@@ -380,13 +394,16 @@ final class ManagedProcess: Sendable {
         let process = ManagedProcess(group: ProcessGroup(pid: childPID, registry: registry), input: pipes.inWrite, outputBuffer: buffer, keepsStdoutTail: keepsStdoutTail)
         let stdout = pipes.outRead
         let stderr = pipes.errRead
-        // Dedicated threads: these block in read(2)/waitpid(2) for the process's whole life.
+        let tails = process.tails
+        // Dedicated threads: these block in read(2)/waitpid(2) for the process's whole life. They capture `tails`, not
+        // `process` (see `tails`).
         Thread.detachNewThread {
-            readLines(from: stdout, maxLineLength: maxLineLength, into: buffer, onChunk: keepsStdoutTail ? { process.recordStdout($0) } : nil)
-            process.stdoutDrained.withLock { $0 = true }
+            let onChunk: ((Data) -> Void)? = keepsStdoutTail ? { (bytes: Data) in Tails.append(bytes, to: tails.stdout, limit: stdoutTailLength) } : nil
+            readLines(from: stdout, maxLineLength: maxLineLength, into: buffer, onChunk: onChunk)
+            tails.stdoutDrained.withLock { $0 = true }
         }
         Thread.detachNewThread {
-            process.readStderr(from: stderr)
+            readStderr(from: stderr, into: tails)
         }
         process.group.startReaper()
         return process
@@ -452,19 +469,12 @@ final class ManagedProcess: Sendable {
 
     /// The last `stderrTailLength` bytes the child wrote to stderr.
     var stderrText: String {
-        String(decoding: stderrTail.withLock { $0 }, as: UTF8.self)
+        String(decoding: tails.stderr.withLock { $0 }, as: UTF8.self)
     }
 
-    /// What the child last wrote to stdout (see `stdoutTail`); "" unless launched with `keepsStdoutTail`.
+    /// The last `stdoutTailLength` bytes of stdout, unterminated last line included; "" unless launched with `keepsStdoutTail`.
     var stdoutText: String {
-        String(decoding: stdoutTail.withLock { $0 }, as: UTF8.self)
-    }
-
-    private func recordStdout(_ bytes: Data) {
-        stdoutTail.withLock { tail in
-            tail.append(bytes)
-            if tail.count > Self.stdoutTailLength { tail.removeFirst(tail.count - Self.stdoutTailLength) }
-        }
+        String(decoding: tails.stdout.withLock { $0 }, as: UTF8.self)
     }
 
     /// Waits for the child to exit and, briefly, for its stderr (and a kept stdout tail) to drain so `stderrText`
@@ -473,7 +483,7 @@ final class ManagedProcess: Sendable {
         let termination = await group.waitForExit()
         // A surviving grandchild can hold stderr open, so don't wait for EOF forever.
         let deadline = ContinuousClock.now + .seconds(2)
-        while !(stderrDrained.withLock({ $0 }) && (!keepsStdoutTail || stdoutDrained.withLock({ $0 }))), ContinuousClock.now < deadline {
+        while !(tails.stderrDrained.withLock({ $0 }) && (!keepsStdoutTail || tails.stdoutDrained.withLock({ $0 }))), ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
         }
         return termination
@@ -508,20 +518,15 @@ final class ManagedProcess: Sendable {
         buffer.finish()
     }
 
-    private func readStderr(from fd: Int32) {
+    private static func readStderr(from fd: Int32, into tails: Tails) {
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
             let count = read(fd, &buffer, buffer.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
-            stderrTail.withLock { tail in
-                tail.append(contentsOf: buffer[0 ..< count])
-                if tail.count > Self.stderrTailLength {
-                    tail.removeFirst(tail.count - Self.stderrTailLength)
-                }
-            }
+            Tails.append(buffer[0 ..< count], to: tails.stderr, limit: stderrTailLength)
         }
         close(fd)
-        stderrDrained.withLock { $0 = true }
+        tails.stderrDrained.withLock { $0 = true }
     }
 }

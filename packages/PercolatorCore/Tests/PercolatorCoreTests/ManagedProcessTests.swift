@@ -178,6 +178,25 @@ import Testing
         #expect(process.stdoutText.isEmpty)
     }
 
+    /// Dropping the process without `terminate` closes the child's stdin (#496): the reader threads must not keep it
+    /// alive, or a child reading stdin until EOF (an agent, a fake) never exits and its readers never end.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func droppingTheProcessClosesStdinSoAReadingChildExits(keepsStdoutTail: Bool) async throws {
+        var process: ManagedProcess? = try ManagedProcess.launch(
+            ProcessConfiguration(
+                executable: Self.shell, arguments: ["-c", "cat >/dev/null; echo done"],
+                environment: ["PATH": "/usr/bin:/bin"], currentDirectory: URL(fileURLWithPath: "/")
+            ),
+            registry: ProcessGroupRegistry(), keepsStdoutTail: keepsStdoutTail
+        )
+        let group = try #require(process?.group)
+        weak let dropped = process
+        process = nil
+        #expect(dropped == nil, "a reader thread still holds the process")
+        #expect(await untilCancelled { await group.waitForExit() } == .exited(0))
+        if group.termination == nil { group.signal(SIGKILL) }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func reportsLinesStderrAndExitStatus() async throws {
         let process = try launch(#"printf 'one\ntwo\n'; echo oops >&2; exit 3"#)

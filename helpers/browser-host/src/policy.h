@@ -1,5 +1,5 @@
 // Page policy: pure URL classification for navigations (#322). No CEF/AppKit; unit tested by tests/policy_tests.cc.
-// Rules (helpers/browser-host/AGENTS.md): http/https only (about:blank for Person only); link-local blocked for
+// Rules (docs/internals/browser-host.md Policy): http/https only (about:blank for Person only); link-local blocked for
 // both origins; loopback/RFC 1918/ULA/localhost/.local blocked for Agent only. Hosts are parsed the way Chromium's
 // URL parser (WHATWG) would, so encoded forms (decimal/octal/hex IPv4, IPv4-mapped IPv6, percent-encoding,
 // fullwidth dots/digits, userinfo, trailing dot) classify by the address they reach. Anything the parser can't

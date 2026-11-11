@@ -155,8 +155,8 @@ enum FakeSimulator {
 // MARK: Device frames (#351)
 
 extension FakeSimulator {
-    /// A minimal Xcode-shaped chrome + device type fixture (as Core's `DeviceChromeFixture`; formats in Core
-    /// `Simulators/AGENTS.md`): chromes `uiphone` (iPhone 17 Pro, one display 1170x2532 px @3 = the fake ring's
+    /// A minimal Xcode-shaped chrome + device type fixture (as Core's `DeviceChromeFixture`; formats in
+    /// `docs/internals/simulators.md`): chromes `uiphone` (iPhone 17 Pro, one display 1170x2532 px @3 = the fake ring's
     /// 390x844 pt), `uicover` + `uiinner` (the Duo's cover 1398x2034 and inner 2007x2853 @3); each a 120x220 pt composite,
     /// bezel 10, padding 5 left/right, a `power` button on the right. The iPad's type has no bundle (no frame).
     static func writeChrome(into home: URL) throws {

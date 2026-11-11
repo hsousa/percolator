@@ -501,7 +501,7 @@ void SelectPopupEnded(id runner, HoldExit why);
 bool IsHostTabWindow(NSWindow* window);
 NSPoint ParkedOriginFor(NSSize size);
 
-// A tab's window: borderless, invisible, unreachable, ordered back only (see the AGENTS.md notes on PBHShadowWindow).
+// A tab's window: borderless, invisible, unreachable, ordered back only (see docs/internals/browser-host.md Tabs).
 PBHShadowWindow* MakeParkedWindow(NSPoint parked, double w, double h) {
   PBHShadowWindow* win = [[PBHShadowWindow alloc] initWithContentRect:NSMakeRect(parked.x, parked.y, w, h)
                                                             styleMask:NSWindowStyleMaskBorderless

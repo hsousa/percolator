@@ -1,11 +1,15 @@
 import Foundation
 import Testing
 
-/// Every tracked `AGENTS.md` is paid in tokens each time an agent touches its directory (#382, AGENTS.md doc rules):
-/// no file over `maxFileBytes`, all files together under `maxTotalBytes`. Scans the repo via `#filePath`.
+/// Every tracked `AGENTS.md` is paid in tokens each time an agent touches its directory (#382, #498, AGENTS.md doc
+/// rules). What loads together is the root plus every `AGENTS.md` on the path to the touched directory, so the
+/// budget bounds that chain, not the sum over all areas (which only grows with the number of areas):
+/// no file over `maxFileBytes`, the root under `maxRootBytes`, no root-to-file chain over `maxChainBytes`.
+/// `docs/internals/*.md` is read on demand, never auto-loaded, and not budgeted. Scans the repo via `#filePath`.
 @Suite(.timeLimit(.minutes(1))) struct AgentsDocSizeGuardTests {
     static let maxFileBytes = 20 * 1024
-    static let maxTotalBytes = 250 * 1024
+    static let maxRootBytes = 12 * 1024
+    static let maxChainBytes = 32 * 1024
     /// Directories never scanned (build output, checkouts of dependencies, worktrees of other sessions).
     static let skippedDirectories: Set<String> = [
         ".build", ".git", ".claude", ".superpowers", "node_modules", "DerivedData", "build", "Pods",
@@ -38,6 +42,20 @@ import Testing
         return found.sorted { $0.0 < $1.0 }
     }
 
+    /// For each doc, the bytes loaded when an agent works in its directory: itself plus every doc in an
+    /// ancestor directory (the root included).
+    static func loadedChains(_ docs: [(path: String, bytes: Int)]) -> [(path: String, bytes: Int)] {
+        func directory(_ path: String) -> String {
+            let parts = path.split(separator: "/").dropLast()
+            return parts.isEmpty ? "" : parts.joined(separator: "/") + "/"
+        }
+        return docs.map { doc in
+            let dir = directory(doc.path)
+            let total = docs.filter { dir.hasPrefix(directory($0.path)) }.reduce(0) { $0 + $1.bytes }
+            return (doc.path, total)
+        }
+    }
+
     @Test func finderSeesTheRootDocument() {
         let docs = Self.agentsDocs(under: Self.repoRoot)
         #expect(docs.contains { $0.path == "AGENTS.md" })
@@ -48,10 +66,27 @@ import Testing
         #expect(over.isEmpty, "AGENTS.md over \(Self.maxFileBytes) bytes: \(over.map { "\($0.path) \($0.bytes)" })")
     }
 
-    @Test func totalStaysUnderTheBudget() {
-        let docs = Self.agentsDocs(under: Self.repoRoot)
-        let total = docs.reduce(0) { $0 + $1.bytes }
-        #expect(total <= Self.maxTotalBytes, "AGENTS.md total \(total) bytes exceeds \(Self.maxTotalBytes)")
+    @Test func rootStaysUnderItsBudget() {
+        let root = Self.agentsDocs(under: Self.repoRoot).first { $0.path == "AGENTS.md" }
+        #expect((root?.bytes ?? 0) <= Self.maxRootBytes, "root AGENTS.md \(root?.bytes ?? 0) > \(Self.maxRootBytes)")
+    }
+
+    @Test func noLoadedChainExceedsTheBudget() {
+        let over = Self.loadedChains(Self.agentsDocs(under: Self.repoRoot)).filter { $0.bytes > Self.maxChainBytes }
+        #expect(
+            over.isEmpty,
+            "root + ancestors + file over \(Self.maxChainBytes) bytes: \(over.map { "\($0.path) \($0.bytes)" })"
+        )
+    }
+
+    @Test func chainsSumTheFileAndItsAncestorsOnly() {
+        let docs: [(path: String, bytes: Int)] = [
+            ("AGENTS.md", 10), ("a/AGENTS.md", 5), ("a/b/AGENTS.md", 3), ("ab/AGENTS.md", 7), ("c/d/AGENTS.md", 2),
+        ]
+        let chains = Self.loadedChains(docs)
+        #expect(chains.map(\.path) == docs.map(\.path))
+        // `ab/` is not under `a/`; `c/d/` has no `c/AGENTS.md` between it and the root.
+        #expect(chains.map(\.bytes) == [10, 15, 18, 17, 12])
     }
 
     @Test func finderSkipsExcludedDirectoriesAndReportsSizes() throws {

@@ -154,7 +154,7 @@ def cdp(tab, method, **params):
 # "hello "). Each row measured three ways: remoteinput without commands (what Chromium does from the bare synthetic
 # key), the agent cdp Input.dispatchKeyEvent with the AppKit selector as command (Chromium's own behaviour, outside our
 # allowlist), remoteinput with the sent command (the fixed path; checked against expected).
-# Measured CEF 156 (AGENTS.md Remote input): bare works for every row but the ⌘ rows (nothing happens); insertTab /
+# Measured CEF 156 (docs/internals/browser-host.md Remote input): bare works for every row but the ⌘ rows (nothing happens); insertTab /
 # insertBacktab as commands type a tab instead of moving focus (so the viewer never sends them).
 # PBH_REMOTE_KEYS=1: only ready + t1 + this block (measurement loop).
 REMOTE_KEYS = os.environ.get("PBH_REMOTE_KEYS") == "1"
@@ -1225,7 +1225,7 @@ try:
     # Network.setBlockedURLs does not stop them either: {"urls":[ws/wss local patterns]}, {"urls":["*"]} (that one did
     # block the agent fetch) and {"urlPatterns":[{"urlPattern":"ws://*:*/*","block":true}]}, each with and without
     # Network.enable, all replied ok and the ws:// handshake still reached this server. Printed, not a failure; flip to
-    # a check once covered (helpers/browser-host/AGENTS.md).
+    # a check once covered (docs/internals/browser-host.md Page rules).
     print("KNOWN GAP agent WebSocket to loopback reached the server:", any(h.startswith("/hit/ws-agent") for h in hits))
     log = open(errp).read()
     check("resource load blocked (link-local" in log, "link-local subresource blocked (log)")

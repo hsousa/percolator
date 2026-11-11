@@ -1,6 +1,6 @@
 // Pure keyboard builders for the `text` op: characters and named keys → HID keyboard usages (page 0x07, US layout)
 // → the guest dtuhidd keyboard feature's messages. No libxpc, testable value for value. Message kind and payload
-// fields found in the iOS 27.0 runtime's dtuhidd and verified live (Xcode 27, see AGENTS.md); envelope as the
+// fields found in the iOS 27.0 runtime's dtuhidd and verified live (Xcode 27, see docs/internals/sim-worker.md); envelope as the
 // digitizer's (`DigitizerWire`).
 
 import Foundation

@@ -44,7 +44,7 @@
 - `answerBrowserApproval(id, answer)` removes the row at once, restores it at its index on failure, except `notFound` (stays removed); never restores when `linkGeneration` changed or a `resolved` for the id arrived meanwhile (`answeringApprovals`/`resolvedWhileAnswering`).
 - `browserSiteGrantList(project:)` returns `persisted` (false = daemon keeps decisions for its run only: UI must say so); `browserSiteGrants`, `revokeBrowserSite`, `clearBrowserSiteData` plain requests. `.browserApproval` notification -> `SessionNotification.Kind.browserApproval` (`title` = site).
 
-## Browser media (#317; daemon side Core `Browser/AGENTS.md`)
+## Browser media (#317; daemon side `docs/internals/browser-daemon.md`)
 - `BrowserMediaSession`: holds the topic from first join to `stop`; `tabGone` is NOT "tab closed" (`tab.dropped` sends it): caller checks the tab. `startTimeout` 5 s; second timeout in a row -> `.startTimedOut`. `stop()` waits for in-flight attaches (<= `attachWaitLimit` 5 s) before ONE detach (daemon runs requests concurrently; a detach could overtake an attach); `BrowserMediaSuccession` stops an old session's late detach ending a newer session's attach.
 
 ## Simulator (#289, #290, #348, #351)

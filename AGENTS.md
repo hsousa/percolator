@@ -11,8 +11,9 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 - Audience = agents only. Max density: facts, ids, invariants, numbers, rationale only when it prevents a wrong change. No prose padding, decoration, intros, recaps, tutorials, history narration.
 - Root holds only cross-cutting rules + the index (loaded every turn). Area notes go in the AGENTS.md of the dir that owns the code; create one if absent.
 - Nested AGENTS.md load only via a sibling `CLAUDE.md` containing exactly `@AGENTS.md` (no content in CLAUDE.md). Create the stub with each new AGENTS.md; inside a SwiftPM target's sources also list both in its `exclude:`, inside an XcodeGen source path in its `excludes`.
-- Size budget (#382): each AGENTS.md ≤ 20 KB, all ≤ 250 KB (`AgentsDocSizeGuardTests`). Write invariants and "a new X needs: …" checklists only; delete what code, types or tests already say. Over budget = cut, never raise the limit.
-- Update the owning file in the same change that alters the documented behavior. Delete notes made false; don't append contradictions.
+- Two tiers (#498): AGENTS.md (auto-loaded) = invariants, ids, limits, "a new X needs: …" checklists: what prevents a wrong change on EVERY visit to the dir. How-it-works (sequences, state machines, private-API paths, exact numbers) = `docs/internals/<area>.md`, never auto-loaded, linked from the area AGENTS.md by a "Read … before changing <triggers>" line; read it when your change hits a trigger. Delete what code, types or tests already say.
+- Budget (`AgentsDocSizeGuardTests`): root ≤ 12 KB, each AGENTS.md ≤ 20 KB, root + ancestors + file ≤ 32 KB (what loads together). No total cap: areas load independently. Over budget = move how-it-works to internals or cut, never raise a limit. Internals unbudgeted.
+- Update the owning file (AGENTS.md or internals) in the same change that alters the documented behavior. Delete notes made false; don't append contradictions.
 - Index (read the one for the dir you touch):
   - `apps/mac/` Mac app, menu bar helper, hosts/remote/settings/sidebar UI; `apps/mac/UITests/` UI-test run policy + harness
   - `apps/ios/` iOS app (ADR 0002): flavors, App Group/keychain, adaptive layout, iOS UI-test lane
@@ -41,10 +42,10 @@ scripts/test.sh --ui              # UI tests: apps/mac/UITests/AGENTS.md
 scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release, docs/releasing.md
 ```
 
-- Queue: `test.sh`, `build.sh`, `test-vm.sh` run through `scripts/xcslot` = machine-wide slots shared by all worktrees (`scripts/xcslot status`). A queued command may wait: long Bash timeout or background + wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command (default 60 min run / 10 min no output+CPU): test.sh prints the newest hang report (tests started, not finished; last output; samples): report the hung test, never retry blindly. Caps/env: `scripts/AGENTS.md`, `packages/PercolatorSlots/AGENTS.md`.
+- Queue: `test.sh`, `build.sh`, `test-vm.sh` run through `scripts/xcslot` = machine-wide slots shared by all worktrees (`scripts/xcslot status`). A queued command may wait: long Bash timeout or background + wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command (default 60 min run / 10 min idle): test.sh prints the newest hang report: report the hung test, never retry blindly. Caps/env: `scripts/AGENTS.md`, `docs/internals/xcslot.md`.
 - UI tests: never `xcodebuild` directly, never set `PERCOLATOR_UI`/`PERCOLATOR_ALLOW_LOCAL`, never start the local (screen-taking) lane on your own where the VM lane exists. Read `apps/mac/UITests/AGENTS.md` before any `--ui` run.
 - Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome`); `PERCOLATOR_HOME` overrides; never shared. Pipe app/ui scripts through `xcsift -f toon -E`.
-- Lint: SwiftLintBuildToolPlugin on every package target incl. tests and the Mac and iOS app targets. One config root `.swiftlint.yml`, symlinked at each package root and app dir; tests use `packages/swiftlint-tests.yml` (symlinked in each test dir, excluded in `project.yml`). App test targets run no lint plugin: from the app dir run `<plugin swiftlint> lint Sources Tests [UITests]`. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh` or `.build/artifacts/swiftlintplugins/.../swiftlint lint Sources Tests` from a package root.
+- Lint: SwiftLintBuildToolPlugin on every package target incl. tests and the Mac and iOS app targets. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh`. Config layout, app test targets, plain `swiftlint` runs: `scripts/AGENTS.md` Lint.
 
 ## Layout (one-way deps, `LayeringGuardTests` enforces)
 

@@ -3,7 +3,7 @@ import IOSurface
 import ObjectiveC
 
 /// The CoreSimulator classes, protocols and selectors the live frame source drives (found by runtime introspection on
-/// Xcode 27 / iOS 27, see AGENTS.md). All live in CoreSimulator (its CoreSimDeviceIO sub-framework); SimulatorKit is
+/// Xcode 27 / iOS 27, see docs/internals/sim-worker.md). All live in CoreSimulator (its CoreSimDeviceIO sub-framework); SimulatorKit is
 /// not needed.
 enum SimDisplayAPI {
     static let serviceContext = "SimServiceContext"

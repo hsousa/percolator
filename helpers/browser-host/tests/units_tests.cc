@@ -1545,14 +1545,24 @@ std::string ProcArgsBuffer(int argc, const std::string& exec, const std::vector<
 }
 
 // A /bin/sh child blocked reading its stdin pipe, `args` after its $0. *in = the pipe's write end (close = exit).
+// Returns only once the shell runs its script: macOS /bin/sh is a shim that re-execs bash, and KERN_PROCARGS2 fails
+// (EIO) during that exec, so the argv would be unreadable (#506). The script writes a byte on stdout first.
 pid_t SpawnBlockedShell(const std::vector<std::string>& args, int* in) {
-  int fds[2];
+  int fds[2], ready[2];
   if (pipe(fds) != 0) return -1;
+  if (pipe(ready) != 0) {
+    close(fds[0]);
+    close(fds[1]);
+    return -1;
+  }
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   posix_spawn_file_actions_adddup2(&fa, fds[0], 0);
+  posix_spawn_file_actions_adddup2(&fa, ready[1], 1);
   posix_spawn_file_actions_addclose(&fa, fds[1]);
-  std::vector<std::string> all = {"/bin/sh", "-c", "read x", "sh"};
+  posix_spawn_file_actions_addclose(&fa, ready[0]);
+  posix_spawn_file_actions_addclose(&fa, ready[1]);
+  std::vector<std::string> all = {"/bin/sh", "-c", "echo; read x", "sh"};
   all.insert(all.end(), args.begin(), args.end());
   std::vector<char*> argv;
   for (auto& a : all) argv.push_back(a.data());
@@ -1562,6 +1572,13 @@ pid_t SpawnBlockedShell(const std::vector<std::string>& args, int* in) {
   if (posix_spawn(&pid, "/bin/sh", &fa, nullptr, argv.data(), envp) != 0) pid = -1;
   posix_spawn_file_actions_destroy(&fa);
   close(fds[0]);
+  close(ready[1]);
+  char c;
+  if (pid > 0) {
+    while (read(ready[0], &c, 1) < 0 && errno == EINTR) {
+    }  // EOF (child died) also returns
+  }
+  close(ready[0]);
   *in = fds[1];
   return pid;
 }

@@ -11,7 +11,8 @@
 # Output: `path:line: source` per uncovered changed executable line, then a summary line. Non-executable lines
 # (declarations, braces, comments) carry no coverage data and are skipped. Files with changes but no coverage data at
 # all (code outside the test binaries, e.g. executable targets' main) are listed once each.
-# Exit: 0 all changed executable lines covered, 1 uncovered lines found, 2 usage error or tests failed.
+# Exit: 0 all changed executable lines covered, 1 uncovered lines found, 2 usage error, tests failed, or the tests left a
+# profile in the worktree (a child without LLVM_PROFILE_FILE).
 set -euo pipefail
 export NO_COLOR=1
 
@@ -21,7 +22,7 @@ while [[ $# -gt 0 ]]; do
     --base) base="$2"; shift 2 ;;
     --no-run) run=0; shift ;;
     --lcov) lcov="$2"; run=0; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     -*) echo "diff-coverage: unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -46,12 +47,27 @@ if [[ $run -eq 1 ]]; then
   log="$dir/.build/diff-coverage-test.log"
   rm -rf "$covdir"
   mkdir -p "$covdir/raw"
+  touch "$covdir/started"
   echo "diff-coverage: running $package tests with coverage (log: ${log#"$root"/})" >&2
-  if ! LLVM_PROFILE_FILE="$covdir/raw/%p-%m.profraw" "$root/scripts/test.sh" "$package" \
-    -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping > "$log" 2>&1; then
+  rc=0
+  LLVM_PROFILE_FILE="$covdir/raw/%p-%m.profraw" "$root/scripts/test.sh" "$package" \
+    -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping > "$log" 2>&1 || rc=$?
+  # A child spawned without LLVM_PROFILE_FILE writes default.profraw into its cwd (the package dir, or wherever the test
+  # pointed it): its counts are missing from this run, and the file is gitignored, so nothing else shows it (#468). Tests
+  # pass fixed child environments through CoverageEnvironment (PercolatorCore Tests/Support). Checked whether or not the
+  # tests passed; build products and temp dirs outside the worktree are not searched.
+  stray=$(find "$root" \( -name .build -o -name .git -o -name build -o -name DerivedData \) -prune -o \
+    -name '*.profraw' -newer "$covdir/started" -print)
+  if [[ -n "$stray" ]]; then
+    echo "diff-coverage: the tests left profiles in the worktree (a child started without LLVM_PROFILE_FILE):" >&2
+    while read -r file; do echo "  ${file#"$root"/}" >&2; done <<< "$stray"
+    echo "diff-coverage: \`xcrun llvm-profdata show --all-functions <file>\` names the binary; delete the file(s) once fixed" >&2
+  fi
+  if [[ $rc -ne 0 ]]; then
     echo "diff-coverage: $package tests failed; coverage would be partial. See ${log#"$root"/}" >&2
     exit 2
   fi
+  [[ -z "$stray" ]] || exit 2
   compgen -G "$covdir/raw/*.profraw" > /dev/null \
     || { echo "diff-coverage: the tests wrote no profile into ${covdir#"$root"/}/raw" >&2; exit 2; }
   raw="$covdir/raw"

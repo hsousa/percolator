@@ -63,6 +63,7 @@ check "exit 2 for an unknown package" $([[ $? -eq 2 ]]; echo $?)
 
 # The coverage run itself (#411), with stubs: the repo's scripts/test.sh and scripts/xcslot, `swift` and `xcrun` on PATH.
 # Every stub logs to $work/log. test.sh writes one profraw next to LLVM_PROFILE_FILE (none with STUB_NO_PROFRAW) and
+# with STUB_STRAY also default.profraw in the package dir (a child spawned without LLVM_PROFILE_FILE), and
 # exits STUB_TEST_RC; xcrun llvm-cov prints $work/cov.lcov.
 mkdir -p "$repo/scripts" "$work/bin" "$work/products/PkgTests.xctest/Contents/MacOS"
 touch "$work/products/PkgTests.xctest/Contents/MacOS/PkgTests"
@@ -70,6 +71,8 @@ cat > "$repo/scripts/test.sh" << 'STUB'
 #!/usr/bin/env bash
 echo "test.sh $* PROFILE=${LLVM_PROFILE_FILE-unset}" >> "$STUB_LOG"
 [[ -n "${STUB_NO_PROFRAW:-}" ]] || touch "$(dirname "$LLVM_PROFILE_FILE")/1-2_0.profraw"
+[[ -z "${STUB_STRAY:-}" ]] || touch "$(dirname "$0")/../packages/Pkg/default.profraw"
+[[ -z "${STUB_STRAY_AT:-}" ]] || { mkdir -p "$(dirname "$(dirname "$0")/../$STUB_STRAY_AT")"; touch "$(dirname "$0")/../$STUB_STRAY_AT"; }
 exit "${STUB_TEST_RC:-0}"
 STUB
 cat > "$repo/scripts/xcslot" << 'STUB'
@@ -134,6 +137,28 @@ check "run: failing tests exit 2" $([[ $rc -eq 2 ]]; echo $?)
 covrun STUB_NO_PROFRAW=1 --
 check "run: no profile written exits 2" $([[ $rc -eq 2 ]]; echo $?)
 ! logged '^xcslot'; check "run: no profile written exports nothing" $?
+
+# A child spawned without LLVM_PROFILE_FILE writes default.profraw into its cwd, the package dir (#468).
+stray="$repo/packages/Pkg/default.profraw"
+covrun STUB_STRAY=1 --
+check "run: a profile left in the package dir exits 2" $([[ $rc -eq 2 ]]; echo $?)
+grep -q "packages/Pkg/default.profraw" "$work/out" && grep -q 'llvm-profdata show --all-functions' "$work/out"
+check "run: names the stray profile and how to find its binary" $?
+! logged '^xcslot'; check "run: a stray profile exports nothing" $?
+touch -t 202001010000 "$stray"
+covrun --
+check "run: a stray profile older than the run is not this run's" $([[ $rc -eq 0 ]]; echo $?)
+rm -f "$stray"
+covrun STUB_STRAY=1 STUB_TEST_RC=1 --
+grep -q "packages/Pkg/default.profraw" "$work/out" && grep -q 'tests failed' "$work/out"
+check "run: a stray profile is named even when the tests fail" $?
+rm -f "$stray"
+covrun STUB_STRAY_AT=sub/default.profraw --
+check "run: a stray profile anywhere in the worktree exits 2" $([[ $rc -eq 2 ]]; echo $?)
+grep -q "^  sub/default.profraw" "$work/out"; check "run: names a stray profile outside the package dir" $?
+rm -rf "$repo/sub"
+covrun STUB_STRAY_AT=packages/Pkg/.build/x.profraw --
+check "run: build products are not searched" $([[ $rc -eq 0 ]]; echo $?)
 
 covrun STUB_EXPORT_RC=1 --
 check "run: a failed export exits 2" $([[ $rc -eq 2 ]]; echo $?)

@@ -6,13 +6,13 @@ import Synchronization
 /// SIGINT/SIGTERM/SIGHUP/SIGQUIT (those not ignored on entry) while `run` waits or runs. Dispositions are set to
 /// ignore and the signals are received by DispatchSources on their own queue, so blocking store calls on the caller's
 /// thread never delay them.
-/// - waiting: release the ticket, exit 128+n.
+/// - waiting: release the ticket (none on the leased unqueued path), exit 128+n (the kernel drops device leases).
 /// - running: forward to the child's process group, then SIGCONT it (a stopped child must still see the signal).
 /// Phase changes happen under the same lock as the handler, so a signal never sees a half-started child, and none is
 /// forwarded after `finish()` (called before the child is reaped, so its pgid can't have been recycled).
 final class SignalRelay: Sendable {
     enum Phase {
-        case waiting(HeldTicket)
+        case waiting(HeldTicket?)
         case running(pid_t)
         case done
     }
@@ -22,7 +22,7 @@ final class SignalRelay: Sendable {
     private let sources: Mutex<[any DispatchSourceSignal]> = Mutex([])
     private let queue = DispatchQueue(label: "xcslot.signals")
 
-    init(waiting held: HeldTicket, signals: [Int32]) {
+    init(waiting held: HeldTicket?, signals: [Int32]) {
         self.signals = signals
         phase = Mutex(.waiting(held))
         var installed: [any DispatchSourceSignal] = []
@@ -40,7 +40,7 @@ final class SignalRelay: Sendable {
         phase.withLock { phase in
             switch phase {
             case .waiting(let held):
-                held.release()
+                held?.release()
                 exit(128 + sig)
             case .running(let pid):
                 if kill(-pid, sig) == 0 {

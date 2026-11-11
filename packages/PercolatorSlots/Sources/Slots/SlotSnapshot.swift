@@ -24,6 +24,17 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
     }
 
     public var pools: [Pool]
+    /// Held or awaited device leases (#487); absent in older JSON.
+    public var devices: [DeviceStatus]
 
-    public init(pools: [Pool]) { self.pools = pools }
+    public init(pools: [Pool], devices: [DeviceStatus] = []) {
+        self.pools = pools
+        self.devices = devices
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pools = try container.decode([Pool].self, forKey: .pools)
+        devices = try container.decodeIfPresent([DeviceStatus].self, forKey: .devices) ?? []
+    }
 }

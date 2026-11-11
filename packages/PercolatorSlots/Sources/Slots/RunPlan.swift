@@ -361,9 +361,11 @@ public enum WaitMessage {
     }
 
     /// `project/worktree-basename`, `?` when neither is known.
-    public static func place(_ ticket: Ticket) -> String {
-        let parts = [ticket.project, URL(fileURLWithPath: ticket.worktree).lastPathComponent].filter { !$0.isEmpty }
-        return ticket.worktree.isEmpty && ticket.project.isEmpty ? "?" : parts.joined(separator: "/")
+    public static func place(_ ticket: Ticket) -> String { place(project: ticket.project, worktree: ticket.worktree) }
+
+    public static func place(project: String, worktree: String) -> String {
+        let parts = [project, worktree.isEmpty ? "" : URL(fileURLWithPath: worktree).lastPathComponent].filter { !$0.isEmpty }
+        return worktree.isEmpty && project.isEmpty ? "?" : parts.joined(separator: "/")
     }
 
     public static func ordinal(_ n: Int) -> String {

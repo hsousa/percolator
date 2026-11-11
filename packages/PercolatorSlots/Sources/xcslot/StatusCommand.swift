@@ -20,6 +20,8 @@ enum StatusCommand {
             snapshot.pools.sort { PoolRank.rank($0.name) < PoolRank.rank($1.name) }
         }
         if let filter { snapshot.pools.removeAll { $0.name != filter } }
+        // Informational: an unreadable `devices/` must not hide the pools.
+        snapshot.devices = (try? store.devices.snapshot()) ?? []
         if json {
             do {
                 Console.out(try JSONOutput.encode(snapshot))
@@ -40,16 +42,33 @@ enum StatusCommand {
             if let priority = pool.priority {
                 lines.append("  priority \(priority.worktree) until \(priority.until.formatted(date: .omitted, time: .shortened))")
             }
-            let rows = pool.running.map { row("running", $0, now: now) } + pool.waiting.map { row("waiting", $0, now: now) }
-            let widths = (0..<5).map { column in rows.map { $0[column].count }.max() ?? 0 }
-            for row in rows {
-                let padded = row.enumerated().map { column, text in
-                    column == row.count - 1 ? text : text.padding(toLength: widths[column], withPad: " ", startingAt: 0)
-                }
-                lines.append("  " + padded.joined(separator: "  "))
-            }
+            lines += table(pool.running.map { row("running", $0, now: now) } + pool.waiting.map { row("waiting", $0, now: now) })
+        }
+        // Device leases (#487): `held|waiting  UDID  project/worktree  label  pid N  age`, only when any exist.
+        let deviceRows = snapshot.devices.flatMap { status in
+            (status.holder.map { [deviceRow("held", $0, now: now)] } ?? []) + status.waiting.map { deviceRow("waiting", $0, now: now) }
+        }
+        if !deviceRows.isEmpty {
+            lines.append("devices")
+            lines += table(deviceRows)
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func deviceRow(_ state: String, _ claim: DeviceClaim, now: Date) -> [String] {
+        [state, claim.udid, WaitMessage.place(project: claim.project, worktree: claim.worktree), claim.label, "pid \(claim.pid)",
+         WaitMessage.age(now.timeIntervalSince(claim.since))]
+    }
+
+    /// Indented rows, columns padded to their widest cell (the last column unpadded).
+    private static func table(_ rows: [[String]]) -> [String] {
+        let columns = rows.map(\.count).max() ?? 0
+        let widths = (0..<columns).map { column in rows.map { column < $0.count ? $0[column].count : 0 }.max() ?? 0 }
+        return rows.map { row in
+            "  " + row.enumerated().map { column, text in
+                column == row.count - 1 ? text : text.padding(toLength: widths[column], withPad: " ", startingAt: 0)
+            }.joined(separator: "  ")
+        }
     }
 
     private static func row(_ state: String, _ ticket: Ticket, now: Date) -> [String] {

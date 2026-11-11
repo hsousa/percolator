@@ -21,13 +21,9 @@ struct ShimCommand {
         case .passthrough:
             return ChildProcess.exec(command, mask: dispositions.inheritedMask)
         case .queue:
-            // Fail-safe: a shim never stops the real tool, so a lock-order refusal runs it unqueued.
-            if case .refuse(let reason) = Nesting.decide(pool: PoolConfig.xcodePool, environment: environment) {
-                Console.error("\(reason); running \(tool.rawValue) unqueued")
-                return ChildProcess.exec(command, mask: dispositions.inheritedMask)
-            }
+            // Fail-safe: a shim never stops the real tool, so a lock-order refusal runs it unqueued (still device-leased).
             let options = CLIParse.shimRunOptions(command: command, environment: environment)
-            return await RunCommand(options: options, environment: environment, dispositions: dispositions).execute()
+            return await RunCommand(options: options, environment: environment, dispositions: dispositions, unqueuedOnRefusal: tool).execute()
         }
     }
 

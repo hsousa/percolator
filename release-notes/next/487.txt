@@ -1,0 +1,1 @@
+INTERNAL: xcslot leases each simulator to one xcodebuild test run at a time (`-destination id=<UDID>`), waiting without holding a build slot; `xcslot status` lists device holders and waits. (#487)

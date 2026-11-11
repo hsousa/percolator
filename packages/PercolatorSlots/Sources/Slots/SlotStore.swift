@@ -24,6 +24,8 @@ public struct SlotStore: Sendable {
 
     public var sims: SimRegistry { SimRegistry(root: root) }
 
+    public var devices: DeviceStore { DeviceStore(root: root) }
+
     /// `<root>/config.json` (machine-wide pool budgets).
     public var configFile: URL { root.appending(path: "config.json") }
 
@@ -114,6 +116,8 @@ public struct SlotStore: Sendable {
                 waiting: Admission.order(live.filter { $0.admittedAt == nil }, priority: active, now: now), priority: active
             ))
         }
+        // No `devices` here: probing device locks can delay an acquirer, and the daemon refreshes this often
+        // (`xcslot status` adds `devices.snapshot()`).
         return StoreSnapshot(pools: pools)
     }
 

@@ -8,53 +8,86 @@ struct RunCommand {
     let options: RunOptions
     let environment: [String: String]
     let dispositions: SignalDispositions
+    /// Shim mode (`xcslot shim <tool>`): a lock-order refusal prints a note and runs the tool unqueued instead of
+    /// exiting 64 (a shim never stops the real tool).
+    var unqueuedOnRefusal: ShimTool?
 
     func execute() async -> Int32 {
         if environment["XCSLOT_DISABLE"] == "1" { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
-        switch Nesting.decide(pool: options.pool, environment: environment) {
-        case .passthrough: return ChildProcess.exec(options.command, mask: dispositions.inheritedMask)
-        case .refuse(let message):
+        let nesting = Nesting.decide(pool: options.pool, environment: environment)
+        if case .refuse(let message) = nesting, unqueuedOnRefusal == nil {
             Console.error(message)
             return ExitCode.usage
-        case .acquire: break
         }
-        // Queued path only, and only when the variable was actually consulted (no --max-wait / --no-wait).
-        if let ignored = options.ignoredMaxWait { Console.error(CLIParse.invalidMaxWaitWarning(ignored)) }
-        if let ignored = options.ignoredMaxRun { Console.error(CLIParse.invalidMaxRunWarning(ignored)) }
-        if let ignored = options.ignoredMaxIdle { Console.error(CLIParse.invalidMaxIdleWarning(ignored)) }
+        if case .refuse(let message) = nesting, let tool = unqueuedOnRefusal {
+            Console.error("\(message); running \(tool.rawValue) unqueued")
+        }
+        let udids = DevicePlan.toLease(command: options.command, environment: environment)
+        let queued = nesting == .acquire
+        // Only where a wait happens, and only when the variable was actually consulted (no --max-wait / --no-wait).
+        if queued || !udids.isEmpty, let ignored = options.ignoredMaxWait { Console.error(CLIParse.invalidMaxWaitWarning(ignored)) }
+        if queued, let ignored = options.ignoredMaxRun { Console.error(CLIParse.invalidMaxRunWarning(ignored)) }
+        if queued, let ignored = options.ignoredMaxIdle { Console.error(CLIParse.invalidMaxIdleWarning(ignored)) }
+        if udids.isEmpty, !queued { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
 
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
+        let identity = WorkspaceIdentity.detect(from: Paths.currentDirectory)
+        // Device wait and pool wait share the one max wait.
+        let start = ContinuousClock.now
+        let deadline = start + (options.maxWait ?? CLIParse.defaultMaxWait)
+        while true {
+            let lease: DeviceLease?
+            switch await leaseDevices(udids, store: store, identity: identity, deadline: deadline) {
+            case .leased(let leased): lease = leased
+            case .exit(let code): return code
+            }
+            guard queued else { return runUnqueued(lease) }
+            if let status = await runQueued(store: store, identity: identity, lease: lease, start: start, deadline: deadline) { return status }
+            // Yielded: a nested run holding a slot waits for our device while we wait for a slot. Start over.
+        }
+    }
+
+    /// Enqueue, wait, run. nil = yielded the device lease (ticket and lease released; the caller leases again).
+    private func runQueued(
+        store: SlotStore, identity: WorkspaceIdentity, lease: DeviceLease?, start: ContinuousClock.Instant, deadline: ContinuousClock.Instant
+    ) async -> Int32? {
         let held: HeldTicket
         do {
             held = try store.enqueue(
-                pool: options.pool, weight: options.weight, identity: WorkspaceIdentity.detect(from: Paths.currentDirectory),
-                label: options.label ?? Self.defaultLabel(options.command), command: options.command,
+                pool: options.pool, weight: options.weight, identity: identity,
+                label: label, command: options.command,
                 maxRun: options.maxRun.flatMap { $0 > .zero ? Int($0.components.seconds) : nil },
                 maxIdle: options.maxIdle.flatMap { $0 > .zero ? Int($0.components.seconds) : nil }, grace: reapGrace
             )
         } catch {
-            return failOpen(error)
+            return failOpen(error, lease: lease)
         }
         let budget = store.budget(pool: options.pool, environment: environment)
         let relay = SignalRelay(waiting: held, signals: dispositions.active)
 
-        let start = Date()
-        switch await waitForAdmission(held, budget: budget) {
+        switch await waitForAdmission(held, budget: budget, deadline: deadline, lease: lease, devices: store.devices) {
         case .admitted: break
+        case .yielded:
+            relay.uninstall()
+            held.release()
+            lease?.release()
+            Console.error(WaitMessage.deviceYielded(udids: lease?.udids ?? []))
+            return nil
         case .gaveUp:
             relay.finish()
             held.release()
+            lease?.release()
             Console.error(WaitMessage.gaveUp(pool: options.pool, after: options.maxWait ?? CLIParse.defaultMaxWait))
             return ExitCode.gaveUp
         case .failed(let error):
             relay.uninstall()
             held.release()
-            return failOpen(error)
+            return failOpen(error, lease: lease)
         }
-        let waited = Date().timeIntervalSince(start)
-        if waited >= 1 { Console.error(WaitMessage.running(after: waited)) }
+        let waited = ContinuousClock.now - start
+        if waited >= .seconds(1) { Console.error(WaitMessage.running(after: Double(waited.components.seconds))) }
 
-        let childEnvironment = childEnvironment(ticket: held.ticket, budget: budget)
+        let childEnvironment = childEnvironment(ticket: held.ticket, budget: budget, lease: lease)
         // With a controlling terminal: shell-like job control. The initial hand-off (spawned suspended so it gets the
         // terminal before running) only for an interactive run: stdin a tty and we its foreground group. Otherwise the
         // terminal moves only when the child stops on it (see `supervise`). No terminal (agents/CI): a background
@@ -80,6 +113,7 @@ struct RunCommand {
         } catch {
             relay.finish()
             held.release()
+            lease?.release()
             Console.error(error.message)
             return error.exitCode
         }
@@ -87,6 +121,7 @@ struct RunCommand {
         watchdog?.start(child: pid)
         let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended, watchdog: watchdog) { relay.finish() }
         held.release()  // before the (bounded) output flush: a stalled consumer must not keep the slot
+        lease?.release()
         output.finish()
         if let verdict = watchdog?.verdict {
             BoundedStderr(wall: 3).write(verdict.message)
@@ -98,15 +133,80 @@ struct RunCommand {
 
     enum WaitOutcome {
         case admitted
+        /// Our device lease is wanted by a waiter that holds a slot (`DeviceStore.slotHoldingWaiter`).
+        case yielded
         case gaveUp
         case failed(any Error)
     }
 
-    /// `tryAdmit` on every store change (vnode watch + 2 s tick) until admitted or `maxWait` passes. Wait lines only
-    /// when holders, position or usage change.
-    private func waitForAdmission(_ held: HeldTicket, budget: Int) async -> WaitOutcome {
-        let maxWait = options.maxWait ?? CLIParse.defaultMaxWait
-        let deadline = ContinuousClock.now + maxWait
+    enum LeaseOutcome {
+        /// nil: nothing to lease (no device, all held by an outer run) or lease I/O failed (fail open).
+        case leased(DeviceLease?)
+        case exit(Int32)
+    }
+
+    /// Leases the devices an `xcodebuild` test run names (`DevicePlan`) before any pool slot is taken, so a job waiting
+    /// for a busy simulator never holds a slot.
+    private func leaseDevices(
+        _ udids: [String], store: SlotStore, identity: WorkspaceIdentity, deadline: ContinuousClock.Instant
+    ) async -> LeaseOutcome {
+        guard !udids.isEmpty else { return .leased(nil) }
+        // Holding any pool (nested run): a top-level holder waiting for a slot yields to us (`slotHoldingWaiter`).
+        let holdsSlot = environment["XCSLOT_TICKET"] != nil || !(environment["XCSLOT_HELD"] ?? "").isEmpty
+        let claim = DeviceClaim(
+            udid: "", pid: getpid(), label: label, project: identity.project, worktree: identity.worktree, since: Date(), holdsSlot: holdsSlot
+        )
+        do {
+            switch try await store.devices.acquire(udids: udids, claim: claim, deadline: deadline, report: Console.error) {
+            case .acquired(let lease): return .leased(lease)
+            case .gaveUp(let udid, let holder):
+                let limit = options.maxWait ?? CLIParse.defaultMaxWait
+                Console.error(WaitMessage.deviceGaveUp(udid: udid, holder: holder, after: limit, now: Date()))
+                return .exit(ExitCode.gaveUp)
+            }
+        } catch {
+            Console.error("xcslot: device lease unavailable (\(error.reason)), running without it")
+            return .leased(nil)
+        }
+    }
+
+    /// Runs the command without a ticket (nesting passthrough, lock-order refusal in shim mode, fail-open). Without a
+    /// lease: `exec`. With one: spawn and supervise it (exec would close the lease's CLOEXEC fds), then release.
+    private func runUnqueued(_ lease: DeviceLease?) -> Int32 {
+        guard let lease else { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
+        var child = environment
+        child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
+        let terminal = Terminal.open()
+        let suspended = isatty(0) == 1 && terminal?.isForeground == true
+        let relay = SignalRelay(waiting: nil, signals: dispositions.active)
+        let pid: pid_t
+        do {
+            pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
+                try ChildProcess.spawn(
+                    options.command, environment: child, defaults: relay.signals, mask: dispositions.inheritedMask,
+                    inherit: dispositions.openStandardFds, suspended: suspended
+                )
+            }
+        } catch {
+            relay.finish()
+            lease.release()
+            Console.error(error.message)
+            return error.exitCode
+        }
+        let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended) { relay.finish() }
+        lease.release()
+        if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
+        return outcome.status
+    }
+
+    private var label: String { options.label ?? Self.defaultLabel(options.command) }
+
+    /// `tryAdmit` on every store change (vnode watch + 2 s tick) until admitted or `deadline` passes. Wait lines only
+    /// when holders, position or usage change. Holding `lease`: yields when a slot-holding run waits for one of its
+    /// devices (checked on each wake; a failed check never yields).
+    private func waitForAdmission(
+        _ held: HeldTicket, budget: Int, deadline: ContinuousClock.Instant, lease: DeviceLease?, devices: DeviceStore
+    ) async -> WaitOutcome {
         let (wake, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let watcher = Task.detached {
             for await _ in held.changes { continuation.yield() }
@@ -130,6 +230,7 @@ struct RunCommand {
                 return .failed(error)
             }
             if result == .admitted { return .admitted }
+            if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded }
             if let line = reporter.line(for: result, now: Date()) { Console.error(line) }
             if ContinuousClock.now >= deadline { return .gaveUp }
             _ = await wakes.next()
@@ -140,13 +241,16 @@ struct RunCommand {
     private var reapGrace: TimeInterval { WatchdogEnvironment.reapGrace(environment) }
 
     /// The store is unusable: say so and run the command unqueued (spec: fail-open).
-    private func failOpen(_ error: any Error) -> Int32 {
+    private func failOpen(_ error: any Error, lease: DeviceLease?) -> Int32 {
         Console.error("xcslot: queue unavailable (\(error.reason)), running unqueued")
-        return ChildProcess.exec(options.command, mask: dispositions.inheritedMask)
+        return runUnqueued(lease)
     }
 
-    private func childEnvironment(ticket: Ticket, budget: Int) -> [String: String] {
+    private func childEnvironment(ticket: Ticket, budget: Int, lease: DeviceLease?) -> [String: String] {
         var child = environment
+        if let lease {
+            child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
+        }
         child["XCSLOT_TICKET"] = "\(ticket.pool):\(ticket.seq)"
         child["XCSLOT_POOL"] = ticket.pool
         let held = environment["XCSLOT_HELD"] ?? ""

@@ -83,11 +83,122 @@ private final class FirstOutcome<T: Sendable>: Sendable {
     }
 }
 
+extension RouteFailures {
+    mutating func record(_ outcome: RouteOutcome) {
+        switch outcome {
+        case .reached: break
+        case .down(let error): last = error
+        case .refused(let reason, let error):
+            refusal = refusal ?? reason
+            last = error
+        case .mismatch(let expected, let actual): mismatch = mismatch ?? (expected, actual)
+        }
+    }
+}
+
+/// What one route's attempt came to (its connection is closed unless `.reached`).
+enum RouteOutcome: Sendable {
+    /// The key checked out: the route may say hello.
+    case reached(SecureTransport, unpinned: String?)
+    /// Down, silent, a broken handshake, or another key on a host-origin route.
+    case down(any Error)
+    /// The invited handshake was refused (unauthenticated: a verdict only if no route works).
+    case refused(InvitationRefusal, any Error)
+    /// Another key than the expected one (base64 keys).
+    case mismatch(expected: String, actual: String)
+}
+
+struct RouteAttempt: Sendable {
+    let route: RemoteRoute
+    /// The unspent invitation the route's handshake used (its hello must use the same).
+    let invited: PairingInvitation?
+    let opened: OpenedTransport
+    let outcome: RouteOutcome
+}
+
+/// Races a host's routes (#428): the first starts at once, each next one `stagger` after the previous one started or
+/// as soon as one fails, so a dead or slow route never holds up a working one for its whole handshake timeout. The
+/// first route to reach the host wins; every other attempt is cancelled, and one that reached anyway is closed.
+struct RouteRace {
+    let routes: [RemoteRoute]
+    let stagger: Duration
+    let clock: any Clock<Duration>
+    /// Tries one route; never throws (cancellation is a `.down`).
+    let attempt: @Sendable (RemoteRoute) async -> RouteAttempt
+
+    private enum Event: Sendable {
+        case done(RouteAttempt)
+        /// A stagger timer (its generation) ran out.
+        case tick(Int)
+    }
+
+    /// The winner (every other attempt finished and closed by then), or nil with the reasons in `failures` (in the
+    /// order the attempts finished). Starts nothing once cancelled.
+    func run(failures: inout RouteFailures) async -> RouteAttempt? {
+        await withTaskGroup(of: Event.self) { group in
+            var next = 0
+            var running = 0
+            var timer = 0
+            var winner: RouteAttempt?
+            func launch() {
+                let route = routes[next]
+                next += 1
+                running += 1
+                group.addTask { [attempt] in .done(await attempt(route)) }
+            }
+            /// A new timer for the next route; any older one is ignored when it fires.
+            func arm() {
+                guard next < routes.count else { return }
+                timer += 1
+                let generation = timer
+                group.addTask { [stagger, clock] in
+                    try? await clock.sleep(for: stagger)
+                    return .tick(generation)
+                }
+            }
+            if stagger <= .zero {
+                while next < routes.count { launch() }
+            } else if !routes.isEmpty {
+                launch()
+                arm()
+            }
+            while let event = await group.next() {
+                switch event {
+                case .tick(let generation):
+                    guard winner == nil, generation == timer, next < routes.count, !Task.isCancelled else { continue }
+                    launch()
+                    arm()
+                case .done(let done):
+                    running -= 1
+                    if case .reached = done.outcome {
+                        if winner == nil {
+                            winner = done
+                            group.cancelAll()
+                        } else {
+                            await done.opened.close()
+                        }
+                        continue
+                    }
+                    guard winner == nil else { continue }
+                    failures.record(done.outcome)
+                    if next < routes.count, !Task.isCancelled {
+                        launch()
+                        arm()
+                    } else if running == 0 {
+                        group.cancelAll() // only a timer is left
+                    }
+                }
+            }
+            return winner
+        }
+    }
+}
+
 /// The routes one `connect` tries: each gets its own `OpenedTransport`, so a dial abandoned at its deadline that
-/// returns later closes what it opened instead of handing it to the next route. Cancelling cancels the current one.
+/// returns later closes what it opened instead of handing it to another route. Cancelling cancels every one.
 final class RouteAttempts: Sendable {
     private struct State {
-        var current: OpenedTransport?
+        var opened: [OpenedTransport] = []
         var cancelled = false
     }
     private let state = Mutex(State())
@@ -96,7 +207,7 @@ final class RouteAttempts: Sendable {
     func next() -> OpenedTransport {
         let opened = OpenedTransport()
         let cancelled = state.withLock { state in
-            state.current = opened
+            state.opened.append(opened)
             return state.cancelled
         }
         if cancelled { opened.cancel() }
@@ -104,16 +215,16 @@ final class RouteAttempts: Sendable {
     }
 
     func cancel() {
-        let current = state.withLock { state in
+        let opened = state.withLock { state in
             state.cancelled = true
-            return state.current
+            return state.opened
         }
-        current?.cancel()
+        for each in opened { each.cancel() }
     }
 
-    /// Closes the current route's connection.
+    /// Closes every route's connection.
     func close() async {
-        await state.withLock { $0.current }?.close()
+        for opened in state.withLock({ $0.opened }) { await opened.close() }
     }
 }
 

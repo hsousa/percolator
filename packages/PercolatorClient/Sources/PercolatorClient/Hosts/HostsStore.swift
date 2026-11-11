@@ -151,6 +151,7 @@ public final class HostConnection {
             case .used: .invitationUsed
             case .invalid: .invitationInvalid
             }
+        case is DeviceIdentityError: .deviceKeyUnusable
         default: .notAuthorized
         }
     }
@@ -306,7 +307,7 @@ public final class HostConnection {
     }
 }
 
-/// Every host this client knows: This Mac (always first) and the registry's remote hosts, each with its own
+/// Every host this client knows: This Mac (first, when this client has a local daemon) and the registry's remote hosts, each with its own
 /// `DaemonStore` and connection loop, so one host's events, failures or silence never reach another.
 @MainActor @Observable
 public final class HostsStore {
@@ -318,18 +319,20 @@ public final class HostsStore {
         RemoteHost, PairingInvitationBox?, @escaping @Sendable (RemoteHostStatus) -> Void
     ) -> any DaemonConnecting
 
-    public let local: HostConnection
+    /// This Mac; nil for a client without a local daemon (iOS, ADR 0002): no This Mac row, `.local` resolves to nothing.
+    public let local: HostConnection?
     public private(set) var remotes: [HostConnection] = []
     @ObservationIgnored public let registry: HostRegistry
     @ObservationIgnored private let connectorFactory: InvitingConnectorFactory
     @ObservationIgnored private let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore
 
     /// - Parameters:
-    ///   - local: this Mac's daemon (host 0); `onLocalVersionMismatch` decides whether to replace it and answers whether it
-    ///     did (`DaemonStore.awaitingReplace` when not). A remote daemon can't be replaced: its stores get no hook.
+    ///   - local: this Mac's daemon (host 0), nil for a client without one; `onLocalVersionMismatch` decides whether to
+    ///     replace it and answers whether it did (`DaemonStore.awaitingReplace` when not). A remote daemon can't be
+    ///     replaced: its stores get no hook.
     ///   - backoff, sleep: every host's reconnect delays (each host backs off on its own).
     public init(
-        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
+        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
         backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         connectorFactory: @escaping InvitingConnectorFactory
     ) {
@@ -337,14 +340,16 @@ public final class HostsStore {
         self.connectorFactory = connectorFactory
         let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore = { DaemonStore(connector: $0, backoff: backoff, sleep: sleep) }
         self.makeRemoteStore = makeRemoteStore
-        self.local = HostConnection(
-            ref: .local, name: String(localized: "This Mac"), remote: nil, lookUp: { nil },
-            // This Mac's daemon gates no stream on a session topic: its store sends no `sub`/`unsub` (#226).
-            makeStore: { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch, joinsTopics: false) },
-            connector: { _ in local }
-        )
+        self.local = local.map { local in
+            HostConnection(
+                ref: .local, name: String(localized: "This Mac"), remote: nil, lookUp: { nil },
+                // This Mac's daemon gates no stream on a session topic: its store sends no `sub`/`unsub` (#226).
+                makeStore: { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch, joinsTopics: false) },
+                connector: { _ in local }
+            )
+        }
         remotes = registry.hosts.map { makeConnection($0) }
-        self.local.owner = self
+        self.local?.owner = self
         // Changes made behind a connection's back (advertised routes, a link taking a route, a pin) show at once, so
         // what the UI shows and edits is the registry's current entry.
         registry.hostChanged = { [weak self] id in self?.connection(for: .remote(id))?.refresh() }
@@ -352,7 +357,7 @@ public final class HostsStore {
 
     /// A factory that ignores invitations (a host added from a link then pairs the ordinary way).
     public convenience init(
-        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
+        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
         backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         connectorFactory: @escaping ConnectorFactory
     ) {
@@ -363,19 +368,29 @@ public final class HostsStore {
 
     /// Remote hosts connect with `RemoteConnector` (this device's identity, the registry's pins and header secrets).
     public convenience init(
-        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
-        identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .mac, backoff: Backoff = .standard
+        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
+        identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .mac, backoff: Backoff = .standard,
+        dialer: @escaping RemoteConnector.Dialer = { url, headers in try await WebSocketTransport.connect(url: url, headers: headers) }
     ) {
         self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff) { [registry] host, invitation, status in
             RemoteConnector(
                 host: host.id, registry: registry, identity: identity, deviceName: deviceName, clientKind: clientKind,
-                invitation: invitation, status: status
+                dialer: dialer, invitation: invitation, status: status
             )
         }
     }
 
-    /// This Mac first, then the registry's order.
-    public var hosts: [HostConnection] { [local] + remotes }
+    /// A client without a local daemon (iOS): only the registry's remotes, saying hello as `clientKind` under the
+    /// person's chosen `deviceName`.
+    public convenience init(
+        registry: HostRegistry, identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .ios, backoff: Backoff = .standard,
+        dialer: @escaping RemoteConnector.Dialer = { url, headers in try await WebSocketTransport.connect(url: url, headers: headers) }
+    ) {
+        self.init(local: nil, registry: registry, identity: identity, deviceName: deviceName, clientKind: clientKind, backoff: backoff, dialer: dialer)
+    }
+
+    /// This Mac first (when there is one), then the registry's order.
+    public var hosts: [HostConnection] { (local.map { [$0] } ?? []) + remotes }
 
     public func connection(for ref: HostRef) -> HostConnection? {
         ref == .local ? local : remotes.first { $0.ref == ref }
@@ -389,7 +404,7 @@ public final class HostsStore {
             if case .connected = store.connection { true } else { false }
         }
         guard connection.ref != .local, isConnected(connection.store), let id = connection.store.hostID else { return false }
-        if local.store.hostID == id { return true }
+        if let local, local.store.hostID == id { return true }
         return remotes.contains { $0 !== connection && isConnected($0.store) && $0.store.hostID == id }
     }
 

@@ -21,7 +21,7 @@ import PercolatorProtocol
         RemoteConnector(
             hostID: "h-00000001", remoteRoutes: { routes }, identity: DeviceIdentity(secrets: InMemorySecretStore()),
             pinnedKey: { pins.read() }, pin: { try pins.write($0) }, headers: { headers }, deviceName: "Laptop", clientKind: .test,
-            dialer: daemon.dialer, routesAdvertised: advertised, status: status.callback
+            routeStagger: .seconds(30), dialer: daemon.dialer, routesAdvertised: advertised, status: status.callback
         )
     }
 

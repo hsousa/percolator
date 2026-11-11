@@ -126,10 +126,10 @@ import PercolatorProtocol
         hold.release()
         await stopping.value
         await connection.idle()
-        await hosts.local.idle()
+        await hosts.local!.idle()
 
         #expect(store.isRunning)
-        #expect(hosts.local.store.isRunning)
+        #expect(hosts.local!.store.isRunning)
         await waitUntil { store.lastSeq == 3 }
         await hosts.stopAll()
     }
@@ -199,9 +199,9 @@ import PercolatorProtocol
         let hosts = HostsStore(local: local, registry: harness.registry, sleep: harness.gate.sleeper, connectorFactory: harness.box.factory)
         let ca = try #require(hosts.connection(for: a.ref))
         hosts.startAll()
-        await waitUntil { isBlocked(hosts.local.store) && isBlocked(ca.store) }
-        #expect(hosts.local.store.blockingError is SocketPathTooLongError)
-        #expect(hosts.local.status == .connecting)
+        await waitUntil { isBlocked(hosts.local!.store) && isBlocked(ca.store) }
+        #expect(hosts.local!.store.blockingError is SocketPathTooLongError)
+        #expect(hosts.local!.status == .connecting)
         #expect(ca.status == .pairingDenied)
         await hosts.stopAll()
     }

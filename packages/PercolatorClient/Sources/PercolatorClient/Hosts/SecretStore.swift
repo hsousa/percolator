@@ -12,7 +12,9 @@ public protocol SecretStore: Sendable {
     func delete(_ account: String) throws
 }
 
-/// Generic-password items under one service. Never synchronized to iCloud, readable after the first unlock.
+/// Generic-password items under one service. Never synchronized to iCloud, readable after the first unlock, this
+/// device only. With an `accessGroup` (iOS: shared with the app's extensions, ADR 0002) the items live in that group of
+/// the data-protection keychain; a process not entitled to it gets errors (never another group's items).
 public struct KeychainSecretStore: SecretStore {
     public struct Failure: Error, Equatable, CustomStringConvertible {
         public var status: OSStatus
@@ -22,18 +24,26 @@ public struct KeychainSecretStore: SecretStore {
     }
 
     public let service: String
+    /// The keychain access group (team-prefixed); nil = the process's default (the Mac's items, unchanged).
+    public let accessGroup: String?
 
-    public init(service: String = "com.butitworks.percolator.hosts") {
+    public init(service: String = "com.butitworks.percolator.hosts", accessGroup: String? = nil) {
         self.service = service
+        self.accessGroup = accessGroup
     }
 
-    private func query(_ account: String) -> [String: Any] {
-        [
+    func query(_ account: String) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
+        if let accessGroup {
+            query[kSecAttrAccessGroup as String] = accessGroup
+            query[kSecUseDataProtectionKeychain as String] = kCFBooleanTrue
+        }
+        return query
     }
 
     public func get(_ account: String) throws -> Data? {

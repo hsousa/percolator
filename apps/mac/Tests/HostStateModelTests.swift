@@ -84,7 +84,7 @@ import Testing
     @Test func thisMacNeverShowsAHostState() {
         let model = AppModel(options: F.options(), hosts: F.hosts())
         #expect(model.local.store.connection == .connecting)
-        #expect(HostStateModel(model.hosts.local) == .none)
+        #expect(HostStateModel(model.hosts.local!) == .none)
     }
 
     @Test func aRemoteThatHasNotConnectedShowsItsState() throws {

@@ -56,7 +56,7 @@ struct HostButtonModel {
 
     /// `selected` is the window's host; one that is no longer known reads as This Mac (as the window falls back).
     init(hosts: HostsStore, selected: HostRef) {
-        let shown = hosts.connection(for: selected) ?? hosts.local
+        let shown = hosts.connection(for: selected) ?? hosts.local! // the Mac app always has This Mac
         isVisible = Self.showsHostButton(hostCount: hosts.hosts.count)
         title = shown.name
         dot = Self.dot(for: Self.state(of: shown))

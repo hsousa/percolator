@@ -152,7 +152,7 @@ final class AppModel {
         let settings = NotificationSettings(allowed: postsNotifications)
         notificationSettings = settings
         local = HostScope(
-            connection: self.hosts.local, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: .local) },
+            connection: self.hosts.local!, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: .local) },
             kinds: { settings.kinds })
         // The delegate is set at launch, not in `start()` (a window's `.task`): a click on a notification
         // that launched the app arrives right after launch and is lost without one.

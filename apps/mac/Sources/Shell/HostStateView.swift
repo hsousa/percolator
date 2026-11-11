@@ -41,7 +41,8 @@ enum HostStateModel: Equatable, Sendable {
         case .pairingExpired: return .pairingExpired(name: name)
         case .pairingCodeMismatch: return .codeMismatch(name: name)
         // A refused invitation: its token is gone, so Retry pairs the ordinary way.
-        case .notAuthorized, .invitationExpired, .invitationUsed, .invitationInvalid: return .notAuthorized(name: name)
+        // `.deviceKeyUnusable`: only a client with a key record (iOS) reports it.
+        case .notAuthorized, .invitationExpired, .invitationUsed, .invitationInvalid, .deviceKeyUnusable: return .notAuthorized(name: name)
         case .versionMismatch: return .versionMismatch(name: name)
         }
     }

@@ -34,6 +34,14 @@ enum PrivateFile {
         }
     }
 
+    /// A read failed because the file doesn't exist (and only that: any other failure is a real problem).
+    static func isMissing(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileReadNoSuchFileError { return true }
+        guard let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+        return underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(ENOENT)
+    }
+
     private static func posixError() -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM)
     }

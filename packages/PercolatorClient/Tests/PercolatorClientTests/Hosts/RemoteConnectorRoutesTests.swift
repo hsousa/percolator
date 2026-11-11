@@ -21,12 +21,12 @@ import PercolatorProtocol
     private static func connector(
         _ daemon: FakeRemoteDaemon, routes: [URL], pins: PinBox = PinBox(), handshakeTimeout: Duration = .seconds(10),
         responseTimeout: Duration = .seconds(10), worked: RouteLog = RouteLog(), status: StatusLog = StatusLog(),
-        dialer: RemoteConnector.Dialer? = nil, advertised: AdvertisedLog = AdvertisedLog()
+        dialer: RemoteConnector.Dialer? = nil, advertised: AdvertisedLog = AdvertisedLog(), routeStagger: Duration = .seconds(30)
     ) -> RemoteConnector {
         RemoteConnector(
             hostID: "h-00000001", routes: { routes }, identity: DeviceIdentity(secrets: InMemorySecretStore()),
             pinnedKey: { pins.read() }, pin: { try pins.write($0) }, deviceName: "Laptop", clientKind: .test,
-            handshakeTimeout: handshakeTimeout, responseTimeout: responseTimeout,
+            handshakeTimeout: handshakeTimeout, responseTimeout: responseTimeout, routeStagger: routeStagger,
             dialer: dialer ?? daemon.dialer, routeWorked: worked.callback, routesAdvertised: advertised.callback, status: status.callback
         )
     }
@@ -208,7 +208,7 @@ import PercolatorProtocol
         let host = try registry.add(name: "Studio", urls: [Self.a, Self.b, Self.c])
         try registry.recordGoodRoute(host.id, url: Self.b)
         let daemon = Self.welcoming([Self.b: .refuse])
-        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, dialer: daemon.dialer)
+        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, routeStagger: .seconds(30), dialer: daemon.dialer)
 
         try await connector.connect().close()
         #expect(daemon.dials.map(\.url) == [Self.b, Self.a], "last good first, then the stored order")
@@ -232,7 +232,7 @@ import PercolatorProtocol
         let host = try registry.add(name: "Studio", urls: [Self.a, Self.b], pinnedKey: daemon.hostKeyBase64)
         // Saves now fail: remembering the route is best effort.
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, dialer: daemon.dialer)
+        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, routeStagger: .seconds(30), dialer: daemon.dialer)
         try await connector.connect().close()
         #expect(daemon.dials.map(\.url) == [Self.a, Self.b])
         #expect(registry.host(host.id)?.lastGoodURL == nil, "the save failed and was rolled back")
@@ -246,7 +246,7 @@ import PercolatorProtocol
         let registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
         let host = try registry.add(name: "Studio", urls: [Self.a, Self.b])
         let daemon = FakeRemoteDaemon.welcoming()
-        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, dialer: daemon.dialer)
+        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, routeStagger: .seconds(30), dialer: daemon.dialer)
         try registry.remove(host.id)
         await #expect(throws: HostRegistryError.unknownHost) { _ = try await connector.connect() }
         #expect(daemon.dials.isEmpty)
@@ -306,7 +306,7 @@ import PercolatorProtocol
         let registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
         let host = try registry.add(name: "Studio", urls: [Self.a])
         let daemon = Self.advertising(["ws://10.0.0.2:7000", "ws://127.0.0.1:7000"])
-        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, dialer: daemon.dialer)
+        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, routeStagger: .seconds(30), dialer: daemon.dialer)
         let expected = [Self.a, URL(string: "ws://10.0.0.2:7000")!]
 
         try await connector.connect().close()

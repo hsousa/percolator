@@ -393,7 +393,7 @@ struct NoAccessConnector: DaemonConnecting {
         let hosts = F.hosts()
         let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
         let model = HostEditModel(connection: studio, registry: hosts.registry)
-        model.name = hosts.local.name
+        model.name = hosts.local!.name
         #expect(await !model.save(hosts: hosts))
         #expect(model.errorMessage == AddHostModel.Message.reservedName)
     }

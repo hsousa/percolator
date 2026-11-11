@@ -42,10 +42,10 @@ import PercolatorProtocol
         let hosts = harness.makeStore()
         #expect(hosts.hosts.map(\.ref) == [.local, a.ref, b.ref])
         #expect(hosts.hosts.map(\.name) == [String(localized: "This Mac"), "A", "B"])
-        #expect(hosts.local.remote == nil)
+        #expect(hosts.local!.remote == nil)
         #expect(hosts.connection(for: a.ref)?.remote == a)
         #expect(hosts.store(for: b.ref) === hosts.connection(for: b.ref)?.store)
-        #expect(hosts.store(for: .local) === hosts.local.store)
+        #expect(hosts.store(for: .local) === hosts.local!.store)
         #expect(hosts.connection(for: .remote("h-00000000")) == nil)
         #expect(harness.box.urls[a.id] == a.url)
     }
@@ -57,7 +57,7 @@ import PercolatorProtocol
         defer { harness.cleanUp() }
         let a = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
         let hosts = harness.makeStore()
-        #expect(hosts.local.store.joinsTopics == false)
+        #expect(hosts.local!.store.joinsTopics == false)
         #expect(hosts.store(for: a.ref)?.joinsTopics == true)
     }
 
@@ -77,7 +77,7 @@ import PercolatorProtocol
         let storeB = try #require(hosts.store(for: b.ref))
         await waitUntil { isConnected(storeA) && isConnected(storeB) }
         // The local daemon never answers: it doesn't hold the others back.
-        #expect(hosts.local.store.connection == .connecting)
+        #expect(hosts.local!.store.connection == .connecting)
 
         linkA.emit(2, .sessionUpserted(HostFixtures.session("new", host: "a")))
         await waitUntil { storeA.lastSeq == 2 }
@@ -234,9 +234,9 @@ import PercolatorProtocol
         link.drop()
         await waitUntil { connection.status == .connecting }
         // Local has no connector status: connecting until its store connects.
-        #expect(hosts.local.status == .connecting)
+        #expect(hosts.local!.status == .connecting)
         harness.local.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "local")))
-        await waitUntil { hosts.local.status == .connected }
+        await waitUntil { hosts.local!.status == .connected }
         await hosts.stopAll()
     }
 
@@ -253,16 +253,16 @@ import PercolatorProtocol
         hosts.startAll()
         hosts.startAll()
         let storeA = try #require(hosts.store(for: a.ref))
-        await waitUntil { isConnected(storeA) && isConnected(hosts.local.store) }
+        await waitUntil { isConnected(storeA) && isConnected(hosts.local!.store) }
         #expect(storeA.loopsStarted == 1)
-        #expect(hosts.local.store.loopsStarted == 1)
+        #expect(hosts.local!.store.loopsStarted == 1)
         #expect(harness.box.connector(a.id).attempts == 1)
         #expect(harness.local.attempts == 1)
         await hosts.stopAll()
         await hosts.stopAll()
         #expect(first.closed)
         #expect(storeA.link == nil)
-        #expect(hosts.local.store.link == nil)
+        #expect(hosts.local!.store.link == nil)
         // And again after a stop.
         harness.box.connector(a.id).enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 9)))
         hosts.startAll()
@@ -283,8 +283,8 @@ import PercolatorProtocol
         ])))
         let hosts = harness.makeStore()
         hosts.startAll()
-        await waitUntil { isConnected(hosts.local.store) }
-        #expect(hosts.local.activity == HostActivity(waiting: 0, unread: 1))
+        await waitUntil { isConnected(hosts.local!.store) }
+        #expect(hosts.local!.activity == HostActivity(waiting: 0, unread: 1))
         await hosts.stopAll()
     }
 
@@ -311,7 +311,7 @@ import PercolatorProtocol
         let hosts = harness.makeStore()
         hosts.startAll()
         await waitUntil { hosts.hosts.prefix(3).allSatisfy { isConnected($0.store) } }
-        #expect(hosts.local.activity == HostActivity(waiting: 1, unread: 0))
+        #expect(hosts.local!.activity == HostActivity(waiting: 1, unread: 0))
         #expect(hosts.connection(for: a.ref)?.activity == HostActivity(waiting: 2, unread: 1))
         #expect(hosts.activity(excluding: .local) == HostActivity(waiting: 2, unread: 2))
         #expect(hosts.activity(excluding: a.ref) == HostActivity(waiting: 1, unread: 1))
@@ -576,7 +576,7 @@ import PercolatorProtocol
         let localHook = MismatchRecorder()
         let hosts = harness.makeStore(onLocalVersionMismatch: { info in localHook.record(info); return false })
         hosts.startAll()
-        await waitUntil { hosts.local.store.awaitingReplace }
+        await waitUntil { hosts.local!.store.awaitingReplace }
         #expect(localHook.values == [MismatchInfo(message: "old", details: details)])
         await hosts.stopAll()
     }

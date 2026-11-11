@@ -470,10 +470,7 @@ public final class HostRegistry {
     private func load() {
         let data: Data
         do { data = try Data(contentsOf: file) } catch {
-            let nsError = error as NSError
-            let missing = nsError.code == NSFileReadNoSuchFileError
-                || (nsError.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == Int(ENOENT)
-            if !missing {
+            if !PrivateFile.isMissing(error) {
                 Self.logger.error("hosts.json can't be read: \(String(describing: error), privacy: .public)")
                 loadProblem = .unreadable
             }

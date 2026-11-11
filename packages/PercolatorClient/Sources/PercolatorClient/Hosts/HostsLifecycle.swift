@@ -1,0 +1,126 @@
+import Foundation
+import Network
+import Observation
+
+/// The network as a mobile client cares about it: reachable over which interfaces.
+public enum NetworkPath: Equatable, Sendable {
+    case unsatisfied
+    /// Usable, over these interfaces (names, e.g. `en0`, `pdp_ip0`).
+    case satisfied(interfaces: Set<String>)
+}
+
+/// Drives a mobile client's host connections (#428, ADR 0002):
+/// - background: every link closed cleanly; foreground: those hosts start again (each store resyncs from its new hello
+///   snapshot). A host refused for good (`.blocked`: changed key, denied pairing) is left as it is, so coming back
+///   never asks it again: it waits for the person.
+/// - network: an interface the links may be bound to went away -> every remote reconnects at once (skipping backoff);
+///   the network back after an outage -> every remote not connected reconnects at once. A host that is blocked or
+///   showing a pairing code is never torn down by either. The first path seen is only the baseline.
+@MainActor @Observable
+public final class HostsLifecycle {
+    public private(set) var inBackground = false
+    /// Paths received so far (lets tests wait for one).
+    private(set) var handledPaths = 0
+
+    private enum Seen {
+        case nothing
+        case unsatisfied
+        case satisfied(Set<String>)
+    }
+
+    @ObservationIgnored private weak var hosts: HostsStore?
+    @ObservationIgnored private var seen = Seen.nothing
+    /// The hosts `enterBackground` stopped (the ones `enterForeground` starts).
+    @ObservationIgnored private var parked: [HostRef] = []
+    @ObservationIgnored private var pathTask: Task<Void, Never>?
+
+    public init(hosts: HostsStore, paths: AsyncStream<NetworkPath>) {
+        self.hosts = hosts
+        pathTask = Task { [weak self] in
+            for await path in paths {
+                guard let self, !Task.isCancelled else { return }
+                self.handle(path)
+            }
+        }
+    }
+
+    isolated deinit {
+        pathTask?.cancel()
+    }
+
+    /// Starts every host (launch).
+    public func start() {
+        hosts?.startAll()
+    }
+
+    /// Closes every host's link but a blocked one's (the state stays visible). Returns once they are closed.
+    public func enterBackground() async {
+        guard !inBackground, let hosts else { return }
+        inBackground = true
+        let stopping = hosts.hosts.filter { !Self.isBlocked($0) }
+        parked = stopping.map(\.ref)
+        // Every stop asked for before any is awaited: an `enterForeground` meanwhile comes after all of them.
+        let stops = stopping.map { $0.stop() }
+        for stop in stops { await stop.value }
+    }
+
+    /// Starts the hosts `enterBackground` stopped; otherwise nothing changes.
+    public func enterForeground() {
+        guard inBackground else { return }
+        inBackground = false
+        let refs = parked
+        parked = []
+        for ref in refs { hosts?.connection(for: ref)?.start() }
+    }
+
+    /// Stops listening to path changes.
+    public func close() {
+        pathTask?.cancel()
+        pathTask = nil
+    }
+
+    private func handle(_ path: NetworkPath) {
+        handledPaths += 1
+        guard case .satisfied(let interfaces) = path else {
+            seen = .unsatisfied
+            return
+        }
+        let previous = seen
+        seen = .satisfied(interfaces)
+        guard !inBackground else { return }
+        switch previous {
+        case .nothing: return
+        // Back after an outage: links that survived it stay; the rest skip their backoff.
+        case .unsatisfied: reconnectRemotes(includingConnected: false)
+        // Only an interface going away can strand a link; one appearing (cellular, a VPN) doesn't.
+        case .satisfied(let before): if !before.isSubset(of: interfaces) { reconnectRemotes(includingConnected: true) }
+        }
+    }
+
+    private func reconnectRemotes(includingConnected: Bool) {
+        for connection in hosts?.remotes ?? [] {
+            if Self.isBlocked(connection) { continue }
+            if case .awaitingPairing = connection.status { continue }
+            if !includingConnected, case .connected = connection.store.connection { continue }
+            connection.reconnect()
+        }
+    }
+
+    private static func isBlocked(_ connection: HostConnection) -> Bool {
+        if case .blocked = connection.store.connection { true } else { false }
+    }
+}
+
+/// `NWPathMonitor` as a stream of `NetworkPath`s (the current path first). Ends when the consumer stops iterating.
+public enum NetworkPathMonitor {
+    public static func paths() -> AsyncStream<NetworkPath> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { path in
+                continuation.yield(path.status == .satisfied ? .satisfied(interfaces: Set(path.availableInterfaces.map(\.name))) : .unsatisfied)
+            }
+            continuation.onTermination = { _ in monitor.cancel() }
+            monitor.start(queue: DispatchQueue(label: "com.butitworks.percolator.network-path"))
+        }
+    }
+}

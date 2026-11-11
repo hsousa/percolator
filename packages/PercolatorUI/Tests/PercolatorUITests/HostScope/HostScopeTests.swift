@@ -9,7 +9,7 @@ import Testing
     typealias F = HostFixtures
 
     static func scope(_ hosts: HostsStore) -> HostScope {
-        HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+        HostScope(connection: hosts.local!, isUITesting: false, viewing: { [] })
     }
 
     static func tabKey() -> BrowserTabKey {
@@ -35,7 +35,7 @@ import Testing
         let hosts = F.hosts()
         let scope = Self.scope(hosts)
         #expect(scope.ref == .local)
-        #expect(scope.store === hosts.local.store)
+        #expect(scope.store === hosts.local!.store)
         #expect(scope.isCurrent)
         #expect(scope.previewHostName == nil, "This Mac's link cards name no host")
     }
@@ -256,9 +256,9 @@ import Testing
     @Test func aStartedScopeReportsEveryProviderListUntilStopped() async throws {
         let link = ProvidersLink(providers: [Self.claude, Self.codexUp])
         let hosts = F.hosts(local: SequenceConnector([link]))
-        let scope = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+        let scope = HostScope(connection: hosts.local!, isUITesting: false, viewing: { [] })
         let recorder = Self.watch(scope)
-        hosts.local.store.start()
+        hosts.local!.store.start()
         scope.start()
         #expect(await F.eventually { recorder.lists == [[Self.claude, Self.codexUp]] })
         #expect(recorder.calls == ["reset", "list"])
@@ -270,7 +270,7 @@ import Testing
 
         scope.stop()
         link.send(.providersUpdated([Self.claude, Self.codexUp]))
-        #expect(await F.eventually { hosts.local.store.lastSeq == 2 })
+        #expect(await F.eventually { hosts.local!.store.lastSeq == 2 })
         try await Task.sleep(for: .milliseconds(50))
         #expect(recorder.lists.count == 2)
         await hosts.stopAll()
@@ -286,14 +286,14 @@ import Testing
             local: connector, onLocalVersionMismatch: nil, registry: registry,
             backoff: Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))
         ) { _, _ in F.NeverConnects() }
-        let scope = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+        let scope = HostScope(connection: hosts.local!, isUITesting: false, viewing: { [] })
         let recorder = Self.watch(scope)
-        hosts.local.store.start()
+        hosts.local!.store.start()
         scope.start()
         #expect(await F.eventually { recorder.calls == ["reset", "list"] })
 
         first.drop()
-        #expect(await F.eventually { !HostScope.isConnected(hosts.local.store.connection) })
+        #expect(await F.eventually { !HostScope.isConnected(hosts.local!.store.connection) })
         connector.allowNext()
         #expect(await F.eventually { recorder.calls == ["reset", "list", "reset", "list"] })
         #expect(recorder.lists.last == [Self.claude, Self.codexDown])

@@ -223,6 +223,8 @@ final class AddHostModel {
                 Ask for a new one (Settings > Devices > Pair a device).
                 """)
         case .versionMismatch: String(localized: "\(name) runs another version of Percolator. Update it there first.")
+        // Only a client with a key record (iOS) reports it.
+        case .deviceKeyUnusable: String(localized: "This Mac's pairing key can't be read.")
         }
     }
 
@@ -457,7 +459,7 @@ enum HostForm {
         guard !name.isEmpty else { return .failure(Invalid(message: Message.name)) }
         // Names key the host rows (`host-row-<name>`, `hosts-row-<name>`), so they stay unique, This Mac's included.
         let key = nameKey(name)
-        guard key != nameKey(hosts.local.name) else { return .failure(Invalid(message: Message.reservedName)) }
+        if let local = hosts.local, key == nameKey(local.name) { return .failure(Invalid(message: Message.reservedName)) }
         guard !hosts.remotes.contains(where: { $0.ref != excluding && nameKey($0.name) == key }) else {
             return .failure(Invalid(message: Message.duplicateName))
         }

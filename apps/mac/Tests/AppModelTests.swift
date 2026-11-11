@@ -434,11 +434,11 @@ import Testing
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
         var labels: [String?] = []
         model.setDockBadge = { labels.append($0) }
-        hosts.local.store.start()
+        hosts.local!.store.start()
         #expect(await HostScopeFixtures.eventually { labels.last == "2" })
         #expect(AppModel.dockBadge(for: AttentionCounts(running: 3, waiting: 0)) == nil)
         #expect(AppModel.dockBadge(for: AttentionCounts(running: 0, waiting: 1)) == "1")
-        await hosts.local.store.stop()
+        await hosts.local!.store.stop()
     }
 
     @Test func aSessionLinkSelectsThatSessionAndBringsAWindowForward() {
@@ -467,7 +467,7 @@ import Testing
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
         var brought = 0
         model.bringForward = { brought += 1 }
-        hosts.local.store.start()
+        hosts.local!.store.start()
         #expect(await HostScopeFixtures.eventually { model.store.hostID == HostID(rawValue: "this-mac") })
         model.openURL(AppURLRoute.sessionURL(Self.id))
         #expect(model.takePendingSelection() == nil)
@@ -476,7 +476,7 @@ import Testing
         model.openURL(AppURLRoute.sessionURL(mine))
         #expect(model.takePendingSelection() == HostSession(host: .local, session: mine))
         #expect(brought == 1)
-        await hosts.local.store.stop()
+        await hosts.local!.store.stop()
     }
 
     @Test func aMalformedSessionLinkChangesNothing() throws {
@@ -529,11 +529,11 @@ import Testing
         let hosts = awaitingHosts(replacer: FakeReplacer())
         let model = AppModel(options: normalLaunch(), service: service, hosts: hosts)
         #expect(model.replacer === model.launcher)
-        #expect(await HostScopeFixtures.eventually { hosts.local.store.awaitingReplace })
+        #expect(await HostScopeFixtures.eventually { hosts.local!.store.awaitingReplace })
         await model.replaceDaemon()
         #expect(service.unregisterCalls == 1)
         #expect(service.registerCalls == 1)
-        await hosts.local.store.stop()
+        await hosts.local!.store.stop()
     }
 
     // MARK: Version mismatch (#77)
@@ -544,7 +544,7 @@ import Testing
             local: MismatchConnector(details: Self.details(protocol: ProtocolVersion.current - 1, terminals: 1)),
             onLocalVersionMismatch: AppModel.versionMismatchHook(replacer: replacer)
         )
-        hosts.local.store.start()
+        hosts.local!.store.start()
         return hosts
     }
 
@@ -552,11 +552,11 @@ import Testing
         let replacer = FakeReplacer()
         let hosts = awaitingHosts(replacer: replacer)
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts, replacer: replacer)
-        #expect(await HostScopeFixtures.eventually { hosts.local.store.awaitingReplace })
+        #expect(await HostScopeFixtures.eventually { hosts.local!.store.awaitingReplace })
         await model.replaceDaemon()
         #expect(replacer.restarts == 1)
         #expect(!model.isReplacing)
-        await hosts.local.store.stop()
+        await hosts.local!.store.stop()
     }
 
     @Test func aConfirmedReplaceRestartsWhileTheMismatchPersists() async {
@@ -570,17 +570,17 @@ import Testing
             ),
             backoff: Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))
         ) { _, _ in NeverConnects() }
-        hosts.local.store.start()
+        hosts.local!.store.start()
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts, replacer: replacer)
-        #expect(await HostScopeFixtures.eventually { hosts.local.store.mismatchPersists })
+        #expect(await HostScopeFixtures.eventually { hosts.local!.store.mismatchPersists })
         #expect(replacer.restarts == 1)
         await model.replaceDaemon()
         #expect(replacer.restarts == 2)
         // The person acted: the store starts a new streak at once, so the hook is asked again under the same policy
         // (it replaces the idle older daemon once more) and, as it still differs, the mismatch persists again.
-        #expect(await HostScopeFixtures.eventually { replacer.restarts == 3 && hosts.local.store.mismatchPersists })
+        #expect(await HostScopeFixtures.eventually { replacer.restarts == 3 && hosts.local!.store.mismatchPersists })
         #expect(replacer.restarts == 3)
-        await hosts.local.store.stop()
+        await hosts.local!.store.stop()
     }
 
     /// After a confirmed replace the store reconnects at once, not after the backoff (60 s here): otherwise the banner
@@ -593,16 +593,16 @@ import Testing
             local: MismatchUntilReplaced(flag: replaced, details: Self.details(protocol: ProtocolVersion.current - 1, terminals: 1)),
             onLocalVersionMismatch: AppModel.versionMismatchHook(replacer: replacer)
         )
-        hosts.local.store.start()
+        hosts.local!.store.start()
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts, replacer: replacer)
-        #expect(await HostScopeFixtures.eventually { hosts.local.store.awaitingReplace })
+        #expect(await HostScopeFixtures.eventually { hosts.local!.store.awaitingReplace })
         await model.replaceDaemon()
         #expect(replaced.value)
         #expect(!model.isReplacing)
-        #expect(await HostScopeFixtures.eventually { hosts.local.store.connection == .connected(daemonVersion: "test-here") })
-        #expect(!hosts.local.store.awaitingReplace)
-        #expect(hosts.local.store.mismatch == nil)
-        await hosts.local.store.stop()
+        #expect(await HostScopeFixtures.eventually { hosts.local!.store.connection == .connected(daemonVersion: "test-here") })
+        #expect(!hosts.local!.store.awaitingReplace)
+        #expect(hosts.local!.store.mismatch == nil)
+        await hosts.local!.store.stop()
     }
 
     final class ReplacedFlag: Sendable {
@@ -632,9 +632,9 @@ import Testing
         let replacer = FakeReplacer()
         let hosts = awaitingHosts(replacer: replacer)
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts, replacer: replacer)
-        #expect(await HostScopeFixtures.eventually { hosts.local.store.awaitingReplace })
-        await hosts.local.store.stop()
-        #expect(!hosts.local.store.awaitingReplace)
+        #expect(await HostScopeFixtures.eventually { hosts.local!.store.awaitingReplace })
+        await hosts.local!.store.stop()
+        #expect(!hosts.local!.store.awaitingReplace)
         await model.replaceDaemon()
         #expect(replacer.restarts == 0)
         // Never mismatched at all.
@@ -690,7 +690,7 @@ import Testing
             local: MismatchConnector(details: Self.details(protocol: ProtocolVersion.current - 1)),
             onLocalVersionMismatch: AppModel.versionMismatchHook(replacer: replacer)
         )
-        let store = hosts.local.store
+        let store = hosts.local!.store
         store.start()
         #expect(await HostScopeFixtures.eventually { replacer.restarts == 1 })
         #expect(!store.awaitingReplace)
@@ -704,7 +704,7 @@ import Testing
             local: MismatchConnector(details: Self.details(protocol: ProtocolVersion.current - 1, terminals: 1)),
             onLocalVersionMismatch: AppModel.versionMismatchHook(replacer: replacer)
         )
-        let store = hosts.local.store
+        let store = hosts.local!.store
         store.start()
         #expect(await HostScopeFixtures.eventually { store.awaitingReplace })
         #expect(replacer.restarts == 0)
@@ -717,7 +717,7 @@ import Testing
             local: MismatchConnector(details: Self.details(protocol: ProtocolVersion.current + 1)),
             onLocalVersionMismatch: AppModel.versionMismatchHook(replacer: replacer)
         )
-        let store = hosts.local.store
+        let store = hosts.local!.store
         store.start()
         #expect(await HostScopeFixtures.eventually { store.awaitingReplace })
         #expect(replacer.restarts == 0)

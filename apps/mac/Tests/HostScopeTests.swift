@@ -90,8 +90,8 @@ import Testing
         #expect(model.scope(for: nil) === model.local)
         #expect(model.scope(for: .local) === model.local)
         #expect(model.local.ref == .local)
-        #expect(model.local.connection === model.hosts.local)
-        #expect(model.store === model.hosts.local.store)
+        #expect(model.local.connection === model.hosts.local!)
+        #expect(model.store === model.hosts.local!.store)
     }
 
     @Test func aKnownRemoteHasItsOwnScopeAndAnUnknownOneHasNone() throws {

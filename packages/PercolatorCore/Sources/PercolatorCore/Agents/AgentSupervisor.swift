@@ -570,194 +570,6 @@ actor AgentSupervisor {
         }
     }
 
-    // MARK: Hand-off mirroring
-
-    /// While the agent's TUI runs in a terminal: keeps its conversation current from its transcript (read by its provider),
-    /// so the rendered view (read-only meanwhile) follows what happens in the terminal.
-    func startMirroring(_ agentID: AgentID, in session: Session, project: Project) async {
-        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.conversationID,
-              let provider = provider(for: agent) else { return }
-        let request = UUID()
-        mirrorRequests[agentID] = request
-        // The TUI's own idle compaction governs the conversation now (#449).
-        await idleCompactor.cancel(agentID)
-        let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agentID, in: session))
-        await loadConversation(of: agent, in: session, history: history)
-        // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
-        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
-        let hub = hub
-        let resolver = await attachmentResolver(for: agentID, in: session)
-        let mirror = await provider.makeMirror(
-            conversationID: conversationID, context: history, interval: transcriptPollInterval,
-            publish: { hub.publish(resolver?.resolve($0) ?? $0, for: agentID) }
-        )
-        // Checked again after making it: a mirror that lost the race was never started, so it is dropped as it is.
-        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
-        // Swapped in before any await, so whatever runs during the awaits below sees (and can stop) the new mirror; a mirror
-        // stopped before it starts never starts.
-        let previous = mirrors.updateValue(mirror, forKey: agentID)
-        await previous?.stop()
-        await mirror.start()
-    }
-
-    /// Whether the agent's history is mirrored (or a `startMirroring` for it is under way).
-    func isMirroring(_ agentID: AgentID) -> Bool {
-        mirrors[agentID] != nil || mirrorRequests[agentID] != nil
-    }
-
-    func stopMirroring(_ agentID: AgentID) async {
-        mirrorRequests[agentID] = nil
-        await mirrors.removeValue(forKey: agentID)?.stop()
-        // The hand-off is over (or never started): its TUI's MCP token goes with it.
-        await releaseHandoffGrant(agentID)
-    }
-
-    /// After a TUI session: the one conversation started in the workspace since `since` (a `/clear` or a fork inside the
-    /// TUI, as its provider tells) that no agent knows yet. nil when there is none, or more than one (the CLI run by hand
-    /// there too): the agent then keeps its conversation rather than adopting someone else's.
-    func newerConversationID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
-        guard let provider = provider(for: agent) else { return nil }
-        let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session))
-        var known: Set<String> = []
-        for stored in await store.snapshot.sessions {
-            for other in stored.agents {
-                known.formUnion(other.previousConversationIDs)
-                if let id = other.conversationID { known.insert(id) }
-            }
-        }
-        let candidates = await provider.conversationsCreated(since: since, excluding: known, context: history)
-        guard candidates.count <= 1 else {
-            Self.logger.notice("\(candidates.count) new conversations after \(agent.id, privacy: .public)'s hand-off; keeping its conversation")
-            return nil
-        }
-        return candidates.first
-    }
-
-    /// Drops the agent's conversation and ends its followers' streams (they resubscribe and rebuild from the transcript the
-    /// agent points at now).
-    func discardConversation(_ agentID: AgentID) {
-        hub.remove(agentID)
-        touchedIndexes[agentID] = nil
-    }
-
-    // MARK: Touched paths (ADR 0004)
-
-    /// Every absolute path `sessionID`'s agents touched (`TouchedPaths`), from each agent's conversation as the hub holds it
-    /// (loaded first when evicted). Empty for an unknown or archived session. Each agent's index rescans only what changed
-    /// (`TouchedPathIndex`); the scan runs off the actor.
-    func touchedPaths(in sessionID: SessionID) async -> Set<String> {
-        guard let session = await store.session(sessionID), session.status != .archived else { return [] }
-        var all = Set<String>()
-        for agent in session.agents {
-            // Only an evicted conversation is loaded: `ensureLoaded` on a loaded one would `touch` it, so a preview's
-            // reads (every chunk) would keep the session's conversations from ever being evicted.
-            if !hub.isLoaded(agent.id) { try? await ensureLoaded(agent.id) }
-            guard let state = hub.generationAndConversation(agent.id) else { continue }
-            let index = await Self.index(touchedIndexes[agent.id] ?? TouchedPathIndex(), state: state, provider: provider(for: agent), home: touchedHome)
-            all.formUnion(index.paths)
-            // Removed, cleared or reloaded during the scan: the index belongs to a conversation that is gone.
-            guard hub.generation(agent.id) == state.generation else { continue }
-            touchedIndexes[agent.id] = index
-        }
-        return all
-    }
-
-    @concurrent
-    private static func index(
-        _ index: TouchedPathIndex, state: (generation: UInt64, conversation: Conversation), provider: (any AgentProvider)?, home: String
-    ) async -> TouchedPathIndex {
-        var index = index
-        index.update(with: state.conversation, generation: state.generation, home: home) { provider?.touchedPaths(in: $0) ?? [] }
-        return index
-    }
-
-    /// First half of `/clear` (`SessionManager.clearAgent`, under the session's operation guard, with the agent idle): stops the
-    /// agent's process without recording anything, and ends its mirror (none in rendered mode, but a stale one must not outlive
-    /// the conversation). The agent lives on after a clear, so its settings queue is kept.
-    func stopForClear(_ agentID: AgentID) async {
-        mirrorRequests[agentID] = nil
-        await mirrors.removeValue(forKey: agentID)?.stop()
-        await runners[agentID]?.stop(recordStop: false)
-    }
-
-    /// `agent.setProvider` (#457, under the session's operation guard, the agent idle): stops the agent's process and drops
-    /// its runner, whose connection speaks the old provider's format; the next prompt launches the new provider.
-    func stopForProviderChange(_ agentID: AgentID) async {
-        await stopForClear(agentID)
-        runners[agentID] = nil
-    }
-
-    /// Second half, once the store already holds the cleared agent: bumps the agent's clear epoch (a load that read the old agent
-    /// notices and starts over), drops what belonged to the old conversation (pending window, turn results, tasks and their
-    /// book, the runner that held that book), tells followers, then discards the conversation. The agent's usage limit and its
-    /// reset timer stay: the limit belongs to the account. The store is already new, so a resubscribe rebuilds an empty
-    /// conversation (no `conversationID`) and can never read the old transcript. Nothing here suspends.
-    func finishClear(_ agentID: AgentID, in session: Session) {
-        clearEpochs[agentID, default: 0] += 1
-        pendingWindows[agentID] = nil
-        // An armed idle compaction finds no conversation and skips (`IdleCompactionRules`).
-        cacheTTLs[agentID] = nil
-        turnLog(for: session)?.remove(agentID)
-        // An evicted or never-built book is not loaded just to be cleared: its log is removed directly.
-        if let book = books[agentID] { book.clear() } else { taskLog(for: session)?.remove(agentID) }
-        books[agentID] = nil
-        runners[agentID] = nil
-        dropQueue(agentID, in: session)
-        hub.publish(.conversationCleared, for: agentID)
-        discardConversation(agentID)
-    }
-
-    /// Runners alive (for tests).
-    var runnerCount: Int { runners.count }
-
-    func conversation(of agentID: AgentID) -> Conversation {
-        hub.conversation(agentID)
-    }
-
-    func isProcessRunning(_ agentID: AgentID) async -> Bool {
-        await runners[agentID]?.isProcessRunning ?? false
-    }
-
-    // MARK: Background tasks
-
-    /// The task's own record: unknown agent or task is `notFound`.
-    private func taskEntry(_ agentID: AgentID, _ taskID: String) async throws -> TaskBook.Entry {
-        guard let session = await store.session(containingAgent: agentID) else {
-            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
-        }
-        guard let entry = book(for: agentID, in: session).entry(taskID: taskID) else {
-            throw ProtocolError(code: .notFound, message: "No such task \(taskID)")
-        }
-        return entry
-    }
-
-    /// A command's output (`task.output`). A subagent has none: its output is its conversation.
-    func taskOutput(_ agentID: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput {
-        let entry = try await taskEntry(agentID, taskID)
-        guard entry.task.kind == .command else {
-            throw ProtocolError(code: .invalidRequest, message: "Task \(taskID) is a subagent: its output is its conversation")
-        }
-        return await Self.readOutput(path: entry.outputFile, taskID: entry.task.id, offset: offset, running: entry.task.isRunning)
-    }
-
-    @concurrent
-    private static func readOutput(path: String?, taskID: String, offset: Int?, running: Bool) async -> TaskOutput {
-        TaskOutputReader.read(path: path, taskID: taskID, offset: offset, running: running)
-    }
-
-    /// Asks Claude to stop the task (`task.stop`). A task that already finished is a no-op; the task becomes `stopped` only
-    /// when Claude reports it (`task_updated`).
-    func stopTask(_ agentID: AgentID, taskID: String) async throws {
-        let entry = try await taskEntry(agentID, taskID)
-        guard entry.task.isRunning else { return }
-        guard let runner = runners[agentID], await runner.isProcessRunning else {
-            throw ProtocolError(code: .invalidRequest, message: "The agent isn't running, so task \(taskID) can't be stopped")
-        }
-        try await runner.stopTask(entry.task.id)
-    }
-
     // MARK: Internals
 
     /// Finds the agent and makes sure the hub holds its conversation.
@@ -1635,5 +1447,195 @@ extension AgentSupervisor {
     /// `body` as `agent`'s provider words a continuation; nil when its provider isn't registered.
     func continuationPrompt(_ body: String, for agent: Agent) -> String? {
         provider(for: agent)?.continuationPrompt(body)
+    }
+}
+
+extension AgentSupervisor {
+    // MARK: Hand-off mirroring
+
+    /// While the agent's TUI runs in a terminal: keeps its conversation current from its transcript (read by its provider),
+    /// so the rendered view (read-only meanwhile) follows what happens in the terminal.
+    func startMirroring(_ agentID: AgentID, in session: Session, project: Project) async {
+        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.conversationID,
+              let provider = provider(for: agent) else { return }
+        let request = UUID()
+        mirrorRequests[agentID] = request
+        // The TUI's own idle compaction governs the conversation now (#449).
+        await idleCompactor.cancel(agentID)
+        let config = await configs.config(for: project)
+        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agentID, in: session))
+        await loadConversation(of: agent, in: session, history: history)
+        // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
+        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
+        let hub = hub
+        let resolver = await attachmentResolver(for: agentID, in: session)
+        let mirror = await provider.makeMirror(
+            conversationID: conversationID, context: history, interval: transcriptPollInterval,
+            publish: { hub.publish(resolver?.resolve($0) ?? $0, for: agentID) }
+        )
+        // Checked again after making it: a mirror that lost the race was never started, so it is dropped as it is.
+        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
+        // Swapped in before any await, so whatever runs during the awaits below sees (and can stop) the new mirror; a mirror
+        // stopped before it starts never starts.
+        let previous = mirrors.updateValue(mirror, forKey: agentID)
+        await previous?.stop()
+        await mirror.start()
+    }
+
+    /// Whether the agent's history is mirrored (or a `startMirroring` for it is under way).
+    func isMirroring(_ agentID: AgentID) -> Bool {
+        mirrors[agentID] != nil || mirrorRequests[agentID] != nil
+    }
+
+    func stopMirroring(_ agentID: AgentID) async {
+        mirrorRequests[agentID] = nil
+        await mirrors.removeValue(forKey: agentID)?.stop()
+        // The hand-off is over (or never started): its TUI's MCP token goes with it.
+        await releaseHandoffGrant(agentID)
+    }
+
+    /// After a TUI session: the one conversation started in the workspace since `since` (a `/clear` or a fork inside the
+    /// TUI, as its provider tells) that no agent knows yet. nil when there is none, or more than one (the CLI run by hand
+    /// there too): the agent then keeps its conversation rather than adopting someone else's.
+    func newerConversationID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
+        guard let provider = provider(for: agent) else { return nil }
+        let config = await configs.config(for: project)
+        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session))
+        var known: Set<String> = []
+        for stored in await store.snapshot.sessions {
+            for other in stored.agents {
+                known.formUnion(other.previousConversationIDs)
+                if let id = other.conversationID { known.insert(id) }
+            }
+        }
+        let candidates = await provider.conversationsCreated(since: since, excluding: known, context: history)
+        guard candidates.count <= 1 else {
+            Self.logger.notice("\(candidates.count) new conversations after \(agent.id, privacy: .public)'s hand-off; keeping its conversation")
+            return nil
+        }
+        return candidates.first
+    }
+
+    /// Drops the agent's conversation and ends its followers' streams (they resubscribe and rebuild from the transcript the
+    /// agent points at now).
+    func discardConversation(_ agentID: AgentID) {
+        hub.remove(agentID)
+        touchedIndexes[agentID] = nil
+    }
+
+    // MARK: Touched paths (ADR 0004)
+
+    /// Every absolute path `sessionID`'s agents touched (`TouchedPaths`), from each agent's conversation as the hub holds it
+    /// (loaded first when evicted). Empty for an unknown or archived session. Each agent's index rescans only what changed
+    /// (`TouchedPathIndex`); the scan runs off the actor.
+    func touchedPaths(in sessionID: SessionID) async -> Set<String> {
+        guard let session = await store.session(sessionID), session.status != .archived else { return [] }
+        var all = Set<String>()
+        for agent in session.agents {
+            // Only an evicted conversation is loaded: `ensureLoaded` on a loaded one would `touch` it, so a preview's
+            // reads (every chunk) would keep the session's conversations from ever being evicted.
+            if !hub.isLoaded(agent.id) { try? await ensureLoaded(agent.id) }
+            guard let state = hub.generationAndConversation(agent.id) else { continue }
+            let index = await Self.index(touchedIndexes[agent.id] ?? TouchedPathIndex(), state: state, provider: provider(for: agent), home: touchedHome)
+            all.formUnion(index.paths)
+            // Removed, cleared or reloaded during the scan: the index belongs to a conversation that is gone.
+            guard hub.generation(agent.id) == state.generation else { continue }
+            touchedIndexes[agent.id] = index
+        }
+        return all
+    }
+
+    @concurrent
+    private static func index(
+        _ index: TouchedPathIndex, state: (generation: UInt64, conversation: Conversation), provider: (any AgentProvider)?, home: String
+    ) async -> TouchedPathIndex {
+        var index = index
+        index.update(with: state.conversation, generation: state.generation, home: home) { provider?.touchedPaths(in: $0) ?? [] }
+        return index
+    }
+
+    /// First half of `/clear` (`SessionManager.clearAgent`, under the session's operation guard, with the agent idle): stops the
+    /// agent's process without recording anything, and ends its mirror (none in rendered mode, but a stale one must not outlive
+    /// the conversation). The agent lives on after a clear, so its settings queue is kept.
+    func stopForClear(_ agentID: AgentID) async {
+        mirrorRequests[agentID] = nil
+        await mirrors.removeValue(forKey: agentID)?.stop()
+        await runners[agentID]?.stop(recordStop: false)
+    }
+
+    /// `agent.setProvider` (#457, under the session's operation guard, the agent idle): stops the agent's process and drops
+    /// its runner, whose connection speaks the old provider's format; the next prompt launches the new provider.
+    func stopForProviderChange(_ agentID: AgentID) async {
+        await stopForClear(agentID)
+        runners[agentID] = nil
+    }
+
+    /// Second half, once the store already holds the cleared agent: bumps the agent's clear epoch (a load that read the old agent
+    /// notices and starts over), drops what belonged to the old conversation (pending window, turn results, tasks and their
+    /// book, the runner that held that book), tells followers, then discards the conversation. The agent's usage limit and its
+    /// reset timer stay: the limit belongs to the account. The store is already new, so a resubscribe rebuilds an empty
+    /// conversation (no `conversationID`) and can never read the old transcript. Nothing here suspends.
+    func finishClear(_ agentID: AgentID, in session: Session) {
+        clearEpochs[agentID, default: 0] += 1
+        pendingWindows[agentID] = nil
+        // An armed idle compaction finds no conversation and skips (`IdleCompactionRules`).
+        cacheTTLs[agentID] = nil
+        turnLog(for: session)?.remove(agentID)
+        // An evicted or never-built book is not loaded just to be cleared: its log is removed directly.
+        if let book = books[agentID] { book.clear() } else { taskLog(for: session)?.remove(agentID) }
+        books[agentID] = nil
+        runners[agentID] = nil
+        dropQueue(agentID, in: session)
+        hub.publish(.conversationCleared, for: agentID)
+        discardConversation(agentID)
+    }
+
+    /// Runners alive (for tests).
+    var runnerCount: Int { runners.count }
+
+    func conversation(of agentID: AgentID) -> Conversation {
+        hub.conversation(agentID)
+    }
+
+    func isProcessRunning(_ agentID: AgentID) async -> Bool {
+        await runners[agentID]?.isProcessRunning ?? false
+    }
+
+    // MARK: Background tasks
+
+    /// The task's own record: unknown agent or task is `notFound`.
+    private func taskEntry(_ agentID: AgentID, _ taskID: String) async throws -> TaskBook.Entry {
+        guard let session = await store.session(containingAgent: agentID) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
+        }
+        guard let entry = book(for: agentID, in: session).entry(taskID: taskID) else {
+            throw ProtocolError(code: .notFound, message: "No such task \(taskID)")
+        }
+        return entry
+    }
+
+    /// A command's output (`task.output`). A subagent has none: its output is its conversation.
+    func taskOutput(_ agentID: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput {
+        let entry = try await taskEntry(agentID, taskID)
+        guard entry.task.kind == .command else {
+            throw ProtocolError(code: .invalidRequest, message: "Task \(taskID) is a subagent: its output is its conversation")
+        }
+        return await Self.readOutput(path: entry.outputFile, taskID: entry.task.id, offset: offset, running: entry.task.isRunning)
+    }
+
+    @concurrent
+    private static func readOutput(path: String?, taskID: String, offset: Int?, running: Bool) async -> TaskOutput {
+        TaskOutputReader.read(path: path, taskID: taskID, offset: offset, running: running)
+    }
+
+    /// Asks Claude to stop the task (`task.stop`). A task that already finished is a no-op; the task becomes `stopped` only
+    /// when Claude reports it (`task_updated`).
+    func stopTask(_ agentID: AgentID, taskID: String) async throws {
+        let entry = try await taskEntry(agentID, taskID)
+        guard entry.task.isRunning else { return }
+        guard let runner = runners[agentID], await runner.isProcessRunning else {
+            throw ProtocolError(code: .invalidRequest, message: "The agent isn't running, so task \(taskID) can't be stopped")
+        }
+        try await runner.stopTask(entry.task.id)
     }
 }

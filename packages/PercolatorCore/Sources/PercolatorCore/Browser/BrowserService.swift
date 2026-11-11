@@ -706,33 +706,7 @@ actor BrowserService {
     private func fold(_ event: BrowserHostEvent) async {
         guard !stopped else { return }
         if event.event == BrowserHostEventName.ready || event.event == BrowserHostEventName.hostLost {
-            // The host is gone (crashed: no `ready` until a relaunch, maybe never when fused) or a new one replaces it:
-            // context ids and loading state are the old host's.
-            viewerBlocked.formUnion(hostTabs.keys)
-            // Events folded from here on are the new host's (after `ready`) or nobody's (after `host.lost`).
-            // Inspectors (#416) end with their host, never reopened: `host.lost` those of the lost host (the last ready one)
-            // and older, `ready` those before it.
-            let lost = hostLaunch
-            if event.event == BrowserHostEventName.ready { hostLaunch = await client?.launchCount } else { hostLaunch = nil }
-            crashClosesPending = []
-            if event.event == BrowserHostEventName.ready {
-                await clearInspectors(through: hostLaunch.map { $0 - 1 })
-            } else {
-                await clearInspectors(through: lost)
-            }
-            for id in Array(hostTabs.keys) { await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil } }
-            // Every open native request died with the old host (#344): viewers dismiss their UI.
-            let open = pendingNative
-            pendingNative = [:]
-            for (id, prompts) in open { if let session = hostTabs[id] { await publishCancelled(prompts, tab: id, session: session) } }
-            // Media (#317): a new host = new media connection and every session restarted; a lost one = media closed,
-            // sessions kept for the next `ready` (`restarting`) or ended `hostUnavailable` (`fused`: no `ready` until
-            // `recover()`).
-            if event.event == BrowserHostEventName.ready {
-                await media?.hostRestarted()
-            } else {
-                await media?.hostLost(fused: event.data["status"] == "fused")
-            }
+            await foldHostChange(event)
             return
         }
         // An inspector surface's event (#416) is never the page's.
@@ -741,6 +715,42 @@ actor BrowserService {
             return
         }
         guard let hostID = event.tab, let id = byHostID[hostID] else { return }
+        await foldTab(event, tab: id)
+    }
+
+    /// `ready` (a new host) or `host.lost`.
+    private func foldHostChange(_ event: BrowserHostEvent) async {
+        // The host is gone (crashed: no `ready` until a relaunch, maybe never when fused) or a new one replaces it:
+        // context ids and loading state are the old host's.
+        viewerBlocked.formUnion(hostTabs.keys)
+        // Events folded from here on are the new host's (after `ready`) or nobody's (after `host.lost`).
+        // Inspectors (#416) end with their host, never reopened: `host.lost` those of the lost host (the last ready one)
+        // and older, `ready` those before it.
+        let lost = hostLaunch
+        if event.event == BrowserHostEventName.ready { hostLaunch = await client?.launchCount } else { hostLaunch = nil }
+        crashClosesPending = []
+        if event.event == BrowserHostEventName.ready {
+            await clearInspectors(through: hostLaunch.map { $0 - 1 })
+        } else {
+            await clearInspectors(through: lost)
+        }
+        for id in Array(hostTabs.keys) { await store.setBrowserLive(id) { $0.contextID = nil; $0.loading = nil } }
+        // Every open native request died with the old host (#344): viewers dismiss their UI.
+        let open = pendingNative
+        pendingNative = [:]
+        for (id, prompts) in open { if let session = hostTabs[id] { await publishCancelled(prompts, tab: id, session: session) } }
+        // Media (#317): a new host = new media connection and every session restarted; a lost one = media closed,
+        // sessions kept for the next `ready` (`restarting`) or ended `hostUnavailable` (`fused`: no `ready` until
+        // `recover()`).
+        if event.event == BrowserHostEventName.ready {
+            await media?.hostRestarted()
+        } else {
+            await media?.hostLost(fused: event.data["status"] == "fused")
+        }
+    }
+
+    /// An event of page tab `id`.
+    private func foldTab(_ event: BrowserHostEvent, tab id: BrowserTabID) async {
         switch event.event {
         case BrowserHostEventName.url:
             guard let url = event.data["url"] else { return }

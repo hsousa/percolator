@@ -476,4 +476,3 @@ struct BrowserKey: Sendable {
     let keyCode: Int
     let text: String?
 }
-

@@ -960,7 +960,10 @@ import PercolatorProtocol
         #expect(inputs(source).map(\.seq) == [1, 2])
         await session.stop()
     }
+}
 
+// Split out of the struct body (type body length limit).
+extension SimulatorSessionTests {
     // MARK: Typing (simulator.text)
 
     private func texts(_ source: FakeSimulatorSource) -> [SimulatorTextParams] {

@@ -20,7 +20,7 @@ import Testing
         do {
             try RemoteConfigWriter(file: file).write(remote)
             Issue.record("expected a throw", sourceLocation: sourceLocation)
-        } catch let error as ProtocolError {
+        } catch {
             #expect(error.code == .configFileInvalid, sourceLocation: sourceLocation)
             #expect(error.message.hasPrefix("config.json"), sourceLocation: sourceLocation)
             if let message { #expect(error.message == message, sourceLocation: sourceLocation) }
@@ -205,7 +205,7 @@ import Testing
         do {
             try RemoteConfigWriter(file: blocker.appending(path: "config.json")).write(remote)
             Issue.record("expected a throw")
-        } catch let error as ProtocolError {
+        } catch {
             #expect(error.code == .internalError)
             #expect(error.message.hasPrefix("Couldn't write config.json: "))
         }
@@ -224,7 +224,7 @@ import Testing
         do {
             try RemoteConfigWriter(file: file).write(remote)
             Issue.record("expected a throw")
-        } catch let error as ProtocolError {
+        } catch {
             #expect(error.code == .internalError)
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)

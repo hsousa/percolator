@@ -322,7 +322,6 @@ extension Trait where Self == VideoToolboxExclusive {
     static var videoToolboxExclusive: Self { Self() }
 }
 
-
 enum VideoToolboxProbe {
     /// True when an H.264 compression session can be created here.
     static let canEncode: Bool = {

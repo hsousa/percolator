@@ -89,19 +89,21 @@ public final class IOSurfaceFoldScreens: FoldScreenProviding, @unchecked Sendabl
         let device = try self.device ?? SimDisplayAPI.device(udid: udid, developerDir: developerDir.value)
         self.device = device
         guard SimDisplayAPI.uint64(device, SimDisplayAPI.deviceState) == SimDisplayAPI.booted else { throw Unreadable(why: "device not booted") }
-        let found = SimDisplayAPI.renderableDisplays(device).compactMap { entry -> (id: UInt32, width: Int, height: Int, descriptor: AnyObject, state: AnyObject)? in
+        let found = SimDisplayAPI.renderableDisplays(device).compactMap { entry -> Entry? in
             guard let id = ScreenID.validated(SimDisplayAPI.screenID(of: entry.descriptor)),
                   let object = SimDisplayAPI.object(entry.descriptor, SimDisplayAPI.framebufferSurface),
                   CFGetTypeID(object) == IOSurfaceGetTypeID() else { return nil }
             let surface = unsafeDowncast(object, to: IOSurface.self)
-            return (id, IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), entry.descriptor, entry.state)
+            let screen = FoldScreen(id: id, width: IOSurfaceGetWidth(surface), height: IOSurfaceGetHeight(surface), isMain: false)
+            return (screen, entry.descriptor, entry.state)
         }
         // Both Duo screens report `displayClass` 0 (verified live), so the class can't tell the cover from the inner
         // screen: the cover (`LCD`, id 1) is the display with the lowest screen id, the inner (`LCD-1`, id 3) the other.
-        let cover = CoverScreen.id(among: found.map(\.id))
-        return found.map { screen in
-            (FoldScreen(id: screen.id, width: screen.width, height: screen.height, isMain: screen.id == cover),
-             screen.descriptor, screen.state)
+        let cover = CoverScreen.id(among: found.map(\.screen.id))
+        return found.map { entry in
+            var screen = entry.screen
+            screen.isMain = screen.id == cover
+            return (screen, entry.descriptor, entry.state)
         }
     }
 }

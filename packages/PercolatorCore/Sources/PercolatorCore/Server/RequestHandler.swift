@@ -179,17 +179,9 @@ public struct RequestHandler: RequestHandling {
             case .personApprovalAnswer:
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
-            case .agentPrompt(let params):
-                try await manager.prompt(params)
-                return .accepted
-            case .agentInterrupt(let target):
-                try await agents.interrupt(target.agentID)
-                return .accepted
-            case .agentRespond(let params):
-                try await agents.respond(to: params.requestID, from: params.agentID, with: params.decision)
-                return .accepted
-            case .agentHistory(let params):
-                return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
+            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .agentOpenInTerminal, .agentReturnToRendered, .agentClear,
+                .agentSetProvider, .agentSetSettings, .taskOutput, .taskStop:
+                return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .filesWatch, .filesUnwatch, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub, .notificationsSubscribe,
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .attachmentDerive, .simulatorSubscribe, .simulatorUnsubscribe:
@@ -225,25 +217,10 @@ public struct RequestHandler: RequestHandling {
                 return .diffFile(try await diffs.file(params.sessionID, path: params.path))
             case .filesList, .filesRead, .filesSearch, .filesReadRange:
                 return try await routeFiles(request)
-            case .agentOpenInTerminal(let params):
-                return .terminal(try await manager.openAgentInTerminal(params))
-            case .agentReturnToRendered(let target):
-                return .session(try await manager.returnAgentToRendered(target))
-            case .agentClear(let target):
-                return .agent(try await manager.clearAgent(target))
-            case .agentSetProvider(let params):
-                return .agent(try await manager.setAgentProvider(params))
             case .agentQueueSendNow, .agentQueueCancel, .agentQueueTake:
                 return try await handleQueue(request)
-            case .taskOutput(let params):
-                return .taskOutput(try await agents.taskOutput(params.agentID, taskID: params.taskID, offset: params.offset))
-            case .taskStop(let params):
-                try await agents.stopTask(params.agentID, taskID: params.taskID)
-                return .accepted
             case .sessionSetAccount(let params):
                 return .session(try await manager.setSessionAccount(params))
-            case .agentSetSettings(let params):
-                return .agent(try await manager.setAgentSettings(params))
             case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .remoteConfigure, .remoteInterfaces, .invitationCreate, .invitationCancel:
                 return await handleRemote(request)
             case .hostCheckAccess:
@@ -263,6 +240,40 @@ public struct RequestHandler: RequestHandling {
             return .failure(error)
         } catch {
             return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
+    /// An agent's turns, history, terminal hand-off, provider and settings, and its background tasks.
+    private func handleAgent(_ request: Request) async throws -> Response {
+        switch request {
+        case .agentPrompt(let params):
+            try await manager.prompt(params)
+            return .accepted
+        case .agentInterrupt(let target):
+            try await agents.interrupt(target.agentID)
+            return .accepted
+        case .agentRespond(let params):
+            try await agents.respond(to: params.requestID, from: params.agentID, with: params.decision)
+            return .accepted
+        case .agentHistory(let params):
+            return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
+        case .agentOpenInTerminal(let params):
+            return .terminal(try await manager.openAgentInTerminal(params))
+        case .agentReturnToRendered(let target):
+            return .session(try await manager.returnAgentToRendered(target))
+        case .agentClear(let target):
+            return .agent(try await manager.clearAgent(target))
+        case .agentSetProvider(let params):
+            return .agent(try await manager.setAgentProvider(params))
+        case .agentSetSettings(let params):
+            return .agent(try await manager.setAgentSettings(params))
+        case .taskOutput(let params):
+            return .taskOutput(try await agents.taskOutput(params.agentID, taskID: params.taskID, offset: params.offset))
+        case .taskStop(let params):
+            try await agents.stopTask(params.agentID, taskID: params.taskID)
+            return .accepted
+        default:
+            return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not an agent request"))
         }
     }
 

@@ -44,11 +44,11 @@ enum BrowserNavigationTools {
             let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
             let url = try args.string("url")
             guard !url.allSatisfy(\.isWhitespace), url.utf8.count <= 8192 else { throw ToolError("url must be an http or https address") }
-            return try await run(
-                context, tab: tab, verb: "Loaded the page.", clock: clock, timeout: timeout, interval: interval, deadline: deadline,
-                unchangedNote: "No new document loaded (a same-page navigation, or none happened).",
+            let step = Step(
+                verb: "Loaded the page.", unchangedNote: "No new document loaded (a same-page navigation, or none happened).",
                 oldURL: { try await context.browserTabs().first { $0.id == tab }?.url },
                 send: { try await context.navigateBrowser(tab: tab, url: url) })
+            return try await run(context, tab: tab, step: step, clock: clock, timeout: timeout, interval: interval, deadline: deadline)
         }
     }
 
@@ -68,13 +68,21 @@ enum BrowserNavigationTools {
             }
             // `canGoBack`/`canGoForward` are an event-fed cache that can be stale right after a navigation: never a reason to refuse.
             let direction = back ? "back" : "forward"
-            return try await run(
-                context, tab: tab, verb: back ? "Went back." : "Went forward.", clock: clock, timeout: timeout, interval: interval,
-                deadline: deadline,
+            let navigation = Step(
+                verb: back ? "Went back." : "Went forward.",
                 unchangedNote: "No new document loaded: the tab may have no page to go \(direction) to (or the step stayed on the same page).",
                 oldURL: { try await context.browserTabs().first { $0.id == tab }?.url },
                 send: { try await context.browserHistory(tab: tab, step: step) })
+            return try await run(context, tab: tab, step: navigation, clock: clock, timeout: timeout, interval: interval, deadline: deadline)
         }
+    }
+
+    /// One navigation tool's own part of `run`: its wording, the tab's address before it, and the wire op.
+    struct Step: Sendable {
+        let verb: String
+        let unchangedNote: String
+        let oldURL: @Sendable () async throws -> String?
+        let send: @Sendable () async throws -> Void
     }
 
     /// One navigation: mark the current page, `send` the wire op, wait for the new document, all inside `deadline` from now.
@@ -83,8 +91,7 @@ enum BrowserNavigationTools {
     /// document is then told apart by an address that changed from `oldURL` (a same-address reload waits out the timeout). The
     /// `send` request itself is gated on the target. A tool call holds at most that one prompt.
     static func run<C: Clock<Duration>>(
-        _ context: any ToolContext, tab: BrowserTabID, verb: String, clock: C, timeout: Duration, interval: Duration, deadline: Duration,
-        unchangedNote: String, oldURL: @escaping @Sendable () async throws -> String?, send: @escaping @Sendable () async throws -> Void
+        _ context: any ToolContext, tab: BrowserTabID, step: Step, clock: C, timeout: Duration, interval: Duration, deadline: Duration
     ) async throws -> ToolResult {
         let limit = clock.now.advanced(by: deadline)
         // The whole call races one watcher on `limit`: whatever is running (a prompt wait in `send`, a slow read) is cancelled
@@ -95,11 +102,11 @@ enum BrowserNavigationTools {
                 do {
                     try await BrowserPage.mark(context, tab: tab)
                 } catch let error as ToolError where error.gate != nil {
-                    unmarkedURL = .some(try? await oldURL())
+                    unmarkedURL = .some(try? await step.oldURL())
                 }
-                try await send()
+                try await step.send()
                 return try await loaded(
-                    context, tab: tab, verb: verb, clock: clock, timeout: timeout, interval: interval, unchangedNote: unchangedNote,
+                    context, tab: tab, verb: step.verb, clock: clock, timeout: timeout, interval: interval, unchangedNote: step.unchangedNote,
                     limit: limit, unmarked: unmarkedURL)
             }
             group.addTask {

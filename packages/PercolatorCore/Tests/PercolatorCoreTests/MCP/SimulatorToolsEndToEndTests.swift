@@ -76,7 +76,7 @@ import Testing
             await daemon.toolTokens.mint(scope: ToolScope(sessionID: session, agentID: agent))
         }
 
-        func context(bootWait: Duration = .seconds(10), bootPoll: Duration = .milliseconds(20)) async -> DaemonSession {
+        func context(bootWait: Duration = TestTiming.beyondTheTimeLimit, bootPoll: Duration = .milliseconds(20)) async -> DaemonSession {
             let token = await token()
             let socket = socket
             return DaemonSession(sessionID: session, bootWait: bootWait, bootPoll: bootPoll) {
@@ -347,11 +347,11 @@ import Testing
             #expect(result.text?.contains("simulator_screenshot") == true)
             #expect(faults.connectionCount == 1)
             // The forwarded touch is applied once (its answer lost on the way back), never twice.
-            #expect(await TerminalProbe.eventually(timeout: .seconds(10)) { await rig.touches().count == 2 })
+            #expect(await waitFor { await rig.touches().count == 2 })
             // The next call reconnects, holds the device again and starts its seq over.
             #expect(await harness.callTool(id: 2, "simulator_tap", arguments: Self.tap).isError == false)
             #expect(faults.connectionCount == 2)
-            #expect(await TerminalProbe.eventually(timeout: .seconds(10)) { await rig.touches().count == 4 })
+            #expect(await waitFor { await rig.touches().count == 4 })
             await harness.finish()
         }
     }
@@ -379,7 +379,7 @@ import Testing
             let tree = try await session.simulatorUITree(udid: Self.udid)
             #expect(tree.width == 402)
             #expect(faults.connectionCount == 2)
-            #expect(await TerminalProbe.eventually(timeout: .seconds(10)) { await rig.worker.requests.filter { $0.op == "uiTree" }.count == 2 })
+            #expect(await waitFor { await rig.worker.requests.filter { $0.op == "uiTree" }.count == 2 })
             #expect(await session.heldSimulators() == [Self.udid: 0])
         }
     }
@@ -390,13 +390,11 @@ import Testing
         try await Self.run(worker: worker) { rig in
             let session = await rig.context()
             let call = Task { try await session.simulatorUITree(udid: Self.udid) }
-            let deadline = ContinuousClock.now + .seconds(10)
-            while await !worker.requests.contains(where: { $0.op == "uiTree" }), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            #expect(await waitFor { await worker.requests.contains { $0.op == "uiTree" } })
             call.cancel()
             await #expect(throws: CancellationError.self) { try await call.value }
-            #expect(try await session.simulators().map(\.udid).contains(Self.udid))
+            let udids = try await session.simulators().map(\.udid)
+            #expect(udids.contains(Self.udid))
             await worker.unhang("uiTree")
         }
     }
@@ -416,7 +414,7 @@ import Testing
             let open = #"{"udid": "\#(Self.udid)"}"#
             let started = ContinuousClock.now
             let first = await harness.callTool(id: 1, "simulator_open", arguments: open)
-            #expect(ContinuousClock.now - started < .seconds(5))
+            #expect(ContinuousClock.now - started < TestTiming.prompt)
             #expect(first.isError == true)
             #expect(first.text == "\(Self.udid) is still booting: call simulator_open again to keep waiting.", "\(first.text ?? "")")
             // Again while booting: no second boot, the same answer.
@@ -439,7 +437,7 @@ import Testing
             let session = await rig.context(bootWait: .seconds(30))
             let started = ContinuousClock.now
             let opened = await MCPHarness(context: session).callTool(id: 1, "simulator_open", arguments: #"{"udid": "\#(Self.udid)"}"#)
-            #expect(ContinuousClock.now - started < .seconds(5))
+            #expect(ContinuousClock.now - started < TestTiming.prompt)
             #expect(opened.isError == true)
             #expect(opened.text == "\(Self.udid) shut down again instead of booting: check simulator_list, then call simulator_open again.",
                     "\(opened.text ?? "")")
@@ -462,14 +460,6 @@ import Testing
 
     // MARK: input lane
 
-    private static func waitUntil(_ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while await !condition() {
-            guard ContinuousClock.now < deadline else { throw SetupFailed() }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func inputCallsReachTheDaemonInArrivalOrder() async throws {
         let worker = await Self.worker(hangOps: ["touch"])
@@ -483,11 +473,11 @@ import Testing
                 }
             }
             let first = tap(0.1)
-            try await Self.waitUntil { await rig.touches().count == 1 }
+            #expect(await waitFor { await rig.touches().count == 1 })
             let second = tap(0.2)
-            try await Self.waitUntil { await session.queuedInputCount() == 1 }
+            #expect(await waitFor { await session.queuedInputCount() == 1 })
             let third = tap(0.3)
-            try await Self.waitUntil { await session.queuedInputCount() == 2 }
+            #expect(await waitFor { await session.queuedInputCount() == 2 })
             await worker.unhang("touch")
             for call in [first, second, third] { try await call.value }
             #expect(await rig.touches().map { $0.args["x"] ?? "" }

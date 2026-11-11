@@ -18,7 +18,7 @@ import Testing
         static func make(
             version: String? = nil, allowUntested: Bool = false, appServer: Bool = true, conversationIdleTimeout: Duration = .seconds(600),
             hostCache: any HostCaching = NoHostCache(),
-            codex provider: CodexProvider = { var provider = CodexProvider(); provider.mirrorMinimumInterval = .zero; return provider }()
+            codex provider: CodexProvider = { var provider = CodexProvider.patient; provider.mirrorMinimumInterval = .zero; return provider }()
         ) async throws -> Fixture {
             let base = try await ManagerFixture.make(
                 conversationIdleTimeout: conversationIdleTimeout, hostCache: hostCache, providers: AgentProviders([ClaudeProvider(), provider])
@@ -481,7 +481,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func aSlowCheckResumesTheThreadRatherThanSplittingTheConversation() async throws {
-        var codex = CodexProvider()
+        var codex = CodexProvider.patient
         codex.historyTimeout = .milliseconds(300)
         codex.mirrorMinimumInterval = .zero
         let f = try await Fixture.make(codex: codex)

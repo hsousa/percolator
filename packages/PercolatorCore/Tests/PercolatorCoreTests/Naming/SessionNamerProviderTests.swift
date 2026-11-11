@@ -28,7 +28,7 @@ import Testing
             onDevice: FakeOnDeviceModel = FakeOnDeviceModel(available: false, .fail), claudeOnHost: Bool = false,
             defaultProvider: ProviderID? = .codex
         ) async throws {
-            var codex = CodexProvider()
+            var codex = CodexProvider.patient
             codex.mirrorMinimumInterval = .zero
             let providers = AgentProviders([ClaudeProvider(), codex])
             f = try await ManagerFixture.make(providers: providers)

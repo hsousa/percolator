@@ -133,6 +133,8 @@ public final class AXSettingsHelper: @unchecked Sendable {
     private var failures: [String: (error: AXSettingsError, at: ContinuousClock.Instant)] = [:]
     private let sdkResolver: SDKResolver
     private var background: Task<Void, Never>?
+    /// Tests only, set before any call: runs in `ensureBuilt` just before it takes `lock`, to hold a caller there.
+    var beforeBuildLock: (@Sendable () async -> Void)?
 
     public init(
         runner: any CommandRunning, cacheDirectory: URL, source: String = AXSettingsSource.text,
@@ -235,9 +237,12 @@ public final class AXSettingsHelper: @unchecked Sendable {
         let url = helperURL(for: sdk)
         if cacheHit(url) { return url }
         let key = cacheKey(for: sdk)
+        await beforeBuildLock?()
         let task: Task<URL, any Error> = try lock.withLock {
             if let failure = activeFailure(key: key) { throw failure }
             if let existing = inFlight[key] { return existing.task }
+            // Another caller's build may have finished since the check above (it clears `inFlight` once the file is in place).
+            if cacheHit(url) { return Task { url } }
             let token = UUID()
             let created = Task { try await self.runBuild(key: key, token: token, sdk: sdk, into: url) }
             inFlight[key] = Build(token: token, task: created)

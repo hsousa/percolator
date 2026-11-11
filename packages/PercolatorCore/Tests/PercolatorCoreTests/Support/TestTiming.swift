@@ -5,6 +5,10 @@ enum TestTiming {
     /// UI-test VM). Every hang it is compared against is at least 30 s or unbounded (the test's one-minute time limit
     /// catches that), so it leaves room for a slow machine without hiding a regression.
     static let prompt: Duration = .seconds(15)
+
+    /// A production timeout or grace a test isn't about: longer than any suite's time limit, so a fake that a loaded
+    /// machine starts slowly is never cut off, and a wait that does run this long fails at the limit instead (#472).
+    static let beyondTheTimeLimit: Duration = .seconds(600)
 }
 
 /// Re-checks `condition` (every 10 ms) until it holds. No wall-clock deadline: a condition that only needs scheduling

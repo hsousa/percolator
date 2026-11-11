@@ -7,7 +7,7 @@ import Testing
 extension CodexHistoryTests {
     func refreshProber(
         _ rig: Rig, accounts: AccountStore, cache: any HostCaching, enabled: Bool = true, interval: Duration? = nil,
-        timeout: Duration = .seconds(10), clock: any Clock<Duration> = ContinuousClock()
+        timeout: Duration = TestTiming.beyondTheTimeLimit, clock: any Clock<Duration> = ContinuousClock()
     ) -> CatalogProber {
         let fake = rig.fake
         let base = ["PATH": "/usr/bin:/bin", "HOME": rig.temp.url.path]

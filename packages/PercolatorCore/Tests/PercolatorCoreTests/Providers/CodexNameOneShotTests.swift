@@ -31,7 +31,7 @@ import Testing
         }
 
         func generate(
-            _ request: NameRequest? = nil, timeout: Duration = .seconds(30), clock: any Clock<Duration> = ContinuousClock()
+            _ request: NameRequest? = nil, timeout: Duration = TestTiming.beyondTheTimeLimit, clock: any Clock<Duration> = ContinuousClock()
         ) async -> GeneratedName? {
             let request = request ?? self.request()
             return await CodexNameOneShot.generate(
@@ -104,7 +104,7 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(try Self.recorded())
-        let name = await CodexProvider().generateName(r.request(model: model), timeout: .seconds(30), registry: r.registry)
+        let name = await CodexProvider.patient.generateName(r.request(model: model), timeout: TestTiming.beyondTheTimeLimit, registry: r.registry)
         #expect(name == nil)
         #expect(r.fake.launches().isEmpty)
     }
@@ -114,7 +114,7 @@ import Testing
         let r = try Rig()
         defer { r.temp.remove() }
         try r.fake.enqueue(try Self.recorded())
-        let name = await CodexProvider().generateName(r.request(model: "gpt-6-luna"), timeout: .seconds(30), registry: r.registry)
+        let name = await CodexProvider.patient.generateName(r.request(model: "gpt-6-luna"), timeout: TestTiming.beyondTheTimeLimit, registry: r.registry)
         #expect(name != nil)
         #expect(r.fake.launches().count == 1)
     }

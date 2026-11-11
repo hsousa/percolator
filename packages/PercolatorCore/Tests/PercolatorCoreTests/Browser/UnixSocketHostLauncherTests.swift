@@ -860,7 +860,8 @@ struct UnixSocketHostLauncherTests {
     @Test func anOversizeLineEndsTheStream() async throws {
         try await Self.withHost(try Rig()) { host in
             host.peer.sendInBackground(Data("{\"ok\":1}\n".utf8) + Data(repeating: 0x61, count: BrowserHostCodec.maxLine + 1) + Data("\n{\"late\":1}\n".utf8))
-            #expect(await Self.linesUntilEnd(of: host.connection.incoming) == ["{\"ok\":1}"])
+            // Pushing 32 MiB took over 15 s under load: bounded by the time limit, not `TestTiming.prompt` (#472).
+            #expect(await Self.linesUntilEnd(of: host.connection.incoming, within: TestTiming.beyondTheTimeLimit) == ["{\"ok\":1}"])
         }
     }
 
@@ -868,7 +869,7 @@ struct UnixSocketHostLauncherTests {
         try await Self.withHost(try Rig()) { host in
             // No newline ever follows and the peer stays open.
             host.peer.sendInBackground(Data("{\"ok\":1}\n".utf8) + Data(repeating: 0x61, count: BrowserHostCodec.maxLine + 1))
-            #expect(await Self.linesUntilEnd(of: host.connection.incoming) == ["{\"ok\":1}"])
+            #expect(await Self.linesUntilEnd(of: host.connection.incoming, within: TestTiming.beyondTheTimeLimit) == ["{\"ok\":1}"])
         }
     }
 

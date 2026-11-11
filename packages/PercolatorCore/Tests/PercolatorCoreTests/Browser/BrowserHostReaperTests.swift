@@ -66,9 +66,8 @@ struct BrowserHostReaperTests {
         #expect(getpgid(helperPID) == pid, "the helper is in the host's group")
         let file = rig.temp.url.appending(path: BrowserHostReaper.fileName)
         BrowserHostReaper.record(pid: process.pid, to: file)
-        let started = ContinuousClock.now
-        #expect(await BrowserHostReaper.reap(pidFile: file, grace: .seconds(20)) == pid)
-        #expect(ContinuousClock.now - started < .seconds(10), "killed once the host went, not after the grace")
+        // A grace beyond the time limit: waiting it out fails the test there, so no wall-clock bound (#472).
+        #expect(await BrowserHostReaper.reap(pidFile: file, grace: TestTiming.beyondTheTimeLimit) == pid)
         #expect(await UnixSocketHostLauncherTests.gone(pid))
         #expect(await UnixSocketHostLauncherTests.gone(helperPID))
         #expect(!Self.exists(rig.out.appending(path: "helper-term")), "the helper never saw SIGTERM")
@@ -83,12 +82,11 @@ struct BrowserHostReaperTests {
         let pid = try #require(await rig.pid())
         let file = rig.temp.url.appending(path: BrowserHostReaper.fileName)
         BrowserHostReaper.record(pid: process.pid, to: file)
-        let started = ContinuousClock.now
-        let reap = Task { await BrowserHostReaper.reap(pidFile: file, grace: .seconds(30)) }
+        // A grace beyond the time limit: only the cancel can end the wait in time (#472).
+        let reap = Task { await BrowserHostReaper.reap(pidFile: file, grace: TestTiming.beyondTheTimeLimit) }
         try await Task.sleep(for: .milliseconds(200))
         reap.cancel()
-        #expect(await reap.value == pid)
-        #expect(ContinuousClock.now - started < .seconds(10), "the cancel ended the wait")
+        #expect(await untilCancelled(reap) == pid)
         #expect(await UnixSocketHostLauncherTests.gone(pid))
         #expect(!Self.exists(file))
     }

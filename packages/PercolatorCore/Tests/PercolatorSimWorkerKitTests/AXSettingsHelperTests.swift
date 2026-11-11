@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 @testable import PercolatorSimWorkerKit
 
@@ -407,6 +408,28 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
         let status = await table.handle(WorkerRequest(id: 5, op: "axStatus", udid: udid))
         #expect(status.ok)
         await helper.settleBackground()
+        #expect(runner.compileCalls.count == 1)
+    }
+
+    /// A caller that found no helper yet, then reached the lock only after another caller's compile finished, uses that
+    /// helper instead of compiling again (`hello`'s background compile behind an `axSet`'s under load, #472).
+    @Test func aCallerReachingTheLockAfterAnotherBuildFinishedDoesNotCompileAgain() async throws {
+        let runner = FakeRunner()
+        let helper = makeHelper(runner)
+        let (reached, arrived) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        let callers = Mutex(0)
+        helper.beforeBuildLock = {
+            guard callers.withLock({ $0 += 1; return $0 }) == 1 else { return }
+            arrived.yield()
+            for await _ in released { break }
+        }
+        async let late = helper.ensureBuilt(sdk: sdk)
+        for await _ in reached { break }
+        let built = try await helper.ensureBuilt(sdk: sdk)
+        #expect(runner.compileCalls.count == 1)
+        release.yield()
+        #expect(try await late == built)
         #expect(runner.compileCalls.count == 1)
     }
 

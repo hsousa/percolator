@@ -14,6 +14,7 @@ final class FakeWatching: FileWatching, Sendable {
         var started = 0
         var stopped = 0
         var callbacks: [Int: @Sendable (FileEvents) -> Void] = [:]
+        var roots: [Int: String] = [:]
         var gitDirs: [[URL]] = []
         var sharedGitDirs: [[URL]] = []
     }
@@ -29,6 +30,7 @@ final class FakeWatching: FileWatching, Sendable {
         let id = state.withLock { state -> Int in
             state.started += 1
             state.callbacks[state.started] = onChange
+            state.roots[state.started] = root.standardizedFileURL.path
             state.gitDirs.append(gitDirs)
             state.sharedGitDirs.append(sharedGitDirs)
             return state.started
@@ -36,8 +38,12 @@ final class FakeWatching: FileWatching, Sendable {
         return Handle(owner: self, id: id)
     }
 
-    func fire(_ paths: [String] = [], rescan: Bool = false) {
-        let callbacks = state.withLock { Array($0.callbacks.values) }
+    /// Reports a change to every live watch, or (`root`) only to the watches of that folder.
+    func fire(_ paths: [String] = [], rescan: Bool = false, in root: URL? = nil) {
+        let path = root?.standardizedFileURL.path
+        let callbacks = state.withLock { state in
+            state.callbacks.filter { id, _ in path == nil || state.roots[id] == path }.map(\.value)
+        }
         for callback in callbacks { callback(FileEvents(paths: paths, rescan: rescan)) }
     }
 

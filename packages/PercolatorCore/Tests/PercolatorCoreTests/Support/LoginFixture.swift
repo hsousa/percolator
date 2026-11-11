@@ -36,7 +36,7 @@ struct LoginFixture {
     /// environment carries a nesting marker so tests can see it stripped.
     /// `binary` replaces the fake as the resolver.
     func service(
-        missingBinary: Bool = false, binary: AccountLoginService.BinaryResolver? = nil, urlTimeout: Duration = .seconds(10),
+        missingBinary: Bool = false, binary: AccountLoginService.BinaryResolver? = nil, urlTimeout: Duration = TestTiming.beyondTheTimeLimit,
         lifetime: Duration = AccountLoginService.lifetime, loopbackGrace: Duration = LoginFixture.loopbackGrace,
         pollInterval: Duration = .milliseconds(20)
     ) -> AccountLoginService {

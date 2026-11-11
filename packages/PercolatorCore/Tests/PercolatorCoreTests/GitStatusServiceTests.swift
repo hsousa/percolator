@@ -31,6 +31,7 @@ private final class RecordingRunner: CommandRunning {
         var inFlight = 0
         var maxInFlight = 0
         var failing = false
+        var duringRun: (@Sendable (_ arguments: [String], _ directory: String?) -> Void)?
     }
 
     private let state = Mutex(State())
@@ -51,15 +52,21 @@ private final class RecordingRunner: CommandRunning {
         set { state.withLock { $0.failing = newValue } }
     }
 
+    /// Called with each call's arguments and folder while it runs (before git starts).
+    func setDuringRun(_ hook: (@Sendable (_ arguments: [String], _ directory: String?) -> Void)?) {
+        state.withLock { $0.duringRun = hook }
+    }
+
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult {
-        let (index, fail) = state.withLock { state in
+        let directory = currentDirectory?.standardizedFileURL.path
+        let (index, fail, hook) = state.withLock { state in
             state.calls.append(arguments)
-            state.records.append(Record(arguments: arguments, directory: currentDirectory?.standardizedFileURL.path, start: .now))
+            state.records.append(Record(arguments: arguments, directory: directory, start: .now))
             state.inFlight += 1
             state.maxInFlight = max(state.maxInFlight, state.inFlight)
-            return (state.records.count - 1, state.failing)
+            return (state.records.count - 1, state.failing, state.duringRun)
         }
         defer {
             state.withLock { state in
@@ -67,6 +74,7 @@ private final class RecordingRunner: CommandRunning {
                 state.records[index].end = .now
             }
         }
+        hook?(arguments, directory)
         if delay > .zero { try await Task.sleep(for: delay) }
         if fail { throw Flake() }
         return try await base.run(executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout)
@@ -240,37 +248,45 @@ private struct Rig {
     }
 
     /// Continuous churn (a build writing ignored files) must not run git back to back: a change during a run re-arms
-    /// the debounce, so a session's runs start at least `debounce` (50 ms) after its previous run ended.
+    /// the debounce, so a session's runs start at least `debounce` (50 ms) after its previous run ended. On a manual clock
+    /// (#472): a wall-clock churn window fit too few git runs under load to show any gap.
     @Test(.timeLimit(.minutes(1)))
     func churnDuringARunWaitsADebounceBeforeTheNextRun() async throws {
-        let rig = try await Rig.make(delay: .milliseconds(30))
+        let clock = ManualClock()
+        let rig = try await Rig.make(clock: clock)
         defer { rig.f.temp.remove() }
-        let (session, path) = try await rig.worktree(baseRef: "main")
+        let (_, path) = try await rig.worktree(baseRef: "main")
         await rig.service.start()
-        #expect(await eventually { await rig.git(session.id) != nil })
-
-        let churn = Task {
-            for _ in 0..<100 {
-                rig.watching.fire()
-                do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-            }
-        }
-        await churn.value
-        try await Task.sleep(for: .milliseconds(300))
-        await rig.service.stop()
+        // Both sessions (the project's home and the worktree) through their first run, before any change.
+        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        #expect(await waitFor {
+            for id in live where await rig.git(id) == nil { return false }
+            return true
+        })
 
         let directory = path.standardizedFileURL.path
-        // From the first run on (the watch's setup reads the git dirs in the same folder just before it).
-        let all = rig.runner.records.filter { $0.directory == directory }
-        let mine = Array(all.drop { !$0.arguments.contains("status") })
-        var gaps: [Duration] = []
-        for (index, record) in mine.enumerated() where index > 0 && record.arguments.contains("status") {
-            guard let previousEnd = mine[index - 1].end else { continue }
-            gaps.append(previousEnd.duration(to: record.start))
+        let statusRuns: @Sendable () -> Int = {
+            rig.runner.records.filter { $0.directory == directory && $0.arguments.contains("status") && $0.end != nil }.count
         }
-        #expect(gaps.count >= 2, "the churn reran git: \(gaps.count)")
-        // 40 ms: the 50 ms debounce less timer slack.
-        #expect(gaps.allSatisfy { $0 >= .milliseconds(40) }, "\(gaps)")
+        // Continuous churn in the worktree alone: every status run there sees a change while it runs.
+        rig.runner.setDuringRun { arguments, folder in
+            if folder == directory, arguments.contains("status") { rig.watching.fire(in: path) }
+        }
+        var runs = statusRuns()
+        rig.watching.fire(in: path)
+        for round in 1...3 {
+            await clock.waitForSleepers(1)
+            #expect(clock.sleeperCount == 1, "round \(round)")
+            #expect(statusRuns() == runs, "round \(round): no run before the debounce")
+            clock.advance(by: .milliseconds(49))
+            #expect(statusRuns() == runs, "round \(round): not 1 ms early")
+            clock.advance(by: .milliseconds(1))
+            let next = runs + 1
+            #expect(await waitFor { statusRuns() == next }, "round \(round)")
+            runs = next
+        }
+        rig.runner.setDuringRun(nil)
+        await rig.service.stop()
     }
 
     /// A quiet repo still publishes one debounce after a single change, not later.
@@ -280,12 +296,20 @@ private struct Rig {
         let clock = ManualClock()
         let rig = try await Rig.make(clock: clock)
         defer { rig.f.temp.remove() }
-        let session = try await rig.f.rootSession()
+        // A worktree (its own folder, so the change reaches its watch alone) once every session's first run is over: a
+        // change to the repo also reached the project home's watch, whose sleep could be the one waited for while this
+        // session's debounce started only after the advance (#472).
+        let (session, path) = try await rig.worktree(baseRef: "main")
         await rig.service.start()
-        #expect(await waitFor { await rig.git(session.id) != nil })
-        try GitFixture.write("hello\nmore\n", to: "README.md", in: rig.f.repo)
-        rig.watching.fire()
+        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        #expect(await waitFor {
+            for id in live where await rig.git(id) == nil { return false }
+            return true
+        })
+        try GitFixture.write("hello\nmore\n", to: "README.md", in: path)
+        rig.watching.fire(in: path)
         await clock.waitForSleepers(1)
+        #expect(clock.sleeperCount == 1)
         clock.advance(by: .milliseconds(49))
         #expect((await rig.git(session.id)?.additions ?? 0) == 0, "not before the debounce (\(clock.sleeperCount) sleeping)")
         clock.advance(by: .milliseconds(1))

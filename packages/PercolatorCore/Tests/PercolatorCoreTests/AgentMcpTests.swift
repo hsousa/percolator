@@ -441,7 +441,9 @@ import Testing
             #expect(await f.store.session(other.id)?.browserTabs == nil)
 
             try f.fake.touch("mcp-done")
-            _ = await events.statuses(of: rig.session.id, from: .running, until: .idle)
+            // From idle: the session's first upsert after the subscription is still idle (before the turn started), so a
+            // wait from `.running` ended there at once and read the conversation before the turn ran (#472).
+            _ = await events.statuses(of: rig.session.id, from: .idle, until: .idle)
             let toolNames = await f.agents.conversation(of: rig.agent).items.flatMap { item -> [String] in
                 guard case .assistant(let message) = item else { return [] }
                 return message.blocks.compactMap { block in if case .toolUse(let use) = block { use.name } else { nil } }

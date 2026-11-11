@@ -7,7 +7,7 @@ extension ManagerFixture {
     /// Browser sign-ins for this fixture's accounts: the fake `claude` in the temp dir, on the fixture's private registry.
     /// `binary` replaces the fake as the resolver.
     func loginService(
-        urlTimeout: Duration = .seconds(10), lifetime: Duration = AccountLoginService.lifetime,
+        urlTimeout: Duration = TestTiming.beyondTheTimeLimit, lifetime: Duration = AccountLoginService.lifetime,
         binary: AccountLoginService.BinaryResolver? = nil, loopbackGrace: Duration = LoginFixture.loopbackGrace
     ) -> AccountLoginService {
         let executable = fake.executable

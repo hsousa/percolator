@@ -11,7 +11,7 @@ extension ManagerFixture {
         let environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
         return CodexAccountLogin(
             store: accounts, binary: { executable }, environment: { environment }, directory: temp.url, registry: registry,
-            requestTimeout: .seconds(10), lifetime: lifetime, cancelTimeout: .seconds(2)
+            requestTimeout: TestTiming.beyondTheTimeLimit, lifetime: lifetime, cancelTimeout: .seconds(2)
         )
     }
 

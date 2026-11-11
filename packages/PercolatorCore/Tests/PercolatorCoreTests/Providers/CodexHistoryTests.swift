@@ -128,9 +128,9 @@ enum CodexRecorded {
         let temp: TempDir
         let fake: FakeCodex
         let registry = ProcessGroupRegistry()
-        var provider = CodexProvider()
+        var provider = CodexProvider.patient
 
-        init(timeout: Duration = .seconds(10)) throws {
+        init(timeout: Duration = TestTiming.beyondTheTimeLimit) throws {
             temp = try TempDir()
             fake = try FakeCodex.make(in: temp.url)
             provider.historyTimeout = timeout

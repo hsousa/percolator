@@ -12,7 +12,7 @@ import PercolatorProtocol
     private static func fixture() async throws -> ManagerFixture {
         let scratch = FileManager.default.temporaryDirectory.appending(path: "alt-login-\(UUID().uuidString)")
         return try await ManagerFixture.make(
-            providers: AgentProviders([ClaudeProvider(), TestAliasProvider(alt, loginScratch: scratch), CodexProvider()]))
+            providers: AgentProviders([ClaudeProvider(), TestAliasProvider(alt, loginScratch: scratch), CodexProvider.patient]))
     }
 
     private static func params(_ agent: AgentID, _ provider: ProviderID = alt, clear: Bool = false) -> AgentSetProviderParams {

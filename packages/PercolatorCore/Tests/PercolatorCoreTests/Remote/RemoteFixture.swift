@@ -59,7 +59,7 @@ struct RemoteFixture {
     /// `HostKeyStore` under the temp directory. `serverHandler` replaces `handler` as what the server routes to (a real
     /// `RequestHandler`, say); `handler` then records nothing.
     init(
-        limiter: ConnectionLimiter = ConnectionLimiter(), handshakeTimeout: Duration = .seconds(10), enabled: Bool = true,
+        limiter: ConnectionLimiter = ConnectionLimiter(), handshakeTimeout: Duration = TestTiming.beyondTheTimeLimit, enabled: Bool = true,
         conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
         slots: (any SlotSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil,

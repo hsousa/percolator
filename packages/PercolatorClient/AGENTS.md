@@ -11,7 +11,7 @@
 - `Session.firstPendingRequest` = the ONE current-request rule (row, notification policy, `currentRequestID`, `respondToPending` -> `.notLoaded`/`.stale`/`.sent`).
 - `ProviderInfo.effective(_:)` = ONE rule for UI provider info. `ProviderAvailability` reads RAW `DaemonStore.providers`, never `effective`; empty list = no block (no flash). Wording shared with the Mac loss alert via `ProviderLoss.block`/`explanation`. `ProviderLossTracker`: first non-empty list = baseline per connection; empty ignored; `forget(host:)` on host removal/store replacement/before a connection's first list. Configured-default sites stay `defaultProvider ?? .claude` on purpose.
 - `layout.revealed` (#67): one-shot, never mirrored/replayed; `layoutReveals()` = any number of streams. `ClientSceneState.reveal` = ONE apply rule: only the shown host+session, surface must be in the session's layout, selects via `select`, never touches `focus`/host/session.
-- macOS 27 SwiftUI drag: every release inside the workspace runs on the SOURCE strip's `reorderContainer`; the row's/other strips' `dropDestination`s never run. `TabDropRouting.reorderRelease` decides from the live `TabDragState.target`.
+- macOS 27 SwiftUI tab drag: a release runs on the SOURCE strip's `reorderContainer` (`TabDropRouting.reorderRelease`, live `TabDragState.target`) or on another strip's `dropDestination` (drag state usually cleared: slot from the drop location; SwiftUI's `reorderDestination` is nil across strips). The latch keeps it one batch.
 
 ## Recipe: new wire request (client side)
 1. Method on `DaemonClient` in `DaemonClient+X.swift` (main file near SwiftLint length limits). `DaemonLink` only if models need a fake; protocol-extension default may throw `unexpectedResponse`.

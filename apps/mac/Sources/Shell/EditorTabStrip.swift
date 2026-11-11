@@ -44,8 +44,8 @@ struct EditorTabStrip: View {
             .padding(.horizontal, Spacing.m)
             // Every drop (own tab reordered, another region's tab moved here) goes through `TabDrop.drop`: the latch
             // makes it one batch even when the strip's drop destination or the workspace's sees the same drop.
-            // SwiftUI performs every release inside the workspace here, on the strip the drag started in (the row's and
-            // other strips' destinations never run): the live hover target picks the zone (`TabDropRouting.reorderRelease`).
+            // A release may run here, on the strip the drag started in (the live hover target picks the zone:
+            // `TabDropRouting.reorderRelease`), or on the destination under it (another strip's, the workspace's).
             .reorderContainer(for: TabDragPayload.self) { difference in
                 let before: TabDragID? = if case .before(let id) = difference.destination.position { id } else { nil }
                 switch TabDropRouting.reorderRelease(in: region, drag: scene.tabDrag, toEnd: before == nil) {
@@ -78,9 +78,12 @@ struct EditorTabStrip: View {
                 }
             }
             .dropDestination(for: TabDragPayload.self) { items, drop in
-                let before: TabDragID? = drop.reorderDestination(for: TabDragPayload.self).flatMap {
+                let reported: TabDragID? = drop.reorderDestination(for: TabDragPayload.self).flatMap {
                     if case .before(let id) = $0.position { id } else { nil }
                 }
+                // Lands where the insertion line says, from the drop's own location: the drag has usually ended by now
+                // (no live pointer), and SwiftUI reports no slot for a tab from another strip.
+                let before = dropSlot(x: stripOrigin.x + drop.location.x, items: items, surfaces: surfaces, pinned: pinned) ?? reported
                 self.drop(items.map(\.id), before: before)
             }
             .onDropSessionUpdated { drop in
@@ -125,6 +128,14 @@ struct EditorTabStrip: View {
         let pinned = TabStripFrames.pinned(isHome: isHome, region: other, surfaces: surfaces)
         let slot = strip.insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface, pinned: pinned)
         return slot.before.map { TabDragID(session: session.id, surface: $0.id) }
+    }
+
+    /// The slot a drop of `items` at `x` (workspace) lands in on this strip, by `TabStripFrames.insertionSlot`: `.some(nil)`
+    /// is the end; nil when no dropped tab is this session's open surface.
+    private func dropSlot(x: CGFloat, items: [TabDragPayload], surfaces: [Surface], pinned: Surface?) -> TabDragID?? {
+        guard let source = items.first(where: { $0.session == session.id })?.surface else { return nil }
+        let slot = stripFrames.insertionSlot(pointerX: x, surfaces: surfaces, source: source, pinned: pinned)
+        return .some(slot.before.map { TabDragID(session: session.id, surface: $0.id) })
     }
 
     /// Moves dropped tabs here (reordered when already here), before `before` (the drop's slot; nil: at the end).

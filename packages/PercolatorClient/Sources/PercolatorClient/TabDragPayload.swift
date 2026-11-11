@@ -64,8 +64,8 @@ public enum TabDropRouting {
     }
 
     /// What the source strip's reorder container does with a release. At runtime (VM-lane UI test, #265) SwiftUI hands
-    /// every release inside the workspace to the reorder container the drag started in (`.end` when the pointer left
-    /// the strip); the workspace's and other strips' drop destinations are never performed. So the live hover target
+    /// a release to the reorder container the drag started in (`.end` when the pointer left the strip), unless the
+    /// destination under it (another strip's, #450) performs it. So the live hover target
     /// (fed by the workspace's drop-session updates) decides: its own strip → the reorder; another zone → that zone;
     /// no zone → cancel. No live drag (state already cleared: watchdog, session or host switch) → the reorder SwiftUI
     /// reported only for a slot before a tab (`toEnd` false: the pointer was on this strip); an end-of-strip release is

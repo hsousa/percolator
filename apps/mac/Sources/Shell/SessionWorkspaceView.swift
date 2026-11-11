@@ -62,24 +62,16 @@ struct SessionWorkspaceView: View {
             .coordinateSpace(.named(TabDropFrames.space))
             // The row's own bounds: the space above is defined on it, drop locations are local to it.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .local) } action: { frames.row = $0 }
-            // Its own accessibility container, inside the drop destination below (#299): without it the destination
-            // answered the accessibility hit test over the workspace, so the surfaces' elements (Tasks list, tasks
-            // chip) were "not hittable" for XCUITest and pointer-driven assistive tools.
+            // Its own accessibility container (#299): a drop destination over the workspace answered the accessibility
+            // hit test, so the surfaces' elements (Tasks list, tasks chip) were "not hittable" for XCUITest.
             .accessibilityElement(children: .contain)
             // Above every region, in the row's space; draws only during a tab drag and never takes clicks or drops.
             .overlay { TabDropOverlay(scene: scene, frames: frames, layout: layout) }
-            .dropDestination(for: TabDragPayload.self) { items, drop in dropOnWorkspace(items, at: drop.location) }
-            .onDropSessionUpdated { drop in
-                switch drop.phase {
-                case .entering, .active:
-                    scene.moveTabDrag(to: drop.location, in: frames.geometry(for: session.effectiveLayout))
-                case .exiting:
-                    // Onto a strip (whose own destination reports the pointer next) or out of the workspace.
-                    if TabDropFrames.leavesWorkspace(at: drop.location, row: frames.row) { scene.leaveWorkspaceTabDrag() }
-                default:
-                    break
-                }
-            }
+            // The workspace's tab drop destination exists only while this window drags a tab (#450): SwiftUI registers
+            // any drop destination for `public.data` and `public.item`, AppKit matches by conformance, and SwiftUI may
+            // order it in front of the composer's drop target, so one that exists takes Finder file drags and declines
+            // them (`isEnabled: false` keeps the registration). Behind the regions, row-sized: locations are the row's.
+            .background { if scene.draggedTab != nil { tabDropDestination } }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.sideCollapsed)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -151,6 +143,25 @@ struct SessionWorkspaceView: View {
                 .modifier(ToggleDropTarget(region: .side, isEnabled: layout.sideCollapsed, drop: dropOnToggle, scene: scene))
             }
         }
+    }
+
+    /// The workspace-wide tab drop destination: reports the pointer (the live target), drops outside any strip.
+    private var tabDropDestination: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .dropDestination(for: TabDragPayload.self) { items, drop in dropOnWorkspace(items, at: drop.location) }
+            .onDropSessionUpdated { drop in
+                switch drop.phase {
+                case .entering, .active:
+                    scene.moveTabDrag(to: drop.location, in: frames.geometry(for: session.effectiveLayout))
+                case .exiting:
+                    // Onto a strip (whose own destination reports the pointer next) or out of the workspace.
+                    if TabDropFrames.leavesWorkspace(at: drop.location, row: frames.row) { scene.leaveWorkspaceTabDrag() }
+                default:
+                    break
+                }
+            }
+            .accessibilityHidden(true)
     }
 
     /// A tab dropped on the workspace outside any strip: the zone under the drop (a collapsed region's drop area, a

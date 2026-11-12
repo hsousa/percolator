@@ -35,7 +35,7 @@ Baseline Helium (Chromium-based), host = Percolator local view, same Mac and inp
 | Modifier-only keys (Alt, Meta) | no, fixed | Helium logs keydown/keyup, host none (`flagsChanged` dropped). Fixed in #373 (wire 92): modifier codes 0x36-0x3E as `key` -> host `flagsChanged:`, `drive_host.py` check "modifier keys alone". |
 | 7 Rubber-band (page scroll, fling into the end) | no, fixed | Synthesized scroll CGEvents had timestamp 0: no velocity, no fling bounce. Fixed in #345, `drive_host.py` check "fling past the page end bounces" (gutter 0 before, 25-57 px after); confirmed on a trackpad. |
 | 7 Pinch | no, fixed | No magnify input existed. Added `magnify` (wire 73, Protocol/mac/host); anchored at the pointer after fixing the event window (#345, `drive_host.py` checks "pinch at 70%/10% of the width ..."); confirmed on a trackpad. |
-| 7 Two-finger back/forward swipe | no | Does not navigate in the host (checked on a trackpad). Filed #374. |
+| 7 Two-finger back/forward swipe | no, fixed | Did not navigate in the host (Alloy tabs: Chromium's HistorySwiper needs a Chrome `Browser`). Host-side swipe from the renderer's overscroll (#374, `swipe_nav.h`), `drive_host.py` `PBH_SWIPE=1`; local view only (remote wheels arrive as phase-less CDP input); no arrow overlay (stock shows one). Mouse back/forward (buttons 3/4, or navigation swipe events as SteerMouse posts) step history in both views. |
 | 7 Hover tooltip | not verified | Needs a person looking at the page. |
 
 Notes: inner `overflow:auto` boxes do not rubber-band in stock Chromium (only the page); compare with `&tall`.

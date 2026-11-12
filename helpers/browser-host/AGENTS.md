@@ -28,4 +28,4 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 - Background-only: never key/main/frontmost; integral points, even pixel sizes.
 
 ## Read `docs/internals/browser-host.md` before changing
-Args/auth/media connection/quit order; page origin rules and known gaps; tab windows and synthetic NSEvent/magnify injection; native UI broker, `<select>` hook, window guard; CDP gate and `DevToolsRouter`; inspector surface, router and end reasons; screencast/encoder limits; remote input, copy/cut; appearance; favicon; `site.clear`; `ClassifyUrl` (UTS 46 tiers, local-network/link-local); launch/sandbox switches.
+Args/auth/media connection/quit order; page origin rules and known gaps; tab windows and synthetic NSEvent/magnify injection; swipe back/forward hooks (`swipe_nav.h`); native UI broker, `<select>` hook, window guard; CDP gate and `DevToolsRouter`; inspector surface, router and end reasons; screencast/encoder limits; remote input, copy/cut; appearance; favicon; `site.clear`; `ClassifyUrl` (UTS 46 tiers, local-network/link-local); launch/sandbox switches.

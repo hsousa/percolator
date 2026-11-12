@@ -399,6 +399,38 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
     }
 
+    /// #374: back (3) / forward (4) go to `onHistory` on the up, never to the page; other extra buttons do nothing;
+    /// without `onHistory` (inspector) nothing happens.
+    @Test func mouseBackAndForwardButtonsStepHistory() throws {
+        let recorder = Recorder()
+        let (surface, _) = makeSurface(recorder)
+        var steps: [BrowserHistoryStep] = []
+        var focused = 0
+        surface.onHistory = { steps.append($0) }
+        surface.onFocus = { focused += 1 }
+        for button: UInt32 in [3, 4] {
+            surface.otherMouseDown(with: try otherMouseEvent(.otherMouseDown, button: button))
+            #expect(focused == 0 && surface.window?.firstResponder !== surface, "back/forward take no focus (as the local view)")
+        }
+        steps = []
+        for button: UInt32 in [3, 4, 5] {
+            let before = steps.count
+            surface.otherMouseDown(with: try otherMouseEvent(.otherMouseDown, button: button))
+            surface.otherMouseDragged(with: try otherMouseEvent(.otherMouseDragged, button: button))
+            #expect(steps.count == before, "nothing before the up (button \(button))")
+            surface.otherMouseUp(with: try otherMouseEvent(.otherMouseUp, button: button))
+        }
+        #expect(steps == [.back, .forward])
+        #expect(recorder.sent.isEmpty && surface.heldButton == nil, "\(recorder.sent)")
+        surface.navigationSwipe(deltaX: 1)
+        surface.navigationSwipe(deltaX: -1)
+        #expect(steps == [.back, .forward, .back, .forward])
+        surface.onHistory = nil
+        surface.otherMouseUp(with: try otherMouseEvent(.otherMouseUp, button: 4))
+        surface.navigationSwipe(deltaX: -1)
+        #expect(steps == [.back, .forward, .back, .forward])
+    }
+
     @Test func theViewSizeReachesTheMapping() {
         let (surface, _) = makeSurface(Recorder())
         #expect(surface.viewport.mapping.viewSize == CGSize(width: 1000, height: 1000))

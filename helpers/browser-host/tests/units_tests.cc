@@ -34,6 +34,7 @@
 #include "../src/shutdown_children.h"
 #include "../src/site_clear.h"
 #include "../src/stall_watch.h"
+#include "../src/swipe_nav.h"
 #include "../src/protocol.h"
 #include "../src/tab_manager.h"
 #include "test_main.h"
@@ -2141,6 +2142,125 @@ void TestFavicon() {
   CHECK(pbh::kMaxFaviconPngBytes == 16384);  // = Swift BrowserFavicon.maxBytes
 }
 
+// #374 swipe_nav.h: one row per gesture script. Steps: 'b'/'c'/'e'/'x' = scroll phase begin/change/end/cancel, 'm' =
+// momentum change, 'w' = phase-less wheel (dx, dy), 'a' = gesture ack (consumed = dx != 0), 'o' = overscroll (acc x =
+// dx, acc y = dy, behaviour = beh). Every navigation any step returns is recorded in order.
+void TestSwipeNav() {
+  using pbh::SwipeNav;
+  struct Step {
+    char k;
+    double dx = 0, dy = 0;
+    double t = 0;
+    int beh = pbh::kOverscrollBehaviorAuto;
+  };
+  struct Row {
+    const char* name;
+    std::vector<Step> steps;
+    std::string want;  // B back, F forward, S a momentum step swallowed
+  };
+  auto swipe = [](double dx, int n, double t0 = 0) {  // begin + n changes of dx, 16 ms apart
+    std::vector<Step> s{{'b', dx > 0 ? 8.0 : -8.0, 0, t0}};
+    for (int i = 0; i < n; ++i) s.push_back({'c', dx, 0, t0 + 0.016 * (i + 1)});
+    return s;
+  };
+  auto cat = [](std::vector<Step> a, const std::vector<Step>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+  };
+  const std::vector<Step> left = {{'a'}, {'o', -16, 0, 0.02}};   // unconsumed, overscroll at the left edge
+  const std::vector<Step> right = {{'a'}, {'o', 16, 0, 0.02}};
+  const std::vector<Row> rows = {
+      {"left edge, 368 pt right -> back", cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}}), "B"},
+      {"right edge, 368 pt left -> forward", cat(cat(swipe(-30, 12), right), {{'e', 0, 0, 0.3}}), "F"},
+      {"decided at the end, not before", cat(swipe(30, 12), left), ""},
+      {"exactly kMinTravel -> back", cat(cat(swipe(28, 5), left), {{'c', 2}, {'e', 0, 0, 0.3}}), "B"},
+      {"short of kMinTravel -> none", cat(cat(swipe(28, 5), left), {{'c', 1.9}, {'e', 0, 0, 0.3}}), ""},
+      {"travel away from the overscrolled edge -> none", cat(cat(swipe(-30, 12), left), {{'e', 0, 0, 0.3}}), ""},
+      {"net travel counts reversals (368 - 220 < kMinTravel) -> none",
+       cat(cat(swipe(30, 12), left), {{'c', -220}, {'e', 0, 0, 0.3}}), ""},
+      {"a reversal that still nets kMinTravel -> back",
+       cat(cat(swipe(30, 12), left), {{'c', -218}, {'e', 0, 0, 0.3}}), "B"},
+      {"consumed first (page scrolled, then hit the edge) -> none",
+       cat(swipe(30, 12), {{'a', 1}, {'a'}, {'o', -16, 0, 0.1}, {'e', 0, 0, 0.3}}), ""},
+      {"consumed after the overscroll -> none", cat(cat(swipe(30, 12), left), {{'a', 1}, {'e', 0, 0, 0.3}}), ""},
+      {"no overscroll -> none", cat(swipe(30, 12), {{'a'}, {'e', 0, 0, 0.3}}), ""},
+      {"vertical overscroll -> none", cat(swipe(30, 12), {{'o', -10, -40, 0.1}, {'e', 0, 0, 0.3}}), ""},
+      {"overscroll-behavior-x none -> none", cat(swipe(30, 12), {{'o', -16, 0, 0.1, 0}, {'e', 0, 0, 0.3}}), ""},
+      {"overscroll-behavior-x contain -> none", cat(swipe(30, 12), {{'o', -16, 0, 0.1, 2}, {'e', 0, 0, 0.3}}), ""},
+      {"mostly vertical travel -> none",
+       cat(cat(swipe(30, 12), left), {{'c', 0, 185}, {'e', 0, 0, 0.3}}), ""},
+      {"sideways just over twice the vertical -> back",
+       cat(cat(swipe(30, 12), left), {{'c', 0, 183}, {'e', 0, 0, 0.3}}), "B"},
+      {"cancel -> none, and a late overscroll after it -> none",
+       cat(cat(swipe(30, 12), left), {{'x', 0, 0, 0.3}, {'o', -50, 0, 0.35}}), ""},
+      {"late overscroll within the grace -> back",
+       cat(swipe(30, 12), {{'a'}, {'e', 0, 0, 0.3}, {'o', -16, 0, 0.3 + 0.3}}), "B"},
+      {"consumed ack after the end, then a late overscroll -> none",
+       cat(swipe(30, 12), {{'e', 0, 0, 0.3}, {'a', 1}, {'o', -16, 0, 0.35}}), ""},
+      {"late overscroll past the grace -> none",
+       cat(swipe(30, 12), {{'a'}, {'e', 0, 0, 0.3}, {'o', -16, 0, 0.3 + 0.31}}), ""},
+      {"one navigation per gesture (more overscroll after it)",
+       cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'o', -60, 0, 0.32}, {'m', 30, 0, 0.33}}), "BS"},
+      {"momentum after a swipe is swallowed until the next gesture",
+       cat(cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'m', 30}, {'m', 20}}), cat(swipe(30, 2, 1), {{'e'}, {'m', 9}})),
+       "BSS"},
+      {"momentum of an undecided gesture is not swallowed", cat(cat(swipe(30, 2), left), {{'e', 0, 0, 0.1}, {'m', 9}}), ""},
+      {"cancel ends the swallowing", cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'x'}, {'m', 9}}), "B"},
+      {"a phase-less wheel after a swipe is not swallowed", cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'w', 9}}), "B"},
+      {"late overscroll after momentum went to the page -> none",
+       cat(swipe(30, 12), {{'a'}, {'e', 0, 0, 0.3}, {'m', 9, 0, 0.32}, {'o', -16, 0, 0.35}}), ""},
+      {"momentum alone never navigates", {{'o', -16}, {'m', 300}, {'m', 300}, {'e'}}, ""},
+      {"phase-less wheel never navigates", {{'w', 300}, {'o', -16}, {'w', 300}}, ""},
+      {"overscroll before any gesture is not carried into the next",
+       cat({{'o', -16}}, cat(swipe(30, 12, 1), {{'a'}, {'e', 0, 0, 1.3}})), ""},
+      {"a new gesture forgets the last one's consumed",
+       cat(cat(swipe(30, 12), {{'a', 1}, {'e', 0, 0, 0.3}}), cat(cat(swipe(30, 12, 1), left), {{'e', 0, 0, 1.3}})),
+       "B"},
+      {"a new gesture forgets the last one's edge",
+       cat(cat(cat(swipe(30, 2), left), {{'e', 0, 0, 0.1}}), cat(swipe(30, 12, 1), {{'a'}, {'e', 0, 0, 1.3}})), ""},
+      {"acks after the end don't touch a decided gesture",
+       cat(cat(swipe(30, 12), left), {{'e', 0, 0, 0.3}, {'a', 1}}), "B"},
+  };
+  for (const Row& row : rows) {
+    pbh::SwipeNavigator nav;
+    std::string got;
+    for (const Step& s : row.steps) {
+      if (s.k == 'm' && nav.Swallows(pbh::ScrollPhase::None, pbh::ScrollMomentum::Change)) {
+        got += 'S';  // tab.mm never replays it, nor tells the navigator
+        continue;
+      }
+      SwipeNav r = SwipeNav::None;
+      switch (s.k) {
+        case 'b': r = nav.OnScroll(pbh::ScrollPhase::Begin, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
+        case 'c': r = nav.OnScroll(pbh::ScrollPhase::Change, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
+        case 'e': r = nav.OnScroll(pbh::ScrollPhase::End, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
+        case 'x': r = nav.OnScroll(pbh::ScrollPhase::Cancel, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
+        case 'm': r = nav.OnScroll(pbh::ScrollPhase::None, pbh::ScrollMomentum::Change, s.dx, s.dy, s.t); break;
+        case 'w': r = nav.OnScroll(pbh::ScrollPhase::None, pbh::ScrollMomentum::None, s.dx, s.dy, s.t); break;
+        case 'a': nav.OnGestureAck(s.dx != 0); break;
+        case 'o': r = nav.OnOverscroll(s.dx, s.dy, s.beh, s.t); break;
+      }
+      if (r != SwipeNav::None) got += r == SwipeNav::Back ? 'B' : 'F';
+    }
+    CHECK_CTX(got == row.want, row.name);
+  }
+
+  // Encodings measured on CEF 156 (method_getTypeEncoding); anything else leaves the hooks off.
+  const char* over =
+      "v24@0:8r^{DidOverscrollParams={Vector2dF=ff}{Vector2dF=ff}{Vector2dF=ff}{PointF=ff}{OverscrollBehavior=ii}i}16";
+  CHECK(pbh::KnownOverscrollEncoding(over));
+  CHECK(!pbh::KnownOverscrollEncoding(""));
+  CHECK(!pbh::KnownOverscrollEncoding(
+      "v24@0:8r^{DidOverscrollParams={Vector2dF=dd}{Vector2dF=ff}{Vector2dF=ff}{PointF=ff}{OverscrollBehavior=ii}i}16"));
+  CHECK(!pbh::KnownOverscrollEncoding(
+      "v24@0:8r^{DidOverscrollParams={Vector2dF=ff}{Vector2dF=ff}{Vector2dF=ff}{PointF=ff}{OverscrollBehavior=i}i}16"));
+  CHECK(!pbh::KnownOverscrollEncoding("v24@0:8r^{Other={Vector2dF=ff}}16"));
+  CHECK(!pbh::KnownOverscrollEncoding("v24@0:8@16"));
+  CHECK(pbh::KnownGestureAckEncoding("v28@0:8r^v16B24"));
+  CHECK(!pbh::KnownGestureAckEncoding("v28@0:8r^v16c24"));
+  CHECK(!pbh::KnownGestureAckEncoding("v24@0:8r^v16"));
+}
+
 }  // namespace
 
 int main() {
@@ -2186,5 +2306,6 @@ int main() {
   TestTabOps();
   TestStallWatch();
   TestShutdownChildren();
+  TestSwipeNav();
   return pbh_test::TestExit("units");
 }

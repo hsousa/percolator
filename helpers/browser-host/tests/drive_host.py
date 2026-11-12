@@ -9,7 +9,8 @@
 # page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, agent Network.enable refused + no Network.* cdp events,
 # agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
 # rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, Fn key code, modifier down without its bit, NaN, unknown arg -> invalidRequest + stats input_refused;
-# #373 modifier keys alone -> keydown/keyup with left/right code and Caps Lock state, no key.unhandled), geometry, zoom, screencast, event rate limits
+# #373 modifier keys alone -> keydown/keyup with left/right code and Caps Lock state, no key.unhandled), two-finger history
+# swipe (#374, PBH_SWIPE=1 alone), geometry, zoom, screencast, event rate limits
 # (dialog drop + events.dropped, title coalescing), malformed line with id, tab limit, renderer crash, leak check
 # (stats devtools/screencasts back to 0), SIGTERM teardown. Remote input (#317, `remoteinput`, tab ri on index.html?remote):
 # trusted click, text/selectAll/copy/cut on a field, password copy "", page selection, refusals + input_refused, origin
@@ -358,6 +359,99 @@ def ws_refused(port, path):
     c.close()
     return got == b""
 
+# Two-finger history swipe (#374, swipe_nav.h). PBH_SWIPE=1: only ready + t1 + this block. Tab sw: tall.html?first then
+# tall.html (no horizontal scroll). A phased horizontal gesture (begin 8 + 12 x 30 pt, 16 ms apart, end, then momentum)
+# at the left edge goes back; the mirror one right after goes forward (url events). After each history step (swipes and
+# the back op) the shown page's new context goes out and a wheel reaches it (a back/forward cache restore keeps the left
+# page as a hidden view first in the window: measured, ctx and input went to it). No navigation for: a page with
+# overscroll-behavior-x none, a gesture the page scrolls first (wide page at scrollX 300: it ends at 0, the edge, still
+# no navigation), a gesture short of the travel threshold (8 + 2 x 30), a phase-less wheel. Hooks installed (no "swipe
+# navigation off").
+SWIPE_ONLY = os.environ.get("PBH_SWIPE") == "1"
+def swipe_block():
+    first, second = ORIGIN + "/tall.html?first", ORIGIN + "/tall.html"
+    m_s = mark()
+    req("tab.create", id="sw", url=first, w=600, h=500)
+    check(wait_event(ev("loading", "sw", loading="false"), m_s, timeout=15) is not None, "swipe: first page loaded")
+    m_s = mark()
+    req("nav", "sw", url=second)
+    check(wait_event(ev("loading", "sw", loading="false", back="true"), m_s, timeout=15) is not None, "swipe: second page loaded, back possible")
+    req("input", "sw", type="focus", on="true")
+    time.sleep(0.5)
+    def sw(**a): return req("input", "sw", type="scroll", x=300, y=250, dy=0, precise="true", **a)
+    def js(expr):
+        r, m = cdp("sw", "Runtime.evaluate", expression=expr, returnByValue=True)
+        return m and m.get("result", {}).get("result", {}).get("value")
+    def gesture(dx, n=12, momentum=0):
+        rs = [sw(phase="begin", dx=8 if dx > 0 else -8)]
+        for i in range(n): rs.append(sw(phase="change", dx=dx)); time.sleep(0.016)
+        rs.append(sw(phase="end", dx=0))
+        for i in range(momentum): rs.append(sw(momentum="begin" if i == 0 else "change", dx=dx)); time.sleep(0.016)
+        if momentum: rs.append(sw(momentum="end", dx=0))
+        return all(r and r["ok"] for r in rs)
+    def url_after(m, timeout):
+        e = wait_event(ev("url", "sw"), m, timeout=timeout)
+        return e and e["data"]["url"]
+    def settle():
+        time.sleep(0.6)
+        return js("location.href")
+    def last_ctx():
+        with cv: cs = [e["data"]["id"] for e in allev if e["event"] == "ctx" and e.get("tab") == "sw"]
+        return cs[-1] if cs else None
+    def shown(what, ctx_before):
+        # The page now shown is the one the viewer hosts and input reaches (a back/forward cache restore keeps the page
+        # it left as a hidden view with its own context, first in the window: measured, both went to it).
+        ctx = None
+        end = time.time() + 3
+        while time.time() < end and (ctx := last_ctx()) == ctx_before: time.sleep(0.05)
+        check(ctx is not None and ctx != ctx_before, "%s: the shown page's context goes out (ctx %s -> %s)" % (what, ctx_before, ctx))
+        js("window.__sw = 0, addEventListener('wheel', e => e.isTrusted && __sw++, {passive: true}), 1")
+        for i in range(3): req("input", "sw", type="scroll", x=300, y=250, dx=0, dy=-20, precise="true"); time.sleep(0.016)
+        time.sleep(0.4)
+        n = js("__sw")
+        check(isinstance(n, int) and n >= 1, "%s: a wheel reaches the shown page (%s)" % (what, n))
+    c0 = last_ctx()
+    m_g = mark()
+    ok = gesture(30, momentum=20)
+    check(ok and url_after(m_g, 5) == first, "swipe right at the left edge (+ momentum) goes back (%s)" % url_after(m_g, 0))
+    check(wait_event(ev("loading", "sw", loading="false", forward="true"), m_g, timeout=10) is not None, "swipe back: forward now possible")
+    shown("swipe back", c0)
+    time.sleep(0.3)
+    c0 = last_ctx()
+    m_g = mark()
+    ok = gesture(-30)
+    check(ok and url_after(m_g, 5) == second, "swipe left at the right edge goes forward (%s)" % url_after(m_g, 0))
+    wait_event(ev("loading", "sw", loading="false"), m_g, timeout=10)
+    shown("swipe forward", c0)
+    time.sleep(0.3)
+    js("document.documentElement.style.overscrollBehaviorX = 'none', 1")
+    time.sleep(0.5)  # measured: a gesture right after the change still read overscroll-behavior auto (not committed yet)
+    m_g = mark()
+    gesture(30)
+    check(url_after(m_g, 1.5) is None and settle() == second, "overscroll-behavior-x none: no navigation")
+    js("document.documentElement.style.overscrollBehaviorX = '', document.body.style.width = '3000px', scrollTo(300, 0), 1")
+    time.sleep(0.3)
+    m_g = mark()
+    gesture(30)
+    sx = js("scrollX")
+    check(url_after(m_g, 1.5) is None and sx == 0 and settle() == second, "a gesture the page scrolls first never navigates, even at the edge (scrollX %s)" % sx)
+    js("document.body.style.width = '', scrollTo(0, 0), 1"); time.sleep(0.3)
+    m_g = mark()
+    gesture(30, n=2)
+    check(url_after(m_g, 1.5) is None and settle() == second, "a short swipe (68 pt) does not navigate")
+    m_g = mark()
+    for i in range(12): sw(dx=30); time.sleep(0.016)
+    check(url_after(m_g, 1.5) is None and settle() == second, "a phase-less wheel does not navigate")
+    check("swipe navigation off" not in open(errp).read(), "swipe hooks installed (encodings as measured)")
+    # The toolbar's back op restores from the same cache: same rule.
+    c0 = last_ctx()
+    m_g = mark()
+    req("back", "sw", origin="person")
+    check(url_after(m_g, 5) == first, "back op goes back")
+    wait_event(ev("loading", "sw", loading="false"), m_g, timeout=10)
+    shown("back op", c0)
+    req("tab.destroy", "sw")
+
 def inspector_block():
     m_i = mark()
     req("tab.create", id="ins", url=ORIGIN + "/index.html", w=800, h=600)
@@ -632,6 +726,8 @@ try:
     if REMOTE_KEYS:
         remote_keys()
         raise StressDone()
+    swipe_block()
+    if SWIPE_ONLY: raise StressDone()
     inspector_block()
     if INSPECTOR_ONLY: raise StressDone()
 

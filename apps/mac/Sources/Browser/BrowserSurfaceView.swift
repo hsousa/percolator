@@ -31,6 +31,7 @@ final class BrowserSurfaceView: NSView {
     let model: BrowserTabModel
     /// The view became first responder (the window remembers the tab as focused).
     var onFocus: (@MainActor () -> Void)?
+    var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
     private let layerClassName: String
     private let container = CALayer()
     private var remote: CALayer?
@@ -321,9 +322,27 @@ final class BrowserSurfaceView: NSView {
 
     override func rightMouseUp(with event: NSEvent) { mouse(event, .up, .right) }
     override func rightMouseDragged(with event: NSEvent) { mouse(event, .drag, .right) }
-    override func otherMouseDown(with event: NSEvent) { mouse(event, .down, .other) }
-    override func otherMouseUp(with event: NSEvent) { mouse(event, .up, .other) }
-    override func otherMouseDragged(with event: NSEvent) { mouse(event, .drag, .other) }
+    override func otherMouseDown(with event: NSEvent) { otherMouse(event, .down) }
+    override func otherMouseUp(with event: NSEvent) { otherMouse(event, .up) }
+    override func otherMouseDragged(with event: NSEvent) { otherMouse(event, .drag) }
+
+    override func swipe(with event: NSEvent) { navigationSwipe(deltaX: event.deltaX) }
+
+    /// A navigation swipe (#374): three-finger swipe, or a mouse utility's Back/Forward (SteerMouse posts these, not
+    /// buttons 3/4). Test seam: `NSEvent` swipe events can't be built.
+    func navigationSwipe(deltaX: CGFloat) {
+        if let step = BrowserInputMapping.historyStep(swipeDeltaX: deltaX) { onHistory?(step) }
+    }
+
+    /// The middle button is the page's `other`; back/forward (#374) step the tab's history on the up; the rest are dropped
+    /// (the host would replay any as a middle click).
+    private func otherMouse(_ event: NSEvent, _ phase: BrowserHostInput.MousePhase) {
+        if event.buttonNumber == BrowserInputMapping.middleButtonNumber {
+            mouse(event, phase, .other)
+        } else if phase == .up, let step = BrowserInputMapping.historyStep(buttonNumber: event.buttonNumber) {
+            onHistory?(step)
+        }
+    }
 
     override func scrollWheel(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -466,12 +485,18 @@ extension BrowserSurfaceView: @preconcurrency NSTextInputClient {
 struct BrowserSurfaceHost: NSViewRepresentable {
     let model: BrowserTabModel
     let onFocus: @MainActor () -> Void
+    /// A mouse's back/forward button (#374); nil (the inspector) ignores them.
+    var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
 
     func makeNSView(context: Context) -> BrowserSurfaceView {
         let view = BrowserSurfaceView(model: model)
         view.onFocus = onFocus
+        view.onHistory = onHistory
         return view
     }
 
-    func updateNSView(_ view: BrowserSurfaceView, context: Context) { view.onFocus = onFocus }
+    func updateNSView(_ view: BrowserSurfaceView, context: Context) {
+        view.onFocus = onFocus
+        view.onHistory = onHistory
+    }
 }

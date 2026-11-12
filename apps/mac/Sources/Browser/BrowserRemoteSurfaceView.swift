@@ -27,6 +27,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     /// Taking keyboard focus or a click makes this tab the scene's focused browser (`SceneModel.browserFocusHandler`), so
     /// the Session menu's browser commands (⌘R, ⌘L, Copy URL) act on it.
     var onFocus: (@MainActor () -> Void)?
+    var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
     var pasteboard: NSPasteboard
     private(set) var text = BrowserRemoteTextState()
     /// The button held since a down inside the video (its drags and up go out pinned to the edge).
@@ -84,13 +85,31 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
 
     override func mouseDown(with event: NSEvent) { buttonDown(event) }
     override func rightMouseDown(with event: NSEvent) { buttonDown(event) }
-    override func otherMouseDown(with event: NSEvent) { buttonDown(event) }
+    override func otherMouseDown(with event: NSEvent) {
+        // Back/forward (#374) act on the up only, without taking focus (as the local view).
+        if BrowserInputMapping.historyStep(buttonNumber: event.buttonNumber) != nil { return }
+        buttonDown(event)
+    }
     override func mouseDragged(with event: NSEvent) { dragged(event) }
     override func rightMouseDragged(with event: NSEvent) { dragged(event) }
     override func otherMouseDragged(with event: NSEvent) { dragged(event) }
     override func mouseUp(with event: NSEvent) { buttonUp(event) }
     override func rightMouseUp(with event: NSEvent) { buttonUp(event) }
-    override func otherMouseUp(with event: NSEvent) { buttonUp(event) }
+    override func swipe(with event: NSEvent) { navigationSwipe(deltaX: event.deltaX) }
+
+    /// A navigation swipe (#374, as `BrowserSurfaceView.navigationSwipe`).
+    func navigationSwipe(deltaX: CGFloat) {
+        if let step = BrowserInputMapping.historyStep(swipeDeltaX: deltaX) { onHistory?(step) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        // A mouse's back/forward (#374): the tab's history, never a page button (their downs map to no page button).
+        if let step = BrowserInputMapping.historyStep(buttonNumber: event.buttonNumber) {
+            onHistory?(step)
+            return
+        }
+        buttonUp(event)
+    }
 
     override func mouseMoved(with event: NSEvent) {
         guard heldButton == nil, let fraction = viewport.mapping.fraction(of: point(of: event)) else { return }
@@ -332,15 +351,19 @@ struct BrowserRemoteSurfaceHost: NSViewRepresentable {
     let actions: BrowserRemoteSurfaceView.Actions
     var onFocus: (@MainActor () -> Void)?
     var surface: BrowserSurface = .page
+    /// A mouse's back/forward button (#374); nil (the inspector) ignores them.
+    var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
 
     func makeNSView(context: Context) -> BrowserRemoteSurfaceView {
         let view = BrowserRemoteSurfaceView(viewport: viewport, actions: actions, surface: surface)
         view.onFocus = onFocus
+        view.onHistory = onHistory
         return view
     }
 
     func updateNSView(_ nsView: BrowserRemoteSurfaceView, context: Context) {
         nsView.actions = actions
         nsView.onFocus = onFocus
+        nsView.onHistory = onHistory
     }
 }

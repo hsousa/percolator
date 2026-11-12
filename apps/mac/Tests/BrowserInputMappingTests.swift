@@ -8,6 +8,32 @@ import Testing
     typealias Map = BrowserInputMapping
     static let pane = CGSize(width: 200, height: 100)
 
+    /// #374: a mouse's back/forward buttons (`NSEvent.buttonNumber` 3/4) are history steps, never page buttons.
+    @Test func mouseBackAndForwardButtonsAreHistorySteps() {
+        #expect(Map.historyStep(buttonNumber: 3) == .back)
+        #expect(Map.historyStep(buttonNumber: 4) == .forward)
+        for other in [-1, 0, 1, 2, 5, 6, 31] { #expect(Map.historyStep(buttonNumber: other) == nil, "button \(other)") }
+    }
+
+    /// A navigation swipe (`NSEvent` type swipe: three-finger swipe, mouse utilities' Back/Forward such as SteerMouse's
+    /// "System Control: Back"): left (deltaX > 0) = back, right = forward, as Chrome.
+    @Test func navigationSwipesAreHistorySteps() {
+        #expect(Map.historyStep(swipeDeltaX: 1) == .back)
+        #expect(Map.historyStep(swipeDeltaX: -1) == .forward)
+        for other: CGFloat in [0, 0.5, -0.5, 0.2, .nan] { #expect(Map.historyStep(swipeDeltaX: other) == nil, "\(other)") }
+    }
+
+    /// A mouse step goes out only when the tab can take it (the toolbar button would be enabled): otherwise a press would
+    /// still take the tab from a driving agent or show a refusal.
+    @Test func aHistoryStepNeedsTheTabsHistory() {
+        let id = BrowserTabID(host: HostID(rawValue: "h"), local: "b")
+        let both = BrowserTab(id: id, url: "http://a/", canGoBack: true, canGoForward: true)
+        let none = BrowserTab(id: id, url: "http://a/")
+        #expect(BrowserHistoryStep.back.isPossible(in: both) && BrowserHistoryStep.forward.isPossible(in: both))
+        #expect(!BrowserHistoryStep.back.isPossible(in: none) && !BrowserHistoryStep.forward.isPossible(in: none))
+        #expect(!BrowserHistoryStep.back.isPossible(in: nil), "no tab (gone, or not in the session yet)")
+    }
+
     @Test func modifiersMapToTheHostMask() {
         #expect(Map.mods([]) == 0)
         #expect(Map.mods(.shift) == 1 && Map.mods(.control) == 2 && Map.mods(.option) == 4 && Map.mods(.command) == 8)

@@ -11,8 +11,8 @@
 //   tab.destroy
 //   nav{url[,origin]}  back/forward/reload[{origin}]
 //   geometry{w,h[,scale][,x,y][,below]}  integral points, even device pixels; reply {w,h,backing}
-//   input{type:key|mouse|scroll,…} (input_policy.h descriptions; key also [calls]) | input{type:text,calls} |
-//   input{type:focus,on}
+//   input{type:key|mouse|scroll,…} (input_policy.h descriptions; key also [calls]; a page tab's phased scroll may
+//   swipe back/forward, swipe_nav.h) | input{type:text,calls} | input{type:focus,on}
 //   zoom{level}  (Chromium zoom level, 0 = 100 %, |level| <= 10)
 //   screencast{on[,quality][,maxw,maxh][,bitrate][,label]} | screencast{keyframe:"true"} | screencast{} (stats)
 //   cdp{m}  m = {"method":…[,"params":{…}]} -> reply {m: {"result":…} | {"error":…}}
@@ -34,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -59,6 +60,7 @@
 #include "rate_limiter.h"
 #include "remote_input.h"
 #include "site_clear.h"
+#include "swipe_nav.h"
 #import "shadow_window.h"
 #import "select_hook.h"
 #import "window_guard.h"
@@ -183,12 +185,24 @@ CALayer* FindLayerHost(CALayer* l) {
   return nil;
 }
 
+// The shown view of class `name` (#374): a back/forward cache restore keeps the page it left as a hidden sibling
+// RenderWidgetHostViewCocoa (its own CALayerHost, its own renderer), ahead of the shown one in subview order. Measured
+// CEF 156: the first match was the hidden page after a back, so input and the ctx went to it (blank viewer, stuck
+// scroll). Falls back to the first match when none is shown.
 NSView* FindView(NSView* v, NSString* name) {
-  if ([NSStringFromClass(v.class) containsString:name]) return v;
-  for (NSView* s in v.subviews) {
-    if (NSView* f = FindView(s, name)) return f;
+  NSView* hidden = nil;
+  NSMutableArray<NSView*>* stack = [NSMutableArray arrayWithObject:v];
+  while (stack.count) {
+    NSView* s = stack.lastObject;
+    [stack removeLastObject];
+    if ([NSStringFromClass(s.class) containsString:name]) {
+      if (!s.hiddenOrHasHiddenAncestor) return s;
+      if (!hidden) hidden = s;
+      continue;
+    }
+    for (NSView* c in s.subviews.reverseObjectEnumerator) [stack addObject:c];
   }
-  return nil;
+  return hidden;
 }
 
 #pragma mark - Input descriptions -> events
@@ -438,6 +452,54 @@ static id ReplayInputContext(id self, SEL) {
   return c;
 }
 
+#pragma mark - Swipe navigation hooks (#374)
+
+// Chromium hands the renderer's answers to a scroll gesture to the web view: -processedGestureScrollEvent:consumed:
+// (each gesture scroll ack) and -processedOverscroll: (const ui::DidOverscrollParams&). Both are wrapped (original
+// first, then swipe_nav.h via the view's page tab). The params struct is read only when the method's type encoding is
+// the one measured (swipe_nav.h Known*Encoding): it spells the struct's field types, so a Chromium change turns swipe
+// off (logged) instead of reading a guessed layout.
+namespace pbh {
+void SwipeAcked(NSView* web, bool consumed);
+void SwipeOverscrolled(NSView* web, double acc_x, double acc_y, int behavior_x);
+}  // namespace pbh
+
+static IMP gOverscrollImp, gGestureAckImp;
+
+static void SwipeOverscrollHook(id self, SEL sel, const void* params) {
+  ((void (*)(id, SEL, const void*))gOverscrollImp)(self, sel, params);
+  struct DidOverscrollParams {  // = the measured encoding
+    float acc_x, acc_y, latest_x, latest_y, velocity_x, velocity_y, point_x, point_y;
+    int32_t behavior_x, behavior_y;
+  } p;
+  std::memcpy(&p, params, sizeof p);
+  pbh::SwipeOverscrolled((NSView*)self, p.acc_x, p.acc_y, p.behavior_x);
+}
+
+static void SwipeGestureAckHook(id self, SEL sel, const void* event, BOOL consumed) {
+  ((void (*)(id, SEL, const void*, BOOL))gGestureAckImp)(self, sel, event, consumed);
+  pbh::SwipeAcked((NSView*)self, consumed);
+}
+
+// Per class, permanent, installed on the first lookup of the web view (before any scroll it replays).
+static void InstallSwipeHooks(NSView* web) {
+  static BOOL done;
+  if (done || !web) return;
+  done = YES;
+  Class c = web.class;
+  Method over = class_getInstanceMethod(c, NSSelectorFromString(@"processedOverscroll:"));
+  Method ack = class_getInstanceMethod(c, NSSelectorFromString(@"processedGestureScrollEvent:consumed:"));
+  const char* over_enc = over ? method_getTypeEncoding(over) : nullptr;
+  const char* ack_enc = ack ? method_getTypeEncoding(ack) : nullptr;
+  if (!over_enc || !ack_enc || !pbh::KnownOverscrollEncoding(over_enc) || !pbh::KnownGestureAckEncoding(ack_enc)) {
+    pbh::Log("swipe navigation off: %s processedOverscroll: %s, processedGestureScrollEvent:consumed: %s",
+             NSStringFromClass(c).UTF8String, over_enc ?: "(none)", ack_enc ?: "(none)");
+    return;
+  }
+  gOverscrollImp = method_setImplementation(over, (IMP)SwipeOverscrollHook);
+  gGestureAckImp = method_setImplementation(ack, (IMP)SwipeGestureAckHook);
+}
+
 // Per class, permanent, installed on the first lookup of the web view.
 static void InstallReplayInputContext(NSView* web) {
   static BOOL done;
@@ -535,6 +597,12 @@ struct Tab final : PageObserver {
   bool closing = false;  // tab.destroy / quit: close as soon as the browser exists
   bool cdpEvents = false;  // the owner sent a cdp call on this tab: forward page events
   std::vector<PendingOp> pending;
+  SwipeNavigator swipe;  // #374: page tabs only (an inspector surface never navigates)
+  // This Tab object, never reused (a destroyed tab's id may name a new tab before a scheduled swipe runs).
+  const uint64_t serial = [] {
+    static uint64_t next;
+    return ++next;
+  }();
   __weak NSView* mouseTarget = nil;  // hit view of the last mouse down
   PBHDevTools* devtools = nil;
   PBHScreencast* cast = nil;
@@ -605,6 +673,7 @@ struct Tab final : PageObserver {
   NSView* WebView() {
     NSView* v = window ? FindView(window.contentView, @"RenderWidgetHostViewCocoa") : nil;
     InstallReplayInputContext(v);
+    InstallSwipeHooks(v);
     return v;
   }
   NSSize Pixels() {
@@ -616,6 +685,8 @@ struct Tab final : PageObserver {
   void PollLayer();
   void StartDevTools();
   void Replay(const StringMap& args, OpReply* r);
+  void ScheduleSwipe(SwipeNav nav);
+  void SwipeNavigate(SwipeNav nav);
 };
 
 #pragma mark - site.clear (#321)
@@ -692,6 +763,19 @@ class TabManagerImpl final : public TabManager {
 
   EventSink* sink() { return sink_; }
   NativeUiBroker& broker() { return broker_; }
+  Tab* PageTab(const std::string& id) {
+    auto it = tabs_.find(id);
+    return it == tabs_.end() || it->second->closing ? nullptr : it->second.get();
+  }
+  // The live page tab (never an inspector surface or a closing tab) whose window holds `web`.
+  Tab* PageTabFor(NSView* web) {
+    NSWindow* w = web.window;
+    if (!w) return nullptr;
+    for (auto& [key, t] : tabs_) {
+      if (t->window == w && !t->closing) return t.get();
+    }
+    return nullptr;
+  }
 
   // An origin for a w x h window meeting no display (native_ui.h ParkedFrame).
   NSPoint Parked(double w, double h) {
@@ -2215,6 +2299,33 @@ void Tab::Cancel(const std::vector<NativePending>& gone, bool notify) {
 
 bool Tab::Viewed() { return isInspector ? surfaceViewer : mgr->broker().ViewerAttached(id); }
 
+// #374: a two-finger swipe decided by `swipe` = the person's back/forward (as the `back`/`forward` ops with origin
+// person), on the next main-queue turn (never inside Chromium's own callback, `SwipeOverscrolled`); nothing when the
+// tab is gone by then or that way has no history.
+void Tab::ScheduleSwipe(SwipeNav nav) {
+  if (nav == SwipeNav::None) return;
+  std::string tab = id;
+  const uint64_t self = serial;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    Tab* t = gManager ? gManager->PageTab(tab) : nullptr;
+    if (t && t->serial == self) t->SwipeNavigate(nav);
+  });
+}
+
+// Only from ScheduleSwipe's block: a live page tab (PageTab), a decided swipe.
+void Tab::SwipeNavigate(SwipeNav nav) {
+  if (!browser) return;
+  const bool back = nav == SwipeNav::Back;
+  if (back ? !browser->CanGoBack() : !browser->CanGoForward()) return;
+  Log("tab %s: swipe %s", id.c_str(), back ? "back" : "forward");
+  client->RequestOrigin(Origin::Person);
+  if (back) {
+    browser->GoBack();
+  } else {
+    browser->GoForward();
+  }
+}
+
 void Tab::Place() {
   if (!window) return;
   NSRect f = window.frame;
@@ -2332,7 +2443,9 @@ void Tab::OnPermissionDismissed(CefRefPtr<CefBrowser>, uint64_t prompt_id) {
 
 void Tab::PollLayer() {
   if (!window || closing) return;
-  CALayer* h = FindLayerHost(window.contentView.layer);
+  // The shown page's own CALayerHost (FindView: a back/forward cache page keeps its hidden one in the same window).
+  NSView* web = FindView(window.contentView, @"RenderWidgetHostViewCocoa");
+  CALayer* h = FindLayerHost(web ? web.layer : window.contentView.layer);
   uint32_t ctx = h ? [[h valueForKey:@"contextId"] unsignedIntValue] : 0;
   if (!ctx) return;
   // The window's device pixel ratio (the CALayerHost's own transform scale is meaningless, spike results #2).
@@ -2516,7 +2629,9 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
         *r = OpReply::Error(kCodeInvalidRequest, "invalid scroll description");
         return;
       }
+      if (!isInspector && swipe.Swallows(sd->phase, sd->momentum)) return;  // a swiped gesture's momentum (#374)
       [web scrollWheel:e];
+      if (!isInspector) ScheduleSwipe(swipe.OnScroll(sd->phase, sd->momentum, sd->dx, sd->dy, gNowSeconds()));
       return;
     }
     if (type == "magnify") {
@@ -2591,6 +2706,17 @@ NSPoint ParkedOriginFor(NSSize size) {
 }
 
 }  // namespace
+
+// Swipe hooks (#374, main thread): the renderer's answers for the page tab whose window holds the view.
+void SwipeAcked(NSView* web, bool consumed) {
+  if (Tab* t = gManager ? gManager->PageTabFor(web) : nullptr) t->swipe.OnGestureAck(consumed);
+}
+
+void SwipeOverscrolled(NSView* web, double acc_x, double acc_y, int behavior_x) {
+  if (Tab* t = gManager ? gManager->PageTabFor(web) : nullptr) {
+    t->ScheduleSwipe(t->swipe.OnOverscroll(acc_x, acc_y, behavior_x, gNowSeconds()));
+  }
+}
 
 std::unique_ptr<TabManager> MakeTabManager(EventSink* sink, double native_timeout, MediaSink* media) {
   return std::make_unique<TabManagerImpl>(sink, native_timeout, media);

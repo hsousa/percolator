@@ -1,9 +1,43 @@
 import AppKit
 import PercolatorProtocol
 
+/// A step through the tab's history (#374): a mouse's back/forward button.
+enum BrowserHistoryStep: Sendable, Equatable {
+    case back, forward
+
+    /// The tab has history that way (= the toolbar button is enabled); no tab = no.
+    func isPossible(in tab: BrowserTab?) -> Bool {
+        switch self {
+        case .back: tab?.canGoBack == true
+        case .forward: tab?.canGoForward == true
+        }
+    }
+}
+
 /// Native event fields → browser host input descriptions (#323). The host builds the NSEvent; anything it would refuse
 /// (`BrowserHostInput`'s throwing inits mirror its policy) maps to nil and is not sent.
 enum BrowserInputMapping {
+    /// A mouse's back (`buttonNumber` 3) / forward (4) button; nil for the rest. These are never page buttons here: the
+    /// viewer steps the tab's history (the toolbar's Back/Forward) on the up.
+    static func historyStep(buttonNumber: Int) -> BrowserHistoryStep? {
+        switch buttonNumber {
+        case 3: .back
+        case 4: .forward
+        default: nil
+        }
+    }
+
+    /// A navigation swipe event's `deltaX` (`NSEvent` type swipe: three-finger swipe, or a mouse utility's Back/Forward,
+    /// e.g. SteerMouse): left (> 0.5) = back, right (< -0.5) = forward, as Chrome; else nil.
+    static func historyStep(swipeDeltaX: CGFloat) -> BrowserHistoryStep? {
+        if swipeDeltaX > 0.5 { return .back }
+        if swipeDeltaX < -0.5 { return .forward }
+        return nil
+    }
+
+    /// `NSEvent.buttonNumber` of an "other" mouse button that is a page button: only the middle one (2).
+    static let middleButtonNumber = 2
+
     static func mods(_ flags: NSEvent.ModifierFlags) -> UInt8 {
         var mods: UInt8 = 0
         if flags.contains(.shift) { mods |= 1 }

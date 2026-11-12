@@ -1,0 +1,1 @@
+NEW mac: In a browser tab, a two-finger swipe at the page edge goes back or forward, and a mouse's back and forward buttons step through the tab's history. Going back or forward now shows the page instead of a blank view. (#374)

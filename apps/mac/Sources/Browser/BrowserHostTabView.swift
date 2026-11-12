@@ -31,7 +31,9 @@ struct BrowserHostTabView: View {
             BrowserInspectorSplitView(tabID: tabID, showsInspector: showsInspector, splits: host.browserInspectorSplits) {
                 ZStack {
                     if let model = lease?.session {
-                        BrowserSurfaceHost(model: model, onFocus: focusHandler())
+                        BrowserSurfaceHost(model: model, onFocus: focusHandler()) { [tabID, session, host, scene] step in
+                            BrowserHostToolbar.mouseStep(step, tabID, session: session.id, host: host, scene: scene)
+                        }
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
                     } else {
                         Color.clear
@@ -162,10 +164,10 @@ struct BrowserHostToolbar: View {
 
     private var controls: some View {
         HStack(spacing: Spacing.s) {
-            Button("Back", systemImage: "chevron.backward") { perform { [tabID] store in try await store.browserBack(tabID) } }
+            Button("Back", systemImage: "chevron.backward") { Self.step(.back, tabID, host: host, scene: scene) }
                 .disabled(tab?.canGoBack != true)
                 .accessibilityIdentifier("browser-back")
-            Button("Forward", systemImage: "chevron.forward") { perform { [tabID] store in try await store.browserForward(tabID) } }
+            Button("Forward", systemImage: "chevron.forward") { Self.step(.forward, tabID, host: host, scene: scene) }
                 .disabled(tab?.canGoForward != true)
                 .accessibilityIdentifier("browser-forward")
             Button("Reload", systemImage: "arrow.clockwise") { Self.reload(tabID, host: host, scene: scene) }
@@ -264,6 +266,24 @@ struct BrowserHostToolbar: View {
         Task {
             do { try await request(store) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
         }
+    }
+
+    /// A mouse's back/forward button over the page (#374): `step` only when the tab (live, from the store) has history
+    /// that way, as the disabled toolbar button would (a request would still take the tab from a driving agent).
+    static func mouseStep(_ step: BrowserHistoryStep, _ tabID: BrowserTabID, session: SessionID, host: HostScope, scene: SceneModel) {
+        let tab = host.store.session(session)?.browserTabs?.first { $0.id == tabID }
+        guard step.isPossible(in: tab) else { return }
+        Self.step(step, tabID, host: host, scene: scene)
+    }
+
+    /// Back/Forward requests (toolbar buttons, `mouseStep`).
+    static func step(_ step: BrowserHistoryStep, _ tabID: BrowserTabID, host: HostScope, scene: SceneModel) {
+        perform({ store in
+            switch step {
+            case .back: try await store.browserBack(tabID)
+            case .forward: try await store.browserForward(tabID)
+            }
+        }, host: host, scene: scene)
     }
 
     /// Also restarts a remote media tab's ended video (`.ended(.tabGone)` after the host dropped its page, a failure).

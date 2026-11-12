@@ -165,7 +165,9 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
         ZStack {
             if let media = lease?.session, let decoder = host.browserMediaDecoders.decoder(for: key) {
                 BrowserRemotePicture(media: media, decoder: decoder, viewport: viewport)
-                BrowserRemoteSurfaceHost(viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface)
+                BrowserRemoteSurfaceHost(
+                    viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface,
+                    onHistory: historyHandler())
                 BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: surfaceExists, surface: key.surface)
             } else {
                 Color.clear
@@ -206,6 +208,13 @@ struct BrowserRemoteMediaView<Accessory: View>: View {
     private func sendSurfaceSize() {
         guard !isPage, let media = lease?.session else { return }
         media.setSurfaceSize(width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Double(displayScale))
+    }
+
+    /// A mouse's back/forward button over the page (#374); the inspector's surface has none.
+    private func historyHandler() -> (@MainActor (BrowserHistoryStep) -> Void)? {
+        guard isPage else { return nil }
+        let tab = key.tab, session = key.session, host = host, scene = scene
+        return { step in BrowserHostToolbar.mouseStep(step, tab, session: session, host: host, scene: scene) }
     }
 
     /// Like `BrowserHostTabView`: a click or keyboard focus on the page (or its inspector) makes this tab the scene's

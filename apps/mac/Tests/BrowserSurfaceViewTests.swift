@@ -46,6 +46,16 @@ private final class TestWindow: NSWindow {
 }
 
 /// #323: the surface hosts the tab's context through `CALayerHost`, swaps it without a blank and clears it.
+/// An "other" mouse button event (`buttonNumber` = `button`; AppKit's mouseEvent constructor can't set it). Shared with
+/// `BrowserRemoteSurfaceViewTests`.
+func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
+    let mouseButton = try #require(CGMouseButton(rawValue: button))
+    let cg = try #require(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 20, y: 20), mouseButton: mouseButton))
+    let event = try #require(NSEvent(cgEvent: cg))
+    #expect(event.buttonNumber == Int(button))
+    return event
+}
+
 @MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserSurfaceViewTests {
     static let host = HostID(rawValue: "h")
     static let key = BrowserTabKey(session: SessionID(host: host, local: "s"), tab: BrowserTabID(host: host, local: "b"))
@@ -222,6 +232,37 @@ private final class TestWindow: NSWindow {
         if let event = NSEvent(cgEvent: scroll) { view.scrollWheel(with: event) }
         try await waitUntil { source.inputs.contains { $0["type"] == "scroll" } }
         #expect(source.inputs.contains { $0["type"] == "scroll" })
+        window.contentView = nil
+        await model.stop()
+    }
+
+    /// #374: back (3) and forward (4) go to `onHistory` on the up and never reach the page; buttons past 4 are dropped;
+    /// the middle button (2) is still the page's `other`. Without `onHistory` (the inspector surface) they do nothing.
+    @Test func mouseBackAndForwardButtonsStepHistoryInsteadOfReachingThePage() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        var steps: [BrowserHistoryStep] = []
+        view.onHistory = { steps.append($0) }
+        for button: UInt32 in [3, 4, 5] {
+            let before = steps.count
+            view.otherMouseDown(with: try otherMouseEvent(.otherMouseDown, button: button))
+            view.otherMouseDragged(with: try otherMouseEvent(.otherMouseDragged, button: button))
+            #expect(steps.count == before, "nothing before the up (button \(button))")
+            view.otherMouseUp(with: try otherMouseEvent(.otherMouseUp, button: button))
+        }
+        #expect(steps == [.back, .forward])
+        view.otherMouseDown(with: try otherMouseEvent(.otherMouseDown, button: 2))
+        try await waitUntil { source.inputs.contains { $0["type"] == "mouse" } }
+        let mice = source.inputs.filter { $0["type"] == "mouse" }
+        #expect(mice.count == 1 && mice.first?["button"] == "other" && mice.first?["phase"] == "down", "\(mice)")
+        // A navigation swipe (SteerMouse's Back/Forward posts these instead of buttons 3/4).
+        view.navigationSwipe(deltaX: 1)
+        view.navigationSwipe(deltaX: -1)
+        view.navigationSwipe(deltaX: 0)
+        #expect(steps == [.back, .forward, .back, .forward])
+        view.onHistory = nil
+        view.otherMouseUp(with: try otherMouseEvent(.otherMouseUp, button: 3))
+        view.navigationSwipe(deltaX: 1)
+        #expect(steps == [.back, .forward, .back, .forward])
         window.contentView = nil
         await model.stop()
     }

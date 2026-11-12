@@ -44,6 +44,8 @@ struct RootView: View {
                 AddHostSheet(scene: scene)
             case .browserApproval(let model):
                 BrowserApprovalSheet(model: model)
+            case .personApproval(let model):
+                PersonApprovalSheet(model: model)
             }
         }
         .environment(scene)
@@ -207,8 +209,10 @@ struct RootView: View {
                 case .pairing: return pairing.map(WindowSheetItem.pairing)
                 case .trustReview: return scene.trustReview.map(WindowSheetItem.trustReview)
                 case .addHost: return .addHost
-                // Last: never over another sheet (it waits behind them, kept by `SceneSideEffects`).
-                case nil: return approvalItem
+                // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`); a person approval
+                // and a site approval are never both chosen (a presented one keeps the other waiting; a tie goes to
+                // the person approval).
+                case nil: return personApprovalItem ?? approvalItem
                 }
             },
             set: { item in
@@ -231,6 +235,19 @@ struct RootView: View {
             BrowserApprovalSheetModel(
                 request: request, sessionName: store.session(request.sessionID)?.name ?? String(localized: "This session")
             ) { id, answer in try await store.answerBrowserApproval(id, answer) }
+        })
+    }
+
+    /// The person approval this window presents, if it is still pending on the host the window shows (#492).
+    private var personApprovalItem: WindowSheetItem? {
+        guard let id = scene.personApprovalID,
+              let request = host.store.pendingPersonApprovals.first(where: { $0.id == id }) else { return nil }
+        let store = host.store
+        let hostName = host.ref == .local ? nil : app.hosts.connection(for: host.ref)?.name
+        return .personApproval(scene.personApprovalModel(for: request) {
+            PersonApprovalSheetModel(request: request, hostName: hostName) { id, allow in
+                try await store.answerPersonApproval(id, allow: allow)
+            }
         })
     }
 
@@ -343,6 +360,7 @@ private struct SceneSideEffects: View {
                 Task { await host.trust.refreshAll() }
                 app.refreshLaunchState()
                 consumePendingSelection()
+                consumePendingHostSelection()
                 consumeAddHostRequest()
                 consumePendingInvitation()
                 consumeProviderLoss()
@@ -351,6 +369,7 @@ private struct SceneSideEffects: View {
                 if appearsActive { app.mainWindowHost = selected }
             }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
+            .onChange(of: app.pendingHostSelection, initial: true) { consumePendingHostSelection() }
             .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }
             .onChange(of: app.pendingInvitation, initial: true) { consumePendingInvitation() }
             .onChange(of: scene.hasOtherPresentation) {
@@ -371,6 +390,13 @@ private struct SceneSideEffects: View {
             .onChange(of: approvalChoice, initial: true) { _, id in
                 if scene.browserApprovalID != id { scene.browserApprovalID = id }
             }
+            // The oldest pending person approval of the shown host, in the active window once nothing else is up (#492).
+            .onChange(of: personApprovalChoice, initial: true) { _, id in
+                if scene.personApprovalID != id { scene.personApprovalID = id }
+            }
+            .onChange(of: personApprovalReport, initial: true) { _, report in
+                app.personApprovalWindowChanged(scene.id, report)
+            }
             .onChange(of: pairingReport, initial: true) { _, report in
                 app.pairingWindowChanged(scene.id, active: report.active, canPresent: report.canPresent)
             }
@@ -378,6 +404,7 @@ private struct SceneSideEffects: View {
                 if !app.isTerminating, let id = scene.windowID { app.windows.remove(id) }
                 app.setViewing(scene.id, nil)
                 app.pairingWindowClosed(scene.id)
+                app.personApprovalWindowClosed(scene.id)
             }
     }
 
@@ -394,8 +421,33 @@ private struct SceneSideEffects: View {
     private var approvalChoice: String? {
         BrowserApprovalPresentation.choose(
             pending: host.store.pendingBrowserApprovals, current: scene.browserApprovalID, viewing: viewed?.session,
-            eligible: scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) == nil && !scene.hasOtherPresentation
+            // Computed in the same pass as the person choice, which wins: the two are never both chosen.
+            eligible: nothingModalUp && personApprovalChoice == nil
         )
+    }
+
+    /// No pairing prompt, trust review, Add Host, alert or dialog (a presented person approval counts) up in this window.
+    private var nothingModalUp: Bool {
+        scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) == nil && !scene.hasOtherPresentation
+    }
+
+    /// Whether this window may take a new person approval now: nothing modal up and no site approval presented.
+    private var personApprovalEligible: Bool { nothingModalUp && scene.browserApprovalID == nil }
+
+    /// The person approval this window should present (`PersonApprovalPresentation`): only from a connected host (a
+    /// disconnected host's list is stale until the next Welcome replays it), never one another window presents.
+    private var personApprovalChoice: String? {
+        let connected = if case .connected = host.store.connection { true } else { false }
+        return PersonApprovalPresentation.choose(
+            pending: connected ? host.store.pendingPersonApprovals : [], current: scene.personApprovalID,
+            active: appearsActive, eligible: personApprovalEligible, elsewhere: app.personApprovalsPresented(besides: scene.id)
+        )
+    }
+
+    /// What `AppModel` needs to decide which person approvals need a notification (`PersonApprovalNotices`).
+    private var personApprovalReport: PersonApprovalWindow {
+        PersonApprovalWindow(
+            host: host.ref, active: appearsActive, eligible: personApprovalEligible, presenting: scene.personApprovalID)
     }
 
     /// Whether this window is the active one and can present the pairing prompt (`SceneModel.canPresentPairing`).
@@ -418,6 +470,12 @@ private struct SceneSideEffects: View {
     private func consumePendingSelection() {
         guard appearsActive, let target = app.takePendingSelection() else { return }
         scene.show(target)
+    }
+
+    /// A person approval notification's host (#492): the active window shows it, then presents its approval.
+    private func consumePendingHostSelection() {
+        guard appearsActive, let ref = app.takePendingHostSelection() else { return }
+        scene.selectHost(ref)
     }
 
     /// The next provider loss, in the active window with nothing else up (#235).
@@ -468,6 +526,7 @@ private enum WindowSheetItem: Identifiable {
     case trustReview(SceneModel.TrustReview)
     case addHost
     case browserApproval(BrowserApprovalSheetModel)
+    case personApproval(PersonApprovalSheetModel)
 
     var id: String {
         switch self {
@@ -475,6 +534,7 @@ private enum WindowSheetItem: Identifiable {
         case .trustReview(let review): "trust-\(review.id.description)"
         case .addHost: "add-host"
         case .browserApproval(let model): "browser-approval-\(model.request.id)"
+        case .personApproval(let model): "person-approval-\(model.request.id)"
         }
     }
 }

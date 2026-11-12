@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import PercolatorProtocol
 import PercolatorClient
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -72,6 +73,48 @@ import Testing
     }
 
     @MainActor final class Counter { var value = 0 }
+
+    // MARK: Person approvals (#492)
+
+    @Test func clickingAPersonApprovalNotificationShowsItsHostOnce() throws {
+        let hosts = HostScopeFixtures.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: HostScopeFixtures.url("studio"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        let brought = Counter()
+        model.bringForward = { brought.value += 1 }
+        model.showPersonApproval(host: remote.ref)
+        #expect(brought.value == 1)
+        #expect(model.pendingHostSelection == remote.ref)
+        #expect(model.takePendingHostSelection() == remote.ref)
+        #expect(model.takePendingHostSelection() == nil)
+    }
+
+    @Test func aPersonApprovalClickForAGoneHostOnlyBringsTheAppForward() async throws {
+        let hosts = HostScopeFixtures.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: HostScopeFixtures.url("studio"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        let brought = Counter()
+        model.bringForward = { brought.value += 1 }
+        model.showPersonApproval(host: .remote("h-gone"))
+        #expect(brought.value == 1)
+        #expect(model.takePendingHostSelection() == nil)
+        // Removed after the click, before a window took it: dropped.
+        model.showPersonApproval(host: remote.ref)
+        try await hosts.removeHost(remote.remote!.id)
+        #expect(model.takePendingHostSelection() == nil)
+    }
+
+    @Test func personApprovalWindowReportsAreKeptPerWindowUntilClosed() {
+        let model = AppModel()
+        let a = UUID(), b = UUID()
+        let report = PersonApprovalWindow(host: .local, active: true, eligible: true)
+        model.personApprovalWindowChanged(a, report)
+        model.personApprovalWindowChanged(b, PersonApprovalWindow(host: .local, active: false, eligible: false, presenting: "r"))
+        #expect(model.personApprovalWindows.count == 2)
+        #expect(model.personApprovalWindows[a] == report)
+        model.personApprovalWindowClosed(b)
+        #expect(Array(model.personApprovalWindows.keys) == [a])
+    }
 
     /// Two hosts reporting the same SessionID (HostIDs aren't unique across Macs): viewing it on one host reads only
     /// that host's session (removes only its delivered notification) and is in only that host's viewing set.

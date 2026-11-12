@@ -275,6 +275,24 @@ final class SceneModel {
         return model
     }
 
+    // MARK: Person approval (#492)
+
+    /// The pending person approval this window presents (`PersonApprovalPresentation`); set by the window's side effects.
+    var personApprovalID: String?
+
+    @ObservationIgnored private var personApprovalModels: [String: PersonApprovalSheetModel] = [:]
+
+    /// The sheet model of `request`, kept while it is presented (its arming clock survives the body re-running);
+    /// models of other requests are dropped.
+    func personApprovalModel(
+        for request: PersonApprovalRequest, make: () -> PersonApprovalSheetModel
+    ) -> PersonApprovalSheetModel {
+        if let model = personApprovalModels[request.id] { return model }
+        let model = make()
+        personApprovalModels = [request.id: model]
+        return model
+    }
+
     // MARK: Window-modal presentations
 
     /// What views hold themselves (an alert, a dialog, the folder panel), by key: `reportsPresentation`.
@@ -298,12 +316,13 @@ final class SceneModel {
         return nil
     }
 
-    /// Anything window-modal up besides the window's own sheet: an alert, a dialog, New Session, Fork, the folder panel.
+    /// Anything window-modal up besides the window's own sheet: an alert, a dialog, New Session, Fork, the folder panel,
+    /// a person approval (#492: invitations, alerts and the pairing prompt wait for it).
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
             || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
-            || forkingSession != nil || providerLoss != nil
+            || forkingSession != nil || providerLoss != nil || personApprovalID != nil
     }
 
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
@@ -370,6 +389,7 @@ final class SceneModel {
         confirmingAccountSwitch = nil
         dirtyArchive = nil
         trustReview = nil
+        personApprovalID = nil
         newSessionClosed()
         forkingSession = nil
         tintProject = nil

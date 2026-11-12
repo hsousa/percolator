@@ -46,6 +46,9 @@
 - `answerBrowserApproval(id, answer)` removes the row at once, restores it at its index on failure, except `notFound` (stays removed); never restores when `linkGeneration` changed or a `resolved` for the id arrived meanwhile (`answeringApprovals`/`resolvedWhileAnswering`).
 - `browserSiteGrantList(project:)` returns `persisted` (false = daemon keeps decisions for its run only: UI must say so); `browserSiteGrants`, `revokeBrowserSite`, `clearBrowserSiteData` plain requests. `.browserApproval` notification -> `SessionNotification.Kind.browserApproval` (`title` = site).
 
+## Person approvals (#492, ADR 0005; `DaemonStore+PersonApprovals.swift`)
+- `pendingPersonApprovals` = `person.approval` by id minus `.resolved`, applied before the seq guard (hello replay), reset by `adopt`: same rules as `pendingBrowserApprovals`. `answerPersonApproval(id, allow:)` = same remove/restore rules: both go through `answerPending` (`DaemonStore+PendingAnswers.swift`), own in-flight sets. `PendingRoutes.requestHost`/`takeHost` = host-only one-shot (a person approval click). No `NotificationKind`: clients notify from the list (PercolatorUI `PersonApprovalNotifier`).
+
 ## Browser media (#317; daemon side `docs/internals/browser-daemon.md`)
 - `BrowserMediaSession`: holds the topic from first join to `stop`; `tabGone` is NOT "tab closed" (`tab.dropped` sends it): caller checks the tab. `startTimeout` 5 s; second timeout in a row -> `.startTimedOut`. `stop()` waits for in-flight attaches (<= `attachWaitLimit` 5 s) before ONE detach (daemon runs requests concurrently; a detach could overtake an attach); `BrowserMediaSuccession` stops an old session's late detach ending a newer session's attach.
 

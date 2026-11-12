@@ -13,6 +13,7 @@ final class FakeCenter: NotificationPosting, Sendable {
         var removedHosts: [HostRef] = []
         var removedIdentifiers: [[String]] = []
         var scanned: [HostSession] = []
+        var personApprovals: [PersonApprovalNotificationContent] = []
     }
 
     private let state = Mutex(State())
@@ -22,6 +23,7 @@ final class FakeCenter: NotificationPosting, Sendable {
     var removedPairings: [String] { state.withLock { $0.removedPairings } }
     var removedHosts: [HostRef] { state.withLock { $0.removedHosts } }
     var removedIdentifiers: [[String]] { state.withLock { $0.removedIdentifiers } }
+    var personApprovals: [PersonApprovalNotificationContent] { state.withLock { $0.personApprovals } }
     /// Sessions whose delivered list was scanned for terminal notifications (the fetch the read path must avoid).
     var scanned: [HostSession] { state.withLock { $0.scanned } }
 
@@ -36,4 +38,7 @@ final class FakeCenter: NotificationPosting, Sendable {
     func removeAllDelivered(host: HostRef) async { state.withLock { $0.removedHosts.append(host) } }
     func postPairing(_ content: PairingNotificationContent) async { state.withLock { $0.pairings.append(content) } }
     func removePairing(id: String) async { state.withLock { $0.removedPairings.append(id) } }
+    func postPersonApproval(_ content: PersonApprovalNotificationContent) async {
+        state.withLock { $0.personApprovals.append(content) }
+    }
 }

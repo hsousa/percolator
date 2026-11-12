@@ -18,6 +18,8 @@ public protocol NotificationPosting: Sendable {
     /// One notification per pairing request; clicking it shows the pairing prompt.
     func postPairing(_ content: PairingNotificationContent) async
     func removePairing(id: String) async
+    /// One notification per person approval (#492); removed by identifier (`removeDelivered(identifiers:)`).
+    func postPersonApproval(_ content: PersonApprovalNotificationContent) async
 }
 
 /// Used under UI tests and hosted unit tests: no permission prompts, nothing posted.
@@ -30,4 +32,5 @@ public struct NullNotificationCenter: NotificationPosting {
     public func removeAllDelivered(host: HostRef) async {}
     public func postPairing(_ content: PairingNotificationContent) async {}
     public func removePairing(id: String) async {}
+    public func postPersonApproval(_ content: PersonApprovalNotificationContent) async {}
 }

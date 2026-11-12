@@ -64,6 +64,9 @@ final class TestDaemon: @unchecked Sendable {
     /// Whether the daemon computes `Session.git` (`PERCOLATOR_GIT_STATUS`, DEBUG daemons only). Off unless a suite shows
     /// git summaries: every other suite's daemon then starts no FSEvents watcher or `git status` per session.
     let gitStatus: Bool
+    /// Whether the person-only gate is on without a rendezvous (`PERCOLATOR_PERSON_GATE`, DEBUG daemons only, #492): no
+    /// local client is the person, a paired device (the app adding this daemon as a remote host) is.
+    private(set) var personGate = false
     /// Extra provider ids the daemon registers (`PERCOLATOR_TEST_PROVIDERS`, DEBUG daemons only): each is Claude under
     /// another id (`TestAliasProvider`, "Codex"-shaped capabilities), launched through the same stub `claude`.
     let extraProviders: [String]
@@ -249,6 +252,13 @@ final class TestDaemon: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
     }
 
+    /// Starts the daemon again (after `kill`) with the person-only gate on (`personGate`); pair before this (pairing
+    /// approval is itself person-only).
+    func startWithPersonGate() async throws {
+        personGate = true
+        try await start()
+    }
+
     /// Starts the daemon (again, after `kill`) and waits until it accepts a connection.
     func start() async throws {
         if let process, process.isRunning { throw HarnessError.alreadyStarted }
@@ -278,6 +288,7 @@ final class TestDaemon: @unchecked Sendable {
         ]
         if !extraProviders.isEmpty { process.environment?["PERCOLATOR_TEST_PROVIDERS"] = extraProviders.joined(separator: ",") }
         if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
+        if personGate { process.environment?["PERCOLATOR_PERSON_GATE"] = "1" }
         if let fakeSimulator {
             process.environment?["PERCOLATOR_SIMCTL"] = fakeSimulator.simctl.path
             process.environment?["PERCOLATOR_SIM_WORKER"] = fakeSimulator.worker.path

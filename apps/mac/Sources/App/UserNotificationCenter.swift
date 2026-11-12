@@ -6,21 +6,24 @@ import PercolatorUI
 import UserNotifications
 
 /// The real notification centre, shared by every host's controller. Clicking a notification asks the app to show its
-/// host and session, or a pairing's prompt (`NotificationClick`).
+/// host and session, a pairing's prompt, or a host with a pending person approval (`NotificationClick`).
 final class UserNotificationCenter: NSObject, @unchecked Sendable {
     private let center = UNUserNotificationCenter.current()
     private let log = Logger(subsystem: "com.butitworks.percolator", category: "notifications")
     private let onOpen: @MainActor @Sendable (HostRef, SessionID) -> Void
     private let onOpenPairing: @MainActor @Sendable (String) -> Void
+    private let onOpenPersonApproval: @MainActor @Sendable (HostRef) -> Void
     private let onRespond: @MainActor @Sendable (HostRef, SessionID, AgentID, String, Bool) async -> Void
 
     init(
         onOpen: @escaping @MainActor @Sendable (HostRef, SessionID) -> Void,
         onOpenPairing: @escaping @MainActor @Sendable (String) -> Void,
+        onOpenPersonApproval: @escaping @MainActor @Sendable (HostRef) -> Void,
         onRespond: @escaping @MainActor @Sendable (HostRef, SessionID, AgentID, String, Bool) async -> Void
     ) {
         self.onOpen = onOpen
         self.onOpenPairing = onOpenPairing
+        self.onOpenPersonApproval = onOpenPersonApproval
         self.onRespond = onRespond
         super.init()
         center.delegate = self
@@ -119,6 +122,20 @@ extension UserNotificationCenter: NotificationPosting {
         }
     }
 
+    func postPersonApproval(_ content: PersonApprovalNotificationContent) async {
+        let body = UNMutableNotificationContent()
+        body.title = content.title
+        body.subtitle = content.subtitle
+        body.body = content.body
+        body.userInfo = content.userInfo
+        do {
+            try await center.add(UNNotificationRequest(identifier: content.identifier, content: body, trigger: nil))
+            log.notice("posted \(content.identifier)")
+        } catch {
+            log.error("person approval post failed: \(error)")
+        }
+    }
+
     func removePairing(id: String) async {
         let identifier = PairingNotificationContent.identifier(for: id)
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
@@ -138,6 +155,7 @@ extension UserNotificationCenter: UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         switch NotificationAction(userInfo: info, actionIdentifier: response.actionIdentifier) {
         case .open(.pairing(let id)): await onOpenPairing(id)
+        case .open(.personApproval(let host)): await onOpenPersonApproval(host)
         case .open(.session(let target)): await onOpen(target.host, target.session)
         case .respond(let host, let session, let agent, let request, let allow):
             await onRespond(host, session, agent, request, allow)

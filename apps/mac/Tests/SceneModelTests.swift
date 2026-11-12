@@ -270,6 +270,18 @@ import Testing
         #expect(!model.hasOtherPresentation)
     }
 
+    /// A presented person approval (#492) keeps invitations, provider-loss alerts and the pairing prompt waiting, and goes
+    /// with a host switch.
+    @Test func aPresentedPersonApprovalIsWindowModalAndGoesWithTheHost() {
+        let model = SceneModel()
+        model.personApprovalID = "r1"
+        #expect(model.hasOtherPresentation)
+        #expect(!model.canPresentPairing(showingPairing: false))
+        model.selectHost(.remote("h-studio"))
+        #expect(model.personApprovalID == nil)
+        #expect(!model.hasOtherPresentation)
+    }
+
     @Test func quickSwitchChangesOnlyWhenTheItemsDo() {
         let model = SceneModel()
         let item = SidebarModel.QuickSwitchItem(id: Self.session.id, name: "main")

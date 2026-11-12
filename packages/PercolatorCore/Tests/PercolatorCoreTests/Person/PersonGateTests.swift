@@ -362,6 +362,30 @@ import PercolatorClient
         await daemon.stop()
     }
 
+    /// The UI-test switch (#492) turns on the same gate: a host setting from a stranger reaches the person, who denies it.
+    @Test func theDebugSwitchAsksThePersonForAHostSetting() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        try await daemon.start()
+        #expect(await daemon.enforcePersonGateIfRequested(environment: ["PERCOLATOR_PERSON_GATE": "1"]))
+        let ticket = daemon.personTickets.issue()
+        let (person, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .mac, personTicket: ticket)
+        let (stranger, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        async let asked = stranger.request(.hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(true))))
+        let request = try #require(await PersonGateTests.nextApproval(person))
+        #expect(request.summary == "Change the host setting xcslot.shims")
+        #expect(try await person.request(.personApprovalAnswer(PersonApprovalAnswerParams(id: request.id, allow: false))) == .accepted)
+        #expect(PersonGateTests.failure(try await asked) == .personDenied)
+        await stranger.close()
+        await person.close()
+        await daemon.stop()
+    }
+
     /// The real resolver (#500): the asker's peer pid, read at accept, is placed among the session roots (here the
     /// test process stands in for a terminal's shell), so the approval names that terminal and notes who typed there.
     @Test func aRealDaemonNamesTheAskersTerminalAndWhoTypedThere() async throws {

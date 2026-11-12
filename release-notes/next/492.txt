@@ -1,0 +1,1 @@
+NEW mac: When another program on your Mac asks Percolator for a sensitive change (pairing, remote access, trust, permission modes, host settings), Percolator asks you first with Allow Once / Deny, or a notification when it's in the background. (#492)

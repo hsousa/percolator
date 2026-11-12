@@ -120,6 +120,23 @@ import Testing
         await daemon.stop()
     }
 
+    /// The UI-test switch (#492): only `PERCOLATOR_PERSON_GATE=1` turns the gate on without a rendezvous.
+    @Test func theDebugSwitchTurnsTheGateOnOnlyWhenAskedFor() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        #expect(await !daemon.enforcePersonGateIfRequested(environment: [:]))
+        #expect(await !daemon.enforcePersonGateIfRequested(environment: ["PERCOLATOR_PERSON_GATE": "0"]))
+        #expect(await !daemon.persons.isEnforcing)
+        #expect(await daemon.enforcePersonGateIfRequested(environment: ["PERCOLATOR_PERSON_GATE": "1"]))
+        #expect(await daemon.persons.isEnforcing)
+        await daemon.stop()
+    }
+
     @Test func theRunningTestBinaryHasNoTeam() throws {
         // `swift test` builds linker-signed (ad hoc) binaries: the case the cdhash pin exists for.
         let own = try PersonRequirement.ownSignature()

@@ -30,6 +30,21 @@ public final class PendingRoutes {
         return selection
     }
 
+    /// A host to show with no particular session (a person approval notification, #492): its window then presents the
+    /// host's pending approval. A later request replaces an earlier one not yet taken.
+    public private(set) var hostSelection: HostRef?
+
+    public func requestHost(_ host: HostRef) {
+        hostSelection = host
+    }
+
+    /// One-shot. A host `isKnown` rejects (removed meanwhile) is dropped.
+    public func takeHost(isKnown: (HostRef) -> Bool) -> HostRef? {
+        defer { hostSelection = nil }
+        guard let hostSelection, isKnown(hostSelection) else { return nil }
+        return hostSelection
+    }
+
     /// Holds `text` until a window (or Add Host in Settings) takes it, or its lifetime ends; a newer link replaces it
     /// and restarts the lifetime.
     public func offerInvitation(_ text: String) {

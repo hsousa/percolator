@@ -22,6 +22,22 @@ import Testing
         #expect(routes.takeSelection { _ in true } == other)
     }
 
+    @Test func aRequestedHostIsTakenOnceAndANewerOneReplacesIt() {
+        let routes = PendingRoutes()
+        routes.requestHost(.remote("a"))
+        routes.requestHost(.remote("b"))
+        #expect(routes.hostSelection == .remote("b"))
+        #expect(routes.takeHost { _ in true } == .remote("b"))
+        #expect(routes.takeHost { _ in true } == nil)
+    }
+
+    @Test func aHostThatIsGoneIsDroppedNotKept() {
+        let routes = PendingRoutes()
+        routes.requestHost(.remote("gone"))
+        #expect(routes.takeHost { $0 == .local } == nil)
+        #expect(routes.hostSelection == nil)
+    }
+
     @Test func aSelectionForAnUnknownHostIsDroppedNotKept() {
         let routes = PendingRoutes()
         routes.requestSelection(HostSession(host: .remote("h-gone"), session: Self.id))

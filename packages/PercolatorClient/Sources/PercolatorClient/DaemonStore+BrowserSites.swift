@@ -20,29 +20,8 @@ extension DaemonStore {
     /// the request ended meanwhile (`resolved` arrived) or the link changed (`adopt` reset the list and the new link's
     /// replay decided what is still pending).
     public func answerBrowserApproval(_ id: String, _ answer: BrowserApprovalAnswer) async throws {
-        let index = pendingBrowserApprovals.firstIndex { $0.id == id }
-        let removed = index.map { pendingBrowserApprovals.remove(at: $0) }
-        let generation = linkGeneration
-        if removed != nil {
-            answeringApprovals.insert(id)
-            resolvedWhileAnswering.remove(id)
-        }
-        defer {
-            if removed != nil {
-                answeringApprovals.remove(id)
-                resolvedWhileAnswering.remove(id)
-            }
-        }
-        do {
-            guard case .accepted = try await send(.browserSitesAnswer(BrowserSitesAnswerParams(requestID: id, answer: answer))) else {
-                throw ClientError.unexpectedResponse
-            }
-        } catch {
-            if let removed, Self.keepsRow(after: error), generation == linkGeneration, !resolvedWhileAnswering.contains(id),
-               !pendingBrowserApprovals.contains(where: { $0.id == id }) {
-                pendingBrowserApprovals.insert(removed, at: min(index ?? 0, pendingBrowserApprovals.count))
-            }
-            throw error
+        try await answerPending(id, in: \.pendingBrowserApprovals, answering: \.answeringApprovals, resolved: \.resolvedWhileAnswering) {
+            try await send(.browserSitesAnswer(BrowserSitesAnswerParams(requestID: id, answer: answer)))
         }
     }
 
@@ -71,10 +50,5 @@ extension DaemonStore {
         guard case .accepted = try await send(.browserSitesClear(BrowserSitesClearParams(project: project, site: site))) else {
             throw ClientError.unexpectedResponse
         }
-    }
-
-    /// Whether a failed answer leaves the request pending: not when the daemon no longer knows it.
-    private static func keepsRow(after error: any Error) -> Bool {
-        (error as? ProtocolError)?.code != .notFound
     }
 }

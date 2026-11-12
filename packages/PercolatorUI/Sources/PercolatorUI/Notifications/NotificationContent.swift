@@ -226,16 +226,24 @@ public enum NotificationClick: Equatable, Sendable {
     case session(HostSession)
     /// Show this (This Mac's) pairing request's prompt.
     case pairing(String)
+    /// Show this host, whose window then presents its pending person approval (#492).
+    case personApproval(HostRef)
 
     public static let hostKey = "host"
     public static let sessionKey = "session"
     public static let pairingKey = "pairing"
+    public static let personApprovalKey = "personApproval"
 
     /// nil for anything that isn't ours. A session notification without a readable host (delivered by a build from
     /// before remote hosts) is This Mac's: only This Mac posted then.
     public init?(userInfo: [AnyHashable: Any]) {
         if let pairing = userInfo[Self.pairingKey] as? String {
             self = .pairing(pairing)
+            return
+        }
+        if userInfo[Self.personApprovalKey] is String {
+            guard let host = (userInfo[Self.hostKey] as? String).flatMap(HostRef.init(rawValue:)) else { return nil }
+            self = .personApproval(host)
             return
         }
         guard let raw = userInfo[Self.sessionKey] as? String, let session = SessionID(string: raw) else { return nil }

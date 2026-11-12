@@ -99,6 +99,10 @@ final class AppModel {
     private(set) var pairingModel: PairingPromptModel?
     /// Posts This Mac's pairing requests while the person can't see their prompt.
     let pairingNotifier = PairingNotifier()
+    /// Every window's person approval report (#492), by window.
+    private(set) var personApprovalWindows: [UUID: PersonApprovalWindow] = [:]
+    /// Posts every host's person approvals the person can't see (`PersonApprovalNotices`).
+    let personApprovalNotifier = PersonApprovalNotifier()
     /// Whether the app is active (tests replace it).
     @ObservationIgnored var isAppActive: @MainActor () -> Bool = { NSApp.isActive }
     /// Brings the app and a window forward after a notification click; nil: `bringWindowToFront` (tests replace it).
@@ -171,6 +175,7 @@ final class AppModel {
             let center = UserNotificationCenter(
                 onOpen: { [weak self] host, id in self?.showSession(host: host, session: id) },
                 onOpenPairing: { [weak self] id in self?.showPairingPrompt(id) },
+                onOpenPersonApproval: { [weak self] host in self?.showPersonApproval(host: host) },
                 onRespond: { [weak self] host, session, _, request, allow in
                     await self?.answerApproval(host: host, session: session, request: request, allow: allow)
                 }
@@ -178,12 +183,14 @@ final class AppModel {
             systemNotifications = center
             local.notifications.useCenter(center)
             pairingNotifier.useCenter(center)
+            personApprovalNotifier.useCenter(center)
             followNotificationPermission(center)
         }
         followProviders(of: local)
         reconcileScopes()
         followHosts()
         followPairing()
+        followPersonApprovals()
         followDockBadge()
         followStartFailure()
         terminationObserver = NotificationCenter.default.addObserver(
@@ -457,6 +464,65 @@ final class AppModel {
     func reopenPairing(_ id: String) { pairingState.reopen(id) }
     /// The prompt saw its request expire while This Mac was disconnected: hidden for good.
     func pairingLapsed(_ id: String) { pairingState.lapse(id) }
+
+    // MARK: Person approvals (#492, every host)
+
+    /// A window reported what it shows and presents for person approvals.
+    func personApprovalWindowChanged(_ window: UUID, _ report: PersonApprovalWindow) {
+        if personApprovalWindows[window] != report { personApprovalWindows[window] = report }
+    }
+
+    func personApprovalWindowClosed(_ window: UUID) { personApprovalWindows[window] = nil }
+
+    /// The person approvals windows other than `window` present: never presented twice.
+    func personApprovalsPresented(besides window: UUID) -> Set<String> {
+        Set(personApprovalWindows.compactMap { $0.key == window ? nil : $0.value.presenting })
+    }
+
+    /// A person approval notification was clicked: the active window shows its host, whose pending approval it then
+    /// presents. A host that is gone only brings the app forward.
+    func showPersonApproval(host: HostRef) {
+        if scope(for: host) != nil { routes.requestHost(host) }
+        bringAppForward()
+    }
+
+    var pendingHostSelection: HostRef? { routes.hostSelection }
+
+    /// One-shot: the first active window to take it shows the host (dropped once the host is gone).
+    func takePendingHostSelection() -> HostRef? { routes.takeHost { scope(for: $0) != nil } }
+
+    /// Every connected host's pending person approvals, by host. A disconnected host's list is stale until its next
+    /// Welcome (which replays what is still pending), so it counts as none.
+    var pendingPersonApprovals: [HostRef: [PersonApprovalRequest]] {
+        var pending: [HostRef: [PersonApprovalRequest]] = [:]
+        for scope in scopes {
+            let store = scope.store
+            guard case .connected = store.connection, !store.pendingPersonApprovals.isEmpty else { continue }
+            pending[scope.ref] = store.pendingPersonApprovals
+        }
+        return pending
+    }
+
+    /// Keeps the person approval notifications in step with every host's pending list and what windows show, for the
+    /// app's lifetime.
+    private func followPersonApprovals() {
+        Task { [weak self] in
+            let states = Observations { [weak self] in
+                self.map { ($0.pendingPersonApprovals, $0.personApprovalWindows, $0.remoteHostNames) }
+            }
+            for await state in states {
+                guard let self, let (pending, windows, names) = state else { return }
+                let visible = PersonApprovalNotices.visibleHosts(
+                    windows: windows.values, appActive: isAppActive(), pending: pending)
+                await personApprovalNotifier.update(pending: pending, hostNames: names, visible: visible)
+            }
+        }
+    }
+
+    /// Remote hosts' names, by host.
+    private var remoteHostNames: [HostRef: String] {
+        Dictionary(hosts.remotes.map { ($0.ref, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
 
     /// Asks for permission once at launch, then re-reads it whenever the app becomes active (the person may have
     /// turned notifications on or off in System Settings): `notificationSettings` follows, and with it every host's

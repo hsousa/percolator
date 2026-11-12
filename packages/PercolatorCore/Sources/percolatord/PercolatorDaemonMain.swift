@@ -77,6 +77,10 @@ struct PercolatorDaemonMain {
                     FileHandle.standardError.write(Data("percolatord: no person rendezvous on \(service): \(error)\n".utf8))
                 }
             }
+            #if DEBUG
+            // UI tests only (`TestDaemon(personGate:)`): the gate without a rendezvous.
+            await daemon.enforcePersonGateIfRequested()
+            #endif
             // After the socket listens, so the helper's first connect finds it.
             await menuBar?.start()
             FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))

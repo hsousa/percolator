@@ -35,7 +35,7 @@ enum HostPeer {
     }
 
     /// The pid of the process on the other end of the connected Unix socket `fd`.
-    private static func peerPID(_ fd: Int32) -> pid_t? {
+    static func peerPID(_ fd: Int32) -> pid_t? {
         var pid: pid_t = 0
         var length = socklen_t(MemoryLayout<pid_t>.size)
         guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0, length == socklen_t(MemoryLayout<pid_t>.size), pid > 0 else {

@@ -17,8 +17,8 @@ actor PersonConnections {
         var approvals: PersonApprovals
         /// A device is paired (it can be asked, connected or not).
         var paired: @Sendable () async -> Bool
-        /// The typing provenance note for an asking connection (#491).
-        var provenance: (@Sendable (UUID) async -> String?)?
+        /// Where an asking connection's process runs (#500) and who last typed there (#491).
+        var asker: (@Sendable (UUID) async -> PersonAsker)?
     }
 
     private let verifier: any PersonVerifier
@@ -30,13 +30,13 @@ actor PersonConnections {
     }
 
     /// Turns the person-only gate on: from now on unverified local clients ask the person through `approvals`. An approval
-    /// carries `provenance`'s note for its asker (#491, `TerminalTypists.note`).
+    /// carries `asker`'s origin and typing provenance for its connection (nil: `PersonOrigin.unknownLocal`, no note).
     func enforce(
         approvals: PersonApprovals, paired: @escaping @Sendable () async -> Bool,
-        provenance: (@Sendable (UUID) async -> String?)? = nil
+        asker: (@Sendable (UUID) async -> PersonAsker)? = nil
     ) {
         guard gate == nil else { return }
-        gate = Gate(approvals: approvals, paired: paired, provenance: provenance)
+        gate = Gate(approvals: approvals, paired: paired, asker: asker)
     }
 
     var isEnforcing: Bool { gate != nil }
@@ -114,8 +114,8 @@ actor PersonConnections {
     }
 
     private func ask(_ gate: Gate, summary: String, connection: UUID) async -> Admission {
-        let provenance = await gate.provenance?(connection)
-        let outcome = await gate.approvals.ask(summary: summary, origin: PersonOrigin.unknownLocal, provenance: provenance, asker: connection)
+        let asker = await gate.asker?(connection) ?? PersonAsker(origin: PersonOrigin.unknownLocal)
+        let outcome = await gate.approvals.ask(summary: summary, origin: asker.origin, provenance: asker.provenance, asker: connection)
         Self.logger.notice("person approval for connection \(connection.uuidString, privacy: .public): \(String(describing: outcome), privacy: .public)")
         let message: String
         switch outcome {
@@ -129,8 +129,8 @@ actor PersonConnections {
     }
 }
 
-/// Where a person approval came from, as its prompt says (display only, never a trust input). The peer's pid isn't known
-/// yet (the local socket is an `NWConnection`), so every unverified local client reads the same.
-enum PersonOrigin {
-    static let unknownLocal = "from a program on this Mac, outside the Percolator app"
+/// What an approval says about who asked: `origin` (`PersonOrigin.text`) and the typing provenance note (#491).
+struct PersonAsker: Equatable, Sendable {
+    var origin: String
+    var provenance: String?
 }

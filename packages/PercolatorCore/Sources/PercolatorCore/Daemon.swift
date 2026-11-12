@@ -134,7 +134,8 @@ public final class Daemon: Sendable {
     /// Live local connections verified as the person.
     let persons: PersonConnections
     private let personRendezvous = Mutex<PersonRendezvous?>(nil)
-    private let server: DaemonServer
+    /// Internal for the person gate (`peer(of:)`, #500).
+    let server: DaemonServer
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "daemon")
     private let instanceLock: SingleInstanceLock
     private let registry: ProcessGroupRegistry
@@ -457,12 +458,17 @@ public final class Daemon: Sendable {
         await browser.setApprovals(approvals, grants: grants)
     }
 
-    /// Port discovery (#257) over every session's process roots: its terminals' and agents' live processes.
+    /// Port discovery (#257) over every session's process roots.
     private static func makePorts(agents: AgentSupervisor, terminals: TerminalSupervisor) -> PortDiscovery {
-        PortDiscovery(runner: ProcessRunner(), roots: {
-            // Terminal roots first: a pid listed twice goes to the first root (`PortAttribution`).
+        PortDiscovery(runner: ProcessRunner(), roots: sessionRoots(agents: agents, terminals: terminals))
+    }
+
+    /// Every session's process roots: its terminals' and agents' live processes (ports #257, person approvals #500).
+    static func sessionRoots(agents: AgentSupervisor, terminals: TerminalSupervisor) -> @Sendable () async -> [SessionID: [SessionRoot]] {
+        {
+            // Terminal roots first: a pid listed twice goes to the first root (`SessionRootOwners`).
             await terminals.processesBySession().merging(agents.processesBySession(), uniquingKeysWith: +)
-        })
+        }
     }
 
     /// Host notifications (#177), seeded from the store's sessions and the hub seq they reflect (`welcomeState`), and the

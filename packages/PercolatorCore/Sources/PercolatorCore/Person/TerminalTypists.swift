@@ -69,14 +69,6 @@ final class TerminalTypists: Sendable {
         }
     }
 
-    /// The gate's provenance for an asking connection: the note for the terminal `origin` places it in, if any.
-    func note(origin: @escaping @Sendable (UUID) async -> TerminalID?) -> @Sendable (UUID) async -> String? {
-        { [self] connection in
-            guard let terminal = await origin(connection) else { return nil }
-            return provenance(for: terminal)
-        }
-    }
-
     /// The terminal is gone (closed, archived) or runs a new shell (restarted).
     func forget(_ id: TerminalID) {
         _ = records.withLock { $0.removeValue(forKey: id) }

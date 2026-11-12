@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Network
 import PercolatorProtocol
 import Synchronization
 
@@ -23,11 +22,11 @@ extension StateStore: SessionResolving {
     func sessionID(forBrowserTab tab: BrowserTabID) async -> SessionID? { session(containingBrowserTab: tab)?.id }
 }
 
-/// Listens on the daemon's Unix socket and serves each connection:
+/// Listens on the daemon's Unix socket (`LocalSocketListener`, peer pid per connection) and serves each connection:
 /// requests → `RequestHandler`; after `welcome`, every hub event is pushed.
 public final class DaemonServer: @unchecked Sendable {
-    /// At the cap the loop stops reading frames, but NWConnection keeps receiving into FramedConnection's
-    /// bounded buffer, so a client pipelining past ~maxInFlightRequests + frame capacity is disconnected
+    /// At the cap the loop stops reading frames, but the transport keeps receiving into its bounded frame buffer
+    /// (`SocketTransport`, `FramedConnection`), so a client pipelining past ~maxInFlightRequests + frame capacity is disconnected
     /// (receiveBufferOverflow) rather than slowed.
     static let maxInFlightRequests = 32
     /// How many replaced stream IDs per terminal still route input (see `serve`).
@@ -69,7 +68,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let beforeAdmission: (@Sendable (String) async -> Void)?
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
-    private var listener: NWListener?
+    private var listener: LocalSocketListener?
     private var stopped = false
     private struct Connection {
         let transport: any FrameTransport
@@ -77,6 +76,8 @@ public final class DaemonServer: @unchecked Sendable {
         let kind: ConnectionKind
         /// The paired device a remote connection was admitted as, once it is.
         var deviceID: String?
+        /// A local connection's peer process, read at accept (#500).
+        let peer: PeerProcess?
     }
     private var connections: [UUID: Connection] = [:]
 
@@ -123,34 +124,12 @@ public final class DaemonServer: @unchecked Sendable {
         // The daemon's instance lock is held, so any socket file left here is stale.
         guard !lock.withLock({ stopped }) else { throw CancellationError() }
         try? FileManager.default.removeItem(at: socketPath)
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .unix(path: socketPath.path)
-        let listener = try NWListener(using: parameters)
-        listener.newConnectionHandler = { [weak self] connection in
-            self?.accept(connection)
-        }
-        try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, any Error>) in
-            let once = ResumeOnce()
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    if once.claim() { ready.resume() }
-                case .waiting(let error), .failed(let error):
-                    if once.claim() { ready.resume(throwing: error) }
-                    listener.cancel()
-                case .cancelled:
-                    if once.claim() { ready.resume(throwing: CancellationError()) }
-                default:
-                    break
-                }
+        let listener = try LocalSocketListener(path: socketPath.path, queue: queue) { [weak self] fd, peer in
+            guard let self else {
+                close(fd)
+                return
             }
-            listener.start(queue: queue)
-        }
-        guard chmod(socketPath.path, 0o600) == 0 else {
-            let code = errno
-            listener.cancel()
-            try? FileManager.default.removeItem(at: socketPath)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EPERM)
+            adoptLocal(fd, peer: peer)
         }
         let late = lock.withLock { () -> Bool in
             if stopped { return true }
@@ -189,14 +168,20 @@ public final class DaemonServer: @unchecked Sendable {
         if listener != nil { try? FileManager.default.removeItem(at: socketPath) }
     }
 
-    private func accept(_ connection: NWConnection) {
-        adopt(FramedConnection(connection))
+    private func adoptLocal(_ fd: Int32, peer: PeerProcess?) {
+        adopt(SocketTransport(fd: fd), peer: peer)
+    }
+
+    /// The process on the far end of local connection `id`, read at accept (#500); nil for remote, adopted-in-test or
+    /// ended connections. Display only (`PersonOrigin`), never a trust input.
+    func peer(of id: UUID) -> PeerProcess? {
+        lock.withLock { connections[id]?.peer }
     }
 
     /// Serves any transport. If the server is already stopped the transport is cancelled and not served. A `.remote`
     /// transport goes through the gate first (limits, Noise handshake, paired-device check); without a `RemoteService`
     /// (or with remote access off) it is cancelled.
-    func adopt(_ transport: any FrameTransport, kind: ConnectionKind = .local) {
+    func adopt(_ transport: any FrameTransport, kind: ConnectionKind = .local, peer: PeerProcess? = nil) {
         let id = UUID()
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
@@ -221,7 +206,7 @@ public final class DaemonServer: @unchecked Sendable {
                 let deviceID = lock.withLock { connections.removeValue(forKey: id)?.deviceID }
                 if deviceID != nil { await remote?.connectionsChanged() }
             }
-            connections[id] = Connection(transport: transport, task: task, kind: kind)
+            connections[id] = Connection(transport: transport, task: task, kind: kind, peer: peer)
             return true
         }
         // A connection arriving after stop() would otherwise be served by a dead daemon.
@@ -264,6 +249,9 @@ public final class DaemonServer: @unchecked Sendable {
 
     /// Live connections, for tests.
     var connectionCount: Int { lock.withLock { connections.count } }
+
+    /// Live connections' peers, for tests.
+    func livePeers() -> [PeerProcess] { lock.withLock { connections.values.compactMap(\.peer) } }
 
     /// Feeds one terminal stream to the client: the replay as contiguous data frames, then live output, then the end
     /// notice. Always detaches. A transport failure drops the connection; a slow consumer only loses its own stream

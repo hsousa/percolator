@@ -56,7 +56,10 @@ import PercolatorClient
             approvals = PersonApprovals(publish: { _ = hub.publish($0) })
             let paired = Paired(paired)
             if enforcing {
-                await persons.enforce(approvals: approvals, paired: { paired.current }, provenance: typists?.note(origin: { _ in originTerminal }))
+                let asker: (@Sendable (UUID) async -> PersonAsker)? = typists.map { typists in
+                    { @Sendable _ in PersonAsker(origin: PersonOrigin.unknownLocal, provenance: originTerminal.flatMap(typists.provenance(for:))) }
+                }
+                await persons.enforce(approvals: approvals, paired: { paired.current }, asker: asker)
             }
             recorder = Recorder()
             server = DaemonServer(socketPath: socket, handler: recorder, hub: hub, toolTokens: toolTokens, persons: persons)
@@ -359,8 +362,9 @@ import PercolatorClient
         await daemon.stop()
     }
 
-    /// Provenance (#491) reads the daemon's own terminal typists for the request's origin terminal.
-    @Test func aRealDaemonNotesWhoTypedIntoTheOriginTerminal() async throws {
+    /// The real resolver (#500): the asker's peer pid, read at accept, is placed among the session roots (here the
+    /// test process stands in for a terminal's shell), so the approval names that terminal and notes who typed there.
+    @Test func aRealDaemonNamesTheAskersTerminalAndWhoTypedThere() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -369,14 +373,46 @@ import PercolatorClient
             ledger: ProcessGroupLedger(url: paths.processGroupsFile)
         )
         try await daemon.start()
-        let terminal = PersonGateTests.term
-        await daemon.enforcePersonGate(originTerminal: { _ in terminal })
+        let terminal = PersonOriginTests.terminal
+        let session = PersonOriginTests.stored(name: "snout", tab: "zsh")
+        let project = Project(id: session.projectID, name: "snout", path: temp.url.path, isGitRepository: false)
+        try await daemon.manager.store.addProject(at: project.path) { project }
+        try await daemon.manager.store.insert(session)
+        let roots: [SessionID: [SessionRoot]] = [session.id: [SessionRoot(pid: getpid(), source: .terminal(terminal))]]
+        await daemon.enforcePersonGate(roots: { roots })
         daemon.terminals.typists.typed(terminal, by: .unverifiedLocal)
         let (person, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .mac, personTicket: daemon.personTickets.issue())
         let (stranger, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .cli)
         async let asked = stranger.request(.pairingApprove(id: "nobody"))
         let request = try #require(await PersonGateTests.nextApproval(person))
+        #expect(request.origin == "from the shell in “snout” ▸ “zsh”")
         #expect(request.provenance == ", after typing from a program outside the Percolator app")
+        #expect(try await person.request(.personApprovalAnswer(PersonApprovalAnswerParams(id: request.id, allow: false))) == .accepted)
+        #expect(PersonGateTests.failure(try await asked) == .personDenied)
+        await stranger.close()
+        await person.close()
+        await daemon.stop()
+    }
+
+    /// Outside every session the asker is named by its executable and terminal (the live peer: this test process).
+    @Test func aRealDaemonNamesAProgramOutsidePercolator() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        try await daemon.start()
+        await daemon.enforcePersonGate()
+        let (person, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .mac, personTicket: daemon.personTickets.issue())
+        let (stranger, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .cli)
+        async let asked = stranger.request(.pairingApprove(id: "nobody"))
+        let request = try #require(await PersonGateTests.nextApproval(person))
+        let program = try #require(PeerProcess.program(of: getpid()))
+        #expect(request.origin == PersonOrigin.text(.program(program), session: nil))
+        #expect(request.origin != PersonOrigin.unknownLocal)
+        #expect(request.provenance == nil)
         #expect(try await person.request(.personApprovalAnswer(PersonApprovalAnswerParams(id: request.id, allow: false))) == .accepted)
         #expect(PersonGateTests.failure(try await asked) == .personDenied)
         await stranger.close()

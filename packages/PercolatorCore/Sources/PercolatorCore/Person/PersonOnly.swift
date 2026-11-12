@@ -21,7 +21,7 @@ public enum PersonOnly: Hashable, Sendable {
         case .agentSetSettings: .approvable(summary: "Change an agent's permission mode")
         case .projectUpdateSetting(let params) where params.key == .permissionMode:
             .approvable(summary: "Change a project's default permission mode")
-        case .hostSetSetting(let params): .approvable(summary: hostSettingSummary(params.key))
+        case .hostSetSetting(let params): .approvable(summary: hostSettingSummary(params.key, params.value))
         default: nil
         }
     }
@@ -50,17 +50,45 @@ public enum PersonOnly: Hashable, Sendable {
             || (old.invitationOnly && !new.invitationOnly)
     }
 
+    /// Names where remote access will listen: bind entries are validated IP literals (`RemoteConfigValidator`), never prose.
     static func remoteSummary(old: ResolvedRemote, new: ResolvedRemote) -> String {
-        if new.enabled && !old.enabled { return "Turn on remote access" }
-        if old.invitationOnly && !new.invitationOnly { return "Let devices without an invitation ask to pair" }
-        return "Change where remote access listens"
+        let opens = old.invitationOnly && !new.invitationOnly
+        // Entries not bound before first: the widening is never hidden in "and N more".
+        let added = new.bind.filter { !old.bind.contains($0) }
+        let place = "\(listing(added + new.bind.filter(old.bind.contains), max: 4)) port \(new.port)"
+        if new.enabled && !old.enabled {
+            return "Turn on remote access on \(place)" + (opens ? " and let devices without an invitation ask to pair" : "")
+        }
+        if opens { return "Let devices without an invitation ask to pair" }
+        return "Change where remote access listens to \(place)"
     }
 
-    /// The key only when it reads like one: a client picks it, the prompt must not show its prose.
-    static func hostSettingSummary(_ key: String) -> String {
+    /// The key only when it reads like one: a client picks it, the prompt must not show its prose. The value it is set
+    /// to, client-chosen text quoted (`quoted`).
+    static func hostSettingSummary(_ key: String, _ value: HostSettingValue) -> String {
         let plain = !key.isEmpty && key.utf8.count <= 64
             && key.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || ".-_".unicodeScalars.contains($0) }
-        return plain ? "Change the host setting \(key)" : "Change a host setting"
+        guard plain else { return "Change a host setting" }
+        let change: String = switch value {
+        case .bool(let on): "to \(on ? "on" : "off")"
+        case .int(let number): "to \(number)"
+        case .string(let text): "to \(quoted(text, or: "an empty value"))"
+        case .strings(let texts): texts.isEmpty ? "to nothing" : "to \(listing(texts.map { quoted($0, or: "an empty value") }, max: 3))"
+        case .unset: "back to its default"
+        }
+        return "Change the host setting \(key) \(change)"
+    }
+
+    /// The pending pairing's device and code when `id` names it; else the generic wording (the handler refuses it).
+    static func pairingSummary(id: String, pending: PairingInfo?) -> String {
+        guard let pending, pending.id == id else { return "Pair a new device with this Mac" }
+        return "Pair \(quoted(pending.deviceName ?? "", or: "a new device")) with this Mac (code \(pending.code))"
+    }
+
+    /// The first `max` items, comma-joined, then "and N more".
+    static func listing(_ items: [String], max: Int) -> String {
+        let shown = items.prefix(max).joined(separator: ", ")
+        return items.count > max ? "\(shown) and \(items.count - max) more" : shown
     }
 
     /// A name a client chose (project, session), cleaned and cut, in quotes.

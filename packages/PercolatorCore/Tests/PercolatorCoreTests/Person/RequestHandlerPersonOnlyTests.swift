@@ -98,13 +98,44 @@ import PercolatorProtocol
     @Test func remoteAccessWideningIsThePersons() async throws {
         let rig = try await Rig.make(remote: ResolvedRemote(enabled: false, bind: [], port: 7777, invitationOnly: true))
         let on = await rig.handler.personOnly(.remoteConfigure(RemoteConfigureParams(enabled: true, bind: ["127.0.0.1"])))
-        #expect(on == .approvable(summary: "Turn on remote access"))
+        #expect(on == .approvable(summary: "Turn on remote access on 127.0.0.1 port 7777"))
+        let moved = await rig.handler.personOnly(.remoteConfigure(RemoteConfigureParams(enabled: true, bind: ["127.0.0.1"], port: 8000)))
+        #expect(moved == .approvable(summary: "Turn on remote access on 127.0.0.1 port 8000"))
         #expect(await rig.handler.personOnly(.remoteConfigure(RemoteConfigureParams(enabled: false))) == nil)
         #expect(await rig.handler.personOnly(.remoteConfigure(RemoteConfigureParams(invitationOnly: true))) == nil)
         let open = await rig.handler.personOnly(.remoteConfigure(RemoteConfigureParams(invitationOnly: false)))
         #expect(open == .approvable(summary: "Let devices without an invitation ask to pair"))
         // Invalid params: the handler refuses them, nothing to ask.
         #expect(await rig.handler.personOnly(.remoteConfigure(RemoteConfigureParams(port: 0))) == nil)
+        await rig.teardown()
+    }
+
+    @Test func approvingAPairingNamesTheDeviceAndItsCode() async throws {
+        let rig = try await Rig.make()
+        let (info, _) = try await rig.remote.pairing.request(
+            deviceName: "Hugo's\u{202E} iPhone", key: Data(repeating: 1, count: 32), handshakeHash: Data(count: 32)
+        )
+        let name = PersonOnly.quoted(info.deviceName ?? "", or: "a new device")
+        #expect(name == "“Hugo's iPhone”")
+        #expect(await rig.handler.personOnly(.pairingApprove(id: info.id))
+            == .approvable(summary: "Pair \(name) with this Mac (code \(info.code))"))
+        // Another id: not the pending pairing, so nothing of it is shown.
+        #expect(await rig.handler.personOnly(.pairingApprove(id: "other")) == .approvable(summary: "Pair a new device with this Mac"))
+        await rig.teardown()
+    }
+
+    @Test func aNamelessPairingSaysANewDevice() async throws {
+        let rig = try await Rig.make()
+        let (info, _) = try await rig.remote.pairing.request(deviceName: nil, key: Data(repeating: 1, count: 32), handshakeHash: Data(count: 32))
+        #expect(await rig.handler.personOnly(.pairingApprove(id: info.id))
+            == .approvable(summary: "Pair a new device with this Mac (code \(info.code))"))
+        await rig.teardown()
+    }
+
+    @Test func aHostSettingSaysItsValue() async throws {
+        let rig = try await Rig.make()
+        let set = Request.hostSetSetting(HostSettingParams(key: HostSettingKey.binaryPath(.claude), value: .string("~/bin/claude")))
+        #expect(await rig.handler.personOnly(set) == .approvable(summary: "Change the host setting claude.binaryPath to “~/bin/claude”"))
         await rig.teardown()
     }
 

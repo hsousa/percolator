@@ -1,0 +1,1 @@
+NEW: Approval prompts now say the value being set, the pairing device and code, or the address and port. (#529)

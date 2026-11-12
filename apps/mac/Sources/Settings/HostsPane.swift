@@ -145,6 +145,10 @@ final class HostsPaneFlow {
 
     private(set) var confirmation: Confirmation?
     private(set) var errorMessage: String?
+    /// Where this Mac's per-host switches live (`FileQuarantineSetting`): a removed host's goes too.
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     func askRemove(_ connection: HostConnection) { confirmation = .remove(connection.ref, name: connection.name) }
     func askRetrust(_ connection: HostConnection) { confirmation = .retrust(connection.ref, name: connection.name) }
@@ -160,6 +164,7 @@ final class HostsPaneFlow {
             switch confirmation {
             case .remove(.remote(let id), _):
                 do { try await hosts.removeHost(id) } catch HostRegistryError.unknownHost {}
+                FileQuarantineSetting.forget(id, defaults: defaults)
             case .retrust(.remote(let id), _):
                 try await hosts.retrust(id)
             case .remove(.local, _), .retrust(.local, _):

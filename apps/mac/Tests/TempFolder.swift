@@ -44,6 +44,9 @@ final class TempFolder: Sendable {
 
     static func path(_ url: URL) -> String { url.path(percentEncoded: false) }
 
+    /// Whether `url` carries `com.apple.quarantine` (#536).
+    static func isQuarantined(_ url: URL) -> Bool { getxattr(path(url), "com.apple.quarantine", nil, 0, 0, 0) >= 0 }
+
     /// The physical path (`realpath`; the temp folder itself sits behind `/var` -> `/private/var`, which Foundation's
     /// `resolvingSymlinksInPath` strips back off).
     static func real(_ url: URL) -> String {

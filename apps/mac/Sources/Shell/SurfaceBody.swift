@@ -189,9 +189,10 @@ private struct AgentTab: View {
         let previews = host.attachmentPreviews
         let draft = scene.composerDraft(for: agentID) { ComposerDraftHost.make(agent: agentID, scene: scene, host: host) }
         // The stored bytes of an attachment as a Quick Look file; the composer and the transcript share it.
-        let storedFile: @MainActor (AttachmentInfo) async -> URL? = { [agentID] info in
+        // Quarantined when the host is remote (#536); a copy that can't be is no preview.
+        let storedFile: @MainActor (AttachmentInfo) async -> URL? = { [agentID, host] info in
             guard case .data(let data) = await previews.outcome(agent: agentID, id: info.id) else { return nil }
-            return try? await AttachmentPreviewFiles.shared.file(for: data)
+            return try? await AttachmentPreviewFiles.shared.file(for: data, from: host)
         }
         return ComposerAttachmentsInput(
             draft: draft, previews: previews,

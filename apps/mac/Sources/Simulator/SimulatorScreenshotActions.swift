@@ -9,6 +9,9 @@ import UniformTypeIdentifiers
 struct SimulatorScreenshotActions {
     var pasteboard: NSPasteboard = .general
     var desktop: () -> URL = { FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0] }
+    /// What a saved screenshot is marked with (#536), asked at each save: the host's `FileQuarantine.for`. A file that
+    /// can't be marked is removed and the save throws.
+    var quarantine: @MainActor () -> FileQuarantine = { .none }
 
     /// Collisions tried after the plain name before giving up (" 2" … " 999").
     static let maxSuffix = 999
@@ -28,6 +31,7 @@ struct SimulatorScreenshotActions {
             let url = folder.appending(path: Self.candidate(name, index: index), directoryHint: .notDirectory)
             do {
                 try png.write(to: url, options: .withoutOverwriting)
+                try quarantine().apply(to: url)
                 return url
             } catch CocoaError.fileWriteFileExists {
                 continue
@@ -54,6 +58,7 @@ struct SimulatorScreenshotActions {
         panel.canCreateDirectories = true
         guard let url = await choose(panel, window) else { return nil }
         try png.write(to: url, options: .atomic)
+        try quarantine().apply(to: url)
         return url
     }
 
@@ -68,5 +73,13 @@ struct SimulatorScreenshotActions {
         let stem = url.deletingPathExtension().lastPathComponent
         let ext = url.pathExtension
         return ext.isEmpty ? "\(stem) \(index)" : "\(stem) \(index).\(ext)"
+    }
+}
+
+extension SimulatorScreenshotActions {
+    /// `host`'s screenshots: a remote host's are quarantined (#536).
+    init(host: HostScope) {
+        self.init()
+        quarantine = { [connection = host.connection] in FileQuarantine.for(connection) }
     }
 }

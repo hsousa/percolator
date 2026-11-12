@@ -80,7 +80,7 @@ struct PreviewTab: View {
     }
 
     private var previewActions: PreviewActions {
-        PreviewActions(store: host.store, scene: scene, session: session.id, onThisMac: host.ref == .local)
+        PreviewActions(host: host, scene: scene, session: session.id)
     }
 
     private func actions(for path: String) -> FilePreviewSurface.Actions {
@@ -103,6 +103,8 @@ struct PreviewActions {
     var open: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
     var revealInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var choose: @MainActor (NSSavePanel, NSWindow?) async -> URL? = SimulatorScreenshotActions.present
+    /// What a saved file is marked with (#536), asked at each save: the host's `FileQuarantine.for`.
+    var quarantine: @MainActor () -> FileQuarantine = { .none }
 
     /// `opensInDefaultApp`: the tab's last `opensInDefaultApp(_:)` answer for the file.
     func surfaceActions(
@@ -141,7 +143,8 @@ struct PreviewActions {
     }
 
     /// The panel named after the file; the whole file is read (chunks past the 1 MiB text cut) and written where picked.
-    /// A failed read or write shows in the window's alert.
+    /// The written file is quarantined (#536); a failed read, write or mark (the file is then removed) shows in the
+    /// window's alert.
     func save(_ path: String, window: NSWindow?, bytes: @MainActor () async throws -> Data) async {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = FilePreviewPresentation.name(path)
@@ -149,6 +152,7 @@ struct PreviewActions {
         guard let url = await choose(panel, window) else { return }
         do {
             try await bytes().write(to: url, options: .atomic)
+            try quarantine().apply(to: url)
         } catch {
             scene.errorMessage = ErrorMessage.text(for: error)
         }
@@ -158,5 +162,13 @@ struct PreviewActions {
     func revealInFiles(_ path: String) {
         guard let current = store.session(session) else { return }
         Task { await WorkspaceActions(store: store, scene: scene).revealInFiles(path, in: current) }
+    }
+}
+
+extension PreviewActions {
+    /// `host`'s actions: Save… quarantines a remote host's files (#536).
+    init(host: HostScope, scene: SceneModel, session: SessionID) {
+        self.init(store: host.store, scene: scene, session: session, onThisMac: host.ref == .local)
+        quarantine = { [connection = host.connection] in FileQuarantine.for(connection) }
     }
 }

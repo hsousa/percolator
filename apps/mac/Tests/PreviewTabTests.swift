@@ -203,6 +203,25 @@ private enum PreviewFixture {
         #expect(!read.withLock { $0 })
     }
 
+    @Test func aSavedRemoteFileIsQuarantinedAndOneThatCantBeIsRemovedAndAlerts() async throws {
+        let store = await Self.connectedStore()
+        let scene = SceneModel()
+        let folder = try TempFolder("preview-quarantine")
+        let target = folder.root.appending(path: "run.command")
+        var actions = PreviewActions(store: store, scene: scene, session: Self.session.id, onThisMac: false)
+        actions.quarantine = { FileQuarantine(origin: URL(string: "wss://studio.example.com")!) }
+        actions.choose = { _, _ in target }
+        await actions.save("/tmp/out/run.command", window: nil) { Data("echo\n".utf8) }
+        #expect(TempFolder.isQuarantined(target))
+        #expect(scene.errorMessage == nil)
+
+        struct Refused: Error {}
+        actions.quarantine = { FileQuarantine(origin: URL(string: "wss://studio.example.com")!) { _, _ in throw Refused() } }
+        await actions.save("/tmp/out/run.command", window: nil) { Data("echo\n".utf8) }
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+        #expect(scene.errorMessage == FileQuarantine.Failure(name: "run.command").errorDescription)
+    }
+
     @Test func revealInFilesSelectsTheFileWithItsFoldersAndAsksAnOpenTab() async {
         let store = await Self.connectedStore()
         let scene = SceneModel()

@@ -14,17 +14,34 @@ import SwiftUI
     @ObservationIgnored let open: @MainActor (String) -> Void
     /// The whole image or PDF at `path` (`DaemonStore.readImageBytes`).
     @ObservationIgnored let read: @MainActor (String) async throws -> Data
+    /// What the viewer's Save… marks the saved file with (#536), asked at each save; `.none` for This Mac.
+    @ObservationIgnored public let quarantine: @MainActor () -> FileQuarantine
     /// The viewer sheet's picture; nil: no sheet.
     public var viewing: ImageViewerItem?
+    /// A saved file that couldn't be marked (it was removed): the sheet's own alert (a window alert can't show over it).
+    public var saveFailure: String?
 
     public init(
         session: SessionID, thumbnails: TranscriptThumbnails, open: @escaping @MainActor (String) -> Void,
-        read: @escaping @MainActor (String) async throws -> Data
+        read: @escaping @MainActor (String) async throws -> Data,
+        quarantine: @escaping @MainActor () -> FileQuarantine = { .none }
     ) {
         self.session = session
         self.thumbnails = thumbnails
         self.open = open
         self.read = read
+        self.quarantine = quarantine
+    }
+
+    /// The viewer's Save… finished: the file is quarantined (a remote host's); one that can't be is removed and
+    /// `saveFailure` says so. A cancelled or failed export does nothing.
+    func saved(_ result: Result<URL, any Error>) {
+        guard case .success(let url) = result else { return }
+        do {
+            try quarantine().apply(to: url)
+        } catch {
+            saveFailure = ErrorMessage.text(for: error)
+        }
     }
 
     /// Shows `source` in the viewer sheet, fitted to `window` (the clicked window, taken now: once the sheet is up the key

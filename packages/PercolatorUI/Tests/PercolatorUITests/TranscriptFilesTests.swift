@@ -91,6 +91,45 @@ import UniformTypeIdentifiers
         #expect(files.viewing == nil, "Open in sidebar closes the sheet")
     }
 
+    @Test func aSavedPictureIsQuarantinedAndOneThatCantBeIsRemovedAndReported() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "viewer-save-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let saved = folder.appending(path: "a.png")
+        try Data([1]).write(to: saved)
+        var quarantine = FileQuarantine(origin: URL(string: "wss://studio.example.com")!)
+        let files = TranscriptFiles(
+            session: Self.session, thumbnails: TranscriptThumbnails(), open: { _ in }, read: { _ in Data() },
+            quarantine: { quarantine })
+
+        files.saved(.success(saved))
+        #expect(FileQuarantineTests.hasQuarantine(saved))
+        #expect(files.saveFailure == nil)
+
+        struct Refused: Error {}
+        let second = folder.appending(path: "b.png")
+        try Data([1]).write(to: second)
+        quarantine = FileQuarantine(origin: URL(string: "wss://studio.example.com")!) { _, _ in throw Refused() }
+        files.saved(.success(second))
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        #expect(files.saveFailure == FileQuarantine.Failure(name: "b.png").errorDescription)
+
+        files.saveFailure = nil
+        files.saved(.failure(Refused()))
+        #expect(files.saveFailure == nil, "a cancelled or failed export marks and reports nothing")
+    }
+
+    @Test func aPictureSavedFromThisMacIsNotQuarantined() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "viewer-save-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let saved = folder.appending(path: "a.png")
+        try Data([1]).write(to: saved)
+        let files = TranscriptFiles(session: Self.session, thumbnails: TranscriptThumbnails(), open: { _ in }, read: { _ in Data() })
+        files.saved(.success(saved))
+        #expect(!FileQuarantineTests.hasQuarantine(saved))
+    }
+
     /// A read that waits for `release()`; counts its calls.
     @MainActor final class GatedRead {
         var calls = 0

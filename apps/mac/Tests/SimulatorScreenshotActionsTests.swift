@@ -80,6 +80,36 @@ import UniformTypeIdentifiers
         await #expect(throws: (any Error).self) { try await actions.saveWithPanel(Self.png, now: Self.now, window: nil) }
     }
 
+    /// #536: a remote simulator's screenshot is quarantined both ways; This Mac's isn't.
+    @Test func aRemoteScreenshotIsQuarantinedOnTheDesktopAndWherePicked() async throws {
+        let folder = try desktop()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var actions = SimulatorScreenshotActions(desktop: { folder })
+        let local = try actions.saveDirectly(Self.png, now: Self.now)
+        #expect(!TempFolder.isQuarantined(local))
+
+        actions.quarantine = { FileQuarantine(origin: URL(string: "wss://studio.example.com")!) }
+        let direct = try actions.saveDirectly(Self.png, now: Self.now)
+        #expect(TempFolder.isQuarantined(direct))
+        let target = folder.appending(path: "picked.png")
+        actions.choose = { _, _ in target }
+        let picked = try #require(try await actions.saveWithPanel(Self.png, now: Self.now, window: nil))
+        #expect(TempFolder.isQuarantined(picked))
+    }
+
+    @Test func aScreenshotThatCantBeQuarantinedIsRemovedAndThrows() async throws {
+        let folder = try desktop()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        struct Refused: Error {}
+        var actions = SimulatorScreenshotActions(desktop: { folder })
+        actions.quarantine = { FileQuarantine(origin: URL(string: "wss://studio.example.com")!) { _, _ in throw Refused() } }
+        #expect(throws: FileQuarantine.Failure.self) { try actions.saveDirectly(Self.png, now: Self.now) }
+        let target = folder.appending(path: "picked.png")
+        actions.choose = { _, _ in target }
+        await #expect(throws: FileQuarantine.Failure.self) { try await actions.saveWithPanel(Self.png, now: Self.now, window: nil) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
     @Test func candidatesNumberBeforeTheExtension() {
         #expect(SimulatorScreenshotActions.candidate("Simulator 2026-01-02 at 10.11.12.png", index: 1) == "Simulator 2026-01-02 at 10.11.12.png")
         #expect(SimulatorScreenshotActions.candidate("Simulator 2026-01-02 at 10.11.12.png", index: 2) == "Simulator 2026-01-02 at 10.11.12 2.png")

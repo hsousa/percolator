@@ -88,6 +88,6 @@ private struct SimulatorTabContent: View {
         )
         return SimulatorTabController(
             sessionID: sessionID, isLocal: host.ref == .local, registry: host.simulatorSessions,
-            source: { store.client }, hooks: hooks)
+            source: { store.client }, hooks: hooks, screenshots: SimulatorScreenshotActions(host: host))
     }
 }

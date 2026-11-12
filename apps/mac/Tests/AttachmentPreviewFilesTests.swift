@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
@@ -44,6 +45,34 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: earlier.root.path))
         AttachmentPreviewFiles.removeStale(base: base)
         #expect(!FileManager.default.fileExists(atPath: base.path))
+    }
+
+    /// #536: a remote host's copy is quarantined, also when This Mac wrote the same bytes first (the cache is shared).
+    @Test func aRemoteHostsCopyIsQuarantinedEvenWhenAlreadyCached() async throws {
+        let root = Self.root()
+        let files = AttachmentPreviewFiles(root: root)
+        defer { files.removeAll() }
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data([7])), name: "run.command", kind: .file, mimeType: "text/plain", size: 1)
+        let data = AttachmentData(info: info, data: Data([1]))
+        let local = try await files.file(for: data)
+        #expect(!TempFolder.isQuarantined(local))
+        let remote = try await files.file(for: data, quarantine: FileQuarantine(origin: URL(string: "wss://studio.example.com")!))
+        #expect(remote == local)
+        #expect(TempFolder.isQuarantined(remote))
+    }
+
+    @Test func aCopyThatCantBeQuarantinedIsRemovedAndThrows() async throws {
+        let root = Self.root()
+        let files = AttachmentPreviewFiles(root: root)
+        defer { files.removeAll() }
+        struct Refused: Error {}
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data([8])), name: "a.png", kind: .image, mimeType: "image/png", size: 1)
+        let refusing = FileQuarantine(origin: URL(string: "wss://studio.example.com")!) { _, _ in throw Refused() }
+        await #expect(throws: FileQuarantine.Failure.self) {
+            try await files.file(for: AttachmentData(info: info, data: Data([1])), quarantine: refusing)
+        }
+        let path = root.appending(path: info.id.rawValue).appending(path: "a.png").path
+        #expect(!FileManager.default.fileExists(atPath: path))
     }
 
     @Test func theSharedCacheLivesUnderItsBaseInTheTempDirectory() {

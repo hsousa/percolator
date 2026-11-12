@@ -131,7 +131,8 @@ extension HostScope {
                     await WorkspaceActions(store: store, scene: scene).openPreview(path: path, in: current)
                 }
             },
-            read: { [store] path in try await store.readImageBytes(session: sessionID, path: path) }
+            read: { [store] path in try await store.readImageBytes(session: sessionID, path: path) },
+            quarantine: { [connection] in FileQuarantine.for(connection) }
         )
     }
 

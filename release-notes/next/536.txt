@@ -1,0 +1,1 @@
+FIXED mac: Files you save or Quick Look from a remote host are now marked as downloaded, so macOS checks apps and scripts among them before they first open; turn it off for a host you trust in Settings > Hosts > Edit…. (#536)

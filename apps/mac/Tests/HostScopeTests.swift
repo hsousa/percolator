@@ -196,6 +196,33 @@ import Testing
         #expect(first.session == session)
         #expect(first.thumbnails === scope.transcriptThumbnails)
         #expect(model.local.transcriptFiles(scene: scene, session: session).thumbnails !== scope.transcriptThumbnails)
+        // #536: the viewer's Save… quarantines a remote host's pictures, never This Mac's.
+        #expect(first.quarantine().origin?.absoluteString == "wss://studio.example.com")
+        #expect(model.local.transcriptFiles(scene: scene, session: session).quarantine().origin == nil)
+    }
+
+    /// #536: every write site built for a host quarantines a remote host's files and never This Mac's.
+    @Test func writeSitesBuiltForAHostQuarantineOnlyARemotesFiles() async throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let model = AppModel(options: F.options(), hosts: hosts)
+        let scope = try #require(model.scope(for: remote.ref))
+        let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+        let origin = "wss://studio.example.com"
+
+        #expect(PreviewActions(host: scope, scene: SceneModel(), session: session).quarantine().origin?.absoluteString == origin)
+        #expect(PreviewActions(host: model.local, scene: SceneModel(), session: session).quarantine().origin == nil)
+        #expect(SimulatorScreenshotActions(host: scope).quarantine().origin?.absoluteString == origin)
+        #expect(SimulatorScreenshotActions(host: model.local).quarantine().origin == nil)
+
+        let files = AttachmentPreviewFiles(root: FileManager.default.temporaryDirectory.appending(path: "scope-quarantine-\(UUID().uuidString)"))
+        defer { files.removeAll() }
+        func data(_ byte: UInt8) -> AttachmentData {
+            let info = AttachmentInfo(id: AttachmentID(hashing: Data([byte])), name: "a.command", kind: .file, mimeType: "text/plain", size: 1)
+            return AttachmentData(info: info, data: Data([byte]))
+        }
+        #expect(TempFolder.isQuarantined(try await files.file(for: data(1), from: scope)))
+        #expect(!TempFolder.isQuarantined(try await files.file(for: data(2), from: model.local)))
     }
 
     @Test func aURLChangeRebuildsTheScopeOnTheNewStore() async throws {

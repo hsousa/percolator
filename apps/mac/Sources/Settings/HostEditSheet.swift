@@ -22,6 +22,9 @@ final class HostEditModel {
     var name: String
     var url: String
     var headers: [AddHostModel.Header]
+    /// Quarantine files saved from this host (#536): this Mac's `FileQuarantineSetting`, written by a successful Save.
+    var quarantinesFiles: Bool
+    @ObservationIgnored private let defaults: UserDefaults
     /// Why the headers start empty although the host has some (nil when they were read).
     let headersNote: String?
     private(set) var errorMessage: String?
@@ -32,8 +35,10 @@ final class HostEditModel {
     /// as when the host advertised others, and writing a stale one back would move the host).
     @ObservationIgnored private let prefilledURL: URL?
 
-    init(connection: HostConnection, registry: HostRegistry) {
+    init(connection: HostConnection, registry: HostRegistry, defaults: UserDefaults = .standard) {
         ref = connection.ref
+        self.defaults = defaults
+        quarantinesFiles = FileQuarantineSetting.isOn(for: connection.remote?.id ?? "", defaults: defaults)
         name = connection.name
         url = connection.remote?.url.absoluteString ?? ""
         prefilledURL = connection.remote?.url
@@ -68,6 +73,7 @@ final class HostEditModel {
             errorMessage = ErrorMessage.text(for: error)
             return false
         }
+        FileQuarantineSetting.set(quarantinesFiles, for: id, defaults: defaults)
         errorMessage = nil
         return true
     }
@@ -96,6 +102,11 @@ struct HostEditSheet: View {
                     .accessibilityIdentifier("hosts-edit-url")
                 DisclosureGroup("Headers", isExpanded: $showsHeaders) { headerRows }
                     .accessibilityIdentifier("hosts-edit-headers")
+                Toggle(isOn: $model.quarantinesFiles) {
+                    Text("Quarantine files saved from this host")
+                    Text("macOS checks apps and scripts saved from it before they first open, like downloads.")
+                }
+                .accessibilityIdentifier("hosts-edit-quarantine")
             }
             .formStyle(.grouped)
             .disabled(model.isSaving)

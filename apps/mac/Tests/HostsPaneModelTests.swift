@@ -228,6 +228,20 @@ struct NoAccessConnector: DaemonConnecting {
         #expect(hosts.registry.hosts.isEmpty)
     }
 
+    /// #536: a removed host's quarantine switch goes with it.
+    @Test func removingAHostForgetsItsQuarantineSwitch() async throws {
+        let hosts = F.hosts()
+        let defaults = HostEditModelTests.defaults()
+        let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let id = try #require(studio.remote?.id)
+        FileQuarantineSetting.set(false, for: id, defaults: defaults)
+        let flow = HostsPaneFlow(defaults: defaults)
+        flow.askRemove(studio)
+        try await flow.confirm(#require(flow.confirmation), hosts: hosts)
+        #expect(hosts.remotes.isEmpty)
+        #expect(defaults.object(forKey: FileQuarantineSetting.storageKey) == nil)
+    }
+
     /// SwiftUI's order on Remove/Re-trust: the dialog sets `isPresented` false (the binding cancels) before the
     /// button's Task runs, so the action must use the confirmation the dialog presented, not `flow.confirmation`.
     @Test func confirmingRemoveAfterTheDialogDismissedStillRemoves() async throws {
@@ -367,6 +381,33 @@ struct NoAccessConnector: DaemonConnecting {
         #expect(model.headers.map(\.name) == ["CF-Access-Client-Id"])
         #expect(model.headers.map(\.value) == ["abc"])
         #expect(model.errorMessage == nil)
+    }
+
+    static func defaults() -> UserDefaults {
+        let name = "host-edit-tests-\(UUID().uuidString)"
+        let suite = UserDefaults(suiteName: name)!
+        suite.removePersistentDomain(forName: name)
+        return suite
+    }
+
+    /// #536: the switch starts from this Mac's setting (on by default) and is written only by a successful Save.
+    @Test func theQuarantineSwitchStartsOnAndSaveWritesIt() async throws {
+        let hosts = F.hosts()
+        let defaults = Self.defaults()
+        let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let id = try #require(studio.remote?.id)
+        let model = HostEditModel(connection: studio, registry: hosts.registry, defaults: defaults)
+        #expect(model.quarantinesFiles)
+
+        model.quarantinesFiles = false
+        model.name = ""
+        #expect(!(await model.save(hosts: hosts)))
+        #expect(FileQuarantineSetting.isOn(for: id, defaults: defaults), "a refused save writes nothing")
+
+        model.name = "Studio"
+        #expect(await model.save(hosts: hosts))
+        #expect(!FileQuarantineSetting.isOn(for: id, defaults: defaults))
+        #expect(!HostEditModel(connection: studio, registry: hosts.registry, defaults: defaults).quarantinesFiles)
     }
 
     @Test func renamingSaves() async throws {

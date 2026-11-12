@@ -45,7 +45,16 @@ public struct ImageViewerSheet: View {
         .fileExporter(
             isPresented: $exporting, document: ImageFileDocument(data: data ?? Data()), contentType: contentType,
             defaultFilename: item.name
-        ) { _ in }
+        ) { files.saved($0) }
+        .alert(
+            String(localized: "Couldn't Save", bundle: #bundle),
+            isPresented: Binding(get: { files.saveFailure != nil }, set: { if !$0 { files.saveFailure = nil } })
+        ) {
+            Button(String(localized: "OK", bundle: #bundle)) { files.saveFailure = nil }
+                .accessibilityIdentifier("image-viewer-save-failed-ok")
+        } message: {
+            Text(files.saveFailure ?? "")
+        }
         .task(id: item.id) { await load() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("image-viewer")

@@ -21,6 +21,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 ## Feature notes (only what the types don't say)
 
+- `DeviceName` (#533) = THE cleaner for every name/title from elsewhere (`sanitized`/`cleaned`; validators refusing instead use `isClean`, e.g. `HostRegistry`): strips Cc/Cf/Zl/Zp (U+200D kept only inside an emoji ZWJ sequence), marks > 4 per character; cut 100 characters and 400 UTF-8 bytes. `DeviceNameTests`.
 - `AgentNoticeLevel`: unknown string -> `.info`; non-string fails the enclosing `AgentEvent`/`ConversationItem` into `.unrecognized`.
 - `session.fork`: `ProviderInfo.fork` missing = false; error `forkPointNotFound`.
 - Provider recovery (85, #457): `providers.check` (no params) -> `.providers([ProviderInfo])`; `agent.setProvider{agentID, provider, clearConversation?}` (false omitted) -> `.agent`, error `conversationStarted`. `ProviderInfo.unavailableKind` (unknown/non-string -> nil) + `searchedPath` (malformed -> nil); `HostSettings.binaryPaths` (`[ProviderID: String]`, malformed -> nil). Pinned `ProviderRecoveryWireTests`.

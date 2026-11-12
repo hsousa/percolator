@@ -134,6 +134,10 @@ import Testing
         let registry = make(directory, secrets: InMemorySecretStore())
         #expect(throws: HostRegistryError.invalidName) { try registry.add(name: "A\u{7}", url: url) }
         #expect(throws: HostRegistryError.invalidName) { try registry.add(name: "\u{202E}oiduts", url: url) }
+        // Line/paragraph separators and invisible format characters (#533).
+        for hostile in ["Stu\u{2028}dio", "Stu\u{2029}dio", "Stu\u{200B}dio", "\u{FEFF}Studio", "Studio\u{E0041}", "S\u{200D}tudio"] {
+            #expect(throws: HostRegistryError.invalidName) { try registry.add(name: hostile, url: url) }
+        }
         let host = try registry.add(name: "🧑‍💻 Studio", url: url)
         #expect(host.name == "🧑‍💻 Studio")
         #expect(throws: HostRegistryError.invalidName) { try registry.rename(host.id, name: "B\u{0}") }

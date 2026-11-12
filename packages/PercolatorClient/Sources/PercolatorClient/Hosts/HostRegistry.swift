@@ -316,20 +316,12 @@ public final class HostRegistry {
         id.count == 10 && id.hasPrefix("h-") && id.dropFirst(2).allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
 
-    /// Trimmed and non-empty, without control characters or bidi marks, embeddings, overrides and isolates (which
-    /// would make the host list read differently from what it says).
+    /// Trimmed and non-empty, with nothing `DeviceName` would strip (controls, bidi and other format characters,
+    /// line separators, excess combining marks), which would make the host list read differently from what it says.
     private static func validName(_ name: String) throws -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.unicodeScalars.contains(where: isUnsafeInName) else { throw HostRegistryError.invalidName }
+        guard !trimmed.isEmpty, DeviceName.isClean(trimmed) else { throw HostRegistryError.invalidName }
         return trimmed
-    }
-
-    private static func isUnsafeInName(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar.properties.generalCategory == .control { return true }
-        switch scalar.value {
-        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return true
-        default: return false
-        }
     }
 
     private static func validate(_ url: URL) throws {

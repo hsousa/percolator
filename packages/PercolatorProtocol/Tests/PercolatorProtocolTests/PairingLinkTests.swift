@@ -120,6 +120,9 @@ import Testing
         #expect(try PairingLink.parse(Self.raw(extra: ["n=%0A%07"])).hostName == nil)
         let cleaned = try PairingLink.parse(Self.raw(extra: ["n=Mac%E2%80%AEevil%0Aname%C2%85"])).hostName
         #expect(cleaned == "Macevilname")
+        // Line separator, zero-width space, tag character (#533).
+        let invisible = try PairingLink.parse(Self.raw(extra: ["n=Mac%E2%80%A8%E2%80%8Bbook%F3%A0%81%81"])).hostName
+        #expect(invisible == "Macbook")
     }
 
     @Test func schemeAndHostAreCaseInsensitive() throws {

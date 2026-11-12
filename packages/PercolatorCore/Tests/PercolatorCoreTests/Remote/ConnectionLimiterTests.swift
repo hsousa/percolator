@@ -75,6 +75,67 @@ import Testing
         #expect(await limiter.authenticated(other))
     }
 
+    // MARK: Per-source pre-auth cap (#531)
+
+    @Test func oneSourceCannotHoldMoreThanItsPreAuthCap() async throws {
+        let limiter = ConnectionLimiter(maxPreAuthPerSource: 2, handshakesPerMinute: 100, clock: ManualClock())
+        let first = try #require(await limiter.admit(source: "10.0.0.1"))
+        _ = try #require(await limiter.admit(source: "10.0.0.1"))
+        #expect(await limiter.admit(source: "10.0.0.1") == nil)
+        #expect(await limiter.admit(source: "10.0.0.2") != nil)
+        await limiter.release(first)
+        #expect(await limiter.admit(source: "10.0.0.1") != nil)
+    }
+
+    @Test func preAuthCapIsSharedWithinASlash64() async {
+        let limiter = ConnectionLimiter(maxPreAuthPerSource: 2, handshakesPerMinute: 100, clock: ManualClock())
+        #expect(await limiter.admit(source: "2001:db8:0:1::1") != nil)
+        #expect(await limiter.admit(source: "2001:db8:0:1::2") != nil)
+        #expect(await limiter.admit(source: "2001:db8:0:1::3") == nil)
+        #expect(await limiter.admit(source: "2001:db8:0:2::1") != nil)
+    }
+
+    @Test func authenticatingFreesTheSourcesPreAuthSlot() async throws {
+        let limiter = ConnectionLimiter(maxPreAuthPerSource: 1, handshakesPerMinute: 100, clock: ManualClock())
+        let ticket = try #require(await limiter.admit(source: "a"))
+        #expect(await limiter.admit(source: "a") == nil)
+        #expect(await limiter.authenticated(ticket))
+        #expect(await limiter.admit(source: "a") != nil)
+    }
+
+    @Test func doubleReleaseDoesNotRefundAnotherTicketsSlot() async throws {
+        let limiter = ConnectionLimiter(maxPreAuthPerSource: 2, handshakesPerMinute: 100, clock: ManualClock())
+        let first = try #require(await limiter.admit(source: "a"))
+        _ = try #require(await limiter.admit(source: "a"))
+        await limiter.release(first)
+        await limiter.release(first)
+        #expect(await limiter.authenticated(first) == false)
+        _ = try #require(await limiter.admit(source: "a"))
+        #expect(await limiter.admit(source: "a") == nil)
+        #expect(await limiter.preAuthSourceCount == 1)
+    }
+
+    @Test func aPairedDeviceConnectsWhileTwoSourcesFillTheirCaps() async throws {
+        // The #531 attack: two sources hold every slot they can; a third (the paired device) still gets in.
+        let limiter = ConnectionLimiter(handshakesPerMinute: 100, clock: ManualClock())
+        for source in ["198.51.100.1", "203.0.113.1"] {
+            for _ in 0..<ConnectionLimiter.defaultMaxPreAuthPerSource { #expect(await limiter.admit(source: source) != nil) }
+            #expect(await limiter.admit(source: source) == nil)
+        }
+        let device = try #require(await limiter.admit(source: "192.0.2.7"))
+        #expect(await limiter.authenticated(device))
+    }
+
+    @Test func preAuthSourcesLeaveWhenTheirLastTicketDoes() async throws {
+        let limiter = ConnectionLimiter(handshakesPerMinute: 100, clock: ManualClock())
+        let first = try #require(await limiter.admit(source: "a"))
+        let second = try #require(await limiter.admit(source: "b"))
+        #expect(await limiter.preAuthSourceCount == 2)
+        await limiter.release(first)
+        #expect(await limiter.authenticated(second))
+        #expect(await limiter.preAuthSourceCount == 0)
+    }
+
     @Test func staleSourcesArePruned() async {
         let clock = ManualClock()
         let limiter = ConnectionLimiter(maxPreAuth: 100, clock: clock)

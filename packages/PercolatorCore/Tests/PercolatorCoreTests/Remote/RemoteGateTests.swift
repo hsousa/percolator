@@ -622,8 +622,32 @@ import Testing
         #expect(await f.limiter.preAuthCount == 0)
     }
 
-    @Test func handshakesPerSourceAreRateLimited() async throws {
+    @Test func preAuthConnectionsPerSourceAreCapped() async throws {
         let f = try await RemoteFixture()
+        var held: [LoopbackTransport] = []
+        for _ in 0..<ConnectionLimiter.defaultMaxPreAuthPerSource {
+            let (client, served) = LoopbackTransport.pair()
+            f.server.adopt(served, kind: .remote(source: "2001:db8:0:9::1"))
+            held.append(client)
+        }
+        #expect(await pollUntil { await f.limiter.preAuthCount == ConnectionLimiter.defaultMaxPreAuthPerSource })
+        // Same /64, other address: still the same source.
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served, kind: .remote(source: "2001:db8:0:9::2"))
+        #expect(await Peer(client).closes())
+        #expect(served.startCount == 0)
+        // A paired device from another source still connects while that source holds its cap (#531).
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key, name: "Phone")
+        let (device, _, _) = try await f.remoteClient(key: key, source: "10.0.0.10")
+        try await device.hello()
+        _ = held
+        await f.finish()
+    }
+
+    @Test func handshakesPerSourceAreRateLimited() async throws {
+        // Lift the concurrent per-source cap so only the rate decides.
+        let f = try await RemoteFixture(limiter: ConnectionLimiter(maxPreAuthPerSource: 10))
         var held: [LoopbackTransport] = []
         for _ in 0..<10 {
             let (client, served) = LoopbackTransport.pair()

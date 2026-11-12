@@ -2,8 +2,9 @@ import Foundation
 import PercolatorProtocol
 
 /// Caps for remote connections (ADR 0007): handshakes per minute per source (IPv6 by /64, `PeerAddress.rateKey`),
-/// sources tracked at once, connections still in the handshake, connections adopted into the daemon, and a global cap
-/// on completed unknown-key handshakes (each one a 2^-20 guess at a pairing code) with a cooldown once it trips.
+/// sources tracked at once, connections still in the handshake (globally and per source), connections adopted into the
+/// daemon, and a global cap on completed unknown-key handshakes (each one a 2^-20 guess at a pairing code) with a
+/// cooldown once it trips.
 actor ConnectionLimiter {
     struct Ticket: Hashable, Sendable {
         let id: UInt64
@@ -13,7 +14,12 @@ actor ConnectionLimiter {
 
     private static let window: Duration = .seconds(60)
 
+    /// Pre-auth tickets one rate key may hold at once, so a few sources parking slow handshakes or pairings can't fill
+    /// `maxPreAuth` and lock paired devices out (#531).
+    static let defaultMaxPreAuthPerSource = 4
+
     private let maxPreAuth: Int
+    private let maxPreAuthPerSource: Int
     private let maxAdopted: Int
     private let handshakesPerMinute: Int
     private let unknownKeysPerMinute: Int
@@ -23,6 +29,8 @@ actor ConnectionLimiter {
     private let elapsed: @Sendable () -> Duration
     private var nextID: UInt64 = 0
     private var preAuth = Set<Ticket>()
+    /// Live pre-auth tickets per rate key; a key leaves with its last one (so at most `maxPreAuth` entries).
+    private var preAuthPerKey: [String: Int] = [:]
     private var adopted = Set<Ticket>()
     /// Admissions in time order (offsets of `elapsed`) with their rate key; entries before `logHead` have expired.
     /// At most `maxTrackedSources * handshakesPerMinute` live entries.
@@ -35,21 +43,24 @@ actor ConnectionLimiter {
     private var unknownKeysRefusedUntil: Duration?
 
     init(
-        maxPreAuth: Int = 16, maxAdopted: Int = 32, handshakesPerMinute: Int = 10, unknownKeysPerMinute: Int = 30,
-        unknownKeyCooldown: Duration = .seconds(300), maxTrackedSources: Int = 4096
+        maxPreAuth: Int = 16, maxPreAuthPerSource: Int = defaultMaxPreAuthPerSource, maxAdopted: Int = 32,
+        handshakesPerMinute: Int = 10, unknownKeysPerMinute: Int = 30, unknownKeyCooldown: Duration = .seconds(300),
+        maxTrackedSources: Int = 4096
     ) {
         self.init(
-            maxPreAuth: maxPreAuth, maxAdopted: maxAdopted, handshakesPerMinute: handshakesPerMinute,
-            unknownKeysPerMinute: unknownKeysPerMinute, unknownKeyCooldown: unknownKeyCooldown,
-            maxTrackedSources: maxTrackedSources, clock: ContinuousClock()
+            maxPreAuth: maxPreAuth, maxPreAuthPerSource: maxPreAuthPerSource, maxAdopted: maxAdopted,
+            handshakesPerMinute: handshakesPerMinute, unknownKeysPerMinute: unknownKeysPerMinute,
+            unknownKeyCooldown: unknownKeyCooldown, maxTrackedSources: maxTrackedSources, clock: ContinuousClock()
         )
     }
 
     init<C: Clock>(
-        maxPreAuth: Int = 16, maxAdopted: Int = 32, handshakesPerMinute: Int = 10, unknownKeysPerMinute: Int = 30,
-        unknownKeyCooldown: Duration = .seconds(300), maxTrackedSources: Int = 4096, clock: C
+        maxPreAuth: Int = 16, maxPreAuthPerSource: Int = defaultMaxPreAuthPerSource, maxAdopted: Int = 32,
+        handshakesPerMinute: Int = 10, unknownKeysPerMinute: Int = 30, unknownKeyCooldown: Duration = .seconds(300),
+        maxTrackedSources: Int = 4096, clock: C
     ) where C.Duration == Duration {
         self.maxPreAuth = maxPreAuth
+        self.maxPreAuthPerSource = maxPreAuthPerSource
         self.maxAdopted = maxAdopted
         self.handshakesPerMinute = handshakesPerMinute
         self.unknownKeysPerMinute = unknownKeysPerMinute
@@ -60,13 +71,16 @@ actor ConnectionLimiter {
     }
 
     /// A ticket for a new connection from `source`, or nil when its rate key is over its rate, the tracked-source map is
-    /// full and the key is new, or the pre-auth cap is full. A refusal is not recorded.
+    /// full and the key is new, its key holds `maxPreAuthPerSource` pre-auth tickets, or the pre-auth cap is full. A
+    /// refusal is not recorded.
     func admit(source: String) -> Ticket? {
         let now = elapsed()
         expire(now: now)
         let key = PeerAddress.rateKey(source)
         let recent = counts[key] ?? 0
-        guard recent < handshakesPerMinute, recent > 0 || counts.count < maxTrackedSources, preAuth.count < maxPreAuth else {
+        let held = preAuthPerKey[key] ?? 0
+        guard recent < handshakesPerMinute, recent > 0 || counts.count < maxTrackedSources, preAuth.count < maxPreAuth,
+              held < maxPreAuthPerSource else {
             return nil
         }
         counts[key] = recent + 1
@@ -74,6 +88,7 @@ actor ConnectionLimiter {
         nextID += 1
         let ticket = Ticket(id: nextID, source: source)
         preAuth.insert(ticket)
+        preAuthPerKey[key] = held + 1
         return ticket
     }
 
@@ -100,15 +115,23 @@ actor ConnectionLimiter {
     /// pre-auth; the caller releases it) or the ticket isn't pre-auth.
     func authenticated(_ ticket: Ticket) -> Bool {
         guard preAuth.contains(ticket), adopted.count < maxAdopted else { return false }
-        preAuth.remove(ticket)
+        leavePreAuth(ticket)
         adopted.insert(ticket)
         return true
     }
 
     func release(_ ticket: Ticket) {
-        preAuth.remove(ticket)
+        leavePreAuth(ticket)
         adopted.remove(ticket)
         // Rate history is kept: closing a connection doesn't refund its handshake.
+    }
+
+    /// Removes `ticket` from pre-auth and frees its key's slot; a ticket not in pre-auth frees nothing.
+    private func leavePreAuth(_ ticket: Ticket) {
+        guard preAuth.remove(ticket) != nil else { return }
+        let key = PeerAddress.rateKey(ticket.source)
+        let left = (preAuthPerKey[key] ?? 1) - 1
+        preAuthPerKey[key] = left > 0 ? left : nil
     }
 
     /// Drops admissions that left the window (amortized O(1) per admission), compacting the log once half is expired.
@@ -127,6 +150,8 @@ actor ConnectionLimiter {
 
     var preAuthCount: Int { preAuth.count }
     var adoptedCount: Int { adopted.count }
+    /// Rate keys holding a pre-auth ticket (tests).
+    var preAuthSourceCount: Int { preAuthPerKey.count }
     /// Rate keys with rate history still held (tests).
     var trackedSourceCount: Int { counts.count }
     /// Log entries held in storage, expired ones included (tests).

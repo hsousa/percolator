@@ -1,0 +1,1 @@
+FIXED: A couple of network addresses holding connections open can no longer keep your paired devices from connecting remotely: each address (or IPv6 /64) gets at most 4 connections waiting to be checked. (#531)

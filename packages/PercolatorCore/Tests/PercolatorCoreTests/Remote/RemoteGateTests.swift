@@ -331,6 +331,55 @@ import Testing
         await f.finish()
     }
 
+    /// #525: a pending peer that stops reading can't stall the gate (and hold its pairing slot and ticket): a gate send
+    /// not done within `gateSendTimeout` closes the connection.
+    @Test func aPendingPeerThatStopsReadingIsClosedAtTheSendTimeout() async throws {
+        let sends = ManualClock()
+        let f = try await RemoteFixture(sendClock: sends)
+        let local = try await f.local()
+        let (remote, _, served) = try await f.remoteClient()
+        guard case .pairing(let info) = try await remote.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, deviceName: "iPad"))) else {
+            Issue.record("expected pairing"); return
+        }
+        #expect(try await local.event() == .pairingRequested(info))
+        served.holdSends()
+        _ = try await remote.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios)))
+        await sends.waitForSleepers()
+        #expect(served.heldSendCount == 1)
+        sends.advance(by: f.remote.gateSendTimeout)
+        #expect(await remote.closes())
+        #expect(try await local.event() == .pairingResult(PairingResult(id: info.id, outcome: .expired)))
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.remote.pairing.pending == nil)
+        await f.finish()
+    }
+
+    /// #525: the pairing's outcome is a gate send too: a peer not reading it is closed at the send timeout.
+    @Test func aStalledOutcomeSendClosesTheConnectionAtTheSendTimeout() async throws {
+        let sends = ManualClock()
+        let f = try await RemoteFixture(sendClock: sends)
+        let local = try await f.local()
+        let (remote, _, served) = try await f.remoteClient()
+        guard case .pairing(let info) = try await remote.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, deviceName: "iPad"))) else {
+            Issue.record("expected pairing"); return
+        }
+        #expect(try await local.event() == .pairingRequested(info))
+        served.holdSends()
+        _ = try await local.request(.pairingDeny(id: info.id))
+        await sends.waitForSleepers()
+        #expect(served.heldSendCount == 1)
+        sends.advance(by: f.remote.gateSendTimeout)
+        #expect(await remote.closes())
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        await f.finish()
+    }
+
+    @Test func theGateSendTimeoutDefaultsToTenSeconds() async throws {
+        let f = try await RemoteFixture()
+        #expect(f.remote.gateSendTimeout == .seconds(10))
+        await f.finish()
+    }
+
     // MARK: Revocation
 
     @Test func revokeClosesTheLiveConnectionAndReconnectingIsPendingAgain() async throws {

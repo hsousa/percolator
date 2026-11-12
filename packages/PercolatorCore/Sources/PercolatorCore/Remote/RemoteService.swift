@@ -62,6 +62,11 @@ actor RemoteService {
     nonisolated let approvedHelloGrace: Duration
     /// The clock the pairing timeout and the hello deadlines run on.
     nonisolated let clock: any Clock<Duration>
+    /// How long one send of the remote gate (an answer to a not-yet-admitted connection, its pairing's outcome) may take
+    /// before the connection is closed (#525): a peer that stops reading can't stall the gate.
+    nonisolated let gateSendTimeout: Duration
+    /// The clock `gateSendTimeout` runs on (apart from `clock`, so the gate's sends never add sleepers to it).
+    nonisolated let gateSendClock: any Clock<Duration>
     private let state: StateStore
     /// Why remote access is configured on but can't run (an unusable host key); reported in `remote.status`. Cleared by
     /// a successful `remote.configure`.
@@ -110,6 +115,7 @@ actor RemoteService {
         limiter: ConnectionLimiter = ConnectionLimiter(), pairingTimeout: Duration = .seconds(120),
         handshakeTimeout: Duration = .seconds(10), helloTimeout: Duration = .seconds(15),
         approvedHelloGrace: Duration = .seconds(15), clock: any Clock<Duration> = ContinuousClock(),
+        gateSendTimeout: Duration = .seconds(10), gateSendClock: any Clock<Duration> = ContinuousClock(),
         startupFailure: String? = nil, hostName: String = ProcessInfo.processInfo.hostName,
         invitationLifetime: Duration = .seconds(300), interfaceAddresses: @escaping @Sendable () -> [String] = { [] },
         current: ResolvedRemote? = nil, configWriter: RemoteConfigWriter? = nil,
@@ -124,6 +130,8 @@ actor RemoteService {
         self.helloTimeout = helloTimeout
         self.approvedHelloGrace = approvedHelloGrace
         self.clock = clock
+        self.gateSendTimeout = gateSendTimeout
+        self.gateSendClock = gateSendClock
         self.interfaceAddresses = interfaceAddresses
         self.listInterfaces = listInterfaces
         self.configWriter = configWriter

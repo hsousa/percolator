@@ -45,8 +45,9 @@ private func pair() async throws -> (client: WebSocketTransport, server: WebSock
     var accepted = listener.accepted.makeAsyncIterator()
     let server = try #require(await accepted.next())
     try await server.start()
-    // No Noise on top here: lift the pre-handshake message limit as a completed handshake would.
+    // No Noise on top here: lift the limits as a completed handshake and an admitted device would.
     server.handshakeCompleted()
+    server.admit()
     return (try await client, server, listener)
 }
 
@@ -108,7 +109,10 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         var accepted = listener.accepted.makeAsyncIterator()
         let server = try #require(await accepted.next())
         try await server.start()
-        if !gated { server.handshakeCompleted() }
+        if !gated {
+            server.handshakeCompleted()
+            server.admit()
+        }
         try await ready
         return (raw, server, listener)
     }
@@ -423,20 +427,92 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         #expect(try await collect(server, count: 2) == [Frame(kind: .data, payload: payload), Frame(kind: .data, payload: Data([1]))])
     }
 
-    /// After the messages the handshake reads, nothing more is received until it completes (then without the limit),
+    /// After the messages the handshake reads, nothing more is received until it completes (then with the unadmitted cap),
     /// so a frame sent right after the handshake is never judged by the pre-handshake limit.
     @Test(.timeLimit(.minutes(1)))
     func receivingPausesAfterTheHandshakeMessagesUntilItCompletes() async throws {
         let (raw, server, listener) = try await rawPair(gated: true)
         defer { raw.cancel(); server.cancel(); listener.stop() }
         server.beginHandshake(receiving: 1)
-        let big = Frame(kind: .data, payload: Data(repeating: 0xCD, count: 1 << 20))
+        // Over the handshake cap, within the unadmitted one (no `admit()` here).
+        let big = Frame(kind: .data, payload: Data(repeating: 0xCD, count: 32 * 1024))
         try await sendRaw(raw, Data([FrameKind.data.rawValue, 1]), opcode: .binary)
         try await sendRaw(raw, try FrameCodec.encodeBody(big), opcode: .binary)
         var iterator = server.frames.makeAsyncIterator()
         #expect(try await iterator.next() == Frame(kind: .data, payload: Data([1])))
         try await Task.sleep(for: .milliseconds(300))
         server.handshakeCompleted()
+        #expect(try await iterator.next() == big)
+    }
+
+    /// #525: past the handshake but before `admit()`, a message over `maxUnadmittedMessageSize` closes the connection
+    /// (read in chunks: one byte past the cap is all that's buffered); one at the cap passes.
+    @Test(.timeLimit(.minutes(1)))
+    func beforeAdmissionAMessageOverTheUnadmittedLimitClosesTheConnection() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        server.handshakeCompleted()
+        let limit = WebSocketTransport.maxUnadmittedMessageSize
+        let atLimit = Frame(kind: .data, payload: Data(repeating: 3, count: limit - 1))
+        try await sendRaw(raw, try FrameCodec.encodeBody(atLimit), opcode: .binary)
+        #expect(try await collect(server, count: 1) == [atLimit])
+        try? await sendRaw(raw, Data(count: limit + 4096), opcode: .binary)
+        let error = await finalError(of: server)
+        guard case .unadmittedMessageTooLarge(let read)? = error as? WebSocketTransportError else {
+            Issue.record("expected unadmittedMessageTooLarge, got \(String(describing: error))"); return
+        }
+        #expect(read == limit + 1)
+        #expect(await finishes { await awaitClosed(raw) })
+    }
+
+    /// #525: before `admit()`, frames the consumer hasn't read are capped in bytes (a peer that floods while the gate is
+    /// stalled can't grow the buffer): past `maxUnadmittedBufferedBytes` the connection closes.
+    @Test(.timeLimit(.minutes(1)))
+    func beforeAdmissionUnreadFramesPastTheByteBudgetCloseTheConnection() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        server.handshakeCompleted()
+        let body = try FrameCodec.encodeBody(Frame(kind: .data, payload: Data(count: WebSocketTransport.maxUnadmittedMessageSize - 1)))
+        let count = WebSocketTransport.maxUnadmittedBufferedBytes / body.count + 2
+        #expect(count < FramedConnection.defaultFrameCapacity)
+        for _ in 0..<count { try? await sendRaw(raw, body, opcode: .binary) }
+        // A send returns once the bytes leave this process: read nothing before the server took the flood in (a reader
+        // waiting already gets each frame directly, nothing would stay unread).
+        let overflowAt = WebSocketTransport.maxUnadmittedBufferedBytes / (body.count - 1) + 1
+        #expect(await eventually { server.receivedMessageCount >= overflowAt })
+        // The stream's end first: draining it is cancellable (a regression fails at the time limit), `awaitClosed` isn't.
+        let error = await finalError(of: server)
+        #expect(error as? FramedConnectionError == .receiveBufferOverflow)
+        guard error != nil else { return }
+        #expect(await finishes { await awaitClosed(raw) })
+    }
+
+    /// #525: `admit()` lifts both caps: full-size messages, and an unread backlog past the byte budget is kept.
+    @Test(.timeLimit(.minutes(1)))
+    func anAdmittedTransportTakesFullSizeMessagesAndAnUnreadBacklog() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        server.handshakeCompleted()
+        server.admit()
+        let big = Frame(kind: .data, payload: Data(repeating: 0xEE, count: 1 << 20))
+        let body = try FrameCodec.encodeBody(big)
+        for _ in 0..<3 { try await sendRaw(raw, body, opcode: .binary) }
+        #expect(try await collect(server, count: 3) == [big, big, big])
+    }
+
+    /// `admit()` during the handshake (not a path the daemon takes) still lifts every limit, the pause included.
+    @Test(.timeLimit(.minutes(1)))
+    func admitBeforeTheHandshakeCompletesLiftsTheLimitAndThePause() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        server.beginHandshake(receiving: 1)
+        try await sendRaw(raw, Data([FrameKind.data.rawValue, 1]), opcode: .binary)
+        var iterator = server.frames.makeAsyncIterator()
+        #expect(try await iterator.next() == Frame(kind: .data, payload: Data([1])))
+        // Paused here: sending first would block on a receiver that never reads (not cancellable).
+        server.admit()
+        let big = Frame(kind: .data, payload: Data(repeating: 0xCD, count: 1 << 20))
+        try await sendRaw(raw, try FrameCodec.encodeBody(big), opcode: .binary)
         #expect(try await iterator.next() == big)
     }
 
@@ -493,5 +569,48 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         let client = FramedConnection(NWConnection(to: .unix(path: "/tmp/pct-missing-\(UUID().uuidString.prefix(8)).sock"), using: .tcp))
         await #expect(throws: (any Error).self) { try await client.start() }
         await #expect(throws: (any Error).self) { try await client.start() }
+    }
+}
+
+/// #525: the unread-byte count a capped stream keeps from what `yield` reports.
+@Suite(.timeLimit(.minutes(1))) struct UnreadBytesTests {
+    private func yield(_ continuation: AsyncThrowingStream<Int, any Error>.Continuation) -> AsyncThrowingStream<Int, any Error>.Continuation.YieldResult {
+        continuation.yield(0)
+    }
+
+    @Test func countsOnlyWhatTheStreamStillHolds() async {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Int.self, bufferingPolicy: .bufferingOldest(8))
+        var unread = UnreadBytes()
+        #expect(unread.yielded(10, result: yield(continuation), capacity: 8) == 10)
+        #expect(unread.yielded(20, result: yield(continuation), capacity: 8) == 30)
+        var iterator = stream.makeAsyncIterator()
+        _ = try? await iterator.next()
+        // One read: the oldest (10) left the buffer.
+        #expect(unread.yielded(5, result: yield(continuation), capacity: 8) == 25)
+        _ = try? await iterator.next()
+        _ = try? await iterator.next()
+        #expect(unread.yielded(1, result: yield(continuation), capacity: 8) == 1)
+    }
+
+    /// The stream is kept alive (a dropped one would answer `terminated`, not `dropped`).
+    @Test func aDroppedYieldAddsNothing() {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Int.self, bufferingPolicy: .bufferingOldest(1))
+        var unread = UnreadBytes()
+        #expect(unread.yielded(7, result: yield(continuation), capacity: 1) == 7)
+        #expect(unread.yielded(9, result: yield(continuation), capacity: 1) == 7)
+        withExtendedLifetime(stream) {}
+    }
+
+    /// Many frames read as they come: the record of sizes is compacted, the count stays exact.
+    @Test func compactsWhatWasRead() async {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Int.self, bufferingPolicy: .bufferingOldest(4))
+        var iterator = stream.makeAsyncIterator()
+        var unread = UnreadBytes()
+        for _ in 0..<500 {
+            #expect(unread.yielded(3, result: yield(continuation), capacity: 4) == 3)
+            _ = try? await iterator.next()
+        }
+        #expect(unread.yielded(3, result: yield(continuation), capacity: 4) == 3)
+        #expect(unread.yielded(4, result: yield(continuation), capacity: 4) == 7)
     }
 }

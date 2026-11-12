@@ -224,6 +224,9 @@ final class FakeRemoteDaemon: Sendable {
         defer { secure.cancel() }
         do {
             try await secure.start()
+            // The fake gates nothing by device: lift the accepted transport's pending caps at once (the daemon does on
+            // admission, #525), so client tests keep the full frame limit.
+            secure.admit()
             let hash = secure.handshakeHash ?? Data()
             let code = PairingCode.code(handshakeHash: hash)
             state.withLock { state in

@@ -215,11 +215,12 @@ extension DaemonServer {
         var replay: Frame?
         var device = await remote.devices.device(forKey: key)
         if device == nil {
+            let gated = TimedSends(base: secure, timeout: remote.gateSendTimeout, clock: remote.gateSendClock)
             // Each plain unknown-key handshake is one online guess at a pairing code: globally capped (#523, ADR 0007).
             // An invited one proved the invitation's PSK, so it isn't a guess.
             let guessAllowed = if secure.invitationID != nil { true } else { await remote.limiter.admitUnknownKey() }
             guard guessAllowed, let (paired, hello) = await pendingPairing(
-                secure, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, remote: remote, gate: gate, deadline: deadline
+                gated, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, remote: remote, gate: gate, deadline: deadline
             ) else {
                 secure.cancel()
                 return
@@ -233,6 +234,8 @@ extension DaemonServer {
             secure.cancel()
             return
         }
+        // Known and admitted: the transport's pending caps (message size, unread bytes) lift (#525).
+        secure.admit()
         await remote.devices.touch(id: device.id, at: Date())
         // Admitted (recorded on the connection, counted by the limiter): local clients see it connected, with its
         // `lastSeen`. Its end is published by `adopt` once the connection is unregistered.
@@ -241,8 +244,9 @@ extension DaemonServer {
     }
 
     /// Largest frame payload an unknown device may send while pending (a hello is tiny): a bigger one closes the
-    /// connection, so an unpaired peer can't make the daemon buffer and decode 16 MiB frames.
-    static let maxPendingFrameSize = 64 * 1024
+    /// connection. A WebSocket transport enforces it already (`SecureTransport.maxUnadmittedPayloadLength`, #525); this
+    /// covers any other base.
+    static let maxPendingFrameSize = SecureTransport.maxUnadmittedPayloadLength
 
     /// Redeems a hello's invitation proof (bound to this connection's handshake hash): the paired device, or the failure
     /// to answer the hello with. Only the invitation this connection's invited handshake authenticated (`invitationID`,
@@ -400,5 +404,29 @@ extension Request {
         case .simulatorSetTabDevice(let params): params.sessionID
         default: nil
         }
+    }
+}
+
+/// The remote gate's view of a connection not yet admitted (#525): a send not done within `timeout` cancels the
+/// connection (which fails the send), so a peer that stops reading can't stall the gate and hold its pairing slot and
+/// limiter ticket.
+struct TimedSends: FrameTransport {
+    let base: any FrameTransport
+    let timeout: Duration
+    let clock: any Clock<Duration>
+
+    var frames: AsyncThrowingStream<Frame, any Error> { base.frames }
+    var maxPayloadLength: Int { base.maxPayloadLength }
+    func start() async throws { try await base.start() }
+    func cancel() { base.cancel() }
+
+    func send(_ frame: Frame) async throws {
+        let (base, timeout, clock) = (base, timeout, clock)
+        let timer = Task {
+            do { try await clock.sleep(for: timeout) } catch { return }
+            base.cancel()
+        }
+        defer { timer.cancel() }
+        try await base.send(frame)
     }
 }

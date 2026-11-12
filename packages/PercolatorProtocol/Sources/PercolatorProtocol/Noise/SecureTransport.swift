@@ -60,6 +60,9 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
     /// libraries.
     public static let maxPayloadLength = FrameCodec.maxFrameLength - 1 - 1 - CipherState.tagLength
     public var maxPayloadLength: Int { Self.maxPayloadLength }
+    /// Largest payload a not-yet-admitted peer may send over an accepted WebSocket (a hello is tiny): the base caps its
+    /// messages to one sealed frame of it until `admit()` (#525).
+    public static let maxUnadmittedPayloadLength = 64 * 1024
 
     private enum Phase {
         case idle
@@ -89,6 +92,10 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         /// FIFO send lock, so nonce order is wire order.
         var sending = false
         var sendWaiters: [CheckedContinuation<Void, Never>] = []
+        /// Over a capping base, until `admit()`: unread decrypted frames are capped at
+        /// `WebSocketTransport.maxUnadmittedBufferedBytes` (#525).
+        var capped = false
+        var unread = UnreadBytes()
     }
 
     private let base: any FrameTransport
@@ -99,6 +106,7 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
     private let handshakeTimeout: Duration
     private let state = Mutex(State())
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
+    private let frameCapacity: Int
     public let frames: AsyncThrowingStream<Frame, any Error>
 
     /// `invitation` (initiator only) runs the invited handshake keyed by that token. `invitationLookup` (responder
@@ -122,6 +130,9 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         self.invitation = invitation
         self.invitationLookup = invitationLookup
         self.handshakeTimeout = handshakeTimeout
+        self.frameCapacity = frameCapacity
+        let capped = (base as? any HandshakeGatedTransport)?.capsUntilAdmitted ?? false
+        state.withLock { $0.capped = capped }
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingOldest(frameCapacity))
         frames = stream
         self.continuation = continuation
@@ -231,6 +242,16 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         fail(SecureTransportError.cancelled)
     }
 
+    /// The device on top was admitted (#525): lifts the unread-byte cap here and the base's message and unread caps.
+    /// A no-op over a base that never caps (a dialled or local connection).
+    public func admit() {
+        state.withLock { state in
+            state.capped = false
+            state.unread = UnreadBytes()
+        }
+        (base as? any HandshakeGatedTransport)?.admit()
+    }
+
     // MARK: - Internals
 
     private func checkReady() throws {
@@ -254,9 +275,15 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
             while let frame = try await iterator.next() {
                 guard frame.kind == .data else { throw SecureTransportError.unexpectedFrameKind(frame.kind) }
                 let body = try receiver.decrypt(ad: Data(), ciphertext: frame.payload)
-                if case .dropped = continuation.yield(try FrameCodec.decodeBody(body)) {
-                    throw FramedConnectionError.receiveBufferOverflow
+                let decoded = try FrameCodec.decodeBody(body)
+                let result = continuation.yield(decoded)
+                if case .dropped = result { throw FramedConnectionError.receiveBufferOverflow }
+                let overBudget = state.withLock { state -> Bool in
+                    guard state.capped else { return false }
+                    let unread = state.unread.yielded(decoded.payload.count, result: result, capacity: frameCapacity)
+                    return unread > WebSocketTransport.maxUnadmittedBufferedBytes
                 }
+                if overBudget { throw FramedConnectionError.receiveBufferOverflow }
             }
             finish(error: nil)
         } catch {

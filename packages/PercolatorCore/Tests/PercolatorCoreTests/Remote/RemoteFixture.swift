@@ -54,7 +54,8 @@ struct RemoteFixture {
     /// Where the default `makeHostKey` keeps the key it creates.
     let hostKeyFile: URL
 
-    /// The hello deadlines run on `clock` (15 s each by default). `beforeAdmission` runs before a remote connection's
+    /// The hello deadlines run on `clock` (15 s each by default); the gate's send timeout on `sendClock`, so a test of the
+    /// deadlines counts their sleepers only. `beforeAdmission` runs before a remote connection's
     /// device is recorded on it. `bind`/`port` are the configuration the service starts with; `makeHostKey` defaults to
     /// `HostKeyStore` under the temp directory. `serverHandler` replaces `handler` as what the server routes to (a real
     /// `RequestHandler`, say); `handler` then records nothing.
@@ -73,7 +74,8 @@ struct RemoteFixture {
         gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
         simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
         browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
-        serverHandler: (any RequestHandling)? = nil, persons: PersonConnections? = nil
+        serverHandler: (any RequestHandling)? = nil, persons: PersonConnections? = nil,
+        sendClock: any Clock<Duration> = ContinuousClock()
     ) async throws {
         temp = try TempDir()
         let key = Curve25519.KeyAgreement.PrivateKey()
@@ -87,7 +89,7 @@ struct RemoteFixture {
         self.limiter = limiter
         remote = RemoteService(
             hostKey: enabled && withHostKey ? key : nil, devices: devices, state: store, limiter: limiter,
-            handshakeTimeout: handshakeTimeout, clock: clock, startupFailure: startupFailure,
+            handshakeTimeout: handshakeTimeout, clock: clock, gateSendClock: sendClock, startupFailure: startupFailure,
             invitationLifetime: invitationLifetime, interfaceAddresses: interfaceAddresses,
             current: ResolvedRemote(enabled: enabled, bind: bind, port: port, invitationOnly: invitationOnly),
             configWriter: RemoteConfigWriter(file: configFile),

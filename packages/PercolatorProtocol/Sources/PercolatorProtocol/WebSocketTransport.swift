@@ -8,6 +8,9 @@ public enum WebSocketTransportError: Error, Equatable, Sendable {
     /// Before the handshake on top of an accepted connection completed, the peer sent a message over
     /// `WebSocketTransport.maxHandshakeMessageSize` bytes (the count read so far).
     case handshakeMessageTooLarge(Int)
+    /// Past the handshake but before `admit()`, the peer sent a message over
+    /// `WebSocketTransport.maxUnadmittedMessageSize` bytes (the count read so far).
+    case unadmittedMessageTooLarge(Int)
 }
 
 /// A WebSocket connection speaking Percolator frames: one frame per binary message (tag byte + payload).
@@ -20,11 +23,29 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         case failed(any Error)
     }
 
+    /// How an accepted connection's messages are capped: `handshake` until the handshake on top completes, then
+    /// `unadmitted` until `admit()` (#525); dialled connections and admitted ones are `none`.
+    enum Cap {
+        case handshake
+        case unadmitted
+        case none
+
+        /// Largest message, nil when uncapped.
+        var maxMessageSize: Int? {
+            switch self {
+            case .handshake: WebSocketTransport.maxHandshakeMessageSize
+            case .unadmitted: WebSocketTransport.maxUnadmittedMessageSize
+            case .none: nil
+            }
+        }
+    }
+
     private struct State {
         var phase = Phase.idle
         var waiters: [CheckedContinuation<Void, any Error>] = []
-        /// Messages are capped at `maxHandshakeMessageSize` (accepted connections until the handshake completes).
-        var limited = false
+        var cap = Cap.none
+        /// Frames yielded but not yet read, while capped (`maxUnadmittedBufferedBytes`).
+        var unread = UnreadBytes()
         /// Messages the handshake reads (`beginHandshake`); after that many, receiving pauses until it completes.
         var handshakeMessages: Int?
         var receivedMessages = 0
@@ -35,11 +56,19 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
     /// plus `SecureTransport.maxHandshakeMessageLength`. Network's `maximumMessageSize` can't change on a live
     /// connection, so this is enforced while receiving (in chunks, so nothing larger is ever buffered).
     public static let maxHandshakeMessageSize = 1 + SecureTransport.maxHandshakeMessageLength
+    /// Largest message an accepted connection takes past the handshake until `admit()` (#525): one sealed frame of
+    /// `SecureTransport.maxUnadmittedPayloadLength` (tag byte + inner tag byte + payload + AEAD tag).
+    public static let maxUnadmittedMessageSize = 1 + 1 + SecureTransport.maxUnadmittedPayloadLength + CipherState.tagLength
+    /// Bytes of frames yielded but not yet read an accepted connection may hold until `admit()` (#525): past it the
+    /// transport ends with `receiveBufferOverflow`, so a peer flooding a stalled consumer can't grow the buffer.
+    public static let maxUnadmittedBufferedBytes = 256 * 1024
 
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "percolator.websocket-transport")
     private let state = Mutex(State())
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
+    private let frameCapacity: Int
+    private let accepted: Bool
     public let frames: AsyncThrowingStream<Frame, any Error>
     /// The peer's IP address (no port) for a connection a `WebSocketListener` accepted; nil for dialled ones.
     public let remoteAddress: String?
@@ -53,7 +82,9 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         precondition(frameCapacity > 0, "frameCapacity must be positive")
         self.connection = connection
         self.remoteAddress = accepted ? Self.address(of: connection.endpoint) : nil
-        if accepted { state.withLock { $0.limited = true } }
+        self.frameCapacity = frameCapacity
+        self.accepted = accepted
+        if accepted { state.withLock { $0.cap = .handshake } }
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingOldest(frameCapacity))
         self.frames = stream
         self.continuation = continuation
@@ -214,8 +245,8 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
 
     private func receiveNext() {
         let mode = state.withLock { state -> ReceiveMode in
-            guard state.limited else { return .full }
-            if let count = state.handshakeMessages, state.receivedMessages >= count {
+            if case .none = state.cap { return .full }
+            if case .handshake = state.cap, let count = state.handshakeMessages, state.receivedMessages >= count {
                 state.paused = true
                 return .pause
             }
@@ -231,18 +262,20 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         }
     }
 
-    /// Reads one message in chunks, failing as soon as it grows over `maxHandshakeMessageSize` while the
-    /// limit holds. A read already in flight when the handshake completes finishes its message without the limit.
+    /// Reads one message in chunks, failing as soon as it grows over the current cap's `maxMessageSize`. The cap is
+    /// read per chunk and only ever rises, so a read in flight when it rises finishes its message under the new one.
     private func receiveLimited(_ buffer: Data) {
-        let limit = Self.maxHandshakeMessageSize
-        let limited = state.withLock { $0.limited }
-        let maximum = limited ? limit + 1 - buffer.count : FrameCodec.maxFrameLength
+        let limit = state.withLock { $0.cap.maxMessageSize }
+        let maximum = limit.map { $0 + 1 - buffer.count } ?? FrameCodec.maxFrameLength
         connection.receive(minimumIncompleteLength: 1, maximumLength: max(1, maximum)) { [weak self] data, context, isComplete, error in
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
-            if buffer.count > limit, self.state.withLock({ $0.limited }) {
-                self.end(throwing: WebSocketTransportError.handshakeMessageTooLarge(buffer.count))
+            let cap = self.state.withLock { $0.cap }
+            if let limit = cap.maxMessageSize, buffer.count > limit {
+                self.end(throwing: cap == .handshake
+                    ? WebSocketTransportError.handshakeMessageTooLarge(buffer.count)
+                    : WebSocketTransportError.unadmittedMessageTooLarge(buffer.count))
                 return
             }
             if isComplete || error != nil || context == nil {
@@ -260,9 +293,13 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
             state.withLock { $0.receivedMessages += 1 }
             do {
                 let frame = try FrameCodec.decodeBody(data ?? Data())
-                if case .dropped = continuation.yield(frame) {
-                    throw FramedConnectionError.receiveBufferOverflow
+                let result = continuation.yield(frame)
+                if case .dropped = result { throw FramedConnectionError.receiveBufferOverflow }
+                let overBudget = state.withLock { state -> Bool in
+                    if case .none = state.cap { return false }
+                    return state.unread.yielded(frame.payload.count, result: result, capacity: frameCapacity) > Self.maxUnadmittedBufferedBytes
                 }
+                if overBudget { throw FramedConnectionError.receiveBufferOverflow }
             } catch {
                 end(throwing: error)
                 return
@@ -313,13 +350,30 @@ extension WebSocketTransport {
 }
 
 extension WebSocketTransport: HandshakeGatedTransport {
+    var capsUntilAdmitted: Bool { accepted }
+
+    /// Binary messages received so far (tests wait on it instead of racing the reader).
+    var receivedMessageCount: Int { state.withLock { $0.receivedMessages } }
+
     func beginHandshake(receiving messages: Int) {
         state.withLock { $0.handshakeMessages = messages }
     }
 
+    /// Lifts every cap (and a handshake pause): the gate admitted a known device.
+    func admit() {
+        let resume = state.withLock { state -> Bool in
+            state.cap = .none
+            state.unread = UnreadBytes()
+            defer { state.paused = false }
+            return state.paused
+        }
+        if resume { receiveNext() }
+    }
+
+    /// The handshake cap gives way to the unadmitted one (`admit()` lifts that) and receiving resumes.
     func handshakeCompleted() {
         let resume = state.withLock { state -> Bool in
-            state.limited = false
+            if case .handshake = state.cap { state.cap = .unadmitted }
             defer { state.paused = false }
             return state.paused
         }

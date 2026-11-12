@@ -39,13 +39,43 @@ extension FrameCodec {
     }
 }
 
-/// A base transport that holds cleartext messages small until a handshake on top of it completes
-/// (an accepted `WebSocketTransport`). `SecureTransport` drives it; other transports ignore it.
+/// A base transport that holds cleartext messages small until a handshake on top of it completes, then caps messages
+/// and unread bytes until the device is admitted (an accepted `WebSocketTransport`, #525). `SecureTransport` drives it;
+/// other transports ignore it.
 protocol HandshakeGatedTransport: AnyObject {
+    /// Whether it holds caps until `admit()` (an accepted connection); `SecureTransport` caps its own unread bytes then.
+    var capsUntilAdmitted: Bool { get }
     /// The handshake reads `messages` messages from this transport; after them, receiving pauses until
     /// `handshakeCompleted()`. Accepted transports are already started, so messages may have arrived before this call;
     /// the count is retroactive (messages already received count), which is what keeps pausing correct.
     func beginHandshake(receiving messages: Int)
-    /// Lifts the pre-handshake message limit and resumes receiving.
+    /// Swaps the pre-handshake message limit for the unadmitted one and resumes receiving.
     func handshakeCompleted()
+    /// Lifts every cap: the device on top was admitted.
+    func admit()
+}
+
+/// The bytes of frames a stream holds that its consumer hasn't read yet, from what `yield` reports: the stream holds
+/// `capacity - remaining` frames, the newest ones.
+struct UnreadBytes {
+    private var sizes: [Int] = []
+    private var head = 0
+    private(set) var total = 0
+
+    /// Records a yielded frame of `size` bytes and returns the unread total.
+    mutating func yielded<T, E: Error>(_ size: Int, result: AsyncThrowingStream<T, E>.Continuation.YieldResult, capacity: Int) -> Int {
+        guard case .enqueued(let remaining) = result else { return total }
+        sizes.append(size)
+        total += size
+        let queued = capacity - remaining
+        while sizes.count - head > queued {
+            total -= sizes[head]
+            head += 1
+        }
+        if head > 64, head * 2 > sizes.count {
+            sizes.removeFirst(head)
+            head = 0
+        }
+        return total
+    }
 }

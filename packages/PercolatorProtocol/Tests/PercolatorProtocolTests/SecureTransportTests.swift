@@ -705,7 +705,7 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
 }
 
 /// Noise over a real loopback `WebSocketListener`: the accepted side caps cleartext messages until the
-/// handshake completes, then carries full-size frames.
+/// handshake completes, then caps messages and unread bytes until `admit()` (#525), then carries full-size frames.
 @Suite(.timeLimit(.minutes(1))) struct SecureTransportOverWebSocketTests {
     private struct Rig {
         let listener: WebSocketListener
@@ -744,6 +744,7 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         try await rig.client.start()
         try await serverStarted
         #expect(rig.server.invitationID == InvitationProofs.idBytes(token: token))
+        rig.server.admit()
         let big = Frame(kind: .data, payload: Data(repeating: 0x5A, count: 1 << 20))
         try await rig.client.send(big)
         #expect(try await receive(rig.server, count: 1) == [big])
@@ -765,14 +766,60 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         async let serverStarted: Void = rig.server.start()
         try await rig.client.start()
         try await serverStarted
-        // Sent the moment the initiator's start() returns: it may reach the responder before its reader has
-        // processed the last handshake message.
+        // The daemon admits a known device before its traffic grows past the unadmitted cap (#525).
+        rig.server.admit()
         let big = Frame(kind: .data, payload: Data(repeating: 0x5A, count: 1 << 20))
         try await rig.client.send(big)
         try await rig.client.send(Frame(kind: .control, payload: Data("after".utf8)))
         #expect(try await receive(rig.server, count: 2) == [big, Frame(kind: .control, payload: Data("after".utf8))])
         try await rig.server.send(big)
         #expect(try await receive(rig.client, count: 1) == [big])
+    }
+
+    private func established() async throws -> Rig {
+        let rig = try await rig()
+        async let serverStarted: Void = rig.server.start()
+        try await rig.client.start()
+        try await serverStarted
+        return rig
+    }
+
+    /// #525: before `admit()`, a payload over `maxUnadmittedPayloadLength` ends the responder at its base, which never
+    /// reads more than one byte past the cap; one at the cap passes.
+    @Test func beforeAdmissionAPayloadOverThePendingLimitFailsTheResponder() async throws {
+        let rig = try await established()
+        defer { rig.cancel() }
+        let atLimit = Frame(kind: .data, payload: Data(repeating: 1, count: SecureTransport.maxUnadmittedPayloadLength))
+        try await rig.client.send(atLimit)
+        #expect(try await receive(rig.server, count: 1) == [atLimit])
+        try? await rig.client.send(Frame(kind: .data, payload: Data(count: SecureTransport.maxUnadmittedPayloadLength + 1)))
+        let error = try await drainAny(rig.server).error
+        guard case .unadmittedMessageTooLarge? = error as? WebSocketTransportError else {
+            Issue.record("expected the base's unadmittedMessageTooLarge, got \(String(describing: error))"); return
+        }
+    }
+
+    /// #525: before `admit()`, decrypted frames nobody reads (a gate stalled on a send) are capped in bytes: past
+    /// `maxUnadmittedBufferedBytes` the responder closes instead of buffering what the peer keeps sending.
+    @Test func beforeAdmissionUnreadFramesPastTheByteBudgetFailTheResponder() async throws {
+        let rig = try await established()
+        defer { rig.cancel() }
+        let frame = Frame(kind: .data, payload: Data(count: SecureTransport.maxUnadmittedPayloadLength))
+        let count = WebSocketTransport.maxUnadmittedBufferedBytes / frame.payload.count + 2
+        for _ in 0..<count { try? await rig.client.send(frame) }
+        #expect(await finishes { _ = await finalError(of: rig.client) })
+        #expect(try await drainAny(rig.server).error as? FramedConnectionError == .receiveBufferOverflow)
+    }
+
+    /// #525: an admitted responder keeps an unread backlog past the byte budget.
+    @Test func anAdmittedResponderKeepsAnUnreadBacklog() async throws {
+        let rig = try await established()
+        defer { rig.cancel() }
+        rig.server.admit()
+        let big = Frame(kind: .data, payload: Data(repeating: 0x5A, count: 1 << 20))
+        for _ in 0..<3 { try await rig.client.send(big) }
+        try await rig.client.send(Frame(kind: .control, payload: Data("end".utf8)))
+        #expect(try await receive(rig.server, count: 4) == [big, big, big, Frame(kind: .control, payload: Data("end".utf8))])
     }
 
     /// `startsFirst` false: the oversized message ends the base (which the listener already started) before the

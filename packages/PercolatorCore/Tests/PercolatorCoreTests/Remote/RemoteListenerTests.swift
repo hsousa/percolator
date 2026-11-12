@@ -58,6 +58,43 @@ import Testing
         await f.finish()
     }
 
+    /// #525: the transport stays capped until the gate admits a known device; past that the full frame limit holds.
+    @Test func anAdmittedDeviceGetsTheFullFrameLimitThroughTheListener() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let listener = listener(f)
+        await listener.start()
+        let port = try #require(await listener.boundPorts.first)
+        let (peer, _) = try await dialRemote(port: port, key: key)
+        try await peer.hello()
+        // The largest terminal input the served loop takes (4x the unadmitted cap), for no stream: read and ignored.
+        #expect(TerminalData.maxChunk > 2 * SecureTransport.maxUnadmittedPayloadLength)
+        try await peer.transport.send(TerminalData(streamID: 1, offset: 0, bytes: Data(count: TerminalData.maxChunk)).frame())
+        #expect(try await peer.request(.accountList) == .accepted)
+        await listener.stop()
+        await f.finish()
+    }
+
+    /// #525: an unknown device's transport is capped below the gate's own check: an oversized frame closes it there.
+    @Test func aPendingDevicesOversizedFrameIsClosedAtTheTransport() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let listener = listener(f)
+        await listener.start()
+        let port = try #require(await listener.boundPorts.first)
+        let (peer, _) = try await dialRemote(port: port)
+        guard case .pairing(let info) = try await peer.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, deviceName: "iPad"))) else {
+            Issue.record("expected pairing"); return
+        }
+        #expect(try await local.event() == .pairingRequested(info))
+        try? await peer.transport.send(Frame(kind: .data, payload: Data(count: SecureTransport.maxUnadmittedPayloadLength + 1)))
+        #expect(await peer.closes())
+        #expect(try await local.event() == .pairingResult(PairingResult(id: info.id, outcome: .expired)))
+        await listener.stop()
+        await f.finish()
+    }
+
     @Test func duplicateAddressesBindOnce() async throws {
         let f = try await RemoteFixture()
         let made = MadeListeners()

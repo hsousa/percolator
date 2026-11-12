@@ -166,4 +166,57 @@ import PercolatorProtocol
             for await outcome in group { #expect(outcome == .askerGone) }
         }
     }
+
+    /// Fills the global cap with two approvals from each of four askers (#528).
+    private static func fillAcrossAskers(_ rig: Rig, _ group: inout TaskGroup<PersonApprovals.Outcome>) async -> [UUID] {
+        let askers = (0..<4).map { _ in UUID() }
+        for asker in askers {
+            for index in 0..<2 {
+                group.addTask { await rig.approvals.ask(summary: "\(index)", origin: "o", asker: asker) }
+            }
+        }
+        _ = await rig.open(PersonApprovals.maxPending)
+        return askers
+    }
+
+    @Test func manyConnectionsTogetherHoldAtMostEightOpenApprovals() async {
+        #expect(PersonApprovals.maxPending == 8)
+        let rig = Rig()
+        await withTaskGroup(of: PersonApprovals.Outcome.self) { group in
+            let askers = await Self.fillAcrossAskers(rig, &group)
+            let fresh = UUID()
+            #expect(await rig.approvals.ask(summary: "ninth", origin: "o", asker: fresh) == .tooMany)
+            await rig.approvals.flush()
+            #expect(await rig.events.requested.count == PersonApprovals.maxPending)
+
+            let first = await rig.approvals.pendingRequests().first?.id ?? ""
+            #expect(await rig.approvals.answer(id: first, allow: false))
+            group.addTask { await rig.approvals.ask(summary: "after answer", origin: "o", asker: fresh) }
+            let reopened = await rig.open(PersonApprovals.maxPending)
+            #expect(reopened.last?.summary == "after answer")
+
+            for asker in askers + [fresh] { await rig.approvals.askerGone(asker) }
+            var outcomes: [PersonApprovals.Outcome] = []
+            for await outcome in group { outcomes.append(outcome) }
+            #expect(outcomes.filter { $0 == .denied }.count == 1)
+            #expect(outcomes.filter { $0 == .askerGone }.count == PersonApprovals.maxPending)
+        }
+    }
+
+    @Test func aClosedConnectionFreesItsSlotsUnderTheGlobalCap() async {
+        let rig = Rig()
+        await withTaskGroup(of: PersonApprovals.Outcome.self) { group in
+            let askers = await Self.fillAcrossAskers(rig, &group)
+            await rig.approvals.askerGone(askers[0])
+            _ = await rig.open(PersonApprovals.maxPending - 2)
+            let fresh = UUID()
+            for index in 0..<2 {
+                group.addTask { await rig.approvals.ask(summary: "fresh \(index)", origin: "o", asker: fresh) }
+            }
+            let reopened = await rig.open(PersonApprovals.maxPending)
+            #expect(reopened.filter { $0.summary.hasPrefix("fresh") }.count == 2)
+            for asker in askers + [fresh] { await rig.approvals.askerGone(asker) }
+            for await outcome in group { #expect(outcome == .askerGone) }
+        }
+    }
 }

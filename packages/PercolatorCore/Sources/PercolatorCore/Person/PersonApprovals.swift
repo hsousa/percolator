@@ -9,6 +9,8 @@ actor PersonApprovals {
     static let lifetime: Duration = .seconds(60)
     /// Open approvals one connection may hold; one more is denied at once (an asker can't flood the person's prompts).
     static let maxPendingPerAsker = 4
+    /// Open approvals across all connections (#528): N connections can't stack 4N prompts on the person.
+    static let maxPending = 8
     typealias Publish = @Sendable (Event) async -> Void
 
     enum Outcome: Equatable, Sendable {
@@ -51,6 +53,7 @@ actor PersonApprovals {
     /// turn, so an answer or expiry can't precede the announcement.
     func ask(summary: String, origin: String, provenance: String? = nil, asker: UUID) async -> Outcome {
         if gone.contains(asker) { return .askerGone }
+        guard pending.count < Self.maxPending else { return .tooMany }
         guard pending.values.filter({ $0.asker == asker }).count < Self.maxPendingPerAsker else { return .tooMany }
         let request = PersonApprovalRequest(
             id: UUID().uuidString, summary: summary, origin: origin, provenance: provenance,

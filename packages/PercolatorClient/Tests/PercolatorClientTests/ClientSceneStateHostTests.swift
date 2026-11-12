@@ -84,3 +84,44 @@ import PercolatorProtocol
         #expect(state.reconciled(withHosts: [.local]) == state)
     }
 }
+
+/// A client without This Mac (iOS, #434): the shown host is always an explicit registered one.
+@Suite(.timeLimit(.minutes(1))) struct ClientSceneStateRemoteOnlyTests {
+    typealias T = ClientSceneStateHostTests
+
+    @Test func noSelectionShowsTheFirstHostAndKeepsNoSession() {
+        var state = T.state(host: nil)
+        state.showFirstHostIfNeeded(among: [T.h1, T.h2])
+        #expect(state.selectedHost == T.h1)
+        #expect(state.selectedSession == nil)
+    }
+
+    @Test func aRegisteredSelectionIsKeptWithItsSession() {
+        var state = T.state(host: T.h2)
+        state.showFirstHostIfNeeded(among: [T.h1, T.h2])
+        #expect(state.selectedHost == T.h2)
+        #expect(state.selectedSession == T.session.id)
+    }
+
+    @Test func aRemovedSelectionMovesToTheFirstHostLeft() {
+        var state = T.state(host: T.h1)
+        state.showFirstHostIfNeeded(among: [T.h2])
+        #expect(state.selectedHost == T.h2)
+        #expect(state.selectedSession == nil)
+    }
+
+    @Test func noHostsLeavesTheStateAlone() {
+        var state = T.state(host: T.h1)
+        state.showFirstHostIfNeeded(among: [])
+        #expect(state == T.state(host: T.h1))
+    }
+
+    /// Collapse keys are per shown host: after the fallback they key the shown host, never `local`.
+    @Test func collapseKeysFollowTheShownHost() {
+        var state = T.state(host: nil)
+        state.showFirstHostIfNeeded(among: [T.h1])
+        let group = GroupID(host: Fixtures.host, local: "g")
+        state.setGroup(group, collapsed: true)
+        #expect(state.collapsedGroups == ["\(T.h1.rawValue)\n\(group.description)"])
+    }
+}

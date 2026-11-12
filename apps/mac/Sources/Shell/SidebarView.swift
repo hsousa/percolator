@@ -218,7 +218,7 @@ struct SidebarView: View {
             sessionList
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if case .hostIDConflict = state {
-                        Label(state.detail, systemImage: "exclamationmark.triangle.fill")
+                        Label(state.detail(device: "Mac"), systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.statusWaiting)
                             .padding(Spacing.m)

@@ -11,7 +11,7 @@ struct SettingsSheet: View {
         NavigationStack {
             Form {
                 Section("Hosts") {
-                    LabeledContent("Paired Macs", value: hosts.hosts.isEmpty ? "None" : "\(hosts.hosts.count)")
+                    LabeledContent("Paired Hosts", value: hosts.hosts.isEmpty ? "None" : "\(hosts.hosts.count)")
                 }
                 Section {
                     LabeledContent("Version", value: AppVersion.main().display)
@@ -20,7 +20,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("Pairs with Macs running \(flavor.macAppName) at protocol \(ProtocolVersion.current).")
+                    Text("Pairs with hosts running \(flavor.macAppName) at protocol \(ProtocolVersion.current).")
                 }
             }
             .navigationTitle("Settings")

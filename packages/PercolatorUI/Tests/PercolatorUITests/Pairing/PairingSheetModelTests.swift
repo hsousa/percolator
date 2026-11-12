@@ -286,7 +286,7 @@ import Testing
         ("Studio", ["studio"], "Studio 2"),
         ("Studio", ["Studio", "Studio 2"], "Studio 3"),
         ("Studio", ["Mini"], "Studio"),
-        ("", [], "Mac"),
+        ("", [], "Host"),
     ])
     func uniqueNames(_ base: String, _ existing: [String], _ expected: String) {
         #expect(PairingSheetModel.uniqueName(base, existing: existing) == expected)

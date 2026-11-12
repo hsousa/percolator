@@ -1,9 +1,8 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import PercolatorUI
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 @Suite(.timeLimit(.minutes(1))) struct SidebarRowInputsTests {
     private static let host = HostID(rawValue: "mac")
@@ -85,21 +84,5 @@ import Testing
         #expect(badge(Self.session("work", accountID: "work"), projectDefault: "work") == nil, "the project's default isn't named")
         #expect(badge(Self.session("stale", accountID: "stale"), projectDefault: "stale")?.needsAttention == true, "attention always shows")
         #expect(badge(Self.session("gone", accountID: "gone"))?.needsAttention == true)
-    }
-
-    @Test func leavingAHeaderClearsOnlyThatHeader() {
-        let first = ProjectID(host: Self.host, local: "a")
-        let second = ProjectID(host: Self.host, local: "b")
-        var hover = SidebarHover()
-        #expect(!hover.isHovering(first))
-        hover.set(first, hovering: true)
-        #expect(hover.isHovering(first))
-        // The pointer moves to the next header: its enter can beat the first one's exit.
-        hover.set(second, hovering: true)
-        hover.set(first, hovering: false)
-        #expect(hover.isHovering(second))
-        #expect(!hover.isHovering(first))
-        hover.set(second, hovering: false)
-        #expect(hover.header == nil)
     }
 }

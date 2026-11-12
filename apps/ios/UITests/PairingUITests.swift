@@ -19,7 +19,7 @@ final class PairingUITests: PercolatorIOSUITestCase {
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout)
     }
 
-    /// Opens Pair a Mac and scans the stand-in's link.
+    /// Opens Pair a Host and scans the stand-in's link.
     private func scan(_ app: XCUIApplication) {
         let pair = app.buttons["sessions.pair"]
         XCTAssertTrue(pair.waitForExistence(timeout: 10))
@@ -48,9 +48,7 @@ final class PairingUITests: PercolatorIOSUITestCase {
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + "UI Test Phone")
         app.buttons["pair.confirm.pair"].tap()
 
-        let host = element(app, "sessions.host")
-        XCTAssertTrue(host.waitForExistence(timeout: 30))
-        await waitFor(host, labelContaining: "Connected")
+        XCTAssertTrue(hostStatus(app, containing: "Connected").waitForExistence(timeout: 30))
         XCTAssertFalse(element(app, "pair.confirm.pair").exists, "the sheet closes once connected")
     }
 
@@ -69,9 +67,7 @@ final class PairingUITests: PercolatorIOSUITestCase {
         let fixture = try await startFixture()
         // Another device (a first launch) spends the invitation.
         let first = launchApp(pairedWith: fixture)
-        let paired = element(first, "sessions.host")
-        XCTAssertTrue(paired.waitForExistence(timeout: 30))
-        await waitFor(paired, labelContaining: "Connected")
+        XCTAssertTrue(hostStatus(first, containing: "Connected").waitForExistence(timeout: 30))
         first.terminate()
 
         let app = launch(scanning: fixture.link)
@@ -84,6 +80,9 @@ final class PairingUITests: PercolatorIOSUITestCase {
         XCTAssertTrue(failed.label.hasPrefix("Already used."), failed.label)
         app.buttons["pair.scanAgain"].tap()
         XCTAssertTrue(app.buttons["pair.debug.scan"].waitForExistence(timeout: 10))
-        XCTAssertFalse(element(app, "sessions.host").exists, "nothing was saved")
+        // Closed: no host was saved, so the shell still offers pairing.
+        app.buttons["pair.close"].tap()
+        XCTAssertTrue(element(app, "sessions.empty").waitForExistence(timeout: 10), "nothing was saved")
+        XCTAssertFalse(app.buttons["host-button"].exists)
     }
 }

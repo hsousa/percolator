@@ -18,9 +18,15 @@ class PercolatorIOSUITestCase: XCTestCase {
         let fixture = try await harness.start(spec)
         let harness = harness!
         addTeardownBlock {
-            try await harness.stop(fixture)
+            // A test may have stopped it already (a host going away): gone is fine.
+            do { try await harness.stop(fixture) } catch HarnessError.refused(status: 404, _) {}
         }
         return fixture
+    }
+
+    /// The shown host's status line (the sessions list's navigation subtitle, #434) once it contains `text`.
+    func hostStatus(_ app: XCUIApplication, containing text: String) -> XCUIElement {
+        app.navigationBars.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     /// Launches the app paired with `fixture` (nil: unpaired).

@@ -324,6 +324,16 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selectedSession = nil
     }
 
+    /// A client without This Mac (iOS): keeps a selected host that is in `hosts`, else shows the first one (clearing the
+    /// session, as `selectHost`). So the shown host is always stored explicitly and collapse keys never key `local`.
+    /// No hosts: nothing changes.
+    public mutating func showFirstHostIfNeeded(among hosts: [HostRef]) {
+        guard let first = hosts.first else { return }
+        if let selectedHost, hosts.contains(selectedHost) { return }
+        selectedHost = first
+        selectedSession = nil
+    }
+
     public func encoded() -> String {
         let encoder = PercolatorJSON.encoder()
         guard let data = try? encoder.encode(self) else { return "" }

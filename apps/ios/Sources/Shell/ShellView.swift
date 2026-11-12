@@ -1,33 +1,44 @@
 import PercolatorClient
+import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
+import UIKit
 
-/// The app shell (#430): a sessions sidebar and a detail pane. `NavigationSplitView` collapses to the sidebar at compact
-/// width and splits at regular width, live (a foldable switches while open).
+/// The app shell (#430, #434): the shown host's sessions list as the sidebar and the selected session as the detail.
+/// `NavigationSplitView` collapses to the list at compact width and splits at regular width, live (a foldable switches
+/// while open); the selection (host + session, `ClientSceneState`) lives here, so it survives the switch.
 struct ShellView: View {
     let app: AppModel
     let hosts: HostsStore
     let flavor: AppFlavor
 
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The scene's `ClientSceneState`, encoded: shown host, selected session, collapsed groups.
+    @SceneStorage("scene") private var storedScene = ""
+    @State private var scene = ClientSceneState()
+    @State private var restored = false
     @State private var sheet: Sheet?
     /// The pairing sheet while it is up, presented by its own `sheet(item:)` (one model per presentation: a new pairing
     /// starts fresh; SwiftUI keeps the dismissed one for the animation).
     @State private var pairing: PairingSheetModel?
+    /// Regular width shows the list beside the detail (the person may still hide it); compact ignores it.
+    @State private var columns = NavigationSplitViewVisibility.all
 
     enum Sheet: String, Identifiable {
         case settings
         var id: String { rawValue }
     }
 
+    private var shown: HostConnection? {
+        HostButtonModel.shownHost(in: hosts, selected: scene.selectedHost ?? .local)
+    }
+
     var body: some View {
-        NavigationSplitView {
-            SessionsSidebar(hosts: hosts, pair: { showPairing() })
-                .navigationTitle("Sessions")
-                .toolbar { settingsItem }
+        NavigationSplitView(columnVisibility: $columns) {
+            sidebar
+                .toolbar { toolbar }
         } detail: {
-            ContentUnavailableView(
-                "No session selected", systemImage: "sidebar.left", description: Text("Choose a session in the sidebar."))
+            detail
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
@@ -35,13 +46,84 @@ struct ShellView: View {
             }
         }
         .sheet(item: $pairing) { model in
-            PairMacSheet(model: model, flavor: flavor, scanLink: app.scanLink)
+            PairHostSheet(model: model, flavor: flavor, scanLink: app.scanLink)
         }
         // A `percolator(-dev)://pair` link opened from elsewhere: the pairing sheet confirms it (never pairs by itself).
         .onOpenURL { url in
             showPairing()
             pairing?.open(url: url.absoluteString)
         }
+        #if DEBUG
+        // Over everything (a pushed detail hides the sidebar's toolbar), test runs only.
+        .overlay(alignment: .bottomTrailing) {
+            if app.isUITesting { DebugSizeClassButton().padding(.trailing, 24).padding(.bottom, 90) }
+        }
+        #endif
+        .onAppear(perform: restore)
+        .onChange(of: hosts.hosts.map(\.ref), initial: true) { _, refs in
+            scene = scene.reconciled(withHosts: Set(refs))
+            scene.showFirstHostIfNeeded(among: refs)
+        }
+        .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
+        .onChange(of: liveGroupIDs, initial: true) { reconcileLive() }
+        .onChange(of: scene) { _, state in
+            guard restored else { return }
+            storedScene = state.encoded()
+        }
+    }
+
+    @ViewBuilder private var sidebar: some View {
+        if let host = shown {
+            SessionsList(host: host, hosts: hosts, scene: $scene, device: UIDevice.current.model)
+                // A host switch starts a fresh list (no search carried over).
+                .id(host.ref)
+        } else {
+            PairHostEmptyState(pair: showPairing)
+                .navigationTitle("Sessions")
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if let host = shown, let id = scene.selectedSession, let session = host.store.session(id) {
+            let state = HostStateModel(host)
+            if state.replacesContent {
+                // Its host isn't connected: never the last-known session (the list shows the host's state).
+                ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(session.name))
+                    .accessibilityIdentifier("session.unavailable")
+            } else {
+                SessionDetail(session: session, host: host)
+            }
+        } else {
+            ContentUnavailableView(
+                "No session selected", systemImage: "sidebar.left", description: Text("Choose a session in the list."))
+        }
+    }
+
+    /// The shown host's live session ids while it is connected; nil otherwise (a reconnect never drops the selection).
+    private var liveSessionIDs: Set<SessionID>? {
+        guard let store = shown?.store, case .connected = store.connection else { return nil }
+        return Set(store.sidebarSessions.filter { $0.status != .archived }.map(\.id))
+    }
+
+    /// The shown host's groups while it is connected (collapse keys of deleted groups drop).
+    private var liveGroupIDs: [GroupID]? {
+        guard let store = shown?.store, case .connected = store.connection else { return nil }
+        return store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.id } else { nil } }
+    }
+
+    private func restore() {
+        guard !restored else { return }
+        restored = true
+        guard let saved = ClientSceneState(encoded: storedScene) else { return }
+        scene = saved.reconciled(withHosts: Set(hosts.hosts.map(\.ref)))
+        scene.showFirstHostIfNeeded(among: hosts.hosts.map(\.ref))
+        reconcileLive()
+    }
+
+    /// Drops a selected session or collapse keys the connected host no longer has (never while it isn't connected).
+    private func reconcileLive() {
+        if let ids = liveSessionIDs, let selected = scene.selectedSession, !ids.contains(selected) { scene.selectedSession = nil }
+        if let groups = liveGroupIDs { scene = scene.reconciled(withGroups: groups) }
     }
 
     /// The pairing sheet, over anything else up (Settings closes).
@@ -50,9 +132,16 @@ struct ShellView: View {
         if pairing == nil { pairing = app.makePairing(hosts: hosts, flavor: flavor) }
     }
 
-    /// Bottom bar's leading edge at compact width (thumb reach; the trailing edge is kept for New Session, #439), the
-    /// sidebar's header at regular width.
-    @ToolbarContentBuilder private var settingsItem: some ToolbarContent {
+    /// Host button top trailing. Settings: bottom bar's leading edge at compact width (thumb reach; the trailing edge is
+    /// kept for New Session, #439), the sidebar's header at regular width.
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if let model = HostButtonModel(hosts: hosts, selected: scene.selectedHost ?? .local) {
+            ToolbarItem(placement: .topBarTrailing) {
+                HostPickerButton(
+                    model: model, select: { scene.selectHost($0) }, pair: showPairing, manage: { sheet = .settings }
+                )
+            }
+        }
         if sizeClass == .compact {
             ToolbarItem(placement: .bottomBar) { settingsButton }
             ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -67,77 +156,44 @@ struct ShellView: View {
     }
 }
 
-struct SessionsSidebar: View {
-    let hosts: HostsStore
+/// No host paired yet: pairing is the only thing to do.
+struct PairHostEmptyState: View {
     let pair: () -> Void
 
     var body: some View {
-        if hosts.hosts.isEmpty {
-            ContentUnavailableView {
-                Label("Pair a Mac", systemImage: "macbook.and.iphone")
-            } description: {
-                Text("Sessions from the Macs you pair show up here.")
-            } actions: {
-                Button("Pair a Mac", systemImage: "qrcode.viewfinder", action: pair)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("sessions.pair")
-            }
-            // A container of its own: the id would otherwise replace the Pair button's.
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("sessions.empty")
-        } else {
-            // Placeholder until the sessions list (#434): one row per host.
-            List {
-                Section {
-                    ForEach(hosts.hosts, id: \.ref) { HostRow(host: $0) }
-                } header: {
-                    Text("Hosts")
-                } footer: {
-                    Text("Each host's sessions will be listed here by project.")
+        ContentUnavailableView {
+            Label("Pair a Host", systemImage: "macbook.and.iphone")
+        } description: {
+            Text("Sessions from the hosts you pair show up here.")
+        } actions: {
+            Button("Pair a Host", systemImage: "qrcode.viewfinder", action: pair)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityIdentifier("sessions.pair")
+        }
+        // A container of its own: the id would otherwise replace the Pair button's.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sessions.empty")
+    }
+}
+
+#if DEBUG
+/// `-UITesting` only: flips the windows' horizontal size class, so a UI test on an iPhone drives the live
+/// compact <-> regular switch a foldable or an iPad split makes.
+private struct DebugSizeClassButton: View {
+    var body: some View {
+        Button("Toggle Size Class", systemImage: "rectangle.split.2x1") {
+            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            for window in windows {
+                // Reading an override that isn't set asserts: ask whether there is one.
+                if window.traitOverrides.contains(UITraitHorizontalSizeClass.self) {
+                    window.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+                } else {
+                    window.traitOverrides.horizontalSizeClass = .regular
                 }
             }
-            .accessibilityIdentifier("sessions.hosts")
         }
+        .accessibilityIdentifier("debug.sizeClass")
     }
 }
-
-struct HostRow: View {
-    let host: HostConnection
-
-    var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(host.name)
-                status.font(.footnote).foregroundStyle(.secondary)
-            }
-        } icon: {
-            Image(systemName: "desktopcomputer")
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("sessions.host")
-    }
-
-    @ViewBuilder private var status: some View {
-        switch host.summary {
-        case .connected(let sessions):
-            Label {
-                Text("Connected · ^[\(sessions) session](inflect: true)")
-            } icon: {
-                Image(systemName: "circle.fill").foregroundStyle(.statusSuccess).imageScale(.small)
-            }
-        case .connecting:
-            Label {
-                Text("Connecting…")
-            } icon: {
-                ProgressView().controlSize(.mini)
-            }
-        case .needsAttention:
-            Label {
-                Text("Needs attention")
-            } icon: {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.statusWaiting)
-            }
-        }
-    }
-}
+#endif

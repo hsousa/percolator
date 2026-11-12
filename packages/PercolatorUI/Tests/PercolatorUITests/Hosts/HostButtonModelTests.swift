@@ -2,69 +2,38 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct HostButtonModelTests {
-    typealias F = HostScopeFixtures
+    typealias F = HostFixtures
 
-    /// A link whose snapshot has the given sessions (statuses and unread), so a connected host has activity.
-    final class SessionsLink: DaemonLink, Sendable {
-        let welcome: Welcome
-        let events: AsyncStream<SequencedEvent>
-        private let continuation: AsyncStream<SequencedEvent>.Continuation
-
-        init(host: String, sessions: [(SessionStatus, Bool)]) {
-            let hostID = HostID(rawValue: host)
-            let project = Project(id: ProjectID(host: hostID, local: "p"), name: "p", path: "/", isGitRepository: false)
-            let made = sessions.enumerated().map { index, entry in
-                Session(
-                    id: SessionID(host: hostID, local: "s\(index)"), projectID: project.id, name: "s\(index)",
-                    workspace: .root, status: entry.0, agents: [],
-                    createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), unread: entry.1
-                )
-            }
-            welcome = Welcome(
-                protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: hostID,
-                snapshot: Snapshot(projects: [project], sessions: made), seq: 0
-            )
-            (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
-        }
-
-        func request(_ request: Request) async throws -> Response { .accepted }
-        func close() async { continuation.finish() }
+    private func model(_ hosts: HostsStore, selected: HostRef) throws -> HostButtonModel {
+        try #require(HostButtonModel(hosts: hosts, selected: selected))
     }
 
-    struct SessionsConnector: DaemonConnecting {
-        let host: String
-        let sessions: [(SessionStatus, Bool)]
-        func connect() async throws -> any DaemonLink { SessionsLink(host: host, sessions: sessions) }
+    @Test func thereIsAButtonOnceThereIsAHostAndNoneWithout() throws {
+        #expect(HostButtonModel(hosts: F.remoteOnlyHosts(), selected: .local) == nil)
+        #expect(HostButtonModel(hosts: F.hosts(), selected: .local) != nil)
+        let remoteOnly = F.remoteOnlyHosts()
+        try remoteOnly.addHost(name: "Studio", url: F.url("studio"))
+        #expect(HostButtonModel(hosts: remoteOnly, selected: .local) != nil)
     }
 
-    @Test func theButtonIsShownWithOneHostOrMoreAndHiddenWithNone() throws {
-        #expect(!HostButtonModel.showsHostButton(hostCount: 0))
-        #expect(HostButtonModel.showsHostButton(hostCount: 1))
-        #expect(HostButtonModel.showsHostButton(hostCount: 2))
-        #expect(HostButtonModel.showsHostButton(hostCount: 5))
-
-        let hosts = F.hosts()
-        #expect(HostButtonModel(hosts: hosts, selected: .local).isVisible)
-        try hosts.addHost(name: "Studio", url: F.url("studio"))
-        #expect(HostButtonModel(hosts: hosts, selected: .local).isVisible)
-    }
-
-    @Test func withThisMacAloneThePopoverListsOnlyThisMacCheckedAndNoBadge() {
-        let model = HostButtonModel(hosts: F.hosts(), selected: .local)
+    @Test func withThisMacAloneThePopoverListsOnlyThisMacCheckedAndNoBadge() throws {
+        let model = try model(F.hosts(), selected: .local)
         #expect(model.rows.map(\.name) == ["This Mac"])
         #expect(model.rows.map(\.isSelected) == [true])
         #expect(model.badge == HostActivity(waiting: 0, unread: 0))
+        #expect(model.badgeCount == 0)
         #expect(model.title == "This Mac")
+        #expect(model.shown == .local)
     }
 
     @Test func rowsListThisMacFirstThenTheRemotes() throws {
         let hosts = F.hosts()
         let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
         try hosts.addHost(name: "Mini", url: F.url("mini"))
-        let model = HostButtonModel(hosts: hosts, selected: studio.ref)
+        let model = try model(hosts, selected: studio.ref)
         #expect(model.rows.map(\.name) == ["This Mac", "Studio", "Mini"])
         #expect(model.rows.map(\.isSelected) == [false, true, false])
         #expect(model.title == "Studio")
@@ -74,26 +43,45 @@ import Testing
         let hosts = F.hosts()
         let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
         try await hosts.removeHost(try #require(studio.remote?.id))
-        let model = HostButtonModel(hosts: hosts, selected: studio.ref)
+        let model = try model(hosts, selected: studio.ref)
         #expect(model.title == "This Mac")
         #expect(model.rows.map(\.isSelected) == [true])
+    }
 
-        // And the window that showed it falls back to This Mac (what the sidebar then shows).
-        let scene = SceneModel()
-        scene.selectHost(studio.ref)
-        scene.reconcile(withHosts: Set(hosts.hosts.map(\.ref)))
-        #expect(scene.selectedHost == .local)
+    /// iOS (#434): no This Mac, so a selection that isn't a known host (none yet, or a removed one) shows the first host.
+    @Test func withoutALocalDaemonAnUnknownSelectionShowsTheFirstHost() async throws {
+        let hosts = F.remoteOnlyHosts()
+        let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let mini = try hosts.addHost(name: "Mini", url: F.url("mini"))
+        #expect(try model(hosts, selected: .local).shown == studio.ref)
+        #expect(try model(hosts, selected: mini.ref).shown == mini.ref)
+        try await hosts.removeHost(try #require(studio.remote?.id))
+        let fallback = try model(hosts, selected: studio.ref)
+        #expect(fallback.shown == mini.ref)
+        #expect(fallback.rows.map(\.isSelected) == [true])
+    }
+
+    /// The one shown-host rule the button and the iOS list both use.
+    @Test func theShownHostIsTheSelectionElseThisMacElseTheFirst() throws {
+        let withMac = F.hosts()
+        let studio = try withMac.addHost(name: "Studio", url: F.url("studio"))
+        #expect(HostButtonModel.shownHost(in: withMac, selected: studio.ref)?.ref == studio.ref)
+        #expect(HostButtonModel.shownHost(in: withMac, selected: .remote("gone"))?.ref == .local)
+        let remoteOnly = F.remoteOnlyHosts()
+        #expect(HostButtonModel.shownHost(in: remoteOnly, selected: .local) == nil)
+        let mini = try remoteOnly.addHost(name: "Mini", url: F.url("mini"))
+        #expect(HostButtonModel.shownHost(in: remoteOnly, selected: .remote("gone"))?.ref == mini.ref)
     }
 
     @Test func theBadgeSumsOtherHostsAndExcludesTheSelectedOne() async throws {
         let registry = HostRegistry(file: F.directory().appending(path: "hosts.json"), secrets: InMemorySecretStore())
         let hosts = HostsStore(
-            local: SessionsConnector(host: "mac", sessions: [(.waiting, false), (.idle, true)]),
+            local: F.SessionsConnector(host: "mac", sessions: [(.waiting, false), (.idle, true)]),
             registry: registry, backoff: Backoff(initial: .seconds(60), maximum: .seconds(60))
         ) { host, _ in
             host.name == "Studio"
-                ? SessionsConnector(host: "studio", sessions: [(.waiting, false), (.waiting, false), (.idle, true)])
-                : SessionsConnector(host: "mini", sessions: [(.idle, true)])
+                ? F.SessionsConnector(host: "studio", sessions: [(.waiting, false), (.waiting, false), (.idle, true)])
+                : F.SessionsConnector(host: "mini", sessions: [(.idle, true)])
         }
         let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
         let mini = try hosts.addHost(name: "Mini", url: F.url("mini"))
@@ -101,11 +89,13 @@ import Testing
         defer { Task { await hosts.stopAll() } }
         #expect(await F.eventually { hosts.hosts.allSatisfy { $0.status == .connected } })
 
-        let onLocal = HostButtonModel(hosts: hosts, selected: .local)
+        let onLocal = try model(hosts, selected: .local)
         #expect(onLocal.badge == HostActivity(waiting: 2, unread: 2))
-        let onStudio = HostButtonModel(hosts: hosts, selected: studio.ref)
+        #expect(onLocal.badgeCount == 4)
+        let onStudio = try model(hosts, selected: studio.ref)
         #expect(onStudio.badge == HostActivity(waiting: 1, unread: 2))
-        let onMini = HostButtonModel(hosts: hosts, selected: mini.ref)
+        #expect(onStudio.badgeCount == 3)
+        let onMini = try model(hosts, selected: mini.ref)
         #expect(onMini.badge == HostActivity(waiting: 3, unread: 2))
 
         let studioRow = try #require(onLocal.rows.first { $0.ref == studio.ref })
@@ -141,10 +131,23 @@ import Testing
         #expect(HostButtonModel.caption(for: c.state) == c.caption)
     }
 
+    /// Each dot has its own colour (shape is the same: the label and caption carry the meaning too).
+    @Test func eachDotHasItsOwnColour() {
+        let dots: [StatusDot] = [.connected, .connecting, .offline, .attention]
+        #expect(Set(dots.map { "\($0.color)" }).count == dots.count)
+        #expect(Set(dots.map(\.label)).count == dots.count)
+    }
+
+    @Test func rowsAreIdentifiedByHost() throws {
+        let hosts = F.hosts()
+        let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        #expect(try model(hosts, selected: .local).rows.map(\.id) == [.local, studio.ref])
+    }
+
     @Test func aRemoteThatHasNotConnectedIsCaptionedConnecting() throws {
         let hosts = F.hosts()
         let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
-        let row = try #require(HostButtonModel(hosts: hosts, selected: .local).rows.first { $0.ref == studio.ref })
+        let row = try #require(try model(hosts, selected: .local).rows.first { $0.ref == studio.ref })
         #expect(row.dot == .connecting)
         #expect(row.caption == "connecting…")
         #expect(row.waiting == 0 && row.unread == 0)

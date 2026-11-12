@@ -214,9 +214,9 @@ public final class PairingSheetModel: Identifiable {
         await pairing.cancel(hosts: hosts)
     }
 
-    /// `base`, or `base 2`, `base 3`… so no two hosts share a name (case-insensitive); "Mac" for an empty base.
+    /// `base`, or `base 2`, `base 3`… so no two hosts share a name (case-insensitive); "Host" for an empty base.
     public static func uniqueName(_ base: String, existing: [String]) -> String {
-        let base = base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Mac", bundle: #bundle) : base
+        let base = base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Host", bundle: #bundle) : base
         let taken = Set(existing.map { $0.lowercased() })
         guard taken.contains(base.lowercased()) else { return base }
         var number = 2

@@ -4,9 +4,9 @@ import PercolatorUI
 import SwiftUI
 import UIKit
 
-/// Pair a Mac (#433): scan its pairing code (or paste the link) → confirm → pair. The rules live in PercolatorUI
+/// Pair a host (#433): scan its pairing code (or paste the link) → confirm → pair. The rules live in PercolatorUI
 /// `PairingSheetModel`; this only draws them. Closing it while pairing removes the half-added host.
-struct PairMacSheet: View {
+struct PairHostSheet: View {
     let model: PairingSheetModel
     let flavor: AppFlavor
     /// `-PercolatorScanLink` (Debug): what the stand-in scanner starts with.
@@ -35,7 +35,7 @@ struct PairMacSheet: View {
     }
 
     private var title: String {
-        model.screen == .paste ? String(localized: "Paste Link") : String(localized: "Pair a Mac")
+        model.screen == .paste ? String(localized: "Paste Link") : String(localized: "Pair a Host")
     }
 
     @ViewBuilder private var content: some View {
@@ -291,7 +291,7 @@ private struct ConfirmStep: View {
                 }
                 .accessibilityIdentifier("pair.confirm.expires")
             } footer: {
-                Text("From the code. Only a Mac answering with this key is trusted.")
+                Text("From the code. Only a host answering with this key is trusted.")
             }
             Section {
                 ForEach(Array(model.routes.enumerated()), id: \.element.id) { index, route in
@@ -376,7 +376,7 @@ private struct PairingProgress: View {
     var body: some View {
         Outcome(symbol: "laptopcomputer", tint: .accentColor, title: "Pairing with \(model.pairing.targetName)…") {
             ProgressView()
-            Text("Using the invitation from the code. Nothing to approve on the Mac.")
+            Text("Using the invitation from the code. Nothing to approve on the host.")
         } actions: {
             Button("Cancel") { Task { await model.cancel() } }
                 .buttonStyle(.bordered)
@@ -396,7 +396,7 @@ private struct UnreachableStep: View {
     var body: some View {
         Outcome(symbol: "wifi.exclamationmark", tint: .statusWaiting, title: "Can't reach \(model.pairing.targetName)") {
             Text(message).accessibilityIdentifier("pair.unreachable")
-            Text("Still retrying in the background. Turn on Tailscale or join the Mac's network, then try again.")
+            Text("Still retrying in the background. Turn on Tailscale or join the host's network, then try again.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } actions: {

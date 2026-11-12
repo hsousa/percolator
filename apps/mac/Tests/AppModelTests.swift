@@ -472,7 +472,7 @@ import Testing
 
     @Test func theDockBadgeFollowsWaitingSessions() async {
         let hosts = HostScopeFixtures.hosts(
-            local: HostButtonModelTests.SessionsConnector(host: "mac", sessions: [(.waiting, false), (.waiting, true), (.running, false)])
+            local: HostScopeFixtures.SessionsConnector(host: "mac", sessions: [(.waiting, false), (.waiting, true), (.running, false)])
         )
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
         var labels: [String?] = []

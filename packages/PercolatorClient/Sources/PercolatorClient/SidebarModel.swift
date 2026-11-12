@@ -240,6 +240,50 @@ public struct SidebarModel: Equatable, Sendable {
 }
 
 extension SidebarModel {
+    /// `items` narrowed to `query` (the iOS sessions list's search, #434), case- and diacritic-insensitive; a blank query
+    /// keeps everything. A project whose name matches keeps all its rows; otherwise it keeps the rows whose name or
+    /// `branch` matches, and stays (with its home) while one does or its home does. A group stays while a member does, or
+    /// with every member when its own name matches. Build the model without collapsed groups to search their projects.
+    public func items(matching query: String, branch: (Row) -> String?) -> [Item] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return items }
+        func matches(_ text: String?) -> Bool {
+            text.map { $0.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil } ?? false
+        }
+        func rowMatches(_ row: Row) -> Bool { matches(row.name) || matches(branch(row)) }
+        func narrowed(_ section: ProjectSection) -> ProjectSection? {
+            if matches(section.name) { return section }
+            let rows = section.rows.filter(rowMatches)
+            guard !rows.isEmpty || section.home.map(rowMatches) == true else { return nil }
+            return ProjectSection(id: section.id, name: section.name, home: section.home, rows: rows, group: section.group)
+        }
+
+        var result: [Item] = []
+        var index = items.startIndex
+        while index < items.endIndex {
+            switch items[index] {
+            case .project(let section):
+                if let kept = narrowed(section) { result.append(.project(kept)) }
+                index += 1
+            case .group(let header):
+                // The group's members follow its header up to the next group or top-level project.
+                var members: [ProjectSection] = []
+                index += 1
+                while index < items.endIndex, case .project(let section) = items[index], section.group?.id == header.id {
+                    members.append(section)
+                    index += 1
+                }
+                let kept = matches(header.name) ? members : members.compactMap(narrowed)
+                guard matches(header.name) || !kept.isEmpty else { continue }
+                result.append(.group(header))
+                result += kept.map(Item.project)
+            }
+        }
+        return result
+    }
+}
+
+extension SidebarModel {
     /// An agent of the session has been used: it has a conversation (now, or before a `/clear`), a turn in flight or a
     /// last exit, or runs in terminal mode, or the session is running, waiting or stopped. The agent `session.create`
     /// makes is unused until its first prompt, so a fresh home's header stays minimal.

@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorClient
+import PercolatorUI
 import SwiftUI
 import Testing
 @testable import Percolator_Dev

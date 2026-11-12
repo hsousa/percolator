@@ -19,12 +19,15 @@ final class AppModel {
     let phase: Phase
     /// The stand-in scanner's link (`-PercolatorScanLink`, Debug).
     let scanLink: String?
+    /// `-UITesting` (Debug): test-only controls show (the size-class switch).
+    let isUITesting: Bool
     /// The name this device pairs under, chosen on the pairing sheet (#433).
     @ObservationIgnored let deviceNames: DeviceNameDefaults
     @ObservationIgnored private let lifecycle: HostsLifecycle?
 
     init(options: LaunchOptions = LaunchOptions()) {
         scanLink = options.scanLink
+        isUITesting = options.isUITesting
         var names = DeviceNameDefaults(defaults: nil)
         do {
             let flavor = try AppFlavor.current()

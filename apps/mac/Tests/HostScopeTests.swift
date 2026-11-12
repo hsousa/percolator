@@ -12,6 +12,39 @@ import Testing
         func connect() async throws -> any DaemonLink { throw ClientError.connectionClosed }
     }
 
+    /// A link whose snapshot has the given sessions (statuses and unread), so a connected host has activity.
+    final class SessionsLink: DaemonLink, Sendable {
+        let welcome: Welcome
+        let events: AsyncStream<SequencedEvent>
+        private let continuation: AsyncStream<SequencedEvent>.Continuation
+
+        init(host: String, sessions: [(SessionStatus, Bool)]) {
+            let hostID = HostID(rawValue: host)
+            let project = Project(id: ProjectID(host: hostID, local: "p"), name: "p", path: "/", isGitRepository: false)
+            let made = sessions.enumerated().map { index, entry in
+                Session(
+                    id: SessionID(host: hostID, local: "s\(index)"), projectID: project.id, name: "s\(index)",
+                    workspace: .root, status: entry.0, agents: [],
+                    createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), unread: entry.1
+                )
+            }
+            welcome = Welcome(
+                protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: hostID,
+                snapshot: Snapshot(projects: [project], sessions: made), seq: 0
+            )
+            (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
+        }
+
+        func request(_ request: Request) async throws -> Response { .accepted }
+        func close() async { continuation.finish() }
+    }
+
+    struct SessionsConnector: DaemonConnecting {
+        let host: String
+        let sessions: [(SessionStatus, Bool)]
+        func connect() async throws -> any DaemonLink { SessionsLink(host: host, sessions: sessions) }
+    }
+
     /// A link that answers every request with `.accepted` and never drops (a daemon that is just there).
     final class StaticLink: DaemonLink, Sendable {
         let welcome: Welcome

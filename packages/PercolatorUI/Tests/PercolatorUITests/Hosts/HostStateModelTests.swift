@@ -2,10 +2,10 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct HostStateModelTests {
-    typealias F = HostScopeFixtures
+    typealias F = HostFixtures
 
     struct Case: Sendable, CustomTestStringConvertible {
         let status: RemoteHostStatus
@@ -64,7 +64,7 @@ import Testing
 
     @Test func theCopyNamesTheHostAndShowsThePairingCode() {
         let awaiting = HostStateModel.awaitingApproval(code: "042137", name: "Studio")
-        #expect(awaiting.detail == "Approve on Studio. Both screens must show the same code:")
+        #expect(awaiting.detail(device: "Mac") == "Approve on Studio. Both screens must show the same code:")
         #expect(awaiting.code == "042137")
         #expect(HostStateModel.offline(attempt: 0, name: "Studio").code == nil)
         #expect(HostStateModel.versionMismatch(name: "Studio").title == "Update Percolator on Studio")
@@ -73,23 +73,37 @@ import Testing
         #expect(HostStateModel.offline(attempt: 0, name: "Studio").showsProgress)
         let reconnecting = HostStateModel.offline(attempt: 3, name: "Studio")
         #expect(reconnecting.title == "Studio is offline")
-        #expect(reconnecting.detail.contains("attempt 3"))
+        #expect(reconnecting.detail(device: "Mac").contains("attempt 3"))
         #expect(reconnecting.showsProgress)
         #expect(!HostStateModel.pairingDenied(name: "Studio").showsProgress)
         for state in Self.cases.map(\.expected) where state != .none {
-            #expect(!state.title.isEmpty && !state.detail.isEmpty, "\(state)")
+            #expect(!state.title.isEmpty && !state.detail(device: "Mac").isEmpty, "\(state)")
         }
-    }
-
-    @Test func thisMacNeverShowsAHostState() {
-        let model = AppModel(options: F.options(), hosts: F.hosts())
-        #expect(model.local.store.connection == .connecting)
-        #expect(HostStateModel(model.hosts.local!) == .none)
     }
 
     @Test func aRemoteThatHasNotConnectedShowsItsState() throws {
         let hosts = F.hosts()
         let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
         #expect(HostStateModel(remote) == .offline(attempt: 0, name: "Studio"))
+    }
+
+    @Test func onlyATryAfterAFailureIsReconnecting() {
+        #expect(!HostStateModel.offline(attempt: 0, name: "S").isReconnecting)
+        #expect(HostStateModel.offline(attempt: 2, name: "S").isReconnecting)
+        #expect(!HostStateModel.none.isReconnecting)
+        #expect(!HostStateModel.notAuthorized(name: "S").isReconnecting)
+    }
+
+    @Test func thisMacNeverShowsAHostState() throws {
+        let hosts = F.hosts()
+        #expect(HostStateModel(try #require(hosts.local)) == .none)
+    }
+
+    /// The copy names the client by the word each app passes: the Mac app "Mac", the iOS app its device.
+    @Test func theCopyNamesThisDeviceByTheWordGiven() {
+        #expect(HostStateModel.notAuthorized(name: "Studio").detail(device: "iPhone") == "Studio refused this iPhone. Retry to pair again.")
+        #expect(HostStateModel.pairingDenied(name: "Studio").detail(device: "Mac") == "Studio declined this Mac. Retry to ask again.")
+        #expect(HostStateModel.hostKeyChanged(name: "Studio").detail(device: "iPad").contains("the one this iPad trusts"))
+        #expect(HostStateModel.codeMismatch(name: "Studio").detail(device: "iPhone").contains("the one this iPhone showed"))
     }
 }

@@ -1,0 +1,1 @@
+NEW ios: Browse a host's projects and sessions as the Mac sidebar shows them (groups, status, branch and changes), search them, and switch hosts from the toolbar; on an unfolded foldable or an iPad the list sits beside the selected session. (#434)

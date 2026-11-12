@@ -3,6 +3,7 @@ import PercolatorUI
 import SwiftUI
 
 /// The prompt for an agent's first use of a site in a project (#321), shown by the window viewing the agent's session.
+/// A program outside Percolator acting as the agent (#547) is named, with only Deny / Allow for this program.
 /// Return denies (`BrowserApprovalSheetModel.returnKeyAnswer`); Escape does nothing.
 struct BrowserApprovalSheet: View {
     let model: BrowserApprovalSheetModel
@@ -16,6 +17,12 @@ struct BrowserApprovalSheet: View {
                 Text(verbatim: model.title)
                     .font(.title2.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
+                if let askerLine = model.askerLine {
+                    Text(verbatim: askerLine)
+                        .font(.callout.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("browser-approval-asker")
+                }
                 if let url = model.request.url {
                     Text(verbatim: url)
                         .font(.callout.monospaced())
@@ -25,7 +32,7 @@ struct BrowserApprovalSheet: View {
                         .help(url)
                         .accessibilityIdentifier("browser-approval-url")
                 }
-                Text(verbatim: BrowserApprovalSheetModel.consentLine)
+                Text(verbatim: model.consentLine)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("browser-approval-consent")
                 if model.showsFirstGrantNote {
@@ -47,14 +54,16 @@ struct BrowserApprovalSheet: View {
                         .keyboardShortcut(.return, modifiers: [])
                         .disabled(!canAct)
                         .accessibilityIdentifier("browser-approval-deny")
-                    Button("Allow for this session") { send(.allowOnce) }
-                        .help("Allowed for this session only, until it is archived or the daemon restarts. Not remembered.")
+                    Button(model.allowOnceTitle) { send(.allowOnce) }
+                        .help(model.allowOnceHelp)
                         .disabled(!canAct)
                         .accessibilityIdentifier("browser-approval-allow-once")
-                    Button("Allow") { send(.allow) }
-                        .buttonStyle(.bordered)
-                        .disabled(!canAct)
-                        .accessibilityIdentifier("browser-approval-allow")
+                    if model.offersRememberedAllow {
+                        Button("Allow") { send(.allow) }
+                            .buttonStyle(.bordered)
+                            .disabled(!canAct)
+                            .accessibilityIdentifier("browser-approval-allow")
+                    }
                 }
                 Text("Check the site before you choose.")
                     .font(.caption)

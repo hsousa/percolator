@@ -118,6 +118,28 @@ enum BrowserApprovalFixtures {
         #expect(Rig().model().title == "Allow feature to use example.com?")
     }
 
+    /// #547: the agent's prompt keeps the remembered Allow and its wording; a program outside Percolator is named, gets
+    /// its own consent line and only Allow-for-this-program (its connection's) or Deny.
+    @Test func theAgentsPromptHasNoAskerLineAndOffersTheRememberedAllow() {
+        let model = Rig().model()
+        #expect(model.askerLine == nil)
+        #expect(model.offersRememberedAllow)
+        #expect(model.allowOnceTitle == "Allow for this session")
+        #expect(model.consentLine == BrowserApprovalSheetModel.consentLine)
+    }
+
+    @Test func anUnverifiedCallersPromptNamesItAndOnlyAllowsItsConnection() {
+        var request = A.request("r1")
+        request.asker = #"from "curl" on ttys003, outside Percolator"#
+        let model = Rig().model(request)
+        #expect(model.title == "Allow a program that isn't your agent to use example.com in feature?")
+        #expect(model.askerLine == #"Asked from "curl" on ttys003, outside Percolator"#)
+        #expect(!model.offersRememberedAllow)
+        #expect(model.allowOnceTitle == "Allow for this program")
+        #expect(model.consentLine == BrowserApprovalSheetModel.programConsentLine)
+        #expect(BrowserApprovalSheetModel.programConsentLine.contains("not your agent"))
+    }
+
     @Test func notFoundNeedsNothingButOtherFailuresShowALine() async {
         let rig = Rig()
         let model = rig.model()

@@ -63,18 +63,56 @@ import PercolatorProtocol
     }
 
     @Test func anApprovedSiteIsDrivenAsTheAgentAndThePersonTakesItOver() async throws {
-        try await withRig { rig, approvals, grants in
-            let project = try #require(await rig.f.store.project(rig.session.projectID)?.path)
-            await grants.set(project: project, site: "a.test", .allow)
-            #expect(await rig.unverified(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/x"))) == .accepted)
-            #expect(await approvals.pendingCount == 0)
+        try await withRig { rig, approvals, _ in
+            let connection = UUID()
+            let navigate = Task { await rig.unverified(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/x")), connection: connection) }
+            #expect(await rig.until { await approvals.pendingCount == 1 })
+            try await approvals.answer(requestID: #require(await approvals.pendingRequests().first).id, .allow)
+            #expect(await untilCancelled(navigate) == .accepted)
             #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.first?.agentActive == true, "agent origin")
             #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move))) == .accepted)
-            #expect(code(await rig.unverified(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move)))) == .browserTaken)
-            let connection = UUID()
+            #expect(code(await rig.unverified(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move)), connection: connection)) == .browserTaken)
             let attach = BrowserViewerAttachParams(tabID: rig.tab, attached: true)
             #expect(await rig.unverified(.browserViewerAttach(attach), connection: connection) == .accepted)
             #expect(await rig.service.isViewed(rig.tab))
+            #expect(await approvals.pendingCount == 0)
+        }
+    }
+
+    /// #547: its prompt names where it runs, its Allow is its connection's alone (never a grant, never the agent's), the
+    /// agent's grant never covers it, and its connection's end drops its prompts.
+    @Test func itsPromptNamesItAndItsAnswersAreItsConnectionsAlone() async throws {
+        try await withRig { rig, approvals, grants in
+            await rig.service.setAskerOrigin { _ in #"from "curl" on ttys003, outside Percolator"# }
+            let project = try #require(await rig.f.store.project(rig.session.projectID)?.path)
+            await grants.set(project: project, site: "granted.test", .allow)
+            #expect(await rig.scoped(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://granted.test/"))) == .accepted)
+            #expect(await approvals.pendingCount == 0, "the agent's grant")
+            let connection = UUID()
+            let navigate = BrowserNavigateParams(tabID: rig.tab, url: "https://granted.test/x")
+            let first = Task { await rig.unverified(.browserNavigate(navigate), connection: connection) }
+            #expect(await rig.until { await approvals.pendingCount == 1 }, "the agent's grant doesn't cover it")
+            let prompt = try #require(await approvals.pendingRequests().first)
+            #expect(prompt.asker == #"from "curl" on ttys003, outside Percolator"# && prompt.site == "granted.test")
+            try await approvals.answer(requestID: prompt.id, .allow)
+            #expect(await untilCancelled(first) == .accepted)
+            #expect(await rig.unverified(.browserNavigate(navigate), connection: connection) == .accepted, "its own Allow")
+            #expect(await grants.grants(project: project) == [BrowserSiteGrant(site: "granted.test", decision: .allow)], "no grant written")
+            // Another connection asks for itself; its closing resolves its prompt (before the server drains its requests).
+            let other = UUID()
+            let second = Task { await rig.unverified(.browserNavigate(navigate), connection: other) }
+            #expect(await rig.until { await approvals.pendingCount == 1 })
+            await rig.handler.connectionClosing(other)
+            #expect(await untilCancelled(second).map(code) == .some(.approvalRequired))
+            #expect(await approvals.pendingCount == 0)
+            // The first connection's end forgets its Allow (a reused id would ask again).
+            await rig.handler.connectionClosing(connection)
+            await rig.handler.connectionEnded(connection)
+            let third = Task { await rig.unverified(.browserNavigate(navigate), connection: connection) }
+            #expect(await rig.until { await approvals.pendingCount == 1 })
+            try await approvals.answer(requestID: #require(await approvals.pendingRequests().first).id, .deny)
+            #expect(await untilCancelled(third).map(code) == .some(.siteDenied))
+            #expect(await grants.grants(project: project) == [BrowserSiteGrant(site: "granted.test", decision: .allow)], "no deny written")
         }
     }
 

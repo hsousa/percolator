@@ -10,18 +10,24 @@ extension BrowserService {
         self.grants = grants
     }
 
+    /// Names an unverified caller in its prompts (#547): the person gate's words for where a connection's process runs.
+    func setAskerOrigin(_ origin: @escaping @Sendable (UUID) async -> String) async {
+        await approvals?.setAskerOrigin(origin)
+    }
+
     /// Gate for an agent op on `tab`: returns when the site of `targetURL` (else the tab's current URL) may be acted on,
     /// else throws `siteDenied` / `approvalRequired` / `CancellationError`. Waits for the person without holding the CDP
     /// lane (callers gate before `enterCdpLane`/`perform`). An empty or `about:blank` URL with no target skips the gate.
-    /// Returns the origin (`Self.origin(of:)`) that was authorized, nil when nothing was gated.
+    /// Returns the origin (`Self.origin(of:)`) that was authorized, nil when nothing was gated. `caller`: the agent, or an
+    /// unverified local client acting as one (#547: its own prompt and answers).
     @discardableResult
-    func authorizeAgent(tab: BrowserTabID, targetURL: String?) async throws -> String? {
+    func authorizeAgent(tab: BrowserTabID, targetURL: String?, caller: BrowserCaller = .agent) async throws -> String? {
         guard let approvals else { return nil }
         let (session, stored) = try await liveTab(tab)
         let url = targetURL ?? stored.url
         guard !Self.isBlank(url) else { return nil }
         let project = try await projectPath(of: session)
-        try await approvals.authorize(session: session.id, tab: tab, project: project, url: url)
+        try await approvals.authorize(session: session.id, tab: tab, project: project, url: url, caller: caller)
         return Self.origin(of: url)
     }
 
@@ -40,13 +46,13 @@ extension BrowserService {
     }
 
     /// `browser.open` by an agent: the tab doesn't exist yet, so the gate names the session.
-    func authorizeAgentOpen(session id: SessionID, url: String) async throws {
+    func authorizeAgentOpen(session id: SessionID, url: String, caller: BrowserCaller = .agent) async throws {
         guard let approvals, !Self.isBlank(url) else { return }
         guard let session = await store.session(id), session.status != .archived else {
             throw ProtocolError(code: .notFound, message: "No such session \(id)")
         }
         let project = try await projectPath(of: session)
-        try await approvals.authorize(session: id, tab: nil, project: project, url: url)
+        try await approvals.authorize(session: id, tab: nil, project: project, url: url, caller: caller)
     }
 
     func listGrants(project: String) async -> BrowserSiteGrantList {

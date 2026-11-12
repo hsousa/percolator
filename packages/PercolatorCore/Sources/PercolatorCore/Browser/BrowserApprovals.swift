@@ -1,8 +1,22 @@
 import Foundation
 import PercolatorProtocol
 
+/// Who a site gate is for: the session's agent (its tools, #321), or an unverified local client acting as one (ADR 0007,
+/// #520) on its socket connection.
+enum BrowserCaller: Hashable, Sendable {
+    case agent
+    case unverified(UUID)
+
+    var connection: UUID? {
+        if case .unverified(let id) = self { return id }
+        return nil
+    }
+}
+
 /// Per-site approval for an agent's browser tools (#321): decides whether `(session, url)` may be acted on from the
-/// project's grants, and otherwise asks the person (one prompt per (session, site), shared by concurrent callers).
+/// project's grants, and otherwise asks the person (one prompt per (session, site, caller), shared by concurrent callers).
+/// An unverified caller (#547) is named in its prompt (`asker`), never shares the agent's, and its answers are its
+/// connection's alone: kept until the connection ends, never stored as grants; only a project deny binds it.
 /// Every state change happens before the `await` that announces it; between a lookup and the waiter's registration
 /// there is no suspension point that could let an `answer` slip past unnoticed.
 actor BrowserApprovals {
@@ -18,6 +32,15 @@ actor BrowserApprovals {
 
     private struct Key: Hashable {
         var session: SessionID
+        var site: String
+        /// The unverified caller's connection; nil = the agent.
+        var connection: UUID?
+    }
+
+    /// What one unverified connection was answered, per session and site.
+    private struct CallerSite: Hashable {
+        var session: SessionID
+        var project: String
         var site: String
     }
 
@@ -46,6 +69,12 @@ actor BrowserApprovals {
     private var order: [String] = []
     /// session -> project -> sites (the project lets `dropProject` forget them).
     private var allowOnce: [SessionID: [String: Set<String>]] = [:]
+    /// Unverified connections' answers (#547): true = allowed, false = denied.
+    private var callerAnswers: [UUID: [CallerSite: Bool]] = [:]
+    /// Connections closing (`dropCaller`) until `forgetCaller`: their in-flight requests open no prompt.
+    private var closingCallers: Set<UUID> = []
+    /// Words where an unverified connection's process runs (the person gate's, #500); unset: `PersonOrigin.unknownLocal`.
+    private var askerOrigin: (@Sendable (UUID) async -> String)?
     private var orphaned: [String: Result<Void, any Error>] = [:]
     /// Answered prompts whose allow/deny is being persisted: out of `pending`, not finished yet. A creator that registers
     /// meanwhile joins here (#413) and resumes with the answer once the write completed.
@@ -70,6 +99,11 @@ actor BrowserApprovals {
     }
 
     var pendingCount: Int { pending.count }
+
+    /// Names unverified callers in their prompts (set with the person gate, `Daemon.enforcePersonGate`).
+    func setAskerOrigin(_ origin: @escaping @Sendable (UUID) async -> String) {
+        askerOrigin = origin
+    }
     /// Test seam: callers suspended on a prompt.
     var waiterCount: Int { [pending, settling].reduce(0) { $1.values.reduce($0) { $0 + $1.waiters.count } } }
 
@@ -81,39 +115,60 @@ actor BrowserApprovals {
     }
 
     /// Returns when `url`'s site may be acted on, or throws `siteDenied` / `approvalRequired` / `CancellationError`.
-    func authorize(session: SessionID, tab: BrowserTabID?, project: String, url: String) async throws {
+    func authorize(session: SessionID, tab: BrowserTabID?, project: String, url: String, caller: BrowserCaller = .agent) async throws {
         try Task.checkCancellation()
         guard let site = PublicSuffix.site(forURL: url) else {
             throw ProtocolError(code: .invalidRequest, message: "Not a browsable URL")
         }
         if let port = Self.loopbackPort(url), await loopbackPorts(session).contains(port) { return }
+        let key = Key(session: session, site: site, connection: caller.connection)
+        var asker: String?
         var decision: BrowserSiteDecision?
         var firstGrant = false
         while true {
             let epoch = answerEpoch
             decision = await store.decision(project: project, site: site)
-            firstGrant = decision == nil ? !(await store.hasGrants(project: project)) : false
+            // The note is about the project's grants, which an unverified caller's answer never writes (#547).
+            firstGrant = decision == nil && caller == .agent ? !(await store.hasGrants(project: project)) : false
+            // Where an unverified caller runs (a process-tree walk), read only when it may have to ask; then the lookups
+            // run again, so nothing suspends between them and the waiter's registration.
+            if asker == nil, decision != .deny, let connection = caller.connection, !closingCallers.contains(connection),
+               callerAnswer(connection, session: session, project: project, site: site) == nil, pendingKeys[key] == nil {
+                asker = await askerOrigin?(connection) ?? PersonOrigin.unknownLocal
+                continue
+            }
             if epoch == answerEpoch { break }
         }
         try Task.checkCancellation()
         // No suspension from here to the waiter's registration.
-        switch decision {
-        case .deny: throw Self.denied(site)
-        case .allow: return
-        case nil: break
+        if decision == .deny { throw Self.denied(site) }
+        if let connection = caller.connection {
+            // #547: the agent's grants and allow-once never cover an unverified caller; its own answers do.
+            switch callerAnswer(connection, session: session, project: project, site: site) {
+            case true?: return
+            case false?: throw Self.denied(site)
+            case nil: break
+            }
+        } else {
+            if decision == .allow { return }
+            if allowOnce[session]?[project]?.contains(site) == true { return }
         }
-        if allowOnce[session]?[project]?.contains(site) == true { return }
-        let key = Key(session: session, site: site)
+        if let connection = caller.connection, closingCallers.contains(connection) { throw Self.cancelled(site) }
         if let id = pendingKeys[key] {
             try await wait(on: id, creator: false)
             return
         }
-        guard pending.values.filter({ $0.key.session == session }).count < Self.maxPendingPerSession else {
+        // Agent and unverified callers count apart: an impostor can't fill the agent's slots.
+        let isAgent = key.connection == nil
+        guard pending.values.filter({ $0.key.session == session && ($0.key.connection == nil) == isAgent }).count
+                < Self.maxPendingPerSession else {
             throw ProtocolError(code: .approvalRequired,
                                 message: "Too many pending approvals; answer or dismiss the open ones in Percolator")
         }
+        // Its prompt (or answer) went while the lookups ran: named the fallback way rather than suspend again.
+        if !isAgent, asker == nil { asker = PersonOrigin.unknownLocal }
         let request = BrowserApprovalRequest(id: UUID().uuidString, sessionID: session, tabID: tab, project: project,
-                                             site: site, url: Self.displayURL(url), firstGrant: firstGrant)
+                                             site: site, url: Self.displayURL(url), firstGrant: firstGrant, asker: asker)
         pending[request.id] = Pending(request: request, key: key, timeoutTask: startTimeout(request.id))
         pendingKeys[key] = request.id
         order.append(request.id)
@@ -138,6 +193,13 @@ actor BrowserApprovals {
     func answer(requestID: String, _ answer: BrowserApprovalAnswer) async throws {
         guard let taken = take(requestID) else { throw Self.noSuchApproval }
         let request = taken.request
+        if let connection = taken.key.connection {
+            // #547: that connection's alone, never a grant (nothing to persist, so no `settling`).
+            let allowed = answer != .deny
+            callerAnswers[connection, default: [:]][CallerSite(session: request.sessionID, project: request.project, site: request.site)] = allowed
+            await finish(taken, allowed ? .success(()) : .failure(Self.denied(request.site)))
+            return
+        }
         settling[requestID] = taken
         let result: Result<Void, any Error>
         switch answer {
@@ -161,18 +223,40 @@ actor BrowserApprovals {
         await finish(entry, result)
     }
 
-    /// Forgets every session's allow-once entry for `site` in `project` (the person revoked it).
+    /// Forgets every session's allow-once entry for `site` in `project`, and unverified callers' answers for it (the
+    /// person revoked it).
     func dropAllowOnce(project: String, site: String) {
         for session in Array(allowOnce.keys) {
             allowOnce[session]?[project]?.remove(site)
             if allowOnce[session]?[project]?.isEmpty == true { allowOnce[session]?[project] = nil }
             if allowOnce[session]?.isEmpty == true { allowOnce[session] = nil }
         }
+        // Its Allows only: a program the person denied doesn't get to ask again.
+        dropCallerAnswers { $0.key.project == project && $0.key.site == site && $0.value }
     }
 
-    /// Resolves the session's prompts (`approvalRequired`, cancelled) and forgets its allow-once sites.
+    /// An unverified caller's connection is closing (#547), before the server waits for its in-flight requests: its
+    /// prompts resolve (`approvalRequired`, cancelled), its answers go, and it opens no prompt until `forgetCaller`.
+    func dropCaller(_ connection: UUID) async {
+        callerAnswers[connection] = nil
+        closingCallers.insert(connection)
+        for candidate in order.compactMap({ pending[$0] }).filter({ $0.key.connection == connection }) {
+            guard let entry = take(candidate.request.id) else { continue }
+            await finish(entry, .failure(Self.cancelled(entry.request.site)))
+        }
+    }
+
+    /// The connection ended (#547): every request it sent has returned; nothing of it is kept.
+    func forgetCaller(_ connection: UUID) {
+        callerAnswers[connection] = nil
+        closingCallers.remove(connection)
+    }
+
+    /// Resolves the session's prompts (`approvalRequired`, cancelled) and forgets its allow-once sites and unverified
+    /// callers' answers there.
     func dropSession(_ id: SessionID) async {
         allowOnce[id] = nil
+        dropCallerAnswers { $0.key.session == id }
         loopbackCache[id] = nil
         for candidate in order.compactMap({ pending[$0] }).filter({ $0.key.session == id }) {
             guard let entry = take(candidate.request.id) else { continue }
@@ -186,6 +270,7 @@ actor BrowserApprovals {
             allowOnce[session]?[project] = nil
             if allowOnce[session]?.isEmpty == true { allowOnce[session] = nil }
         }
+        dropCallerAnswers { $0.key.project == project }
         for candidate in order.compactMap({ pending[$0] }).filter({ $0.request.project == project }) {
             guard let entry = take(candidate.request.id) else { continue }
             await finish(entry, .failure(Self.cancelled(entry.request.site)))
@@ -193,6 +278,17 @@ actor BrowserApprovals {
     }
 
     // MARK: - Internals
+
+    private func callerAnswer(_ connection: UUID, session: SessionID, project: String, site: String) -> Bool? {
+        callerAnswers[connection]?[CallerSite(session: session, project: project, site: site)]
+    }
+
+    private func dropCallerAnswers(where matches: ((key: CallerSite, value: Bool)) -> Bool) {
+        for connection in Array(callerAnswers.keys) {
+            callerAnswers[connection] = callerAnswers[connection]?.filter { !matches($0) }
+            if callerAnswers[connection]?.isEmpty == true { callerAnswers[connection] = nil }
+        }
+    }
 
     /// The session's discovered loopback ports, cached for `loopbackCacheTTL` on the injected clock.
     private func loopbackPorts(_ session: SessionID) async -> Set<Int> {

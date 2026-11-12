@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-private final class Recorder: @unchecked Sendable {
+final class ApprovalRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var all: [Event] = []
     private var notes: [BrowserApprovalRequest] = []
@@ -19,7 +19,7 @@ private final class Recorder: @unchecked Sendable {
     func note(_ request: BrowserApprovalRequest) { lock.withLock { notes.append(request) } }
 }
 
-private actor PublishGate {
+actor ApprovalPublishGate {
     private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private(set) var arrived = 0
@@ -35,7 +35,7 @@ private actor PublishGate {
     }
 }
 
-private final class PortBox: @unchecked Sendable {
+final class ApprovalPortBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Set<Int> = []
     var ports: Set<Int> { get { lock.withLock { value } } set { lock.withLock { value = newValue } } }
@@ -44,11 +44,11 @@ private final class PortBox: @unchecked Sendable {
 private let s1 = SessionID(host: HostID(rawValue: "h"), local: "s1")
 private let s2 = SessionID(host: HostID(rawValue: "h"), local: "s2")
 
-private struct Rig {
+struct ApprovalRig {
     let url = FileManager.default.temporaryDirectory.appending(path: "approvals-\(UUID().uuidString)").appending(path: "browser-grants.json")
     let clock = ManualClock()
-    let recorder = Recorder()
-    let ports = PortBox()
+    let recorder = ApprovalRecorder()
+    let ports = ApprovalPortBox()
     let store: BrowserGrantStore
     let approvals: BrowserApprovals
     /// No gate holds `publish`/`notify`, so every prompt ends up in `notified` too.
@@ -57,8 +57,8 @@ private struct Rig {
     /// `gate` holds `requested` publishes, `resolvedGate` `resolved` ones, `notifyGate` notifications,
     /// `loopbackGate` the discovered-ports lookup and `persistGate` an answer's allow/deny write. An event is recorded
     /// before its gate, so a test can read its id.
-    init(gate: PublishGate? = nil, resolvedGate: PublishGate? = nil, notifyGate: PublishGate? = nil, loopbackGate: PublishGate? = nil,
-         persistGate: PublishGate? = nil) {
+    init(gate: ApprovalPublishGate? = nil, resolvedGate: ApprovalPublishGate? = nil, notifyGate: ApprovalPublishGate? = nil, loopbackGate: ApprovalPublishGate? = nil,
+         persistGate: ApprovalPublishGate? = nil) {
         let store = BrowserGrantStore(url: url)
         self.store = store
         notifies = gate == nil && notifyGate == nil
@@ -66,9 +66,9 @@ private struct Rig {
                               resolvedGate: resolvedGate, notifyGate: notifyGate, loopbackGate: loopbackGate, persistGate: persistGate)
     }
 
-    static func make(store: BrowserGrantStore, clock: ManualClock, recorder: Recorder, ports: PortBox, gate: PublishGate? = nil,
-                     resolvedGate: PublishGate? = nil, notifyGate: PublishGate? = nil, loopbackGate: PublishGate? = nil,
-                     persistGate: PublishGate? = nil) -> BrowserApprovals {
+    static func make(store: BrowserGrantStore, clock: ManualClock, recorder: ApprovalRecorder, ports: ApprovalPortBox, gate: ApprovalPublishGate? = nil,
+                     resolvedGate: ApprovalPublishGate? = nil, notifyGate: ApprovalPublishGate? = nil, loopbackGate: ApprovalPublishGate? = nil,
+                     persistGate: ApprovalPublishGate? = nil) -> BrowserApprovals {
         BrowserApprovals(
             store: store,
             publish: { event in
@@ -94,9 +94,11 @@ private struct Rig {
     func fresh() -> BrowserApprovals { Self.make(store: BrowserGrantStore(url: url), clock: clock, recorder: recorder, ports: ports) }
     func clean() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
-    func start(_ approvals: BrowserApprovals? = nil, session: SessionID = s1, project: String = "/p", url: String) -> Task<Void, any Error> {
+    func start(
+        _ approvals: BrowserApprovals? = nil, session: SessionID = s1, project: String = "/p", url: String, caller: BrowserCaller = .agent
+    ) -> Task<Void, any Error> {
         let target = approvals ?? self.approvals
-        return Task { try await target.authorize(session: session, tab: nil, project: project, url: url) }
+        return Task { try await target.authorize(session: session, tab: nil, project: project, url: url, caller: caller) }
     }
 
     /// Waits until `count` callers are suspended on prompts.
@@ -156,7 +158,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 @Suite(.timeLimit(.minutes(1))) struct BrowserApprovalsTests {
     @Test(.timeLimit(.minutes(1)))
     func allowPersistsAndNextAuthorizeDoesNotPrompt() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://www.example.com/x")
         try await rig.announced(1)
         let request = try #require(rig.recorder.requested.first)
@@ -175,7 +177,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func denyPersistsThenSiteDenied() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://evil.test/")
         try await rig.announced(1)
         try await rig.approvals.answer(requestID: #require(rig.recorder.requested.first).id, .deny)
@@ -187,7 +189,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func denyResumesAllCoalescedWaiters() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(url: "https://evil.test/a")
         try await rig.announced(1)
         let second = rig.start(url: "https://evil.test/b")
@@ -202,7 +204,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func allowOnceIsPerSessionAndNeverPersisted() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         try await rig.announced(1)
         try await rig.approvals.answer(requestID: #require(rig.recorder.requested.first).id, .allowOnce)
@@ -227,7 +229,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func concurrentAuthorizeForOneSessionAndSiteShareOnePrompt() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(url: "https://example.com/a")
         let second = rig.start(url: "https://www.example.com/b")
         try await rig.announced(1)
@@ -241,7 +243,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func differentSitesPromptSeparately() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(url: "https://a.com")
         let second = rig.start(url: "https://b.com")
         try await rig.announced(2)
@@ -255,7 +257,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func pendingRequestsKeepArrivalOrder() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let a = rig.start(url: "https://a.com")
         try await rig.announced(1)
         let b = rig.start(url: "https://b.com")
@@ -271,7 +273,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func firstAnswerWins() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         try await rig.announced(1)
         let id = try #require(rig.recorder.requested.first).id
@@ -283,13 +285,13 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func unknownRequestIsNotFound() async {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         #expect(await protocolCode { try await rig.approvals.answer(requestID: "nope", .allow) } == .notFound)
     }
 
     @Test(.timeLimit(.minutes(1)))
     func redirectToANewSitePromptsAgain() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         await rig.store.set(project: "/p", site: "a.com", .allow)
         try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "https://a.com")
         #expect(rig.recorder.requested.isEmpty)
@@ -302,7 +304,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func grantCoversTheWholeSiteNotTheOrigin() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         await rig.store.set(project: "/p", site: "example.com", .allow)
         try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "https://www.example.com/x")
         try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "https://login.example.com:8443/")
@@ -311,7 +313,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func timeoutThrowsApprovalRequiredAndLeavesNothingBehind() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         #expect(BrowserApprovals.defaultTimeout <= .seconds(30))
         let task = rig.start(url: "https://example.com")
         try await rig.announced(1)
@@ -327,7 +329,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func answerRacingTheTimeoutResolvesExactlyOnce() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         try await rig.announced(1)
         let id = try #require(rig.recorder.requested.first).id
@@ -346,7 +348,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func cancellingTheOnlyWaiterRemovesThePrompt() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         try await rig.announced(1)
         task.cancel()
@@ -358,7 +360,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func cancellingOneOfTwoWaitersKeepsThePromptForTheOther() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(url: "https://example.com/a")
         try await rig.announced(1)
         let second = rig.start(url: "https://example.com/b")
@@ -373,7 +375,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func aWaiterCancelledBeforeItRegistersNeverPrompts() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         task.cancel()
         do { try await finish(task); Issue.record("expected cancellation") } catch { #expect(error is CancellationError) }
@@ -382,8 +384,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func cancelWhileThePromptIsBeingPublishedRemovesIt() async throws {
-        let gate = PublishGate()
-        let rig = Rig(gate: gate); defer { rig.clean() }
+        let gate = ApprovalPublishGate()
+        let rig = ApprovalRig(gate: gate); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         while await gate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
         task.cancel()
@@ -396,7 +398,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func dropSessionResolvesOnlyThatSessionsPromptAndForgetsAllowOnce() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(session: s1, url: "https://example.com")
         try await rig.announced(1)
         let second = rig.start(session: s2, url: "https://example.com")
@@ -417,7 +419,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func loopbackPortsTheSessionDiscoveredAreAllowed() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         rig.ports.ports = [5173]
         try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "http://localhost:5173/app")
         try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "http://127.0.0.1:5173/")
@@ -432,7 +434,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func firstGrantIsTrueUntilTheProjectHasOne() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(url: "https://a.com")
         try await rig.announced(1)
         #expect(rig.recorder.requested[0].firstGrant)
@@ -447,7 +449,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func unusableURLThrowsInvalidRequestWithoutPublishing() async {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         #expect(await protocolCode { try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "ftp://x") } == .invalidRequest)
         #expect(rig.recorder.events.isEmpty && rig.recorder.notified.isEmpty)
     }
@@ -455,7 +457,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
     // MARK: - Pairing, timeout start, cleanup
 
     /// Starts the creator on a gated publish plus a joiner for the same prompt; returns once the joiner waits.
-    private func gatedCreatorAndJoiner(_ rig: Rig, _ gate: PublishGate) async throws -> (creator: Task<Void, any Error>, joiner: Task<Void, any Error>, id: String) {
+    private func gatedCreatorAndJoiner(_ rig: ApprovalRig, _ gate: ApprovalPublishGate) async throws -> (creator: Task<Void, any Error>, joiner: Task<Void, any Error>, id: String) {
         let creator = rig.start(url: "https://example.com/a")
         while await gate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
         let id = try #require(rig.recorder.requested.first).id
@@ -466,8 +468,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func joinerCancelledWhileCreatorPublishesLeavesThePromptForTheCreator() async throws {
-        let gate = PublishGate()
-        let rig = Rig(gate: gate); defer { rig.clean() }
+        let gate = ApprovalPublishGate()
+        let rig = ApprovalRig(gate: gate); defer { rig.clean() }
         let (creator, joiner, id) = try await gatedCreatorAndJoiner(rig, gate)
         let creatorEnded = Ended(creator)
         joiner.cancel()
@@ -487,8 +489,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func answerWhileCreatorPublishesSucceedsForBothAndResolvesOnce() async throws {
-        let gate = PublishGate()
-        let rig = Rig(gate: gate); defer { rig.clean() }
+        let gate = ApprovalPublishGate()
+        let rig = ApprovalRig(gate: gate); defer { rig.clean() }
         let (creator, joiner, id) = try await gatedCreatorAndJoiner(rig, gate)
         try await rig.approvals.answer(requestID: id, .allow)
         await gate.open()
@@ -502,7 +504,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
     }
 
     /// Until the creator is either suspended on the prompt or done (a failing creator must not hang the test).
-    private func creatorSettled(_ rig: Rig, _ ended: Ended) async throws {
+    private func creatorSettled(_ rig: ApprovalRig, _ ended: Ended) async throws {
         while !ended.finished, await rig.approvals.waiterCount < 1 { try Task.checkCancellation(); await Task.yield() }
     }
 
@@ -511,9 +513,9 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
     /// announced prompt is resolved exactly once.
     @Test(.timeLimit(.minutes(1)))
     func answerPersistingWhileCreatorNotifiesHandsTheCreatorItsOutcome() async throws {
-        let notifyGate = PublishGate()
-        let persistGate = PublishGate()
-        let rig = Rig(notifyGate: notifyGate, persistGate: persistGate); defer { rig.clean() }
+        let notifyGate = ApprovalPublishGate()
+        let persistGate = ApprovalPublishGate()
+        let rig = ApprovalRig(notifyGate: notifyGate, persistGate: persistGate); defer { rig.clean() }
         let creator = rig.start(url: "https://example.com/x")
         let creatorEnded = Ended(creator)
         while await notifyGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
@@ -536,9 +538,9 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
     /// A creator cancelled while the answer persists ends at once; the answer still writes and resolves exactly once.
     @Test(.timeLimit(.minutes(1)))
     func creatorCancelledWhileTheAnswerPersistsEndsAtOnce() async throws {
-        let notifyGate = PublishGate()
-        let persistGate = PublishGate()
-        let rig = Rig(notifyGate: notifyGate, persistGate: persistGate); defer { rig.clean() }
+        let notifyGate = ApprovalPublishGate()
+        let persistGate = ApprovalPublishGate()
+        let rig = ApprovalRig(notifyGate: notifyGate, persistGate: persistGate); defer { rig.clean() }
         let creator = rig.start(url: "https://example.com/x")
         let creatorEnded = Ended(creator)
         while await notifyGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
@@ -561,9 +563,9 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
     /// creator as `siteDenied`, and that `requested` still gets exactly one `resolved`.
     @Test(.timeLimit(.minutes(1)))
     func denyPersistingWhileCreatorPublishesHandsTheCreatorItsOutcome() async throws {
-        let gate = PublishGate()
-        let persistGate = PublishGate()
-        let rig = Rig(gate: gate, persistGate: persistGate); defer { rig.clean() }
+        let gate = ApprovalPublishGate()
+        let persistGate = ApprovalPublishGate()
+        let rig = ApprovalRig(gate: gate, persistGate: persistGate); defer { rig.clean() }
         let creator = rig.start(url: "https://evil.test/")
         let creatorEnded = Ended(creator)
         while await gate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
@@ -584,8 +586,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func dropSessionWhileCreatorPublishesResolvesOnce() async throws {
-        let gate = PublishGate()
-        let rig = Rig(gate: gate); defer { rig.clean() }
+        let gate = ApprovalPublishGate()
+        let rig = ApprovalRig(gate: gate); defer { rig.clean() }
         let (creator, joiner, id) = try await gatedCreatorAndJoiner(rig, gate)
         await rig.approvals.dropSession(s1)
         await gate.open()
@@ -597,8 +599,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func timeoutRunsFromEntryCreationWhilePublishIsBlocked() async throws {
-        let gate = PublishGate()
-        let rig = Rig(gate: gate); defer { rig.clean() }
+        let gate = ApprovalPublishGate()
+        let rig = ApprovalRig(gate: gate); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         let ended = Ended(task)
         while await gate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
@@ -617,8 +619,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func timeoutRunsFromEntryCreationWhileNotifyIsBlocked() async throws {
-        let notifyGate = PublishGate()
-        let rig = Rig(notifyGate: notifyGate); defer { rig.clean() }
+        let notifyGate = ApprovalPublishGate()
+        let rig = ApprovalRig(notifyGate: notifyGate); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         let ended = Ended(task)
         while await notifyGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
@@ -637,7 +639,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func dropProjectResolvesOnlyThatProjectsPrompts() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(project: "/p", url: "https://a.com")
         try await rig.announced(1)
         let second = rig.start(project: "/q", url: "https://b.com")
@@ -655,7 +657,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func dropProjectForgetsItsAllowOnceSites() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(url: "https://example.com")
         try await rig.announced(1)
         try await rig.approvals.answer(requestID: #require(rig.recorder.requested.first).id, .allowOnce)
@@ -677,8 +679,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func waitersCompleteWhileThePublishOfResolvedIsBlocked() async throws {
-        let resolvedGate = PublishGate()
-        let rig = Rig(resolvedGate: resolvedGate); defer { rig.clean() }
+        let resolvedGate = ApprovalPublishGate()
+        let rig = ApprovalRig(resolvedGate: resolvedGate); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         try await rig.announced(1)
         try await rig.waiters(1)
@@ -695,8 +697,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func aCallerCancelledDuringTheLookupNeverPrompts() async throws {
-        let loopbackGate = PublishGate()
-        let rig = Rig(loopbackGate: loopbackGate); defer { rig.clean() }
+        let loopbackGate = ApprovalPublishGate()
+        let rig = ApprovalRig(loopbackGate: loopbackGate); defer { rig.clean() }
         let task = rig.start(url: "http://localhost:3000/")
         while await loopbackGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
         task.cancel()
@@ -710,8 +712,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func pendingRequestsIncludeAPromptStillBeingPublished() async throws {
-        let gate = PublishGate()
-        let rig = Rig(gate: gate); defer { rig.clean() }
+        let gate = ApprovalPublishGate()
+        let rig = ApprovalRig(gate: gate); defer { rig.clean() }
         let task = rig.start(url: "https://example.com")
         while await gate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
         let id = try #require(rig.recorder.requested.first).id
@@ -725,7 +727,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func dropAllowOnceForgetsEverySessionsEntryForThatSiteOnly() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         for (session, url) in [(s1, "https://example.com"), (s2, "https://example.com"), (s1, "https://other.com")] {
             let task = rig.start(session: session, url: url)
             try await rig.announced(1)
@@ -750,7 +752,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func discoveredLoopbackViaPortDiscoverySkipsOnlyDiscoveredPorts() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let ports = HeldPorts()
         await ports.setInitial([HeldPorts.server(port: 5173)], for: s1)
         let approvals = BrowserApprovals(
@@ -768,14 +770,14 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     // MARK: Review fixes (#321)
 
-    private func writeUnusableGrants(_ rig: Rig, _ raw: String) throws {
+    private func writeUnusableGrants(_ rig: ApprovalRig, _ raw: String) throws {
         try FileManager.default.createDirectory(at: rig.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(raw.utf8).write(to: rig.url)
     }
 
     @Test(.timeLimit(.minutes(1)))
     func anAllowHoldsForTheRunWhenTheGrantsFileIsUnusable() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let raw = #"{"version":9,"grants":{}}"#
         try writeUnusableGrants(rig, raw)
         let task = rig.start(url: "https://example.com/")
@@ -791,7 +793,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func aDenyHoldsForTheRunWhenTheGrantsFileIsUnusable() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let raw = "garbage"
         try writeUnusableGrants(rig, raw)
         let task = rig.start(url: "https://evil.test/")
@@ -805,7 +807,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
 
     @Test(.timeLimit(.minutes(1)))
     func aFifthDistinctSitePromptFailsAtOnceWithoutPublishing() async throws {
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let tasks = (1...4).map { rig.start(url: "https://site\($0).test/") }
         try await rig.announced(4)
         let outcome = await protocolError { try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "https://site5.test/") }
@@ -828,7 +830,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
         #expect(BrowserApprovals.displayURL("http://localhost:3000") == "http://localhost:3000")
         #expect(BrowserApprovals.displayURL("http://[::1]:80/x?q=1") == "http://[::1]:80/x")
         #expect(BrowserApprovals.displayURL("not a url") == nil)
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://u:p@example.com/p/q?secret=1#frag")
         try await rig.announced(1)
         #expect(rig.recorder.requested.first?.url == "https://example.com/p/q")
@@ -854,7 +856,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
             var count: Int { lock.withLock { value } }
             func bump() { lock.withLock { value += 1 } }
         }
-        let rig = Rig(); defer { rig.clean() }
+        let rig = ApprovalRig(); defer { rig.clean() }
         let counter = Counter()
         let approvals = BrowserApprovals(
             store: rig.store, publish: { _ in }, notify: { _ in }, discoveredLoopback: { _ in counter.bump(); return [3000] }, clock: rig.clock)

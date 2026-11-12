@@ -992,6 +992,8 @@ public final class DaemonServer: @unchecked Sendable {
             }
             // Its open person approvals end now (`personDenied`), or the drain below would wait each one out.
             await served.persons?.askerGone(connectionID)
+            // Likewise its browser site prompts (#547).
+            await handler.connectionClosing(connectionID)
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
         await served.videoConnectionEnded()

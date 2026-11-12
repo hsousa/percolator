@@ -11,6 +11,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - Live fields only via `StateStore.setBrowserLive`; viewer events are notices to local non-tool connections, never state.
 - `cdp` is agent-tools only; `.person` never gates; unverified local callers (#520, ADR 0007) are agent origin, never the person (a new browser request kind decides its unverified behaviour in `handleBrowserLive`); agent op gate order `liveTab` -> `authorizeAgent` -> CDP lane -> `perform`; a prompt wait never holds a lane.
 - Native prompt refusals answer `dismiss`, NEVER `allow:false`; a crashed host is never relaunched for a refusal/answer.
+- Unverified callers' approvals (#547): their prompts name them (`asker`), never merge with the agent's, have their own cap; answers are their connection's alone, never written to `BrowserGrantStore`, never read from the agent's allows/allow-once (a project deny binds them). A new gated op passes `caller` through.
 - Approvals: no suspension between the last lookup and waiter registration; every `requested` gets exactly one `resolved`; outcome never handed out before the grant write. `BrowserGrantStore` never writes a file it couldn't read (`leaveAlone`).
 - Favicons: never a daemon-side fetch. `clearSiteData` never for a tool call.
 - `PublicSuffixData.swift` (PercolatorProtocol) is GENERATED, never edit: `python3 -I scripts/gen-public-suffix.py <public_suffix_list.dat>` (ICANN+PRIVATE); regenerate on CEF bumps or yearly.

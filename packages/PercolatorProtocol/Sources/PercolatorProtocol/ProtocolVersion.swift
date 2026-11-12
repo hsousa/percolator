@@ -92,6 +92,8 @@
 ///     `mods` bit 16 = Caps Lock on on every input type and in key.unhandled (#373)
 /// 93: the `nonce` envelope (ConnectionNonce), sent first on a local connection; a person ticket redeems only on the
 ///     connection whose nonce it was issued for (#515, ADR 0007)
+/// 94: BrowserApprovalRequest.asker (optional, nil = the session's agent): an unverified local caller's prompt names it
+///     (#547)
 public enum ProtocolVersion {
-    public static let current = 93
+    public static let current = 94
 }

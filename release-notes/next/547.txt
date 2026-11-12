@@ -1,0 +1,1 @@
+NEW: A browser site approval asked by a program outside Percolator now says where that program runs, and its answer covers only that program, never your agent. (#547)

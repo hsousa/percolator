@@ -21,7 +21,8 @@ enum BrowserApprovalPresentation {
     }
 }
 
-/// One approval request's sheet: allow (remembered), allow for this session (`.allowOnce`), or deny (remembered) on the host that asked. The
+/// One approval request's sheet: allow (remembered), allow for this session (`.allowOnce`), or deny (remembered) on the
+/// host that asked; for a program outside Percolator (#547) only allow for this program (`.allowOnce`) or deny. The
 /// buttons arm `armDelay` after the sheet appears, so a Return pressed just as an unsolicited request pops up never
 /// answers it. A refused answer stays quiet apart from one line (the request is back in the store's list); `notFound`
 /// (answered elsewhere, timed out) needs nothing: the store already dropped the row and the sheet goes with it.
@@ -64,8 +65,30 @@ final class BrowserApprovalSheetModel {
     func canAct(now: Date) -> Bool { isArmed(now: now) && !isWorking }
 
     var title: String {
-        String(localized: "Allow \(sessionName) to use \(request.site)?")
+        guard request.asker != nil else { return String(localized: "Allow \(sessionName) to use \(request.site)?") }
+        return String(localized: "Allow a program that isn't your agent to use \(request.site) in \(sessionName)?")
     }
+
+    /// Where an unverified caller runs (#547, the daemon's words: "from <program> on <tty>, outside Percolator", "from the
+    /// shell in <session> ▸ <tab>"); nil for the session's agent.
+    var askerLine: String? {
+        request.asker.map { String(localized: "Asked \($0)") }
+    }
+
+    /// The remembered Allow is the agent's alone: a program's answers cover its connection only (#547).
+    var offersRememberedAllow: Bool { request.asker == nil }
+
+    var allowOnceTitle: String {
+        request.asker == nil ? String(localized: "Allow for this session") : String(localized: "Allow for this program")
+    }
+
+    var allowOnceHelp: String {
+        request.asker == nil
+            ? String(localized: "Allowed for this session only, until it is archived or the daemon restarts. Not remembered.")
+            : String(localized: "Allowed for this program until it disconnects. Not remembered, and never for the agent.")
+    }
+
+    var consentLine: String { request.asker == nil ? Self.consentLine : Self.programConsentLine }
 
     /// The first grant of a project adds the account-risk line.
     var showsFirstGrantNote: Bool { request.firstGrant }
@@ -73,6 +96,11 @@ final class BrowserApprovalSheetModel {
     static let consentLine = String(localized: """
         Approval lets the agent read and act on this site. It is consent to act, not a limit on what the agent can see; \
         page content is untrusted.
+        """)
+
+    static let programConsentLine = String(localized: """
+        This is not your agent: a program on this Mac that Percolator can't vouch for wants to read and act on this \
+        site in your logged-in browser profile. Allow it only if you started it.
         """)
 
     static let firstGrantLine = String(localized: """

@@ -21,7 +21,7 @@
 - `TerminalTypists` (`supervisor.typists`, in memory, forgotten in `teardown` and on `restart`): `TerminalSupervisor.write(_:to:by:)` records the typist only when the bytes were queued. Only connection input is typing (data frames in `DaemonServer`; tools can't send any); an agent terminal's own output never is.
 - `Typist` per connection in `DaemonServer`: remote or ticket-verified local = `.person`, else `.unverifiedLocal`. Labels daemon-worded, never client text.
 - Rule: other typist replaces the record (`personTypedSince` false); person typing drops a record >= 30 s old, else marks it. Note `", after typing from <who>"` while < 30 s old or the person hasn't typed since.
-- Gate: `PersonConnections.enforce(asker:)` -> `PersonAsker{origin, provenance}`; provenance = `typists.provenance(for:)` of the origin's terminal.
+- Gate: `PersonConnections.enforce(asker:)` -> `PersonAsker{origin, provenance}`; provenance = `typists.provenance(for:)` of the origin's terminal. Same `origin` names unverified callers in browser site prompts (`BrowserService.setAskerOrigin`, #547).
 
 # Asker origin (#500)
 - Origin is display only, never a trust input. Peer = `LOCAL_PEERPID` + start time read at accept (its `identity` binds tickets, see Binding) (`LocalSocketListener`, POSIX accept: `NWListener` hides the fd), kept per connection (`DaemonServer.peer(of:)`); remote/adopted connections have none. Accepted fds: CLOEXEC under `SpawnGate`, `SO_NOSIGPIPE`, served by `SocketTransport` (`FramedConnection`'s contract; clients still use `FramedConnection`): dispatch sources + non-blocking writes on the caller, never `DispatchIO` (late under load); `cancel` = `shutdown` first (a stalled peer's pending write fails, peer sees EOF).

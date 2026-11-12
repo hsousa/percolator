@@ -108,6 +108,10 @@ private actor HoldingHandler: RequestHandling {
         held = []
     }
 
+    func connectionClosing(_ connection: UUID) {
+        log.append("closing")
+    }
+
     func connectionEnded(_ connection: UUID) {
         log.append("ended")
     }
@@ -187,11 +191,13 @@ private actor HoldingHandler: RequestHandling {
         #expect(await waitFor { await handler.inside == 3 })
 
         transport.disconnect()
+        // Told first (#547: a browser prompt ends now, or the drain waits it out), ended only after the drain.
+        #expect(await waitFor { await handler.log == ["closing"] })
         try await Task.sleep(for: .milliseconds(100))
-        #expect(await handler.log.isEmpty)
+        #expect(await handler.log == ["closing"])
 
         await handler.releaseAll()
         #expect(await untilCancelled(serving) != nil)
-        #expect(await handler.log == ["exit", "exit", "exit", "ended"])
+        #expect(await handler.log == ["closing", "exit", "exit", "exit", "ended"])
     }
 }

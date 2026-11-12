@@ -30,6 +30,9 @@ public protocol RequestHandling: Sendable {
     /// Whether `request` is the person's alone right now (ADR 0005, #490): nil = open. The default is
     /// `PersonOnly.candidate` (every listed kind, either direction: fails closed); a handler wrapping another forwards it.
     func personOnly(_ request: Request) async -> PersonOnly?
+    /// The connection is closing: its requests may still be in flight, and the server waits for them next. End what they
+    /// wait on that only this connection could still want (an unverified caller's browser site prompts, #547).
+    func connectionClosing(_ connection: UUID) async
     /// The connection ended; every request it sent has returned.
     func connectionEnded(_ connection: UUID) async
 }
@@ -51,6 +54,7 @@ extension RequestHandling {
     }
     public func pendingNotices(scope: ToolScope?) async -> [Event] { [] }
     public func personOnly(_ request: Request) async -> PersonOnly? { PersonOnly.candidate(request) }
+    public func connectionClosing(_ connection: UUID) async {}
     public func connectionEnded(_ connection: UUID) async {}
 }
 
@@ -142,6 +146,10 @@ public struct RequestHandler: RequestHandling {
     public func pendingNotices(scope: ToolScope?) async -> [Event] {
         guard scope == nil, let browser else { return [] }
         return await browser.pendingApprovals().map { .browserApprovalRequested($0) }
+    }
+
+    public func connectionClosing(_ connection: UUID) async {
+        await browser?.callerClosing(connection)
     }
 
     public func connectionEnded(_ connection: UUID) async {
@@ -584,11 +592,13 @@ public struct RequestHandler: RequestHandling {
         if unverified, request.isBrowserPersonsAlone { return .failure(Self.personRequired(request)) }
         guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
         let origin: BrowserNavigationOrigin = isTool || unverified ? .agent : .person
+        // #547: an unverified caller's site prompts name it and its answers are its connection's alone.
+        let caller: BrowserCaller = if unverified, let connection { .unverified(connection) } else { .agent }
         switch request {
-        case .browserNavigate(let params): try await browser.navigate(params, origin: origin)
-        case .browserBack(let target): try await browser.back(target, origin: origin)
-        case .browserForward(let target): try await browser.forward(target, origin: origin)
-        case .browserReload(let target): try await browser.reload(target, origin: origin)
+        case .browserNavigate(let params): try await browser.navigate(params, origin: origin, caller: caller)
+        case .browserBack(let target): try await browser.back(target, origin: origin, caller: caller)
+        case .browserForward(let target): try await browser.forward(target, origin: origin, caller: caller)
+        case .browserReload(let target): try await browser.reload(target, origin: origin, caller: caller)
         case .browserGeometry(let params): return .browserViewport(try await browser.geometry(params))
         case .browserInput(let params):
             // Exactly one form (#317): local `args` or a viewer's `remote`.
@@ -597,16 +607,16 @@ public struct RequestHandler: RequestHandling {
             }
             if let remote = params.remote {
                 guard !isTool else { return .failure(ProtocolError(code: .invalidRequest, message: "Remote input is a viewer's")) }
-                if let selection = try await browser.remoteInput(params.tabID, remote, surface: params.surface, origin: origin) {
+                if let selection = try await browser.remoteInput(params.tabID, remote, surface: params.surface, origin: origin, caller: caller) {
                     return .browserSelection(selection)
                 }
             } else {
-                try await browser.input(params, origin: origin)
+                try await browser.input(params, origin: origin, caller: caller)
             }
         case .browserMediaAttach(let params):
             guard let connection, !isTool else { return .failure(Self.viewersOnly(request)) }
             // #520: watching the page is acting on its site. Gated at attach only (a later navigation keeps the stream).
-            if unverified { try await browser.authorizeAgent(tab: params.tabID, targetURL: nil) }
+            if unverified { try await browser.authorizeAgent(tab: params.tabID, targetURL: nil, caller: caller) }
             return .browserMedia(try await browser.attachMedia(params, connection: connection))
         case .browserMediaDetach(let params):
             guard let connection, !isTool else { return .failure(Self.viewersOnly(request)) }
@@ -616,7 +626,7 @@ public struct RequestHandler: RequestHandling {
         case .browserViewerAttach(let params):
             guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
             // #520: a viewer hears the page's menus, file choosers and permission prompts.
-            if unverified, params.attached { try await browser.authorizeAgent(tab: params.tabID, targetURL: nil) }
+            if unverified, params.attached { try await browser.authorizeAgent(tab: params.tabID, targetURL: nil, caller: caller) }
             try await browser.attachViewer(params, connection: connection)
         case .browserNativeAnswer(let params):
             guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
@@ -634,10 +644,13 @@ public struct RequestHandler: RequestHandling {
     private func handleBrowser(
         _ request: Request, isTool: Bool, unverified: Bool, connection: UUID?, isRemote: Bool
     ) async throws -> Response {
+        // #547: an unverified caller's prompts and answers are its connection's; without one it can't have any.
+        if unverified, connection == nil { return .failure(Self.personRequired(request)) }
         switch request {
         case .browserOpen(let params):
             // An agent's (or unverified caller's, #520) URL is gated like any navigation (the person's `browser.open` never is).
-            if isTool || unverified { try await browser?.authorizeAgentOpen(session: params.sessionID, url: params.url) }
+            let caller: BrowserCaller = if unverified, let connection { .unverified(connection) } else { .agent }
+            if isTool || unverified { try await browser?.authorizeAgentOpen(session: params.sessionID, url: params.url, caller: caller) }
             return .browserTab(try await manager.openBrowser(params))
         case .browserSetAppearance(let params):
             // Person-only (`ToolScope.admits`). Stored first; without a browser (tests) only the store changes.

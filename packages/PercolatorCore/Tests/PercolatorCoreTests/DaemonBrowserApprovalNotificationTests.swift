@@ -49,6 +49,38 @@ import PercolatorClient
         #expect(delivered.isEmpty)
     }
 
+    /// #547: `enforcePersonGate` hands the browser the person gate's origin words, so an unverified caller's site prompt
+    /// names where it runs (here: this test process, outside every session).
+    @Test(.timeLimit(.minutes(1)))
+    func anUnverifiedCallersPromptNamesWhereItRuns() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(), browserApp: { nil })
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let (admin, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await admin.close() } }
+        guard case let .project(project) = try await admin.request(.projectAdd(ProjectAddParams(path: repo.path))),
+              case let .sessionCreated(created) = try await admin.request(
+                .sessionCreate(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: .newWorktree(branch: nil, baseRef: nil)))) else {
+            Issue.record("expected a project and a session"); return
+        }
+        await daemon.enforcePersonGate()
+
+        let (stranger, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .cli)
+        async let opened = stranger.request(.browserOpen(BrowserOpenParams(sessionID: created.session.id, url: "https://example.com/")))
+        #expect(await waitFor { await daemon.browser.pendingApprovals().count == 1 })
+        let prompt = try #require(await daemon.browser.pendingApprovals().first)
+        let me = try #require(PeerProcess.program(of: getpid()))
+        #expect(prompt.asker == PersonOrigin.text(.program(me), session: nil))
+        try await daemon.browser.answerApproval(BrowserSitesAnswerParams(requestID: prompt.id, answer: .deny))
+        guard case .failure(let error) = try await opened else { Issue.record("expected a refusal"); return }
+        #expect(error.code == .siteDenied)
+        await stranger.close()
+    }
+
     private static func askForSite(_ daemon: Daemon, _ session: SessionID) async throws {
         try await daemon.browser.authorizeAgentOpen(session: session, url: "https://example.com/")
     }

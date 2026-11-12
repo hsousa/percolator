@@ -91,6 +91,24 @@ import Testing
         #expect(try approval(#"{"id":"r","sessionID":"h:s","project":"/p","site":"s","url":"\#(fits)"}"#).url == fits)
     }
 
+    /// 94 (#547): who asks. Nil (omitted) is the session's agent; an older daemon's payload has none.
+    @Test func theAskerRoundTripsAndIsOmittedForTheAgent() throws {
+        let asked = BrowserApprovalRequest(id: "r", sessionID: Self.session, project: "/p", site: "s", asker: "from \"x\" on ttys003, outside Percolator")
+        #expect(try roundTrip(asked) == asked)
+        let raw = String(decoding: try PercolatorJSON.encoder().encode(asked), as: UTF8.self)
+        #expect(raw.contains(#""asker":"from \"x\" on ttys003, outside Percolator""#), "\(raw)")
+        let agent = String(decoding: try PercolatorJSON.encoder().encode(BrowserApprovalRequest(id: "r", sessionID: Self.session, project: "/p", site: "s")), as: UTF8.self)
+        #expect(!agent.contains("asker"), "\(agent)")
+        #expect(try approval(#"{"id":"r","sessionID":"h:s","project":"/p","site":"s"}"#).asker == nil)
+    }
+
+    @Test func aMalformedAskerIsNilAndAnOverlongOneIsCutAtACharacter() throws {
+        #expect(try approval(#"{"id":"r","sessionID":"h:s","project":"/p","site":"s","asker":5}"#).asker == nil)
+        let long = String(repeating: "é", count: BrowserApprovalRequest.maxAskerBytes)
+        let decoded = try approval(#"{"id":"r","sessionID":"h:s","project":"/p","site":"s","asker":"\#(long)"}"#)
+        #expect(decoded.asker == String(repeating: "é", count: BrowserApprovalRequest.maxAskerBytes / 2))
+    }
+
     @Test func anApprovalMissingARequiredFieldFails() {
         #expect(throws: (any Error).self) { try approval(#"{"id":"r","sessionID":"h:s","project":"/p"}"#) }
     }

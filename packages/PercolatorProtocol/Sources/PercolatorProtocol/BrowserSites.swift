@@ -45,6 +45,7 @@ public enum BrowserApprovalAnswer: String, Codable, Hashable, Sendable {
 /// A pending approval, pushed as the `browser.approval` event; ends with `browser.approval.resolved` (its `id`).
 public struct BrowserApprovalRequest: Codable, Hashable, Sendable, Identifiable {
     public static let maxURLBytes = 2048
+    public static let maxAskerBytes = 256
 
     /// Request id (uuid string), host-local.
     public var id: String
@@ -58,8 +59,15 @@ public struct BrowserApprovalRequest: Codable, Hashable, Sendable, Identifiable 
     public var url: String?
     /// The project has no grant yet: show the account-risk note.
     public var firstGrant: Bool
+    /// Who asks (94, #547): nil = the session's agent. Else a local program outside Percolator (an unverified client, ADR
+    /// 0007), in the daemon's words (`PersonApprovalRequest.origin`'s); display only, never trust. Its answer covers that
+    /// connection alone. Wrong type decodes nil; longer than `maxAskerBytes` is cut at a character.
+    public var asker: String?
 
-    public init(id: String, sessionID: SessionID, tabID: BrowserTabID? = nil, project: String, site: String, url: String? = nil, firstGrant: Bool = false) {
+    public init(
+        id: String, sessionID: SessionID, tabID: BrowserTabID? = nil, project: String, site: String, url: String? = nil,
+        firstGrant: Bool = false, asker: String? = nil
+    ) {
         self.id = id
         self.sessionID = sessionID
         self.tabID = tabID
@@ -67,10 +75,11 @@ public struct BrowserApprovalRequest: Codable, Hashable, Sendable, Identifiable 
         self.site = site
         self.url = url
         self.firstGrant = firstGrant
+        self.asker = asker
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, sessionID, tabID, project, site, url, firstGrant
+        case id, sessionID, tabID, project, site, url, firstGrant, asker
     }
 
     public init(from decoder: any Decoder) throws {
@@ -83,6 +92,8 @@ public struct BrowserApprovalRequest: Codable, Hashable, Sendable, Identifiable 
         let decodedURL = try? container.decodeIfPresent(String.self, forKey: .url)
         url = decodedURL.flatMap { $0.utf8.count <= Self.maxURLBytes ? $0 : nil }
         firstGrant = (try? container.decodeIfPresent(Bool.self, forKey: .firstGrant)) ?? false
+        let decodedAsker = try? container.decodeIfPresent(String.self, forKey: .asker)
+        asker = decodedAsker.map { PersonApprovalRequest.cut($0, to: Self.maxAskerBytes) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -94,6 +105,7 @@ public struct BrowserApprovalRequest: Codable, Hashable, Sendable, Identifiable 
         try container.encode(site, forKey: .site)
         try container.encodeIfPresent(url, forKey: .url)
         try container.encode(firstGrant, forKey: .firstGrant)
+        try container.encodeIfPresent(asker, forKey: .asker)
     }
 }
 

@@ -92,6 +92,18 @@ enum DeviceFixtures {
         #expect(DevicesPaneModel.revokeMessage(for: D.phone) == "iPhone loses access immediately and has to pair again.")
     }
 
+    /// #433: each row says what kind of device it is (an icon and a word); a device not seen since the daemon learned
+    /// kinds (nil) gets a generic icon and no word.
+    @Test func rowsShowTheDeviceKind() {
+        let added = Date(timeIntervalSince1970: 0)
+        let devices = [ClientKind.ios, .mac, .cli, .test, .tool].map { kind in
+            Device(id: "d-\(kind.rawValue)", name: kind.rawValue, publicKey: kind.rawValue, addedAt: added, kind: kind)
+        } + [Device(id: "d-old", name: "old", publicKey: "old", addedAt: added)]
+        let rows = DevicesPaneModel(devices: devices, remoteStatus: nil).rows
+        #expect(rows.map(\.kind) == ["iPhone or iPad", "Mac", "Command line", nil, nil, nil])
+        #expect(rows.map(\.symbol) == ["iphone", "laptopcomputer", "terminal", "desktopcomputer", "desktopcomputer", "desktopcomputer"])
+    }
+
     @Test func aDaemonThatDoesNotSayIsNeverCurrent() {
         #expect(DevicesPaneModel(devices: [D.phone], remoteStatus: nil).rows.map(\.isCurrent) == [false])
     }

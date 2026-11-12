@@ -42,6 +42,35 @@ import Testing
         let all = await store.all()
         #expect(all.count == 1)
         #expect(all[0].lastSeen == nil)
+        #expect(all[0].kind == nil)
+    }
+
+    /// #433: `setKind` saves and bumps the revision only when the kind changes; an unknown id changes nothing.
+    @Test func setKindPersistsAndBumpsOnlyOnChange() async throws {
+        let temp = try TempDir()
+        let file = temp.url.appending(path: "devices.json")
+        let store = DeviceStore(file: file)
+        await store.load()
+        let device = try await store.add(name: "iPhone", key: key(1))
+        let before = await store.revision
+        #expect(await store.setKind(.ios, id: device.id))
+        #expect(await store.revision == before + 1)
+        #expect(await !store.setKind(.ios, id: device.id))
+        #expect(await store.revision == before + 1)
+        #expect(await !store.setKind(.ios, id: "d-ffffffff"))
+        let again = DeviceStore(file: file)
+        await again.load()
+        #expect(await again.all().first?.kind == .ios)
+    }
+
+    @Test func aFileWithAnUnknownKindLoadsTheDeviceWithoutIt() async throws {
+        let temp = try TempDir()
+        let file = temp.url.appending(path: "devices.json")
+        let text = #"{"version":1,"devices":[{"id":"d-aaaa0001","name":"n","publicKey":"AAAA","addedAt":"2026-01-01T00:00:00Z","kind":"watch"}]}"#
+        try Data(text.utf8).write(to: file)
+        let store = DeviceStore(file: file)
+        await store.load()
+        #expect(await store.all().map(\.kind) == [nil])
     }
 
     @Test func newerVersionLoadsEmptyAndIsLeftUntouched() async throws {
@@ -145,6 +174,19 @@ import Testing
         await #expect(throws: (any Error).self) { try await store.remove(id: kept.id) }
         #expect(await store.all() == [kept])
         #expect(await store.revision == revision)
+    }
+
+    /// Like `touch`: a failed save keeps the new kind in memory (logged), no rollback.
+    @Test func aFailedKindSaveKeepsTheKindInMemory() async throws {
+        let temp = try TempDir()
+        let file = temp.url.appending(path: "devices.json")
+        let store = DeviceStore(file: file)
+        await store.load()
+        let device = try await store.add(name: "iPhone", key: key(1))
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        #expect(await store.setKind(.ios, id: device.id))
+        #expect(await store.all().first?.kind == .ios)
     }
 
     @Test func touchSavesAtMostOncePerMinutePerDevice() async throws {

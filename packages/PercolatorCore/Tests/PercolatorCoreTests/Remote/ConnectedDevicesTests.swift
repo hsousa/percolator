@@ -77,6 +77,23 @@ import Testing
         await f.finish()
     }
 
+    /// #433: the kind a device says hello as is recorded (and published, and saved), and follows the device's latest hello.
+    @Test func aConnectingDeviceRecordsTheKindItSaysHelloAs() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let device = try await f.pair(key, kind: nil)
+        #expect(await deviceList(f).first?.kind == nil)
+        let (peer, secure, _) = try await f.remoteClient(key: key)
+        try await peer.hello(kind: .ios)
+        #expect(await deviceList(f).first?.kind == .ios)
+        #expect(await f.remote.devices.all().first { $0.id == device.id }?.kind == .ios)
+        secure.cancel()
+        let (again, _, _) = try await f.remoteClient(key: key)
+        try await again.hello(kind: .mac)
+        #expect(await deviceList(f).first?.kind == .mac)
+        await f.finish()
+    }
+
     @Test func aDisconnectingDeviceIsPublishedDisconnected() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()

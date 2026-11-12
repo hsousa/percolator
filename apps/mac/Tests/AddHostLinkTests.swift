@@ -81,23 +81,7 @@ import Testing
         return model
     }
 
-    // MARK: Preview
-
-    @Test func aLinkPreviewsItsHostAddressesAndKey() throws {
-        let preview = try #require(InvitationLinkInput.evaluate(try Self.text(), now: Self.now).preview)
-        #expect(preview.defaultName == "Studio")
-        #expect(preview.routeCount == 2)
-        #expect(preview.addresses == "2 addresses")
-        #expect(preview.fingerprint == "3f9a 71c0 … d2e1")
-        #expect(!preview.looksExpired)
-    }
-
-    @Test func aLinkWithoutANameIsNamedAfterItsFirstAddress() throws {
-        let text = try Self.text(Self.link(hostName: nil, urls: ["wss://mini.example.com/percolator"]))
-        let preview = try #require(InvitationLinkInput.evaluate(text, now: Self.now).preview)
-        #expect(preview.defaultName == "mini.example.com")
-        #expect(preview.addresses == "1 address")
-    }
+    // MARK: Preview (the parsing itself: PercolatorUI `InvitationLinkInputTests`)
 
     @Test func aLinkPastItsExpiryWarnsButStillConnects() throws {
         let model = try Self.model(Self.link(expiresAt: Self.now - 1))
@@ -105,56 +89,12 @@ import Testing
         #expect(model.canConnect)
     }
 
-    @Test func surroundingWhitespaceIsIgnored() throws {
-        #expect(InvitationLinkInput.evaluate("  \(try Self.text())\n", now: Self.now).preview != nil)
-        #expect(InvitationLinkInput.evaluate("  \n", now: Self.now) == .empty)
-    }
-
     @Test func aLinkForTheOtherBuildIsRefused() throws {
-        let release = try Self.text(Self.link(scheme: Link.releaseScheme))
-        #expect(
-            InvitationLinkInput.evaluate(release, now: Self.now, scheme: Link.debugScheme)
-                == .invalid(InvitationLinkInput.wrongBuild(link: Link.releaseScheme))
-        )
-        let debug = try Self.text(Self.link(scheme: Link.debugScheme))
-        #expect(
-            InvitationLinkInput.evaluate(debug, now: Self.now, scheme: Link.releaseScheme)
-                == .invalid(InvitationLinkInput.wrongBuild(link: Link.debugScheme))
-        )
-        #expect(InvitationLinkInput.wrongBuild(link: Link.debugScheme).contains("Percolator Dev"))
         // This build's own links are fine; the model refuses the other build's (no Connect).
         let other = Link.currentScheme == Link.debugScheme ? Link.releaseScheme : Link.debugScheme
         let model = try Self.model(Self.link(scheme: other))
-        #expect(model.linkInput.error != nil)
+        #expect(model.linkInput.error == InvitationLinkInput.wrongBuild(link: other))
         #expect(!model.canConnect)
-    }
-
-    struct Malformed: Sendable, CustomTestStringConvertible {
-        let text: String
-        let failure: Link.Failure
-        var testDescription: String { text }
-    }
-
-    nonisolated static let malformed: [Malformed] = [
-        Malformed(text: "https://example.com", failure: .notAPairingLink),
-        Malformed(text: "percolator-dev://pair", failure: .notAPairingLink),
-        Malformed(text: "percolator-dev://pair?v=2&k=a", failure: .unsupportedVersion),
-        Malformed(text: "percolator-dev://pair?v=1&k=short", failure: .invalidHostKey),
-    ]
-
-    @Test(arguments: malformed)
-    func aMalformedLinkSaysWhy(_ c: Malformed) {
-        #expect(InvitationLinkInput.evaluate(c.text, now: Self.now) == .invalid(InvitationLinkInput.message(for: c.failure)))
-    }
-
-    @Test func everyParseFailureHasItsOwnCopy() {
-        let failures: [Link.Failure] = [
-            .notAPairingLink, .unsupportedVersion, .invalidHostKey, .invalidToken, .invalidExpiry, .noRoutes,
-            .tooManyRoutes, .invalidRoute, .nameTooLong, .tooLong,
-        ]
-        let messages = Set(failures.map { InvitationLinkInput.message(for: $0) })
-        #expect(messages.count == failures.count)
-        #expect(InvitationLinkInput.message(for: .unsupportedVersion).contains("needs a newer Percolator"))
     }
 
     // MARK: Connect enabled
@@ -287,7 +227,7 @@ import Testing
     nonisolated static let refusals: [Refusal] = [
         Refusal(
             error: RemoteInvitationError.expired,
-            message: "Invitation expired. Ask for a new one on Studio (Settings > Devices > Pair a device)."
+            message: "Invitation expired. Ask for a new one on Studio (Settings > Remote access > Pair a device…)."
         ),
         Refusal(
             error: RemoteInvitationError.used,
@@ -295,7 +235,7 @@ import Testing
         ),
         Refusal(
             error: RemoteInvitationError.invalid,
-            message: "Studio didn't accept this invitation: it was cancelled or replaced. Ask for a new one (Settings > Devices > Pair a device)."
+            message: "Studio didn't accept this invitation: it was cancelled or replaced. Ask for a new one (Settings > Remote access > Pair a device…)."
         ),
         Refusal(
             error: RemoteTrustError.hostKeyMismatch(expected: "a", actual: "b"),

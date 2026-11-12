@@ -5,20 +5,24 @@ import SwiftUI
 /// The app shell (#430): a sessions sidebar and a detail pane. `NavigationSplitView` collapses to the sidebar at compact
 /// width and splits at regular width, live (a foldable switches while open).
 struct ShellView: View {
+    let app: AppModel
     let hosts: HostsStore
     let flavor: AppFlavor
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var sheet: Sheet?
+    /// The pairing sheet while it is up, presented by its own `sheet(item:)` (one model per presentation: a new pairing
+    /// starts fresh; SwiftUI keeps the dismissed one for the animation).
+    @State private var pairing: PairingSheetModel?
 
     enum Sheet: String, Identifiable {
-        case pair, settings
+        case settings
         var id: String { rawValue }
     }
 
     var body: some View {
         NavigationSplitView {
-            SessionsSidebar(hosts: hosts, pair: { sheet = .pair })
+            SessionsSidebar(hosts: hosts, pair: { showPairing() })
                 .navigationTitle("Sessions")
                 .toolbar { settingsItem }
         } detail: {
@@ -27,10 +31,23 @@ struct ShellView: View {
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .pair: PairMacSheet(flavor: flavor)
             case .settings: SettingsSheet(hosts: hosts, flavor: flavor)
             }
         }
+        .sheet(item: $pairing) { model in
+            PairMacSheet(model: model, flavor: flavor, scanLink: app.scanLink)
+        }
+        // A `percolator(-dev)://pair` link opened from elsewhere: the pairing sheet confirms it (never pairs by itself).
+        .onOpenURL { url in
+            showPairing()
+            pairing?.open(url: url.absoluteString)
+        }
+    }
+
+    /// The pairing sheet, over anything else up (Settings closes).
+    private func showPairing() {
+        sheet = nil
+        if pairing == nil { pairing = app.makePairing(hosts: hosts, flavor: flavor) }
     }
 
     /// Bottom bar's leading edge at compact width (thumb reach; the trailing edge is kept for New Session, #439), the

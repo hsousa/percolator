@@ -12,8 +12,14 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
     public var connected: Bool?
     /// Set per connection by the daemon: this is the device asking (nil for local connections and older daemons).
     public var isCurrent: Bool?
+    /// The client kind the device last connected as (91, #433): nil from older daemons, for a device not seen since,
+    /// and for a kind this build doesn't know.
+    public var kind: ClientKind?
 
-    public init(id: String, name: String, publicKey: String, addedAt: Date, lastSeen: Date? = nil, connected: Bool? = nil, isCurrent: Bool? = nil) {
+    public init(
+        id: String, name: String, publicKey: String, addedAt: Date, lastSeen: Date? = nil, connected: Bool? = nil, isCurrent: Bool? = nil,
+        kind: ClientKind? = nil
+    ) {
         self.id = id
         self.name = name
         self.publicKey = publicKey
@@ -21,6 +27,23 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
         self.lastSeen = lastSeen
         self.connected = connected
         self.isCurrent = isCurrent
+        self.kind = kind
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, publicKey, addedAt, lastSeen, connected, isCurrent, kind
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        publicKey = try container.decode(String.self, forKey: .publicKey)
+        addedAt = try container.decode(Date.self, forKey: .addedAt)
+        lastSeen = try container.decodeIfPresent(Date.self, forKey: .lastSeen)
+        connected = try container.decodeIfPresent(Bool.self, forKey: .connected)
+        isCurrent = try container.decodeIfPresent(Bool.self, forKey: .isCurrent)
+        kind = try? container.decodeIfPresent(ClientKind.self, forKey: .kind)
     }
 }
 

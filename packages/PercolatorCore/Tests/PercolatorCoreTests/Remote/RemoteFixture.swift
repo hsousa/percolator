@@ -163,8 +163,10 @@ struct RemoteFixture {
     }
 
     @discardableResult
-    func pair(_ key: Curve25519.KeyAgreement.PrivateKey, name: String = "Phone") async throws -> Device {
-        let device = try await devices.add(name: name, key: key.publicKey.rawRepresentation)
+    /// `kind`: what the device last said hello as (`.test`, as `Peer.hello` does, so a hello changes nothing; nil: never seen).
+    func pair(_ key: Curve25519.KeyAgreement.PrivateKey, name: String = "Phone", kind: ClientKind? = .test) async throws -> Device {
+        var device = try await devices.add(name: name, key: key.publicKey.rawRepresentation)
+        if let kind, await devices.setKind(kind, id: device.id) { device.kind = kind }
         return device
     }
 
@@ -259,8 +261,11 @@ final class Peer {
         }
     }
 
-    func hello(transport claimed: String? = nil, deviceName: String? = nil, version: Int = ProtocolVersion.current, invitation: InvitationProof? = nil) async throws {
-        let response = try await request(.hello(Hello(protocolVersion: version, clientKind: .test, transport: claimed, deviceName: deviceName, invitation: invitation)))
+    func hello(
+        transport claimed: String? = nil, deviceName: String? = nil, version: Int = ProtocolVersion.current, invitation: InvitationProof? = nil,
+        kind: ClientKind = .test
+    ) async throws {
+        let response = try await request(.hello(Hello(protocolVersion: version, clientKind: kind, transport: claimed, deviceName: deviceName, invitation: invitation)))
         guard case .welcome = response else { throw PeerError.unexpected(String(describing: response)) }
     }
 

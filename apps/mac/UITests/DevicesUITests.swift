@@ -78,6 +78,10 @@ final class DevicesUITests: PercolatorUITestCase {
         let id = try XCTUnwrap(paired.first { $0.name == Self.deviceName }?.id)
         let connected = element("device-connected-\(id)")
         XCTAssertTrue(connected.waitForExistence(timeout: 10), "the connected device isn't marked connected")
+        // Its kind, from the hello it connected with (#433).
+        let kind = element("device-kind-\(id)")
+        XCTAssertTrue(kind.waitForExistence(timeout: 10), "the device's kind isn't shown")
+        XCTAssertTrue(kind.label.contains("iPhone or iPad") || (kind.value as? String)?.contains("iPhone or iPad") == true)
         await link.close()
         XCTAssertTrue(connected.waitForNonExistence(timeout: 10), "the device is still marked connected after closing")
 

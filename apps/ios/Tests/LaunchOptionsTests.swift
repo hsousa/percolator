@@ -23,6 +23,34 @@ import Testing
 
     @Test func aTrailingFlagWithoutValueIsIgnored() {
         #expect(LaunchOptions(arguments: ["app", "-UITesting", "-PercolatorPairingLink"]).pairingLink == nil)
+        #expect(LaunchOptions(arguments: ["app", "-PercolatorScanLink"]).scanLink == nil)
+    }
+
+    /// #433: the stand-in scanner's link, for recordings too (no `-UITesting` needed).
+    @Test func theScanLinkIsTakenWithOrWithoutUITesting() {
+        #expect(LaunchOptions(arguments: ["app", "-PercolatorScanLink", "percolator-dev://pair?x"]).scanLink == "percolator-dev://pair?x")
+        let testing = LaunchOptions(arguments: ["app", "-UITesting", "-PercolatorScanLink", "percolator-dev://pair?y"])
+        #expect(testing.scanLink == "percolator-dev://pair?y")
+        #expect(testing.pairingLink == nil)
+        #expect(LaunchOptions(arguments: ["app"]).scanLink == nil)
+    }
+
+    /// #433: the device name the person chose is kept per flavor (App Group defaults) and offered next time; a
+    /// first launch offers the device model.
+    @Test @MainActor func theDeviceNameIsRememberedElseTheModel() throws {
+        let suite = "percolator-device-name-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let names = DeviceNameDefaults(defaults: defaults)
+        #expect(names.name(fallback: "iPhone") == "iPhone")
+        names.save("Kitchen iPad")
+        #expect(DeviceNameDefaults(defaults: defaults).name(fallback: "iPhone") == "Kitchen iPad")
+        names.save("   ")
+        #expect(names.name(fallback: "iPhone") == "iPhone", "a blank name is never offered")
+        let memory = DeviceNameDefaults(defaults: nil)
+        memory.save("Test iPhone")
+        #expect(memory.name(fallback: "iPhone") == "Test iPhone")
+        #expect(DeviceNameDefaults(defaults: nil).name(fallback: "iPhone") == "iPhone", "-UITesting: nothing outlives the launch")
     }
 
     /// Each launch gets its own empty registry in the app's temporary directory with in-memory secrets: never the

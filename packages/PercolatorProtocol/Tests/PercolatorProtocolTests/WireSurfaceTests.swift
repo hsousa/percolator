@@ -396,6 +396,7 @@ import Testing
         88: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         89: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         90: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        91: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -444,6 +445,7 @@ import Testing
         88: ["mac", "ios", "cli", "test", "tool"],
         89: ["mac", "ios", "cli", "test", "tool"],
         90: ["mac", "ios", "cli", "test", "tool"],
+        91: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -489,6 +491,7 @@ import Testing
         88: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         89: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         90: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        91: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -888,6 +891,7 @@ import Testing
         88: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         89: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         90: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        91: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1004,5 +1008,6 @@ extension WireSurfaceTests {
         88: [64, 96, 96],
         89: [64, 96, 96],
         90: [64, 96, 96],
+        91: [64, 96, 96],
     ]
 }

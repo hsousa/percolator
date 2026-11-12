@@ -8,6 +8,8 @@ actor PairingCoordinator {
     private struct Pending {
         var info: PairingInfo
         var key: Data
+        /// What the device said hello as (#433), stored with it on approval.
+        var kind: ClientKind?
         var continuation: AsyncStream<PairingOutcome>.Continuation
         var timeout: Task<Void, Never>
     }
@@ -74,7 +76,9 @@ actor PairingCoordinator {
     var pending: PairingInfo? { current?.info }
 
     /// Registers the single pending pairing; throws `pairingBusy` while one is pending (a reconnecting device waits too).
-    func request(deviceName: String?, key: Data, handshakeHash: Data) throws -> (info: PairingInfo, outcome: AsyncStream<PairingOutcome>) {
+    func request(
+        deviceName: String?, key: Data, handshakeHash: Data, kind: ClientKind? = nil
+    ) throws -> (info: PairingInfo, outcome: AsyncStream<PairingOutcome>) {
         guard !isShutDown else { throw ProtocolError(code: .internalError, message: "Pairing is shutting down.") }
         guard current == nil else { throw ProtocolError(code: .pairingBusy, message: "Another device is pairing right now.") }
         let info = PairingInfo(
@@ -91,7 +95,7 @@ actor PairingCoordinator {
             do { try await clock.sleep(for: timeout) } catch { return }
             await self?.expire(id: id)
         }
-        current = Pending(info: info, key: key, continuation: continuation, timeout: task)
+        current = Pending(info: info, key: key, kind: kind, continuation: continuation, timeout: task)
         deliveries.yield(.event(.pairingRequested(info)))
         return (info, stream)
     }
@@ -102,7 +106,7 @@ actor PairingCoordinator {
     func approve(id: String) async throws -> (info: PairingInfo, device: Device) {
         guard let pending = take(id: id) else { throw ProtocolError(code: .notFound, message: "No such pairing request.") }
         do {
-            let device = try await deviceStore.add(name: pending.info.deviceName ?? DeviceName.fallback, key: pending.key)
+            let device = try await deviceStore.add(name: pending.info.deviceName ?? DeviceName.fallback, key: pending.key, kind: pending.kind)
             resolve(pending, .approved)
             return (pending.info, device)
         } catch {

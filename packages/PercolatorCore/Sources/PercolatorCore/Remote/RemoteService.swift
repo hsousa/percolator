@@ -398,6 +398,11 @@ actor RemoteService {
         return nil
     }
 
+    /// A paired device said hello as `kind` (#433): recorded, and the list published when it changed.
+    func recordKind(_ kind: ClientKind, device id: String) async {
+        if await devices.setKind(kind, id: id) { await publishDevices() }
+    }
+
     func publishDevices() async {
         let (list, revision) = await deviceListing()
         await state.setDevices(list, revision: revision)

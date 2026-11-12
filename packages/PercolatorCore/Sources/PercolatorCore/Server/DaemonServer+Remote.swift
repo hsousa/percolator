@@ -191,7 +191,7 @@ extension DaemonServer {
             guard let invitations = remote.invitations, let invitationID, invitationID.base64URL == proof.id else {
                 throw ProtocolError(code: .invitationInvalid, message: "This invitation isn't valid.")
             }
-            let device = try await invitations.redeem(proof, handshakeHash: hash, deviceName: hello.deviceName, key: key)
+            let device = try await invitations.redeem(proof, handshakeHash: hash, deviceName: hello.deviceName, key: key, kind: hello.clientKind)
             await invitations.drainNotices()
             await remote.publishDevices()
             return .success(device)
@@ -268,7 +268,7 @@ extension DaemonServer {
                 }
                 let pairing: (info: PairingInfo, outcome: AsyncStream<PairingOutcome>)
                 do {
-                    pairing = try await remote.pairing.request(deviceName: hello.deviceName, key: key, handshakeHash: hash)
+                    pairing = try await remote.pairing.request(deviceName: hello.deviceName, key: key, handshakeHash: hash, kind: hello.clientKind)
                 } catch {
                     // Busy (or shutting down): answer, then close.
                     let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))

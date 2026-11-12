@@ -2,9 +2,10 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// Another device asking a harness daemon to pair, over its loopback remote listener: a real `RemoteConnector` (Noise,
-/// pairing, host-key pin) with a fresh identity in an `InMemorySecretStore`. Every status the connector reports is kept,
-/// so a test can read the pairing code it derived and see it asked to pair (again).
+/// Another device (an iPhone: `clientKind: .ios`, so Settings > Devices shows its kind) asking a harness daemon to pair,
+/// over its loopback remote listener: a real `RemoteConnector` (Noise, pairing, host-key pin) with a fresh identity in an
+/// `InMemorySecretStore`. Every status the connector reports is kept, so a test can read the pairing code it derived and
+/// see it asked to pair (again).
 final class RemoteDevice: @unchecked Sendable {
     let name: String
     private let connector: RemoteConnector
@@ -18,7 +19,7 @@ final class RemoteDevice: @unchecked Sendable {
         let sink = StatusSink()
         connector = RemoteConnector(
             hostID: "harness", url: url, identity: DeviceIdentity(secrets: InMemorySecretStore()),
-            pinnedKey: { pinned.key }, pin: { pinned.key = $0 }, deviceName: name, clientKind: .test,
+            pinnedKey: { pinned.key }, pin: { pinned.key = $0 }, deviceName: name, clientKind: .ios,
             status: { sink.report($0) }
         )
         sink.device = self
@@ -34,7 +35,7 @@ final class RemoteDevice: @unchecked Sendable {
         let routes = link.urls.compactMap { URL(string: $0) }
         connector = RemoteConnector(
             hostID: "harness-invited", routes: { routes }, identity: DeviceIdentity(secrets: InMemorySecretStore()),
-            pinnedKey: { pinned.key }, pin: { pinned.key = $0 }, deviceName: name, clientKind: .test,
+            pinnedKey: { pinned.key }, pin: { pinned.key = $0 }, deviceName: name, clientKind: .ios,
             invitation: PairingInvitation(link: link).map { PairingInvitationBox($0) },
             status: { sink.report($0) }
         )

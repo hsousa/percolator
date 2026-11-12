@@ -118,7 +118,7 @@ actor InvitationCoordinator {
         }
     }
 
-    func redeem(_ proof: InvitationProof, handshakeHash: Data, deviceName: String?, key: Data) async throws -> Device {
+    func redeem(_ proof: InvitationProof, handshakeHash: Data, deviceName: String?, key: Data, kind: ClientKind? = nil) async throws -> Device {
         guard !isShutDown else { throw Self.invalid }
         guard let open = current, open.invitation.id == proof.id else { throw refusal(for: proof.id) }
         guard InvitationProofs.verify(proof: proof.proof, token: open.token, handshakeHash: handshakeHash) else { throw Self.invalid }
@@ -129,7 +129,7 @@ actor InvitationCoordinator {
         let device: Device
         do {
             await beforeAdd()
-            device = try await deviceStore.add(name: DeviceName.sanitized(deviceName ?? ""), key: key)
+            device = try await deviceStore.add(name: DeviceName.sanitized(deviceName ?? ""), key: key, kind: kind)
         } catch {
             // The invitation is spent and nobody paired: the person creates a new one.
             deliveries.yield(.event(.invitationResult(InvitationResult(id: open.invitation.id, outcome: .cancelled))))

@@ -100,7 +100,8 @@ actor DeviceStore {
         return devices.first { $0.publicKey == encoded }
     }
 
-    func add(name: String, key: Data) throws -> Device {
+    /// `kind`: what the device said hello as when it paired (#433), so its first listing already shows it.
+    func add(name: String, key: Data, kind: ClientKind? = nil) throws -> Device {
         let encoded = key.base64EncodedString()
         guard key.count == 32 else { throw ProtocolError(code: .invalidRequest, message: "A device key is 32 bytes.") }
         guard !devices.contains(where: { $0.publicKey == encoded }) else {
@@ -110,7 +111,7 @@ actor DeviceStore {
         repeat {
             id = "d-" + (0..<4).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
         } while devices.contains(where: { $0.id == id })
-        let device = Device(id: id, name: DeviceName.sanitized(name), publicKey: encoded, addedAt: Self.wholeSeconds(now()))
+        let device = Device(id: id, name: DeviceName.sanitized(name), publicKey: encoded, addedAt: Self.wholeSeconds(now()), kind: kind)
         devices.append(device)
         do { try save() } catch {
             devices.removeAll { $0.id == id }
@@ -147,6 +148,18 @@ actor DeviceStore {
         } catch {
             Self.logger.error("devices.json not saved: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Records the client kind the device said hello as (#433). True when it changed (saved, revision bumped); a failed
+    /// save is logged and keeps the new kind in memory, like `touch`.
+    func setKind(_ kind: ClientKind, id: String) -> Bool {
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].kind != kind else { return false }
+        devices[index].kind = kind
+        revision += 1
+        do { try save() } catch {
+            Self.logger.error("devices.json not saved: \(String(describing: error), privacy: .public)")
+        }
+        return true
     }
 
     /// Dates are stored to the second, so what is in memory is what a reload returns.

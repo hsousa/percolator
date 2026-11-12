@@ -19,7 +19,7 @@ struct RootView: View {
     var body: some View {
         switch model.phase {
         case .ready(let hosts, let flavor):
-            ShellView(hosts: hosts, flavor: flavor)
+            ShellView(app: model, hosts: hosts, flavor: flavor)
         case .unavailable(let reason):
             ContentUnavailableView {
                 Label("Percolator can't open its storage", systemImage: "externaldrive.badge.exclamationmark")

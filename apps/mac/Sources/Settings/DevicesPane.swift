@@ -19,6 +19,11 @@ struct DevicesPaneModel {
         let isConnected: Bool
         /// The device this connection came from (`Device.isCurrent == true`): tagged "This device".
         let isCurrent: Bool
+        /// What kind of device it is (`Device.kind`, #433): nil when the daemon doesn't know yet (not seen since it
+        /// learned kinds) or for a kind a person never pairs (test, tool).
+        let kind: String?
+        /// SF Symbol for the kind; generic when unknown.
+        let symbol: String
 
         /// `device-connected-<device id>`, on the "Connected" caption (absent while the device isn't connected).
         var connectedAccessibilityID: String { "device-connected-\(id)" }
@@ -47,7 +52,8 @@ struct DevicesPaneModel {
                 accessibilityID: unique ? "device-row-\(device.name)" : "device-row-\(device.name)-\(device.id)",
                 added: Self.addedCaption(device.addedAt, locale: locale, timeZone: timeZone),
                 lastSeen: Self.lastSeenCaption(device.lastSeen, now: now, locale: locale),
-                isConnected: device.connected == true, isCurrent: device.isCurrent == true
+                isConnected: device.connected == true, isCurrent: device.isCurrent == true,
+                kind: Self.kindText(device.kind), symbol: Self.symbol(device.kind)
             )
         }
         status = Self.statusText(remoteStatus)
@@ -57,6 +63,24 @@ struct DevicesPaneModel {
     /// The devices of the host whose store this is.
     @MainActor init(store: DaemonStore, selection: String? = nil, now: Date = .now) {
         self.init(devices: store.devices, remoteStatus: store.remoteStatus, selection: selection, now: now)
+    }
+
+    static func kindText(_ kind: ClientKind?) -> String? {
+        switch kind {
+        case .ios: String(localized: "iPhone or iPad")
+        case .mac: String(localized: "Mac")
+        case .cli: String(localized: "Command line")
+        case .test, .tool, nil: nil
+        }
+    }
+
+    static func symbol(_ kind: ClientKind?) -> String {
+        switch kind {
+        case .ios: "iphone"
+        case .mac: "laptopcomputer"
+        case .cli: "terminal"
+        case .test, .tool, nil: "desktopcomputer"
+        }
     }
 
     /// Revoking is refused while the host reconnects.
@@ -198,6 +222,17 @@ private struct DeviceRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        HStack(spacing: Spacing.m) {
+            Image(systemName: row.symbol)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            details
+        }
+    }
+
+    private var details: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.s) {
                 Text(verbatim: row.name).fontWeight(.medium)
@@ -210,6 +245,9 @@ private struct DeviceRow: View {
                 }
             }
             HStack(spacing: Spacing.xs) {
+                if let kind = row.kind {
+                    Text(verbatim: "\(kind) ·").accessibilityIdentifier("device-kind-\(row.id)")
+                }
                 Text(verbatim: "\(row.added) ·")
                 if row.isConnected {
                     HStack(spacing: Spacing.xs) {

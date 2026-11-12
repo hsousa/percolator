@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 import UIKit
 
@@ -16,27 +17,45 @@ final class AppModel {
     }
 
     let phase: Phase
+    /// The stand-in scanner's link (`-PercolatorScanLink`, Debug).
+    let scanLink: String?
+    /// The name this device pairs under, chosen on the pairing sheet (#433).
+    @ObservationIgnored let deviceNames: DeviceNameDefaults
     @ObservationIgnored private let lifecycle: HostsLifecycle?
 
     init(options: LaunchOptions = LaunchOptions()) {
+        scanLink = options.scanLink
+        var names = DeviceNameDefaults(defaults: nil)
         do {
             let flavor = try AppFlavor.current()
             let storage = try options.isUITesting
                 ? Self.uiTestStorage()
                 : HostStorage.appGroup(flavor.appGroup, keychainAccessGroup: flavor.keychainAccessGroup)
-            // A placeholder: the person names this device when pairing (#433); no device-name entitlement.
-            let hosts = HostsStore(registry: storage.makeRegistry(), identity: storage.makeIdentity(), deviceName: UIDevice.current.model)
+            if !options.isUITesting { names = DeviceNameDefaults(defaults: UserDefaults(suiteName: flavor.appGroup)) }
+            // The device model until the person names this device (no device-name entitlement).
+            let deviceName = names.name(fallback: UIDevice.current.model)
+            let hosts = HostsStore(registry: storage.makeRegistry(), identity: storage.makeIdentity(), deviceName: deviceName)
             if let link = options.pairingLink {
                 try hosts.addHost(link: PairingLink.parse(link))
             }
             let lifecycle = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths())
             self.lifecycle = lifecycle
+            deviceNames = names
             phase = .ready(hosts, flavor)
             lifecycle.start()
         } catch {
             lifecycle = nil
+            deviceNames = names
             phase = .unavailable(String(describing: error))
         }
+    }
+
+    /// A pairing sheet's model for `hosts` (#433).
+    func makePairing(hosts: HostsStore, flavor: AppFlavor) -> PairingSheetModel {
+        let names = deviceNames
+        return PairingSheetModel(
+            hosts: hosts, scheme: flavor.urlScheme, device: UIDevice.current.localizedModel, saveDeviceName: { names.save($0) }
+        )
     }
 
     /// `-UITesting` (#431): a registry in a fresh temporary directory and in-memory secrets, so every launch starts

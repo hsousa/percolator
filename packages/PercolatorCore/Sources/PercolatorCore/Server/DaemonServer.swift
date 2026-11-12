@@ -511,6 +511,10 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(refusal), id: id, on: connection)
                             throw refusal
                         }
+                        // The paired device's kind (#433), before the welcome so its snapshot already lists it.
+                        if kind.isRemote, let device = served.deviceID() {
+                            await served.remote?.recordKind(hello.clientKind, device: device)
+                        }
                         // Subscribe before the snapshot is taken so no event can fall in the gap;
                         // events the snapshot already reflects (seq <= watermark) are skipped below.
                         let subscription = hub.subscribe()

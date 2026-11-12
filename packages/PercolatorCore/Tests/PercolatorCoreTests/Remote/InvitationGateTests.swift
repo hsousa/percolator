@@ -93,7 +93,8 @@ import Testing
         #expect(device.name == "Pixel")
         #expect(device.publicKey == key.publicKey.rawRepresentation.base64EncodedString())
         await f.remote.invitations?.drainNotices()
-        let stored = Device(id: device.id, name: device.name, publicKey: device.publicKey, addedAt: device.addedAt)
+        #expect(device.kind == .test, "the kind it said hello as")
+        let stored = Device(id: device.id, name: device.name, publicKey: device.publicKey, addedAt: device.addedAt, kind: .test)
         #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .paired, device: stored)))
         #expect(try await local.event() == .devicesUpdated([stored.live(false)]))
         // Then admitted, it is published connected (#182).
@@ -281,6 +282,28 @@ import Testing
     }
 
     // MARK: Order of the checks
+
+    /// #433: an invited device is stored with the kind it said hello as, so no device list ever shows it without one
+    /// (and its admitted hello changes nothing more).
+    @Test func anInvitedDeviceIsStoredWithItsKind() async throws {
+        let f = try await RemoteFixture()
+        var events = f.hub.subscribe().makeAsyncIterator()
+        let (_, link) = try await f.invite()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let (peer, _, proof) = try await joiner(f, link, key: key)
+        try await peer.hello(deviceName: "Phone", invitation: proof, kind: .ios)
+        #expect(await f.devices.device(forKey: key.publicKey.rawRepresentation)?.kind == .ios)
+        let marker = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "marker"), name: "marker", path: "/m", isGitRepository: false)
+        await f.remote.invitations?.drainNotices()
+        await f.store.publishNotice(.projectUpserted(marker))
+        var lists: [[Device]] = []
+        while let event = await events.next(), event.event != .projectUpserted(marker) {
+            if case .devicesUpdated(let list) = event.event { lists.append(list) }
+        }
+        #expect(!lists.isEmpty)
+        #expect(lists.allSatisfy { $0.map(\.kind) == [.ios] }, "\(lists)")
+        await f.finish()
+    }
 
     @Test func knownKeyWithAnInvitationIsAnOrdinaryConnect() async throws {
         let f = try await RemoteFixture()

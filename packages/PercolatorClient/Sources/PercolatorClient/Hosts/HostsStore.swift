@@ -325,6 +325,7 @@ public final class HostsStore {
     @ObservationIgnored public let registry: HostRegistry
     @ObservationIgnored private let connectorFactory: InvitingConnectorFactory
     @ObservationIgnored private let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore
+    @ObservationIgnored private var deviceNameHolder: DeviceNameHolder?
 
     /// - Parameters:
     ///   - local: this Mac's daemon (host 0), nil for a client without one; `onLocalVersionMismatch` decides whether to
@@ -372,11 +373,24 @@ public final class HostsStore {
         identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .mac, backoff: Backoff = .standard,
         dialer: @escaping RemoteConnector.Dialer = { url, headers in try await WebSocketTransport.connect(url: url, headers: headers) }
     ) {
+        let name = DeviceNameHolder(DeviceName.sanitized(deviceName))
         self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff) { [registry] host, invitation, status in
             RemoteConnector(
-                host: host.id, registry: registry, identity: identity, deviceName: deviceName, clientKind: clientKind,
+                host: host.id, registry: registry, identity: identity, deviceName: name.value, clientKind: clientKind,
                 dialer: dialer, invitation: invitation, status: status
             )
+        }
+        deviceNameHolder = name
+    }
+
+    /// The name remote connectors made from now on say hello with (the daemon lists a device it pairs under it), cleaned
+    /// like the daemon cleans it. Connectors made earlier keep theirs. Nil for a store built with its own factory
+    /// (setting it then changes nothing).
+    public var deviceName: String? {
+        get { deviceNameHolder?.value }
+        set {
+            guard let newValue else { return }
+            deviceNameHolder?.value = DeviceName.sanitized(newValue)
         }
     }
 

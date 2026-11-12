@@ -63,6 +63,15 @@ private actor EventLog {
         #expect(await f.logged.results == [PairingResult(id: info.id, outcome: .approved)])
     }
 
+    /// #433: the kind the device said hello as is stored with it on approval.
+    @Test func approveStoresTheDevicesKind() async throws {
+        let f = try await Fixture()
+        let (info, _) = try await f.coordinator.request(deviceName: "iPhone", key: key(1), handshakeHash: hash, kind: .ios)
+        let (_, device) = try await f.coordinator.approve(id: info.id)
+        #expect(device.kind == .ios)
+        #expect(await f.store.device(forKey: key(1))?.kind == .ios)
+    }
+
     /// The name in the pairing prompt is cleaned of control and bidi characters; nothing left is "Device".
     @Test func requestSanitisesTheDeviceName() async throws {
         let f = try await Fixture()

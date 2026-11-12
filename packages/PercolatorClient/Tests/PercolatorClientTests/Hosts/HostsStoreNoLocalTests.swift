@@ -97,4 +97,32 @@ import PercolatorProtocol
         #expect(daemon.hellos(0).map(\.deviceName) == ["Test iPhone"])
         await hosts.stopAll()
     }
+
+    /// #433: the person names this device when pairing; hosts added after the change say hello with the new name.
+    @Test(.timeLimit(.minutes(1)))
+    func aChangedDeviceNameAppliesToHostsAddedAfter() async throws {
+        let harness = HostsStoreTests.Harness()
+        defer { harness.cleanUp() }
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.welcome(HostFixtures.welcome(host: "a", seq: 1)))] }
+        let hosts = HostsStore(
+            registry: harness.registry, identity: DeviceIdentity(secrets: harness.secrets), deviceName: "iPhone", dialer: daemon.dialer
+        )
+        #expect(hosts.deviceName == "iPhone")
+        hosts.deviceName = "  Kitchen iPad\u{202E}  "
+        #expect(hosts.deviceName == "Kitchen iPad", "sanitized like the daemon does")
+        let added = try hosts.addHost(name: "A", url: HostFixtures.url("a"))
+        hosts.startAll()
+        await waitUntil { isConnected(added.store) }
+        #expect(daemon.hellos(0).map(\.deviceName) == ["Kitchen iPad"])
+        await hosts.stopAll()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStoreWithItsOwnFactoryHasNoDeviceName() {
+        let harness = HostsStoreTests.Harness()
+        defer { harness.cleanUp() }
+        let hosts = makeStore(harness)
+        hosts.deviceName = "Ignored"
+        #expect(hosts.deviceName == nil)
+    }
 }

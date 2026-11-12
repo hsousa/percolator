@@ -441,7 +441,7 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
-    /// Opens an invitation (`invitation.create`, local only), as Settings > Devices > Pair a device would; its `link`
+    /// Opens an invitation (`invitation.create`, local only), as Settings > Remote access > Pair a device… would; its `link`
     /// is the `percolator-dev://pair?…` text. Replaces any invitation still open.
     func createInvitation() async throws -> Invitation {
         try await withConnection { client, _ in

@@ -44,7 +44,7 @@ final class PreviewTabUITests: PercolatorUITestCase {
         let markdown = element("preview-markdown")
         XCTAssertTrue(markdown.waitForExistence(timeout: 10), "the markdown wasn't rendered")
         XCTAssertTrue(text("First draft", in: markdown).waitForExistence(timeout: 10))
-        XCTAssertTrue(element("preview-open-default").exists, "This Mac's preview offers Open in Default App")
+        XCTAssertTrue(element("preview-open-default").waitForExistence(timeout: 10), "This Mac's plain document offers Open in Default App")
         XCTAssertFalse(element("preview-save").exists, "Save… is for remote previews")
 
         // Live: the agent rewrites the file.

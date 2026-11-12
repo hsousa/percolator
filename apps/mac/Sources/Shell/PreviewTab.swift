@@ -3,7 +3,6 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// A file preview tab (#476, ADR 0004): holds the file's shared `FilePreviewSession` (`HostScope.filePreviews`) while on
 /// screen and draws `FilePreviewSurface`. A tab whose entry the session lacks (closing) draws nothing.
@@ -13,6 +12,8 @@ struct PreviewTab: View {
     let scene: SceneModel
     let host: HostScope
     @State private var lease: Lease?
+    /// Open in Default App is offered (#522): asked again whenever the file changes.
+    @State private var opensInDefaultApp = false
 
     /// One file's lease: the tab's path may change only by closing and reopening (one tab per file), so a lease is keyed
     /// by the path it was taken for.
@@ -29,6 +30,13 @@ struct PreviewTab: View {
             if let lease {
                 FilePreviewSurface(preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path))
             }
+        }
+        // The last answer stays until the next arrives (a file being written must not blink the button); a new file
+        // starts at false (`release`).
+        .task(id: openCheck) {
+            guard let path = lease?.key.path else { return }
+            let opens = await previewActions.opensInDefaultApp(path)
+            if !Task.isCancelled { opensInDefaultApp = opens }
         }
         .onAppear { acquire() }
         .onChange(of: path) { release(); acquire() }
@@ -53,17 +61,38 @@ struct PreviewTab: View {
         guard let lease else { return }
         host.filePreviews.release(lease.key)
         self.lease = nil
+        opensInDefaultApp = false
+    }
+
+    /// What the Open in Default App check is keyed by: where the file is (a workspace root may arrive late), its
+    /// content's revision and whether it is gone.
+    private struct OpenCheck: Equatable {
+        let path: String?
+        let revision: Int?
+        let deleted: Bool?
+    }
+
+    private var openCheck: OpenCheck {
+        OpenCheck(
+            path: lease.flatMap { previewActions.absolutePath($0.key.path) }, revision: lease?.preview.revision,
+            deleted: lease?.preview.isDeleted
+        )
+    }
+
+    private var previewActions: PreviewActions {
+        PreviewActions(store: host.store, scene: scene, session: session.id, onThisMac: host.ref == .local)
     }
 
     private func actions(for path: String) -> FilePreviewSurface.Actions {
-        PreviewActions(store: host.store, scene: scene, session: session.id, onThisMac: host.ref == .local)
-            .surfaceActions(path: path) { [lease] in try await lease?.preview.fullBytes() ?? Data() }
+        previewActions.surfaceActions(path: path, opensInDefaultApp: opensInDefaultApp) { [lease] in
+            try await lease?.preview.fullBytes() ?? Data()
+        }
     }
 }
 
 /// The preview toolbar's actions. Each reads the store's session and projects when used, never when the body ran. Only
-/// This Mac's files are on this Mac: Open in Default App there, Save… (the fetched bytes) for a remote. `pasteboard`,
-/// `open` and `choose` are tests' seams.
+/// This Mac's files are on this Mac: Open in Default App there (plain documents only, `DefaultAppPolicy`), Save… (the
+/// fetched bytes) for a remote. `pasteboard`, `open`, `revealInFinder` and `choose` are tests' seams.
 @MainActor
 struct PreviewActions {
     let store: DaemonStore
@@ -75,10 +104,13 @@ struct PreviewActions {
     var revealInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var choose: @MainActor (NSSavePanel, NSWindow?) async -> URL? = SimulatorScreenshotActions.present
 
-    func surfaceActions(path: String, bytes: @escaping @MainActor () async throws -> Data) -> FilePreviewSurface.Actions {
+    /// `opensInDefaultApp`: the tab's last `opensInDefaultApp(_:)` answer for the file.
+    func surfaceActions(
+        path: String, opensInDefaultApp: Bool, bytes: @escaping @MainActor () async throws -> Data
+    ) -> FilePreviewSurface.Actions {
         FilePreviewSurface.Actions(
             copyPath: { pasteboard.setString(absolutePath(path) ?? path) },
-            openInDefaultApp: onThisMac ? { openInDefaultApp(path) } : nil,
+            openInDefaultApp: onThisMac && opensInDefaultApp ? { Task { await openInDefaultApp(path) } } : nil,
             save: onThisMac ? nil : {
                 // The clicked window, taken at the click (#392: a free-standing panel can open unseen).
                 let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
@@ -94,21 +126,18 @@ struct PreviewActions {
         return FilePreviewPresentation.absolutePath(stored: path, workspaceRoot: root)
     }
 
-    /// A file its default app would run instead of show (a script Terminal executes, an app) is revealed in Finder instead.
-    func openInDefaultApp(_ path: String) {
-        guard onThisMac, let absolute = absolutePath(path) else { return }
-        let url = URL(filePath: absolute)
-        if Self.runsWhenOpened(url) { revealInFinder(url) } else { open(url) }
+    /// Whether the toolbar offers Open in Default App: a This Mac file `DefaultAppPolicy` finds a plain document.
+    func opensInDefaultApp(_ path: String) async -> Bool {
+        guard onThisMac, let absolute = absolutePath(path) else { return false }
+        return await DefaultAppPolicy.check(URL(filePath: absolute)) != nil
     }
 
-    /// Opening it runs it: apps, installers, executables and Terminal's script/profile types (`.command`, `.tool`, `.terminal`).
-    static func runsWhenOpened(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        let running: Set<String> = ["command", "tool", "terminal", "app", "workflow", "action", "pkg", "mpkg", "scpt", "applescript"]
-        if running.contains(ext) { return true }
-        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
-        return type.conforms(to: .application) || type.conforms(to: .applicationBundle)
-            || (type.conforms(to: .executable) && !type.conforms(to: .sourceCode))
+    /// Checked again at the click (the file may have changed since the toolbar asked): opens the resolved document, so a
+    /// link retargeted after the check can't redirect it; anything else is revealed in Finder instead.
+    func openInDefaultApp(_ path: String) async {
+        guard onThisMac, let absolute = absolutePath(path) else { return }
+        let url = URL(filePath: absolute)
+        if let target = await DefaultAppPolicy.check(url) { open(target) } else { revealInFinder(url) }
     }
 
     /// The panel named after the file; the whole file is read (chunks past the 1 MiB text cut) and written where picked.

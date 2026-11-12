@@ -41,7 +41,7 @@ public struct FilePreviewSurface: View {
 
     public var body: some View {
         let kind = preview.content.map { FilePreviewPresentation.kind(path: path, content: $0) }
-        let toolbar = FilePreviewPresentation.toolbar(path: path, kind: kind, onThisMac: onThisMac)
+        let toolbar = FilePreviewPresentation.toolbar(path: path, kind: kind, onThisMac: onThisMac, unavailable: preview.failure != nil || preview.isDeleted)
         VStack(spacing: 0) {
             toolbarView(toolbar)
             if let notLive = FilePreviewPresentation.notLiveText(preview.phase) {

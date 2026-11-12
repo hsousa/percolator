@@ -93,6 +93,12 @@ import PercolatorProtocol
         #expect(remote.save)
     }
 
+    /// #522: a preview that failed (refused, not found, unreadable) or whose file is gone offers no Open in Default App.
+    @Test func anUnavailablePreviewOffersNoOpenInDefaultApp() {
+        #expect(!P.toolbar(path: "docs/spec.md", kind: nil, onThisMac: true, unavailable: true).openInDefaultApp)
+        #expect(P.toolbar(path: "docs/spec.md", kind: nil, onThisMac: true, unavailable: false).openInDefaultApp)
+    }
+
     @Test func sourceToggleIsForMarkdownAndRevealForWorkspaceFiles() {
         #expect(P.toolbar(path: "a.md", kind: .markdown, onThisMac: true).sourceToggle)
         #expect(!P.toolbar(path: "a.md", kind: nil, onThisMac: true).sourceToggle)

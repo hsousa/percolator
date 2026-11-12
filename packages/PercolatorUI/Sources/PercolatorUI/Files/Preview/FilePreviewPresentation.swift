@@ -160,10 +160,11 @@ public enum FilePreviewPresentation {
         public let revealInFiles: Bool
     }
 
-    /// `path` is the tab's stored path (workspace-relative for a workspace file, else absolute).
-    public static func toolbar(path: String, kind: Kind?, onThisMac: Bool) -> Toolbar {
+    /// `path` is the tab's stored path (workspace-relative for a workspace file, else absolute). A preview that failed or
+    /// whose file is gone (`unavailable`) offers no Open in Default App (#522).
+    public static func toolbar(path: String, kind: Kind?, onThisMac: Bool, unavailable: Bool = false) -> Toolbar {
         Toolbar(
-            name: name(path), path: path, sourceToggle: kind == .markdown, openInDefaultApp: onThisMac, save: !onThisMac,
+            name: name(path), path: path, sourceToggle: kind == .markdown, openInDefaultApp: onThisMac && !unavailable, save: !onThisMac,
             revealInFiles: isWorkspacePath(path)
         )
     }

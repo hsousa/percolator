@@ -81,40 +81,50 @@ private enum PreviewFixture {
         #expect(scene.errorMessage != nil)
     }
 
-    @Test func openInDefaultAppIsOnlyOfferedOnThisMacAndOpensTheRealPath() async {
+    /// #522: offered only on This Mac and only when the tab found the file a plain document.
+    @Test func openInDefaultAppIsOfferedOnlyOnThisMacForAPlainDocument() async {
         let store = await Self.connectedStore()
-        let opened = Mutex<[URL]>([])
-        var local = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: true)
-        local.open = { url in opened.withLock { $0.append(url) } }
-        let localActions = local.surfaceActions(path: "docs/spec.md") { Data() }
-        #expect(localActions.save == nil)
-        localActions.openInDefaultApp?()
-        local.openInDefaultApp("/tmp/out/cv.pdf")
-        #expect(opened.withLock { $0 } == [URL(filePath: "/tmp/demo/docs/spec.md"), URL(filePath: "/tmp/out/cv.pdf")])
+        let local = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: true)
+        #expect(local.surfaceActions(path: "docs/spec.md", opensInDefaultApp: true) { Data() }.openInDefaultApp != nil)
+        #expect(local.surfaceActions(path: "docs/spec.md", opensInDefaultApp: true) { Data() }.save == nil)
+        #expect(local.surfaceActions(path: "docs/spec.md", opensInDefaultApp: false) { Data() }.openInDefaultApp == nil)
 
         let remote = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: false)
-            .surfaceActions(path: "docs/spec.md") { Data() }
+            .surfaceActions(path: "docs/spec.md", opensInDefaultApp: true) { Data() }
         #expect(remote.openInDefaultApp == nil)
         #expect(remote.save != nil)
     }
 
-    /// A file its default app would run (a Terminal script, an app) is revealed in Finder, never opened.
-    @Test func aFileThatWouldRunIsRevealedInsteadOfOpened() async {
+    /// #522: the tab asks before offering the button: a plain document yes, a script, a missing file or a remote file no.
+    @Test func opensInDefaultAppFollowsThePolicy() async throws {
+        let files = try TempFolder("preview-open")
+        let store = await Self.connectedStore()
+        let local = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: true)
+        #expect(await local.opensInDefaultApp(TempFolder.path(try files.file("cv.pdf"))))
+        #expect(await !local.opensInDefaultApp(TempFolder.path(try files.file("run.py"))))
+        #expect(await !local.opensInDefaultApp(TempFolder.path(files.root.appending(path: "missing.pdf"))))
+        let remote = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: false)
+        #expect(await !remote.opensInDefaultApp(TempFolder.path(try files.file("notes.md"))))
+    }
+
+    /// #522: a click opens what the link resolves to; a file that turned into something that could run since the check
+    /// is revealed in Finder, never opened.
+    @Test func aClickOpensTheResolvedDocumentAndRevealsAnythingElse() async throws {
+        let files = try TempFolder("preview-open")
         let store = await Self.connectedStore()
         let opened = Mutex<[URL]>([])
         let revealed = Mutex<[URL]>([])
         var actions = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: true)
         actions.open = { url in opened.withLock { $0.append(url) } }
         actions.revealInFinder = { url in revealed.withLock { $0.append(url) } }
-        actions.openInDefaultApp("/tmp/out/build.command")
-        actions.openInDefaultApp("/tmp/out/Tool.app")
-        actions.openInDefaultApp("/tmp/out/notes.md")
-        actions.openInDefaultApp("/tmp/out/run.sh")
-        #expect(revealed.withLock { $0 } == [URL(filePath: "/tmp/out/build.command"), URL(filePath: "/tmp/out/Tool.app")])
-        #expect(opened.withLock { $0 } == [URL(filePath: "/tmp/out/notes.md"), URL(filePath: "/tmp/out/run.sh")])
-        #expect(PreviewActions.runsWhenOpened(URL(filePath: "/tmp/a.terminal")))
-        #expect(!PreviewActions.runsWhenOpened(URL(filePath: "/tmp/Makefile")))
-        #expect(!PreviewActions.runsWhenOpened(URL(filePath: "/tmp/cv.pdf")))
+        let pdf = try files.file("cv.pdf")
+        let link = try files.symlink("cv-link.pdf", to: pdf)
+        let script = try files.file("build.command")
+        await actions.openInDefaultApp(TempFolder.path(link))
+        await actions.openInDefaultApp(TempFolder.path(script))
+        #expect(opened.withLock { $0 }.map(TempFolder.real) == [TempFolder.real(pdf)])
+        #expect(opened.withLock { $0 }.map(TempFolder.path) == [TempFolder.real(pdf)])
+        #expect(revealed.withLock { $0 } == [script])
     }
 
     /// Unarchived: the preview follows again; other status changes leave it alone.
@@ -148,8 +158,8 @@ private enum PreviewFixture {
     @Test func revealInFilesIsOnlyForWorkspaceFiles() async {
         let store = await Self.connectedStore()
         let actions = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: true)
-        #expect(actions.surfaceActions(path: "docs/spec.md") { Data() }.revealInFiles != nil)
-        #expect(actions.surfaceActions(path: "/tmp/cv.pdf") { Data() }.revealInFiles == nil)
+        #expect(actions.surfaceActions(path: "docs/spec.md", opensInDefaultApp: false) { Data() }.revealInFiles != nil)
+        #expect(actions.surfaceActions(path: "/tmp/cv.pdf", opensInDefaultApp: false) { Data() }.revealInFiles == nil)
     }
 
     @Test func copyPathCopiesTheAbsolutePath() async {
@@ -157,8 +167,8 @@ private enum PreviewFixture {
         let copied = Mutex<[String]>([])
         var actions = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: false)
         actions.pasteboard = MessagePasteboard { value in copied.withLock { $0.append(value) } }
-        actions.surfaceActions(path: "docs/spec.md") { Data() }.copyPath()
-        actions.surfaceActions(path: "/tmp/cv.pdf") { Data() }.copyPath()
+        actions.surfaceActions(path: "docs/spec.md", opensInDefaultApp: false) { Data() }.copyPath()
+        actions.surfaceActions(path: "/tmp/cv.pdf", opensInDefaultApp: false) { Data() }.copyPath()
         #expect(copied.withLock { $0 } == ["/tmp/demo/docs/spec.md", "/tmp/cv.pdf"])
     }
 

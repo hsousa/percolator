@@ -10,7 +10,6 @@ let package = Package(
     dependencies: [
         .package(path: "../PercolatorProtocol"),
         .package(path: "../PercolatorClient"),
-        .package(url: "https://github.com/LiYanan2004/MarkdownView.git", exact: "3.0.0", traits: []),
         // Parses agent Markdown for our own renderer (`AgentMarkdown`, ADR 0009).
         .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.9.0"),
         .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter.git", exact: "0.10.0"),
@@ -29,7 +28,6 @@ let package = Package(
             dependencies: [
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
-                .product(name: "MarkdownView", package: "MarkdownView"),
                 .product(name: "Markdown", package: "swift-markdown"),
                 .product(name: "SwiftTreeSitter", package: "SwiftTreeSitter"),
                 .product(name: "TreeSitterSwift", package: "tree-sitter-swift"),

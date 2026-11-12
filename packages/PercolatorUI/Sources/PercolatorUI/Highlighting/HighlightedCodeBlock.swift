@@ -1,4 +1,3 @@
-import MarkdownView
 import SwiftUI
 
 enum HighlightedText {
@@ -64,15 +63,6 @@ enum HighlightedText {
             Task.isCancelled ? nil : work()
         }
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-    }
-}
-
-/// MarkdownView code blocks drawn with our tree-sitter highlighter instead of the bundled Highlightr.
-struct HighlightedCodeBlockStyle: MarkdownCodeBlockStyle {
-    let highlighter: any CodeHighlighter
-
-    func makeBody(configuration: Configuration) -> some View {
-        HighlightedCodeBlock(highlighter: highlighter, code: configuration.code, language: configuration.language)
     }
 }
 

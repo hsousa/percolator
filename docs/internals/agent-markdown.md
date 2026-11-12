@@ -1,6 +1,6 @@
 # Agent Markdown renderer (`packages/PercolatorUI/Sources/PercolatorUI/Agent/Markdown/`)
 
-ADR 0009. Finished assistant text: `MarkdownBlock` -> `AgentMarkdownView` (streaming stays on the third-party reader until #553).
+ADR 0009. `MarkdownBlock`: finished text -> `AgentMarkdownView`; streaming text -> `StreamingMarkdown` (per-row `@State` parse cache); both draw through `AgentMarkdownBlocks`.
 
 ## Pipeline
 - `AgentMarkdownView` (Equatable on text + row): with a `fileRow`, `TranscriptFileLinks.rewritten(text)` first, image scheme `percolator-file`; then `MarkdownBlockCache.shared.blocks(text, imageScheme:)`.
@@ -12,6 +12,11 @@ ADR 0009. Finished assistant text: `MarkdownBlock` -> `AgentMarkdownView` (strea
   - File images: every `percolator-file:` image in a paragraph is its own `.image` block; the text around it stays prose, trimmed of whitespace (thin spaces kept).
   - Unknown containers recurse into their children; unknown leaves are dropped or shown as raw text.
 - Inline (`appendInline`, shared with table cells): emphasis/strong/strikethrough = `inlinePresentationIntent`, links = `.link`, soft break = space, hard break = `"\n"`, image within text = alt text. Code spans: prose `.chip` = `U+2009` + code + `U+2009`, tagged `InlineCodeKey`; table cells `.intent` = `.code` intent (`MarkdownTableView.styled`: monospaced, primary, primary 8% background).
+
+## Streaming (`StreamingMarkdown.swift`, #553)
+- `StreamingMarkdown.blocks(for:)`: same text returns the last result; a text differing in its first `checkedHead` (256) bytes or in scanned lines past the kept chunks resets (a stream only appends; kept chunks past the head are not re-compared, so per-update cost stays with the tail). Whole lines are scanned once (fence, HTML-block, blank-line state); a boundary = blank line outside a fence or a blank-spanning HTML block (types 1-5: `<!--`, `<?`, `<!X`, `<![CDATA[`, `<pre|script|style|textarea`) followed by a line whose first char is not space/tab/`-*+`/digit (never between items of a loose list, list continuations or indented code). A link reference definition line (also the line being written) turns chunking off for the text: whole text = tail. Text up to the update's last boundary is parsed once as one chunk and appended to the kept blocks; each update parses only `MarkdownTail.close(tail)`. Never `MarkdownBlockCache` (tails would flood it), never file links.
+- `AgentMarkdown.joined`: prose meeting prose across a cut = `last + blockGap + first`, the builder's own separator, so the streamed blocks of the complete text == `AgentMarkdown.parse` (`StreamingMarkdownTests.theFinishedStreamIsTheFinishedRender`): no height jump at the end except file images (finished-only).
+- `MarkdownTail.close`: open fence -> unchanged (the parser ends it at the end; fences at any indent, so list-nested ones count). Last line only a marker (`-`/`*`/`+`, `1.`/`1)`, `#`x1-6, a run of `-=*_`) -> dropped. Last block = from the line after a blank line, fence or ATX heading, or a line opening a block (list item, heading, `>`, `|`); earlier blocks' open spans stay literal. In it: code spans (`` ` `` runs match by length), `*`/`_`/`~` runs (`_` not intraword; opener needs a non-space after, closer a non-space before), `[`/`![`, `](`destination. End: trailing whitespace trimmed, then inside out: `[text]` -> `()`, destination -> `)`, code -> its ticks, delimiters -> their run, link -> `]()` (empty destination = plain text); an opener with nothing after it is dropped instead.
 
 ## Drawing (`ProseText.swift`)
 - `AgentMarkdown.parts(of:)` splits a prose run by (`InlineCodeKey`, `HeadingKey`, link). `text(_:)` makes one `Text` per part (code: `.monospaced()`, `.primary`, `InlineCodeChip`; link: `LinkRun`; heading 1 `.title2`, 2 `.title3`, else `.headline`, semibold) and joins them by `LocalizedStringKey` interpolation.

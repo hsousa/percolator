@@ -44,6 +44,20 @@ enum AgentMarkdown {
     /// The small blank line between two prose blocks, instead of a full body line.
     static let gapFont = Font.system(size: 6)
 
+    /// What ends one prose block's line and separates it from the next: a newline, then a small gap line.
+    static let blockGap: AttributedString = {
+        var spacer = AttributedString("\n")
+        spacer.font = gapFont
+        return AttributedString("\n") + spacer
+    }()
+
+    /// Blocks of two consecutive pieces of one message, parsed apart: prose meeting prose joins into one run with a
+    /// block gap, as one parse of the whole text would build it (`StreamingMarkdown` cuts only between blocks).
+    static func joined(_ head: [AgentMarkdownBlock], _ tail: [AgentMarkdownBlock]) -> [AgentMarkdownBlock] {
+        guard case .prose(let last)? = head.last, case .prose(let first)? = tail.first else { return head + tail }
+        return head.dropLast() + [.prose(last + blockGap + first)] + tail.dropFirst()
+    }
+
     static func parse(_ text: String, imageScheme: String?) -> [AgentMarkdownBlock] {
         var builder = Builder(imageScheme: imageScheme)
         for child in Document(parsing: text).children { builder.block(child, depth: 0, quote: false) }
@@ -102,12 +116,7 @@ enum AgentMarkdown {
         /// between list items.
         mutating func separate(gap: Bool = true) {
             guard !prose.characters.isEmpty else { return }
-            prose += AttributedString("\n")
-            if gap {
-                var spacer = AttributedString("\n")
-                spacer.font = AgentMarkdown.gapFont
-                prose += spacer
-            }
+            prose += gap ? AgentMarkdown.blockGap : AttributedString("\n")
         }
 
         mutating func block(_ markup: any Markup, depth: Int, quote: Bool) {

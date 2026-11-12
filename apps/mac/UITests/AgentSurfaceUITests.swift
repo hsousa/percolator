@@ -63,6 +63,29 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         )
     }
 
+    /// A streaming reply goes through our own renderer (#553): half-written bold shows as bold text, not raw markers,
+    /// and the row ends on the final text.
+    func testAStreamingReplyShowsHalfWrittenMarkdownAndEndsOnTheFinalText() async throws {
+        try installStreamingMarkdownFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectHomeAgent(timeout: 20)
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("hello")
+        element("composer-send").click()
+        let transcript = app.scrollViews["transcript"].firstMatch
+        let streaming = transcript.staticTexts.matching(NSPredicate(format: "value == 'Streaming Bold'")).firstMatch
+        XCTAssertTrue(streaming.waitForExistence(timeout: 20))
+        XCTAssertFalse(transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS '**'")).firstMatch.exists)
+
+        FileManager.default.createFile(atPath: streamReleaseMarker.path, contents: nil)
+        let final = transcript.staticTexts.matching(NSPredicate(format: "value == 'Streaming Bold text done.'")).firstMatch
+        XCTAssertTrue(final.waitForExistence(timeout: 20))
+        XCTAssertFalse(transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS '**'")).firstMatch.exists)
+    }
+
     /// Clicking empty space in a transcript row, or between rows, leaves the cursor in the composer (#106).
     func testClickingTheTranscriptKeepsTheComposerFocused() async throws {
         try installFakeClaude()

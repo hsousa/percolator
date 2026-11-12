@@ -264,6 +264,38 @@ extension PercolatorUITestCase {
         try writeConfig(binary: script, isolatingClaudeConfig: true)
     }
 
+    /// What the streaming Markdown fake `claude` waits for before it streams the rest of its reply.
+    var streamReleaseMarker: URL { daemon.home.appending(path: "stream-release") }
+
+    /// The recorded text turn with its reply streamed in two deltas (#553): `Streaming **Bold` (half-written bold),
+    /// then, once `streamReleaseMarker` exists, ` text** done.`; the final message is `Streaming **Bold text** done.`.
+    func installStreamingMarkdownFakeClaude() throws {
+        let fixture = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/text-turn.jsonl")
+        let lines = try String(contentsOf: fixture, encoding: .utf8).split(separator: "\n").map(String.init)
+        let delta = try XCTUnwrap(lines.firstIndex { $0.contains(#""type":"text_delta""#) })
+        func replacing(_ line: String, with text: String) -> String { line.replacingOccurrences(of: "Hello from Claude.", with: text) }
+        let first = lines[...delta].map { replacing($0, with: "Streaming **Bold") }
+        let rest = [replacing(lines[delta], with: " text** done.")] + lines[(delta + 1)...].map { replacing($0, with: "Streaming **Bold text** done.") }
+        let head = daemon.home.appending(path: "stream-head.jsonl")
+        let tail = daemon.home.appending(path: "stream-tail.jsonl")
+        try (first.joined(separator: "\n") + "\n").write(to: head, atomically: true, encoding: .utf8)
+        try (rest.joined(separator: "\n") + "\n").write(to: tail, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude-stream")
+        try """
+        #!/bin/zsh -f
+        \(namingOneShot(gated: false))\(Self.awaitPrompt)
+        cat \(head.path)
+        while [[ ! -e \(streamReleaseMarker.path) ]]; do sleep 0.1; done
+        cat \(tail.path)
+        while IFS= read -r input; do :; done
+
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try writeConfig(binary: script)
+    }
+
     /// The arguments of each launch of the resume fake `claude`, oldest first.
     func resumeFakeClaudeLaunches() -> [String] {
         ((try? String(contentsOf: daemon.home.appending(path: "launches.log"), encoding: .utf8)) ?? "")

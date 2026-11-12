@@ -81,7 +81,12 @@ import PercolatorProtocol
                     return .closed
                 } catch ClientError.eventBufferOverflow {
                     return .closed
+                } catch is CancellationError {
+                    // The 100 ms timeout won and cancelled this request.
+                    return .pending
                 } catch {
+                    // Recorded, but not taken as closed: the caller would then wait on events that may never end.
+                    Issue.record("unexpected error: \(error)")
                     return .pending
                 }
             }

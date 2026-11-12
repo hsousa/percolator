@@ -17,3 +17,24 @@ import Testing
         #expect(try await iterator.next() == nil)
     }
 }
+
+@Suite(.timeLimit(.minutes(1))) struct FramedConnectionOverflowTests {
+    /// Frames nobody reads past `frameCapacity` fail the stream with `receiveBufferOverflow` and drop the connection,
+    /// so the peer sees it end.
+    @Test func aConsumerTooFarBehindEndsTheFramesAndTheConnection() async throws {
+        let unix = try UnixListener()
+        try await unix.start()
+        defer { unix.stop() }
+        let client = try await FramedConnection.connect(unixPath: unix.path)
+        defer { client.cancel() }
+        var accepted = unix.connections.makeAsyncIterator()
+        let server = FramedConnection(try #require(await accepted.next()), frameCapacity: 1)
+        defer { server.cancel() }
+        try await server.start()
+
+        // The server may drop the socket mid-way (on the second frame), failing a later send.
+        for i in 0..<3 { try? await client.send(Frame(kind: .data, payload: Data([UInt8(i)]))) }
+        #expect(await finishes { _ = await finalError(of: client) })
+        #expect(await finalError(of: server) as? FramedConnectionError == .receiveBufferOverflow)
+    }
+}

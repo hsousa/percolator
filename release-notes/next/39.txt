@@ -1,0 +1,1 @@
+INTERNAL: Tests now cover the daemon server's in-flight request cap, disconnects with requests in flight, failed event sends, tracked local config terminal commands, and FramedConnection receive-buffer overflow. (#39)

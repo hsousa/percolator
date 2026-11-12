@@ -663,4 +663,30 @@ import PercolatorProtocol
         await #expect(throws: ProtocolError.self) { try await f.manager.projectTrust(ProjectTarget(projectID: unknown)) }
         await #expect(throws: ProtocolError.self) { try await f.manager.setProjectTrust(SetTrustParams(projectID: unknown, hash: nil)) }
     }
+
+    /// A `.percolator.local.json` git tracks came from the repo, so its terminal commands wait for trust like
+    /// `.percolator.json`'s; an untracked one is the person's own and runs at once.
+    @Test func aTrackedLocalFileCannotAddTerminalCommandsUntilTrusted() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try GitFixture.write(#"{"terminals": [{"name": "build", "command": "make"}]}"#, to: ".percolator.local.json", in: f.repo)
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
+
+        // Untracked: honoured without any approval.
+        #expect(try await f.manager.projectTrust(ProjectTarget(projectID: project.id)).items.isEmpty)
+        #expect(try await f.manager.openTerminal(openParams(session, preset: "build")).command == "make")
+
+        // Committed: listed for approval and refused until approved.
+        try await GitFixture.commitAll("local config", in: f.repo)
+        let tracked = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        #expect(tracked.state == .untrusted)
+        #expect(tracked.items == [TrustItem(file: ".percolator.local.json", key: "terminals.build.command", value: "make")])
+        await #expect(throws: ProtocolError.self) { try await f.manager.openTerminal(openParams(session, preset: "build")) }
+
+        let hash = try #require(tracked.hash)
+        _ = try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: hash))
+        #expect(try await f.manager.openTerminal(openParams(session, preset: "build")).command == "make")
+        await f.terminals.shutdown()
+    }
 }

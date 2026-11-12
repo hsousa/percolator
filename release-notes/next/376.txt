@@ -1,0 +1,1 @@
+INTERNAL: Recorded the decision to render agent Markdown ourselves on SwiftUI Text (ADR 0009). (#376)

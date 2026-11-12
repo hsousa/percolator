@@ -1,0 +1,1 @@
+FIXED: Switching an agent's provider from a program other than Percolator now asks for your approval when it would loosen the agent's permission mode. (#530)

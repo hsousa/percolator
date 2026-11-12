@@ -89,9 +89,37 @@ import PercolatorProtocol
         await rig.teardown()
     }
 
+    /// #530: a provider switch drops the agent's own settings; a strict pin over a looser project default loosens.
+    @Test func switchingProviderAwayFromAStricterPinIsThePersons() async throws {
+        let rig = try await Rig.make()
+        let session = try await rig.f.rootSession()
+        let agent = try #require(session.agents.first?.id)
+        let toCodex = Request.agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex))
+        // No pin: the project default stays the mode, nothing loosens.
+        #expect(await rig.handler.personOnly(toCodex) == nil)
+        _ = try await rig.f.manager.updateProjectSetting(UpdateProjectSettingParams(
+            projectID: session.projectID, key: .permissionMode, user: .set(.string("bypassPermissions"))
+        ))
+        _ = try await rig.f.manager.setAgentSettings(SetAgentSettingsParams(agentID: agent, settings: AgentSettings(permissionMode: "plan")))
+        // Codex refuses Claude's `bypassPermissions`, so the agent lands on Codex's own default: still looser than plan.
+        #expect(await rig.handler.personOnly(toCodex) == .approvable(summary: "Change the permission mode of an agent in “main”"))
+        // The same provider is the handler's no-op: nothing changes, nothing to ask.
+        let same = try #require(await rig.f.store.session(session.id)?.agents.first?.resolvedProvider)
+        #expect(await rig.handler.personOnly(.agentSetProvider(AgentSetProviderParams(agentID: agent, provider: same))) == nil)
+        // A pin looser than the default: dropping it tightens.
+        _ = try await rig.f.manager.updateProjectSetting(UpdateProjectSettingParams(
+            projectID: session.projectID, key: .permissionMode, user: .set(.string("plan"))
+        ))
+        _ = try await rig.f.manager.setAgentSettings(SetAgentSettingsParams(agentID: agent, settings: AgentSettings(permissionMode: "bypassPermissions")))
+        #expect(await rig.handler.personOnly(toCodex) == nil)
+        await rig.teardown()
+    }
+
     @Test func anUnknownAgentIsLeftToTheHandler() async throws {
         let rig = try await Rig.make()
         #expect(await rig.handler.personOnly(rig.settings(AgentID(host: ManagerFixture.host, local: "nope"), "bypassPermissions")) == nil)
+        let unknown = AgentSetProviderParams(agentID: AgentID(host: ManagerFixture.host, local: "nope"), provider: .codex)
+        #expect(await rig.handler.personOnly(.agentSetProvider(unknown)) == nil)
         await rig.teardown()
     }
 

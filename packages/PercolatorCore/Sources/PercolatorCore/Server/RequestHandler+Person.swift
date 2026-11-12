@@ -16,7 +16,18 @@ extension RequestHandler {
         case .pairingApprove(let id):
             return .approvable(summary: PersonOnly.pairingSummary(id: id, pending: await remote?.pairing.pending))
         case .agentSetSettings(let params):
-            return await agentSettingsLoosen(params)
+            return await agentModeLoosen(params.agentID) { agent in
+                agent.settings = params.settings.isEmpty ? nil : params.settings
+                return true
+            }
+        case .agentSetProvider(let params):
+            // #530: the switch drops the agent's own settings (`setAgentProvider`); the same provider is a no-op.
+            return await agentModeLoosen(params.agentID) { agent in
+                guard agent.resolvedProvider != params.provider else { return false }
+                agent.provider = params.provider
+                agent.settings = nil
+                return true
+            }
         case .remoteConfigure(let params):
             guard let remote else { return nil }
             let old = remote.current
@@ -27,16 +38,16 @@ extension RequestHandler {
         }
     }
 
-    /// The agent's effective permission mode after the change against before it (project and global layers included:
-    /// clearing an override can loosen too).
-    private func agentSettingsLoosen(_ params: SetAgentSettingsParams) async -> PersonOnly? {
-        guard let session = await store.session(containingAgent: params.agentID),
-              let agent = session.agents.first(where: { $0.id == params.agentID }),
+    /// The agent's effective permission mode after `change` against before it (project and global layers included:
+    /// clearing an override can loosen too). `change` returns false for a request that changes nothing.
+    private func agentModeLoosen(_ agentID: AgentID, _ change: (inout Agent) -> Bool) async -> PersonOnly? {
+        guard let session = await store.session(containingAgent: agentID),
+              let agent = session.agents.first(where: { $0.id == agentID }),
               let project = await store.project(session.projectID) else { return nil }
+        var changed = agent
+        guard change(&changed) else { return nil }
         let config = await manager.configs.config(for: project)
         let before = await agents.resolvedSettings(for: agent, config: config).permissionMode
-        var changed = agent
-        changed.settings = params.settings.isEmpty ? nil : params.settings
         let after = await agents.resolvedSettings(for: changed, config: config).permissionMode
         guard PersonOnly.loosens(from: before, to: after) else { return nil }
         let mode = PersonOnly.modeName(after).map { " to \($0)" } ?? ""

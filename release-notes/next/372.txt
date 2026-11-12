@@ -1,0 +1,1 @@
+FIXED mac: Control-Command-Space in a browser tab opens Emoji & Symbols, and the picked character is typed into the page. (#372)

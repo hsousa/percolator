@@ -25,6 +25,7 @@ final class BrowserSurfaceView: NSView {
     /// The old layer stays under a new context this long, so a swap never shows a blank.
     static let swapOverlap: Duration = .milliseconds(250)
     static let layerHostClassName = "CALayerHost"
+    static let spaceKeyCode: UInt16 = 49
     private static let log = Logger(subsystem: "com.butitworks.percolator", category: "browser-surface")
 
     let model: BrowserTabModel
@@ -45,6 +46,9 @@ final class BrowserSurfaceView: NSView {
     private var synthesizedUps: Set<UInt16> = []
     /// Where a refed key goes (test seam): the app's main menu.
     var menuKeyEquivalent: @MainActor (NSEvent) -> Bool = { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false }
+    /// Opens the system Emoji & Symbols palette (test seam). The picked character comes back as `insertText` outside a
+    /// key press (`forward`).
+    var characterPalette: @MainActor () -> Void = { NSApp.orderFrontCharacterPalette(nil) }
     /// The page's native requests for this surface (#344), when it owns the tab's (`model.nativeOwner`).
     private lazy var native = BrowserNativePresenter(model: model, view: self)
     /// Test seam: how the native UI is shown.
@@ -360,13 +364,19 @@ final class BrowserSurfaceView: NSView {
     }
 
     /// ⌘-keys go to the page first, as in Chrome; the host bounces back those the page didn't use (`key.unhandled` →
-    /// `refeed`). ⌘Q stays the app's; without a page every key equivalent is the app's. AppKit doesn't deliver the keyUp
-    /// of a ⌘-chord to the view, so the up goes right after the down (the page sees a complete press; a real up that
-    /// still arrives is dropped, `synthesizedUps`).
+    /// `refeed`). ⌘Q stays the app's, ⌃⌘Space opens the character palette; without a page every key equivalent is the
+    /// app's. AppKit doesn't deliver the keyUp of a ⌘-chord to the view, so the up goes right after the down (the page
+    /// sees a complete press; a real up that still arrives is dropped, `synthesizedUps`).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self, event.type == .keyDown, model.contextID != nil else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() != "q" else { return false }
+        // ⌃⌘Space is the system's Emoji & Symbols, as in stock Chromium (#372); a real up that still arrives is dropped.
+        if event.keyCode == Self.spaceKeyCode, flags.intersection([.command, .control, .option, .shift]) == [.command, .control] {
+            characterPalette()
+            synthesizedUps.insert(event.keyCode)
+            return true
+        }
         let chars = event.characters ?? "", charsIgnoring = event.charactersIgnoringModifiers ?? ""
         guard let down = BrowserInputMapping.key(
             down: true, code: event.keyCode, chars: chars, charsIgnoring: charsIgnoring, flags: event.modifierFlags,
@@ -402,10 +412,15 @@ final class BrowserSurfaceView: NSView {
         forward(text.command(NSStringFromSelector(selector)))
     }
 
-    /// Calls made outside a key press (an IME candidate clicked, Press and Hold, dictation) go at once as `text`.
+    /// Calls made outside a key press (an IME candidate clicked, Press and Hold, dictation) go at once as `text`. A panel
+    /// holding key while this view stays first responder (Emoji & Symbols, #372) left the page blurred, which drops text:
+    /// it goes inside a momentary focus.
     fileprivate func forward(_ calls: [BrowserTextCall]?) {
         guard let calls, let input = BrowserInputMapping.text(calls) else { return }
+        let blurred = window?.firstResponder === self && window?.isKeyWindow != true
+        if blurred { model.setFocus(true) }
         model.send(input)
+        if blurred { sendFocus() }
     }
 
     fileprivate var textState: BrowserTextInputState {

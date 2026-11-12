@@ -416,6 +416,54 @@ private final class TestWindow: NSWindow {
         await model.stop()
     }
 
+    /// #372: ⌃⌘Space opens the system Emoji & Symbols palette, never reaches the page; its stray up is dropped.
+    @Test func theEmojiChordOpensTheCharacterPaletteNotThePage() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        var opened = 0
+        view.characterPalette = { opened += 1 }
+        #expect(view.performKeyEquivalent(with: try keyEvent(.keyDown, " ", code: 49, flags: [.control, .command], in: window)))
+        #expect(opened == 1)
+        view.keyUp(with: try keyEvent(.keyUp, " ", code: 49, flags: [.control, .command], in: window))
+        try await settle()
+        #expect(source.keys.isEmpty, "neither the chord nor its up reach the page")
+        window.contentView = nil
+        await model.stop()
+    }
+
+    /// #372: the Emoji & Symbols palette takes key, so the page is blurred when its pick arrives: the text goes inside a
+    /// momentary focus (a blurred page drops it), and the page is blurred again after.
+    @Test func textFromAPanelHoldingKeyGoesInsideAMomentaryFocus() async throws {
+        let (source, model, view, window) = try await keyFocusedSurface()
+        window.key = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        try await waitUntil { source.focus.last == "false" }
+        let before = source.inputs.count
+        view.insertText("😂", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil { source.inputs.count == before + 3 }
+        let sent = source.inputs.dropFirst(before).map { $0["type"] == "focus" ? "focus:\($0["on"] ?? "")" : ($0["type"] ?? "") }
+        #expect(sent == ["focus:true", "text", "focus:false"])
+        window.contentView = nil
+        await model.stop()
+    }
+
+    @Test func otherSpaceChordsStillGoToThePage() async throws {
+        let (source, model, view, window) = try await focusedSurface()
+        var opened = 0
+        view.characterPalette = { opened += 1 }
+        #expect(view.performKeyEquivalent(with: try keyEvent(.keyDown, " ", code: 49, flags: [.command], in: window)), "⌘Space")
+        #expect(view.performKeyEquivalent(with: try keyEvent(
+            .keyDown, " ", code: 49, flags: [.control, .command, .shift], in: window
+        )), "⌃⇧⌘Space")
+        #expect(view.performKeyEquivalent(with: try keyEvent(.keyDown, "k", code: 40, flags: [.control, .command], in: window)), "⌃⌘K")
+        try await waitUntil { source.keys.count == 6 }
+        #expect(opened == 0)
+        window.makeFirstResponder(nil)
+        #expect(!view.performKeyEquivalent(with: try keyEvent(.keyDown, " ", code: 49, flags: [.control, .command], in: window)))
+        #expect(opened == 0, "not first responder: the app's")
+        window.contentView = nil
+        await model.stop()
+    }
+
     @Test func noPageNoKeyEquivalent() async throws {
         let (_, model) = model(context: nil)
         model.start()

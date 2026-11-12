@@ -485,6 +485,36 @@ import Testing
         #expect(try await fixture.bootout() == false)
     }
 
+    @Test func keepAliveFixtureRespawnsOnlyAFailedExit() async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let fixture = try LaunchAgentFixture(label: LaunchAgentFixture.uniqueLabel(), daemon: URL(fileURLWithPath: "/bin/sleep"),
+                                             home: dir.url.appending(path: "home"), keepAlive: true, agentsDirectory: dir.url)
+        let plist = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: fixture.plist), format: nil) as? [String: Any])
+        #expect(plist["KeepAlive"] as? [String: Bool] == ["SuccessfulExit": false])
+        #expect(plist["ThrottleInterval"] as? Int == 2)
+        #expect(plist["RunAtLoad"] as? Bool == true)
+        #expect(try await fixture.bootout() == false)
+    }
+
+    /// The KeepAlive rig (`RealLaunchAgentTests`) checks the app's own policy: the keys `embed-daemon.sh` writes into
+    /// the shipped LaunchAgent plist must equal the fixture's.
+    @Test func keepAliveFixtureMatchesTheAppsLaunchAgent() throws {
+        let script = try String(contentsOf: RealBrowserHostTests.repo.appending(path: "apps/mac/Scripts/embed-daemon.sh"), encoding: .utf8)
+        let body = try #require(script.components(separatedBy: "<<PLIST\n").dropFirst().first?.components(separatedBy: "\nPLIST\n").first,
+                                "no <<PLIST heredoc in embed-daemon.sh")
+        let app = try #require(try PropertyListSerialization.propertyList(from: Data(body.utf8), format: nil) as? [String: Any])
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let fixture = try LaunchAgentFixture(label: LaunchAgentFixture.uniqueLabel(), daemon: URL(fileURLWithPath: "/bin/sleep"),
+                                             home: dir.url.appending(path: "home"), keepAlive: true, agentsDirectory: dir.url)
+        let ours = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: fixture.plist), format: nil) as? [String: Any])
+        for key in ["KeepAlive", "ThrottleInterval", "RunAtLoad"] {
+            let theirs = app[key] as? NSObject, mine = ours[key] as? NSObject
+            #expect(theirs != nil && theirs == mine, "\(key): app \(String(describing: app[key])), fixture \(String(describing: ours[key]))")
+        }
+    }
+
     // MARK: SignatureLog
 
     static func signatureLine(_ process: String, _ pid: pid_t, _ message: String = "MacOS error: -67030") -> String {

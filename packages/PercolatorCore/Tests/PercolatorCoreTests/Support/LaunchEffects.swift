@@ -475,7 +475,7 @@ enum ResponsibleProcess {
 
 /// A throwaway LaunchAgent in the logged-in user's gui domain (#339): `~/Library/LaunchAgents/<label>.plist`, label
 /// `dev.percolator.test.launchagent.<uuid8>` (never another label: `init` refuses it), `RunAtLoad`, no `KeepAlive`
-/// (never respawned), `PERCOLATOR_HOME` = the given temp home. `bootout()` is idempotent and removes the plist.
+/// (never respawned) unless `keepAlive` (#44: the app agent's policy, `embed-daemon.sh`), `PERCOLATOR_HOME` = the given temp home. `bootout()` is idempotent and removes the plist.
 final class LaunchAgentFixture: Sendable {
     struct Failed: Error, CustomStringConvertible {
         var description: String
@@ -488,6 +488,12 @@ final class LaunchAgentFixture: Sendable {
     }
 
     static let labelPrefix = "dev.percolator.test.launchagent."
+
+    /// The app LaunchAgent's respawn keys (`apps/mac/Scripts/embed-daemon.sh`; `LaunchEffectsTests` keeps them equal):
+    /// launchd restarts a crashed or killed daemon, never one that exited 0 (a quit or a signal's bounded stop).
+    static var keepAlivePolicy: [String: Any] {
+        ["KeepAlive": ["SuccessfulExit": false], "ThrottleInterval": 2]
+    }
 
     let label: String
     let daemon: URL
@@ -505,7 +511,7 @@ final class LaunchAgentFixture: Sendable {
 
     /// Writes the plist (nothing loaded yet). `arguments` follow the program in `ProgramArguments`; stderr goes to
     /// `<home's parent>/agent-stderr.log`.
-    init(label: String, daemon: URL, home: URL, arguments: [String] = [],
+    init(label: String, daemon: URL, home: URL, arguments: [String] = [], keepAlive: Bool = false,
          agentsDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents",
                                                                                            directoryHint: .isDirectory),
          launchctl: String = "/bin/launchctl") throws {
@@ -528,7 +534,7 @@ final class LaunchAgentFixture: Sendable {
             "RunAtLoad": true,
             "StandardErrorPath": stderrLog.path,
             "StandardOutPath": "/dev/null",
-        ]
+        ].merging(keepAlive ? Self.keepAlivePolicy : [:]) { _, policy in policy }
         try FileManager.default.createDirectory(at: agentsDirectory, withIntermediateDirectories: true)
         let data = try PropertyListSerialization.data(fromPropertyList: contents, format: .xml, options: 0)
         try data.write(to: plist, options: .withoutOverwriting)

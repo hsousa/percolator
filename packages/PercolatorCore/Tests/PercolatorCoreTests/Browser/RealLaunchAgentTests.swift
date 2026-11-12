@@ -13,6 +13,7 @@ import Testing
 //   swift build --package-path packages/PercolatorCore --product percolatord
 //   scripts/browser-host/build.sh
 //   PERCOLATOR_REAL_LAUNCHAGENT=1 scripts/test.sh PercolatorCore --filter RealLaunchAgent 2>&1 | xcsift -f toon -E
+// The KeepAlive check (#44, `keepAlive…`) needs only the daemon: add `--filter keepAliveRespawns` to skip the host.
 // `PERCOLATOR_DAEMON_PRODUCTS` = the daemon's bin dir (`swift build --show-bin-path`), default `.build/debug`.
 // `PERCOLATOR_REAL_LAUNCHAGENT_BTM=1` adds the `sfltool dumpbtm` item comparison (asks for an administrator's password).
 // Side effects: `~/Library/LaunchAgents/dev.percolator.test.launchagent.<uuid8>.plist` bootstrapped into gui/<uid>
@@ -162,6 +163,48 @@ struct RealLaunchAgentTests {
         }
     }
 
+    // #44: the app agent's KeepAlive policy (`LaunchAgentFixture.keepAlivePolicy`, equal to `embed-daemon.sh`) under real
+    // launchd. A SIGKILLed daemon is respawned and a reconnect resyncs persisted state from `Welcome`; a SIGTERMed one
+    // (bounded stop, exit 0) stays stopped. Daemon only, no host. Fails (does not skip) when launchd never respawns: on
+    // the dev Mac in #76 launchd started no RunAtLoad/KeepAlive job at all, which is the thing this checks.
+    @Test func keepAliveRespawnsAKilledDaemonWithItsStateAndLeavesACleanStopStopped() async throws {
+        guard let daemon = Self.daemonPrerequisite() else { return }
+        try await Self.withAgent(daemon: daemon, app: nil, keepAlive: true) { agent in
+            let (client, welcome) = try await Self.connect(agent)
+            let repo = try await GitFixture.makeRepository(in: agent.root, name: "repo")
+            guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
+                  let session = project.homeSessionID else {
+                await client.close()
+                Issue.record("project.add gave no project with a home session"); return
+            }
+            await client.close()
+            let killed = try #require(await agent.fixture.job()?.pid, "job not running after connect")
+
+            kill(killed, SIGKILL)
+            let respawned = await RealBrowserHostTests.eventually(timeout: .seconds(20)) {
+                await agent.fixture.job()?.pid.map { $0 != killed } == true
+            }
+            let afterKill = await agent.fixture.printInfo().output
+            try #require(respawned, "launchd did not respawn the SIGKILLed daemon (KeepAlive {SuccessfulExit: false}):\n\(afterKill)")
+            let (client2, welcome2) = try await Self.connect(agent)
+            await client2.close()
+            #expect(welcome2.hostID == welcome.hostID)
+            #expect(welcome2.epoch != nil && welcome2.epoch != welcome.epoch, "a new daemon run must announce a new epoch")
+            #expect(welcome2.snapshot.projects.contains { $0.id == project.id }, "project lost across the respawn")
+            #expect(welcome2.snapshot.sessions.contains { $0.id == session }, "home session lost across the respawn")
+
+            let running = try #require(await agent.fixture.job()?.pid)
+            kill(running, SIGTERM)
+            let stopped = await RealBrowserHostTests.eventually(timeout: .seconds(15)) { await agent.fixture.job()?.pid == nil }
+            try #require(stopped, "SIGTERMed daemon \(running) still running")
+            // ThrottleInterval (2 s) + margin: a respawn launchd meant to do would have happened by now.
+            try await Task.sleep(for: .seconds(5))
+            let job = await agent.fixture.job()
+            #expect(job?.pid == nil, "launchd respawned a daemon that exited 0 after SIGTERM: \(String(describing: job))")
+            #expect(await agent.fixture.printInfo().output.contains("last exit code = 0"), "SIGTERM stop did not exit 0")
+        }
+    }
+
     // MARK: Checks
 
     /// 1. Code signing. `-67030` from the host is known-benign (`SignatureLog`: Chromium's `process_requirement.cc`
@@ -308,13 +351,19 @@ struct RealLaunchAgentTests {
 
     /// The built daemon, or nil after printing why the suite can't run (daemon or host not built).
     static func prerequisite() -> URL? {
+        guard let daemon = daemonPrerequisite() else { return nil }
+        guard FileManager.default.isExecutableFile(atPath: BrowserHostLocation.executable(in: RealBrowserHostTests.builtApp).path) else {
+            print("RealLaunchAgent SKIPPED: no host at \(RealBrowserHostTests.builtApp.path): scripts/browser-host/build.sh")
+            return nil
+        }
+        return daemon
+    }
+
+    /// The built daemon, or nil after printing why (not built).
+    static func daemonPrerequisite() -> URL? {
         let daemon = builtDaemon
         guard FileManager.default.isExecutableFile(atPath: daemon.path) else {
             print("RealLaunchAgent SKIPPED: no daemon at \(daemon.path): swift build --package-path packages/PercolatorCore --product percolatord")
-            return nil
-        }
-        guard FileManager.default.isExecutableFile(atPath: BrowserHostLocation.executable(in: RealBrowserHostTests.builtApp).path) else {
-            print("RealLaunchAgent SKIPPED: no host at \(RealBrowserHostTests.builtApp.path): scripts/browser-host/build.sh")
             return nil
         }
         let modified = (try? daemon.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -322,14 +371,14 @@ struct RealLaunchAgentTests {
         return daemon
     }
 
-    /// Bootstraps an agent running a copy of `daemon` (next to a clone of the built host, where
+    /// Bootstraps an agent running a copy of `daemon` (next to a clone of the built host unless `app` is nil, where
     /// `BundledExecutable.candidateDirectories()` finds it), runs `body`, then ALWAYS boots it out (also on throw or a
     /// tripped time limit), waits for every process of the run to exit, SIGKILLs and reports leftovers (this run's only),
     /// removes the run dir, and expects the label gone from `launchctl list`.
     /// `app`, `launchctl`, `agentsDirectory`: seams for the always-on teardown test (`LaunchEffectsTests`, scripted
     /// launchctl, temp agents dir); defaults = the built host, `/bin/launchctl`, `~/Library/LaunchAgents`.
-    static func withAgent(daemon: URL, app source: URL = RealBrowserHostTests.builtApp, launchctl: String = "/bin/launchctl",
-                          agentsDirectory: URL? = nil, _ body: (Agent) async throws -> Void) async throws {
+    static func withAgent(daemon: URL, app source: URL? = RealBrowserHostTests.builtApp, keepAlive: Bool = false,
+                          launchctl: String = "/bin/launchctl", agentsDirectory: URL? = nil, _ body: (Agent) async throws -> Void) async throws {
         let label = LaunchAgentFixture.uniqueLabel()
         let root = URL(fileURLWithPath: "/tmp/pla-\(label.suffix(8))", isDirectory: true)
         let bin = root.appending(path: "bin", directoryHint: .isDirectory)
@@ -344,7 +393,7 @@ struct RealLaunchAgentTests {
         do {
             // Hard links, not clones: a new executable file waits for its own Gatekeeper scan (#458, #460). A clone only
             // where no link can be made (another volume; a SIP-protected system binary standing in for the daemon).
-            for (from, to) in [(daemon, daemonCopy), (source, app)] {
+            for (from, to) in [(daemon, daemonCopy)] + (source.map { [($0, app)] } ?? []) {
                 do {
                     try FileManager.default.linkItem(at: from, to: to)
                 } catch {
@@ -357,8 +406,9 @@ struct RealLaunchAgentTests {
                              "socket path \(socket.path) over \(PercolatorHome.maxSocketPathBytes) bytes")
             }
             let made = try agentsDirectory.map {
-                try LaunchAgentFixture(label: label, daemon: daemonCopy, home: home, agentsDirectory: $0, launchctl: launchctl)
-            } ?? LaunchAgentFixture(label: label, daemon: daemonCopy, home: home, launchctl: launchctl)
+                try LaunchAgentFixture(label: label, daemon: daemonCopy, home: home, keepAlive: keepAlive, agentsDirectory: $0,
+                                   launchctl: launchctl)
+            } ?? LaunchAgentFixture(label: label, daemon: daemonCopy, home: home, keepAlive: keepAlive, launchctl: launchctl)
             fixture = made
             let agent = Agent(fixture: made, root: root, daemon: daemonCopy, app: app, home: home, start: Date())
             try await made.bootstrap()

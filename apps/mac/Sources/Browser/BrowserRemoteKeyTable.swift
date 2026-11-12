@@ -67,6 +67,17 @@ enum BrowserRemoteKeyTable {
         t[124] = named(39, "ArrowRight", "ArrowRight")
         t[125] = named(40, "ArrowDown", "ArrowDown")
         t[126] = named(38, "ArrowUp", "ArrowUp")
+        // Modifier keys alone (#545, `BrowserRemoteInputMapping.modifierKey` only; `key` never maps them). Meta vk as
+        // Chromium on macOS reports them: left 91, right 93.
+        t[0x38] = named(16, "ShiftLeft", "Shift")
+        t[0x3C] = named(16, "ShiftRight", "Shift")
+        t[0x3B] = named(17, "ControlLeft", "Control")
+        t[0x3E] = named(17, "ControlRight", "Control")
+        t[0x3A] = named(18, "AltLeft", "Alt")
+        t[0x3D] = named(18, "AltRight", "Alt")
+        t[0x37] = named(91, "MetaLeft", "Meta")
+        t[0x36] = named(93, "MetaRight", "Meta")
+        t[0x39] = named(20, "CapsLock", "CapsLock")
         let functions: [(UInt16, Int)] = [
             (122, 1), (120, 2), (99, 3), (118, 4), (96, 5), (97, 6), (98, 7), (100, 8), (101, 9), (109, 10), (103, 11), (111, 12),
         ]

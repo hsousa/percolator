@@ -218,7 +218,10 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
         if let up = text.keyUp(keyCode: event.keyCode, flags: event.modifierFlags) { actions.send(up) }
     }
 
-    override func flagsChanged(with event: NSEvent) {}
+    /// A modifier key alone (#545): its key down/up to the page (held until its up or focus loss).
+    override func flagsChanged(with event: NSEvent) {
+        send(text.modifier(keyCode: event.keyCode, flags: event.modifierFlags))
+    }
 
     /// Clipboard keys and the editing commands (⌘A, ⌘Z, ⇧⌘Z); true when taken. A command key goes down and up at once
     /// (AppKit delivers no key up for a ⌘-chord).

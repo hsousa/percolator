@@ -48,8 +48,24 @@ import PercolatorProtocol
         #expect(BrowserSelection(hostText: String(repeating: "a", count: BrowserSelection.maxBytes)).text.utf8.count == BrowserSelection.maxBytes)
     }
 
-    @Test func copyIsTheOnlyNonTakeover() {
+    /// = host TestRemoteInput's modifier rows (#545).
+    @Test func modifierKeyArgs() {
+        #expect(BrowserRemoteInput.key(.init(type: .down, vk: 16, code: "ShiftRight", key: "Shift", text: "", modifiers: 1, commands: []))
+            .hostArgs()
+            == ["type": "key", "phase": "down", "vk": "16", "code": "ShiftRight", "key": "Shift", "text": "", "mods": "1", "commands": ""])
+    }
+
+    /// Copy reads; a modifier key alone (#545, as `BrowserHostInput.takesOver` for the local view) leaves the agent driving.
+    @Test func copyAndModifierKeysDontTakeOver() {
         #expect(!BrowserRemoteInput.copy.takesOver && BrowserRemoteInput.cut.takesOver && BrowserRemoteInput.text("a").takesOver)
+        for type in [BrowserRemoteInput.KeyType.down, .up] {
+            #expect(!BrowserRemoteInput.key(.init(type: type, vk: 16, code: "ShiftLeft", key: "Shift", text: "", modifiers: 0,
+                                                  commands: [])).takesOver)
+            #expect(!BrowserRemoteInput.key(.init(type: type, vk: 20, code: "CapsLock", key: "CapsLock", text: "", modifiers: 0,
+                                                  commands: [])).takesOver)
+            #expect(BrowserRemoteInput.key(.init(type: type, vk: 65, code: "KeyA", key: "a", text: "", modifiers: 1, commands: []))
+                .takesOver)
+        }
         #expect(BrowserRemoteInput.copy.readsSelection && BrowserRemoteInput.cut.readsSelection && !BrowserRemoteInput.text("a").readsSelection)
     }
 }

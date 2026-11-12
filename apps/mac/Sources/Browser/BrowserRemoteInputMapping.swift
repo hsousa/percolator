@@ -49,11 +49,11 @@ enum BrowserRemoteInputMapping {
     }
 
     /// A key down/up. `text` = what the key types (printable `characters`, Return "\r"); none with ⌘/⌃ (shortcuts), on
-    /// key up, or for control characters. Unmapped key codes (modifiers, fn, media): nil.
+    /// key up, or for control characters. Modifier keys (`modifierKey`) and unmapped key codes (fn, media): nil.
     static func key(
         down: Bool, keyCode: UInt16, characters: String?, charactersIgnoringModifiers: String?, flags: NSEvent.ModifierFlags
     ) -> BrowserRemoteInput? {
-        guard let entry = BrowserRemoteKeyTable.entry(keyCode) else { return nil }
+        guard BrowserHostInput.modifierBit(keyCode) == nil, let entry = BrowserRemoteKeyTable.entry(keyCode) else { return nil }
         let mods = modifiers(flags)
         let shortcut = flags.contains(.command) || flags.contains(.control)
         let typed = printable(characters)
@@ -71,6 +71,17 @@ enum BrowserRemoteInputMapping {
         }
         let fittedText = text.utf8.count <= BrowserHostInput.maxCharsBytes ? text : ""
         return .key(.init(type: down ? .down : .up, vk: entry.vk, code: entry.code, key: name, text: fittedText, modifiers: mods,
+                          commands: []))
+    }
+
+    /// A modifier key's `flagsChanged` as its key alone (#545): down while its flag is set, the local rule
+    /// (`BrowserInputMapping.modifierKey`, #373: one ⇧ let go while the other is held is another down; Caps Lock is down
+    /// while on). No text, no commands (`BrowserRemoteInput.modifierKeys`). Fn and other codes: nil.
+    static func modifierKey(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> BrowserRemoteInput? {
+        guard let bit = BrowserHostInput.modifierBit(keyCode), let entry = BrowserRemoteKeyTable.entry(keyCode), let name = entry.key
+        else { return nil }
+        let down = BrowserInputMapping.mods(flags) & bit != 0
+        return .key(.init(type: down ? .down : .up, vk: entry.vk, code: entry.code, key: name, text: "", modifiers: modifiers(flags),
                           commands: []))
     }
 
@@ -134,7 +145,11 @@ enum BrowserRemoteInputMapping {
 
     /// The up of a key down that was sent (same vk/code/key, no text).
     static func up(of down: BrowserRemoteInput.Key, flags: NSEvent.ModifierFlags) -> BrowserRemoteInput {
-        .key(.init(type: .up, vk: down.vk, code: down.code, key: down.key, text: "", modifiers: modifiers(flags), commands: []))
+        up(of: down, modifiers: modifiers(flags))
+    }
+
+    static func up(of down: BrowserRemoteInput.Key, modifiers: Int) -> BrowserRemoteInput {
+        .key(.init(type: .up, vk: down.vk, code: down.code, key: down.key, text: "", modifiers: modifiers, commands: []))
     }
 
     /// Paste text as `.text` chunks of at most `maxTextBytes` (UTF-8), split between characters (a grapheme is never

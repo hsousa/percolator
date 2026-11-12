@@ -90,6 +90,32 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         }
     }
 
+    /// #545: a modifier key's `flagsChanged` as its key alone, down while its flag is set (the local rule of #373: one ⇧
+    /// let go while the other is held is another down; Caps Lock is down while on). Left and right apart.
+    @Test func modifierKeysAloneGoDownWhileTheirFlagIsSet() throws {
+        let rows: [(code: UInt16, flag: NSEvent.ModifierFlags, vk: Int, dom: String, name: String, bit: Int)] = [
+            (0x38, .shift, 16, "ShiftLeft", "Shift", 1), (0x3C, .shift, 16, "ShiftRight", "Shift", 1),
+            (0x3B, .control, 17, "ControlLeft", "Control", 2), (0x3E, .control, 17, "ControlRight", "Control", 2),
+            (0x3A, .option, 18, "AltLeft", "Alt", 4), (0x3D, .option, 18, "AltRight", "Alt", 4),
+            (0x37, .command, 91, "MetaLeft", "Meta", 8), (0x36, .command, 93, "MetaRight", "Meta", 8),
+            (0x39, .capsLock, 20, "CapsLock", "CapsLock", 0),
+        ]
+        for row in rows {
+            let down = try #require(M.modifierKey(keyCode: row.code, flags: row.flag))
+            #expect(down == .key(.init(type: .down, vk: row.vk, code: row.dom, key: row.name, text: "", modifiers: row.bit, commands: [])))
+            let up = try #require(M.modifierKey(keyCode: row.code, flags: []))
+            #expect(up == .key(.init(type: .up, vk: row.vk, code: row.dom, key: row.name, text: "", modifiers: 0, commands: [])))
+            #expect((try? down.validated()) == down && (try? up.validated()) == up, "\(row.dom) passes the daemon")
+            #expect(M.key(down: true, keyCode: row.code, characters: "", charactersIgnoringModifiers: "", flags: row.flag) == nil,
+                    "never a keyDown")
+        }
+        #expect(key(M.modifierKey(keyCode: 0x38, flags: .shift))?.type == .down, "left ⇧ let go, right still held: down again")
+        #expect(key(M.modifierKey(keyCode: 0x37, flags: [.shift, .command]))?.modifiers == 9, "other held modifiers ride along")
+        #expect(key(M.modifierKey(keyCode: 0x39, flags: [.capsLock, .option]))?.modifiers == 4)
+        #expect(M.modifierKey(keyCode: 0x3F, flags: .function) == nil, "Fn")
+        #expect(M.modifierKey(keyCode: 0, flags: .shift) == nil, "not a modifier key")
+    }
+
     @Test func everyMappedKeyPassesTheDaemonsValidation() {
         for code in UInt16(0)...UInt16(127) {
             guard let input = M.key(down: true, keyCode: code, characters: "x", charactersIgnoringModifiers: "x", flags: []) else { continue }
@@ -356,6 +382,35 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         #expect(key(out[1])?.type == .up && key(out[1])?.code == "ArrowLeft")
         #expect(out[2] == BrowserRemoteTextState.cancelCompose)
         #expect(state.focusLost().isEmpty && !state.hasMarkedText && state.downKeys.isEmpty)
+    }
+
+    /// #545: modifier keys are held from their down to their up; focus loss lets go of the other keys first (with the
+    /// held modifiers' bits), then each modifier, highest bit first (Caps Lock 16 first, as `BrowserTabModel.modifierUps`),
+    /// each up clearing its own bit.
+    @Test func modifierKeysAreHeldUntilTheirUpOrFocusLoss() {
+        var state = BrowserRemoteTextState()
+        #expect(key(state.modifier(keyCode: 0x38, flags: .shift)) == .init(type: .down, vk: 16, code: "ShiftLeft", key: "Shift",
+                                                                              text: "", modifiers: 1, commands: []))
+        _ = state.modifier(keyCode: 0x37, flags: [.shift, .command])
+        _ = state.modifier(keyCode: 0x39, flags: [.shift, .command, .capsLock])
+        let commandUp = key(state.modifier(keyCode: 0x37, flags: [.shift, .capsLock]))
+        #expect(commandUp?.type == .up && commandUp?.code == "MetaLeft" && commandUp?.modifiers == 1)
+        _ = state.modifier(keyCode: 0x3A, flags: [.shift, .option, .capsLock])
+        state.sentDown(aDown!, keyCode: 0)
+        #expect(state.downKeys.keys.sorted() == [0, 0x38, 0x39, 0x3A])
+        let out = state.focusLost().map(key)
+        #expect(out.map { $0?.code } == ["KeyA", "CapsLock", "AltLeft", "ShiftLeft"])
+        #expect(out.map { $0?.modifiers } == [5, 5, 1, 0])
+        #expect(out.allSatisfy { $0?.type == .up && $0?.text == "" })
+        #expect(state.downKeys.isEmpty && state.focusLost().isEmpty)
+
+        // An up whose down this view never sent (pressed before focus) still goes: the page may hold it.
+        var fresh = BrowserRemoteTextState()
+        #expect(key(fresh.modifier(keyCode: 0x3C, flags: []))?.type == .up)
+        #expect(fresh.modifier(keyCode: 0x3F, flags: .function) == nil && fresh.downKeys.isEmpty)
+        // Caps Lock turned off is its up.
+        _ = fresh.modifier(keyCode: 0x39, flags: .capsLock)
+        #expect(key(fresh.modifier(keyCode: 0x39, flags: []))?.type == .up && fresh.downKeys.isEmpty)
     }
 
     @Test func cancellingTheCompositionKeepsHeldKeys() {
@@ -648,6 +703,27 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         recorder.sent = []
         window.makeFirstResponder(nil)
         #expect(recorder.sent.count == 1 && key(recorder.sent.first)?.type == .up && key(recorder.sent.first)?.code == "KeyA")
+    }
+
+    /// #545: a modifier key alone reaches the page (`flagsChanged`); Fn doesn't; focus loss lets go of a held one.
+    @Test func modifierKeysAloneGoToThePageAndFocusLossReleasesThem() throws {
+        let recorder = Recorder()
+        let (surface, window) = makeSurface(recorder)
+        window.makeFirstResponder(surface)
+        func flags(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0,
+                                          windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                          isARepeat: false, keyCode: code))
+        }
+        surface.flagsChanged(with: try flags(0x38, .shift))
+        surface.flagsChanged(with: try flags(0x3D, [.shift, .option]))
+        surface.flagsChanged(with: try flags(0x3D, .shift))
+        surface.flagsChanged(with: try flags(0x3F, [.shift, .function]))
+        #expect(recorder.sent.map { key($0)?.code } == ["ShiftLeft", "AltRight", "AltRight"])
+        #expect(recorder.sent.map { key($0)?.type } == [.down, .down, .up])
+        recorder.sent = []
+        window.makeFirstResponder(nil)
+        #expect(recorder.sent == [.key(.init(type: .up, vk: 16, code: "ShiftLeft", key: "Shift", text: "", modifiers: 0, commands: []))])
     }
 
     /// The window resigning key (or the app deactivating) sends no keyUp/mouseUp to the view: held keys and the held

@@ -1,1 +1,1 @@
-FIXED mac: Web pages in a browser tab now see Shift, Control, Option, Command and Caps Lock pressed on their own, as in other browsers. (#373)
+FIXED mac: Web pages in a browser tab, including one on a paired Mac, now see Shift, Control, Option, Command and Caps Lock pressed on their own, as in other browsers. (#373, #545)

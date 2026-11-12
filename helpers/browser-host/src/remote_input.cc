@@ -3,6 +3,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <string_view>
+#include <utility>
 
 #include "utf8.h"
 
@@ -108,6 +109,24 @@ bool IsAllowedRemoteCommand(std::string_view name) {
   return false;
 }
 
+namespace {
+
+// Modifier code -> its key name (= Swift BrowserRemoteInput.modifierKeys), "" for other codes.
+std::string_view ModifierName(std::string_view code) {
+  static constexpr std::pair<std::string_view, std::string_view> kModifiers[] = {
+      {"ShiftLeft", "Shift"}, {"ShiftRight", "Shift"}, {"ControlLeft", "Control"}, {"ControlRight", "Control"},
+      {"AltLeft", "Alt"},     {"AltRight", "Alt"},     {"MetaLeft", "Meta"},       {"MetaRight", "Meta"},
+      {"CapsLock", "CapsLock"}};
+  for (const auto& [c, name] : kModifiers) {
+    if (c == code) return name;
+  }
+  return {};
+}
+
+}  // namespace
+
+bool IsRemoteModifier(std::string_view code) { return !ModifierName(code).empty(); }
+
 int CdpModifiers(int wire) {
   return ((wire & 1) ? 8 : 0) | ((wire & 2) ? 2 : 0) | ((wire & 4) ? 1 : 0) | ((wire & 8) ? 4 : 0);
 }
@@ -193,6 +212,12 @@ std::optional<RemoteInputDesc> ParseRemoteInput(const ArgMap& args, double pane_
         !Name(d.key) || d.text.size() > kMaxRemoteKeyText || !ValidUtf8(d.text) ||
         !Commands(At(args, "commands"), &d.commands)) {
       return std::nullopt;
+    }
+    // A modifier key alone (#545): exactly its own down/up, no text or commands (the daemon takes no tab over for it).
+    if (std::string_view name = ModifierName(d.code); !name.empty()) {
+      if (d.key != name || !d.text.empty() || !d.commands.empty() || phase == "char") return std::nullopt;
+      if (d.code.ends_with("Left")) d.location = 1;
+      else if (d.code.ends_with("Right")) d.location = 2;
     }
     if (phase == "down") d.type = d.text.empty() ? "rawKeyDown" : "keyDown";
     else if (phase == "up") d.type = "keyUp";

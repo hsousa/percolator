@@ -39,7 +39,12 @@ struct RemoteInputDesc {
   std::string code, key, text;
   std::vector<std::string> commands;
   int start = 0, end = 0;
+  int location = 0;        // key: CDP location (1 left, 2 right modifier; else 0)
 };
+
+// A modifier key's DOM code alone (#545; = Swift BrowserRemoteInput.modifierKeys): ShiftLeft/Right, ControlLeft/Right,
+// AltLeft/Right, MetaLeft/Right, CapsLock.
+bool IsRemoteModifier(std::string_view code);
 
 // Exact key set per type (mouse: type phase button x y clicks mods; wheel: type x y dx dy mods; key: type phase vk code
 // key text mods commands; text: type text; compose: type text start end; copy/cut: type); numbers via NumArg, ints

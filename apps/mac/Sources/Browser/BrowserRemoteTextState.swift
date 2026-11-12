@@ -124,10 +124,28 @@ struct BrowserRemoteTextState {
         return BrowserRemoteInputMapping.up(of: down, flags: flags)
     }
 
+    /// A modifier key's `flagsChanged` (#545, `BrowserRemoteInputMapping.modifierKey`): a down is held until its up or
+    /// focus loss; an up goes even without a sent down (pressed before this view had focus). Other codes: nil.
+    mutating func modifier(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> BrowserRemoteInput? {
+        guard let input = BrowserRemoteInputMapping.modifierKey(keyCode: keyCode, flags: flags), case .key(let key) = input else { return nil }
+        downKeys[keyCode] = key.type == .down ? key : nil
+        return input
+    }
+
     /// Focus left the surface (or the view left its window): every held key goes up, an open composition is cancelled
-    /// (the IME discards it on this Mac too).
+    /// (the IME discards it on this Mac too). Other keys first (with the held modifiers' bits), then each modifier key,
+    /// highest bit first, each clearing its own bit (= `BrowserTabModel.modifierUps`).
     mutating func focusLost() -> [BrowserRemoteInput] {
-        var out = downKeys.sorted { $0.key < $1.key }.map { BrowserRemoteInputMapping.up(of: $0.value, flags: []) }
+        let held = downKeys.keys.compactMap { code in BrowserHostInput.modifierBit(code).map { (code: code, bit: Int($0)) } }
+        var mods = held.reduce(0) { $0 | $1.bit }
+        var out = downKeys.filter { BrowserHostInput.modifierBit($0.key) == nil }.sorted { $0.key < $1.key }
+            .map { BrowserRemoteInputMapping.up(of: $0.value, modifiers: mods & BrowserRemoteInput.maxModifiers) }
+        for (code, bit) in held.sorted(by: { ($0.bit, $0.code) > ($1.bit, $1.code) }) {
+            mods &= ~bit
+            if let down = downKeys[code] {
+                out.append(BrowserRemoteInputMapping.up(of: down, modifiers: mods & BrowserRemoteInput.maxModifiers))
+            }
+        }
         downKeys = [:]
         if hasMarkedText { out.append(Self.cancelCompose) }
         self = BrowserRemoteTextState()

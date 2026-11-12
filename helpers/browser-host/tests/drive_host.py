@@ -14,7 +14,8 @@
 # (dialog drop + events.dropped, title coalescing), malformed line with id, tab limit, renderer crash, leak check
 # (stats devtools/screencasts back to 0), SIGTERM teardown. Remote input (#317, `remoteinput`, tab ri on index.html?remote):
 # trusted click, text/selectAll/copy/cut on a field, password copy "", page selection, refusals + input_refused, origin
-# stays person (loopback reload loads, no cdp events), editing keys + commands (tab rk, PBH_REMOTE_KEYS=1 alone), 1 MiB selection cap, no page yet / destroyed / unknown tab. Media (#317): second connection handshake, per-viewer
+# stays person (loopback reload loads, no cdp events), #545 modifier keys alone (= the local records incl. keyCode, bad
+# forms refused), editing keys + commands (tab rk, PBH_REMOTE_KEYS=1 alone), 1 MiB selection cap, no page yet / destroyed / unknown tab. Media (#317): second connection handshake, per-viewer
 # keyframes within each budget, keyframe asks paced, retired sid / unknown tab / destroyed tab / renderer crash ended
 # records, queued encode, still page (tests/page/still.html: keyframe, again after stop + restart, second viewer), media
 # connection closed while frames flow (cast stops, reconnect works). PBH_MEDIA_STRESS=N: only the media rounds, N times. PBH_DISMISS_LOOP=N: after the native helpers are defined, only N rounds of the dismiss block (fresh origin dN.localhost each).
@@ -160,6 +161,13 @@ def cdp(tab, method, **params):
 # insertBacktab as commands type a tab instead of moving focus (so the viewer never sends them).
 # PBH_REMOTE_KEYS=1: only ready + t1 + this block (measurement loop).
 REMOTE_KEYS = os.environ.get("PBH_REMOTE_KEYS") == "1"
+# Modifier keys alone (#373 local, #545 remote), in press order (code, key, remote vk = BrowserRemoteKeyTable) and the
+# records wanted: [phase, code, key, CapsLock state, DOM location].
+MODIFIER_PRESSES = [("ShiftLeft", "Shift", 16), ("AltLeft", "Alt", 18), ("MetaLeft", "Meta", 91), ("ControlLeft", "Control", 17),
+                    ("AltRight", "Alt", 18), ("MetaRight", "Meta", 93), ("ShiftRight", "Shift", 16), ("ControlRight", "Control", 17)]
+MODIFIER_WANT = [[d, c, k, False, 1 if c.endswith("Left") else 2] for c, k, _ in MODIFIER_PRESSES for d in ("d", "u")]
+MODIFIER_WANT += [["d", "CapsLock", "CapsLock", True, 0], ["u", "CapsLock", "CapsLock", False, 0]]
+LOCAL_MODIFIER_KEYS = []  # the local check's records (keyCode included): the remote ones must equal them
 KEYS_VALUE = "hello world\nsecond line"
 KEY_ROWS = [
     ("Backspace", 8, "Backspace", "Backspace", "", 0, "deleteBackward", "deleteBackward", "ta", ("helloworld\nsecond line", 5, 5, "ta")),
@@ -924,20 +932,19 @@ try:
     # state, as stock Chromium; never a key.unhandled (not even ⌘).
     r, m = cdp("t1", "Runtime.evaluate", expression="(() => { window.__mods = [];"
         " for (const t of ['keydown', 'keyup']) addEventListener(t, e => e.isTrusted && __mods.push([e.type[3], e.code, e.key,"
-        " e.getModifierState('CapsLock')]));"
+        " e.getModifierState('CapsLock'), e.location, e.keyCode]));"
         " return 1; })()")
     mk = mark()
-    presses = [(0x38, 1), (0x3A, 4), (0x37, 8), (0x3B, 2), (0x3D, 4), (0x39, 16)]
+    presses = [(0x38, 1), (0x3A, 4), (0x37, 8), (0x3B, 2), (0x3D, 4), (0x36, 8), (0x3C, 1), (0x3E, 2), (0x39, 16)]
     mods_ok = all(req("input", "t1", type="key", phase=ph, code=code, mods=bit if ph == "down" else 0)["ok"]
                   for code, bit in presses for ph in ("down", "up"))
     time.sleep(0.3)
     r, m = cdp("t1", "Runtime.evaluate", expression="JSON.stringify(__mods)")
     got = json.loads(m["result"]["result"]["value"]) if m else None
-    want = [[d, c, k, caps] for c, k in [("ShiftLeft", "Shift"), ("AltLeft", "Alt"), ("MetaLeft", "Meta"), ("ControlLeft", "Control"),
-                                        ("AltRight", "Alt")] for d, caps in (("d", False), ("u", False))]
-    want += [["d", "CapsLock", "CapsLock", True], ["u", "CapsLock", "CapsLock", False]]
-    print("MEASURED modifier-only keys:", got)
-    check(mods_ok and got == want, "modifier keys alone -> keydown/keyup per key (left/right, Caps Lock) %s" % got)
+    print("MEASURED modifier-only keys [phase, code, key, CapsLock, location, keyCode]:", got)
+    LOCAL_MODIFIER_KEYS[:] = got or []
+    check(mods_ok and got is not None and [g[:5] for g in got] == MODIFIER_WANT,
+          "modifier keys alone -> keydown/keyup per key (left/right location, Caps Lock) %s" % got)
     check(wait_event(ev("key.unhandled", "t1"), mk, timeout=1) is None, "modifier keys never come back as key.unhandled")
     # Window moved off the screen origin first: the scroll event must carry the tab window (pane x,y), not screen space.
     req("geometry", "t1", w=801, h=601, x=200, y=150)
@@ -1230,6 +1237,32 @@ try:
     loaded = wait_event(ev("loading", "ri", loading="false"), m_rl, timeout=10)
     blocked = wait_event(ev("nav.blocked", "ri"), m_rl, timeout=0.5)
     check(r and r["ok"] and loaded is not None and blocked is None, "tab origin stays person after remote input: loopback reload loads (blocked %s)" % blocked)
+    # Modifier keys alone (#545): rawKeyDown/keyUp with the left/right location, as the local view (#373). After the origin
+    # checks: the cdp reads here make ri agent-driven.
+    r, m = cdp("ri", "Runtime.evaluate", expression="(() => { window.__mods = [];"
+        " for (const t of ['keydown', 'keyup']) addEventListener(t, e => e.isTrusted && __mods.push([e.type[3], e.code, e.key,"
+        " e.getModifierState('CapsLock'), e.location, e.keyCode]));"
+        " return 1; })()")
+    wire = {"Shift": 1, "Control": 2, "Alt": 4, "Meta": 8}
+    rs = [ri(type="key", phase=ph, vk=vk, code=code, key=key, text="", mods=wire[key] if ph == "down" else 0, commands="")
+          for code, key, vk in MODIFIER_PRESSES for ph in ("down", "up")]
+    rs += [ri(type="key", phase=ph, vk=20, code="CapsLock", key="CapsLock", text="", mods=0, commands="") for ph in ("down", "up")]
+    time.sleep(0.3)
+    r, m = cdp("ri", "Runtime.evaluate", expression="JSON.stringify(__mods)")
+    got = json.loads(m["result"]["result"]["value"]) if m else None
+    print("MEASURED remote modifier-only keys [phase, code, key, CapsLock, location, keyCode]:", got)
+    # Known gap (measured): CDP `modifiers` has no Caps Lock bit, so the page reads getModifierState('CapsLock') false on
+    # the remote Caps Lock down (the key events themselves arrive; typed text comes from the viewer's Mac).
+    def no_caps(rows): return [row[:3] + [False] + row[4:] for row in rows]
+    check(all(r_ and r_["ok"] for r_ in rs) and got is not None and [g[:5] for g in got] == no_caps(MODIFIER_WANT),
+          "remote modifier keys alone -> keydown/keyup per key (left/right location; Caps Lock state not carried) %s" % got)
+    if LOCAL_MODIFIER_KEYS:
+        check(got == no_caps(LOCAL_MODIFIER_KEYS),
+              "remote modifier keys read as the local ones, keyCode included (local %s)" % LOCAL_MODIFIER_KEYS)
+    for what, a in [("text", dict(text="a")), ("commands", dict(commands="selectAll")), ("another key name", dict(key="a")),
+                    ("phase char", dict(phase="char"))]:
+        r = ri(**dict(dict(type="key", phase="down", vk=16, code="ShiftLeft", key="Shift", text="", mods=1, commands=""), **a))
+        check(r and not r["ok"] and r["code"] == "invalidRequest", "remote ShiftLeft with %s -> invalidRequest %s" % (what, r))
     req("tab.destroy", "ri")
     remote_keys()  # editing keys + commands (Task 9b), own tab: its cdp reads make that tab agent-driven
     # Selection reply cap: 1.2M chars of page text -> exactly 1 MiB back.

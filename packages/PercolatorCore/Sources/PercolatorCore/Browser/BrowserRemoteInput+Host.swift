@@ -37,10 +37,14 @@ extension BrowserRemoteInput {
         }
     }
 
-    /// Driving the page takes it over from the agent like a local person's input; copy only reads the selection.
+    /// Driving the page takes it over from the agent like a local person's input; copy only reads the selection, a
+    /// modifier key alone (#545, = `BrowserHostInput.takesOver`) drives nothing.
     var takesOver: Bool {
-        if case .copy = self { return false }
-        return true
+        switch self {
+        case .copy: false
+        case .key(let key): !key.isModifier
+        default: true
+        }
     }
 }
 

@@ -1829,6 +1829,26 @@ void TestRemoteInput() {
   ArgMap nokey = key("down", "65", "KeyA", "a", "", "0", "");
   nokey.erase("commands");
   CHECK(!ok(nokey));
+  // Modifier keys alone (#545; = Swift BrowserRemoteInput.modifierKeys): rawKeyDown/keyUp of their own name, no text, no
+  // commands, never char; Left/Right get CDP location 1/2, everything else 0.
+  const struct { const char* code; const char* name; int location; } modifierRows[] = {
+      {"ShiftLeft", "Shift", 1}, {"ShiftRight", "Shift", 2}, {"ControlLeft", "Control", 1}, {"ControlRight", "Control", 2},
+      {"AltLeft", "Alt", 1},     {"AltRight", "Alt", 2},     {"MetaLeft", "Meta", 1},       {"MetaRight", "Meta", 2},
+      {"CapsLock", "CapsLock", 0}};
+  for (const auto& row : modifierRows) {
+    auto down = ParseRemoteInput(key("down", "16", row.code, row.name, "", "1", ""), 800, 600, 0);
+    CHECK_CTX(down && down->type == "rawKeyDown" && down->location == row.location && down->modifiers == 8, row.code);
+    auto up = ParseRemoteInput(key("up", "16", row.code, row.name, "", "0", ""), 800, 600, 0);
+    CHECK_CTX(up && up->type == "keyUp" && up->location == row.location, row.code);
+    CHECK_CTX(!ok(key("down", "16", row.code, "a", "", "0", "")), row.code);              // another key name
+    CHECK_CTX(!ok(key("down", "16", row.code, row.name, "a", "0", "")), row.code);        // text
+    CHECK_CTX(!ok(key("down", "16", row.code, row.name, "", "0", "selectAll")), row.code);  // commands
+    CHECK_CTX(!ok(key("char", "16", row.code, row.name, "", "0", "")), row.code);         // char
+  }
+  CHECK(ParseRemoteInput(key("down", "65", "KeyA", "Shift", "", "0", ""), 800, 600, 0)->location == 0);  // the code decides
+  CHECK(ParseRemoteInput(key("down", "37", "ArrowLeft", "ArrowLeft", "", "0", ""), 800, 600, 0)->location == 0);
+  CHECK(ParseRemoteInput(key("down", "96", "Numpad0", "0", "0", "0", ""), 800, 600, 0)->location == 0);
+  CHECK(!pbh::IsRemoteModifier("shiftLeft") && !pbh::IsRemoteModifier("Shift") && pbh::IsRemoteModifier("MetaRight"));
   // Text: <= 16 KiB inclusive, empty allowed, valid UTF-8 only.
   CHECK(ok({{"type", "text"}, {"text", std::string(16 << 10, 'a')}}));
   CHECK(ok({{"type", "text"}, {"text", ""}}));

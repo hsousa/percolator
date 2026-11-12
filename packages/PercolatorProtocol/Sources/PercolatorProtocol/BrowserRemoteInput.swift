@@ -12,6 +12,12 @@ public enum BrowserRemoteInput: Codable, Hashable, Sendable {
     public static let maxModifiers = 15
     /// Most commands on one key (an AppKit key binding may name several selectors).
     public static let maxCommands = 8
+    /// Modifier keys alone (#545): DOM `code` → its `key`. Such a key is exactly a down/up of that name with no text and
+    /// no commands (= host `IsRemoteModifier`), takes no tab over, and the host gives Left/Right its CDP `location`.
+    public static let modifierKeys: [String: String] = [
+        "ShiftLeft": "Shift", "ShiftRight": "Shift", "ControlLeft": "Control", "ControlRight": "Control", "AltLeft": "Alt",
+        "AltRight": "Alt", "MetaLeft": "Meta", "MetaRight": "Meta", "CapsLock": "CapsLock",
+    ]
     /// Editing commands a remote key may run (CDP `Input.dispatchKeyEvent` `commands`; Cocoa selector names without the
     /// colon, exact case). Mirrors the host's `kRemoteCommands` (`hostAllowlistMatches`). Navigation, deletion and
     /// selection only (Task 9b, measured: ⌘-arrows and ⌘⌫ do nothing without their command): no clipboard, no kill
@@ -78,6 +84,8 @@ public enum BrowserRemoteInput: Codable, Hashable, Sendable {
         public var text: String
         public var modifiers: Int
         public var commands: [String]
+        /// A modifier key alone (`modifierKeys` code; `validated()` makes it exactly that key).
+        public var isModifier: Bool { BrowserRemoteInput.modifierKeys[code] != nil }
         public init(type: KeyType, vk: Int, code: String, key: String, text: String, modifiers: Int, commands: [String]) {
             self.type = type
             self.vk = vk
@@ -190,6 +198,9 @@ public enum BrowserRemoteInput: Codable, Hashable, Sendable {
             guard Set(key.commands).count == key.commands.count else { throw .malformed("commands") }
             if let bad = key.commands.first(where: { !Self.allowedCommands.contains($0) }) {
                 throw .commandNotAllowed(String(bad.prefix(Self.maxNameBytes)))
+            }
+            if let name = Self.modifierKeys[key.code] {
+                guard key.key == name, key.text.isEmpty, key.commands.isEmpty, key.type != .char else { throw .malformed("key") }
             }
             return .key(key)
         case .text(let text):

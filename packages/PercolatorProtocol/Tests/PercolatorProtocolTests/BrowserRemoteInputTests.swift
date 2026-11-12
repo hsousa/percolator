@@ -212,6 +212,35 @@ import Testing
         }
     }
 
+    /// #545: a modifier key alone (DOM code → key name). Its code must carry its own key name, no text, no commands and
+    /// be a down or up: else a key could claim a modifier code to reach the page without taking the tab over.
+    @Test func modifierKeysMustBeExactlyTheirKey() throws {
+        let pairs = [("ShiftLeft", "Shift"), ("ShiftRight", "Shift"), ("ControlLeft", "Control"), ("ControlRight", "Control"),
+                     ("AltLeft", "Alt"), ("AltRight", "Alt"), ("MetaLeft", "Meta"), ("MetaRight", "Meta"), ("CapsLock", "CapsLock")]
+        #expect(BrowserRemoteInput.modifierKeys == Dictionary(uniqueKeysWithValues: pairs))
+        for (code, name) in pairs {
+            for type in [BrowserRemoteInput.KeyType.down, .up] {
+                let input = key(type: type, vk: 16, code: code, key: name, modifiers: type == .down ? 1 : 0)
+                #expect(try input.validated() == input)
+                guard case .key(let k) = input else { continue }
+                #expect(k.isModifier, "\(code)")
+            }
+            #expect(throws: BrowserRemoteInputError.malformed("key")) { try key(code: code, key: "a").validated() }
+            #expect(throws: BrowserRemoteInputError.malformed("key")) { try key(code: code, key: name, text: "a").validated() }
+            #expect(throws: BrowserRemoteInputError.malformed("key")) {
+                try key(code: code, key: name, commands: ["selectAll"]).validated()
+            }
+            #expect(throws: BrowserRemoteInputError.malformed("key")) { try key(type: .char, code: code, key: name).validated() }
+        }
+        // the key name alone on another code is an ordinary key (the code decides), and ordinary codes aren't modifiers
+        guard case .key(let plain) = key(code: "KeyA", key: "Shift"), case .key(let unknown) = key(code: "Fn", key: "Fn") else {
+            Issue.record("not keys")
+            return
+        }
+        #expect(!plain.isModifier && !unknown.isModifier)
+        #expect(throws: Never.self) { try key(code: "KeyA", key: "Shift").validated() }
+    }
+
     /// One allowlist, two languages: the host's `kRemoteCommands` (helpers/browser-host/src/remote_input.cc) must name
     /// exactly `BrowserRemoteInput.allowedCommands`.
     @Test func hostAllowlistMatches() throws {

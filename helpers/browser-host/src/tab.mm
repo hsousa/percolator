@@ -1741,6 +1741,7 @@ class TabManagerImpl final : public TabManager {
             @"modifiers" : @(d->modifiers)
           }];
           if (!d->text.empty()) p[@"text"] = str(d->text);
+          if (d->location != 0) p[@"location"] = @(d->location);
           if (!d->commands.empty()) {
             NSMutableArray* cmds = [NSMutableArray array];
             for (const std::string& c : d->commands) [cmds addObject:str(c)];

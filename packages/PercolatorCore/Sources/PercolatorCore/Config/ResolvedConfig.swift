@@ -60,6 +60,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var icon: ProjectIcon?
     public var claudeBinaryPath: String?
     public var claudeSettings: [String: String]
+    /// The project's `.claude/settings.json` / `.mcp.json` items the person approved (`ClaudeProjectFiles`); empty while the
+    /// shared gate isn't honoured. A launch passes `--setting-sources user` unless its workspace's files are exactly these (#518).
+    public var approvedClaudeProjectFiles: [TrustItem] = []
     public var codexBinaryPath: String?
     /// `codex.allowUntestedVersion`: deprecated and read by nothing (kept so older configs keep resolving).
     public var codexAllowUntestedVersion: Bool

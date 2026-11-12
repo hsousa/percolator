@@ -114,12 +114,13 @@ struct ClaudeProvider: AgentProvider {
 
     /// `claude --resume <id>` with `ClaudeLaunch.terminalArguments`; nil for an id that isn't a UUID.
     func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
         accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         guard isValidConversationID(conversationID) else { return nil }
         let arguments = ClaudeLaunch.terminalArguments(
-            conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, mcp: mcp.flatMap(ClaudeMcpConfig.write)
+            conversationID: conversationID, config: config, settings: settings, projectPath: projectPath,
+            workspace: workspace, mcp: mcp.flatMap(ClaudeMcpConfig.write)
         )
         return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay, strippedVariables: strippedVariables)
     }

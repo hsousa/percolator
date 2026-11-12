@@ -127,10 +127,10 @@ import Testing
         let overlay = [AccountEnvironment.configVariable: "/accounts/work/config"]
         for picked in [nil, settings] {
             let program = provider.terminalProgram(
-                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app",
+                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app", workspace: URL(fileURLWithPath: "/p"),
                 accountOverlay: overlay, mcp: nil
             )
-            let arguments = ClaudeLaunch.terminalArguments(conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app")
+            let arguments = ClaudeLaunch.terminalArguments(conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app", workspace: URL(fileURLWithPath: "/code/app"))
             #expect(program == TerminalProgram(
                 executable: URL(fileURLWithPath: "/bin/claude"), arguments: arguments, accountOverlay: overlay,
                 strippedVariables: ClaudeLaunch.strippedVariables
@@ -138,7 +138,7 @@ import Testing
         }
         for bad in ["", "--evil", "../x"] {
             #expect(provider.terminalProgram(
-                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, config: config, settings: nil, projectPath: "/p", accountOverlay: [:], mcp: nil
+                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, config: config, settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), accountOverlay: [:], mcp: nil
             ) == nil)
         }
     }

@@ -80,7 +80,7 @@ import Testing
         defer { temp.remove() }
         let mcp = try launch(in: temp)
         let program = try #require(ClaudeProvider().terminalProgram(
-            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: try config(), settings: nil, projectPath: "/p",
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: try config(), settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
             accountOverlay: [:], mcp: mcp
         ))
         #expect(program.arguments == ["--resume", Self.id, "--append-system-prompt", McpServerLaunch.browserHint, "--mcp-config", mcp.configFile.path])
@@ -96,7 +96,7 @@ import Testing
         #expect(!launch.arguments.contains("--mcp-config"))
         #expect(launch.arguments.suffix(2) == ["--append-system-prompt", "be brief"])
         let program = try #require(ClaudeProvider().terminalProgram(
-            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: nil, projectPath: "/p",
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
             accountOverlay: [:], mcp: nil
         ))
         #expect(program.arguments == ["--resume", Self.id, "--append-system-prompt", "be brief"])

@@ -67,7 +67,7 @@ struct ProjectConfigs: Sendable {
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
         guard project.isGitRepository else {
             let result = loader.loadWithTrust(
-                repositoryRoot: nil, approvedHash: nil, userSettings: project.userSettings, userSettingsRoot: root
+                repositoryRoot: nil, approvedHash: project.trustedConfigHash, userSettings: project.userSettings, userSettingsRoot: root
             )
             return Read(config: result.config, trust: result.trust, localTracked: false, layers: result.layers, issues: result.issues)
         }

@@ -26,6 +26,16 @@ import Testing
         #expect(!ProjectConfigWatcher.isConfigFile("/private/var/folders/x/other/.percolator.json", root: root))
     }
 
+    @Test func theClaudeFilesThatAreTrustItemsCountToo() {
+        let root = "/private/var/folders/x/repo"
+        #expect(ProjectConfigWatcher.isConfigFile("/private/var/folders/x/repo/.mcp.json", root: root))
+        #expect(ProjectConfigWatcher.isConfigFile("/private/var/folders/x/repo/.claude/settings.json", root: root))
+        #expect(ProjectConfigWatcher.isConfigFile("/var/folders/x/repo/.claude/settings.json", root: root))
+        #expect(!ProjectConfigWatcher.isConfigFile("/private/var/folders/x/repo/settings.json", root: root))
+        #expect(!ProjectConfigWatcher.isConfigFile("/private/var/folders/x/repo/sub/.claude/settings.json", root: root))
+        #expect(!ProjectConfigWatcher.isConfigFile("/private/var/folders/x/repo/sub/.mcp.json", root: root))
+    }
+
     @Test func theResolvedIconImageCountsToo() throws {
         let temp = try TempDir()
         defer { temp.remove() }

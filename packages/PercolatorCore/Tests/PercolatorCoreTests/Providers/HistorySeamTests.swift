@@ -102,11 +102,11 @@ private struct HistoryStubProvider: AgentProvider {
     var mintsConversationID: Bool { true }
     var historyByteBudget: Int { claude.historyByteBudget }
     func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
         accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath,
+            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
             accountOverlay: accountOverlay, mcp: mcp
         )
     }

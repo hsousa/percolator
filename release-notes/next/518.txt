@@ -1,0 +1,1 @@
+FIXED: A repo's committed .claude/settings.json and .mcp.json (hooks, env, permissions, MCP servers) no longer take effect in agents until you trust the project; until then Claude starts with only your own settings, and a project that already has these files asks for trust once. (#518)

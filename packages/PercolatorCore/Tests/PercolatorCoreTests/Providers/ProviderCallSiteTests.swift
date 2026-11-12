@@ -56,11 +56,11 @@ struct StubAccountsProvider: AgentProvider {
     var mintsConversationID: Bool { claude.mintsConversationID }
 
     func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
         accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath,
+            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
             accountOverlay: accountOverlay, mcp: mcp
         )
     }
@@ -373,7 +373,7 @@ final class ProbedConfigurations: Sendable {
         let provider = ClaudeProvider()
         let program = try #require(provider.terminalProgram(
             binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "11111111-2222-3333-4444-555555555555", config: Self.emptyConfig,
-            settings: nil, projectPath: "/p", accountOverlay: [:], mcp: nil
+            settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), accountOverlay: [:], mcp: nil
         ))
         #expect(program.strippedVariables == provider.strippedVariables)
         #expect(program.strippedVariables.contains("CLAUDECODE"))

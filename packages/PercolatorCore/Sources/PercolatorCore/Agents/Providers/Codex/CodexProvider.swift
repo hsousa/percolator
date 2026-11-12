@@ -227,7 +227,7 @@ struct CodexProvider: AgentProvider {
     /// person reviewing approvals and no update prompt. Explicit argv, no shell; `--` keeps the id an operand. nil for an
     /// invalid id.
     func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
         accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         guard isValidConversationID(conversationID) else { return nil }

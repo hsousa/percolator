@@ -1348,7 +1348,7 @@ extension AgentSupervisor {
         // A provider may refuse an id it can't resume (the id was checked above, so this is its second opinion).
         guard let program = provider.terminalProgram(
             binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: project.path,
-            accountOverlay: accountOverlay, mcp: grant?.launch
+            workspace: session.workspace(in: project), accountOverlay: accountOverlay, mcp: grant?.launch
         ) else {
             await grant?.release()
             throw Self.noConversationToResume

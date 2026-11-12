@@ -105,7 +105,9 @@ public struct ConfigLoader: Sendable {
         func items(_ gate: LayerGate) -> [TrustItem] {
             layers.filter { $0.gate == gate }.flatMap { $0.config?.trustGatedItems(file: $0.name) ?? [] }
         }
-        let shared = Gate(items: items(.shared), approvedHash: approvedHash)
+        // What `claude -p` loads from the project folder on its own (#518); the repo root, else the non-git project folder.
+        let claudeItems = (repositoryRoot ?? userSettingsRoot).map(ClaudeProjectFiles.items(root:)) ?? []
+        let shared = Gate(items: items(.shared) + claudeItems, approvedHash: approvedHash)
         let local = Gate(items: items(.local), approvedHash: approvedLocalHash)
         let all = shared.items + local.items
         let trust = Trust(
@@ -143,7 +145,9 @@ public struct ConfigLoader: Sendable {
             global: layers[0].config, shared: repositoryRoot == nil ? nil : layers[1].config, local: repositoryRoot == nil ? nil : layers[layers.count - 1].config,
             issues: fileIssues, globalIssues: globalIssues
         )
-        return (ResolvedConfig(merged), issues, trust, raw)
+        var resolved = ResolvedConfig(merged)
+        resolved.approvedClaudeProjectFiles = shared.honoured ? claudeItems : []
+        return (resolved, issues, trust, raw)
     }
 
     /// Raw, per-file layers for the settings view: not merged, trust-gated keys kept, global-only keys dropped from the

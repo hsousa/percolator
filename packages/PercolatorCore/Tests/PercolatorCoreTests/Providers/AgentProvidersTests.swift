@@ -25,7 +25,7 @@ private struct MarkedProvider: AgentProvider {
     func isValidConversationID(_ id: String) -> Bool { false }
     var mintsConversationID: Bool { true }
     func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
         accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? { nil }
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? { nil }

@@ -125,7 +125,7 @@ protocol AgentProvider: Sendable {
     /// The interactive CLI resuming `conversationID` in a terminal with the flags structured runs use; nil when the id
     /// is invalid or the provider has no terminal hand-off. `mcp` as for `launch`.
     func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
         accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram?
 

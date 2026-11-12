@@ -39,7 +39,7 @@ enum ClaudeLaunch {
         let validID = isValidSessionID(conversationID)
         let sessionID = validID ? conversationID : UUID().uuidString.lowercased()
         arguments += resume && validID ? ["--resume", sessionID] : ["--session-id", sessionID]
-        arguments += configuredArguments(config: config, settings: settings, projectPath: projectPath, mcp: mcp)
+        arguments += configuredArguments(config: config, settings: settings, projectPath: projectPath, workspace: workspace, mcp: mcp)
 
         return ProcessConfiguration(
             executable: binary, arguments: arguments,
@@ -50,9 +50,11 @@ enum ClaudeLaunch {
     /// Arguments for the Claude TUI in a hand-off terminal: resume the agent's conversation with the model, permission
     /// mode, system prompt and settings its structured runs use.
     static func terminalArguments(
-        conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, mcp: ClaudeMcpConfig? = nil
+        conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
+        mcp: ClaudeMcpConfig? = nil
     ) -> [String] {
-        ["--resume", conversationID] + configuredArguments(config: config, settings: settings, projectPath: projectPath, mcp: mcp)
+        ["--resume", conversationID]
+            + configuredArguments(config: config, settings: settings, projectPath: projectPath, workspace: workspace, mcp: mcp)
     }
 
     /// What `--append-system-prompt` says: config's `appendSystemPrompt` first, then the MCP server's hint; nil when neither.
@@ -64,7 +66,7 @@ enum ClaudeLaunch {
 
     /// The flags every Claude launch gets, structured or in a terminal: the resolved settings, then config's own.
     private static func configuredArguments(
-        config: ResolvedConfig, settings: AgentSettings?, projectPath: String, mcp: ClaudeMcpConfig?
+        config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL, mcp: ClaudeMcpConfig?
     ) -> [String] {
         let settings = settings ?? AgentSettings.resolved(agent: nil, config: config, provider: nil)
         var arguments: [String] = []
@@ -81,7 +83,20 @@ enum ClaudeLaunch {
         if let prompt = appendedSystemPrompt(user: config.appendSystemPrompt, hint: mcp?.hint) { arguments += ["--append-system-prompt", prompt] }
         if let mcp { arguments += ["--mcp-config", mcp.file.path] }
         if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
+        arguments += settingSourcesArguments(config: config, workspace: workspace)
         return arguments
+    }
+
+    /// `--setting-sources user` unless the workspace's `.claude/settings.json` and `.mcp.json` are none or exactly the ones the
+    /// person approved for the project (#518, ADR 0007): `claude -p` has no trust dialog, so an unapproved repo's hooks, `env`
+    /// and permissions would otherwise run. Judged on the workspace itself, so a worktree whose branch carries other files is
+    /// untrusted even when the project root is trusted.
+    static func settingSourcesArguments(config: ResolvedConfig, workspace: URL) -> [String] {
+        let current = ClaudeProjectFiles.items(root: workspace)
+        // A link, oversized or unreadable file has no content hash: its item never changes with what Claude would load, so
+        // it can't be approved.
+        let approved = current.allSatisfy(ClaudeProjectFiles.isHashed) && current == config.approvedClaudeProjectFiles
+        return current.isEmpty || approved ? [] : ["--setting-sources", "user"]
     }
 
     /// Set unless something above them says otherwise. Headless `claude -p` only offers TaskCreate/TaskUpdate/TaskList
@@ -102,10 +117,9 @@ enum ClaudeLaunch {
     /// `claude.binaryPath` when set, else the first `claude` on `environment`'s PATH. Callers pass the agent's own
     /// environment (the shell's with trusted config `env` and `agent.env` on top), so a `PATH` set in config is what is searched.
     ///
-    /// Trust: `claude -p` reads the workspace's `.claude/settings.json` (hooks included) without Claude's own trust dialog,
-    /// exactly as it does when run by hand in that folder. Adding a project to Percolator therefore means trusting what it
-    /// commits under `.claude/`; Percolator doesn't filter it (`--setting-sources` would also drop the project's permission
-    /// rules), and the per-project trust prompt (#37) is where a repo's other commands are gated.
+    /// Trust: `claude -p` reads the workspace's `.claude/settings.json` (hooks included) without Claude's own trust dialog.
+    /// Percolator gates it: until the person approves the project's `.claude/settings.json` and `.mcp.json` (project trust,
+    /// #37), a launch passes `--setting-sources user` (`settingSourcesArguments`, #518).
     static func resolveBinary(configured: String?, environment: [String: String]) -> URL? {
         if let configured, !configured.isEmpty {
             let path = (configured as NSString).expandingTildeInPath

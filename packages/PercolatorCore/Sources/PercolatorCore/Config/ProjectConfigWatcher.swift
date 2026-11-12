@@ -62,16 +62,19 @@ actor ProjectConfigWatcher {
         for id in Array(watches.keys) { unwatch(id) }
     }
 
-    /// True for `.percolator.json` or `.percolator.local.json` directly in `root` (a canonical path). The parent is
+    /// True for `.percolator.json`, `.percolator.local.json` or `.mcp.json` directly in `root`, or `.claude/settings.json` under it (a canonical path). The parent is
     /// compared as reported and, failing that, canonicalized (FSEvents and stored paths can differ on `/var` vs
     /// `/private/var`). Matching the final path also catches an editor's atomic save (temp file renamed over it) and a
     /// branch switch rewriting the file.
     static func isConfigFile(_ path: String, root: String) -> Bool {
         let url = URL(fileURLWithPath: path)
         let name = url.lastPathComponent
-        guard name == ConfigLoader.repositoryFileName || name == ConfigLoader.localFileName else { return false }
         let parent = url.deletingLastPathComponent()
-        return parent.path == root || parent.canonicalized.path == root
+        func isRoot(_ url: URL) -> Bool { url.path == root || url.canonicalized.path == root }
+        // The files `claude -p` loads unprompted are trust items too (#518): `<root>/.mcp.json`, `<root>/.claude/settings.json`.
+        if name == "settings.json", parent.lastPathComponent == ".claude" { return isRoot(parent.deletingLastPathComponent()) }
+        guard name == ConfigLoader.repositoryFileName || name == ConfigLoader.localFileName || name == ".mcp.json" else { return false }
+        return isRoot(parent)
     }
 
     /// Runs `fire` once `delay` passes with no `poke`. Synchronous `poke` (from the stream's queue) keeps events ordered.

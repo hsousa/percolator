@@ -47,7 +47,7 @@ import Testing
     @Test func theHandoffGetsTheServerBeforeTheThreadOperand() throws {
         let id = "019e1234-abcd-7000-8000-0123456789ab"
         let program = try #require(provider.terminalProgram(
-            binary: URL(fileURLWithPath: "/opt/codex"), conversationID: id, config: try config(), settings: nil, projectPath: "/p",
+            binary: URL(fileURLWithPath: "/opt/codex"), conversationID: id, config: try config(), settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
             accountOverlay: [:], mcp: launch()
         ))
         #expect(Array(program.arguments.suffix(Self.expectedOverrides.count + 2)) == Self.expectedOverrides + ["--", id])

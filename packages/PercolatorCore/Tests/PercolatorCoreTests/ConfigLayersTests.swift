@@ -191,6 +191,23 @@ import Testing
         #expect(await configs.config(for: git).tint == "#000003")
     }
 
+    /// A non-git project's `.claude/settings.json` is a trust item, approved by `trustedConfigHash` (#518).
+    @Test func aNonGitProjectsClaudeFilesAreGatedByItsTrustHash() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let folder = f.temp.url.appending(path: "plain", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder.appending(path: ".claude"), withIntermediateDirectories: true)
+        try "{}".write(to: folder.appending(path: ".claude/settings.json"), atomically: true, encoding: .utf8)
+        let configs = ProjectConfigs(loader: f.loader, worktrees: WorktreeService())
+        var project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "n"), name: "n", path: folder.path, isGitRepository: false)
+        let status = await configs.trustStatus(for: project)
+        #expect(status.state == .untrusted && status.items.map(\.file) == [".claude/settings.json"])
+        #expect(await configs.config(for: project).approvedClaudeProjectFiles.isEmpty)
+        project.trustedConfigHash = status.hash
+        #expect(await configs.trustStatus(for: project).state == .trusted)
+        #expect(await configs.config(for: project).approvedClaudeProjectFiles.count == 1)
+    }
+
     // MARK: Icon
 
     @Test func symbolIconIsKept() throws {

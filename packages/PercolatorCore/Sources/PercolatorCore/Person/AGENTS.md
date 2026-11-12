@@ -13,6 +13,7 @@
 - Summaries are daemon-worded; client-chosen text only through `PersonOnly.quoted` (cleaned, <= 60 chars) / `hostSettingSummary` (plain key).
 - `PersonApprovals`: 60 s on the injected clock, first answer wins (later `notFound`), <= 4 open per asker (`tooMany` -> `personDenied`), cancellation = asker gone. Events through one serial chain via `StateStore.publishNotice`; every `requested` gets one `resolved`. Not for tools (`ToolScope.admits`); replayed after the welcome to non-tool connections (`pendingNotices`).
 - Disconnect: `askerGone` runs before the server drains in-flight requests (else each waits out 60 s); a later `ask` from that connection ends at once until `forget`.
+- Unverified local caller (#520) = `DaemonServer.isUnverifiedLocal` (gate on, local, non-tool, not ticket-verified), passed to `RequestHandling.handle(…unverified:)` (wrappers forward it): browser requests act as an agent (Browser AGENTS.md); no `contextID` (welcome, events, answers) and no `browser.viewer` events (`showsBrowserPage`); withholds the invitation secret (#514). `RequestHandling` default refuses it every `browser.*` (fails closed).
 
 # Typing provenance (#491)
 - `TerminalTypists` (`supervisor.typists`, in memory, forgotten in `teardown` and on `restart`): `TerminalSupervisor.write(_:to:by:)` records the typist only when the bytes were queued. Only connection input is typing (data frames in `DaemonServer`; tools can't send any); an agent terminal's own output never is.

@@ -133,6 +133,59 @@ private actor SessionAnswering: RequestHandling {
         await f.finish()
     }
 
+    /// #520: with the person gate on, an unverified local client gets no `contextID` (welcome, events, answers) and no
+    /// `browser.viewer` events (it could host the page's pixels or read its prompts without the site gate); the
+    /// ticket-verified person does.
+    @Test func anUnverifiedLocalClientGetsNoContextIDNorViewerEvents() async throws {
+        let ticket = InvitationSecretTests.ticket
+        let persons = PersonConnections(verifier: PersonConnectionTests.FakeVerifier([ticket]))
+        let box = StateStoreBox()
+        let f = try await RemoteFixture(serverHandler: box.handler, persons: persons)
+        await box.set(f.store)
+        await persons.enforce(approvals: PersonApprovals(publish: { _ in }), paired: { true })
+        let (session, tab) = try await seeded(f)
+        let person = localPeer(f)
+        guard case .welcome(let personWelcome) = try await person.request(.hello(Hello(
+            protocolVersion: ProtocolVersion.current, clientKind: .test, personTicket: ticket
+        ))) else { Issue.record("no person welcome"); await f.finish(); return }
+        let stranger = localPeer(f)
+        guard case .welcome(let strangerWelcome) = try await stranger.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
+            Issue.record("no stranger welcome"); await f.finish(); return
+        }
+        #expect(personWelcome.snapshot.sessions.first?.browserTabs?.first?.contextID == 7)
+        #expect(strangerWelcome.snapshot.sessions.first?.browserTabs?.first?.contextID == nil)
+        #expect(strangerWelcome.snapshot.sessions.first?.browserTabs?.first?.loading == true)
+
+        // The viewer event first, then a tab state as the marker: the stranger's next event is the marker.
+        await f.store.publishNotice(.browserViewer(BrowserViewerEvent(sessionID: session.id, tabID: tab, kind: .cursor(2))))
+        await f.store.setBrowserLive(tab) { $0.contextID = 8 }
+        guard case .browserViewer = try await person.event(includingDevices: false),
+              case .browserTabState(let personState) = try await person.event(includingDevices: false) else {
+            Issue.record("the person got no viewer event and tab state"); await f.finish(); return
+        }
+        #expect(personState.tab.contextID == 8)
+        guard case .browserTabState(let strangerState) = try await stranger.event(includingDevices: false) else {
+            Issue.record("the stranger's first event isn't the marker"); await f.finish(); return
+        }
+        #expect(strangerState.tab.contextID == nil)
+
+        try await f.store.updateBrowserTab(BrowserTabs.Update(tabID: tab, url: "https://a.test/", title: "T"))
+        guard case .sessionUpserted(let personUpserted) = try await person.event(includingDevices: false),
+              case .sessionUpserted(let strangerUpserted) = try await stranger.event(includingDevices: false) else {
+            Issue.record("expected session.upserted on both"); await f.finish(); return
+        }
+        #expect(personUpserted.browserTabs?.first?.contextID == 8)
+        #expect(strangerUpserted.browserTabs?.first?.contextID == nil)
+
+        guard case .session(let personAnswer) = try await person.request(.remoteStatus),
+              case .session(let strangerAnswer) = try await stranger.request(.remoteStatus) else {
+            Issue.record("expected session answers"); await f.finish(); return
+        }
+        #expect(personAnswer.browserTabs?.first?.contextID == 8)
+        #expect(strangerAnswer.browserTabs?.first?.contextID == nil)
+        await f.finish()
+    }
+
     @Test func viewerEventsAreLocalOnly() {
         let viewer = BrowserViewerEvent(sessionID: SessionID(host: Self.host, local: "s"), tabID: BrowserTabID(host: Self.host, local: "b"), kind: .cursor(0))
         #expect(DaemonServer.isLocalOnly(.browserViewer(viewer)))

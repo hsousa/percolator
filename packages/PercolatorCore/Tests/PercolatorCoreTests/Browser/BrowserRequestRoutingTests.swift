@@ -47,6 +47,10 @@ import PercolatorProtocol
         func person(_ request: Request) async -> Response {
             await handler.handle(request, connection: UUID(), isRemote: false)
         }
+        /// A local, non-tool connection the enforcing person gate doesn't know as the person (#520).
+        func unverified(_ request: Request, connection: UUID = UUID()) async -> Response {
+            await handler.handle(request, connection: connection, isRemote: false, scope: nil, unverified: true)
+        }
 
         /// Waits for `condition` (bounded by the test's time limit, `waitFor`).
         func until(_ condition: @Sendable () async -> Bool) async -> Bool {

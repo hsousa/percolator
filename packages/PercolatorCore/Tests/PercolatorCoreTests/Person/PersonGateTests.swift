@@ -12,6 +12,13 @@ import PercolatorClient
     /// Answers every request `.accepted` and records what reached it.
     actor Recorder: RequestHandling {
         private(set) var handled: [String] = []
+        /// The `unverified` flag (#520) each non-hello request reached the handler with.
+        private(set) var unverified: [Bool] = []
+
+        func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?, unverified: Bool) async -> Response {
+            if case .hello = request {} else { self.unverified.append(unverified) }
+            return await handle(request, connection: connection, isRemote: isRemote, scope: scope)
+        }
 
         func handle(_ request: Request) async -> Response {
             if case .hello = request {
@@ -166,6 +173,35 @@ import PercolatorClient
         #expect(await rig.approvals.count == 0)
         await tool.close()
         await person.close()
+        await rig.stop()
+    }
+
+    /// #520: the handler hears which local non-tool callers the enforcing gate doesn't know as the person.
+    @Test func theHandlerIsToldWhichCallersAreUnverified() async throws {
+        let tokens = ToolTokenRegistry()
+        let token = await tokens.mint(scope: ToolScope(
+            sessionID: SessionID(host: HostID(rawValue: "t"), local: "s"), agentID: AgentID(host: HostID(rawValue: "t"), local: "a")
+        ))
+        let rig = try await Rig(toolTokens: tokens)
+        let stranger = try await rig.stranger()
+        let person = try await rig.person()
+        let (tool, _) = try await DaemonClient.connect(socketPath: rig.socket, clientKind: .tool, token: token)
+        _ = try await stranger.request(.accountList)
+        _ = try await person.request(.accountList)
+        _ = try await tool.request(.accountList)
+        #expect(await rig.recorder.unverified == [true, false, false])
+        await tool.close()
+        await person.close()
+        await stranger.close()
+        await rig.stop()
+    }
+
+    @Test func withoutEnforcementNoCallerIsUnverified() async throws {
+        let rig = try await Rig(enforcing: false)
+        let stranger = try await rig.stranger()
+        _ = try await stranger.request(.accountList)
+        #expect(await rig.recorder.unverified == [false])
+        await stranger.close()
         await rig.stop()
     }
 

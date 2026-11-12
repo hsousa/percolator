@@ -536,6 +536,11 @@ public final class DaemonServer: @unchecked Sendable {
                         if case .welcome = response, !kind.isRemote, scope == nil, let persons = served.persons {
                             if await persons.verify(personTicket, connection: connectionID) { typist = .person }
                         }
+                        // #520: no `contextID` for an unverified local client (decided once verification above ran).
+                        if case .welcome = response,
+                           await Self.isUnverifiedLocal(remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons) {
+                            response = Self.withoutBrowserContext(response)
+                        }
                         // Open person approvals (#490), after the welcome's watermark like the handler's; never to a tool.
                         if case .welcome = response, scope == nil, let persons = served.persons {
                             catchUp += await persons.pendingNotices()
@@ -566,6 +571,12 @@ public final class DaemonServer: @unchecked Sendable {
                                     }
                                     var event = event
                                     event.event = Self.asSeen(event.event, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
+                                    if Self.showsBrowserPage(event.event), await Self.isUnverifiedLocal(
+                                        remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons
+                                    ) {
+                                        if case .browserViewer = event.event { continue }
+                                        event.event = Self.withoutBrowserContext(event.event)
+                                    }
                                     if let stripped = Self.withoutInvitation(event.event),
                                        await Self.hidesInvitation(remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons) {
                                         event.event = stripped
@@ -933,6 +944,10 @@ public final class DaemonServer: @unchecked Sendable {
                     let scope = toolScope
                     group.addTask { [attachmentWork] in
                         var response: Response
+                        // #520, #514: once per request (verification happened at hello).
+                        let unverified = await Self.isUnverifiedLocal(
+                            remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons
+                        )
                         if let attachmentWork { response = await attachmentWork() } else {
                             // The person-only gate (ADR 0005, #490) before any lookup or change; it may wait for the person.
                             var admission = PersonConnections.Admission.proceed
@@ -943,15 +958,17 @@ public final class DaemonServer: @unchecked Sendable {
                                 )
                             }
                             switch admission {
-                            case .proceed: response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote, scope: scope)
+                            case .proceed:
+                                response = await handler.handle(
+                                    request, connection: connectionID, isRemote: kind.isRemote, scope: scope, unverified: unverified
+                                )
                             case .respond(let answer): response = answer
                             }
                         }
                         response = Self.asSeen(response, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
-                        if let stripped = Self.withoutInvitation(response),
-                           await Self.hidesInvitation(remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons) {
-                            response = stripped
-                        }
+                        if unverified { response = Self.withoutBrowserContext(response) }
+                        // `hidesInvitation` without its lookups: a local tool, or an unverified local client.
+                        if let stripped = Self.withoutInvitation(response), (scope != nil && !kind.isRemote) || unverified { response = stripped }
                         _ = try? await send(response, id: id, on: connection)
                     }
                 }

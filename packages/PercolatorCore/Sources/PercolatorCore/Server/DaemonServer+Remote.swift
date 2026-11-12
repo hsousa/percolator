@@ -65,6 +65,15 @@ extension DaemonServer {
         }
     }
 
+    /// Events that show a browser page (#520): `contextID` carriers and `browser.viewer`. An unverified local client gets
+    /// the first without `contextID` (it could host the page's pixels) and never the second (keys, menus, prompts).
+    static func showsBrowserPage(_ event: Event) -> Bool {
+        switch event {
+        case .sessionUpserted, .browserTabState, .browserViewer: true
+        default: false
+        }
+    }
+
     /// A hub event as this connection gets it: a remote one with `devices` marked for its device, remote and scoped
     /// (tool) ones without `contextID`.
     static func asSeen(_ event: Event, remote: Bool, scoped: Bool, deviceID: () -> String?) -> Event {
@@ -100,8 +109,15 @@ extension DaemonServer {
     /// never from a paired device (the person, ADR 0005), and from a local client only while the person-only gate is on
     /// and it isn't ticket-verified (gate off: every client keeps today's authority, `invitation.create` included).
     static func hidesInvitation(remote: Bool, scoped: Bool, connection: UUID, persons: PersonConnections?) async -> Bool {
-        if remote { return false }
-        if scoped { return true }
+        if scoped, !remote { return true }
+        return await isUnverifiedLocal(remote: remote, scoped: scoped, connection: connection, persons: persons)
+    }
+
+    /// A local, non-tool connection the enforcing person gate doesn't know as the person (ADR 0007): its browser requests
+    /// act as an agent's (#520) and the invitation secret is withheld (#514). False while the gate is off (every client
+    /// keeps today's authority), for a paired device (the person, ADR 0005) and for a tool (scoped on its own).
+    static func isUnverifiedLocal(remote: Bool, scoped: Bool, connection: UUID, persons: PersonConnections?) async -> Bool {
+        if remote || scoped { return false }
         guard let persons, await persons.isEnforcing else { return false }
         return await !persons.isPerson(connection)
     }

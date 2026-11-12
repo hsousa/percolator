@@ -9,7 +9,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - `BrowserService.stop()` is required (follow tasks hold it strongly); `start()` after `notifier.start()`, `stop()` after `simulators.shutdownAll()`, media stopped first.
 - Media lane `start` connects OFF `route` (an inline connect stalls the connection's read loop). Sids never reused. `tabGone` is NOT tab closed (also fires for `tab.dropped` and an inspector's end, #418).
 - Live fields only via `StateStore.setBrowserLive`; viewer events are notices to local non-tool connections, never state.
-- `cdp` is agent-tools only; `.person` never gates; agent op gate order `liveTab` -> `authorizeAgent` -> CDP lane -> `perform`; a prompt wait never holds a lane.
+- `cdp` is agent-tools only; `.person` never gates; unverified local callers (#520, ADR 0007) are agent origin, never the person (a new browser request kind decides its unverified behaviour in `handleBrowserLive`); agent op gate order `liveTab` -> `authorizeAgent` -> CDP lane -> `perform`; a prompt wait never holds a lane.
 - Native prompt refusals answer `dismiss`, NEVER `allow:false`; a crashed host is never relaunched for a refusal/answer.
 - Approvals: no suspension between the last lookup and waiter registration; every `requested` gets exactly one `resolved`; outcome never handed out before the grant write. `BrowserGrantStore` never writes a file it couldn't read (`leaveAlone`).
 - Favicons: never a daemon-side fetch. `clearSiteData` never for a tool call.

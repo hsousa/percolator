@@ -37,6 +37,19 @@ extension Request {
         }
     }
 
+    /// Refused to an unverified local caller (ADR 0007, #520): the inspector (DevTools on the person's signed-in tabs) and
+    /// anything aimed at its surface (input, video, viewing), answers to a page's prompts (permissions, file choosers),
+    /// and `browser.control` (the person taking a tab over from the agent).
+    var isBrowserPersonsAlone: Bool {
+        switch self {
+        case .browserInspectorOpen, .browserInspectorClose, .browserNativeAnswer, .browserControl: true
+        case .browserInput(let params): params.surface == .inspector
+        case .browserMediaAttach(let params): params.surface == .inspector
+        case .browserViewerAttach(let params): params.surface == .inspector
+        default: false
+        }
+    }
+
     /// `browser.viewer.attach` / `browser.native.answer` (#344): local, non-tool connections only.
     var isBrowserNativeUI: Bool {
         switch self {

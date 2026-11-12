@@ -335,12 +335,15 @@ actor BrowserService {
         )
     }
 
-    func input(_ params: BrowserInputParams) async throws {
+    /// `origin: .agent` (an unverified local caller, #520): site-gated on the tab's URL first, then an agent op (no
+    /// takeover; `browserTaken` after the person's). The handler refuses such a caller the inspector surface.
+    func input(_ params: BrowserInputParams, origin: BrowserNavigationOrigin = .person) async throws {
         guard params.remote == nil else {
             throw ProtocolError(code: .invalidRequest, message: "Remote input goes through remoteInput")
         }
         let input: BrowserHostInput
         do { input = try BrowserHostInput(args: params.args) } catch { throw Self.wireError(error) }
+        if origin == .agent { try await authorizeAgent(tab: params.tabID, targetURL: nil) }
         if params.surface == .inspector {
             // The person in DevTools (#416): no takeover, the agent keeps driving the page.
             _ = try await performSurface(params.tabID) { .input(tab: $0, input) }
@@ -349,7 +352,7 @@ actor BrowserService {
         let request = BrowserHostRequest.input(tab: params.tabID.local, input)
         // Focus follows the viewer's key window (#323), a modifier alone (#373): no person driving the page, the agent
         // keeps the tab.
-        try await perform(params.tabID, origin: .person, takesOver: input.takesOver, needsHostTab: true) { client, _ in
+        try await perform(params.tabID, origin: origin, takesOver: input.takesOver, needsHostTab: true) { client, _ in
             try await client.send(request)
         }
     }
@@ -368,16 +371,19 @@ actor BrowserService {
     /// Remote viewer input (#317): validated (`BrowserRemoteInput.validated`), sent as `remoteinput` (person origin: the
     /// host never flips the tab's origin); copy/cut return the selection. Takes the tab over like a local person's input,
     /// except copy (reads only). Needs the host tab (`invalidRequest` "isn't loaded yet"). To the inspector surface (#416):
-    /// never a takeover, needs the open inspector.
-    func remoteInput(_ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil) async throws -> BrowserSelection? {
+    /// never a takeover, needs the open inspector. `origin: .agent` as `input`'s.
+    func remoteInput(
+        _ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil, origin: BrowserNavigationOrigin = .person
+    ) async throws -> BrowserSelection? {
         let checked: BrowserRemoteInput
         do { checked = try input.validated() } catch { throw ProtocolError(code: .invalidRequest, message: error.message) }
+        if origin == .agent { try await authorizeAgent(tab: tab, targetURL: nil) }
         let reply: BrowserHostReply?
         if surface == .inspector {
             reply = try await performSurface(tab) { .remoteInput(tab: $0, checked) }
         } else {
             let request = BrowserHostRequest.remoteInput(tab: tab.local, checked)
-            reply = try await perform(tab, origin: .person, takesOver: checked.takesOver, needsHostTab: true) { client, _ in
+            reply = try await perform(tab, origin: origin, takesOver: checked.takesOver, needsHostTab: true) { client, _ in
                 try await client.send(request)
             }
         }

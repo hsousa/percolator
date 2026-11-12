@@ -8,6 +8,8 @@ public protocol BrowserMediaSource: AnyObject, Sendable {
     func openBrowserMediaLane(streamID: UInt32, epoch: UInt32, sink: any SimulatorFrameSink) async -> BrowserMediaLane
     func closeBrowserMediaLane(_ lane: BrowserMediaLane) async
     func sendRemoteInput(_ params: BrowserInputParams) async throws -> BrowserSelection?
+    /// `browser.geometry` (#418: the inspector surface's pane size only; a remote viewer never resizes the page).
+    func setBrowserGeometry(_ params: BrowserGeometryParams) async throws -> BrowserViewport
 }
 
 extension DaemonClient: BrowserMediaSource {
@@ -23,6 +25,14 @@ extension DaemonClient: BrowserMediaSource {
     public func detachBrowserMedia(_ params: BrowserMediaDetachParams) async throws {
         switch try await request(.browserMediaDetach(params)) {
         case .accepted: return
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    public func setBrowserGeometry(_ params: BrowserGeometryParams) async throws -> BrowserViewport {
+        switch try await request(.browserGeometry(params)) {
+        case .browserViewport(let viewport): return viewport
         case .failure(let error): throw error
         default: throw ClientError.unexpectedResponse
         }

@@ -442,13 +442,4 @@ import PercolatorProtocol
         #expect(!BrowserService.inspectorEnded(launch: 3, through: 2))
         #expect(BrowserService.inspectorEnded(launch: 3, through: nil), "no host known: everything")
     }
-
-    @Test func inspectorMediaIsRefusedForNow() async throws {
-        try await withRig { rig in
-            try await open(rig)
-            await rig.service.installMedia(ids: VideoStreamIDs())
-            let params = BrowserMediaAttachParams(tabID: rig.tab, maxPixels: 4096, maxFps: 30, codecs: [.h264], surface: .inspector)
-            await expectCode(.invalidRequest) { _ = try await rig.service.attachMedia(params, connection: UUID()) }
-        }
-    }
 }

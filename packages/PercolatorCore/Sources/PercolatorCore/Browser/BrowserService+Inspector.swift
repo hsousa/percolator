@@ -183,10 +183,18 @@ extension BrowserService {
         await store.setBrowserLive(id) { $0.inspector = value }
     }
 
-    /// Ends the tab's inspector daemon-side: state and live field. Its viewers stay (placed again on the next one).
+    /// Ends the tab's inspector daemon-side: state, its video streams (#418, `tabGone`) and live field. Its viewers stay
+    /// (placed again on the next one). A newer inspector published while this ran keeps the live field.
     func clearInspector(_ id: BrowserTabID) async {
-        guard inspectors.removeValue(forKey: id) != nil else { return }
+        guard let state = inspectors.removeValue(forKey: id) else { return }
+        await media?.inspectorClosed(id, epoch: state.epoch)
+        guard inspectors[id]?.isOpen != true else { return }
         await store.setBrowserLive(id) { $0.inspector = nil }
+    }
+
+    /// `BrowserMediaHost.inspectorGone`: the host has no surface for that inspector (its video ended `unknownTab`).
+    func inspectorSurfaceGone(_ id: BrowserTabID, epoch: Int) async {
+        if inspectors[id]?.epoch == epoch { await clearInspector(id) }
     }
 
     /// Synchronous part of a host tab's end (`forget`; its live state is cleared there as a whole).

@@ -695,6 +695,18 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         #expect(BrowserRemoteOverlayContent.of(phase: .startTimedOut, hasVideo: false).offersRetry)
         #expect(!BrowserRemoteOverlayContent.of(phase: .reconnecting, hasVideo: false).offersRetry)
     }
+
+    /// #418: the docked inspector's ends never say the page closed (the page above it may well stream on).
+    @Test func theInspectorsEndsNameTheInspector() {
+        func title(_ phase: BrowserMediaPhase) -> String? { BrowserRemoteOverlayContent.of(phase: phase, hasVideo: true, surface: .inspector).title }
+        #expect(title(.ended(.tabGone)) == "The inspector closed.")
+        #expect(title(.ended(.detached)) == "This inspector is shown elsewhere.")
+        #expect(title(.startTimedOut) == "The host didn't start sending the inspector.")
+        #expect(title(.ended(.stopped)) == "The browser on the host stopped.")
+        #expect(title(.failed("Nope")) == "Nope")
+        #expect(BrowserRemoteOverlayContent.of(phase: .streaming, hasVideo: true, surface: .inspector) == .none)
+        #expect(BrowserRemoteOverlayContent.of(phase: .ended(.tabGone), hasVideo: true, surface: .inspector).isFailure)
+    }
 }
 
 /// `.ended(.tabGone)` with the tab still in its session restarts the video, bounded; a stream resets the count.

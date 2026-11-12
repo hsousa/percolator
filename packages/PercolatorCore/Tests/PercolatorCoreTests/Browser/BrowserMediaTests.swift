@@ -20,6 +20,8 @@ final class FakeMediaHost: BrowserMediaHost {
         var relaunches = 0
         var relaunchError: ProtocolError?
         var recovering = false
+        var inspectorEpoch = 1
+        var inspectorsGone: [Int] = []
         var parked: [Gate: [CheckedContinuation<Void, Never>]] = [:]
     }
 
@@ -49,14 +51,22 @@ final class FakeMediaHost: BrowserMediaHost {
 
     func releaseAll() { for gate in [Gate.prepare, .open, .isLive] { release(gate) } }
 
-    func prepare(tab: BrowserTabID) async throws -> String {
+    func prepare(tab: BrowserTabID, surface: BrowserSurface) async throws -> BrowserMediaTarget {
         await pass(.prepare)
-        try state.withLock { s in
+        let epoch = try state.withLock { s in
             s.prepared.append(tab)
             if let error = s.prepareError { throw error }
+            return s.inspectorEpoch
         }
-        return tab.local
+        guard surface == .inspector else { return BrowserMediaTarget(hostID: tab.local) }
+        return BrowserMediaTarget(hostID: BrowserHostSurface.inspector(of: tab.local), inspectorEpoch: epoch)
     }
+
+    func inspectorGone(tab: BrowserTabID, epoch: Int) async { state.withLock { $0.inspectorsGone.append(epoch) } }
+
+    /// The epoch the next inspector `prepare` answers (the open inspector's).
+    func setInspectorEpoch(_ epoch: Int) { state.withLock { $0.inspectorEpoch = epoch } }
+    var inspectorsGone: [Int] { state.withLock { $0.inspectorsGone } }
 
     func openMedia() async throws -> (any BrowserHostMediaConnection)? {
         await pass(.open)
@@ -170,10 +180,10 @@ final class MediaInbox: Sendable {
             inbox = MediaInbox(gated: gated)
         }
 
-        func attach(_ tab: String = "t1", maxFps: Int = 30, connection: UUID? = nil, session: SessionID = BrowserMediaTests.session)
-            async throws -> BrowserMediaAttached {
+        func attach(_ tab: String = "t1", maxFps: Int = 30, connection: UUID? = nil, session: SessionID = BrowserMediaTests.session,
+                    surface: BrowserSurface? = nil) async throws -> BrowserMediaAttached {
             try await media.attach(BrowserMediaAttachParams(tabID: BrowserMediaTests.tab(tab), maxPixels: BrowserMediaTests.pixels,
-                                                            maxFps: maxFps, codecs: [.h264]),
+                                                            maxFps: maxFps, codecs: [.h264], surface: surface),
                                    connection: connection ?? self.connection, session: session)
         }
 

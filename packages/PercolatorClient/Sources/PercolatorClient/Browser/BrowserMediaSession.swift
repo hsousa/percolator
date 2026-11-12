@@ -112,6 +112,10 @@ public final class BrowserMediaSession {
     /// key): sent first once the next lane streams. Cleared by `stop`.
     @ObservationIgnored private var closingEdges: [BrowserRemoteInput] = []
     @ObservationIgnored private var inputInFlight = false
+    /// The inspector pane's size (#418) as last asked, the one the current lane's connection last got, one in flight.
+    @ObservationIgnored private var wantedSize: BrowserGeometryParams?
+    @ObservationIgnored private var sentSize: BrowserGeometryParams?
+    @ObservationIgnored private var sizeInFlight = false
 
     public init(key: BrowserTabKey, topic: SessionTopic?, source: @escaping @MainActor () -> (any BrowserMediaSource)?,
                 sink: any SimulatorFrameSink, maxPixels: Int, maxFps: Int = 60, backoff: Backoff = .standard,
@@ -172,7 +176,7 @@ public final class BrowserMediaSession {
             lane.end(.detached)  // ended first: the close below unroutes without a lane `stop` (the detach is the one)
             await laneSource?.closeBrowserMediaLane(lane)
         }
-        let detach = BrowserMediaDetachParams(tabID: key.tab)
+        let detach = BrowserMediaDetachParams(tabID: key.tab, surface: key.wireSurface)
         var late: [Task<Void, Never>] = []
         if attachedOn != nil || !inFlight.isEmpty {
             let answered = await Self.waitForAll(inFlight.map(\.task), within: attachWaitLimit, clock: clock)
@@ -205,7 +209,7 @@ public final class BrowserMediaSession {
             // A newer session object for this key started (the registry made it after this one's release): its attach
             // owns the daemon's stream for this connection + tab now.
             guard succession.isNewest(key, claim) else { return }
-            try? await pending.source.detachBrowserMedia(BrowserMediaDetachParams(tabID: tab))
+            try? await pending.source.detachBrowserMedia(BrowserMediaDetachParams(tabID: tab, surface: key.wireSurface))
         }
         lateAttaches.append(task)
         return task
@@ -285,7 +289,7 @@ public final class BrowserMediaSession {
                 }
                 if let source = attachSentOn {
                     attachSentOn = nil
-                    try? await source.detachBrowserMedia(BrowserMediaDetachParams(tabID: key.tab))
+                    try? await source.detachBrowserMedia(BrowserMediaDetachParams(tabID: key.tab, surface: key.wireSurface))
                 }
                 finishRun(id, .startTimedOut)
                 return
@@ -310,7 +314,7 @@ public final class BrowserMediaSession {
 
     private func attachOnce(_ id: Int) async -> Outcome {
         guard let source = provider() else { return .retry(streamed: false) }
-        let params = BrowserMediaAttachParams(tabID: key.tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264])
+        let params = BrowserMediaAttachParams(tabID: key.tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264], surface: key.wireSurface)
         attachSentOn = source
         attachSeq += 1
         let seq = attachSeq
@@ -365,6 +369,9 @@ public final class BrowserMediaSession {
                 watchdog.cancel()
                 streamed = true
                 phase = .streaming
+                // A new lane may be a new connection or host inspector: its size again.
+                sentSize = nil
+                pumpSize()
                 if !closingEdges.isEmpty {
                     queue.insert(contentsOf: closingEdges.map(Pending.input), at: 0)
                     closingEdges = []
@@ -516,18 +523,18 @@ public final class BrowserMediaSession {
         guard !inputInFlight, !queue.isEmpty, let source = laneSource else { return }
         inputInFlight = true
         let next = queue.removeFirst()
-        let tab = key.tab
+        let tab = key.tab, surface = key.wireSurface
         Task { [weak self] in
             switch next {
             case .input(let input):
                 do {
-                    _ = try await source.sendRemoteInput(BrowserInputParams(tabID: tab, remote: input))
+                    _ = try await source.sendRemoteInput(BrowserInputParams(tabID: tab, remote: input, surface: surface))
                 } catch {
                     Self.log.error("browser media input refused: \(String(describing: error), privacy: .public)")
                 }
             case let .copy(cut, continuation):
                 do {
-                    let selection = try await source.sendRemoteInput(BrowserInputParams(tabID: tab, remote: cut ? .cut : .copy))
+                    let selection = try await source.sendRemoteInput(BrowserInputParams(tabID: tab, remote: cut ? .cut : .copy, surface: surface))
                     continuation.resume(returning: selection?.text)
                 } catch {
                     Self.log.error("browser media copy refused: \(String(describing: error), privacy: .public)")
@@ -537,6 +544,33 @@ public final class BrowserMediaSession {
             guard let self else { return }
             self.inputInFlight = false
             self.pumpInput()
+        }
+    }
+
+    /// #418: the inspector surface's pane size (points, backing scale): the host lays the inspector out at it, sent
+    /// while streaming (the topic is held), newest wins, one in flight. No-op for the page (a remote viewer never resizes
+    /// it) and for an empty size.
+    public func setSurfaceSize(width: Int, height: Int, scale: Double) {
+        guard key.surface == .inspector, width > 0, height > 0 else { return }
+        wantedSize = BrowserGeometryParams(tabID: key.tab, w: width, h: height, scale: scale, surface: .inspector)
+        pumpSize()
+    }
+
+    private func pumpSize() {
+        guard !sizeInFlight, phase == .streaming, let wanted = wantedSize, wanted != sentSize, let source = laneSource else { return }
+        sizeInFlight = true
+        let lane = lane
+        Task { [weak self] in
+            do {
+                _ = try await source.setBrowserGeometry(wanted)
+            } catch {
+                Self.log.error("browser inspector size refused: \(String(describing: error), privacy: .public)")
+            }
+            guard let self else { return }
+            self.sizeInFlight = false
+            // Refused or not, not sent again on this lane (the same size would fail the same way); a newer size or lane is.
+            if self.lane === lane { self.sentSize = wanted }
+            self.pumpSize()
         }
     }
 

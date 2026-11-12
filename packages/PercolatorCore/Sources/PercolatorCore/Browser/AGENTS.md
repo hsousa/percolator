@@ -7,7 +7,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - No byte (token above all) goes to a host socket before `HostPeerCheck` passes on it (launch and media; #483). Production launchers keep `.spawnedHost`.
 - Never use the default home from a daemon (reap would hit the real host). Terminate = SIGTERM host pid alone, group kill only after the wait; `BrowserHostClient.defaultKillAfter` (6 s) stays above the host's 5 s hard exit. Child env only `HOME`; `extraHostArguments` never pass sandbox-off/debugging/socket/token switches.
 - `BrowserService.stop()` is required (follow tasks hold it strongly); `start()` after `notifier.start()`, `stop()` after `simulators.shutdownAll()`, media stopped first.
-- Media lane `start` connects OFF `route` (an inline connect stalls the connection's read loop). Sids never reused. `tabGone` is NOT tab closed (also fires for `tab.dropped`).
+- Media lane `start` connects OFF `route` (an inline connect stalls the connection's read loop). Sids never reused. `tabGone` is NOT tab closed (also fires for `tab.dropped` and an inspector's end, #418).
 - Live fields only via `StateStore.setBrowserLive`; viewer events are notices to local non-tool connections, never state.
 - `cdp` is agent-tools only; `.person` never gates; agent op gate order `liveTab` -> `authorizeAgent` -> CDP lane -> `perform`; a prompt wait never holds a lane.
 - Native prompt refusals answer `dismiss`, NEVER `allow:false`; a crashed host is never relaunched for a refusal/answer.

@@ -63,10 +63,9 @@ final class BrowserRemoteMediaUITests: PercolatorUITestCase {
         return surface.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: x, dy: y))
     }
 
-    func testARemoteTabShowsTheHostsPageAndTakesClicksTypingAndTheClipboard() async throws {
-        let server = try FixtureHTTPServer(html: BrowserSurfaceUITests.page)
-        try await server.start()
-        addTeardownBlock { server.stop() }
+    /// Pairs the remote, opens a browser tab in its `remote-main` session at `server`'s page and waits for its video;
+    /// returns the input view (`browser-remote-surface`).
+    private func openRemoteTab(on server: FixtureHTTPServer) async throws -> XCUIElement {
         launchApp()
         XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: Self.hostName)
@@ -95,6 +94,15 @@ final class BrowserRemoteMediaUITests: PercolatorUITestCase {
         let streaming = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH 'video '"), object: surface)
         XCTAssertEqual(XCTWaiter().wait(for: [streaming], timeout: 60), .completed, "the remote page's video never arrived (\(String(describing: surface.value)))")
         XCTAssertTrue(element("browser-remote-connecting").waitForNonExistence(timeout: 20), "the connecting overlay stays over the video")
+        return surface
+    }
+
+    func testARemoteTabShowsTheHostsPageAndTakesClicksTypingAndTheClipboard() async throws {
+        let server = try FixtureHTTPServer(html: BrowserSurfaceUITests.page)
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        let surface = try await openRemoteTab(on: server)
+        let field = element("browser-url-field")
         let video = try XCTUnwrap(Self.videoSize(surface.value))
         let reported = try await path(server, "/e/size/")
         let sizes = reported.dropFirst("/e/size/".count).split(separator: "x").compactMap { Double($0) }
@@ -123,5 +131,44 @@ final class BrowserRemoteMediaUITests: PercolatorUITestCase {
         let copied = expectation(for: NSPredicate { _, _ in NSPasteboard.general.string(forType: .string) == "helloworld" }, evaluatedWith: nil)
         await fulfillment(of: [copied], timeout: 20)
         XCTAssertTrue(field.exists && surface.exists, "the tab is still shown")
+    }
+
+    /// #418: ⋯ > Show Web Inspector on a remote tab docks the host's inspector below the page as its own video (the
+    /// remote daemon reports it open); Hide Web Inspector removes it and the daemon closes it.
+    func testARemoteTabOpensItsWebInspectorAsVideo() async throws {
+        let server = try FixtureHTTPServer(html: BrowserSurfaceUITests.page)
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        let page = try await openRemoteTab(on: server)
+        XCTAssertFalse(element("browser-remote-inspector-surface").exists)
+
+        element("browser-menu").click()
+        let show = element("browser-menu-inspector")
+        XCTAssertTrue(show.waitForExistence(timeout: 5), "the ⋯ menu has no Web Inspector item")
+        XCTAssertTrue(show.isEnabled, "Show Web Inspector is disabled for a remote tab")
+        show.click()
+
+        let inspector = element("browser-remote-inspector-surface")
+        XCTAssertTrue(inspector.waitForExistence(timeout: 20), "the inspector isn't docked")
+        XCTAssertTrue(element("browser-inspector-divider").exists)
+        let streaming = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH 'video '"), object: inspector)
+        XCTAssertEqual(XCTWaiter().wait(for: [streaming], timeout: 60), .completed,
+                       "the inspector's video never arrived (\(String(describing: inspector.value)))")
+        XCTAssertTrue(page.exists, "the page stays above it")
+        _ = try await remote.poll("the remote daemon has the inspector open", timeout: .seconds(10)) {
+            try await self.remote.sessions().first { $0.name == "remote-main" }?.browserTabs?.first { $0.inspector != nil }
+        }
+
+        element("browser-menu").click()
+        let hide = element("browser-menu-inspector")
+        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        XCTAssertTrue(hide.title.contains("Hide") || hide.label.contains("Hide"))
+        hide.click()
+        waitUntilGone("browser-remote-inspector-surface")
+        XCTAssertFalse(element("browser-inspector-divider").exists)
+        XCTAssertTrue(page.exists)
+        _ = try await remote.poll("the remote daemon closed the inspector", timeout: .seconds(10)) {
+            try await self.remote.sessions().first { $0.name == "remote-main" }?.browserTabs?.first { $0.inspector == nil }
+        }
     }
 }

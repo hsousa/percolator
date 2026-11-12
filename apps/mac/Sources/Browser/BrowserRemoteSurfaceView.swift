@@ -40,15 +40,17 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    init(viewport: BrowserRemoteViewport, actions: Actions, pasteboard: NSPasteboard = .general) {
+    /// `surface`: the page (`browser-remote-surface`) or its inspector (#418, `browser-remote-inspector-surface`).
+    init(viewport: BrowserRemoteViewport, actions: Actions, pasteboard: NSPasteboard = .general, surface: BrowserSurface = .page) {
         self.viewport = viewport
         self.actions = actions
         self.pasteboard = pasteboard
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Web page")
-        setAccessibilityIdentifier("browser-remote-surface")
+        let inspector = surface == .inspector
+        setAccessibilityLabel(inspector ? String(localized: "Web Inspector") : String(localized: "Web page"))
+        setAccessibilityIdentifier(inspector ? "browser-remote-inspector-surface" : "browser-remote-surface")
     }
 
     @available(*, unavailable)
@@ -329,9 +331,10 @@ struct BrowserRemoteSurfaceHost: NSViewRepresentable {
     let viewport: BrowserRemoteViewport
     let actions: BrowserRemoteSurfaceView.Actions
     var onFocus: (@MainActor () -> Void)?
+    var surface: BrowserSurface = .page
 
     func makeNSView(context: Context) -> BrowserRemoteSurfaceView {
-        let view = BrowserRemoteSurfaceView(viewport: viewport, actions: actions)
+        let view = BrowserRemoteSurfaceView(viewport: viewport, actions: actions, surface: surface)
         view.onFocus = onFocus
         return view
     }

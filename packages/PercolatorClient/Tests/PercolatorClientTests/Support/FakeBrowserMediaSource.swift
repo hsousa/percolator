@@ -151,6 +151,8 @@ final class FakeBrowserMediaSource: BrowserMediaSource {
     private(set) var opened: [Opened] = []
     private(set) var closed: [BrowserMediaLane] = []
     private(set) var inputs: [BrowserRemoteInput] = []
+    /// Each input's `surface` (nil = the page), in order.
+    private(set) var inputSurfaces: [BrowserSurface?] = []
     private var heldAttaches: [CheckedContinuation<Void, Never>] = []
     private var heldInputs: [CheckedContinuation<Void, Never>] = []
     private var epoch: UInt32 = 0
@@ -178,6 +180,24 @@ final class FakeBrowserMediaSource: BrowserMediaSource {
 
     func detachBrowserMedia(_ params: BrowserMediaDetachParams) async throws { detaches.append(params) }
 
+    var holdGeometry = false
+    var geometryRefusal: ProtocolError?
+    private(set) var geometries: [BrowserGeometryParams] = []
+    private var heldGeometry: [CheckedContinuation<Void, Never>] = []
+    var heldGeometryCount: Int { heldGeometry.count }
+
+    func setBrowserGeometry(_ params: BrowserGeometryParams) async throws -> BrowserViewport {
+        geometries.append(params)
+        if holdGeometry { await withCheckedContinuation { heldGeometry.append($0) } }
+        if let geometryRefusal { throw geometryRefusal }
+        return BrowserViewport(w: params.w, h: params.h, scale: params.scale ?? 1)
+    }
+
+    func releaseGeometry() {
+        guard !heldGeometry.isEmpty else { return }
+        heldGeometry.removeFirst().resume()
+    }
+
     func openBrowserMediaLane(streamID: UInt32, epoch: UInt32, sink: any SimulatorFrameSink) async -> BrowserMediaLane {
         let sent = SentMessages()
         let lane = BrowserMediaLane(streamID: streamID, epoch: epoch, sink: sink, receiptClock: { 0 }, send: { await sent.add($0) })
@@ -194,6 +214,7 @@ final class FakeBrowserMediaSource: BrowserMediaSource {
     func sendRemoteInput(_ params: BrowserInputParams) async throws -> BrowserSelection? {
         guard let remote = params.remote else { throw ClientError.unexpectedResponse }
         inputs.append(remote)
+        inputSurfaces.append(params.surface)
         if holdInputs { await withCheckedContinuation { heldInputs.append($0) } }
         return try inputAnswer(remote).get()
     }

@@ -219,7 +219,7 @@ struct BrowserHostToolbar: View {
                 Button(BrowserInspectorCommand.title(tab)) {
                     if let tab { BrowserInspectorCommand.toggle(tab, store: host.store, scene: scene) }
                 }
-                .disabled(!BrowserInspectorCommand.isEnabled(tab, isLocal: host.ref == .local, connection: host.store.connection))
+                .disabled(!BrowserInspectorCommand.isEnabled(tab, connection: host.store.connection))
                 .accessibilityIdentifier("browser-menu-inspector")
                 // Toggles, not a Picker: menu items keep their identifiers and the current one shows its checkmark (#263).
                 Menu("Appearance") {

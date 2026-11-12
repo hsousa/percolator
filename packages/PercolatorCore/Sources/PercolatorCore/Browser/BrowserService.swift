@@ -384,13 +384,11 @@ actor BrowserService {
         return BrowserSelection(hostText: reply?.result?["text"] ?? "")
     }
 
-    /// A viewer takes the tab as video (#317): the tab must be live; its host tab is made if needed (`BrowserMedia`).
+    /// A viewer takes the tab as video (#317): the tab must be live; its host tab is made if needed (`BrowserMedia`). Its
+    /// inspector (#418) needs the open inspector.
     func attachMedia(_ params: BrowserMediaAttachParams, connection: UUID) async throws -> BrowserMediaAttached {
         guard !stopped, client != nil, let media else { throw Self.unavailable }
         let (session, _) = try await liveTab(params.tabID)
-        guard params.surface != .inspector else {
-            throw ProtocolError(code: .invalidRequest, message: "The inspector can't be streamed as video yet")
-        }
         return try await media.attach(params, connection: connection, session: session.id)
     }
 
@@ -400,9 +398,16 @@ actor BrowserService {
     }
 
     /// `BrowserMediaHost.prepare`: the host tab (made if needed, person origin, no takeover), else the request's error.
-    func prepareMediaTab(_ tab: BrowserTabID) async throws -> String {
-        try await perform(tab, origin: .person, takesOver: false) { _, _ in nil }
-        return tab.local
+    /// The inspector (#418; `attachMedia` checked the tab): its surface id and epoch while it is open (never opened for a
+    /// viewer), else `noInspector`.
+    func prepareMediaTab(_ tab: BrowserTabID, surface: BrowserSurface) async throws -> BrowserMediaTarget {
+        guard surface == .inspector else {
+            try await perform(tab, origin: .person, takesOver: false) { _, _ in nil }
+            return BrowserMediaTarget(hostID: tab.local)
+        }
+        guard !stopped else { throw Self.unavailable }
+        guard let state = inspectors[tab], state.isOpen else { throw Self.noInspector(tab) }
+        return BrowserMediaTarget(hostID: BrowserHostSurface.inspector(of: tab.local), inspectorEpoch: state.epoch)
     }
 
     /// `BrowserMediaHost.openMedia`: the running host's media connection, nil when none runs (never launches).
@@ -941,9 +946,9 @@ actor BrowserService {
 struct ServiceMediaHost: BrowserMediaHost {
     weak let service: BrowserService?
 
-    func prepare(tab: BrowserTabID) async throws -> String {
+    func prepare(tab: BrowserTabID, surface: BrowserSurface) async throws -> BrowserMediaTarget {
         guard let service else { throw ProtocolError(code: .browserUnavailable, message: "The browser isn't available") }
-        return try await service.prepareMediaTab(tab)
+        return try await service.prepareMediaTab(tab, surface: surface)
     }
 
     func openMedia() async throws -> (any BrowserHostMediaConnection)? { try await service?.openHostMedia() }
@@ -955,4 +960,5 @@ struct ServiceMediaHost: BrowserMediaHost {
     }
 
     func mayRecover() async -> Bool { await service?.hostMayRecover() ?? false }
+    func inspectorGone(tab: BrowserTabID, epoch: Int) async { await service?.inspectorSurfaceGone(tab, epoch: epoch) }
 }

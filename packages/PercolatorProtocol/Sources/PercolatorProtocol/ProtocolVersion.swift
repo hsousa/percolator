@@ -86,6 +86,7 @@
 /// 87: Hello.personTicket (PersonTicket), person.approval.answer (PersonApprovalAnswerParams), the person.approval (PersonApprovalRequest) + person.approval.resolved events, error codes personRequired/personDenied (#488, ADR 0005)
 /// 88: Surface.preview (PreviewTabID) + PreviewTab/Session.previewTabs, preview.open (PreviewOpenParams, answered previewTab) (#475, ADR 0004)
 /// 89: Hello.restartWhenIdle, DaemonShutdownParams.whenIdle, daemon.cancelDrain, the daemon.drain event (DaemonDrainEvent), Snapshot.drain + VersionMismatch.drain (DaemonDrain, DrainBlocker) (#494, ADR 0006)
+/// 90: BrowserMediaDetachParams.surface; `browser.media.attach` serves `surface: inspector` (#418)
 public enum ProtocolVersion {
-    public static let current = 89
+    public static let current = 90
 }

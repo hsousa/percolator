@@ -43,7 +43,13 @@ public struct BrowserMediaAttachParams: Codable, Hashable, Sendable {
 
 public struct BrowserMediaDetachParams: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
-    public init(tabID: BrowserTabID) { self.tabID = tabID }
+    /// v90 (#418): the surface whose stream goes (nil = the page); an unknown value fails decoding (never detaches the page).
+    public var surface: BrowserSurface?
+
+    public init(tabID: BrowserTabID, surface: BrowserSurface? = nil) {
+        self.tabID = tabID
+        self.surface = surface
+    }
 }
 
 /// Answer to `browser.media.attach`: the video stream (class 01, `SimulatorWire.isVideoStream`) and the epoch the

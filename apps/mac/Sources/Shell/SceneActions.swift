@@ -111,9 +111,9 @@ struct SceneActions {
         if let url = BrowserDaemonTabURL.external(focusedTab, isRemote: isRemote) { openExternally(url) }
     }
 
-    /// Session > Show/Hide Web Inspector (⌥⌘I, #417): the focused tab's (page or inspector focused), This Mac only.
+    /// Session > Show/Hide Web Inspector (⌥⌘I, #417, #418): the focused tab's (page or inspector focused).
     var webInspectorTitle: String { BrowserInspectorCommand.title(focusedTab) }
-    var canToggleWebInspector: Bool { BrowserInspectorCommand.isEnabled(focusedTab, isLocal: !isRemote, connection: store.connection) }
+    var canToggleWebInspector: Bool { BrowserInspectorCommand.isEnabled(focusedTab, connection: store.connection) }
 
     func toggleWebInspector() {
         guard canToggleWebInspector, let tab = focusedTab else { return }

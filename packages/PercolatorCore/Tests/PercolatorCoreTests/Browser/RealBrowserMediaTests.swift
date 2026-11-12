@@ -36,11 +36,15 @@ extension RealBrowserHostTests {
             var attached: BrowserMediaAttached?
         }
 
-        let connection = UUID()
+        let connection: UUID
         let media: BrowserMedia
         private let state = Mutex(State())
 
-        init(media: BrowserMedia) { self.media = media }
+        /// `connection`: another viewer's to watch a second surface of the same tab on one connection (#418).
+        init(media: BrowserMedia, connection: UUID = UUID()) {
+            self.media = media
+            self.connection = connection
+        }
 
         static func nowUs() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000 }
 
@@ -59,9 +63,9 @@ extension RealBrowserHostTests {
             received.dropFirst(mark).compactMap { if case let .config(w, h) = $0.item { (w, h) } else { nil } }
         }
 
-        func attach(_ service: BrowserService, tab: BrowserTabID, maxPixels: Int, maxFps: Int = 60) async throws {
-            let attached = try await service.attachMedia(BrowserMediaAttachParams(tabID: tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264]),
-                                                         connection: connection)
+        func attach(_ service: BrowserService, tab: BrowserTabID, maxPixels: Int, maxFps: Int = 60, surface: BrowserSurface? = nil) async throws {
+            let params = BrowserMediaAttachParams(tabID: tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264], surface: surface)
+            let attached = try await service.attachMedia(params, connection: connection)
             state.withLock { $0.attached = attached }
             await lane(.start(version: SimulatorLaneMessage.laneVersion, epoch: attached.epoch, maxLongSide: 0, codecPrefs: [.h264]))
         }
@@ -236,6 +240,30 @@ extension RealBrowserHostTests {
             #expect(await rig.media.sessionCount() == 0)
             try await Self.waitFor("no host media session") { (try? await rig.stats()["media_sessions"]) == "0" }
             #expect(big.ended.isEmpty && small.ended.isEmpty, "detach sends no ended envelope")
+        }
+    }
+
+    // #418: the tab's inspector as video beside its page on one connection: its surface streams config + keyframe, and
+    // closing the inspector ends only that stream (`tabGone`) while the page's frames go on.
+    @Test func inspectorSurfaceFramesArrive() async throws {
+        try await withMediaRig { rig in
+            let page = rig.viewer()
+            try await page.attach(rig.service, tab: rig.tab, maxPixels: 640 * 360)
+            try await Self.waitFor("first page frame", timeout: .seconds(5)) { !page.frames().isEmpty }
+            try await rig.service.openInspector(BrowserTabTarget(tabID: rig.tab))
+            let inspector = MediaViewer(media: rig.media, connection: page.connection)
+            try await inspector.attach(rig.service, tab: rig.tab, maxPixels: 640 * 360, surface: .inspector)
+            try await Self.waitFor("first inspector frame", timeout: .seconds(10)) { inspector.frames().contains { $0.keyframe } }
+            #expect(inspector.configs().first.map { $0.width * $0.height <= 640 * 360 && $0.width > 0 } == true)
+            #expect(try await rig.stats()["media_sessions"] == "2")
+            try await rig.service.closeInspector(BrowserTabTarget(tabID: rig.tab))
+            let stream = try #require(inspector.attached?.streamID)
+            try await Self.waitFor("the inspector stream ended") { !inspector.ended.isEmpty }
+            #expect(inspector.ended == [BrowserMediaEnded(tabID: rig.tab, streamID: stream, reason: .tabGone)])
+            let mark = page.mark
+            try await Self.waitFor("page frames after the close") { !page.frames(after: mark).isEmpty }
+            #expect(page.ended.isEmpty)
+            try await Self.waitFor("one host media session") { (try? await rig.stats()["media_sessions"]) == "1" }
         }
     }
 

@@ -17,8 +17,18 @@ enum BrowserRemoteOverlayContent: Equatable {
     case ended(String)
     case failed(String)
 
-    static func of(phase: BrowserMediaPhase, hasVideo: Bool) -> BrowserRemoteOverlayContent {
-        switch phase {
+    /// `surface`: the inspector's (#418) ends name the inspector, never the page.
+    static func of(phase: BrowserMediaPhase, hasVideo: Bool, surface: BrowserSurface = .page) -> BrowserRemoteOverlayContent {
+        if surface == .inspector {
+            switch phase {
+            case .ended(.tabGone): return .ended("The inspector closed.")
+            case .ended(.stopped), .ended(.hostUnavailable): break
+            case .ended: return .ended("This inspector is shown elsewhere.")
+            case .startTimedOut: return .failed("The host didn't start sending the inspector.")
+            case .idle, .attaching, .streaming, .reconnecting, .failed: break
+            }
+        }
+        return switch phase {
         case .idle, .attaching: .connecting
         case .streaming: hasVideo ? .none : .connecting
         case .reconnecting: .reconnecting
@@ -95,16 +105,53 @@ final class BrowserRemoteRestarts {
 }
 
 /// A remote host's browser tab (#317, #320, `BrowserBackend.Kind.remoteMedia`): the shared daemon toolbar over the host page's
-/// video (`BrowserVideoView`) with the input layer on top. Holds a `HostScope.browserMedia` lease while shown, taken once
-/// the view has a size (the budget is the view's backing pixels): from the first non-zero geometry, and again on every
-/// appear with the last size (SwiftUI can bring the view back with its state and an unchanged size, which reports no
-/// geometry change). Never sends `browser.geometry`: a remote viewer
-/// doesn't resize the page. No native UI (menus, file choosers, permission prompts) for remote viewers.
+/// video (`BrowserRemoteMediaView`) with the input layer on top. Never sends `browser.geometry`: a remote viewer doesn't
+/// resize the page. No native UI (menus, file choosers, permission prompts) for remote viewers. The tab's open inspector
+/// (#418) docks below the page like on This Mac (`BrowserInspectorSplitView`), as a second media view over the tab's
+/// `.inspector` key.
 struct BrowserRemoteTabView: View {
     let tabID: BrowserTabID
     let session: Session
     let scene: SceneModel
     let host: HostScope
+
+    private var tab: BrowserTab? { session.browserTabs?.first { $0.id == tabID } }
+    /// The daemon has the tab's inspector open: docked below the page; nil again (closed, crash, host restart) collapses it.
+    private var showsInspector: Bool { BrowserInspectorCommand.isOpen(tab) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            BrowserHostToolbar(tabID: tabID, session: session, scene: scene, host: host)
+            Divider()
+            BrowserInspectorSplitView(tabID: tabID, showsInspector: showsInspector, splits: host.browserInspectorSplits) {
+                BrowserRemoteMediaView(key: BrowserTabKey(session: session.id, tab: tabID), scene: scene, host: host,
+                                       surfaceExists: tab != nil) { media in
+                    BrowserDaemonEmptyState(
+                        tabID: tabID, session: session, scene: scene, host: host,
+                        overlayShowsFailure: media.map { BrowserRemoteOverlayContent.of(phase: $0.phase, hasVideo: $0.hasPicture).isFailure } ?? false)
+                }
+            } inspector: {
+                BrowserRemoteMediaView(key: BrowserTabKey(session: session.id, tab: tabID, surface: .inspector), scene: scene, host: host,
+                                       surfaceExists: showsInspector) { _ in EmptyView() }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("browser-surface")
+    }
+}
+
+/// One remote surface of a tab as video (#317; the page, or its inspector #418): picture, input layer, overlay. Holds a
+/// `HostScope.browserMedia` lease for `key` while shown, taken once the view has a size (the budget is the view's
+/// backing pixels): from the first non-zero geometry, and again on every appear with the last size (SwiftUI can bring
+/// the view back with its state and an unchanged size, which reports no geometry change). Only the page counts as a
+/// shown media tab (`SceneModel.mediaTabAppeared`). `surfaceExists`: a `tabGone` restarts the stream only while the
+/// surface still exists (the tab in its session; the inspector open). `accessory` sits over it, given the media.
+struct BrowserRemoteMediaView<Accessory: View>: View {
+    let key: BrowserTabKey
+    let scene: SceneModel
+    let host: HostScope
+    let surfaceExists: Bool
+    @ViewBuilder let accessory: (BrowserMediaSession?) -> Accessory
     @Environment(\.displayScale) private var displayScale
     @State private var lease: SessionLease<BrowserMediaSession>?
     /// The last laid-out size (kept across disappear/appear).
@@ -112,45 +159,33 @@ struct BrowserRemoteTabView: View {
     @State private var viewport = BrowserRemoteViewport()
     @State private var restarts = BrowserRemoteRestarts()
 
-    private var key: BrowserTabKey { BrowserTabKey(session: session.id, tab: tabID) }
-    private var tabExists: Bool { session.browserTabs?.contains { $0.id == tabID } == true }
-    /// The overlay explains an ended or failed stream: the empty state steps aside.
-    private var overlayShowsFailure: Bool {
-        guard let media = lease?.session else { return false }
-        return BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure
-    }
+    private var isPage: Bool { key.surface == .page }
 
     var body: some View {
-        VStack(spacing: 0) {
-            BrowserHostToolbar(tabID: tabID, session: session, scene: scene, host: host)
-            Divider()
-            ZStack {
-                if let media = lease?.session, let decoder = host.browserMediaDecoders.decoder(for: key) {
-                    BrowserRemotePicture(media: media, decoder: decoder, viewport: viewport)
-                    BrowserRemoteSurfaceHost(viewport: viewport, actions: Self.actions(media), onFocus: focusHandler())
-                    BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: tabExists)
-                } else {
-                    Color.clear
-                }
-                BrowserDaemonEmptyState(
-                    tabID: tabID, session: session, scene: scene, host: host, overlayShowsFailure: overlayShowsFailure)
+        ZStack {
+            if let media = lease?.session, let decoder = host.browserMediaDecoders.decoder(for: key) {
+                BrowserRemotePicture(media: media, decoder: decoder, viewport: viewport)
+                BrowserRemoteSurfaceHost(viewport: viewport, actions: Self.actions(media), onFocus: focusHandler(), surface: key.surface)
+                BrowserRemoteOverlay(media: media, restarts: restarts, tabExists: surfaceExists, surface: key.surface)
+            } else {
+                Color.clear
             }
-            .background(Color(nsColor: .textBackgroundColor))
-            .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { newSize in
-                size = newSize
-                attachIfNeeded()
-            })
+            accessory(lease?.session)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("browser-surface")
+        .background(Color(nsColor: .textBackgroundColor))
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { newSize in
+            size = newSize
+            attachIfNeeded()
+            sendSurfaceSize()
+        })
         .onAppear {
-            scene.mediaTabAppeared(tabID)
+            if isPage { scene.mediaTabAppeared(key.tab) }
             attachIfNeeded()
         }
-        .onChange(of: scene.browserMediaRestartRequests[tabID]) { lease?.session.start() }  // no-op while running
+        .onChange(of: scene.browserMediaRestartRequests[key.tab]) { lease?.session.start() }  // no-op while running
         .onDisappear {
             restarts.cancel()
-            scene.mediaTabDisappeared(tabID)
+            if isPage { scene.mediaTabDisappeared(key.tab) }
             guard let lease else { return }
             self.lease = nil
             lease.release()
@@ -163,13 +198,22 @@ struct BrowserRemoteTabView: View {
         guard lease == nil, size.width > 0, size.height > 0 else { return }
         host.browserMediaDecoders.setBudget(BrowserMediaDecoders.maxPixels(size: size, scale: displayScale), for: key)
         lease = SessionLease.acquire(key, from: host.browserMedia)
+        sendSurfaceSize()
     }
 
-    /// Like `BrowserHostTabView`: a click or keyboard focus on the page makes this tab the scene's focused browser.
+    /// The inspector's pane size lays out its host surface (#418; the media session sends it while streaming). The page's
+    /// is never sent: a remote viewer doesn't resize the page.
+    private func sendSurfaceSize() {
+        guard !isPage, let media = lease?.session else { return }
+        media.setSurfaceSize(width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Double(displayScale))
+    }
+
+    /// Like `BrowserHostTabView`: a click or keyboard focus on the page (or its inspector) makes this tab the scene's
+    /// focused browser.
     private func focusHandler() -> @MainActor () -> Void {
         let store = host.store
-        let sessionID = session.id
-        return scene.browserFocusHandler(tabID) { [weak store] in store?.session(sessionID) }
+        let sessionID = key.session
+        return scene.browserFocusHandler(key.tab) { [weak store] in store?.session(sessionID) }
     }
 
     private static func actions(_ media: BrowserMediaSession) -> BrowserRemoteSurfaceView.Actions {
@@ -199,10 +243,11 @@ private struct BrowserRemoteOverlay: View {
     let media: BrowserMediaSession
     let restarts: BrowserRemoteRestarts
     let tabExists: Bool
+    let surface: BrowserSurface
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let content = BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture)  // first decoded frame, not the config
+        let content = BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture, surface: surface)  // first decoded frame, not the config
         Group {
             switch content {
             case .none:

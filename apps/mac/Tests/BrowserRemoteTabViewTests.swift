@@ -58,6 +58,52 @@ import Testing
         #expect(scene.holdsShownBrowserPage(in: session))
     }
 
+    /// #418: the tab's open inspector docks below the page as a second media view (its own `.inspector` lease and
+    /// decoder); it never counts as a shown page.
+    @Test func anOpenInspectorTakesItsOwnMediaLease() async throws {
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+        let host = model.local
+        let tab = BrowserSceneTests.tab
+        var session = BrowserSceneTests.session(layout: SessionLayout(side: [.browser(tab)], sideCollapsed: false))
+        session.browserTabs = [BrowserTab(id: tab, url: "", inspector: BrowserInspector())]
+        let page = BrowserTabKey(session: session.id, tab: tab)
+        let inspector = BrowserTabKey(session: session.id, tab: tab, surface: .inspector)
+        let scene = SceneModel()
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let hosting = NSHostingView(rootView: BrowserRemoteTabView(tabID: tab, session: session, scene: scene, host: host).environment(model))
+        hosting.frame = frame
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let away = NSView(frame: frame)
+        defer { window.contentView = away }
+
+        window.contentView = hosting
+        window.orderFront(nil)
+        #expect(try await eventually { host.browserMedia.existing(page) != nil && host.browserMedia.existing(inspector) != nil })
+        #expect(host.browserMediaDecoders.decoder(for: inspector) != nil)
+        #expect(host.browserMediaDecoders.decoder(for: inspector) !== host.browserMediaDecoders.decoder(for: page))
+        scene.mediaTabDisappeared(tab)
+        #expect(!scene.holdsShownBrowserPage(in: session), "only the page view counts as shown")
+        scene.mediaTabAppeared(tab)
+
+        // The inspector closes (daemon state): its view and lease go, the page's stays.
+        session.browserTabs = [BrowserTab(id: tab, url: "")]
+        hosting.rootView = BrowserRemoteTabView(tabID: tab, session: session, scene: scene, host: host).environment(model)
+        #expect(try await eventually { host.browserMedia.existing(inspector) == nil })
+        #expect(host.browserMediaDecoders.decoder(for: inspector) == nil)
+        #expect(host.browserMedia.existing(page) != nil)
+    }
+
+    @Test func theInspectorsInputViewIsToldApart() {
+        let viewport = BrowserRemoteViewport()
+        let actions = BrowserRemoteSurfaceView.Actions(send: { _ in }, copySelection: { _ in nil })
+        let page = BrowserRemoteSurfaceView(viewport: viewport, actions: actions)
+        #expect(page.accessibilityIdentifier() == "browser-remote-surface" && page.accessibilityLabel() == "Web page")
+        let inspector = BrowserRemoteSurfaceView(viewport: viewport, actions: actions, surface: .inspector)
+        #expect(inspector.accessibilityIdentifier() == "browser-remote-inspector-surface" && inspector.accessibilityLabel() == "Web Inspector")
+    }
+
     @Test func mediaTabsAreCountedPerAppearance() {
         let scene = SceneModel()
         let tab = BrowserSceneTests.tab

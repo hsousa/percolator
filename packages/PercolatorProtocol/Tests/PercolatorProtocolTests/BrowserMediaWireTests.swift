@@ -20,6 +20,19 @@ import Testing
         }
     }
 
+    /// v90 (#418): a detach names the surface whose stream goes; nil (the page) stays byte-identical to older payloads, an
+    /// unknown surface fails (never detaches the page instead).
+    @Test func detachCarriesTheSurface() throws {
+        #expect(try json(BrowserMediaDetachParams(tabID: tab)) == #"{"tabID":"mac:t1"}"#)
+        let inspector = BrowserMediaDetachParams(tabID: tab, surface: .inspector)
+        #expect(try json(inspector) == #"{"surface":"inspector","tabID":"mac:t1"}"#)
+        #expect(try PercolatorJSON.decoder().decode(BrowserMediaDetachParams.self, from: Data(json(inspector).utf8)) == inspector)
+        #expect(try PercolatorJSON.decoder().decode(BrowserMediaDetachParams.self, from: Data(#"{"tabID":"mac:t1"}"#.utf8)).surface == nil)
+        #expect(throws: DecodingError.self) {
+            try PercolatorJSON.decoder().decode(BrowserMediaDetachParams.self, from: Data(#"{"surface":"console","tabID":"mac:t1"}"#.utf8))
+        }
+    }
+
     @Test func unknownNumericCodecsDroppedNonNumericRejected() throws {
         let raw = #"{"tabID":"mac:t1","maxPixels":4096,"maxFps":30,"codecs":[9,2,"x"]}"#
         #expect(throws: (any Error).self) { try PercolatorJSON.decoder().decode(BrowserMediaAttachParams.self, from: Data(raw.utf8)) }

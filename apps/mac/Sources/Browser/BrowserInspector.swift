@@ -5,7 +5,7 @@ import PercolatorUI
 import SwiftUI
 
 /// Show/Hide Web Inspector (#417) for a daemon tab: the ⋯ menu's `browser-menu-inspector` and Session > ⌥⌘I. This Mac
-/// only (a remote tab's inspector video waits for #418); only while connected (never while the host reconnects). The
+/// (a live surface) and remote hosts (video, #418) alike; only while connected (never while the host reconnects). The
 /// daemon owns the inspector: open/close are requests and the docked pane follows `BrowserTab.inspector` (closed by the
 /// daemon = gone, never reopened).
 enum BrowserInspectorCommand {
@@ -15,8 +15,8 @@ enum BrowserInspectorCommand {
         isOpen(tab) ? String(localized: "Hide Web Inspector") : String(localized: "Show Web Inspector")
     }
 
-    static func isEnabled(_ tab: BrowserTab?, isLocal: Bool, connection: DaemonStore.Connection) -> Bool {
-        guard tab != nil, isLocal, case .connected = connection else { return false }
+    static func isEnabled(_ tab: BrowserTab?, connection: DaemonStore.Connection) -> Bool {
+        guard tab != nil, case .connected = connection else { return false }
         return true
     }
 

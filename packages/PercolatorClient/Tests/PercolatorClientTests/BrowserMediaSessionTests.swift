@@ -22,11 +22,11 @@ import Testing
         init(_ source: FakeBrowserMediaSource?) { self.source = source }
     }
 
-    private func rig(_ current: Current = Current(FakeBrowserMediaSource())) -> Rig {
+    private func rig(_ current: Current = Current(FakeBrowserMediaSource()), key: BrowserTabKey = Self.key) -> Rig {
         let topics = FakeTopics()
         let clock = ManualClock()
         let sink = RecordingFrameSink()
-        let session = BrowserMediaSession(key: Self.key, topic: SessionTopic(topics, session: Self.key.session),
+        let session = BrowserMediaSession(key: key, topic: SessionTopic(topics, session: key.session),
                                           source: { current.source }, sink: sink, maxPixels: 1280 * 720, clock: clock)
         return Rig(source: current.source ?? FakeBrowserMediaSource(), topics: topics, clock: clock, sink: sink, session: session)
     }
@@ -62,6 +62,82 @@ import Testing
         #expect(await opened.sent.all.first == .start(version: SimulatorLaneMessage.laneVersion, epoch: 1, maxLongSide: 0, codecPrefs: [.h264]))
         #expect(rig.session.phase == .streaming)
         #expect(await pollUntil { await rig.session.videoSize == CGSize(width: 1280, height: 720) })
+        await rig.session.stop()
+    }
+
+    /// #418: the inspector's media session names its surface on every request (attach, input, copy, detach); the page's
+    /// sends none (its requests stay as before).
+    @Test func anInspectorSessionNamesItsSurfaceOnEveryRequest() async throws {
+        let key = BrowserTabKey(session: Self.key.session, tab: Self.key.tab, surface: .inspector)
+        let rig = rig(key: key)
+        rig.session.start()
+        _ = try #require(await stream(rig))
+        #expect(rig.source.attaches.map(\.surface) == [.inspector])
+        rig.session.send(.text("x"))
+        _ = await rig.session.copySelection(cut: false)
+        #expect(await pollUntil { await rig.source.inputSurfaces == [.inspector, .inspector] })
+        await rig.session.stop()
+        #expect(rig.source.detaches == [BrowserMediaDetachParams(tabID: key.tab, surface: .inspector)])
+        let page = self.rig()
+        page.session.start()
+        _ = try #require(await stream(page))
+        page.session.send(.text("x"))
+        #expect(await pollUntil { await page.source.inputSurfaces == [nil] })
+        await page.session.stop()
+        #expect(page.source.attaches.map(\.surface) == [nil] && page.source.detaches.map(\.surface) == [nil])
+    }
+
+    /// #418: the inspector's pane size goes to the host as `browser.geometry{surface: inspector}` once the stream runs (the
+    /// topic is held), one in flight, newest wins, again on each new lane; the page's is never sent (a remote viewer
+    /// doesn't resize the page).
+    @Test func theInspectorsPaneSizeLaysItOutAndThePagesNever() async throws {
+        let key = BrowserTabKey(session: Self.key.session, tab: Self.key.tab, surface: .inspector)
+        let rig = rig(key: key)
+        rig.session.setSurfaceSize(width: 800, height: 300, scale: 2)
+        rig.session.start()
+        let first = try #require(await stream(rig))
+        let expected = BrowserGeometryParams(tabID: key.tab, w: 800, h: 300, scale: 2, surface: .inspector)
+        #expect(await pollUntil { await rig.source.geometries == [expected] }, "sent once streaming, not before")
+        rig.source.holdGeometry = true
+        rig.session.setSurfaceSize(width: 800, height: 400, scale: 2)
+        #expect(await pollUntil { await rig.source.heldGeometryCount == 1 })
+        rig.session.setSurfaceSize(width: 800, height: 450, scale: 2)
+        rig.session.setSurfaceSize(width: 800, height: 500, scale: 2)
+        rig.session.setSurfaceSize(width: 800, height: 500, scale: 2)
+        #expect(rig.source.geometries.count == 2, "one in flight")
+        rig.source.holdGeometry = false
+        rig.source.releaseGeometry()
+        #expect(await pollUntil { await rig.source.geometries.map(\.h) == [300, 400, 500] }, "the newest only, once")
+        rig.session.setSurfaceSize(width: 0, height: 500, scale: 2)
+        // A new lane (reconnect): the host may have a new inspector of the same size: sent again.
+        first.lane.end(.stalled)
+        await rig.clock.waitForSleepers(1)
+        rig.clock.advance(by: .milliseconds(500))
+        _ = try #require(await stream(rig, lane: 2))
+        #expect(await pollUntil { await rig.source.geometries.map(\.h) == [300, 400, 500, 500] })
+        await rig.session.stop()
+
+        let page = self.rig()
+        page.session.setSurfaceSize(width: 800, height: 300, scale: 2)
+        page.session.start()
+        _ = try #require(await stream(page))
+        page.session.setSurfaceSize(width: 900, height: 300, scale: 2)
+        await page.session.stop()
+        #expect(page.source.geometries.isEmpty)
+    }
+
+    /// A refused size isn't sent again on that lane (it would fail the same way); a newer one is.
+    @Test func aRefusedInspectorSizeIsNotResent() async throws {
+        let rig = rig(key: BrowserTabKey(session: Self.key.session, tab: Self.key.tab, surface: .inspector))
+        rig.source.geometryRefusal = ProtocolError(code: .invalidRequest, message: "No inspector is open")
+        rig.session.setSurfaceSize(width: 800, height: 300, scale: 2)
+        rig.session.start()
+        _ = try #require(await stream(rig))
+        #expect(await pollUntil { await rig.source.geometries.count == 1 })
+        rig.source.geometryRefusal = nil
+        rig.session.setSurfaceSize(width: 800, height: 300, scale: 2)
+        rig.session.setSurfaceSize(width: 800, height: 310, scale: 2)
+        #expect(await pollUntil { await rig.source.geometries.map(\.h) == [300, 310] })
         await rig.session.stop()
     }
 

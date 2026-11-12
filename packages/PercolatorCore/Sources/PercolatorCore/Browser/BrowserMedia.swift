@@ -3,8 +3,9 @@ import PercolatorProtocol
 
 /// What `BrowserMedia` needs of the browser service (#317; seam, tests fake it).
 protocol BrowserMediaHost: Sendable {
-    /// The tab's host tab id, making the host tab if needed (BrowserService `perform` path, person origin, no takeover).
-    func prepare(tab: BrowserTabID) async throws -> String
+    /// What to encode: the page's host tab id (making the host tab if needed: BrowserService `perform` path, person
+    /// origin, no takeover), or the tab's open inspector surface and its epoch (#418; none open = `invalidRequest`).
+    func prepare(tab: BrowserTabID, surface: BrowserSurface) async throws -> BrowserMediaTarget
     /// A media connection to the running host, nil when none runs (never launches).
     func openMedia() async throws -> (any BrowserHostMediaConnection)?
     /// The tab still has its host tab: the host ended its encoders (`tabClosed`) for a renderer crash, not a destroy.
@@ -13,17 +14,34 @@ protocol BrowserMediaHost: Sendable {
     func relaunch() async throws
     /// A `ready` may still come without `recover()`: the host runs or a relaunch is due (not fused/stopped).
     func mayRecover() async -> Bool
+    /// The host ended an inspector stream because its surface is gone (`unknownTab`) though no `inspector.closed` came:
+    /// the inspector of that epoch is gone too (#418; like a surface request's `unknownTab`).
+    func inspectorGone(tab: BrowserTabID, epoch: Int) async
 }
 
-/// The daemon's browser video (#317): one session per (connection, tab), each a host encoder (`sid`) whose records go
-/// to that viewer as lane data frames on a class-01 stream id (`VideoStreamIDs`, shared with simulator lanes). Policy per
-/// viewer = `BrowserMediaSender`; this actor does the I/O: host controls (one serial pump, so `hold` is sent as the
-/// state current at its turn), one lane send in flight per session (`LaneDelivery`, stall → ended `stalled`), a 100 ms
-/// tick (pace; rate every second tick) on `clock` while any session is started.
+/// `BrowserMediaHost.prepare`'s answer: the host id to encode, and for an inspector the epoch of the one it names.
+struct BrowserMediaTarget: Equatable, Sendable {
+    let hostID: String
+    var inspectorEpoch: Int?
+}
+
+/// The daemon's browser video (#317): one session per (connection, tab, surface: the page or its inspector, #418), each a
+/// host encoder (`sid`) whose records go to that viewer as lane data frames on a class-01 stream id (`VideoStreamIDs`,
+/// shared with simulator lanes). Policy per viewer = `BrowserMediaSender`; this actor does the I/O: host controls (one
+/// serial pump, so `hold` is sent as the state current at its turn), one lane send in flight per session (`LaneDelivery`,
+/// stall → ended `stalled`), a 100 ms tick (pace; rate every second tick) on `clock` while any session is started.
 actor BrowserMedia {
     struct Key: Hashable, Sendable {
         let connection: UUID
         let tab: BrowserTabID
+        /// The page or its inspector (#418): one session each.
+        let surface: BrowserSurface
+    }
+
+    /// What an attach awaiting `prepare` is for.
+    private struct Target: Hashable {
+        let tab: BrowserTabID
+        let surface: BrowserSurface
     }
 
     /// A lane data frame's address: sessions by (connection, stream id), one lookup per frame.
@@ -38,7 +56,7 @@ actor BrowserMedia {
         let task: Task<Void, Never>
     }
 
-    /// Attaches of a tab awaiting `prepare`, and how many times the tab went (`tabGone`) since the first of them.
+    /// Attaches of a tab's surface awaiting `prepare`, and how many times the tab went (`tabGone`) since the first of them.
     private struct Attaching {
         var count = 0
         var gone = 0
@@ -62,6 +80,8 @@ actor BrowserMedia {
         let session: SessionID
         let params: BrowserMediaAttachParams
         let hostTab: String
+        /// The inspector's epoch (inspector sessions): only its own close ends it.
+        let inspectorEpoch: Int?
         var sender: BrowserMediaSender
         /// The current host encoder; nil before `start`, while no media connection runs, and while parked.
         var sid: String?
@@ -99,7 +119,9 @@ actor BrowserMedia {
     private var streams: [StreamKey: Key] = [:]
     private var sids: [String: Key] = [:]
     private var epochs: [Key: UInt32] = [:]
-    private var attaching: [BrowserTabID: Attaching] = [:]
+    private var attaching: [Target: Attaching] = [:]
+    /// The newest inspector epoch closed per tab (#418): an attach that prepared an epoch up to it registers nothing.
+    private var closedInspectors: [BrowserTabID: Int] = [:]
     /// `pageReady` count per tab with sessions: a `tabClosed` parking after its `isLive` await sees a page that came back.
     private var pageGenerations: [BrowserTabID: Int] = [:]
     /// `pageGenerations` at the tab's latest `tab.crashed` (tabs with sessions): a `tabClosed` folded after the page's
@@ -153,15 +175,21 @@ actor BrowserMedia {
         return sessions.keys.filter { $0.connection == connection }.count
     }
 
-    func senderState(connection: UUID, tab: BrowserTabID) -> BrowserMediaSender? {
-        sessions[Key(connection: connection, tab: tab)]?.sender
+    func senderState(connection: UUID, tab: BrowserTabID, surface: BrowserSurface = .page) -> BrowserMediaSender? {
+        sessions[Key(connection: connection, tab: tab, surface: surface)]?.sender
     }
 
-    func sid(connection: UUID, tab: BrowserTabID) -> String? { sessions[Key(connection: connection, tab: tab)]?.sid }
+    func sid(connection: UUID, tab: BrowserTabID, surface: BrowserSurface = .page) -> String? {
+        sessions[Key(connection: connection, tab: tab, surface: surface)]?.sid
+    }
 
-    func outboxBytes(connection: UUID, tab: BrowserTabID) -> Int { sessions[Key(connection: connection, tab: tab)]?.queuedBytes ?? 0 }
+    func outboxBytes(connection: UUID, tab: BrowserTabID, surface: BrowserSurface = .page) -> Int {
+        sessions[Key(connection: connection, tab: tab, surface: surface)]?.queuedBytes ?? 0
+    }
 
-    func isParked(connection: UUID, tab: BrowserTabID) -> Bool { sessions[Key(connection: connection, tab: tab)]?.parked ?? false }
+    func isParked(connection: UUID, tab: BrowserTabID, surface: BrowserSurface = .page) -> Bool {
+        sessions[Key(connection: connection, tab: tab, surface: surface)]?.parked ?? false
+    }
 
     /// Every pending start/restart settled and every queued host control sent (or dropped with its connection).
     func controlsSent() async {
@@ -190,20 +218,24 @@ actor BrowserMedia {
         }
         guard params.codecs.contains(.h264) else { throw ProtocolError(code: .invalidRequest, message: "Browser video needs H.264") }
         let tab = params.tabID
+        let surface = params.surface ?? .page
+        let key = Key(connection: connection, tab: tab, surface: surface)
         // Sanity cap per connection (each session is a host encoder; the host caps 8 per tab, 32 in all): a supersede of
-        // its own tab is always fine.
-        let mine = sessions.keys.filter { $0.connection == connection && $0.tab != tab }.count
+        // its own stream is always fine.
+        let mine = sessions.keys.filter { $0.connection == connection && $0 != key }.count
         guard mine < Self.maxSessionsPerConnection else {
             throw ProtocolError(code: .invalidRequest, message: "At most \(Self.maxSessionsPerConnection) browser videos per connection")
         }
-        attaching[tab, default: Attaching()].count += 1
-        let goneBefore = attaching[tab]?.gone ?? 0
-        defer { attachDone(tab) }
-        let hostTab = try await host.prepare(tab: tab)
+        let target = Target(tab: tab, surface: surface)
+        attaching[target, default: Attaching()].count += 1
+        let before = attaching[target] ?? Attaching()
+        defer { attachDone(target) }
+        let prepared = try await host.prepare(tab: tab, surface: surface)
         guard !stopped else { throw Self.unavailable }
-        // The tab was forgotten while `prepare` ran (its `tabGone` found nothing to end): nothing to register.
-        guard attaching[tab]?.gone == goneBefore else { throw ProtocolError(code: .notFound, message: "No such browser tab \(tab)") }
-        let key = Key(connection: connection, tab: tab)
+        // The tab was forgotten, or the inspector `prepare` named closed, while `prepare` ran (that end found nothing to
+        // end): nothing to register. A newer inspector opened since is fine.
+        guard attaching[target]?.gone == before.gone else { throw ProtocolError(code: .notFound, message: "No such browser tab \(tab)") }
+        if let epoch = prepared.inspectorEpoch, let closed = closedInspectors[tab], epoch <= closed { throw BrowserService.noInspector(tab) }
         let epoch = (epochs[key] ?? 0) + 1
         epochs[key] = epoch
         nextToken += 1
@@ -217,21 +249,22 @@ actor BrowserMedia {
             streamID = ids.allocate(connection: connection, owner: .browser)
             streams[StreamKey(connection: connection, streamID: streamID)] = key
         }
-        sessions[key] = Session(streamID: streamID, epoch: epoch, token: nextToken, session: session, params: params, hostTab: hostTab,
+        sessions[key] = Session(streamID: streamID, epoch: epoch, token: nextToken, session: session, params: params, hostTab: prepared.hostID,
+                                inspectorEpoch: prepared.inspectorEpoch,
                                 sender: BrowserMediaSender(limits: limits))
         stopTickerIfIdle()
         return BrowserMediaAttached(streamID: streamID, epoch: epoch)
     }
 
-    private func attachDone(_ tab: BrowserTabID) {
-        guard var entry = attaching[tab] else { return }
+    private func attachDone(_ target: Target) {
+        guard var entry = attaching[target] else { return }
         entry.count -= 1
-        attaching[tab] = entry.count > 0 ? entry : nil
+        attaching[target] = entry.count > 0 ? entry : nil
     }
 
-    /// The client let the stream go: no ended envelope.
+    /// The client let the stream (of the surface it names) go: no ended envelope.
     func detach(_ params: BrowserMediaDetachParams, connection: UUID) async {
-        end(Key(connection: connection, tab: params.tabID), .detached, notify: false)
+        end(Key(connection: connection, tab: params.tabID, surface: params.surface ?? .page), .detached, notify: false)
     }
 
     /// One lane data frame on a browser stream id. Garbage, another connection's id, and a remote connection without
@@ -297,30 +330,46 @@ actor BrowserMedia {
 
     /// The tab was forgotten (close, archive, project removal, `tab.dropped`): its sessions end `tabGone`.
     func tabGone(_ tab: BrowserTabID) async {
-        attaching[tab]?.gone += 1
+        for surface in BrowserSurface.allCases { attaching[Target(tab: tab, surface: surface)]?.gone += 1 }
         for key in sessions.keys where key.tab == tab { end(key, .tabGone, notify: true) }
         for key in epochs.keys where key.tab == tab { epochs[key] = nil }
+        closedInspectors[tab] = nil
         pageGenerations[tab] = nil
         crashGenerations[tab] = nil
+    }
+
+    /// The tab's inspector ended daemon-side (#418; `BrowserService.clearInspector`: closed, page crash, host lost or
+    /// replaced, surface gone): its streams end `tabGone` (the tab may well stay). Never restarted: the daemon never
+    /// reopens an inspector, a new one is a new attach.
+    func inspectorClosed(_ tab: BrowserTabID, epoch: Int) async {
+        closedInspectors[tab] = max(closedInspectors[tab] ?? epoch, epoch)
+        for (key, session) in sessions where key.tab == tab && (session.inspectorEpoch ?? .max) <= epoch {
+            end(key, .tabGone, notify: true)
+        }
+        guard !sessions.keys.contains(where: { $0.tab == tab && $0.surface == .inspector }) else { return }
+        for key in epochs.keys where key.tab == tab && key.surface == .inspector { epochs[key] = nil }
     }
 
     /// The tab's renderer crashed (`tab.crashed` fold): its sessions' `tabClosed` may arrive before or after the page's
     /// next `ctx`; recorded so a late one restarts at once.
     func pageCrashed(_ tab: BrowserTabID) async {
-        guard sessions.keys.contains(where: { $0.tab == tab }) else { return }
+        guard hasPageSessions(tab) else { return }
         crashGenerations[tab] = pageGenerations[tab, default: 0]
     }
 
     /// The tab's page is back (`ctx` with a context id): parked sessions (renderer crash) restart with new sids (the
     /// connect off the caller: the service's event fold).
     func pageReady(_ tab: BrowserTabID) async {
-        guard sessions.keys.contains(where: { $0.tab == tab }) else { return }
+        guard hasPageSessions(tab) else { return }
         pageGenerations[tab, default: 0] += 1
         let parked = sessions.filter { $0.key.tab == tab && $0.value.parked && $0.value.started }.map(\.key)
         // The crash's `tabClosed` came first: this `ctx` answers it (a later one must not restart into the next crash).
         if !parked.isEmpty { crashGenerations[tab] = nil }
         restartParked(parked)
     }
+
+    /// Page generations are kept only for tabs with page sessions (an inspector session is never parked).
+    private func hasPageSessions(_ tab: BrowserTabID) -> Bool { sessions.keys.contains { $0.tab == tab && $0.surface == .page } }
 
     private func restartParked(_ keys: [Key]) {
         guard !keys.isEmpty, !stopped else { return }
@@ -415,7 +464,7 @@ actor BrowserMedia {
         guard let session = sessions.removeValue(forKey: key) else { return }
         starting.removeValue(forKey: key)?.task.cancel()
         streams[StreamKey(connection: key.connection, streamID: session.streamID)] = nil
-        if !sessions.keys.contains(where: { $0.tab == key.tab }) {
+        if !hasPageSessions(key.tab) {
             pageGenerations[key.tab] = nil
             crashGenerations[key.tab] = nil
         }
@@ -524,6 +573,13 @@ actor BrowserMedia {
         retire(sid, stopHost: false)
         sessions[key]?.sid = nil
         guard let token = sessions[key]?.token else { return }
+        // The inspector's surface went (closed, its page crashed, destroyed): so did its stream, never parked (#418). Gone
+        // without its `inspector.closed` (`unknownTab`): the service ends that inspector too.
+        if key.surface == .inspector, let epoch = sessions[key]?.inspectorEpoch {
+            end(key, reason == "tabClosed" || reason == "unknownTab" ? .tabGone : .hostUnavailable, notify: true)
+            if reason == "unknownTab" { await host.inspectorGone(tab: key.tab, epoch: epoch) }
+            return
+        }
         switch reason {
         case "tabClosed":
             let page = pageGenerations[key.tab] ?? 0

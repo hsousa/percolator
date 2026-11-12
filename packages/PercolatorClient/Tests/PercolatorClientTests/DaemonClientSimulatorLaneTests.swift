@@ -301,6 +301,9 @@ import Testing
             case .browserInput(let params) where params.remote == .copy: .browserSelection(BrowserSelection(text: "hi"))
             case .browserInput(let params) where params.remote == .cut: .browserViewport(BrowserViewport(w: 1, h: 1, scale: 1))
             case .browserInput: .accepted
+            case .browserGeometry(let params) where params.w == 1: .failure(ProtocolError(code: .invalidRequest, message: "no inspector"))
+            case .browserGeometry(let params) where params.w == 2: .accepted
+            case .browserGeometry(let params): .browserViewport(BrowserViewport(w: params.w, h: params.h, scale: 2))
             default: .accepted
             }
         }
@@ -317,5 +320,14 @@ import Testing
             try await h.client.sendRemoteInput(BrowserInputParams(tabID: Self.tab, remote: .cut))
         }
         #expect(h.requests.contains(.browserMediaDetach(BrowserMediaDetachParams(tabID: Self.tab))))
+        // #418: the inspector pane's size.
+        let size = BrowserGeometryParams(tabID: Self.tab, w: 800, h: 300, scale: 2, surface: .inspector)
+        #expect(try await h.client.setBrowserGeometry(size) == BrowserViewport(w: 800, h: 300, scale: 2))
+        await #expect(throws: ProtocolError.self) {
+            try await h.client.setBrowserGeometry(BrowserGeometryParams(tabID: Self.tab, w: 1, h: 1, surface: .inspector))
+        }
+        await #expect(throws: ClientError.unexpectedResponse) {
+            try await h.client.setBrowserGeometry(BrowserGeometryParams(tabID: Self.tab, w: 2, h: 1, surface: .inspector))
+        }
     }
 }

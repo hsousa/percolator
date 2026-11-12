@@ -23,14 +23,14 @@ import Testing
         #expect(!BrowserInspectorCommand.isOpen(nil))
     }
 
-    @Test func itIsEnabledOnlyForAThisMacTabOnAConnectedHost() {
-        #expect(BrowserInspectorCommand.isEnabled(Self.tab(), isLocal: true, connection: Self.connected))
-        #expect(BrowserInspectorCommand.isEnabled(Self.tab(inspector: BrowserInspector()), isLocal: true, connection: Self.connected), "Hide too")
-        #expect(!BrowserInspectorCommand.isEnabled(nil, isLocal: true, connection: Self.connected))
-        #expect(!BrowserInspectorCommand.isEnabled(Self.tab(), isLocal: false, connection: Self.connected), "remote waits for #418")
-        #expect(!BrowserInspectorCommand.isEnabled(Self.tab(), isLocal: true, connection: .reconnecting(attempt: 1)))
-        #expect(!BrowserInspectorCommand.isEnabled(Self.tab(), isLocal: true, connection: .connecting))
-        #expect(!BrowserInspectorCommand.isEnabled(Self.tab(), isLocal: true, connection: .stopped))
+    /// This Mac's and remote hosts' tabs alike (#418: a remote inspector is video), only while connected.
+    @Test func itIsEnabledOnlyForATabOnAConnectedHost() {
+        #expect(BrowserInspectorCommand.isEnabled(Self.tab(), connection: Self.connected))
+        #expect(BrowserInspectorCommand.isEnabled(Self.tab(inspector: BrowserInspector()), connection: Self.connected), "Hide too")
+        #expect(!BrowserInspectorCommand.isEnabled(nil, connection: Self.connected))
+        #expect(!BrowserInspectorCommand.isEnabled(Self.tab(), connection: .reconnecting(attempt: 1)))
+        #expect(!BrowserInspectorCommand.isEnabled(Self.tab(), connection: .connecting))
+        #expect(!BrowserInspectorCommand.isEnabled(Self.tab(), connection: .stopped))
     }
 }
 
@@ -100,12 +100,19 @@ import Testing
         await store.stop()
     }
 
-    /// Refused before any request is made (the guard is synchronous: nothing can arrive later).
-    @Test func aRemoteOrUnfocusedTabIsDisabled() async {
+    /// #418: a remote host's tab opens its inspector too (shown as video).
+    @Test func aRemoteTabOpensItsInspector() async {
         let (store, link, scene) = await connected(inspector: nil)
         let remote = SceneActions(scene: scene, store: store, isRemote: true)
-        #expect(!remote.canToggleWebInspector)
+        #expect(remote.canToggleWebInspector)
         remote.toggleWebInspector()
+        #expect(await HostScopeFixtures.eventually { link.requests == [.browserInspectorOpen(BrowserTabTarget(tabID: Self.tab))] })
+        await store.stop()
+    }
+
+    /// Refused before any request is made (the guard is synchronous: nothing can arrive later).
+    @Test func anUnfocusedTabIsDisabled() async {
+        let (store, link, _) = await connected(inspector: nil)
         // No session shown (the main selection of a browser-only layout counts as focused).
         let unfocused = SceneActions(scene: SceneModel(), store: store)
         #expect(unfocused.focusedBrowser == nil)

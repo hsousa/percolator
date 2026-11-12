@@ -49,7 +49,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 ## Browser
 
 - `BrowserTab` live fields tolerant (`id`/`url` required). `contextID` local non-tool only. `browser.tabState` carries the full tab, newest wins. Errors `browserUnavailable`, `browserTaken`.
-- Inspector (84, #416): `browser.inspector.open|close{tabID}` -> `.accepted`; live `BrowserTab.inspector{contextID?}` (contextID local only). Optional `surface` (`BrowserSurface` page|inspector, nil = page, omitted) on geometry/input/viewer.attach/media.attach (unknown fails the request) and `browser.viewer` (unknown -> nil). `BrowserInspectorWireTests`.
+- Inspector (84, #416): `browser.inspector.open|close{tabID}` -> `.accepted`; live `BrowserTab.inspector{contextID?}` (contextID local only). Optional `surface` (`BrowserSurface` page|inspector, nil = page, omitted) on geometry/input/viewer.attach/media.attach/media.detach (90, #418; unknown fails the request) and `browser.viewer` (unknown -> nil). `BrowserInspectorWireTests`.
 - `BrowserTab.appearance` (79) persisted light/dark override, nil = system; unknown/malformed decodes nil.
 - `BrowserTab.favicon` (80, #398) persisted PNG `Data` (base64), rides `session.upserted`/`browser.tabState` to every client incl. remote; decodes nil unless `BrowserFavicon.isValid` (PNG signature + body, <= `maxBytes` 16 KiB = host `kMaxFaviconPngBytes`). `browser.setAppearance{tabID, appearance?}` (nil clears) -> `.accepted`; unknown value fails decode; person-only.
 - `PublicSuffix` (public `site(forURL:|forHost:)`; `PublicSuffixData.swift` GENERATED, never edit): regeneration in Core `Browser/AGENTS.md`.

@@ -1,0 +1,61 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+@Suite(.timeLimit(.minutes(1))) struct NewTabTests {
+    typealias W = WorkspacePresentationTests
+
+    @Test func theDefaultAreaIsSide() {
+        #expect(NewTabKind.defaultRegion == .side)
+    }
+
+    @Test func diffAndFilesAreDisabledWhileOpenTerminalNever() {
+        #expect(!NewTabKind.diff.isAvailable(in: W.full))
+        #expect(!NewTabKind.files.isAvailable(in: W.full))
+        #expect(NewTabKind.terminal.isAvailable(in: W.full))
+        let bare = SessionLayout(main: [.agent(W.core)])
+        #expect(NewTabKind.allCases.allSatisfy { $0.isAvailable(in: bare) })
+    }
+
+    @Test func diffAndFilesOpenInTheChosenAreaRevealingIt() {
+        let bare = SessionLayout(main: [.agent(W.core)])
+        #expect(NewTabKind.diff.openOps(in: .side, layout: bare) == [.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)])
+        #expect(NewTabKind.files.openOps(in: .main, layout: bare) == [.openTab(.files, in: .main, at: nil)])
+        #expect(NewTabKind.diff.openOps(in: .side, layout: W.full).isEmpty)
+        #expect(NewTabKind.terminal.openOps(in: .side, layout: bare).isEmpty)
+    }
+
+    @Test func aNewTerminalMovesOutOfBottomOnlyWhenAnotherAreaWasPicked() {
+        let terminal = Surface.terminal(W.zsh)
+        let collapsed = SessionLayout(main: [.agent(W.core)], bottomCollapsed: true)
+        #expect(NewTabKind.placeTerminalOps(terminal, in: .bottom, layout: collapsed) == [.setCollapsed(.bottom, false)])
+        #expect(NewTabKind.placeTerminalOps(terminal, in: .bottom, layout: W.full).isEmpty)
+        #expect(NewTabKind.placeTerminalOps(terminal, in: .main, layout: collapsed) == [.moveTab(terminal, to: .main, at: nil)])
+        #expect(NewTabKind.placeTerminalOps(terminal, in: .side, layout: collapsed) == [
+            .moveTab(terminal, to: .side, at: nil), .setCollapsed(.side, false),
+        ])
+    }
+
+    @Test func kindsHaveTitlesAndSymbols() {
+        #expect(NewTabKind.allCases.map(\.title) == ["Terminal", "Diff", "Files"])
+        #expect(NewTabKind.diff.symbol == TabPresentation(surface: .diff, session: W.session(layout: nil)).symbol)
+    }
+
+    // MARK: Placeholder
+
+    @Test func thePlaceholderNamesTheTabItsKindAndTheHost() {
+        let session = W.session(layout: W.full)
+        let agent = SurfacePlaceholder(surface: .agent(W.core), session: session, hostName: "studio")
+        #expect(agent.title == "Agent")
+        #expect(agent.message == "Agent tabs aren’t on iOS yet. Open this session on studio to use it.")
+        let terminal = SurfacePlaceholder(surface: .terminal(W.zsh), session: session, hostName: "studio")
+        #expect(terminal.title == "zsh")
+        #expect(terminal.message.hasPrefix("Terminal tabs aren’t on iOS yet."))
+        #expect(terminal.symbol == "apple.terminal")
+        let unknown = SurfacePlaceholder(surface: .unknown(kind: "whiteboard", id: nil), session: session, hostName: "studio")
+        #expect(unknown.message.hasPrefix("whiteboard tabs aren’t on iOS yet."))
+        let nameless = SurfacePlaceholder(surface: .unknown(kind: "", id: nil), session: session, hostName: "studio")
+        #expect(nameless.message.hasPrefix("These tabs aren’t on iOS yet."))
+    }
+}

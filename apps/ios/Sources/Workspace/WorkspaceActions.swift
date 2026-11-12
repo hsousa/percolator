@@ -1,0 +1,91 @@
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+
+/// Turns the workspace's intents into daemon calls (#435): every tab change goes out as `layout.apply` (terminals via
+/// `terminal.open`/`terminal.close`) and the view redraws from the next `session.upserted`; nothing is applied locally.
+/// Selection and focus are this device's (`ClientSceneState`). A refusal shows in the workspace's alert.
+@MainActor
+struct WorkspaceActions {
+    let store: DaemonStore
+    let session: Session
+    let isCompact: Bool
+    @Binding var scene: ClientSceneState
+    @Binding var lastSecondary: LayoutRegion?
+    @Binding var errorMessage: String?
+
+    /// The store's current copy: another client may have changed the layout since the view's.
+    private var layout: SessionLayout { (store.session(session.id) ?? session).effectiveLayout }
+
+    /// Shows an open tab: reveals its collapsed region first at regular width, then selects and focuses it.
+    func show(_ surface: Surface) async {
+        var target = store.session(session.id) ?? session
+        let ops = WorkspacePresentation.showOps(surface, in: target.effectiveLayout, isCompact: isCompact)
+        if !ops.isEmpty {
+            guard let updated = await apply(ops) else { return }
+            target = updated
+        }
+        select(surface, in: target)
+    }
+
+    func apply(_ ops: [LayoutOp]) async -> Session? {
+        guard !ops.isEmpty else { return nil }
+        do {
+            return try await store.applyLayout(ops, to: session.id)
+        } catch {
+            errorMessage = ErrorMessage.text(for: error)
+            return nil
+        }
+    }
+
+    /// Closes a tab the session lets close; a terminal through `terminal.close`, its emptied region collapsing after.
+    func close(_ surface: Surface) async {
+        let layout = layout
+        do {
+            if case .terminal(let id) = surface {
+                let emptied = TabClose.emptiedRegion(removing: surface, from: layout)
+                try await store.closeTerminal(id)
+                if let emptied { _ = try await store.applyLayout(.setCollapsed(emptied, true), to: session.id) }
+            } else {
+                let ops = TabClose.ops(closing: surface, in: layout)
+                guard !ops.isEmpty else { return }
+                _ = try await store.applyLayout(ops, to: session.id)
+            }
+        } catch {
+            errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
+    /// Opens a new tab of `kind` in `region` and shows it.
+    func open(_ kind: NewTabKind, in region: LayoutRegion) async {
+        let before = layout
+        if let surface = kind.surface {
+            guard let updated = await apply(kind.openOps(in: region, layout: before)) else { return }
+            select(surface, in: updated)
+            return
+        }
+        do {
+            let info = try await store.openTerminal(session: session.id)
+            let surface = Surface.terminal(info.id)
+            // The tab may not be in the mirror yet: remembered, resolved on read.
+            scene.rememberSelection(surface, in: region, session: session.id)
+            scene.rememberFocus(surface, in: session.id)
+            if region != .main { lastSecondary = region }
+            let ops = NewTabKind.placeTerminalOps(surface, in: region, layout: before)
+            if !ops.isEmpty { _ = try await store.applyLayout(ops, to: session.id) }
+        } catch {
+            errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
+    func toggleSecondary(show: Bool) async {
+        _ = await apply(WorkspacePresentation.secondaryToggleOps(show: show, in: layout))
+    }
+
+    private func select(_ surface: Surface, in session: Session) {
+        scene.select(surface, in: session)
+        scene.setFocus(surface, in: session)
+        if let region = session.effectiveLayout.region(of: surface), region != .main { lastSecondary = region }
+    }
+}

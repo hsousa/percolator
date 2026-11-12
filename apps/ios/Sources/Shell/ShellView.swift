@@ -91,7 +91,8 @@ struct ShellView: View {
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(session.name))
                     .accessibilityIdentifier("session.unavailable")
             } else {
-                SessionDetail(session: session, host: host)
+                SessionWorkspace(session: session, host: host, scene: $scene)
+                    .id(session.id)
             }
         } else {
             ContentUnavailableView(

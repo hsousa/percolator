@@ -1,0 +1,1 @@
+NEW ios: Open a session to see its tabs as the host arranges them: a Tabs button lists every open tab by area, shows one, and opens, moves or closes tabs for every device (Terminal, Diff and Files to start); on an unfolded foldable or an iPad the side tabs sit in a second column. Tab contents arrive in later updates. (#435)

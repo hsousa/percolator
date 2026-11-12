@@ -277,6 +277,7 @@ import Testing
         case .simulator: "simulator"
         case .notification: "notification"
         case .browserMediaEnded: "browser.media.ended"
+        case .connectionNonce: "nonce"
         }
     }
 
@@ -398,6 +399,7 @@ import Testing
         90: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         91: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         92: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        93: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -448,6 +450,7 @@ import Testing
         90: ["mac", "ios", "cli", "test", "tool"],
         91: ["mac", "ios", "cli", "test", "tool"],
         92: ["mac", "ios", "cli", "test", "tool"],
+        93: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -495,6 +498,7 @@ import Testing
         90: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         91: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         92: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        93: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -755,6 +759,7 @@ import Testing
             .simulator(SimulatorState(sessionID: session.id, devices: [], attached: [])),
             .notification(NotificationsWireTests.sample),
             .browserMediaEnded(BrowserMediaEnded(tabID: browserTab, streamID: SimulatorWire.streamFlag | 1, reason: .detached)),
+            .connectionNonce(ConnectionNonce(nonce: String(repeating: "a", count: PersonTicket.hexLength))),
         ]
     }
 
@@ -896,6 +901,7 @@ import Testing
         90: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         91: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         92: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        93: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1014,5 +1020,6 @@ extension WireSurfaceTests {
         90: [64, 96, 96],
         91: [64, 96, 96],
         92: [64, 96, 96],
+        93: [64, 96, 96],
     ]
 }

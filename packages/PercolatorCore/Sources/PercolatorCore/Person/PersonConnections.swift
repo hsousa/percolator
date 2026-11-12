@@ -41,11 +41,22 @@ actor PersonConnections {
 
     var isEnforcing: Bool { gate != nil }
 
-    /// Redeems `ticket` for `connection`; true marks it as the person. Nil or a refused ticket leaves it unverified.
+    /// The nonce a new local connection gets before its hello (#515): a ticket asked for with it redeems only there.
+    func open(connection: UUID, peer: PersonPeer?) async -> String {
+        await verifier.open(connection: connection, peer: peer)
+    }
+
+    /// Redeems `ticket` for `connection` (its hello); true marks it as the person. Nil or a refused ticket leaves it
+    /// unverified. Either way the connection's nonce is spent: a ticket only ever rides a hello.
     @discardableResult
     func verify(_ ticket: String?, connection: UUID) async -> Bool {
-        guard let ticket else { return false }
-        guard await verifier.redeem(ticket) else {
+        guard let ticket else {
+            await verifier.close(connection: connection)
+            return false
+        }
+        let redeemed = await verifier.redeem(ticket, connection: connection)
+        await verifier.close(connection: connection)
+        guard redeemed else {
             Self.logger.notice("refused a person ticket on connection \(connection.uuidString, privacy: .public)")
             return false
         }
@@ -69,6 +80,7 @@ actor PersonConnections {
 
     func forget(_ connection: UUID) async {
         people.remove(connection)
+        await verifier.close(connection: connection)
         await gate?.approvals.forgetAsker(connection)
     }
 

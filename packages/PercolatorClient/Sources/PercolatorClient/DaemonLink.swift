@@ -68,20 +68,27 @@ public struct SocketConnector: DaemonConnecting {
     public let clientKind: ClientKind
     /// A `.tool` client's session token (#258); nil for every other client.
     public let token: String?
-    /// Fetches a fresh person ticket (ADR 0005) on every connect, reconnects included (a ticket is single use and the
-    /// daemon may have restarted); nil from it connects unverified. Only the app and its menu bar helper pass one. Called
-    /// once the socket is connected, never before: the XPC rendezvous is a launchd MachService, so a message to it would
-    /// launch a daemon the person stopped.
-    public let personTicket: (@Sendable () async -> String?)?
+    /// Fetches a fresh person ticket (ADR 0005) for the connection's nonce (#515, ADR 0007) on every connect, reconnects
+    /// included (a ticket is single use and bound to one connection); nil from it connects unverified. Only the app and
+    /// its menu bar helper pass one. Called once the socket is connected and its nonce arrived, never before: the XPC
+    /// rendezvous is a launchd MachService, so a message to it would launch a daemon the person stopped.
+    public let personTicket: (@Sendable (_ nonce: String) async -> String?)?
+    /// Times `nonceWait`.
+    public let clock: any Clock<Duration>
+
+    /// How long a person connect waits for the daemon's nonce before saying hello unverified (an older daemon sends
+    /// none; it answers that hello with `versionMismatch`).
+    public static let nonceWait: Duration = .seconds(3)
 
     public init(
         socket: URL = PercolatorHome.socket(), clientKind: ClientKind = .mac, token: String? = nil,
-        personTicket: (@Sendable () async -> String?)? = nil
+        personTicket: (@Sendable (_ nonce: String) async -> String?)? = nil, clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.socket = socket
         self.clientKind = clientKind
         self.token = token
         self.personTicket = personTicket
+        self.clock = clock
     }
 
     /// A socket path too long to dial throws `SocketPathTooLongError` (permanent); every other failure as thrown.
@@ -90,9 +97,16 @@ public struct SocketConnector: DaemonConnecting {
     public func connect(restartWhenIdle: Bool) async throws -> any DaemonLink {
         do {
             let connection = try await FramedConnection.connect(unixPath: socket.path)
-            let ticket = await personTicket?()
+            var source: (@Sendable (DaemonClient) async -> String?)?
+            if let fetch = personTicket {
+                let clock = clock
+                source = { @Sendable (client: DaemonClient) async -> String? in
+                    guard let nonce = await client.connectionNonce(within: Self.nonceWait, clock: clock) else { return nil }
+                    return await fetch(nonce)
+                }
+            }
             let (client, welcome) = try await DaemonClient.connect(
-                transport: connection, clientKind: clientKind, token: token, personTicket: ticket, restartWhenIdle: restartWhenIdle
+                transport: connection, clientKind: clientKind, token: token, restartWhenIdle: restartWhenIdle, ticketSource: source
             )
             return DaemonClientLink(client: client, welcome: welcome)
         } catch FramedConnectionError.socketPathTooLong(let path, let bytes, let limit) {

@@ -180,7 +180,7 @@ import PercolatorProtocol
         var iterator = accepted.makeAsyncIterator()
         let (fd, peer) = try #require(await iterator.next())
         close(fd)
-        #expect(peer == PeerProcess(pid: getpid(), startTime: HostPeer.startTime(of: getpid())))
+        #expect(peer == PeerProcess(pid: getpid(), startTime: HostPeer.startTime(of: getpid()), identity: PersonPeer.current))
         #expect(peer?.isCurrent == true)
     }
 
@@ -207,7 +207,7 @@ import PercolatorProtocol
         let rig = try await PersonGateTests.Rig(enforcing: false)
         let client = try await rig.stranger()
         let peers = rig.server.livePeers()
-        #expect(peers == [PeerProcess(pid: getpid(), startTime: HostPeer.startTime(of: getpid()))])
+        #expect(peers == [PeerProcess(pid: getpid(), startTime: HostPeer.startTime(of: getpid()), identity: PersonPeer.current)])
         await client.close()
         await rig.stop()
     }

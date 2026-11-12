@@ -228,6 +228,10 @@ extension WireSurfaceTests {
              "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
              "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "previewTab", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
+        93: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "simulators", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
+             "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "fileChunk", "previewTab", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "providers", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -350,6 +354,8 @@ extension WireSurfaceTests {
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
         92: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping", "daemon.drain",
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
+        93: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping", "daemon.drain",
+             "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "person.approval", "person.approval.resolved"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -444,6 +450,7 @@ extension WireSurfaceTests {
         90: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
         91: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
         92: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended"],
+        93: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "file", "ports", "simulator", "notification", "browser.media.ended", "nonce"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -522,6 +529,7 @@ extension WireSurfaceTests {
         90: [96, 96, 96],
         91: [96, 96, 96],
         92: [96, 96, 96],
+        93: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -599,5 +607,6 @@ extension WireSurfaceTests {
         90: ["expired": 1, "used": 2, "invalid": 3],
         91: ["expired": 1, "used": 2, "invalid": 3],
         92: ["expired": 1, "used": 2, "invalid": 3],
+        93: ["expired": 1, "used": 2, "invalid": 3],
     ]
 }

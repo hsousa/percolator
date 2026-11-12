@@ -188,6 +188,9 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let raw = try await FramedConnection.connect(unixPath: setup.paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
+        guard case .connectionNonce = try Envelope(frame: try #require(await responses.next())) else {
+            Issue.record("expected the nonce first"); return
+        }
 
         let agent = AgentID(host: daemon.hostID, local: "any")
         try await raw.send(Envelope.request(id: 1, .agentSubscribe(AgentTarget(agentID: agent))).frame())

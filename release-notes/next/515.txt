@@ -1,0 +1,1 @@
+FIXED mac: A program running as you can no longer pass the Percolator app's person ticket on to its own connection: a ticket now works only on the connection the app asked for it on. (#515)

@@ -90,6 +90,8 @@
 /// 91: Device.kind (ClientKind, tolerant) (#433)
 /// 92: browser.input `key` takes the modifier key codes 0x36-0x3E (no chars/repeat/calls, down iff its bit is in mods),
 ///     `mods` bit 16 = Caps Lock on on every input type and in key.unhandled (#373)
+/// 93: the `nonce` envelope (ConnectionNonce), sent first on a local connection; a person ticket redeems only on the
+///     connection whose nonce it was issued for (#515, ADR 0007)
 public enum ProtocolVersion {
-    public static let current = 92
+    public static let current = 93
 }

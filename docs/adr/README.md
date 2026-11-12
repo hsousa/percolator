@@ -11,3 +11,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0005](0005-person-caller-trust.md) Only the signed app and paired devices act as the person (#482)
 - [0006](0006-restart-when-idle-over-hello.md) Restart when idle: drain requests travel on Hello (#494)
 - [0007](0007-threat-model.md) Threat model and accepted residuals (#486)
+- [0008](0008-person-ticket-accept-time-binding.md) Person tickets bind to the accept-time peer; exec before accept is a residual (#515)

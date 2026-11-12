@@ -6,17 +6,26 @@ import PercolatorClient
 
 /// A local hello's `personTicket` (ADR 0005, #489): a redeemed ticket marks the connection as the person, nothing else does.
 @Suite(.timeLimit(.minutes(1))) struct PersonConnectionTests {
-    /// Accepts exactly the tickets it was given, each once.
+    /// Accepts exactly the tickets it was given, each once, on any connection (binding: `PersonTicketBindingTests`).
     actor FakeVerifier: PersonVerifier {
         private var valid: Set<String>
         private(set) var redeemed: [String] = []
+        private(set) var opened: [UUID] = []
+        private(set) var closed: [UUID] = []
 
         init(_ valid: Set<String>) { self.valid = valid }
 
-        func redeem(_ ticket: String) -> Bool {
+        func open(connection: UUID, peer: PersonPeer?) -> String {
+            opened.append(connection)
+            return String(repeating: "0", count: PersonTicket.hexLength)
+        }
+
+        func redeem(_ ticket: String, connection: UUID) -> Bool {
             redeemed.append(ticket)
             return valid.remove(ticket) != nil
         }
+
+        func close(connection: UUID) { closed.append(connection) }
     }
 
     /// Records each hello it sees and each connection a request came from.
@@ -175,7 +184,7 @@ import PercolatorClient
     @Test func theSocketConnectorFetchesAFreshTicketForEveryConnect() async throws {
         let rig = try await Rig(valid: [Self.ticket, Self.other])
         let source = TicketSource([Self.ticket, Self.other])
-        let connector = SocketConnector(socket: rig.socket, clientKind: .mac, personTicket: { await source.take() })
+        let connector = SocketConnector(socket: rig.socket, clientKind: .mac, personTicket: { _ in await source.take() })
         let first = try await connector.connect()
         let second = try await connector.connect()
         #expect(await source.calls == 2)
@@ -191,7 +200,7 @@ import PercolatorClient
         let temp = try TempDir()
         defer { temp.remove() }
         let source = TicketSource([Self.ticket])
-        let connector = SocketConnector(socket: temp.url.appending(path: "none.sock"), clientKind: .mac, personTicket: { await source.take() })
+        let connector = SocketConnector(socket: temp.url.appending(path: "none.sock"), clientKind: .mac, personTicket: { _ in await source.take() })
         await #expect(throws: (any Error).self) { _ = try await connector.connect() }
         #expect(await source.calls == 0)
     }

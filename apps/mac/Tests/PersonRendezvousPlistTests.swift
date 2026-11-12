@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
@@ -29,8 +30,17 @@ import Testing
     /// No daemon answers: nil, promptly, never a hang (each connect waits on it).
     @Test func aServiceNobodyServesGivesNoTicket() async {
         let started = ContinuousClock.now
-        let ticket = await PersonTicketFetcher.fetch(service: "com.butitworks.percolator.tests.none-\(UUID().uuidString)", timeout: .seconds(10))
+        let nonce = String(repeating: "ab", count: PersonTicket.hexLength / 2)
+        let ticket = await PersonTicketFetcher.fetch(
+            nonce: nonce, service: "com.butitworks.percolator.tests.none-\(UUID().uuidString)", timeout: .seconds(10)
+        )
         #expect(ticket == nil)
         #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    /// A malformed nonce (#515) gets no ticket.
+    @Test func aMalformedNonceGivesNoTicket() async {
+        let ticket = await PersonTicketFetcher.fetch(nonce: "nope", service: "com.butitworks.percolator.tests.none", timeout: .seconds(10))
+        #expect(ticket == nil)
     }
 }

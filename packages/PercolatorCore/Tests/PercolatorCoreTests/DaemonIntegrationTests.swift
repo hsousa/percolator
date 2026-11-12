@@ -343,6 +343,10 @@ import PercolatorClient
         let raw = try await FramedConnection.connect(unixPath: paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
+        // A daemon's first frame on a local connection is its nonce (#515), before any hello.
+        guard case .connectionNonce = try Envelope(frame: try #require(await responses.next())) else {
+            Issue.record("expected the nonce first"); return
+        }
 
         try await raw.send(Envelope.request(id: 1, .projectAdd(ProjectAddParams(path: "/tmp"))).frame())
         guard case let .response(id, .failure(error)) = try Envelope(frame: try #require(await responses.next())) else {
@@ -365,6 +369,9 @@ import PercolatorClient
         let raw = try await FramedConnection.connect(unixPath: paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
+        guard case .connectionNonce = try Envelope(frame: try #require(await responses.next())) else {
+            Issue.record("expected the nonce first"); return
+        }
 
         let bogus = #"{"id":7,"method":"does.not.exist","params":{},"type":"req"}"#
         try await raw.send(Frame(kind: .control, payload: Data(bogus.utf8)))

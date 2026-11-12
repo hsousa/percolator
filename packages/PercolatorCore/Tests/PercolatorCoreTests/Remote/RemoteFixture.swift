@@ -206,12 +206,20 @@ final class Peer {
         return id
     }
 
+    /// A local connection's `nonce` envelope (#515), once it arrived; `next` never returns it.
+    private(set) var nonce: String?
+
     /// The next control envelope; nil once the connection is closed.
     func next() async -> Envelope? {
         while true {
             guard let frame = try? await frames.next() else { return nil }
             guard frame.kind == .control else { continue }
-            return try? Envelope(frame: frame)
+            let envelope = try? Envelope(frame: frame)
+            if case let .connectionNonce(value)? = envelope {
+                nonce = value.nonce
+                continue
+            }
+            return envelope
         }
     }
 

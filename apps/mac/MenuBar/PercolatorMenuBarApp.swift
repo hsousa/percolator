@@ -40,7 +40,7 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
     /// `PERCOLATOR_HOME` points the socket elsewhere.
     static func connector() -> SocketConnector {
         let ownDaemon = (ProcessInfo.processInfo.environment["PERCOLATOR_HOME"] ?? "").isEmpty
-        let fetch: @Sendable () async -> String? = { await PersonTicketFetcher.fetch() }
+        let fetch: @Sendable (String) async -> String? = { nonce in await PersonTicketFetcher.fetch(nonce: nonce) }
         return SocketConnector(socket: PercolatorHome.socket(), personTicket: ownDaemon ? fetch : nil)
     }
 

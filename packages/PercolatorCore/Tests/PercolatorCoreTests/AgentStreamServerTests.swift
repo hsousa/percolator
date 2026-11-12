@@ -44,10 +44,15 @@ struct EnvelopeClient {
         try await connection.send(Envelope.request(id: id, request).frame())
     }
 
-    /// The next envelope, or nil once the connection ends.
+    /// The next envelope, or nil once the connection ends. A daemon's `nonce` envelope (#515, first on the connection) is
+    /// skipped.
     mutating func next() async throws -> Envelope? {
-        guard let frame = try await frames.next() else { return nil }
-        return try Envelope(frame: frame)
+        while true {
+            guard let frame = try await frames.next() else { return nil }
+            let envelope = try Envelope(frame: frame)
+            if case .connectionNonce = envelope { continue }
+            return envelope
+        }
     }
 }
 

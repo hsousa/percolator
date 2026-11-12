@@ -6,7 +6,7 @@ Report security issues privately through GitHub's **Report a vulnerability** but
 
 ## What Percolator protects, and what it doesn't
 
-Percolator's daemon runs as you, and so do your terminals and agents. The full model and its accepted residuals: [ADR 0007](docs/adr/0007-threat-model.md); who counts as you: [ADR 0005](docs/adr/0005-person-caller-trust.md).
+Percolator's daemon runs as you, and so do your terminals and agents. The full model and its accepted residuals: [ADR 0007](docs/adr/0007-threat-model.md) and [ADR 0008](docs/adr/0008-person-ticket-accept-time-binding.md); who counts as you: [ADR 0005](docs/adr/0005-person-caller-trust.md).
 
 - **You.** Pairing devices, inviting, remote access, loosening trust or permission modes, host settings, and answering agent or site approvals are done directly only by the Percolator app (identified by its code signature over XPC, bound to its own socket connection) or a device you paired. Asked from anywhere else, such as a script, a terminal or an agent's own client, they wait for you to allow them once in the app or on a paired device.
 - **Agents.** Agents talk to the daemon through a per-launch token scoped to their own session. Their browser use is gated per site; password, one-time-code and card fields read as hidden. This is a guardrail for well-meaning agents, not a sandbox: anything running as you can, in the end, do what you can (type into your terminals, drive the app through accessibility, edit Percolator's state, or read its host key and pair itself). For a real boundary use your agent harness's sandbox.

@@ -7,11 +7,21 @@ struct PeerProcess: Equatable, Sendable {
     var pid: Int32
     /// Microseconds (`HostPeer.startTime`); nil when the process was already gone at accept.
     var startTime: UInt64?
+    /// The peer's pid + pidversion at accept (`LOCAL_PEERTOKEN`, #515): what a person ticket's XPC sender must equal. Nil
+    /// when the kernel won't say or names another pid than `LOCAL_PEERPID` (no ticket then).
+    var identity: PersonPeer?
+
+    init(pid: Int32, startTime: UInt64?, identity: PersonPeer? = nil) {
+        self.pid = pid
+        self.startTime = startTime
+        self.identity = identity
+    }
 
     /// The peer of the connected Unix socket `fd`, or nil when the kernel won't say.
     static func of(socket fd: Int32) -> PeerProcess? {
         guard let pid = HostPeer.peerPID(fd) else { return nil }
-        return PeerProcess(pid: pid, startTime: HostPeer.startTime(of: pid))
+        let identity = PersonPeer.of(socket: fd).flatMap { $0.pid == pid ? $0 : nil }
+        return PeerProcess(pid: pid, startTime: HostPeer.startTime(of: pid), identity: identity)
     }
 
     /// The pid still names the process that connected.

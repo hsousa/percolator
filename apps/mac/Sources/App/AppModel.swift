@@ -284,7 +284,7 @@ final class AppModel {
 
     /// This Mac's socket; each connect also fetches a person ticket when the socket is this build's agent's daemon (#489).
     static func localConnector(options: LaunchOptions) -> SocketConnector {
-        let fetch: @Sendable () async -> String? = { await PersonTicketFetcher.fetch() }
+        let fetch: @Sendable (String) async -> String? = { nonce in await PersonTicketFetcher.fetch(nonce: nonce) }
         return SocketConnector(socket: PercolatorHome.socket(), personTicket: options.fetchesPersonTicket ? fetch : nil)
     }
 

@@ -10,16 +10,35 @@ public enum PersonTicket {
     }
 }
 
-/// The XPC rendezvous's request (#489): carries nothing; a peer that meets the daemon's code requirement gets a
-/// `PersonTicketReply`. Not the socket wire (no `ProtocolVersion` bump): the app and the daemon ship in one bundle.
-public struct PersonTicketRequest: Codable, Sendable, Equatable {
-    public init() {}
+/// The XPC rendezvous's request (#489, #515, ADR 0007): an XPC dictionary whose `nonceKey` string is the `nonce` envelope
+/// of the socket connection the ticket is for. A dictionary, not `Codable`: the daemon reads the message's audit token.
+/// Not the socket wire (no `ProtocolVersion` bump): the app and the daemon ship in one bundle.
+public enum PersonTicketRequest {
+    public static let nonceKey = "nonce"
 }
 
-/// The rendezvous's answer: one fresh ticket.
-public struct PersonTicketReply: Codable, Sendable, Equatable {
-    public var ticket: String
-    public init(ticket: String) { self.ticket = ticket }
+/// The rendezvous's answer: a dictionary with one fresh ticket under `ticketKey`, or without it when refused.
+public enum PersonTicketReply {
+    public static let ticketKey = "ticket"
+}
+
+/// The first frame a daemon sends on a local socket connection (`nonce` envelope, 93, #515, ADR 0007): a fresh per
+/// connection value (64 lowercase hex, `PersonTicket.isValid`) a person client hands back over the XPC rendezvous so the
+/// ticket it gets redeems only on this connection. A malformed nonce fails the envelope (clients skip it).
+public struct ConnectionNonce: Codable, Sendable, Equatable {
+    public var nonce: String
+
+    public init(nonce: String) { self.nonce = nonce }
+
+    private enum CodingKeys: String, CodingKey { case nonce }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        nonce = try container.decode(String.self, forKey: .nonce)
+        guard PersonTicket.isValid(nonce) else {
+            throw DecodingError.dataCorruptedError(forKey: .nonce, in: container, debugDescription: "malformed connection nonce")
+        }
+    }
 }
 
 /// A person-only request from a client that isn't the person, raised to the person as the `person.approval` event; ends

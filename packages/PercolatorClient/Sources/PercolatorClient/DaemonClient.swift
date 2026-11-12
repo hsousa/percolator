@@ -110,6 +110,8 @@ public actor DaemonClient {
     /// otherwise and once a welcome arrives). A pending remote pairing's `pairing.result` (seq 0) arrives here, so
     /// whoever reads `events` never sees it.
     private var prelude: Prelude?
+    /// The local daemon's `nonce` envelope and who waits for it (`DaemonClient+ConnectionNonce.swift`, #515).
+    var nonceState = NonceState()
     private struct Prelude {
         var held: [SequencedEvent] = []
         var waiter: (id: UInt64, continuation: CheckedContinuation<SequencedEvent, any Error>)?
@@ -162,7 +164,8 @@ public actor DaemonClient {
     }
 
     /// `token`: a `.tool` client's session token (#258), sent in its hello; nil for every other client. `personTicket`:
-    /// the single-use ticket the app or menu bar helper got over the daemon's XPC rendezvous (ADR 0005); nil otherwise.
+    /// a ticket fetched before connecting. A real daemon binds tickets to the connection whose nonce they were asked
+    /// with (#515), so only test verifiers accept one here; person clients use `SocketConnector` (`ticketSource`).
     /// `restartWhenIdle`: `Hello.restartWhenIdle` (#494), asking a daemon of another version to restart once idle.
     public static func connect(
         socketPath: URL, clientKind: ClientKind, token: String? = nil, personTicket: String? = nil, restartWhenIdle: Bool = false,
@@ -175,18 +178,22 @@ public actor DaemonClient {
         )
     }
 
-    /// Says hello over an already started transport (the dialers return started ones).
+    /// Says hello over an already started transport (the dialers return started ones). `ticketSource`, when
+    /// `personTicket` is nil, gets the reading client before the hello to fetch a ticket for its connection (#515).
     public static func connect(
         transport connection: any FrameTransport, clientKind: ClientKind, token: String? = nil, personTicket: String? = nil,
         restartWhenIdle: Bool = false,
-        eventCapacity: Int = defaultEventCapacity
+        eventCapacity: Int = defaultEventCapacity,
+        ticketSource: (@Sendable (DaemonClient) async -> String?)? = nil
     ) async throws -> (client: DaemonClient, welcome: Welcome) {
         precondition(eventCapacity > 0, "eventCapacity must be positive")
         let client = DaemonClient(connection: connection, eventCapacity: eventCapacity)
         await client.startReading()
         do {
+            var ticket = personTicket
+            if ticket == nil, let ticketSource { ticket = await ticketSource(client) }
             let hello = Hello(
-                protocolVersion: ProtocolVersion.current, clientKind: clientKind, token: token, personTicket: personTicket,
+                protocolVersion: ProtocolVersion.current, clientKind: clientKind, token: token, personTicket: ticket,
                 restartWhenIdle: restartWhenIdle ? true : nil
             )
             let response = try await client.request(.hello(hello))
@@ -846,6 +853,7 @@ public actor DaemonClient {
         case let .notification(notification): deliverNotification(notification)
         case let .simulator(state): deliverSimulator(state)
         case let .browserMediaEnded(ended): endBrowserMedia(ended)
+        case let .connectionNonce(nonce): receiveNonce(nonce.nonce)
         case .request: break
         }
     }
@@ -913,6 +921,7 @@ public actor DaemonClient {
         finishPortsStreams()
         finishSimulatorFollowers()
         finishNotificationStream()
+        finishNonceWaiters()
         finishSimulatorLanes()
         finishBrowserMediaLanes()
         let terminals = terminalStreams.values

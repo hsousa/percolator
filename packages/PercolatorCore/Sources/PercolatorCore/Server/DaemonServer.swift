@@ -173,7 +173,8 @@ public final class DaemonServer: @unchecked Sendable {
     }
 
     /// The process on the far end of local connection `id`, read at accept (#500); nil for remote, adopted-in-test or
-    /// ended connections. Display only (`PersonOrigin`), never a trust input.
+    /// ended connections. Here for `PersonOrigin` (display only); its `identity` binds the connection's person ticket
+    /// (#515), which `serve` reads at accept, not through this.
     func peer(of id: UUID) -> PeerProcess? {
         lock.withLock { connections[id]?.peer }
     }
@@ -193,7 +194,7 @@ public final class DaemonServer: @unchecked Sendable {
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
                     ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, persons: persons, sessions: sessions, attachments: attachments,
                     simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams,
-                    connectionID: id, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, gate: gate,
+                    connectionID: id, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, peer: peer, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
@@ -312,7 +313,7 @@ public final class DaemonServer: @unchecked Sendable {
         simulatorStates: (any SimulatorStateSubscribing)? = nil, browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
         connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, clock: any Clock<Duration> = ContinuousClock(),
-        kind: ConnectionKind = .local, remote: RemoteService? = nil,
+        kind: ConnectionKind = .local, peer: PeerProcess? = nil, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true },
         deviceID: @escaping @Sendable () -> String? = { nil }
     ) async {
@@ -330,6 +331,16 @@ public final class DaemonServer: @unchecked Sendable {
             } catch {
                 transport.cancel()
                 return
+            }
+            // First frame (#515, ADR 0007): the nonce a person ticket for this connection must be asked with. A failed
+            // send leaves the connection to `run`, which sees it end and closes the nonce (`forget`).
+            if let persons {
+                let nonce = await persons.open(connection: connectionID, peer: peer?.identity)
+                do {
+                    try await transport.send(Envelope.connectionNonce(ConnectionNonce(nonce: nonce)).frame())
+                } catch {
+                    transport.cancel()
+                }
             }
             await run(served, on: transport, frames: transport.frames.makeAsyncIterator(), replaying: nil)
         case .remote(let source):
@@ -533,8 +544,12 @@ public final class DaemonServer: @unchecked Sendable {
                         if case .welcome = response { catchUp = await handler.pendingNotices(scope: scope) }
                         // Before the welcome goes out, so the client's first request already counts as the person. Only a
                         // local, unscoped connection: a paired device is the person by pairing, a tool never is.
-                        if case .welcome = response, !kind.isRemote, scope == nil, let persons = served.persons {
-                            if await persons.verify(personTicket, connection: connectionID) { typist = .person }
+                        // Every local hello spends the connection's nonce and tickets (#515); only a welcomed unscoped one
+                        // redeems its ticket.
+                        if !kind.isRemote, let persons = served.persons {
+                            var redeemable: String?
+                            if case .welcome = response, scope == nil { redeemable = personTicket }
+                            if await persons.verify(redeemable, connection: connectionID) { typist = .person }
                         }
                         // #520: no `contextID` for an unverified local client (decided once verification above ran).
                         if case .welcome = response,

@@ -1068,6 +1068,8 @@ public enum Envelope: Sendable, Equatable {
     case browserMediaEnded(BrowserMediaEnded)
     /// A host notification, pushed to connections subscribed with `notifications.subscribe`. Added in 59 (#177).
     case notification(HostNotification)
+    /// The local connection's nonce (`ConnectionNonce`), sent first, before hello. Added in 93 (#515, ADR 0007).
+    case connectionNonce(ConnectionNonce)
 }
 
 extension Envelope: Codable {
@@ -1128,6 +1130,8 @@ extension Envelope: Codable {
             self = .browserMediaEnded(try container.decode(BrowserMediaEnded.self, forKey: .payload))
         case "notification":
             self = .notification(try container.decode(HostNotification.self, forKey: .payload))
+        case "nonce":
+            self = .connectionNonce(try container.decode(ConnectionNonce.self, forKey: .payload))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -1191,6 +1195,9 @@ extension Envelope: Codable {
         case let .notification(notification):
             try container.encode("notification", forKey: .type)
             try container.encode(notification, forKey: .payload)
+        case let .connectionNonce(nonce):
+            try container.encode("nonce", forKey: .type)
+            try container.encode(nonce, forKey: .payload)
         }
     }
 }

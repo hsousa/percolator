@@ -42,6 +42,7 @@ actor FakeToolContext: ToolContext {
     /// One workspace call, as recorded.
     enum WorkspaceCall: Equatable {
         case apply([LayoutOp]), closeTab(Surface, [LayoutOp]), reveal(Surface), openTerminal(String?), closeTerminal(TerminalID)
+        case openPreview(String, LayoutRegion?)
     }
 
     static let sessionID = SessionID(host: host, local: "s")
@@ -57,6 +58,8 @@ actor FakeToolContext: ToolContext {
     private var revealFailure: (any Error)?
     /// Thrown by the next `applyLayout` (after it is recorded).
     private var applyFailure: (any Error)?
+    /// Thrown by the next `openPreview` (after it is recorded).
+    private var previewFailure: (any Error)?
     nonisolated let agentID: AgentID?
 
     init(tabs: [BrowserTab] = [], openWaitsForList: Bool = false, agentID: AgentID? = FakeToolContext.agent) {
@@ -67,6 +70,7 @@ actor FakeToolContext: ToolContext {
 
     func failReveal(with error: any Error) { revealFailure = error }
     func failNextApply(with error: any Error) { applyFailure = error }
+    func failNextPreview(with error: any Error) { previewFailure = error }
 
     /// Places `surfaces` in `region` (adding terminals/browser/simulator tabs to the session as needed).
     func place(_ surfaces: [Surface], in region: LayoutRegion, collapsed: Bool? = nil) throws {
@@ -129,6 +133,20 @@ actor FakeToolContext: ToolContext {
         let id = TerminalID(host: Self.host, local: "t\(current.terminals.count + 1)")
         try place([.terminal(id)], in: .bottom)
         return current.terminals.last ?? TerminalInfo(id: id, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+    }
+
+    /// As the daemon (`PreviewTabs.open`): the tab already on `path` stays where it is, else a new one in `region` (side).
+    func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab {
+        workspaceCalls.append(.openPreview(path, region))
+        if let once = previewFailure {
+            previewFailure = nil
+            throw once
+        }
+        if let failure { throw failure }
+        let newID = PreviewTabID(host: Self.host, local: "p\((current.previewTabs ?? []).count + 1)")
+        let (session, tab) = try PreviewTabs.open(path: path, region: region ?? .side, in: current, newID: newID, isHome: false)
+        current = session
+        return tab
     }
 
     func closeTerminal(_ id: TerminalID) async throws {

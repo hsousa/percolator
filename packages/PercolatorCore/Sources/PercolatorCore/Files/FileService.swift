@@ -16,7 +16,8 @@ protocol FilesServing: Sendable {
     /// service shuts down.
     func watch(_ session: SessionID, path: String) async throws -> AsyncStream<FileChange>
     /// `preview.open` (#475): `path` if `read` may read it, in the form a preview tab stores (its dedup key).
-    func previewPath(_ session: SessionID, path: String) async throws -> String
+    /// `touchedByCaller`: an agent's own tool call (#478), which touches `path` itself (ADR 0004).
+    func previewPath(_ session: SessionID, path: String, touchedByCaller: Bool) async throws -> String
 }
 
 extension FilesServing {
@@ -28,7 +29,7 @@ extension FilesServing {
         throw ProtocolError(code: .invalidRequest, message: "File watches aren't available")
     }
 
-    func previewPath(_ session: SessionID, path: String) async throws -> String {
+    func previewPath(_ session: SessionID, path: String, touchedByCaller: Bool) async throws -> String {
         throw ProtocolError(code: .invalidRequest, message: "File previews aren't available")
     }
 }
@@ -314,9 +315,10 @@ actor FileService: FilesServing {
     /// The URL `path` names, if this session may read it: workspace-relative (`Confinement`), or absolute / `~/…` and
     /// inside the workspace, or one of the paths the session's agents touched (`touched`), compared as written (standardized)
     /// and canonically (`/tmp` = `/private/tmp`). Anything else is `outsideWorkspace`, never echoing the path. The URL is
-    /// canonical; readers still open it with `O_NOFOLLOW_ANY`.
-    func readable(_ sessionID: SessionID, path: String) async throws -> URL {
-        let target = try await readTarget(sessionID, path: path)
+    /// canonical; readers still open it with `O_NOFOLLOW_ANY`. `alsoTouched`: `path` itself counts as touched (only
+    /// `previewPath`'s `touchedByCaller`).
+    func readable(_ sessionID: SessionID, path: String, alsoTouched: Bool = false) async throws -> URL {
+        let target = try await readTarget(sessionID, path: path, alsoTouched: alsoTouched)
         return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) { try target() }
     }
 
@@ -324,9 +326,11 @@ actor FileService: FilesServing {
     /// tab however it is spelled: a workspace file workspace-relative (`a.md`, `./a.md` and `<root>/a.md` alike), anything
     /// else its absolute path with the folder canonicalized (`/tmp/a` and `/private/tmp/a` alike; the stored form is still
     /// readable: `readTarget` matches it canonically). The workspace root itself `invalidRequest`.
-    func previewPath(_ sessionID: SessionID, path: String) async throws -> String {
+    /// `touchedByCaller` (#478): the request is an agent's own `workspace_open kind:file` call, which touches `path` (ADR
+    /// 0004); counted here so the open never races the transcript line carrying that call, which then keeps it touched.
+    func previewPath(_ sessionID: SessionID, path: String, touchedByCaller: Bool = false) async throws -> String {
         try await explaining(path) {
-            _ = try await readable(sessionID, path: path)
+            _ = try await readable(sessionID, path: path, alsoTouched: touchedByCaller)
             let stored: String
             if path.hasPrefix("/") || path.hasPrefix("~/") {
                 let root = try await resolve(sessionID).root
@@ -348,7 +352,7 @@ actor FileService: FilesServing {
 
     /// `readable`'s answer as work for the caller's own deadline (canonicalizing a workspace path can stall on a hung
     /// volume, so it runs inside the read's one deadline). An absolute path is checked here, under deadlines of its own.
-    private func readTarget(_ sessionID: SessionID, path: String) async throws -> @Sendable () throws -> URL {
+    private func readTarget(_ sessionID: SessionID, path: String, alsoTouched: Bool = false) async throws -> @Sendable () throws -> URL {
         let workspace = try await resolve(sessionID)
         guard path.hasPrefix("/") || path.hasPrefix("~/") else {
             return { try Confinement.resolve(relative: path, in: workspace.root) }
@@ -359,7 +363,8 @@ actor FileService: FilesServing {
         }
         let url = absolute.url
         if absolute.inside { return { url } }
-        let touched = await touched(sessionID)
+        var touched = await touched(sessionID)
+        if alsoTouched, let own = TouchedPaths.normalized(path, home: home) { touched.insert(own) }
         if touched.contains(absolute.lexical) { return { url } }
         // Spelled another way (`/tmp` vs `/private/tmp`): compare folders canonically, only for touched paths with the same
         // file name, never canonicalizing one macOS guards with a privacy prompt (that would prompt on the host's screen).

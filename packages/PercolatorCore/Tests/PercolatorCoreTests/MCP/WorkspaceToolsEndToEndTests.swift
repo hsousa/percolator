@@ -115,6 +115,58 @@ import PercolatorProtocol
         #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.mine.id)?.terminals.count == 1 }, "the first open reached the daemon")
     }
 
+    /// #478: `workspace_open kind:file` opens a preview tab for a workspace file and for a file outside the workspace no
+    /// earlier call touched (the call itself touches it); opening it again reuses the tab; the layout lists both and they
+    /// close like any tab.
+    @Test func aToolOpensFilePreviewsInsideAndOutsideTheWorkspace() async throws {
+        let rig = try await ToolConnectionTests.rig(files: true)
+        defer { Task { await rig.teardown() } }
+        let outside = try TempDir()
+        defer { outside.remove() }
+        let file = outside.url.appending(path: "report.pdf")
+        try Data("%PDF".utf8).write(to: file)
+        let harness = MCPHarness(context: try await Self.session(rig))
+
+        let inside = await harness.callTool(id: 1, "workspace_open", arguments: #"{"kind": "file", "path": "docs/spec.md"}"#)
+        #expect(inside.isError == false, "\(inside.text ?? "")")
+        var session = try #require(await rig.f.store.session(rig.mine.id))
+        let spec = try #require(session.previewTabs?.first)
+        #expect(spec.path == "docs/spec.md")
+        #expect(inside.text == #"Opened preview:\#(spec.id.local) (file "docs/spec.md") in side."#)
+        #expect(session.effectiveLayout.region(of: .preview(spec.id)) == .side && !session.effectiveLayout.sideCollapsed)
+
+        let away = await harness.callTool(id: 2, "workspace_open", arguments: #"{"kind": "file", "path": "\#(file.path)", "region": "main", "reveal": false}"#)
+        #expect(away.isError == false, "\(away.text ?? "")")
+        session = try #require(await rig.f.store.session(rig.mine.id))
+        let report = try #require(session.previewTabs?.first { $0.path == file.path })
+        #expect(session.effectiveLayout.region(of: .preview(report.id)) == .main)
+        let again = await harness.callTool(id: 3, "workspace_open", arguments: #"{"kind": "file", "path": "\#(file.path)", "reveal": false}"#)
+        #expect(again.text == #"preview:\#(report.id.local) (file "\#(file.path)") was already open in main."#, "\(again.text ?? "")")
+
+        let listed = await harness.callTool(id: 4, "workspace_layout")
+        #expect(listed.text?.contains(#"preview:\#(report.id.local) - file preview of "\#(file.path)""#) == true, "\(listed.text ?? "")")
+        let closed = await harness.callTool(id: 5, "workspace_close", arguments: #"{"tab": "preview:\#(spec.id.local)"}"#)
+        #expect(closed.isError == false, "\(closed.text ?? "")")
+        #expect(await rig.f.store.session(rig.mine.id)?.previewTabs == [report])
+        await harness.finish()
+    }
+
+    /// A path the read scope refuses (`..`, never touched) is the tool's error and opens nothing; an archived session too.
+    @Test func aRefusedOrArchivedFileOpenIsTheToolsError() async throws {
+        let rig = try await ToolConnectionTests.rig(files: true)
+        defer { Task { await rig.teardown() } }
+        let session = try await Self.session(rig)
+        let harness = MCPHarness(context: session)
+        let refused = await harness.callTool(id: 1, "workspace_open", arguments: #"{"kind": "file", "path": "../elsewhere.md"}"#)
+        #expect(refused.isError == true, "\(refused.text ?? "")")
+        #expect(await rig.f.store.session(rig.mine.id)?.previewTabs == nil)
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.mine.id, removeWorktree: false, force: true))
+        let archived = await harness.callTool(id: 2, "workspace_open", arguments: #"{"kind": "file", "path": "a.md"}"#)
+        #expect(archived.isError == true, "\(archived.text ?? "")")
+        #expect(await rig.f.store.session(rig.mine.id)?.previewTabs == nil)
+        await harness.finish()
+    }
+
     @Test func anArchivedSessionIsGoneForTheTools() async throws {
         let rig = try await ToolConnectionTests.rig()
         defer { Task { await rig.teardown() } }

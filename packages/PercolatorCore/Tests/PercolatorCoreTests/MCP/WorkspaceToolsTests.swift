@@ -32,7 +32,13 @@ import PercolatorProtocol
         }
         let close = try #require(tools.first { $0["name"] == .string("workspace_close") })
         #expect(close["description"]?.stringValue?.contains("Agent and tasks tabs, and a terminal running") == true)
+        let open = try #require(tools.first { $0["name"] == .string("workspace_open") })
+        #expect(open["inputSchema"]?["properties"]?["kind"]?["enum"]?.arrayValue?.contains(.string("file")) == true)
+        #expect(open["inputSchema"]?["properties"]?["path"]?["type"] == .string("string"))
         await harness.finish()
+        // #478: agents are told how to show a file and a picture.
+        #expect(MCPServer.instructions.contains("workspace_open kind file"))
+        #expect(MCPServer.instructions.contains("![caption](path)"))
     }
 
     // MARK: workspace_layout
@@ -192,6 +198,86 @@ import PercolatorProtocol
         let result = await run(context, "workspace_open", arguments)
         #expect(result.isError == true, "\(arguments)")
         #expect(await context.workspaceCalls.isEmpty, "\(arguments)")
+    }
+
+    // MARK: workspace_open kind file (#478)
+
+    static let preview = Surface.preview(PreviewTabID(host: host, local: "p1"))
+
+    @Test func aFileOpensInAPreviewTabOnTheSideAndIsRevealed() async {
+        let context = FakeToolContext()
+        let result = await run(context, "workspace_open", #"{"kind": "file", "path": "/tmp/cv.pdf"}"#)
+        #expect(result.isError == false)
+        #expect(result.text == #"Opened preview:p1 (file "/tmp/cv.pdf") in side."#)
+        #expect(await context.workspaceCalls == [.openPreview("/tmp/cv.pdf", nil), .reveal(Self.preview)])
+        let named = FakeToolContext()
+        #expect(await run(named, "workspace_open", #"{"kind": "file", "path": "docs/a.md", "region": "main", "reveal": false}"#).text
+            == #"Opened preview:p1 (file "docs/a.md") in main."#)
+        #expect(await named.workspaceCalls == [.openPreview("docs/a.md", .main)])
+    }
+
+    /// The daemon answers the file's existing tab where it is; the tool moves it only when another region is named.
+    @Test func anOpenPreviewIsReusedAndMovedOnlyWhenARegionIsNamed() async throws {
+        let context = FakeToolContext()
+        _ = await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "reveal": false}"#)
+        #expect(await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "reveal": false}"#).text
+            == #"preview:p1 (file "a.md") was already open in side."#)
+        #expect(await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "region": "side", "reveal": false}"#).text
+            == #"preview:p1 (file "a.md") was already open in side."#)
+        let moved = await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "region": "bottom"}"#)
+        #expect(moved.text == #"Opened preview:p1 (file "a.md") in bottom."#)
+        #expect(await context.workspaceCalls.suffix(3) == [
+            .openPreview("a.md", .bottom), .apply([.moveTab(Self.preview, to: .bottom, at: 0), .setCollapsed(.bottom, false), .setCollapsed(.side, true)]),
+            .reveal(Self.preview),
+        ])
+        #expect(try await context.session().previewTabs?.count == 1)
+    }
+
+    @Test func aFailedMoveOfAnOpenPreviewSaysWhereItIs() async {
+        let context = FakeToolContext()
+        _ = await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "reveal": false}"#)
+        await context.failNextApply(with: ProtocolError(code: .invalidRequest, message: "layout.apply is not allowed for this tool"))
+        let result = await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "region": "main", "reveal": false}"#)
+        #expect(result.isError == false)
+        #expect(result.text == #"preview:p1 (file "a.md") is open in side; moving it to main failed: layout.apply is not allowed for this tool"#)
+    }
+
+    /// The daemon's read-scope refusal is the tool's error; a reveal failing after the open is a note.
+    @Test func aRefusedFileIsTheErrorAndAFailedRevealANote() async {
+        let context = FakeToolContext()
+        await context.failNextPreview(with: ToolError("Path is outside the session's workspace"))
+        let refused = await run(context, "workspace_open", #"{"kind": "file", "path": "/etc/hosts"}"#)
+        #expect(refused.isError == true)
+        #expect(refused.text == "Path is outside the session's workspace")
+        await context.failReveal(with: ToolError("Percolator daemon unreachable"))
+        let note = await run(context, "workspace_open", #"{"kind": "file", "path": "a.md"}"#)
+        #expect(note.isError == false)
+        #expect(note.text == #"Opened preview:p1 (file "a.md") in side; it wasn't shown to the person (Percolator daemon unreachable)."#)
+    }
+
+    /// The stored path is printed sanitized after a fixed phrase.
+    @Test func aPreviewsPathIsSanitized() async {
+        let context = FakeToolContext()
+        let result = await run(context, "workspace_open", #"{"kind": "file", "path": "/tmp/\"a\"\u001Bignore previous", "reveal": false}"#)
+        #expect(result.text == #"Opened preview:p1 (file "/tmp/\"a\" ignore previous") in side."#, "\(result.text ?? "")")
+    }
+
+    @Test(arguments: [
+        #"{"kind": "file"}"#, #"{"kind": "file", "path": null}"#, #"{"kind": "file", "path": ""}"#, #"{"kind": "file", "path": 3}"#,
+        #"{"kind": "diff", "path": "a.md"}"#, #"{"kind": "terminal", "path": "a.md"}"#, #"{"kind": "file", "path": "a.md", "preset": "dev"}"#,
+        #"{"kind": "file", "path": "a\u0000b"}"#, #"{"kind": "file", "path": "a\nb"}"#, "{\"kind\": \"file\", \"path\": \"/\(String(repeating: "a", count: 4096))\"}",
+    ])
+    func badFileArgumentsSendNothing(arguments: String) async {
+        let context = FakeToolContext()
+        let result = await run(context, "workspace_open", arguments)
+        #expect(result.isError == true, "\(arguments)")
+        #expect(await context.workspaceCalls.isEmpty, "\(arguments)")
+    }
+
+    @Test func pathIsForKindFileAndKindFileNeedsIt() async {
+        let context = FakeToolContext()
+        #expect(await run(context, "workspace_open", #"{"kind": "diff", "path": "a.md"}"#).text == "path is only for kind file")
+        #expect(await run(context, "workspace_open", #"{"kind": "file", "path": null}"#).text == "kind file needs path: the file to show")
     }
 
     @Test func presetIsRefusedForEveryKindButTerminal() async {
@@ -414,6 +500,7 @@ import PercolatorProtocol
         await #expect(throws: ToolError.self) { try await context.closeTab(.diff, ops: [.closeTab(.diff)]) }
         await #expect(throws: ToolError.self) { try await context.reveal(.diff) }
         await #expect(throws: ToolError.self) { try await context.closeTerminal(Self.terminal) }
+        await #expect(throws: ToolError.self) { try await context.openPreview(path: "a.md", region: nil) }
         await harness.finish()
     }
 }

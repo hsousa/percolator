@@ -7,12 +7,17 @@ import PercolatorProtocol
 struct ClaudeProvider: AgentProvider {
     var id: ProviderID { .claude }
 
-    /// Read, Write, Edit and MultiEdit's `file_path`; NotebookEdit's `notebook_path` (ADR 0004).
+    /// Read, Write, Edit and MultiEdit's `file_path`; NotebookEdit's `notebook_path`; a percolator `workspace_open kind:file`
+    /// call's `path` (`mcp__<server>__<tool>`, #478) (ADR 0004).
     func touchedPaths(in use: ToolUse) -> [String] {
         switch use.name {
-        case "Read", "Write", "Edit", "MultiEdit": use.input["file_path"]?.stringValue.map { [$0] } ?? []
-        case "NotebookEdit": use.input["notebook_path"]?.stringValue.map { [$0] } ?? []
-        default: []
+        case "Read", "Write", "Edit", "MultiEdit": return use.input["file_path"]?.stringValue.map { [$0] } ?? []
+        case "NotebookEdit": return use.input["notebook_path"]?.stringValue.map { [$0] } ?? []
+        default:
+            let prefix = "mcp__\(McpServerLaunch.defaultServerName)__"
+            guard use.name.hasPrefix(prefix) else { return [] }
+            let tool = String(use.name.dropFirst(prefix.count))
+            return McpServerLaunch.openedFile(server: McpServerLaunch.defaultServerName, tool: tool, arguments: use.input).map { [$0] } ?? []
         }
     }
 

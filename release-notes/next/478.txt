@@ -1,0 +1,1 @@
+INTERNAL: Agents open files in preview tabs with workspace_open kind file, also outside the workspace (the call itself makes the file readable), and are told to show pictures inline with ![caption](path). (#478)

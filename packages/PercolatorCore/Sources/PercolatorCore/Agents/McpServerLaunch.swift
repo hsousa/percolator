@@ -14,6 +14,8 @@ struct McpServerLaunch: Sendable, Hashable {
     static let agentVariable = "PERCOLATOR_MCP_AGENT"
     /// What the agent sees its tools under (`mcp__percolator__browser_open` in Claude).
     static let defaultServerName = "percolator"
+    /// The kit's tool whose `kind: file` call touches its `path` (#478, ADR 0004; `AgentMcpTests` pins it to the kit).
+    static let workspaceOpenTool = "workspace_open"
     /// The executable, shipped next to `percolatord`.
     static let executableName = "percolator-mcp"
     /// The built-in hint: when to reach for the browser tools.
@@ -42,12 +44,24 @@ struct McpServerLaunch: Sendable, Hashable {
     /// `instructions` (`MCPServer.instructions`), which reach Claude and Codex alike.
     static let workspaceHint = """
         To arrange this session's tabs, use the percolator workspace tools: `workspace_layout` lists the regions and \
-        tabs, `workspace_open` opens the diff, files, tasks or a terminal, `workspace_reveal` shows a tab to the person, \
+        tabs, `workspace_open` opens the diff, files, tasks, a terminal or a file's preview, `workspace_reveal` shows a tab to the person, \
         `workspace_move` and `workspace_close` move and close tabs, and `workspace_region` collapses or sizes the bottom \
         and side regions.
         """
     /// What an agent launch is told: browser, simulator, then workspace.
     static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint
+
+    /// The path a percolator `workspace_open kind:file` call names (#478, ADR 0004: the call touches it), given the call's
+    /// MCP server, tool and arguments (an object, or the JSON text of one); nil for any other call.
+    static func openedFile(server: String, tool: String, arguments: JSONValue?) -> String? {
+        guard server == defaultServerName, tool == workspaceOpenTool else { return nil }
+        var arguments = arguments
+        if let text = arguments?.stringValue {
+            arguments = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        }
+        guard arguments?["kind"]?.stringValue == "file" else { return nil }
+        return arguments?["path"]?.stringValue
+    }
 
     let command: URL
     let env: [String: String]

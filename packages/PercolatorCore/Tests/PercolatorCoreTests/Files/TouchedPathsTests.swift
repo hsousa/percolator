@@ -146,4 +146,30 @@ import Testing
         #expect(codex.touchedPaths(in: ToolUse(id: "v", name: "imageView", input: .object(["path": .string("/tmp/s.png")]))) == ["/tmp/s.png"])
         #expect(codex.touchedPaths(in: ToolUse(id: "c", name: "commandExecution", input: .object(["command": .string("ls /tmp")]))).isEmpty)
     }
+
+    /// #478: a percolator `workspace_open kind:file` call touches its path (ADR 0004), in Claude's tool naming and in
+    /// Codex's `mcpToolCall` item; any other kind, tool or server touches nothing.
+    @Test func aPercolatorWorkspaceOpenOfAFileTouchesItsPath() {
+        let file: JSONValue = .object(["kind": .string("file"), "path": .string("/tmp/cv.pdf")])
+        let claude = ClaudeProvider()
+        func claudePaths(_ name: String, _ input: JSONValue) -> [String] { claude.touchedPaths(in: ToolUse(id: "t", name: name, input: input)) }
+        #expect(claudePaths("mcp__percolator__workspace_open", file) == ["/tmp/cv.pdf"])
+        #expect(claudePaths("mcp__percolator__workspace_open", .object(["kind": .string("diff"), "path": .string("/tmp/a")])).isEmpty)
+        #expect(claudePaths("mcp__percolator__workspace_open", .object(["kind": .string("file"), "path": .number(1)])).isEmpty)
+        #expect(claudePaths("mcp__other__workspace_open", file).isEmpty)
+        #expect(claudePaths("mcp__percolator__workspace_close", file).isEmpty)
+
+        let codex = CodexProvider()
+        func codexPaths(server: String, tool: String, _ arguments: JSONValue) -> [String] {
+            codex.touchedPaths(in: ToolUse(id: "m", name: "mcpToolCall", input: .object([
+                "server": .string(server), "tool": .string(tool), "arguments": arguments,
+            ])))
+        }
+        #expect(codexPaths(server: "percolator", tool: "workspace_open", file) == ["/tmp/cv.pdf"])
+        // Arguments Codex hands over as a JSON string.
+        #expect(codexPaths(server: "percolator", tool: "workspace_open", .string(#"{"kind":"file","path":"/tmp/b.md"}"#)) == ["/tmp/b.md"])
+        #expect(codexPaths(server: "percolator", tool: "workspace_open", .object(["kind": .string("files")])).isEmpty)
+        #expect(codexPaths(server: "other", tool: "workspace_open", file).isEmpty)
+        #expect(codexPaths(server: "percolator", tool: "browser_open", file).isEmpty)
+    }
 }

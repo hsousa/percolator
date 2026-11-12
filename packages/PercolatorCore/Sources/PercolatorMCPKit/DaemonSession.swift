@@ -131,6 +131,15 @@ public actor DaemonSession: ToolContext {
         }
     }
 
+    /// Resent like a layout op: the file's one tab is answered again. Waits ≤ `tabWait` for the tab to reach the cache
+    /// (the answer carries no session), so the caller sees where it is.
+    public func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab {
+        let response = try await send(.previewOpen(PreviewOpenParams(sessionID: sessionID, path: path, region: region)))
+        guard case .previewTab(let tab) = response else { throw Self.unexpected(response) }
+        await waitForCache { $0?.effectiveLayout.region(of: .preview(tab.id)) != nil }
+        return tab
+    }
+
     /// The size a terminal starts at (the app's default, `DaemonStore.openTerminal`); the window resizes it when shown.
     static let terminalCols: UInt16 = 80
     static let terminalRows: UInt16 = 24

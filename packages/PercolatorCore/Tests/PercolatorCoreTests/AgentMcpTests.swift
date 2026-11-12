@@ -64,6 +64,8 @@ import Testing
         #expect(McpServerLaunch.sessionVariable == MCPLaunch.sessionVariable)
         #expect(McpServerLaunch.agentVariable == MCPLaunch.agentVariable)
         #expect(McpServerLaunch.defaultServerName == "percolator")
+        // #478: the tool whose file path counts as touched is the kit's workspace_open.
+        #expect(WorkspaceTools.all.contains { $0.name == McpServerLaunch.workspaceOpenTool })
     }
 
     /// The launch hint names every tool `percolator-mcp` serves (#291), browser first, and a grant carries it.

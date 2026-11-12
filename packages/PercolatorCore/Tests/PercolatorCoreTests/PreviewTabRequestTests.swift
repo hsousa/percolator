@@ -169,6 +169,35 @@ import PercolatorProtocol
         #expect(await rig.f.store.session(rig.other.id)?.previewTabs == [theirs])
     }
 
+    /// #478 (ADR 0004): an agent's own `preview.open` (its `workspace_open kind:file` call) touches the path it names, so
+    /// the open never races the transcript line carrying that call. Only for the calling tool: a local or remote client
+    /// naming the same untouched path is refused, and the call reaches no other session nor an archived one.
+    @Test func aToolsOwnOpenTouchesThePathItNames() async throws {
+        let rig = try await Rig.make()
+        defer { rig.remove() }
+        let file = rig.outside.url.appending(path: "report.pdf")
+        try Data("%PDF".utf8).write(to: file)
+        let short = file.path.replacing("/private/tmp/", with: "/tmp/", maxReplacements: 1)
+        let scope = ToolScope(sessionID: rig.session.id, agentID: rig.agent)
+        #expect(code(await rig.open(short)) == .outsideWorkspace)
+        let remote = await rig.handler.handle(
+            .previewOpen(PreviewOpenParams(sessionID: rig.session.id, path: short)), connection: UUID(), isRemote: true, scope: nil
+        )
+        #expect(code(remote) == .outsideWorkspace)
+        #expect(try await rig.stored().previewTabs == nil)
+
+        let opened = try tab(await rig.open(short, scope: scope))
+        #expect(opened.path == file.path)
+        #expect(try await rig.stored().previewTabs == [opened])
+        // Touched for that call only: the path isn't in the session's set until the transcript says so.
+        #expect(await rig.f.agents.touchedPaths(in: rig.session.id).isEmpty)
+        // A `..` path is never touched, whoever names it.
+        #expect(code(await rig.open(rig.outside.url.path + "/x/../report.pdf", scope: scope)) == .outsideWorkspace)
+
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.session.id, removeWorktree: false, force: true))
+        #expect(code(await rig.open(short, scope: scope)) == .invalidRequest)
+    }
+
     @Test func previewTabsSurviveARestart() async throws {
         let rig = try await Rig.make()
         defer { rig.remove() }

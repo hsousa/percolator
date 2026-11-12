@@ -178,6 +178,7 @@ import Testing
         let files = BareFiles()
         await #expect(throws: ProtocolError.self) { try await files.readRange(Self.session, path: "a", offset: 0, length: 1) }
         await #expect(throws: ProtocolError.self) { _ = try await files.watch(Self.session, path: "a") }
+        await #expect(throws: ProtocolError.self) { _ = try await files.previewPath(Self.session, path: "a", touchedByCaller: true) }
     }
 
     @Test func closingTheConnectionEndsItsWatches() async throws {

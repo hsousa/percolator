@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// The workspace tools (#67, ADR 0001): read and arrange this session's tabs and regions. The daemon allows its own
 /// session only and never closes or moves agent/tasks tabs (`RequestHandler.toolMayApply`); the checks here give a clear
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`, `home`,
-/// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`.
+/// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
     public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region]
 
@@ -28,18 +28,20 @@ public enum WorkspaceTools {
 
     /// What `workspace_open` opens.
     enum Kind: String, CaseIterable {
-        case diff, files, tasks, terminal
+        case diff, files, tasks, terminal, file
     }
 
     /// Longest preset name accepted (configured names are short).
     static let maxPresetLength = 200
+    /// Longest `path` accepted, in bytes (`PATH_MAX`, as the daemon's touched paths).
+    static let maxPathBytes = 4096
 
     static let layout = ToolDefinition(
         name: "workspace_layout",
         description: """
             List this Percolator session's workspace: the main, bottom and side regions (collapsed or shown, size) and \
             their tabs, each as the reference the other workspace tools take (diff, files, terminal:<id>, browser:<id>, \
-            simulator:<id>, agent:<id>, tasks:<id>), with a hint; (you) marks your own conversation.
+            simulator:<id>, preview:<id>, agent:<id>, tasks:<id>), with a hint; (you) marks your own conversation.
             """,
         inputSchema: SimulatorTools.schema([:])
     ) { arguments, context in
@@ -51,22 +53,28 @@ public enum WorkspaceTools {
         name: "workspace_open",
         description: """
             Open a tab in this Percolator session: diff (the session's changes), files (its workspace files), tasks (your \
-            background tasks) or terminal (a new shell, or a configured preset by name). An open tab is reused (moved \
-            when region names another region; without region it stays). Default regions: diff and files side, terminal \
-            bottom, tasks main. Shows the tab to the \
+            background tasks), terminal (a new shell, or a configured preset by name) or file (a preview of one file: \
+            path, workspace-relative or absolute, e.g. a document, PDF or picture you wrote, even outside the workspace). \
+            An open tab is reused (moved when region names another region; without region it stays). Default regions: \
+            diff, files and file side, terminal bottom, tasks main. Shows the tab to the \
             person unless reveal is false. Answers the tab's reference.
             """,
         inputSchema: SimulatorTools.schema([
             "kind": .object([
                 "type": .string("string"), "enum": .array(Kind.allCases.map { .string($0.rawValue) }), "description": .string("What to open."),
             ]),
+            "path": .object([
+                "type": .string("string"),
+                "description": .string("file only (and required): the file to show, workspace-relative or absolute."),
+            ]),
             "region": regionProperty,
             "preset": .object(["type": .string("string"), "description": .string("terminal only: the name of a configured terminal preset.")]),
             "reveal": revealProperty,
         ], required: ["kind"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["kind", "region", "preset", "reveal"])
+        let args = try Arguments(arguments, allowed: ["kind", "path", "region", "preset", "reveal"])
         let kind = try args.choice("kind", of: Kind.self)
+        let path = try args.optionalString("path")
         let region = try args.optionalChoice("region", of: LayoutRegion.self)
         let preset = try args.optionalString("preset")
         let reveal = try args.optionalBool("reveal") ?? true
@@ -74,14 +82,24 @@ public enum WorkspaceTools {
             guard kind == .terminal else { throw ToolError("preset is only for kind terminal") }
             guard !preset.isEmpty, preset.count <= maxPresetLength else { throw ToolError("preset must be a terminal preset's name") }
         }
+        if let path {
+            guard kind == .file else { throw ToolError("path is only for kind file") }
+            guard !path.isEmpty, path.utf8.count <= maxPathBytes, !path.contains(where: { $0 == "\0" || $0.isNewline }) else {
+                throw ToolError("path must be a file's path, workspace-relative or absolute")
+            }
+        }
         if kind == .terminal { return try await openTerminal(preset: preset, region: region, reveal: reveal, context: context) }
+        if kind == .file {
+            guard let path else { throw ToolError("kind file needs path: the file to show") }
+            return try await openFile(path, region: region, reveal: reveal, context: context)
+        }
         let session = try await context.session()
         let surface: Surface
         switch kind {
         case .diff: surface = .diff
         case .files: surface = .files
         case .tasks: surface = .tasks(try ownAgent(in: session, context: context))
-        case .terminal: preconditionFailure("handled above")
+        case .terminal, .file: preconditionFailure("handled above")
         }
         let layout = session.effectiveLayout
         let existing = layout.region(of: surface)
@@ -234,6 +252,35 @@ public enum WorkspaceTools {
             }
         } else {
             text += " in bottom"
+        }
+        if reveal { text += await revealNote(surface, context: context) }
+        return ToolResult(text: text + ".")
+    }
+
+    /// `preview.open` (#478): the daemon checks the read scope (this call touches `path`) and answers the file's one tab,
+    /// new in `region` (side) or the existing one where it is; an existing tab elsewhere than a named `region` is then
+    /// moved like `workspace_move` (a failed move is a note). The archived check is `session()`'s.
+    private static func openFile(_ path: String, region: LayoutRegion?, reveal: Bool, context: any ToolContext) async throws -> ToolResult {
+        let before = try await context.session().effectiveLayout
+        let tab = try await context.openPreview(path: path, region: region)
+        let surface = Surface.preview(tab.id)
+        let name = "\(WorkspaceTab.reference(surface)) (file \"\(SimulatorFormat.sanitized(tab.path, max: 200))\")"
+        // The context waited for the tab to reach its cached session (`DaemonSession.openPreview`).
+        let layout = try await context.session().effectiveLayout
+        let placed = layout.region(of: surface) ?? region ?? .side
+        var text: String
+        if let region, region != placed {
+            do {
+                let ops = TabMove.ops(moving: surface, to: region, before: nil, in: layout, pinned: nil)
+                _ = try await context.applyLayout(ops.isEmpty ? [.moveTab(surface, to: region, at: nil)] : ops)
+            } catch {
+                return ToolResult(text: "\(name) is open in \(placed.rawValue); moving it to \(region.rawValue) failed: \(ToolResult.failure(error).text)")
+            }
+            text = "Opened \(name) in \(region.rawValue)"
+        } else if before.region(of: surface) != nil {
+            text = "\(name) was already open in \(placed.rawValue)"
+        } else {
+            text = "Opened \(name) in \(placed.rawValue)"
         }
         if reveal { text += await revealNote(surface, context: context) }
         return ToolResult(text: text + ".")

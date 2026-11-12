@@ -95,7 +95,10 @@ public struct MCPServer: Sendable {
         taking their keyboard focus. Don't close, move or resize tabs the person is using without a reason, and never \
         close a terminal that runs something they need. Agent and tasks tabs, and a terminal running an agent's \
         hand-off, can't be closed or moved. \
-        workspace_layout lists the tabs with the references the other tools take.
+        workspace_layout lists the tabs with the references the other tools take. \
+        To show the person a file (a document, PDF or picture you wrote, in the workspace or outside it), open it with \
+        workspace_open kind file and its path. To show a picture inline in your reply, write ![caption](path) with its \
+        absolute or workspace-relative path.
         """
 
     private func callTool(_ params: JSONValue?) async -> Result<JSONValue, RPCError> {

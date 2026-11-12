@@ -196,9 +196,10 @@ public struct RequestHandler: RequestHandling {
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
             case .previewOpen(let params):
-                // #475: the read scope decides, and answers the stored form (one file, one tab).
+                // #475: the read scope decides, and answers the stored form (one file, one tab). A tool's own open touches
+                // its path (#478, ADR 0004).
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
-                let path = try await files.previewPath(params.sessionID, path: params.path)
+                let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))

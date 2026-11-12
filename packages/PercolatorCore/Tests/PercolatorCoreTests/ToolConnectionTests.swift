@@ -34,8 +34,15 @@ import PercolatorClient
     /// `browserHost`: also run a `BrowserService` over it (default: no browser, browser tab requests `browserUnavailable`);
     /// `agentPacing`: its gap between an agent's CDP calls on a tab (zero: these tests don't pay the real 150 ms; pacing itself
     /// is covered by `BrowserServiceCdpTests` on a `ManualClock`).
-    static func rig(browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero) async throws -> Rig {
+    /// `files`: a real `FileService` (read scope = the session's agents' touched paths, home in the fixture's temp dir), so
+    /// `preview.open` works (#478); without it previews are unavailable.
+    static func rig(browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero, files: Bool = false) async throws -> Rig {
         let f = try await ManagerFixture.make()
+        let agents = f.agents
+        let fileService = files ? FileService(
+            store: f.store, clock: ManualClock(), hub: f.hub, touched: { await agents.touchedPaths(in: $0) }, home: f.temp.url.path,
+            followers: FileFollowers(watching: FakeWatching(), clock: ManualClock())
+        ) : nil
         var browser: BrowserService?
         if let browserHost {
             let client = BrowserHostClient(launcher: browserHost, bundledBuild: "build-1", restartDelay: .milliseconds(10))
@@ -44,8 +51,8 @@ import PercolatorClient
             browser = service
         }
         let handler = RequestHandler(
-            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test,
-            browser: browser
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: fileService, hostID: ManagerFixture.host,
+            gate: .test, browser: browser
         )
         let mine = try await f.rootSession(named: "mine")
         let other = try await f.rootSession(named: "other")

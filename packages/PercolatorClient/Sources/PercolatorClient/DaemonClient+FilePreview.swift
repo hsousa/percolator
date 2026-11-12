@@ -1,15 +1,19 @@
 import Foundation
 import PercolatorProtocol
 
+/// Reading a file whole (`FilePreviewSession.content`): one `files.read`, then `files.readRange` chunks.
+public protocol FileReadSource: Sendable {
+    func readFile(session: SessionID, path: String) async throws -> FileContent
+    func readFileRange(session: SessionID, path: String, offset: Int, length: Int) async throws -> FileChunk
+}
+
 /// What `FilePreviewSession` needs from a daemon connection (#476, ADR 0004). `DaemonClient` is the real one; tests
 /// script their own.
-public protocol FilePreviewSource: Sendable {
+public protocol FilePreviewSource: FileReadSource {
     /// `path`'s changes in `session` (`files.watch`). Ends on `unwatch(file:in:)`, a newer `follow` of the same file, or
     /// when the connection closes. A remote daemon answers only for a session the connection joined.
     func follow(file path: String, in session: SessionID) async throws -> AsyncStream<FileChange>
     func unwatch(file path: String, in session: SessionID) async throws
-    func readFile(session: SessionID, path: String) async throws -> FileContent
-    func readFileRange(session: SessionID, path: String, offset: Int, length: Int) async throws -> FileChunk
 }
 
 /// A followed file of a connection: the path as sent (the daemon echoes it).

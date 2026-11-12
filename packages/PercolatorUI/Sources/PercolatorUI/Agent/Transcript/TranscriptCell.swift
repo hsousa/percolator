@@ -60,13 +60,15 @@ struct TranscriptCellContent: View {
     var linkPreviewer: LinkPreviewer?
     /// What prompt rows need for attachment thumbnails and Quick Look (nil: icons only).
     var transcriptAttachments: TranscriptAttachments?
+    /// File links, inline images and the viewer (#477; nil: file links pass through, images show their caption).
+    var transcriptFiles: TranscriptFiles?
     /// Where the laid-out size goes (nil for a cell measured once, off the table).
     let report: ((CGSize) -> Void)?
 
     static let empty = TranscriptCellContent(
         item: .bottom, version: 0, isLoadingOlder: false, rowState: nil, retry: nil, loadEarlier: {}, openTask: nil, taskKeys: [:],
         messageActionContext: MessageActionContext(), providerInfo: nil, linkPreviewer: nil,
-        transcriptAttachments: nil, report: nil
+        transcriptAttachments: nil, transcriptFiles: nil, report: nil
     )
 
     var body: some View {
@@ -74,7 +76,7 @@ struct TranscriptCellContent: View {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in report?(size) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // Click-to-preview for the row's links (markdown text, tables); nil previewer: links open as before.
-            .linkPreviews(linkPreviewer, item: item.id)
+            .linkPreviews(linkPreviewer, files: transcriptFiles, item: item.id)
             // A cell is a hosting root of its own: what rows read from the environment is passed on explicitly.
             .environment(\.transcriptRowState, rowState)
             .environment(\.openTask, openTask)
@@ -83,6 +85,7 @@ struct TranscriptCellContent: View {
             .environment(\.providerInfo, providerInfo)
             .environment(\.linkPreviewer, linkPreviewer)
             .environment(\.transcriptAttachments, transcriptAttachments)
+            .environment(\.transcriptFiles, transcriptFiles)
             // A cell holds one top-level item, so its prompt or reply gets the action strip.
             .environment(\.messageActionsEnabled, true)
     }

@@ -21,7 +21,12 @@ enum ToolResultPictures {
     private(set) static var decodeCount = 0
 
     static func images(of result: ToolResult) -> [CGImage] {
-        (result.images ?? []).compactMap { cachedImage($0, toolUseID: result.toolUseID) }
+        pictures(of: result).map(\.image)
+    }
+
+    /// The decodable pictures with the bytes they came from (the viewer sheet shows the bytes, #477).
+    static func pictures(of result: ToolResult) -> [(image: CGImage, data: Data)] {
+        (result.images ?? []).compactMap { picture in cachedImage(picture, toolUseID: result.toolUseID).map { ($0, picture.data) } }
     }
 
     static func image(_ picture: ToolResultImage) -> CGImage? {

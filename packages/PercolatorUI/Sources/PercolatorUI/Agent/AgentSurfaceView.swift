@@ -33,6 +33,8 @@ public struct AgentSurfaceView: View {
     let onSent: () -> Void
     let provider: ProviderInfo?
     let linkPreviewer: LinkPreviewer?
+    /// Transcript file links, inline images and the picture viewer (#477); nil: links pass through, images show captions.
+    let files: TranscriptFiles?
     let onFork: (@MainActor @Sendable (MessageTarget) -> Void)?
     let attachments: ComposerAttachmentsInput?
     let providerBlock: ProviderBlock?
@@ -87,7 +89,8 @@ public struct AgentSurfaceView: View {
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         commandDetails: [String: SlashCommandDetail] = [:],
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
-        linkPreviewer: LinkPreviewer? = nil, onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
+        linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
+        onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
         attachments: ComposerAttachmentsInput? = nil, providerBlock: ProviderBlock? = nil,
         onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil,
         providerRecovery: ProviderRecovery = ProviderRecovery()
@@ -100,6 +103,7 @@ public struct AgentSurfaceView: View {
         self.attachments = attachments
         self.provider = provider
         self.linkPreviewer = linkPreviewer
+        self.files = files
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
         self.providerID = providerID
@@ -245,6 +249,10 @@ public struct AgentSurfaceView: View {
         }
         .environment(\.providerInfo, provider)
         .environment(\.linkPreviewer, linkPreviewer)
+        .environment(\.transcriptFiles, files)
+        .sheet(item: viewing) { item in
+            if let files { ImageViewerSheet(item: item, files: files) }
+        }
         .environment(\.attachmentPreviews, attachments?.previews)
         .environment(\.transcriptAttachments, transcriptAttachmentsHolder.resolve(agent: session.agentID, input: attachments))
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
@@ -253,6 +261,11 @@ public struct AgentSurfaceView: View {
         ))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-surface")
+    }
+
+    /// The picture viewer sheet's item (`TranscriptFiles.viewing`, set by a click in a transcript cell).
+    private var viewing: Binding<ImageViewerItem?> {
+        Binding(get: { files?.viewing }, set: { files?.viewing = $0 })
     }
 
     /// Fork from Here on this surface's agent; none while the conversation is in a terminal (read-only), the provider can't

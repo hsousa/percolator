@@ -1,0 +1,1 @@
+INTERNAL: Transcript file links and path code spans open preview tabs; agent images show inline and open a viewer sheet. (#477)

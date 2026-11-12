@@ -168,6 +168,10 @@ enum RowHeightEstimator {
                 height += max((Double(line.count) / codeCharsPerLine).rounded(.up), 1) * codeLineHeight
             } else if trimmed.hasPrefix("|") {
                 height += tableRowHeight
+            } else if case let images = TranscriptFileLinks.fileImages(inLine: trimmed), images > 0 {
+                // Inline file images (#477) draw at a fixed thumbnail height, never measured from the picture.
+                height += Double(images) * InlineImageMetrics.thumbnailHeight
+                paragraphs += 1
             } else if !trimmed.isEmpty {
                 height += (Double(trimmed.count) / charsPerLine).rounded(.up) * lineHeight
                 paragraphs += 1

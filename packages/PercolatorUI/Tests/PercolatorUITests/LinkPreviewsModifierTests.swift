@@ -22,6 +22,7 @@ import Testing
         var inherited: [URL] = []
         var opened: [(URL, Bool)] = []
         var lookups: [URL] = []
+        var files: [String] = []
     }
 
     private struct Probe: View {
@@ -45,10 +46,11 @@ import Testing
         let state: LinkPreviewPresentation
         let commandDown: Bool
         let log: Log
+        var files: TranscriptFiles?
 
         var body: some View {
             Probe(urls: urls)
-                .modifier(LinkPreviewsModifier(previewer: previewer, item: item, state: state, commandDown: { commandDown }))
+                .modifier(LinkPreviewsModifier(previewer: previewer, files: files, item: item, state: state, commandDown: { commandDown }))
                 .environment(\.openURL, OpenURLAction { url in log.inherited.append(url); return .handled })
         }
     }
@@ -75,17 +77,21 @@ import Testing
     }
 
     private func run(
-        _ urls: [URL], commandDown: Bool = false, previewer hasPreviewer: Bool = true,
+        _ urls: [URL], commandDown: Bool = false, previewer hasPreviewer: Bool = true, opensFiles: Bool = false,
         lookup: @escaping @MainActor (URL) async -> LinkPreviewCache.Outcome = { _ in .unavailable }
     ) async throws -> (Log, LinkPreviewPresentation, Hosted) {
         let log = Log()
+        let files = TranscriptFiles(
+            session: SessionID(host: HostID(rawValue: "h"), local: "s"), thumbnails: TranscriptThumbnails(),
+            open: { log.files.append($0) }, read: { _ in Data() })
         let previewer = LinkPreviewer(
             hostName: nil, lookup: { log.lookups.append($0); return await lookup($0) }, cached: { _ in nil },
             open: { log.opened.append(($0, $1)) }
         )
         let state = LinkPreviewPresentation()
         let hosted = Hosted(Root(
-            urls: urls, item: "row-1", previewer: hasPreviewer ? previewer : nil, state: state, commandDown: commandDown, log: log
+            urls: urls, item: "row-1", previewer: hasPreviewer ? previewer : nil, state: state, commandDown: commandDown, log: log,
+            files: opensFiles ? files : nil
         ))
         try await hosted.settle(100 * urls.count + 400)
         return (log, state, hosted)
@@ -157,6 +163,24 @@ import Testing
     @Test func withoutAPreviewerTheInheritedActionStays() async throws {
         let (log, _, _) = try await run([Self.a], previewer: false)
         #expect(log.inherited == [Self.a])
+    }
+
+    /// #477: file links open the file's preview tab through the host's `TranscriptFiles`, previewer or not.
+    @Test func fileLinksOpenThroughTheFiles() async throws {
+        let links = [URL(string: "percolator-file:docs/a%20b.md")!, URL(string: "/tmp/cv.pdf")!, Self.a]
+        let (log, _, _) = try await run(links, opensFiles: true)
+        #expect(log.files == ["docs/a b.md", "/tmp/cv.pdf"])
+        #expect(log.opened.map(\.0) == [Self.a])
+        #expect(log.inherited.isEmpty)
+        let (alone, _, _) = try await run([URL(string: "docs/spec.md")!, Self.a], previewer: false, opensFiles: true)
+        #expect(alone.files == ["docs/spec.md"])
+        #expect(alone.inherited == [Self.a])
+    }
+
+    @Test func withoutFilesAFileLinkReachesTheInheritedAction() async throws {
+        let (log, _, _) = try await run([URL(string: "docs/spec.md")!])
+        #expect(log.inherited == [URL(string: "docs/spec.md")!])
+        #expect(log.files.isEmpty)
     }
 }
 #endif

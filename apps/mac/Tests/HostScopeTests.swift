@@ -149,6 +149,22 @@ import Testing
         #expect(scope.linkPreviewer(scene: scene, session: session) !== scope.linkPreviewer(scene: scene, session: session))
     }
 
+    /// #477: one per agent surface (identity-compared by the transcript), for its session, sharing the host's thumbnails.
+    @Test func transcriptFilesAreMadePerSurfaceOverTheHostsThumbnails() throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let model = AppModel(options: F.options(), hosts: hosts)
+        let scope = try #require(model.scope(for: remote.ref))
+        let scene = SceneModel()
+        let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+        let first = scope.transcriptFiles(scene: scene, session: session)
+        let second = scope.transcriptFiles(scene: scene, session: session)
+        #expect(first !== second)
+        #expect(first.session == session)
+        #expect(first.thumbnails === scope.transcriptThumbnails)
+        #expect(model.local.transcriptFiles(scene: scene, session: session).thumbnails !== scope.transcriptThumbnails)
+    }
+
     @Test func aURLChangeRebuildsTheScopeOnTheNewStore() async throws {
         let made = F.Made()
         let hosts = F.hosts(made: made)

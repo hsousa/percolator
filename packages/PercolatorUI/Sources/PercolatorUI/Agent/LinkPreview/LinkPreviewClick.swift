@@ -5,24 +5,29 @@ import Observation
 import PercolatorClient
 import SwiftUI
 
-/// What a click on a transcript link does: a web link goes to the host's open (which decides by the ⌘ state, plain or
-/// flipped); anything else, or no previewer, goes to the inherited `openURL`.
+/// What a click on a transcript link does: a file (`TranscriptFileLinks`, #477) opens its preview tab when the host can;
+/// a web link goes to the host's open (which decides by the ⌘ state, plain or flipped); anything else, or no previewer,
+/// goes to the inherited `openURL`.
 enum LinkClickRoute: Equatable {
     case open(URL, commandDown: Bool)
+    case openFile(String)
     case passThrough
 
-    static func route(_ url: URL, commandDown: Bool, hasPreviewer: Bool) -> LinkClickRoute {
-        guard hasPreviewer, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return .passThrough }
-        return .open(url, commandDown: commandDown)
+    static func route(_ url: URL, commandDown: Bool, hasPreviewer: Bool, opensFiles: Bool) -> LinkClickRoute {
+        if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+            return hasPreviewer ? .open(url, commandDown: commandDown) : .passThrough
+        }
+        guard opensFiles, let path = TranscriptFileLinks.path(ofLink: url) else { return .passThrough }
+        return .openFile(path)
     }
 }
 
 extension View {
     /// Click handling for every link in this subtree (markdown `Text` link runs, `MarkdownTableView` cells): put once on a
-    /// cell's root, keyed by the cell's item (`item`), so a recycled cell drops the card it showed. Nil previewer: no-op,
-    /// links open as before.
-    func linkPreviews(_ previewer: LinkPreviewer?, item: String) -> some View {
-        modifier(LinkPreviewsModifier(previewer: previewer, item: item))
+    /// cell's root, keyed by the cell's item (`item`), so a recycled cell drops the card it showed. File links open through
+    /// `files` (#477). Nil previewer and files: no-op, links open as before.
+    func linkPreviews(_ previewer: LinkPreviewer?, files: TranscriptFiles?, item: String) -> some View {
+        modifier(LinkPreviewsModifier(previewer: previewer, files: files, item: item))
     }
 }
 
@@ -61,6 +66,7 @@ extension View {
 
 struct LinkPreviewsModifier: ViewModifier {
     let previewer: LinkPreviewer?
+    let files: TranscriptFiles?
     let item: String
     /// ⌘ held when the link's action runs (a test seam).
     var commandDown: @MainActor () -> Bool = {
@@ -75,10 +81,11 @@ struct LinkPreviewsModifier: ViewModifier {
     @State private var state: LinkPreviewPresentation
 
     init(
-        previewer: LinkPreviewer?, item: String, state: LinkPreviewPresentation = LinkPreviewPresentation(),
-        commandDown: (@MainActor () -> Bool)? = nil
+        previewer: LinkPreviewer?, files: TranscriptFiles? = nil, item: String,
+        state: LinkPreviewPresentation = LinkPreviewPresentation(), commandDown: (@MainActor () -> Bool)? = nil
     ) {
         self.previewer = previewer
+        self.files = files
         self.item = item
         if let commandDown { self.commandDown = commandDown }
         self.state = state
@@ -119,6 +126,8 @@ struct LinkPreviewsModifier: ViewModifier {
                 .background(ScrollDismissal(isActive: state.presented != nil) { state.dismiss() })
                 #endif
                 .onChange(of: item, initial: true) { _, id in state.item(id) }
+        } else if files != nil {
+            content.environment(\.openURL, OpenURLAction { url in handle(url, previewer: nil) })
         } else {
             content
         }
@@ -128,11 +137,14 @@ struct LinkPreviewsModifier: ViewModifier {
         Binding(get: { state.presented != nil }, set: { if !$0 { state.dismiss() } })
     }
 
-    private func handle(_ url: URL, previewer: LinkPreviewer) -> OpenURLAction.Result {
-        switch LinkClickRoute.route(url, commandDown: commandDown(), hasPreviewer: true) {
+    private func handle(_ url: URL, previewer: LinkPreviewer?) -> OpenURLAction.Result {
+        switch LinkClickRoute.route(url, commandDown: commandDown(), hasPreviewer: previewer != nil, opensFiles: files != nil) {
         case .open(let url, let commandDown):
             state.dismiss()
-            previewer.open(url, commandDown)
+            previewer?.open(url, commandDown)
+        case .openFile(let path):
+            state.dismiss()
+            files?.openFile(path)
         case .passThrough:
             inherited(url)
         }

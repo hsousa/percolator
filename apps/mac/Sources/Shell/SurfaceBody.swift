@@ -74,6 +74,8 @@ private struct AgentTab: View {
     @State private var lease: SessionLease<AgentSession>?
     /// Opens the transcript's links for this session's window (`HostScope.linkPreviewer(scene:session:)`); made on appear.
     @State private var linkPreviewer: LinkPreviewer?
+    /// File links, inline images and the picture viewer (`HostScope.transcriptFiles(scene:session:)`); made on appear.
+    @State private var transcriptFiles: TranscriptFiles?
     /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
     @State private var wantsFocus: Bool?
 
@@ -140,6 +142,7 @@ private struct AgentTab: View {
                     provider: providerInfo,
                     // One per tab, kept while it is shown: the transcript compares it by identity.
                     linkPreviewer: linkPreviewer,
+                    files: transcriptFiles,
                     // Fork from Here (#147): the sheet asks for the workspace and name. The surface offers it only for a
                     // provider that can fork, outside terminal mode.
                     onFork: { [scene, store = host.store, sessionID = session.id, agentID] target in
@@ -169,6 +172,7 @@ private struct AgentTab: View {
             guard lease == nil else { return }
             if wantsFocus == nil { wantsFocus = scene.hasFocus(.agent(agentID), in: session) }
             if linkPreviewer == nil { linkPreviewer = host.linkPreviewer(scene: scene, session: session.id) }
+            if transcriptFiles == nil { transcriptFiles = host.transcriptFiles(scene: scene, session: session.id) }
             lease = SessionLease.acquire(agentID, from: host.agentSessions)
         }
         .onDisappear {

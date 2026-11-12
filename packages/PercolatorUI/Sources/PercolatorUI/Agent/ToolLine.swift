@@ -69,17 +69,15 @@ enum ToolBodyMetrics {
 /// What a tool shows when expanded.
 struct ToolBody: View {
     let tool: ToolRow
+    @Environment(\.transcriptFiles) private var files
 
     var body: some View {
         if let diff = EditDiff.lines(for: tool) {
             InlineDiffView(lines: diff, language: Languages.canonical(Self.fileExtension(of: tool)))
         } else if let result = tool.result {
-            let pictures = ToolResultPictures.images(of: result)
+            let pictures = ToolResultPictures.pictures(of: result)
             ForEach(pictures.indices, id: \.self) { index in
-                Image(pictures[index], scale: 2, label: Text("Screenshot", bundle: .module))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: ToolBodyMetrics.maxContentHeight, alignment: .leading)
+                picture(pictures[index].image, data: pictures[index].data, index: index)
             }
             ScrollView(.vertical) {
                 Text(verbatim: result.content).font(.callout.monospaced()).textSelection(.enabled)
@@ -91,6 +89,30 @@ struct ToolBody: View {
             // Unknown tools: raw JSON.
             RawJSONTile(value: tool.input)
         }
+    }
+
+    /// A result picture; with the host's `transcriptFiles` a click opens the viewer (#477), with the call's `file_path` (a
+    /// Read of an image) for Open in sidebar.
+    @ViewBuilder private func picture(_ image: CGImage, data: Data, index: Int) -> some View {
+        let drawn = Image(image, scale: 2, label: Text("Screenshot", bundle: .module))
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: .infinity, maxHeight: ToolBodyMetrics.maxContentHeight, alignment: .leading)
+        if let files {
+            Button { files.view(.picture(data, path: Self.filePath(of: tool))) } label: { drawn.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .help(Text("Open Picture", bundle: .module))
+                .accessibilityLabel(Text("Open Picture", bundle: .module))
+                .accessibilityIdentifier("tool-picture-\(tool.id)-\(index)")
+        } else {
+            drawn
+        }
+    }
+
+    /// The call's `file_path`, if any.
+    static func filePath(of tool: ToolRow) -> String? {
+        guard let path = tool.input["file_path"]?.stringValue, !path.isEmpty else { return nil }
+        return path
     }
 
     /// The extension of the call's `file_path`, if any.

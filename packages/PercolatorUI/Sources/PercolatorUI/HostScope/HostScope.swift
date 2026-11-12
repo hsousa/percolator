@@ -56,6 +56,8 @@ public final class HostScope {
     public let slots: SlotQueue
     /// Stored attachments' bytes (composer and transcript thumbnails, Quick Look), asked of this host's daemon (#130).
     public let attachmentPreviews: AttachmentPreviews
+    /// Inline transcript images' decoded thumbnails (#477), per (session, row, path); memory only, nothing to close.
+    public let transcriptThumbnails = TranscriptThumbnails()
     /// One `AttachmentUploads` per agent, outliving the composer; an agent's go when it leaves the host's sessions.
     public let attachmentUploads: AttachmentUploadsRegistry
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?

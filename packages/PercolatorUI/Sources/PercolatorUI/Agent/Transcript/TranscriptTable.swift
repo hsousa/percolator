@@ -37,7 +37,8 @@ struct TranscriptTable: NSViewRepresentable {
             openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
             messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo,
             linkPreviewer: context.environment.linkPreviewer,
-            transcriptAttachments: context.environment.transcriptAttachments
+            transcriptAttachments: context.environment.transcriptAttachments,
+            transcriptFiles: context.environment.transcriptFiles
         ))
     }
 
@@ -75,6 +76,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var providerInfo: ProviderInfo?
         var linkPreviewer: LinkPreviewer?
         var transcriptAttachments: TranscriptAttachments?
+        var transcriptFiles: TranscriptFiles?
     }
 
     /// The top spacer's height and the bottom item's: with each row's own `Spacing.l / 2` above and below, the content
@@ -101,6 +103,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var providerInfo: ProviderInfo?
     private var linkPreviewer: LinkPreviewer?
     private var transcriptAttachments: TranscriptAttachments?
+    private var transcriptFiles: TranscriptFiles?
     private var isLoadingOlder = false
 
     private(set) var cache = RowHeightCache()
@@ -234,6 +237,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             || input.providerInfo != providerInfo
             || input.messageActionContext.reader !== messageActionContext.reader
             || input.linkPreviewer !== linkPreviewer || input.transcriptAttachments !== transcriptAttachments
+            || input.transcriptFiles !== transcriptFiles
             || input.messageActionContext.queue?.revision != messageActionContext.queue?.revision
             || input.messageActionContext.fork?.revision != messageActionContext.fork?.revision
         retry = input.retry
@@ -243,6 +247,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         providerInfo = input.providerInfo
         linkPreviewer = input.linkPreviewer
         transcriptAttachments = input.transcriptAttachments
+        transcriptFiles = input.transcriptFiles
         messageActionContext = input.messageActionContext
         isLoadingOlder = input.isLoadingOlder
         rows = input.rows
@@ -663,7 +668,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             loadEarlier: { [weak self] in self?.loadEarlier() },
             openTask: openTask == nil ? nil : { [weak self] key in self?.openTask?(key) },
             taskKeys: taskKeys, messageActionContext: messageActionContext, providerInfo: providerInfo,
-            linkPreviewer: linkPreviewer, transcriptAttachments: transcriptAttachments, report: report
+            linkPreviewer: linkPreviewer, transcriptAttachments: transcriptAttachments,
+            transcriptFiles: transcriptFiles, report: report
         )
     }
 
@@ -956,7 +962,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         TranscriptCell(rootView: TranscriptCellContent(
             item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {}, openTask: nil,
             taskKeys: [:], messageActionContext: messageActionContext, providerInfo: providerInfo,
-            linkPreviewer: linkPreviewer, transcriptAttachments: transcriptAttachments, report: nil
+            linkPreviewer: linkPreviewer, transcriptAttachments: transcriptAttachments,
+            transcriptFiles: transcriptFiles, report: nil
         )).fittingHeight(width: width)
     }
 

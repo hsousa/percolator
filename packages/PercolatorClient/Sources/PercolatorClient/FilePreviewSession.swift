@@ -243,7 +243,7 @@ public final class FilePreviewSession {
     }
 
     /// `files.read`, then chunks for an image or PDF too big for one answer.
-    static func content(_ key: FilePreviewKey, from source: any FilePreviewSource, chunkLength: Int) async throws -> Content {
+    static func content(_ key: FilePreviewKey, from source: any FileReadSource, chunkLength: Int) async throws -> Content {
         switch try await source.readFile(session: key.session, path: key.path) {
         case let .text(text, truncated, size):
             return .text(text, truncated: truncated, size: size)
@@ -263,7 +263,7 @@ public final class FilePreviewSession {
 
     /// The whole file from `files.readRange` chunks. A chunk of another version (the file changed between two chunks),
     /// an overshoot or an early empty chunk starts over, up to `maxChunkRestarts` times.
-    static func assemble(_ key: FilePreviewKey, from source: any FilePreviewSource, chunkLength: Int) async throws -> Data {
+    static func assemble(_ key: FilePreviewKey, from source: any FileReadSource, chunkLength: Int) async throws -> Data {
         var restarts = 0
         while true {
             try Task.checkCancellation()
@@ -274,7 +274,7 @@ public final class FilePreviewSession {
     }
 
     /// nil: the file changed under the read.
-    private static func assembleOnce(_ key: FilePreviewKey, from source: any FilePreviewSource, chunkLength: Int) async throws -> Data? {
+    private static func assembleOnce(_ key: FilePreviewKey, from source: any FileReadSource, chunkLength: Int) async throws -> Data? {
         var data = Data()
         var version: String?
         var total: Int64?

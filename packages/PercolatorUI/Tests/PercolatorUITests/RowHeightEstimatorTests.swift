@@ -45,6 +45,18 @@ import Testing
         #expect(estimate(notice("one\ntwo\nthree")) > short)
     }
 
+    /// #477: an inline file image adds its fixed thumbnail height (never measured from the picture); a web image doesn't.
+    @Test func inlineFileImagesAddTheThumbnailHeight() {
+        let plain = estimate(text("Here it is:"))
+        let one = estimate(text("Here it is:\n\n![shot](shots/a.png)"))
+        let two = estimate(text("Here it is:\n\n![a](a.png) ![b](/tmp/b.png)"))
+        let web = estimate(text("Here it is:\n\n![a](https://example.com/a.png)"))
+        #expect(one - plain >= InlineImageMetrics.thumbnailHeight)
+        #expect(two - one == InlineImageMetrics.thumbnailHeight)
+        #expect(web - plain < InlineImageMetrics.thumbnailHeight)
+        #expect(estimate(text("![a](a.png)"), 400) == estimate(text("![a](a.png)"), 700), "the thumbnail's height doesn't wrap")
+    }
+
     @Test func narrowerWidthIsTallerForText() {
         let body = String(repeating: "word ", count: 200)
         #expect(estimate(text(body), 300) > estimate(text(body), 900))

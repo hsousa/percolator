@@ -33,6 +33,32 @@ extension Color {
 }
 #endif
 
+/// Pasteboard and window facts a shared view needs.
+@MainActor enum PlatformServices {
+    /// Puts the image `data` decodes to on the general pasteboard; false when it doesn't decode.
+    @discardableResult
+    static func copyImage(_ data: Data) -> Bool {
+        #if os(macOS)
+        guard let image = NSImage(data: data) else { return false }
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.writeObjects([image])
+        #else
+        guard let image = UIImage(data: data) else { return false }
+        UIPasteboard.general.image = image
+        return true
+        #endif
+    }
+
+    /// The key window's size (a sheet is fitted to it); nil when there is none to ask.
+    static var keyWindowSize: CGSize? {
+        #if os(macOS)
+        (NSApp.keyWindow ?? NSApp.mainWindow)?.frame.size
+        #else
+        nil
+        #endif
+    }
+}
+
 /// Styles one platform lacks, mapped to the nearest the other has, so a shared view builds for both.
 extension View {
     /// macOS `.link` (accent text, pointing hand); iOS has no link button style: `.borderless` (accent text).

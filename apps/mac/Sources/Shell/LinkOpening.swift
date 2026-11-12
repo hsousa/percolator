@@ -117,6 +117,24 @@ extension HostScope {
         }
     }
 
+    /// A transcript's file handling for one agent surface of `sessionID` (#477): a file link or Open in sidebar opens the
+    /// file's preview tab (`WorkspaceActions.openPreview`, refusals in the window's alert; the session as the store has it
+    /// when clicked), pictures are read through the daemon, thumbnails cached host-wide. The surface keeps it for its
+    /// lifetime (the transcript compares it by identity).
+    func transcriptFiles(scene: SceneModel, session sessionID: SessionID) -> TranscriptFiles {
+        TranscriptFiles(
+            session: sessionID, thumbnails: transcriptThumbnails,
+            open: { [weak scene, store] path in
+                guard let scene else { return }
+                Task {
+                    guard let current = store.session(sessionID) else { return }
+                    await WorkspaceActions(store: store, scene: scene).openPreview(path: path, in: current)
+                }
+            },
+            read: { [store] path in try await store.readImageBytes(session: sessionID, path: path) }
+        )
+    }
+
     /// A transcript's link previewer for one agent surface of `sessionID`: the host's previews, opening through
     /// `linkOpener`. The surface keeps it for its lifetime (the transcript compares it by identity).
     func linkPreviewer(scene: SceneModel, session sessionID: SessionID) -> LinkPreviewer {

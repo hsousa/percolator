@@ -265,7 +265,7 @@ private final class TestWindow: NSWindow {
         await model.stop()
     }
 
-    @Test func keysAndModifierOnlyEvents() async throws {
+    @Test func aKeyUpGoesAsAnUp() async throws {
         let (source, model) = model(context: 2)
         model.start()
         let view = BrowserSurfaceView(model: model)
@@ -276,14 +276,9 @@ private final class TestWindow: NSWindow {
             characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0
         ))
         view.keyUp(with: key)
-        let flags = try #require(NSEvent.keyEvent(
-            with: .flagsChanged, location: .zero, modifierFlags: [.shift], timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56
-        ))
-        view.flagsChanged(with: flags)
         try await waitUntil { source.inputs.contains { $0["type"] == "key" } }
         let keys = source.inputs.filter { $0["type"] == "key" }
-        #expect(keys.count == 1 && keys.first?["phase"] == "up" && keys.first?["code"] == "0", "flagsChanged sends nothing")
+        #expect(keys.count == 1 && keys.first?["phase"] == "up" && keys.first?["code"] == "0")
         window.contentView = nil
         await model.stop()
     }
@@ -429,6 +424,71 @@ private final class TestWindow: NSWindow {
         window.makeFirstResponder(view)
         #expect(!view.performKeyEquivalent(with: try keyEvent(.keyDown, "k", code: 40, flags: [.command], in: window)))
         window.contentView = nil
+        await model.stop()
+    }
+
+    private func flagsChanged(_ code: UInt16, _ flags: NSEvent.ModifierFlags, in window: NSWindow) throws -> NSEvent {
+        try keyEvent(.flagsChanged, "", code: code, flags: flags, in: window)
+    }
+
+    private func phaseCodeMods(_ keys: [[String: String]]) -> [[String?]] { keys.map { [$0["phase"], $0["code"], $0["mods"]] } }
+
+    /// `focusedSurface` in a key window, the page focused (where AppKit delivers `flagsChanged`).
+    private func keyFocusedSurface() async throws -> (SurfaceSource, BrowserTabModel, BrowserSurfaceView, TestWindow) {
+        let (source, model, view, window) = try await focusedSurface()
+        window.key = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        try await waitUntil { source.focus.last == "true" }
+        try await settle()
+        return (source, model, view, window)
+    }
+
+    /// #373: a modifier pressed or let go alone reaches the page as its key (Fn has no host key).
+    @Test func modifierKeysAloneGoToThePage() async throws {
+        let (source, model, view, window) = try await keyFocusedSurface()
+        view.flagsChanged(with: try flagsChanged(0x38, .shift, in: window))
+        view.flagsChanged(with: try flagsChanged(0x37, [.shift, .command], in: window))
+        view.flagsChanged(with: try flagsChanged(0x37, .shift, in: window))
+        view.flagsChanged(with: try flagsChanged(0x38, [], in: window))
+        view.flagsChanged(with: try flagsChanged(0x3F, .function, in: window))
+        try await waitUntil { source.keys.count == 4 }
+        try await settle()
+        #expect(phaseCodeMods(source.keys) == [["down", "56", "1"], ["down", "55", "9"], ["up", "55", "1"], ["up", "56", nil]])
+        window.contentView = nil
+        await model.stop()
+    }
+
+    /// #373: the page never keeps a modifier the person let go elsewhere: losing the keyboard lets go of each one still
+    /// held (Caps Lock stays on), before the blur, once.
+    @Test func heldModifiersAreLetGoWhenThePageLosesTheKeyboard() async throws {
+        let (source, model, view, window) = try await keyFocusedSurface()
+        view.flagsChanged(with: try flagsChanged(0x38, .shift, in: window))
+        view.flagsChanged(with: try flagsChanged(0x3A, [.shift, .option], in: window))
+        view.flagsChanged(with: try flagsChanged(0x39, [.shift, .option, .capsLock], in: window))
+        try await waitUntil { source.keys.count == 3 }
+        window.key = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        try await waitUntil { source.focus.last == "false" }
+        let tail = source.inputs.suffix(3)
+        #expect(phaseCodeMods(Array(tail.prefix(2))) == [["up", "58", "17"], ["up", "56", "16"]], "⌥ then ⇧, Caps Lock still on")
+        #expect(tail.last?["type"] == "focus", "then the blur")
+        window.makeFirstResponder(nil)
+        try await settle()
+        #expect(source.keys.count == 5, "let go once")
+        window.contentView = nil
+        await model.stop()
+    }
+
+    @Test func heldModifiersAreLetGoWhenTheSurfaceLeavesItsWindow() async throws {
+        let (source, model, view, window) = try await keyFocusedSurface()
+        view.flagsChanged(with: try flagsChanged(0x3B, .control, in: window))
+        try await waitUntil { source.keys.count == 1 }
+        try await settle()
+        #expect(source.keys.count == 1, "held while the page has the keyboard")
+        window.contentView = nil
+        try await waitUntil { source.keys.count == 2 }
+        #expect(phaseCodeMods(source.keys) == [["down", "59", "2"], ["up", "59", nil]])
+        #expect(source.focus.last == "false", "then the blur")
         await model.stop()
     }
 

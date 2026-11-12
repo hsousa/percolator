@@ -491,6 +491,76 @@ final class FakeBrowserTabSource: BrowserTabSource {
         await model.stop()
     }
 
+    private func modifier(_ code: UInt16, down: Bool, mods: UInt8) throws -> BrowserHostInput {
+        .key(try .init(down: down, code: code, mods: mods))
+    }
+
+    private func phaseCodeMods(_ inputs: some Sequence<[String: String]>) -> [[String?]] {
+        inputs.map { [$0["type"], $0["phase"] ?? $0["on"], $0["code"], $0["mods"]] }
+    }
+
+    /// #373: a held modifier is let go before a blur (its real up goes to whatever has the keyboard now): each one, left
+    /// and right apart, highest bit first, its bit cleared from the latest mods; Caps Lock (a toggle) stays on.
+    @Test func aBlurLetsGoOfHeldModifiersFirst() async throws {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        model.setFocus(true)
+        model.send(try modifier(0x38, down: true, mods: 1))   // ⇧
+        model.send(try modifier(0x3C, down: true, mods: 1))   // right ⇧
+        model.send(try modifier(0x3A, down: true, mods: 5))   // ⌥
+        model.send(try modifier(0x39, down: true, mods: 21))  // Caps Lock on
+        await model.settle()
+        let before = source.inputs.count
+        model.setFocus(false)
+        await model.settle()
+        #expect(phaseCodeMods(source.inputs.dropFirst(before)) == [
+            ["key", "up", "58", "17"], ["key", "up", "60", "16"], ["key", "up", "56", "16"], ["focus", "false", nil, nil],
+        ])
+        model.setFocus(true)
+        model.setFocus(false)
+        await model.settle()
+        #expect(source.inputs.count == before + 6, "let go once: the next blur has nothing to let go")
+        await model.stop()
+    }
+
+    @Test func aBlurDoesNotLetGoAgainOfAModifierWhoseUpIsQueued() async throws {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        model.setFocus(true)
+        #expect(await poll { source.inputs.count == 1 })
+        source.holdsInput = true
+        model.send(try modifier(0x37, down: true, mods: 8))
+        #expect(await poll { source.inputs.count == 2 })
+        model.send(try modifier(0x37, down: false, mods: 0))
+        model.setFocus(false)
+        source.holdsInput = false
+        source.releaseInput()
+        await model.settle()
+        #expect(phaseCodeMods(source.inputs.dropFirst(1)) == [["key", "down", "55", "8"], ["key", "up", "55", nil], ["focus", "false", nil, nil]])
+        await model.stop()
+    }
+
+    /// #373: a page change or a stop closes held modifiers like other keys, with a valid up (bit cleared); never Caps Lock.
+    @Test func openModifiersCloseWithAValidUpOnAContextChangeAndAStop() async throws {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        model.send(try modifier(0x3B, down: true, mods: 2))   // ⌃
+        model.send(try modifier(0x39, down: true, mods: 18))  // Caps Lock on
+        await model.settle()
+        source.setContext(6, of: key)
+        #expect(await poll { model.contextChanges == 1 })
+        await model.settle()
+        #expect(phaseCodeMods(source.inputs.suffix(1)) == [["key", "up", "59", "16"]])
+        model.send(try modifier(0x37, down: true, mods: 24))  // ⌘ on the new page
+        await model.settle()
+        let before = source.inputs.count
+        await model.stop()
+        #expect(phaseCodeMods(source.inputs.dropFirst(before)) == [["key", "up", "55", "16"]])
+    }
+
     @Test func focusDedupeLooksAtTheLastQueuedFocus() async {
         let (source, key) = fixture(context: 5)
         let model = BrowserTabModel(key: key, source: source)

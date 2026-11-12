@@ -10,6 +10,7 @@ enum BrowserInputMapping {
         if flags.contains(.control) { mods |= 2 }
         if flags.contains(.option) { mods |= 4 }
         if flags.contains(.command) { mods |= 8 }
+        if flags.contains(.capsLock) { mods |= BrowserHostInput.capsLock }
         return mods
     }
 
@@ -84,12 +85,12 @@ enum BrowserInputMapping {
 
     /// A key with the text input calls its `interpretKeyEvents` made (none recorded: no `calls`, Chromium handles the key
     /// raw). Characters the host refuses (Escape's U+001B, other controls, more than 16 bytes) are dropped: the key code
-    /// carries the key. Modifier-only and other codes the host doesn't take: nil.
+    /// carries the key. Modifier keys (`modifierKey`) and codes the host doesn't take: nil.
     static func key(
         down: Bool, code: UInt16, chars: String, charsIgnoring: String, flags: NSEvent.ModifierFlags, isRepeat: Bool,
         calls: [BrowserTextCall]?
     ) -> BrowserHostInput? {
-        guard BrowserHostInput.isAllowedKeyCode(code) else { return nil }
+        guard BrowserHostInput.isAllowedKeyCode(code), BrowserHostInput.modifierBit(code) == nil else { return nil }
         let recorded = calls.flatMap { $0.isEmpty ? nil : BrowserTextCall.json($0) }
         let mods = mods(flags)
         do {
@@ -100,6 +101,14 @@ enum BrowserInputMapping {
         } catch {
             return nil
         }
+    }
+
+    /// A modifier key's `flagsChanged` (#373): down while its flag is set, as Chromium reads the same event (one ⇧ let go
+    /// while the other is held is another down; Caps Lock is down when turned on). Fn and other codes: nil.
+    static func modifierKey(code: UInt16, flags: NSEvent.ModifierFlags) -> BrowserHostInput? {
+        guard let bit = BrowserHostInput.modifierBit(code) else { return nil }
+        let mods = mods(flags)
+        return try? .key(.init(down: mods & bit != 0, code: code, mods: mods))
     }
 
     /// Text input outside a key press (`input{type:text}`).

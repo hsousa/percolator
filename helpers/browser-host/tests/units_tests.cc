@@ -840,10 +840,31 @@ void TestInputPolicy() {
     CHECK_CTX(key({{"code", std::to_string(c)}}).has_value(), std::to_string(c).c_str());
     CHECK(pbh::IsAllowedKeyCode(static_cast<uint16_t>(c)) && pbh::ShouldEmitKeyUnhandled(static_cast<uint16_t>(c)));
   }
-  for (unsigned c : {0x34u, 0x36u, 0x37u, 0x3Fu, 0x40u, 0x5Du, 0x69u, 0x6Au, 0x6Eu, 0x72u, 0x7Fu, 0xFFu, 0xFFFFu}) {
+  for (unsigned c : {0x34u, 0x3Fu, 0x40u, 0x5Du, 0x69u, 0x6Au, 0x6Eu, 0x72u, 0x7Fu, 0xFFu, 0xFFFFu}) {
     CHECK_CTX(!key({{"code", std::to_string(c)}}).has_value(), std::to_string(c).c_str());
-    CHECK(!pbh::ShouldEmitKeyUnhandled(static_cast<uint16_t>(c)));
+    CHECK(!pbh::IsAllowedKeyCode(static_cast<uint16_t>(c)) && !pbh::ShouldEmitKeyUnhandled(static_cast<uint16_t>(c)));
   }
+  // Modifier keys (#373): right ⌘ 0x36, ⌘ 0x37, ⇧ 0x38, Caps Lock 0x39, ⌥ 0x3A, ⌃ 0x3B, right ⇧ ⌥ ⌃ 0x3C-0x3E (not Fn
+  // 0x3F). Down iff its bit is in mods (Chromium's flagsChanged rule); never chars, repeat, calls or key.unhandled.
+  const std::pair<unsigned, unsigned> modifierKeys[] = {{0x36, 8}, {0x37, 8}, {0x38, 1}, {0x39, 16}, {0x3A, 4},
+                                                        {0x3B, 2}, {0x3C, 1}, {0x3D, 4}, {0x3E, 2}};
+  for (auto [c, bit] : modifierKeys) {
+    std::string code = std::to_string(c), with = std::to_string(bit | 2), without = std::to_string(31 & ~bit);
+    CHECK_CTX(pbh::IsAllowedKeyCode(static_cast<uint16_t>(c)) && !pbh::ShouldEmitKeyUnhandled(static_cast<uint16_t>(c)),
+              code.c_str());
+    CHECK(pbh::ModifierKeyBit(static_cast<uint16_t>(c)) == bit);
+    auto down = key({{"code", code}, {"mods", with}});
+    CHECK_CTX(down && down->down && down->code == c && down->mods == (bit | 2), code.c_str());
+    auto up = pbh::ParseKey({{"type", "key"}, {"phase", "up"}, {"code", code}, {"mods", without}});
+    CHECK_CTX(up && !up->down && up->mods == (31 & ~bit), code.c_str());
+    CHECK_CTX(!key({{"code", code}, {"mods", without}}), code.c_str());  // a down without its bit
+    CHECK_CTX(!pbh::ParseKey({{"type", "key"}, {"phase", "up"}, {"code", code}, {"mods", with}}), code.c_str());
+    CHECK_CTX(!key({{"code", code}, {"mods", with}, {"chars", "a"}}), code.c_str());
+    CHECK_CTX(!key({{"code", code}, {"mods", with}, {"charsIgnoring", "a"}}), code.c_str());
+    CHECK_CTX(!key({{"code", code}, {"mods", with}, {"repeat", "true"}}), code.c_str());
+    CHECK_CTX(!key({{"code", code}, {"mods", with}, {"calls", "[]"}}), code.c_str());
+  }
+  CHECK(pbh::ModifierKeyBit(0x3F) == 0 && pbh::ModifierKeyBit(0) == 0 && pbh::ModifierKeyBit(0x35) == 0);
   CHECK(!key({{"code", "65536"}}) && !key({{"code", "-1"}}) && !key({{"code", ""}}) && !key({{"code", "0x24"}}));
   CHECK(!key({{"code", "1_0"}}) && !key({}) && !key({{"code", " 5"}}));
   auto k = key({{"code", "36"}, {"chars", "\r"}, {"mods", "9"}, {"repeat", "true"}});
@@ -874,8 +895,8 @@ void TestInputPolicy() {
   CHECK(!key({{"code", "36"}, {"chars", "\xEF\xA3\xBF"}}));  // U+F8FF with return
   CHECK(key({{"code", "0"}, {"chars", "\xEF\x9B\xBF"}}));    // U+F6FF is outside the function range
   // mods / repeat
-  CHECK(key({{"code", "0"}, {"mods", "15"}}) && key({{"code", "0"}, {"mods", "0"}}));
-  CHECK(!key({{"code", "0"}, {"mods", "16"}}) && !key({{"code", "0"}, {"mods", "-1"}}) && !key({{"code", "0"}, {"mods", "a"}}));
+  CHECK(key({{"code", "0"}, {"mods", "31"}}) && key({{"code", "0"}, {"mods", "0"}}));  // 16 = Caps Lock on (#373)
+  CHECK(!key({{"code", "0"}, {"mods", "32"}}) && !key({{"code", "0"}, {"mods", "-1"}}) && !key({{"code", "0"}, {"mods", "a"}}));
   CHECK(!key({{"code", "0"}, {"repeat", "yes"}}) && !key({{"code", "0"}, {"repeat", "1"}}));
   CHECK(!key({{"code", "0"}, {"mods", std::string(65, '1')}}));
 
@@ -904,7 +925,8 @@ void TestInputPolicy() {
   CHECK(!mouse({{"x", std::string(65, '1')}, {"y", "1"}}));
   CHECK(!mouse({{"x", "1"}, {"y", "1"}, {"clicks", "0"}}) && !mouse({{"x", "1"}, {"y", "1"}, {"clicks", "4"}}));
   CHECK(!mouse({{"x", "1"}, {"y", "1"}, {"clicks", "1.5"}}) && !mouse({{"x", "1"}, {"y", "1"}, {"clicks", ""}}));
-  CHECK(!mouse({{"x", "1"}, {"y", "1"}, {"clicks", "3"}, {"mods", "16"}}));
+  CHECK(!mouse({{"x", "1"}, {"y", "1"}, {"clicks", "3"}, {"mods", "32"}}));
+  CHECK(mouse({{"x", "1"}, {"y", "1"}, {"mods", "16"}})->mods == 16);  // Caps Lock on
   CHECK(mouse({{"x", "1"}, {"y", "1"}, {"clicks", "3"}}));
   CHECK(mouse({{"x", "1"}, {"y", "1"}, {"button", "left"}}) && mouse({{"x", "1"}, {"y", "1"}, {"button", "other"}}));
   CHECK(!mouse({{"x", "1"}, {"y", "1"}, {"button", "middle"}}));
@@ -988,9 +1010,9 @@ void TestInputPolicy() {
   CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}}));     // no magnification
   CHECK(!magnify({{"phase", "change"}, {"y", "1"}, {"magnification", "0"}}));
   CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"magnification", "0"}}));
-  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "16"}}));
+  CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "32"}}));
   CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "-1"}}));
-  CHECK(magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "15"}})->mods == 15);
+  CHECK(magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"mods", "31"}})->mods == 31);
   CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"calls", "[]"}}));
   CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"bogus", "1"}}));
   CHECK(!magnify({{"phase", "change"}, {"x", "1"}, {"y", "1"}, {"magnification", "0"}, {"dx", "1"}}));

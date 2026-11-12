@@ -64,7 +64,7 @@ struct BrowserHostInputMagnifyTests {
         #expect(throws: BrowserHostInputError.negativeCoordinate) { try Input.Magnify(x: -1, y: 1, magnification: 0.1, phase: .begin) }
         #expect(throws: BrowserHostInputError.negativeCoordinate) { try Input.Magnify(x: 1, y: -0.001, magnification: 0.1, phase: .begin) }
         #expect(throws: BrowserHostInputError.numberTooLong) { try Input.Magnify(x: 1e300, y: 1, magnification: 0.1, phase: .begin) }
-        #expect(throws: BrowserHostInputError.modsOutOfRange(16)) { try Input.Magnify(x: 1, y: 1, magnification: 0.1, phase: .begin, mods: 16) }
+        #expect(throws: BrowserHostInputError.modsOutOfRange(32)) { try Input.Magnify(x: 1, y: 1, magnification: 0.1, phase: .begin, mods: 32) }
     }
 
     @Test func hostileArgsAreRefused() {
@@ -96,7 +96,7 @@ struct BrowserHostInputMagnifyTests {
             (with("y", "inf"), .notFinite),
             (with("x", String(repeating: "1", count: 65)), .numberTooLong),
             (with("x", "1e2"), .malformed("x")),
-            (with("mods", "16"), .modsOutOfRange(16)),
+            (with("mods", "32"), .modsOutOfRange(32)),
             (with("mods", "x"), .malformed("mods")),
             (with("mods", "-1"), .malformed("mods")),
         ]

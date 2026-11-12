@@ -460,6 +460,13 @@ import PercolatorProtocol
             try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: BrowserHostInput.focus(true).args()))
             #expect(rig.fake.requests(op: BrowserHostOp.input).first?.args == ["type": "focus", "on": "true"])
             #expect(await rig.tabNow()?.agentActive == true)
+            // #373: a modifier alone (⌘ on the way to ⌘Tab, a Caps Lock toggle, the ups before a blur) drives nothing.
+            for modifier in [BrowserHostInput.key(try .init(down: true, code: 0x37, mods: 8)), .key(try .init(down: false, code: 0x37)),
+                             .key(try .init(down: true, code: 0x39, mods: 16))] {
+                try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: modifier.args()))
+            }
+            #expect(rig.fake.requests(op: BrowserHostOp.input).count == 4, "the modifiers reach the page")
+            #expect(await rig.tabNow()?.agentActive == true)
             let text = BrowserHostInput.text(try .init(calls: #"[{"op":"insert","s":"a","r":[-1,0]}]"#))
             try await rig.service.input(BrowserInputParams(tabID: rig.tab, args: text.args()))
             #expect(await rig.tabNow()?.agentActive == false)

@@ -11,7 +11,25 @@ import Testing
     @Test func modifiersMapToTheHostMask() {
         #expect(Map.mods([]) == 0)
         #expect(Map.mods(.shift) == 1 && Map.mods(.control) == 2 && Map.mods(.option) == 4 && Map.mods(.command) == 8)
-        #expect(Map.mods([.shift, .command, .capsLock, .function]) == 9)
+        #expect(Map.mods([.shift, .command, .capsLock, .function]) == 25, "Caps Lock on = 16 (#373), Fn has no bit")
+    }
+
+    /// #373: a flagsChanged as its key: down while its flag is set (Chromium's reading of the same event).
+    @Test func modifierKeys() throws {
+        #expect(Map.modifierKey(code: 0x38, flags: .shift) == .key(try .init(down: true, code: 0x38, mods: 1)))
+        #expect(Map.modifierKey(code: 0x38, flags: []) == .key(try .init(down: false, code: 0x38)))
+        #expect(Map.modifierKey(code: 0x3C, flags: [.shift, .command]) == .key(try .init(down: true, code: 0x3C, mods: 9)),
+                "right ⇧ with ⌘ held")
+        #expect(Map.modifierKey(code: 0x38, flags: .shift) == .key(try .init(down: true, code: 0x38, mods: 1)),
+                "one ⇧ let go while the other is held: still down, as Chromium reads it")
+        #expect(Map.modifierKey(code: 0x37, flags: .command) == .key(try .init(down: true, code: 0x37, mods: 8)))
+        #expect(Map.modifierKey(code: 0x36, flags: []) == .key(try .init(down: false, code: 0x36)))
+        #expect(Map.modifierKey(code: 0x3A, flags: .option) == .key(try .init(down: true, code: 0x3A, mods: 4)))
+        #expect(Map.modifierKey(code: 0x3E, flags: .control) == .key(try .init(down: true, code: 0x3E, mods: 2)))
+        #expect(Map.modifierKey(code: 0x39, flags: .capsLock) == .key(try .init(down: true, code: 0x39, mods: 16)), "Caps Lock on")
+        #expect(Map.modifierKey(code: 0x39, flags: []) == .key(try .init(down: false, code: 0x39)), "Caps Lock off")
+        #expect(Map.modifierKey(code: 0x3F, flags: .function) == nil, "Fn")
+        #expect(Map.modifierKey(code: 0, flags: .shift) == nil, "not a modifier key")
     }
 
     @Test func pointsAreTopLeftAndPinnedToThePane() {
@@ -95,7 +113,7 @@ import Testing
         #expect(Map.key(down: false, code: 12, chars: "q", charsIgnoring: "q", flags: .command, isRepeat: false, calls: nil)
             == .key(try .init(down: false, code: 12, chars: "q", charsIgnoring: "q", mods: 8)))
         #expect(Map.key(down: true, code: 0x37, chars: "", charsIgnoring: "", flags: .command, isRepeat: false, calls: nil) == nil,
-                "modifier keys aren't host keys")
+                "a modifier key goes as `modifierKey`, never a keyDown")
         let tooMany = Array(repeating: BrowserTextCall.unmark, count: BrowserHostInput.maxCalls + 1)
         #expect(Map.key(down: true, code: 0, chars: "a", charsIgnoring: "a", flags: [], isRepeat: false, calls: tooMany) == nil)
         let longCall = [BrowserTextCall.insert(String(repeating: "a", count: BrowserHostInput.maxCallTextUTF16 + 1),

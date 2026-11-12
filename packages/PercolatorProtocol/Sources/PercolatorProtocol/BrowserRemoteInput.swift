@@ -8,6 +8,8 @@ public enum BrowserRemoteInput: Codable, Hashable, Sendable {
     public static let maxComposeBytes = 4 << 10
     public static let maxNameBytes = 32
     public static let maxWheel = 10.0
+    /// `modifiers` mask (shift 1, control 2, option 4, command 8; no Caps Lock bit), = host `kMaxRemoteMods`.
+    public static let maxModifiers = 15
     /// Most commands on one key (an AppKit key binding may name several selectors).
     public static let maxCommands = 8
     /// Editing commands a remote key may run (CDP `Input.dispatchKeyEvent` `commands`; Cocoa selector names without the
@@ -150,7 +152,7 @@ public enum BrowserRemoteInput: Codable, Hashable, Sendable {
             return min(max(value, 0), 1)
         }
         func mods(_ value: Int) throws(BrowserRemoteInputError) -> Int {
-            guard (0...Int(BrowserHostInput.modsMask)).contains(value) else { throw .outOfRange("modifiers") }
+            guard (0...BrowserRemoteInput.maxModifiers).contains(value) else { throw .outOfRange("modifiers") }
             return value
         }
         func name(_ value: String, _ field: String, max: Int) throws(BrowserRemoteInputError) {

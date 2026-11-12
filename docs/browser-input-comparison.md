@@ -32,7 +32,7 @@ Baseline Helium (Chromium-based), host = Percolator local view, same Mac and inp
 | 3 Press-and-Hold, 4 Japanese IME, 5 emoji picker by paste | yes | No difference reported. |
 | 5 Ctrl-Cmd-Space emoji picker | no | Page got a plain Space keydown; chord not handed to the system. Filed #372. |
 | 6 `compositionend` trust | yes | `trusted=false` in both: stock Chromium behaviour, not a host bug. |
-| Modifier-only keys (Alt, Meta) | no | Helium logs keydown/keyup, host none (`flagsChanged` dropped). Filed #373. |
+| Modifier-only keys (Alt, Meta) | no, fixed | Helium logs keydown/keyup, host none (`flagsChanged` dropped). Fixed in #373 (wire 92): modifier codes 0x36-0x3E as `key` -> host `flagsChanged:`, `drive_host.py` check "modifier keys alone". |
 | 7 Rubber-band (page scroll, fling into the end) | no, fixed | Synthesized scroll CGEvents had timestamp 0: no velocity, no fling bounce. Fixed in #345, `drive_host.py` check "fling past the page end bounces" (gutter 0 before, 25-57 px after); confirmed on a trackpad. |
 | 7 Pinch | no, fixed | No magnify input existed. Added `magnify` (wire 73, Protocol/mac/host); anchored at the pointer after fixing the event window (#345, `drive_host.py` checks "pinch at 70%/10% of the width ..."); confirmed on a trackpad. |
 | 7 Two-finger back/forward swipe | no | Does not navigate in the host (checked on a trackpad). Filed #374. |

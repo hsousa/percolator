@@ -75,10 +75,30 @@ struct BrowserHostInputTests {
             #expect(Input.isAllowedKeyCode(c), "\(c)")
             #expect(throws: Never.self) { try Input.Key(down: true, code: c) }
         }
-        for c: UInt16 in [0x34, 0x36, 0x37, 0x3F, 0x40, 0x5D, 0x69, 0x6A, 0x6E, 0x72, 0x7F, 0xFF, 0xFFFF] {
+        for c: UInt16 in [0x34, 0x3F, 0x40, 0x5D, 0x69, 0x6A, 0x6E, 0x72, 0x7F, 0xFF, 0xFFFF] {
             #expect(!Input.isAllowedKeyCode(c), "\(c)")
             #expect(throws: BrowserHostInputError.keyCodeNotAllowed(c)) { try Input.Key(down: true, code: c) }
         }
+    }
+
+    /// #373, = host `units_tests.cc` modifier rows: each modifier key's bit; down iff its bit is in mods; no chars, repeat
+    /// or calls.
+    @Test func modifierKeysMatchHostRules() throws {
+        let bits: [(UInt16, UInt8)] = [(0x36, 8), (0x37, 8), (0x38, 1), (0x39, 16), (0x3A, 4), (0x3B, 2), (0x3C, 1), (0x3D, 4), (0x3E, 2)]
+        for (code, bit) in bits {
+            #expect(Input.isAllowedKeyCode(code) && Input.modifierBit(code) == bit, "\(code)")
+            #expect(throws: Never.self) { try Input.Key(down: true, code: code, mods: bit | 2) }
+            #expect(throws: Never.self) { try Input.Key(down: false, code: code, mods: 31 & ~bit) }
+            #expect(throws: BrowserHostInputError.modifierKeyInvalid) { try Input.Key(down: true, code: code, mods: 31 & ~bit) }
+            #expect(throws: BrowserHostInputError.modifierKeyInvalid) { try Input.Key(down: false, code: code, mods: bit) }
+            #expect(throws: BrowserHostInputError.modifierKeyInvalid) { try Input.Key(down: true, code: code, chars: "a", mods: bit) }
+            #expect(throws: BrowserHostInputError.modifierKeyInvalid) { try Input.Key(down: true, code: code, charsIgnoring: "a", mods: bit) }
+            #expect(throws: BrowserHostInputError.modifierKeyInvalid) { try Input.Key(down: true, code: code, mods: bit, isRepeat: true) }
+            #expect(throws: BrowserHostInputError.modifierKeyInvalid) { try Input.Key(down: true, code: code, mods: bit, calls: "[]") }
+        }
+        for code: UInt16 in [0x00, 0x35, 0x3F, 0x40] { #expect(Input.modifierBit(code) == nil, "\(code)") }
+        #expect(try Input(args: ["type": "key", "phase": "down", "code": "56", "mods": "1"])
+            == .key(try .init(down: true, code: 0x38, mods: 1)), "the daemon's args path takes them")
     }
 
     @Test func keyRejections() {
@@ -95,14 +115,15 @@ struct BrowserHostInputTests {
         #expect(throws: BrowserHostInputError.charsInvalid) { try Input.Key(down: true, code: 0, charsIgnoring: "\u{F700}") }
         #expect(throws: BrowserHostInputError.charsInvalid) { try Input.Key(down: true, code: 36, chars: "\u{F8FF}") }
         #expect(throws: Never.self) { try Input.Key(down: true, code: 0, chars: "\u{F6FF}") }
-        #expect(throws: BrowserHostInputError.modsOutOfRange(16)) { try Input.Key(down: true, code: 0, mods: 16) }
-        #expect(throws: Never.self) { try Input.Key(down: true, code: 0, mods: 15) }
+        #expect(throws: BrowserHostInputError.modsOutOfRange(32)) { try Input.Key(down: true, code: 0, mods: 32) }
+        #expect(throws: Never.self) { try Input.Key(down: true, code: 0, mods: 31) }
     }
 
     @Test func mouseRejections() {
         #expect(throws: BrowserHostInputError.clicksOutOfRange(0)) { try Input.Mouse(phase: .down, x: 1, y: 1, clicks: 0) }
         #expect(throws: BrowserHostInputError.clicksOutOfRange(4)) { try Input.Mouse(phase: .down, x: 1, y: 1, clicks: 4) }
-        #expect(throws: BrowserHostInputError.modsOutOfRange(16)) { try Input.Mouse(phase: .down, x: 1, y: 1, mods: 16) }
+        #expect(throws: BrowserHostInputError.modsOutOfRange(32)) { try Input.Mouse(phase: .down, x: 1, y: 1, mods: 32) }
+        #expect(throws: Never.self) { try Input.Mouse(phase: .down, x: 1, y: 1, mods: 16) }
         for bad in [Double.nan, .infinity, -.infinity] {
             #expect(throws: BrowserHostInputError.notFinite) { try Input.Mouse(phase: .down, x: bad, y: 1) }
             #expect(throws: BrowserHostInputError.notFinite) { try Input.Mouse(phase: .down, x: 1, y: bad) }
@@ -222,10 +243,10 @@ struct BrowserHostInputTests {
             (["type": "mouse", "phase": "down", "x": String(repeating: "1", count: 65), "y": "2"], .numberTooLong),
             (["type": "mouse", "phase": "down", "x": "1", "y": "2", "clicks": "4"], .clicksOutOfRange(4)),
             (["type": "mouse", "phase": "down", "x": "1", "y": "2", "clicks": "0"], .clicksOutOfRange(0)),
-            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "mods": "16"], .modsOutOfRange(16)),
+            (["type": "mouse", "phase": "down", "x": "1", "y": "2", "mods": "32"], .modsOutOfRange(32)),
             (["type": "mouse", "phase": "down", "x": "1", "y": "2", "mods": "x"], .malformed("mods")),
             (["type": "mouse", "phase": "down", "x": "1", "y": "2", "mods": "300"], .malformed("mods")),
-            (["type": "key", "phase": "down", "code": "60"], .keyCodeNotAllowed(60)),
+            (["type": "key", "phase": "down", "code": "60"], .modifierKeyInvalid), (["type": "key", "phase": "down", "code": "63"], .keyCodeNotAllowed(63)),
             (["type": "key", "phase": "press", "code": "0"], .malformed("phase")),
             (["type": "key", "phase": "down"], .malformed("code")),
             (["type": "key", "phase": "down", "code": "65536"], .malformed("code")),

@@ -12,7 +12,9 @@ enum BrowserRemoteInputMapping {
 
     /// shift 1, control 2, option 4, command 8 (= `BrowserInputMapping.mods`, the local host's order); caps lock,
     /// fn and numeric-pad flags ignored.
-    static func modifiers(_ flags: NSEvent.ModifierFlags) -> Int { Int(BrowserInputMapping.mods(flags)) }
+    static func modifiers(_ flags: NSEvent.ModifierFlags) -> Int {
+        Int(BrowserInputMapping.mods(flags)) & BrowserRemoteInput.maxModifiers
+    }
 
     /// `NSEvent.buttonNumber` -> page button: 0 left, 1 right, 2 middle, `noButton` none; extra buttons (3, 4: back/
     /// forward) nil (not sent: the page would read them as a middle click).

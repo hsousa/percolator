@@ -8,7 +8,8 @@
 # description args for click/key/scroll). Covers: ready, ctx/title/loading/url, one window per tab, policy (agent/person, file:, link-local,
 # page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, agent Network.enable refused + no Network.* cdp events,
 # agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
-# rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, modifier key code, NaN, unknown arg -> invalidRequest + stats input_refused), geometry, zoom, screencast, event rate limits
+# rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, Fn key code, modifier down without its bit, NaN, unknown arg -> invalidRequest + stats input_refused;
+# #373 modifier keys alone -> keydown/keyup with left/right code and Caps Lock state, no key.unhandled), geometry, zoom, screencast, event rate limits
 # (dialog drop + events.dropped, title coalescing), malformed line with id, tab limit, renderer crash, leak check
 # (stats devtools/screencasts back to 0), SIGTERM teardown. Remote input (#317, `remoteinput`, tab ri on index.html?remote):
 # trusted click, text/selectAll/copy/cut on a field, password copy "", page selection, refusals + input_refused, origin
@@ -823,6 +824,25 @@ try:
     req("input", "t1", type="key", phase="up", code=0x28, chars="k", charsIgnoring="k", mods=8)
     e = wait_event(ev("key.unhandled", "t1"), mk, timeout=3)
     check(e is not None and e["data"] == {"code": "40", "chars": "k", "mods": "8"}, "unused cmd-K -> key.unhandled{code,chars,mods} %s" % (e and e["data"]))
+    # Modifier keys alone (#373): a flagsChanged per press/release -> trusted keydown/keyup with key, code and modifier
+    # state, as stock Chromium; never a key.unhandled (not even ⌘).
+    r, m = cdp("t1", "Runtime.evaluate", expression="(() => { window.__mods = [];"
+        " for (const t of ['keydown', 'keyup']) addEventListener(t, e => e.isTrusted && __mods.push([e.type[3], e.code, e.key,"
+        " e.getModifierState('CapsLock')]));"
+        " return 1; })()")
+    mk = mark()
+    presses = [(0x38, 1), (0x3A, 4), (0x37, 8), (0x3B, 2), (0x3D, 4), (0x39, 16)]
+    mods_ok = all(req("input", "t1", type="key", phase=ph, code=code, mods=bit if ph == "down" else 0)["ok"]
+                  for code, bit in presses for ph in ("down", "up"))
+    time.sleep(0.3)
+    r, m = cdp("t1", "Runtime.evaluate", expression="JSON.stringify(__mods)")
+    got = json.loads(m["result"]["result"]["value"]) if m else None
+    want = [[d, c, k, caps] for c, k in [("ShiftLeft", "Shift"), ("AltLeft", "Alt"), ("MetaLeft", "Meta"), ("ControlLeft", "Control"),
+                                        ("AltRight", "Alt")] for d, caps in (("d", False), ("u", False))]
+    want += [["d", "CapsLock", "CapsLock", True], ["u", "CapsLock", "CapsLock", False]]
+    print("MEASURED modifier-only keys:", got)
+    check(mods_ok and got == want, "modifier keys alone -> keydown/keyup per key (left/right, Caps Lock) %s" % got)
+    check(wait_event(ev("key.unhandled", "t1"), mk, timeout=1) is None, "modifier keys never come back as key.unhandled")
     # Window moved off the screen origin first: the scroll event must carry the tab window (pane x,y), not screen space.
     req("geometry", "t1", w=801, h=601, x=200, y=150)
     (sc,) = tool("scroll", 60, 70, -30)
@@ -874,7 +894,8 @@ try:
                 ("type absent", dict(phase="down", x=1, y=1)),
                 ("type=magnify missing phase/magnification", dict(type="magnify", x=1, y=1)),
                 ("type=flagsChanged", dict(type="flagsChanged", code=0x38)),
-                ("modifier key code 0x36", dict(type="key", phase="down", code=0x36)),
+                ("Fn key code 0x3F", dict(type="key", phase="down", code=0x3F)),
+                ("modifier down without its bit", dict(type="key", phase="down", code=0x36, mods=1)),
                 ("mouse x NaN", dict(type="mouse", phase="down", x="NaN", y=1)),
                 ("mouse unknown arg", dict(type="mouse", phase="down", x=1, y=1, d="AAAA")),
                 ("scroll dy Infinity", dict(type="scroll", x=1, y=1, dy="Infinity"))]

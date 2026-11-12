@@ -347,8 +347,9 @@ actor BrowserService {
             return
         }
         let request = BrowserHostRequest.input(tab: params.tabID.local, input)
-        // Focus follows the viewer's key window (#323), no person driving the page: the agent keeps the tab.
-        try await perform(params.tabID, origin: .person, takesOver: !input.isFocus, needsHostTab: true) { client, _ in
+        // Focus follows the viewer's key window (#323), a modifier alone (#373): no person driving the page, the agent
+        // keeps the tab.
+        try await perform(params.tabID, origin: .person, takesOver: input.takesOver, needsHostTab: true) { client, _ in
             try await client.send(request)
         }
     }

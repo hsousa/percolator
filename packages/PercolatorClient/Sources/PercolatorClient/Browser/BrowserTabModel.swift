@@ -427,6 +427,12 @@ public final class BrowserTabModel {
         guard !stopped, let wantedFocus, wantedFocus != sentFocus, contextID != nil else { return }
         // The queue is empty of focus here or holds an older value (sentFocus is what was last queued/sent).
         sentFocus = wantedFocus
+        if !wantedFocus {
+            // The keyboard left the page: their real ups go elsewhere (#373). Held = sent or queued, not let go since.
+            var pending = open
+            for input in queue { pending.sent(input) }
+            for up in pending.modifierUps() { enqueue(up) }
+        }
         enqueue(.focus(wantedFocus))
     }
 
@@ -527,6 +533,8 @@ private struct OpenInputs {
     private var buttons: [BrowserHostInput.MouseButton: BrowserHostInput.Mouse] = [:]
     private var keys: [UInt16: BrowserHostInput.Key] = [:]
     private var scroll: BrowserHostInput.Scroll?
+    /// The latest key's mods: the modifier state the page last saw.
+    private var keyMods: UInt8 = 0
 
     mutating func sent(_ input: BrowserHostInput) {
         switch input {
@@ -537,6 +545,9 @@ private struct OpenInputs {
             case .move: break
             }
         case .key(let k):
+            keyMods = k.mods
+            // Caps Lock is a toggle, never held (#373).
+            guard BrowserHostInput.modifierBit(k.code) != BrowserHostInput.capsLock else { return }
             keys[k.code] = k.down ? k : nil
         case .scroll(let s):
             let running = s.phase == .begin || s.phase == .change || s.momentum == .begin || s.momentum == .change
@@ -553,9 +564,10 @@ private struct OpenInputs {
                 edges.append(.mouse(up))
             }
         }
-        for k in keys.values {
+        for k in keys.values where BrowserHostInput.modifierBit(k.code) == nil {
             if let up = try? BrowserHostInput.Key(down: false, code: k.code, mods: k.mods) { edges.append(.key(up)) }
         }
+        edges += modifierUps()
         if let s = scroll {
             let phaseOpen = s.phase == .begin || s.phase == .change
             if let end = try? BrowserHostInput.Scroll(x: s.x, y: s.y, precise: s.precise, momentum: phaseOpen ? .none : .end,
@@ -564,5 +576,18 @@ private struct OpenInputs {
             }
         }
         return edges
+    }
+
+    /// An up per held modifier key (#373; left and right apart), highest bit first, each clearing its bit from the
+    /// latest mods (an up is valid only without its own bit).
+    func modifierUps() -> [BrowserHostInput] {
+        let held = keys.keys.compactMap { code in BrowserHostInput.modifierBit(code).map { (code: code, bit: $0) } }
+        var mods = keyMods
+        var ups: [BrowserHostInput] = []
+        for (code, bit) in held.sorted(by: { ($0.bit, $0.code) > ($1.bit, $1.code) }) {
+            mods &= ~bit
+            if let up = try? BrowserHostInput.Key(down: false, code: code, mods: mods) { ups.append(.key(up)) }
+        }
+        return ups
     }
 }

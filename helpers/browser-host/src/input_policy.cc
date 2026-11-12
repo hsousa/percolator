@@ -118,10 +118,21 @@ bool IsAllowedKeyCode(uint16_t code) {
   if (code <= 0x32) return true;  // ANSI letters, digits, punctuation (0x24 return, 0x30 tab, 0x31 space)
   if (code == 0x33 || code == 0x35) return true;  // delete, escape
   if (code >= 0x41 && code <= 0x5C) return true;  // keypad
-  return IsFunctionKeyCode(code);
+  return ModifierKeyBit(code) != 0 || IsFunctionKeyCode(code);
 }
 
-bool ShouldEmitKeyUnhandled(uint16_t code) { return IsAllowedKeyCode(code); }
+unsigned ModifierKeyBit(uint16_t code) {
+  switch (code) {
+    case 0x36: case 0x37: return 8;   // right ⌘, ⌘
+    case 0x38: case 0x3C: return 1;   // ⇧, right ⇧
+    case 0x39: return 16;             // Caps Lock
+    case 0x3A: case 0x3D: return 4;   // ⌥, right ⌥
+    case 0x3B: case 0x3E: return 2;   // ⌃, right ⌃
+    default: return 0;
+  }
+}
+
+bool ShouldEmitKeyUnhandled(uint16_t code) { return IsAllowedKeyCode(code) && ModifierKeyBit(code) == 0; }
 
 std::optional<KeyDesc> ParseKey(const ArgMap& args) {
   if (!Within(args, {"type", "phase", "code", "chars", "charsIgnoring", "mods", "repeat", "calls"})) return std::nullopt;
@@ -138,6 +149,10 @@ std::optional<KeyDesc> ParseKey(const ArgMap& args) {
   bool fn = IsFunctionKeyCode(k.code);
   if (!CharsOk(k.chars, fn) || !CharsOk(k.charsIgnoring, fn)) return std::nullopt;
   if (!ModsArg(args, &k.mods) || !BoolArg(args, "repeat", &k.repeat)) return std::nullopt;
+  if (unsigned bit = ModifierKeyBit(k.code)) {
+    if (!k.chars.empty() || !k.charsIgnoring.empty() || k.repeat || Get(args, "calls")) return std::nullopt;
+    if (k.down != ((k.mods & bit) != 0)) return std::nullopt;
+  }
   return k;
 }
 

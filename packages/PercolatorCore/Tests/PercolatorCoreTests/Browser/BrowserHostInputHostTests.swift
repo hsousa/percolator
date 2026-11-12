@@ -32,9 +32,9 @@ import Testing
         }
         let badMods = BrowserHostEvent(event: "key.unhandled", data: ["code": "6", "chars": "z", "mods": "abc"])
         #expect(BrowserHostKeyUnhandled(event: badMods) == nil)
-        let allMods = BrowserHostEvent(event: "key.unhandled", data: ["code": "6", "chars": "z", "mods": "15"])
+        let allMods = BrowserHostEvent(event: "key.unhandled", data: ["code": "6", "chars": "z", "mods": "31"])
         #expect(BrowserHostKeyUnhandled(event: allMods)?.mods == Input.modsMask)
-        for over in ["16", "256", "1048576"] {
+        for over in ["32", "256", "1048576"] {
             let e = BrowserHostEvent(event: "key.unhandled", data: ["code": "6", "chars": "z", "mods": over])
             #expect(BrowserHostKeyUnhandled(event: e) == nil, Comment(rawValue: over))
         }

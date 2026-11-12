@@ -354,8 +354,10 @@ final class BrowserSurfaceView: NSView {
         sendKey(event, down: false, calls: nil)
     }
 
-    /// The host takes no modifier-only events.
-    override func flagsChanged(with event: NSEvent) {}
+    /// A modifier pressed or let go alone (#373) goes to the page as its key; the model lets go of held ones at a blur.
+    override func flagsChanged(with event: NSEvent) {
+        if let input = BrowserInputMapping.modifierKey(code: event.keyCode, flags: event.modifierFlags) { model.send(input) }
+    }
 
     /// ⌘-keys go to the page first, as in Chrome; the host bounces back those the page didn't use (`key.unhandled` →
     /// `refeed`). ⌘Q stays the app's; without a page every key equivalent is the app's. AppKit doesn't deliver the keyUp

@@ -18,8 +18,8 @@ constexpr double kMaxScrollDelta = 10000;
 constexpr double kMinMagnification = -0.99;
 constexpr double kMaxMagnification = 10;
 
-// Modifier bitmask: shift=1, control=2, option=4, command=8.
-constexpr unsigned kModsMask = 15;
+// Modifier bitmask: shift=1, control=2, option=4, command=8, Caps Lock on=16 (#373).
+constexpr unsigned kModsMask = 31;
 
 struct KeyDesc {
   bool down = false;
@@ -59,14 +59,19 @@ struct MagnifyDesc {
   unsigned mods = 0;
 };
 
-// The virtual key codes the host accepts (no modifier keys 0x36-0x3F, no Fn, nothing unlisted).
+// The virtual key codes the host accepts (incl. the modifier keys 0x36-0x3E; no Fn 0x3F, nothing unlisted).
 bool IsAllowedKeyCode(uint16_t code);
+// A modifier key's mods bit (right ⌘ 0x36 / ⌘ 0x37 = 8, ⇧ 0x38 / 0x3C = 1, Caps Lock 0x39 = 16, ⌥ 0x3A / 0x3D = 4,
+// ⌃ 0x3B / 0x3E = 2), else 0. Such a key is a flagsChanged event, never a keyDown/keyUp (#373).
+unsigned ModifierKeyBit(uint16_t code);
 // Codes whose AppKit characters live in U+F700-F8FF (function, arrow, navigation keys).
 bool IsFunctionKeyCode(uint16_t code);
-// `key.unhandled` goes back to the viewer for allowed codes only.
+// `key.unhandled` goes back to the viewer for allowed non-modifier codes only.
 bool ShouldEmitKeyUnhandled(uint16_t code);
 
 // args: type (ignored), phase=down|up, code, [chars, charsIgnoring, mods, repeat, calls]. `calls` is validated elsewhere.
+// A modifier key takes no chars, charsIgnoring, repeat or calls, and is down iff its bit is in mods (Chromium reads a
+// flagsChanged event that way: releasing one ⇧ while the other is held is another down).
 std::optional<KeyDesc> ParseKey(const ArgMap& args);
 // args: type, phase=down|up|move|drag, x, y, [button=left|right|other, clicks 1...3, mods]. x/y clamp to [0,w] / [0,h].
 std::optional<MouseDesc> ParseMouse(const ArgMap& args, double w, double h);

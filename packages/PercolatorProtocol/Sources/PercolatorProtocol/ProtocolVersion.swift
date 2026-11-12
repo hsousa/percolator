@@ -88,6 +88,8 @@
 /// 89: Hello.restartWhenIdle, DaemonShutdownParams.whenIdle, daemon.cancelDrain, the daemon.drain event (DaemonDrainEvent), Snapshot.drain + VersionMismatch.drain (DaemonDrain, DrainBlocker) (#494, ADR 0006)
 /// 90: BrowserMediaDetachParams.surface; `browser.media.attach` serves `surface: inspector` (#418)
 /// 91: Device.kind (ClientKind, tolerant) (#433)
+/// 92: browser.input `key` takes the modifier key codes 0x36-0x3E (no chars/repeat/calls, down iff its bit is in mods),
+///     `mods` bit 16 = Caps Lock on on every input type and in key.unhandled (#373)
 public enum ProtocolVersion {
-    public static let current = 91
+    public static let current = 92
 }

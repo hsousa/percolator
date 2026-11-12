@@ -193,13 +193,15 @@ NSView* FindView(NSView* v, NSString* name) {
 
 #pragma mark - Input descriptions -> events
 
-// input_policy.h mods bitmask: shift=1, control=2, option=4, command=8.
+// input_policy.h mods bitmask: shift=1, control=2, option=4, command=8, Caps Lock on=16 (input only: `ModsFrom`, the
+// `key.unhandled` mods, leaves Caps Lock out; the viewer's menu matching ignores it).
 NSEventModifierFlags Flags(unsigned mods) {
   NSEventModifierFlags f = 0;
   if (mods & 1) f |= NSEventModifierFlagShift;
   if (mods & 2) f |= NSEventModifierFlagControl;
   if (mods & 4) f |= NSEventModifierFlagOption;
   if (mods & 8) f |= NSEventModifierFlagCommand;
+  if (mods & 16) f |= NSEventModifierFlagCapsLock;
   return f;
 }
 
@@ -2426,6 +2428,19 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
       std::optional<KeyDesc> k = ParseKey(a);
       if (!k) {
         *r = OpReply::Error(kCodeInvalidRequest, "invalid key description");
+        return;
+      }
+      if (ModifierKeyBit(k->code)) {
+        // A modifier alone (#373): Chromium reads a flagsChanged event as its key's down while its flag is set.
+        NSEvent* e = [NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:Flags(k->mods)
+                                     timestamp:ts windowNumber:wn context:nil characters:@"" charactersIgnoringModifiers:@""
+                                     isARepeat:NO keyCode:k->code];
+        if (!e) {
+          *r = OpReply::Error(kCodeInvalidRequest, "key event not built");
+          return;
+        }
+        if (win.firstResponder != web) [win makeFirstResponder:web];
+        [web flagsChanged:e];
         return;
       }
       NSEvent* e = [NSEvent keyEventWithType:k->down ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint

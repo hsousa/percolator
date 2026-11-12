@@ -5,13 +5,13 @@ import Foundation
 /// `kMaxCallText`). Not mirrored: the `calls` JSON shape (non-array → host `invalidRequest`) and per-call fields (bad
 /// `op`/`sel` are dropped host-side). Where the host silently drops (> 64 calls, a call text over 16 KiB) this refuses.
 public enum BrowserHostInputError: Error, Sendable, Equatable {
-    /// Not in the host's key-code table (modifier keys 0x36-0x3F, Fn, 0x34, 0x7F, > 0x7F, ...).
+    /// Not in the host's key-code table (Fn 0x3F, 0x34, 0x7F, > 0x7F, ...).
     case keyCodeNotAllowed(UInt16)
     /// `chars` / `charsIgnoring` over 16 UTF-8 bytes.
     case charsTooLong
     /// C0 control (except CR, TAB), C1 control, or U+F700...U+F8FF with a non-function key code.
     case charsInvalid
-    /// Modifier mask over 15 (shift 1, control 2, option 4, command 8).
+    /// Modifier mask over `BrowserHostInput.modsMask`.
     case modsOutOfRange(UInt8)
     /// Click count outside 1...3.
     case clicksOutOfRange(Int)
@@ -29,6 +29,8 @@ public enum BrowserHostInputError: Error, Sendable, Equatable {
     case malformed(String)
     /// `magnification` outside `BrowserHostInput.minMagnification...maxMagnification`.
     case magnificationOutOfRange
+    /// A modifier key (#373) with chars, repeat or calls, or whose phase disagrees with its bit in mods.
+    case modifierKeyInvalid
 }
 
 /// One Person-path `input` description for the host (`BrowserHostOp.input`, #341): never raw event bytes, the host builds
@@ -51,10 +53,21 @@ public enum BrowserHostInput: Sendable, Equatable {
         return false
     }
 
+    /// The person driving the page (takes a tab over from the agent): everything but focus and a modifier key alone
+    /// (⌘ on the way to ⌘Tab, a Caps Lock toggle, the ups before a blur; #373).
+    public var takesOver: Bool {
+        switch self {
+        case .focus: false
+        case .key(let key): BrowserHostInput.modifierBit(key.code) == nil
+        default: true
+        }
+    }
+
     /// Host limits (`input_policy.h`).
     public static let maxArgBytes = 64
     public static let maxCharsBytes = 16
-    public static let modsMask: UInt8 = 15
+    /// shift 1, control 2, option 4, command 8, Caps Lock on 16 (`capsLock`, #373).
+    public static let modsMask: UInt8 = 31
     public static let maxScrollDelta = 10000.0
     /// Allowed `magnification` per pinch event, `minMagnification...maxMagnification` (a real trackpad event is
     /// ~0.01...0.3 in magnitude). Chromium applies factor 1 + m, so m <= -1 would be a zero/negative zoom factor.
@@ -68,8 +81,25 @@ public enum BrowserHostInput: Sendable, Equatable {
         0x73, 0x74, 0x75, 0x77, 0x79, 0x7B, 0x7C, 0x7D, 0x7E,
     ]
 
+    /// Mods bit for Caps Lock on (#373; the host sets `NSEventModifierFlagCapsLock`).
+    public static let capsLock: UInt8 = 16
+
+    /// A modifier key's mods bit (#373), = host `ModifierKeyBit`: right ⌘ 0x36 / ⌘ 0x37 = 8, ⇧ 0x38 / 0x3C = 1, Caps Lock
+    /// 0x39 = 16, ⌥ 0x3A / 0x3D = 4, ⌃ 0x3B / 0x3E = 2; nil for any other code (Fn 0x3F included).
+    public static func modifierBit(_ code: UInt16) -> UInt8? {
+        switch code {
+        case 0x36, 0x37: 8
+        case 0x38, 0x3C: 1
+        case 0x39: capsLock
+        case 0x3A, 0x3D: 4
+        case 0x3B, 0x3E: 2
+        default: nil
+        }
+    }
+
     public static func isAllowedKeyCode(_ code: UInt16) -> Bool {
         code <= 0x32 || code == 0x33 || code == 0x35 || (0x41...0x5C).contains(code) || functionKeyCodes.contains(code)
+            || modifierBit(code) != nil
     }
 
     public struct Key: Sendable, Equatable {
@@ -90,6 +120,12 @@ public enum BrowserHostInput: Sendable, Equatable {
             try BrowserHostInput.checkChars(charsIgnoring, functionKey: function)
             try BrowserHostInput.checkMods(mods)
             if let calls { try BrowserHostInput.checkCalls(calls) }
+            // A modifier alone is a flagsChanged event: down iff its bit is set (Chromium's reading), nothing typed.
+            if let bit = BrowserHostInput.modifierBit(code) {
+                guard chars.isEmpty, charsIgnoring.isEmpty, !isRepeat, calls == nil, down == (mods & bit != 0) else {
+                    throw BrowserHostInputError.modifierKeyInvalid
+                }
+            }
             self.down = down
             self.code = code
             self.chars = chars

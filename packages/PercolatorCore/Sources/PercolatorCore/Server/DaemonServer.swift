@@ -566,6 +566,10 @@ public final class DaemonServer: @unchecked Sendable {
                                     }
                                     var event = event
                                     event.event = Self.asSeen(event.event, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
+                                    if let stripped = Self.withoutInvitation(event.event),
+                                       await Self.hidesInvitation(remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons) {
+                                        event.event = stripped
+                                    }
                                     do {
                                         try await connection.send(Envelope.event(event).frame())
                                     } catch {
@@ -944,6 +948,10 @@ public final class DaemonServer: @unchecked Sendable {
                             }
                         }
                         response = Self.asSeen(response, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
+                        if let stripped = Self.withoutInvitation(response),
+                           await Self.hidesInvitation(remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons) {
+                            response = stripped
+                        }
                         _ = try? await send(response, id: id, on: connection)
                     }
                 }

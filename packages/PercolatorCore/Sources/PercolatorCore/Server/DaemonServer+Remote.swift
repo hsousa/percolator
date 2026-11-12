@@ -96,6 +96,31 @@ extension DaemonServer {
         }
     }
 
+    /// Whether `RemoteStatus.invitation` (the link's secret, #514) is withheld from this connection: always from a tool,
+    /// never from a paired device (the person, ADR 0005), and from a local client only while the person-only gate is on
+    /// and it isn't ticket-verified (gate off: every client keeps today's authority, `invitation.create` included).
+    static func hidesInvitation(remote: Bool, scoped: Bool, connection: UUID, persons: PersonConnections?) async -> Bool {
+        if remote { return false }
+        if scoped { return true }
+        guard let persons, await persons.isEnforcing else { return false }
+        return await !persons.isPerson(connection)
+    }
+
+    /// `event` without the open invitation; nil when it carries none (nothing to ask `hidesInvitation`).
+    static func withoutInvitation(_ event: Event) -> Event? {
+        guard case .remoteStatusUpdated(var status) = event, status.invitation != nil else { return nil }
+        status.invitation = nil
+        return .remoteStatusUpdated(status)
+    }
+
+    /// `response` without the open invitation (`remote.status`, `remote.configure`); nil when it carries none.
+    /// `invitation.create`'s own answer keeps it: its creator was let through the gate.
+    static func withoutInvitation(_ response: Response) -> Response? {
+        guard case .remoteStatus(var status) = response, status.invitation != nil else { return nil }
+        status.invitation = nil
+        return .remoteStatus(status)
+    }
+
     /// `devices` with `isCurrent` set on the one `deviceID` names and nil on the others (a local connection has no
     /// device: all nil).
     static func markCurrent(_ devices: [Device], deviceID: String?) -> [Device] {

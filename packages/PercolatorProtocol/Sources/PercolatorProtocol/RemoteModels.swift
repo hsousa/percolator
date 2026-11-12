@@ -85,7 +85,7 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
     public var connections: Int
     /// The single pending pairing request, if a device is waiting for approval.
     public var pendingPairing: PairingInfo?
-    /// The open invitation, if any; contains the secret, so local callers only.
+    /// The open invitation, if any; contains the secret: the daemon sends it only to the person (#514).
     public var invitation: Invitation?
     public var invitationOnly: Bool?
     /// The configured bind addresses (hosts, as in `config.json`).

@@ -263,9 +263,11 @@ final class Peer {
 
     func hello(
         transport claimed: String? = nil, deviceName: String? = nil, version: Int = ProtocolVersion.current, invitation: InvitationProof? = nil,
-        kind: ClientKind = .test
+        kind: ClientKind = .test, personTicket: String? = nil
     ) async throws {
-        let response = try await request(.hello(Hello(protocolVersion: version, clientKind: kind, transport: claimed, deviceName: deviceName, invitation: invitation)))
+        let response = try await request(.hello(Hello(
+            protocolVersion: version, clientKind: kind, transport: claimed, deviceName: deviceName, invitation: invitation, personTicket: personTicket
+        )))
         guard case .welcome = response else { throw PeerError.unexpected(String(describing: response)) }
     }
 

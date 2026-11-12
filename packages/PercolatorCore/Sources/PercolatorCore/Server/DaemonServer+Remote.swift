@@ -195,7 +195,10 @@ extension DaemonServer {
         var replay: Frame?
         var device = await remote.devices.device(forKey: key)
         if device == nil {
-            guard let (paired, hello) = await pendingPairing(
+            // Each plain unknown-key handshake is one online guess at a pairing code: globally capped (#523, ADR 0007).
+            // An invited one proved the invitation's PSK, so it isn't a guess.
+            let guessAllowed = if secure.invitationID != nil { true } else { await remote.limiter.admitUnknownKey() }
+            guard guessAllowed, let (paired, hello) = await pendingPairing(
                 secure, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, remote: remote, gate: gate, deadline: deadline
             ) else {
                 secure.cancel()

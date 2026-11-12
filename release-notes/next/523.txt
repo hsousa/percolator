@@ -1,0 +1,1 @@
+FIXED: Guessing a pairing code from many network addresses no longer gets more tries: addresses in one IPv6 /64 share one limit, and past 30 unknown devices a minute in all, code pairing pauses for 5 minutes (invitation links still work). (#523)

@@ -31,7 +31,7 @@ public final class WebSocketListener: @unchecked Sendable {
         var started = false
         var stopRequested = false
         var ready = false
-        /// Connections still upgrading, with their source address (`""` when unknown). Leaving this map is what
+        /// Connections still upgrading, with their source's rate key (`""` when unknown). Leaving this map is what
         /// frees both the global and the per-source slot, on every path (upgraded, rejected, failed, timed out, stop).
         var pending: [ObjectIdentifier: (transport: WebSocketTransport, source: String)] = [:]
         var rejectedUpgrades = 0
@@ -41,7 +41,8 @@ public final class WebSocketListener: @unchecked Sendable {
     private let port: UInt16
     /// How long an accepted TCP connection may take to complete the WebSocket upgrade.
     public let upgradeTimeout: Duration
-    /// How many connections from one source address may be upgrading at once; more are cancelled on arrival.
+    /// How many connections from one source (`PeerAddress.rateKey`: IPv6 by /64) may be upgrading at once; more are
+    /// cancelled on arrival.
     public let maxPendingUpgradesPerSource: Int
     private let queue = DispatchQueue(label: "percolator.websocket-listener")
     private let state = Mutex(State())
@@ -170,7 +171,8 @@ public final class WebSocketListener: @unchecked Sendable {
     /// Runs the upgrade (bounded by `upgradeTimeout`), then queues the transport in `accepted`.
     private func upgrade(_ transport: WebSocketTransport) {
         let key = ObjectIdentifier(transport)
-        let source = transport.remoteAddress ?? ""
+        // Per-source slots group IPv6 peers by /64 (ADR 0007).
+        let source = PeerAddress.rateKey(transport.remoteAddress ?? "")
         let perSource = maxPendingUpgradesPerSource
         let admitted = state.withLock { state -> Bool in
             guard !state.stopRequested, state.pending.count < Self.maxPendingUpgrades else { return false }

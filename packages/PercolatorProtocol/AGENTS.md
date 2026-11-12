@@ -7,6 +7,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 ## Transport / limits
 
 - Noise (`Noise/`): `Noise_XX_25519_ChaChaPoly_SHA256` via `FrameTransport` decorator on remote connections only, never the local socket. Invited variant `XXpsk0` (#176) has no external vector: fixed-ephemeral regression vector generated from this impl.
+- Per-source limits (`WebSocketListener` upgrades, Core `ConnectionLimiter`) key by `PeerAddress.rateKey` (IPv6 /64, IPv4 + mapped by address, zone ignored, else raw), never the raw address (#523, ADR 0007).
 - `FrameTransport.maxPayloadLength` default `FrameCodec.maxFrameLength - 1`; `SecureTransport` lower. `DaemonServer.send` swaps an `internalError` for any response over `min(16 MiB, maxPayloadLength)`; assumes every transport's limit >= that envelope.
 - `PromptQueue`: `maxItems` 20, `maxTotalTextBytes` 1 MiB (past either -> `invalidRequest`); decode drops items past limits or id > `maxIDBytes`; `maxEncodedBytes` ~7 MiB (incl. attachments) keeps queue + 4 MiB conversation window under the 16 MiB frame.
 - Attachments (#130): `AttachmentID` = 64 lowercase hex SHA-256 (else decode fails); `UploadChunk` = `FrameKind.upload` (2), client->daemon only; `AttachmentLimits.maxReadBytes` 8 MiB (base64 answer fits a frame). Requests strict; `UserMessage`/`QueuedPrompt` attachments lossy (bad entries, number <= 0, duplicates dropped; > `maxPerPrompt` cut). `PromptAttachment.info` daemon-filled, ignored on `agent.prompt`.

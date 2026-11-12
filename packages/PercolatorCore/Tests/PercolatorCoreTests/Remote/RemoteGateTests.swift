@@ -582,6 +582,40 @@ import Testing
         await f.finish()
     }
 
+    // MARK: Global unknown-key cap (#523)
+
+    @Test func unknownKeyPastTheGlobalCapIsClosedFromAnySourceButKnownKeysPass() async throws {
+        let f = try await RemoteFixture(limiter: ConnectionLimiter(unknownKeysPerMinute: 1))
+        let (first, secure, _) = try await pending(f, source: "10.0.0.1")
+        secure.cancel()
+        _ = first
+        #expect(await pollUntil { await f.remote.pairing.pending == nil })
+        // Another source, another key: over the global cap, closed before any answer.
+        let (second, _, _) = try await f.remoteClient(source: "2001:db8:9::1")
+        try await second.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, transport: "remote", deviceName: "x")))
+        #expect(await second.closes())
+        #expect(await f.remote.pairing.pending == nil)
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        // A paired device is never counted.
+        let known = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(known)
+        let (peer, _, _) = try await f.remoteClient(key: known, source: "10.0.0.3")
+        try await peer.hello()
+        await f.finish()
+    }
+
+    @Test func invitedHandshakesDoNotCountTowardTheUnknownKeyCap() async throws {
+        let f = try await RemoteFixture(limiter: ConnectionLimiter(unknownKeysPerMinute: 1))
+        let (_, link) = try await f.invite()
+        let (joiner, secure, _) = try await f.remoteClient(invitation: link.token)
+        let hash = try #require(secure.handshakeHash)
+        let proof = InvitationProof(id: InvitationProofs.id(token: link.token), proof: InvitationProofs.proof(token: link.token, handshakeHash: hash))
+        try await joiner.hello(invitation: proof)
+        // The one unknown-key handshake the cap allows is still there.
+        _ = try await pending(f, source: "10.0.0.2")
+        await f.finish()
+    }
+
     @Test func stopWithAPendingPairingLeavesNothingRunning() async throws {
         let f = try await RemoteFixture()
         let (remote, _, _) = try await pending(f)

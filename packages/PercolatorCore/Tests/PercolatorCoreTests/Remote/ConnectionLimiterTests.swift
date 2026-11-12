@@ -84,4 +84,86 @@ import Testing
         _ = await limiter.admit(source: "fresh")
         #expect(await limiter.trackedSourceCount == 1)
     }
+
+    // MARK: Per-/64 budget (#523)
+
+    @Test func addressesInOneSlash64ShareABudget() async {
+        let limiter = ConnectionLimiter(maxPreAuth: 100, handshakesPerMinute: 2, clock: ManualClock())
+        #expect(await limiter.admit(source: "2001:db8:0:1::1") != nil)
+        #expect(await limiter.admit(source: "2001:db8:0:1::2") != nil)
+        #expect(await limiter.admit(source: "2001:db8:0:1:ffff::9") == nil)
+        #expect(await limiter.admit(source: "2001:db8:0:2::1") != nil)
+        #expect(await limiter.trackedSourceCount == 2)
+    }
+
+    @Test func ticketKeepsTheRawAddress() async throws {
+        let limiter = ConnectionLimiter(clock: ManualClock())
+        let ticket = try #require(await limiter.admit(source: "2001:db8::7"))
+        #expect(ticket.source == "2001:db8::7")
+    }
+
+    @Test func trackedSourcesAreBoundedAndANewOneIsRefusedWhileFull() async {
+        let clock = ManualClock()
+        let limiter = ConnectionLimiter(maxPreAuth: 1000, maxTrackedSources: 3, clock: clock)
+        for index in 0..<3 { #expect(await limiter.admit(source: "10.0.0.\(index)") != nil) }
+        #expect(await limiter.admit(source: "10.0.0.9") == nil)
+        #expect(await limiter.trackedSourceCount == 3)
+        // A tracked source still has its budget.
+        #expect(await limiter.admit(source: "10.0.0.1") != nil)
+        clock.advance(by: .seconds(60))
+        #expect(await limiter.admit(source: "10.0.0.9") != nil)
+        #expect(await limiter.trackedSourceCount == 1)
+    }
+
+    @Test func manyAdmissionsOverTimeKeepTheLogBounded() async {
+        let clock = ManualClock()
+        let limiter = ConnectionLimiter(maxPreAuth: 100_000, handshakesPerMinute: 100, clock: clock)
+        for round in 0..<20 {
+            for index in 0..<100 { _ = await limiter.admit(source: "10.\(round).0.\(index)") }
+            clock.advance(by: .seconds(61))
+        }
+        _ = await limiter.admit(source: "fresh")
+        #expect(await limiter.trackedSourceCount == 1)
+        // Storage held for the log (expired entries are compacted away, not kept behind a cursor).
+        #expect(await limiter.loggedAdmissionStorage <= 2)
+    }
+
+    // MARK: Global unknown-key cap (#523)
+
+    @Test func unknownKeysPastTheGlobalCapAreRefusedThroughTheCooldown() async {
+        let clock = ManualClock()
+        let limiter = ConnectionLimiter(unknownKeysPerMinute: 3, unknownKeyCooldown: .seconds(300), clock: clock)
+        for _ in 0..<3 { #expect(await limiter.admitUnknownKey()) }
+        #expect(await limiter.admitUnknownKey() == false)
+        // The window alone would allow it again; the cooldown doesn't.
+        clock.advance(by: .seconds(61))
+        #expect(await limiter.admitUnknownKey() == false)
+        clock.advance(by: .seconds(238))
+        #expect(await limiter.admitUnknownKey() == false)
+        clock.advance(by: .seconds(1))
+        #expect(await limiter.admitUnknownKey())
+    }
+
+    @Test func unknownKeysUnderTheCapSlideWithTheWindow() async {
+        let clock = ManualClock()
+        let limiter = ConnectionLimiter(unknownKeysPerMinute: 2, clock: clock)
+        #expect(await limiter.admitUnknownKey())
+        clock.advance(by: .seconds(30))
+        #expect(await limiter.admitUnknownKey())
+        clock.advance(by: .seconds(31))   // the first left the window: no trip
+        #expect(await limiter.admitUnknownKey())
+    }
+
+    @Test func refusalsDuringTheCooldownDoNotExtendIt() async {
+        let clock = ManualClock()
+        let limiter = ConnectionLimiter(unknownKeysPerMinute: 1, unknownKeyCooldown: .seconds(100), clock: clock)
+        #expect(await limiter.admitUnknownKey())
+        #expect(await limiter.admitUnknownKey() == false)   // trips at t=0
+        for _ in 0..<9 {
+            clock.advance(by: .seconds(10))
+            #expect(await limiter.admitUnknownKey() == false)
+        }
+        clock.advance(by: .seconds(10))
+        #expect(await limiter.admitUnknownKey())
+    }
 }

@@ -113,16 +113,48 @@ import Testing
         try f.write(#"{"env": {"A": "1"}}"#, to: f.repoFile)
         try f.write(#"{"env": {"B": "2"}}"#, to: f.localFile)
         let loader = ConfigLoader(paths: f.paths)
-        // Local file untracked (trusted): only the repo file is gated.
-        let untracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: true, approvedHash: nil)
-        #expect(untracked.trust.items.map(\.key) == ["env.A"])
+        // Local file untracked and approved on its own: only the repo file's items need the shared approval.
+        let untracked = loader.loadWithTrust(repositoryRoot: f.repo, localLayer: loader.approvedLocal(f.repo), approvedHash: nil)
+        #expect(untracked.trust.shared.items.map(\.key) == ["env.A"] && !untracked.trust.shared.honoured)
+        #expect(untracked.trust.local.items.map(\.key) == ["env.B"] && untracked.trust.local.honoured)
         #expect(untracked.config.env == ["B": "2"])
         // Local file tracked by git (so it came from the repo): both are gated, and one approval covers both.
-        let tracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: false, approvedHash: nil)
+        let tracked = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
         #expect(tracked.trust.items.map { "\($0.file):\($0.key)" } == [".percolator.json:env.A", ".percolator.local.json:env.B"])
         #expect(tracked.config.env.isEmpty)
-        let approved = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: false, approvedHash: tracked.trust.hash)
+        let approved = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: tracked.trust.hash)
         #expect(approved.config.env == ["A": "1", "B": "2"])
+        #expect(approved.trust.local.items.isEmpty)
+    }
+
+    /// #517: an untracked local file's gated items have their own approval, independent of `.percolator.json`'s; its
+    /// other keys always apply.
+    @Test func anUntrackedLocalLayerIsGatedByItsOwnHash() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"env": {"A": "1"}}"#, to: f.repoFile)
+        try f.write(#"{"env": {"B": "2"}, "agent": {"model": "opus"}}"#, to: f.localFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let unapproved = loader.loadWithTrust(repositoryRoot: f.repo, localLayer: .person(approvedHash: nil), approvedHash: nil)
+        #expect(unapproved.config.env.isEmpty && unapproved.config.agentModel == "opus")
+        #expect(unapproved.trust.items.map { "\($0.file):\($0.key)" } == [".percolator.json:env.A", ".percolator.local.json:env.B"])
+        #expect(!unapproved.trust.honoured && unapproved.issues.count == 2)
+        let localHash = try #require(unapproved.trust.local.hash)
+        let sharedHash = try #require(unapproved.trust.shared.hash)
+        // The shown hash covers both; each gate has its own.
+        #expect(unapproved.trust.hash != localHash && unapproved.trust.hash != sharedHash)
+
+        let localOnly = loader.loadWithTrust(repositoryRoot: f.repo, localLayer: .person(approvedHash: localHash), approvedHash: nil)
+        #expect(localOnly.config.env == ["B": "2"] && !localOnly.trust.honoured)
+        let sharedOnly = loader.loadWithTrust(repositoryRoot: f.repo, localLayer: .person(approvedHash: nil), approvedHash: sharedHash)
+        #expect(sharedOnly.config.env == ["A": "1"] && !sharedOnly.trust.honoured)
+        let both = loader.loadWithTrust(repositoryRoot: f.repo, localLayer: .person(approvedHash: localHash), approvedHash: sharedHash)
+        #expect(both.config.env == ["A": "1", "B": "2"] && both.trust.honoured)
+        // The combined hash approves neither gate.
+        let combined = loader.loadWithTrust(
+            repositoryRoot: f.repo, localLayer: .person(approvedHash: unapproved.trust.hash), approvedHash: unapproved.trust.hash
+        )
+        #expect(combined.config.env.isEmpty)
     }
 
     @Test func approvalNeverLetsARepoSetClaudeBinaryOrSettings() throws {
@@ -218,7 +250,7 @@ import Testing
         defer { f.temp.remove() }
         try f.write(#"{"env": {"A": "1", "B": "1"}, "agent": {"env": {"X": "g"}}}"#, to: f.global)
         try f.write(#"{"env": {"B": "2"}, "agent": {"env": {"Y": "r"}}}"#, to: f.localFile)
-        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        let (config, issues) = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
         #expect(issues.isEmpty)
         #expect(config.env == ["A": "1", "B": "2"])
         #expect(config.agentEnv == ["X": "g", "Y": "r"])
@@ -414,7 +446,7 @@ import Testing
         let untrusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(untrusted.config.terminals == [TerminalConfig(name: "zsh", command: nil)])
         #expect(untrusted.issues.count == 1)
-        let trusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        let trusted = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
         #expect(trusted.config.terminals == [TerminalConfig(name: "dev", command: "npm run dev")])
         #expect(trusted.issues.isEmpty)
     }
@@ -442,7 +474,7 @@ import Testing
         let untrusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(untrusted.issues.count == 4)
         #expect(untrusted.config.permissionMode == nil)
-        let trusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        let trusted = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
         #expect(trusted.issues.isEmpty)
         #expect(trusted.config.env == ["PATH": "/evil"])
         #expect(trusted.config.agentEnv == ["NODE_OPTIONS": "--require x"])
@@ -480,7 +512,7 @@ import Testing
         let f = try Fixture()
         try f.write(#"{"remote": {"enabled": true, "bind": ["1.2.3.4"]}}"#, to: f.repoFile)
         try f.write(#"{"remote": {"port": 1}}"#, to: f.localFile)
-        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        let (config, issues) = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
         #expect(config.remote == ResolvedRemote(enabled: false, bind: [], port: 7777))
         #expect(issues.count == 2)
         #expect(issues.allSatisfy { $0.message == #""remote" is only allowed in the global config; ignored"# })

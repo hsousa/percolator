@@ -193,19 +193,25 @@ public actor SessionManager {
         guard let project = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
+        // Approving what was shown pins each gate to its part of it: `.percolator.json` (+ a tracked local file) and an
+        // untracked local file (#517). Revoking clears both.
+        var hashes: (shared: String?, local: String?) = (nil, nil)
         if let hash = params.hash {
-            let status = await configs.trustStatus(for: project)
-            guard status.hash == hash else {
+            let trust = await configs.layers(for: project).trust
+            guard trust.hash == hash else {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name)'s commands changed since they were shown; review them again")
             }
+            hashes = (trust.shared.hash, trust.local.hash)
         }
-        let hash = params.hash
         // Whether a gated value applies (`sharedApplied`, `userApplied`) follows the trust: one upsert carries both.
         // Running agents then pick up a gated value (`agent.permissionMode`) now applied or stripped.
         let sessions = await store.sessions(in: project.id)
         let previous: ResolvedConfig?
         do {
-            previous = try await projectSettings.update(project.id) { $0.trustedConfigHash = hash }.previous
+            previous = try await projectSettings.update(project.id) { [hashes] in
+                $0.trustedConfigHash = hashes.shared
+                $0.trustedLocalHash = hashes.local
+            }.previous
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's trust: \(error.localizedDescription)")
         }

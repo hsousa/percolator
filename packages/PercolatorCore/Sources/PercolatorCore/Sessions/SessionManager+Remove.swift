@@ -83,7 +83,7 @@ extension SessionManager {
             path: current.path,
             entry: RememberedProjects.Entry(
                 name: current.name, trustedConfigHash: current.trustedConfigHash, defaultAccountID: current.defaultAccountID,
-                defaultProvider: current.defaultProvider, removedAt: now()
+                defaultProvider: current.defaultProvider, removedAt: now(), trustedLocalHash: current.trustedLocalHash
             ),
             caseInsensitive: caseInsensitive
         )
@@ -144,6 +144,7 @@ extension SessionManager {
         if let id = provider, await agents.registeredProviderInfo(id, project: project) == nil { provider = nil }
         let name = entry.name
         let hash = entry.trustedConfigHash
+        let localHash = entry.trustedLocalHash
         let storedAccount = account
         let storedProvider = provider
         if let hook = afterRestoreAccountCheck { await hook() }
@@ -151,6 +152,7 @@ extension SessionManager {
             _ = try await projectSettings.update(project.id) {
                 $0.name = name
                 $0.trustedConfigHash = hash
+                $0.trustedLocalHash = localHash
                 $0.defaultAccountID = storedAccount
                 $0.defaultProvider = storedProvider
             }

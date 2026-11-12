@@ -9,7 +9,8 @@ public struct ConfigIssue: Sendable, Equatable {
 
 /// Reads defaults → global → `<repo>/.percolator.json` → `<repo>/.percolator.local.json`.
 /// Never throws: broken layers are skipped and reported as issues.
-/// Repo layers can't set trusted-only keys (commands, agent permissions, env, system prompt) unless the local layer is trusted (#26).
+/// Repo layers and the local file can't set trusted-only keys (commands, agent permissions, env, system prompt) unless
+/// approved (#26, #37, #517).
 public struct ConfigLoader: Sendable {
     public static let repositoryFileName = ".percolator.json"
     public static let localFileName = ".percolator.local.json"
@@ -20,66 +21,106 @@ public struct ConfigLoader: Sendable {
         self.paths = paths
     }
 
-    /// What the repo's committed layers ask to run, and whether it is honoured.
+    /// What the gated layers ask to run, and whether it is honoured.
     public struct Trust: Sendable, Equatable {
-        /// Identifies exactly `items`; nil when there are none.
+        /// Identifies exactly `items` (both gates); nil when there are none. What the person is shown and approves.
         public var hash: String?
         public var items: [TrustItem]
-        /// True when `hash` is the approved one, so the repo's commands were applied.
+        /// True when there are items and both gates are honoured, so all of them were applied.
         public var honoured: Bool
+        /// `.percolator.json` and a local file git tracks: approved by `Project.trustedConfigHash`.
+        public var shared: Gate
+        /// An untracked local file: approved by `Project.trustedLocalHash` (the daemon's own write or the person, #517).
+        public var local: Gate
     }
 
-    /// `trustsLocalLayer` must be true only when `.percolator.local.json` is untracked by git;
-    /// otherwise it came from the repo and gets the same restrictions as `.percolator.json`.
-    public func load(repositoryRoot: URL?, trustsLocalLayer: Bool = false) -> (config: ResolvedConfig, issues: [ConfigIssue]) {
-        let result = loadWithTrust(repositoryRoot: repositoryRoot, trustsLocalLayer: trustsLocalLayer, approvedHash: nil)
+    /// One approval's items and whether they apply.
+    public struct Gate: Sendable, Equatable {
+        public var items: [TrustItem]
+        /// Identifies exactly `items`; nil when there are none.
+        public var hash: String?
+        /// Nothing gated, or `hash` is the approved one.
+        public var honoured: Bool
+
+        init(items: [TrustItem], approvedHash: String?) {
+            self.items = items
+            hash = items.isEmpty ? nil : ConfigLoader.hash(of: items)
+            honoured = hash == nil || hash == approvedHash
+        }
+    }
+
+    /// Who `.percolator.local.json` belongs to.
+    public enum LocalLayer: Sendable, Equatable {
+        /// Git tracks it (or it is a link or a case variant): the repo's, gated with `.percolator.json`.
+        case repo
+        /// Untracked: the person's, but anything working in the project can write it, so its gated items apply only while
+        /// they hash to `approvedHash` (ADR 0007).
+        case person(approvedHash: String?)
+    }
+
+    public func load(repositoryRoot: URL?, localLayer: LocalLayer = .repo) -> (config: ResolvedConfig, issues: [ConfigIssue]) {
+        let result = loadWithTrust(repositoryRoot: repositoryRoot, localLayer: localLayer, approvedHash: nil)
         return (result.config, result.issues)
     }
 
-    /// Like `load`, and also applies the repo's committed commands when `approvedHash` is exactly their hash (#37). The
-    /// hash is taken from the very files this call merges, so what was approved is what runs. Layers that are the repo's
-    /// (`.percolator.json`, and the local file when git tracks it) are gated together; the global config, `userSettings`
-    /// and an untracked local file are always trusted. `userSettings` (`Project.userSettings`) sits after `.percolator.json`
-    /// and before `.percolator.local.json`. A `userSettings` image icon must lie inside `userSettingsRoot` (the project folder,
-    /// also for a project without repo layers); `layers` are the raw per-file configs this same read produced.
+    /// Like `load`, and also applies each gate's items when its approved hash is exactly theirs (#37, #517). The hashes are
+    /// taken from the very files this call merges, so what was approved is what runs. `.percolator.json` and a `.repo` local
+    /// file are gated together by `approvedHash`; a `.person` local file by its own hash; the global config and
+    /// `userSettings` are always trusted. `userSettings` (`Project.userSettings`) sits after `.percolator.json` and before
+    /// `.percolator.local.json`. A `userSettings` image icon must lie inside `userSettingsRoot` (the project folder, also for
+    /// a project without repo layers); `layers` are the raw per-file configs this same read produced.
     public func loadWithTrust(
-        repositoryRoot: URL?, trustsLocalLayer: Bool = false, approvedHash: String?, userSettings: ProjectUserSettings? = nil,
+        repositoryRoot: URL?, localLayer: LocalLayer = .repo, approvedHash: String?, userSettings: ProjectUserSettings? = nil,
         userSettingsRoot: URL? = nil
     ) -> (config: ResolvedConfig, issues: [ConfigIssue], trust: Trust, layers: ConfigLayers) {
         var issues: [ConfigIssue] = []
         var fileIssues: [ConfigIssue] = []
         var userIssues: [ConfigIssue] = []
-        var layers: [Layer] = [readLayer(paths.configFile, repositoryRoot: nil, isTrusted: true, issues: &fileIssues)]
+        var layers: [Layer] = [readLayer(paths.configFile, repositoryRoot: nil, gate: .none, issues: &fileIssues)]
         // What only the global config can cause: the same for every project (`ConfigLayers.globalIssues`).
         var globalIssues = fileIssues
         if let repositoryRoot {
             layers.append(readLayer(
-                repositoryRoot.appending(path: Self.repositoryFileName), repositoryRoot: repositoryRoot, isTrusted: false, issues: &fileIssues
+                repositoryRoot.appending(path: Self.repositoryFileName), repositoryRoot: repositoryRoot, gate: .shared, issues: &fileIssues
             ))
         }
         if let userSettings {
             var config = PercolatorConfig(userSettings: userSettings)
             let icon = Self.validatedIcon(userSettings.icon, repositoryRoot: userSettingsRoot, file: Self.userSettingsSource, issues: &userIssues)
             config.appearance?.icon = icon
-            layers.append(Layer(path: Self.userSettingsSource, name: Self.userSettingsSource, isTrusted: true, config: config))
+            layers.append(Layer(path: Self.userSettingsSource, name: Self.userSettingsSource, gate: .none, config: config))
         }
+        var approvedLocalHash: String?
         if let repositoryRoot {
+            var gate = LayerGate.shared
+            if case .person(let hash) = localLayer {
+                gate = .local
+                approvedLocalHash = hash
+            }
             layers.append(readLayer(
-                repositoryRoot.appending(path: Self.localFileName), repositoryRoot: repositoryRoot, isTrusted: trustsLocalLayer,
-                issues: &fileIssues
+                repositoryRoot.appending(path: Self.localFileName), repositoryRoot: repositoryRoot, gate: gate, issues: &fileIssues
             ))
         }
         issues += fileIssues + userIssues
-        var items: [TrustItem] = []
-        for layer in layers where !layer.isTrusted {
-            items += layer.config?.trustGatedItems(file: layer.name) ?? []
+        func items(_ gate: LayerGate) -> [TrustItem] {
+            layers.filter { $0.gate == gate }.flatMap { $0.config?.trustGatedItems(file: $0.name) ?? [] }
         }
-        let hash = items.isEmpty ? nil : Self.hash(of: items)
-        let honoured = hash != nil && hash == approvedHash
+        let shared = Gate(items: items(.shared), approvedHash: approvedHash)
+        let local = Gate(items: items(.local), approvedHash: approvedLocalHash)
+        let all = shared.items + local.items
+        let trust = Trust(
+            hash: all.isEmpty ? nil : Self.hash(of: all), items: all, honoured: !all.isEmpty && shared.honoured && local.honoured,
+            shared: shared, local: local
+        )
         var merged = PercolatorConfig()
         for layer in layers {
             guard var config = layer.config else { continue }
-            if !layer.isTrusted && !honoured {
+            let honoured = switch layer.gate {
+            case .none: true
+            case .shared: shared.honoured
+            case .local: local.honoured
+            }
+            if !honoured {
                 config = config.removingTrustedOnlyKeys(file: layer.path, issues: &issues)
             }
             merged = merged.merging(config)
@@ -102,7 +143,7 @@ public struct ConfigLoader: Sendable {
             global: layers[0].config, shared: repositoryRoot == nil ? nil : layers[1].config, local: repositoryRoot == nil ? nil : layers[layers.count - 1].config,
             issues: fileIssues, globalIssues: globalIssues
         )
-        return (ResolvedConfig(merged), issues, Trust(hash: hash, items: items, honoured: honoured), raw)
+        return (ResolvedConfig(merged), issues, trust, raw)
     }
 
     /// Raw, per-file layers for the settings view: not merged, trust-gated keys kept, global-only keys dropped from the
@@ -142,23 +183,26 @@ public struct ConfigLoader: Sendable {
         return icon
     }
 
+    /// Which approval a layer's gated items need: none (global, `userSettings`), `Trust.shared` or `Trust.local`.
+    private enum LayerGate { case none, shared, local }
+
     /// One merged layer: `path` names it in issues, `name` in trust items.
     private struct Layer {
         var path: String
         var name: String
-        var isTrusted: Bool
+        var gate: LayerGate
         var config: PercolatorConfig?
     }
 
     /// Reads one file; a repo file (`repositoryRoot` set) loses its global-only keys. Its icon is validated either way.
-    private func readLayer(_ url: URL, repositoryRoot: URL?, isTrusted: Bool, issues: inout [ConfigIssue]) -> Layer {
+    private func readLayer(_ url: URL, repositoryRoot: URL?, gate: LayerGate, issues: inout [ConfigIssue]) -> Layer {
         var config = read(url, issues: &issues)
         if repositoryRoot != nil {
             config = config?.removingGlobalOnlyKeys(file: url.path, issues: &issues)
         }
         let icon = Self.validatedIcon(config?.appearance?.icon, repositoryRoot: repositoryRoot, file: url.path, issues: &issues)
         config?.appearance?.icon = icon
-        return Layer(path: url.path, name: url.lastPathComponent, isTrusted: isTrusted, config: config)
+        return Layer(path: url.path, name: url.lastPathComponent, gate: gate, config: config)
     }
 
     /// Remote access is on but nothing would listen (also `RemoteStatus.failure`).

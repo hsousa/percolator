@@ -1,7 +1,8 @@
 import Foundation
 
 extension CodingUserInfoKey {
-    /// `true` makes `Project.encode` write the legacy `tint`/`agentDefaults` (persistence only, never the wire; #248).
+    /// `true` makes `Project.encode` write its persistence-only fields: the legacy `tint`/`agentDefaults` (#248) and
+    /// `trustedLocalHash` (#517). Never set on the wire.
     public static let persistsLegacyProjectSettings = CodingUserInfoKey(rawValue: "persistsLegacyProjectSettings")!
 }
 
@@ -14,6 +15,9 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Hash (see `ProjectTrustStatus.hash`) of the repo-committed commands the person has approved; nil when none are.
     /// Trust holds only while the repo's current commands still hash to this.
     public var trustedConfigHash: String?
+    /// Hash of the untracked `.percolator.local.json`'s gated items the daemon last wrote or the person approved; its
+    /// gated keys apply only while they still hash to this (#517). Persistence only: decoded, encoded only for `project.json`.
+    public var trustedLocalHash: String?
     /// Legacy, migration only (#248): a pre-44 `project.json` tint; decoded, never encoded. Clients read `settings?.effectiveTint`.
     public var tint: String?
     /// The account new sessions in this project start with; nil means the default account.
@@ -38,7 +42,8 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
         slashCommands: [ProviderID: [String]]? = nil, homeSessionID: SessionID? = nil, defaultProvider: ProviderID? = nil,
-        settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil
+        settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
+        trustedLocalHash: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -54,11 +59,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.settings = settings
         self.userSettings = userSettings
         self.createdAt = createdAt
+        self.trustedLocalHash = trustedLocalHash
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands, homeSessionID
-        case defaultProvider, settings, userSettings, createdAt
+        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
@@ -82,15 +88,17 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         settings = try container.decodeIfPresent(ProjectSettings.self, forKey: .settings)
         userSettings = try container.decodeIfPresent(ProjectUserSettings.self, forKey: .userSettings)
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
+        trustedLocalHash = try container.decodeIfPresent(String.self, forKey: .trustedLocalHash)
     }
 
-    /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) unless the encoder's userInfo sets
-    /// `persistsLegacyProjectSettings` (the daemon's `project.json` writer), so they stay on disk until migrated.
+    /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) and `trustedLocalHash` (#517) unless the
+    /// encoder's userInfo sets `persistsLegacyProjectSettings` (the daemon's `project.json` writer).
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool == true {
             try container.encodeIfPresent(tint, forKey: .tint)
             try container.encodeIfPresent(agentDefaults, forKey: .agentDefaults)
+            try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
         }
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)

@@ -63,7 +63,7 @@ import Testing
         #expect(await f.manager.projectSettings.lastConfig(added.id)?.permissionMode == "acceptEdits")
     }
 
-    @Test func anUntrackedLocalOrFallbackPermissionModeIsApplied() async throws {
+    @Test func aFallbackPermissionModeIsAppliedAndAnUnpinnedUntrackedOneIsNot() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         try await Self.trackedLocal(f, #"{"version": 1}"#)
@@ -76,8 +76,9 @@ import Testing
         let other = try await ManagerFixture.make()
         defer { other.temp.remove() }
         try GitFixture.write(#"{"agent": {"permissionMode": "plan"}}"#, to: ".percolator.local.json", in: other.repo)
+        // Not the daemon's write and never approved (#517).
         let untracked = try await other.manager.addProject(path: other.repo.path)
-        #expect(untracked.settings?[.permissionMode] == ProjectSettingEntry(user: .string("plan")))
+        #expect(untracked.settings?[.permissionMode] == ProjectSettingEntry(user: .string("plan"), userApplied: false))
     }
 
     @Test func aGatedUserWriteToATrackedLocalFileRepinsOnlyWhenTrustedBefore() async throws {
@@ -151,7 +152,7 @@ import Testing
         }
         // Between the request's snapshot and the flush, `effort` leaves the fallback.
         _ = try await f.store.updateProject(added.id) { $0.userSettings = ProjectUserSettings(model: "fallback") }
-        let clear = try await f.manager.writeLayers(user: .set(.string("#000001")), shared: nil, key: .tint, project: stale, localTracked: false)
+        let clear = try await f.manager.writeLayers(user: .set(.string("#000001")), shared: nil, key: .tint, project: stale, keepsModeOut: false).mutation
         #expect(ManagerFixture.value(.model, in: f.localFile) == "fallback")
         #expect(ManagerFixture.value(.effort, in: f.localFile) == nil)
         // Compare-and-clear: a key added after the read stays in the fallback.

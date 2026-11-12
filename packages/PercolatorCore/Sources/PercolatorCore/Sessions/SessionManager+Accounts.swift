@@ -121,8 +121,10 @@ extension SessionManager {
             return await withHome(stored)
         }
         let sessions = await store.sessions(in: params.projectID)
-        let snapshot = await configs.config(for: before)
+        let read = await configs.layers(for: before)
+        let snapshot = read.config
         let agentKeys: [ProjectSettingKey] = [.model, .effort, .permissionMode]
+        var repin: ProjectMutation?
         if before.isGitRepository {
             let local = URL(fileURLWithPath: before.path, isDirectory: true).appending(path: ConfigLoader.localFileName)
             do {
@@ -133,8 +135,13 @@ extension SessionManager {
                 await reconcileAgents(previousConfig: previous ?? snapshot, sessions: sessions)
                 throw error
             }
+            // The mode the daemon just removed leaves the local file's pin behind it (#517).
+            if read.layers.local?.settingValue(.permissionMode) != nil {
+                repin = await localRepin(before, before: read, wroteMode: nil)
+            }
         }
-        let mutation = Self.combine(defaults) { project in
+        let mutation = Self.combine(defaults) { [repin] project in
+            repin?(&project)
             guard var settings = project.userSettings else { return }
             for key in agentKeys { settings[key] = nil }
             project.userSettings = settings.isEmpty ? nil : settings

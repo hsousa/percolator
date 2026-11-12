@@ -106,7 +106,14 @@ actor AttemptLog {
             if let localConfig {
                 try localConfig.write(to: f.repo.appending(path: ".percolator.local.json"), atomically: true, encoding: .utf8)
             }
-            project = try await f.manager.addProject(path: f.repo.path)
+            let added = try await f.manager.addProject(path: f.repo.path)
+            // A local file's `resolve` argv runs only once approved (#517): the person trusted it.
+            let trust = try await f.manager.projectTrust(ProjectTarget(projectID: added.id))
+            project = if trust.hash != nil {
+                try await f.manager.setProjectTrust(SetTrustParams(projectID: added.id, hash: trust.hash))
+            } else {
+                added
+            }
             generator = StubGenerator(reply: reply, gated: gated)
             resolver = StubResolver(title: resolved)
             let attempts = attempts

@@ -79,7 +79,7 @@ import Testing
         defer { f.temp.remove() }
         try f.write(autoName(#"{"model": "sonnet", "references": [\#(Self.ticket)]}"#), to: f.repoFile)
         try f.write(autoName(#"{"model": "opus"}"#), to: f.localFile)
-        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        let (config, _) = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
         #expect(config.autoName.models == ["opus"])
         #expect(config.autoName.references.count == 1)
     }
@@ -90,7 +90,7 @@ import Testing
         try f.write(autoName(#"{"instructions": "global"}"#), to: f.global)
         try f.write(autoName(#"{"instructions": "from repo"}"#), to: f.repoFile)
         try f.write(autoName(#"{"instructions": "from local"}"#), to: f.localFile)
-        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        let (config, issues) = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
         #expect(config.autoName.instructions == "global")
         let messages = issues.map(\.message).filter { $0.contains(#""sessions.autoName.instructions" is only allowed in the global config"#) }
         #expect(messages.count == 2)
@@ -138,15 +138,19 @@ import Testing
         }
     }
 
-    @Test func untrackedLocalLayerResolveIsTrustedButTrackedOneIsGated() throws {
+    @Test func untrackedLocalLayerResolveNeedsItsPinAndTrackedOneIsGated() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
         try f.write(autoName(#"{"references": [\#(Self.ticketWithResolve)]}"#), to: f.localFile)
         let loader = ConfigLoader(paths: f.paths)
-        let untracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: true, approvedHash: nil)
+        // #517: the daemon never writes `resolve`, so an untracked file's argv runs only once the person approved it.
+        let unpinned = loader.loadWithTrust(repositoryRoot: f.repo, localLayer: .person(approvedHash: nil), approvedHash: nil)
+        #expect(unpinned.config.autoName.references.first?.resolve == nil)
+        #expect(unpinned.trust.local.items.map(\.key) == ["sessions.autoName.references.0.resolve"])
+        let untracked = loader.loadWithTrust(repositoryRoot: f.repo, localLayer: loader.approvedLocal(f.repo), approvedHash: nil)
         #expect(untracked.config.autoName.references.first?.resolve == ["gh", "issue", "view", "$id"])
-        #expect(untracked.trust.hash == nil && untracked.issues.isEmpty)
-        let tracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: false, approvedHash: nil)
+        #expect(untracked.trust.local.honoured && untracked.trust.shared.items.isEmpty && untracked.issues.isEmpty)
+        let tracked = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
         #expect(tracked.config.autoName.references.first?.resolve == nil)
         #expect(tracked.trust.items.map(\.file) == [".percolator.local.json"])
     }
@@ -324,10 +328,10 @@ import Testing
         try f.write(autoName(#"{"model": "opus"}"#), to: f.repoFile)
         #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo).config.autoName.models == ["opus"])
         try f.write(autoName(#"{"model": ["sonnet", "apple"]}"#), to: f.localFile)
-        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true).config.autoName.models == ["sonnet", "apple"])
+        #expect(ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo).config.autoName.models == ["sonnet", "apple"])
         // A layer without `model` lets the earlier list through.
         try f.write(autoName(#"{"enabled": true}"#), to: f.localFile)
-        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true).config.autoName.models == ["opus"])
+        #expect(ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo).config.autoName.models == ["opus"])
     }
 
     /// A repo may name a flag-like model; it resolves as written (not gated) and `ProviderNameGenerator` refuses it at launch

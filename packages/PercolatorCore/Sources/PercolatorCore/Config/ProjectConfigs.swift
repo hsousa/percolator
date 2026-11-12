@@ -1,8 +1,9 @@
 import Foundation
 import PercolatorProtocol
 
-/// Resolves a project's config; the local layer is trusted only when git doesn't track it (#26), and the repo's committed
-/// commands are applied only while they hash to what the person approved for the project (#37).
+/// Resolves a project's config: the repo's committed commands (and a tracked local file's) apply only while they hash to
+/// what the person approved (#26, #37); an untracked local file's only while they hash to the daemon's own last write
+/// or the person's approval (`Project.trustedLocalHash`, #517).
 struct ProjectConfigs: Sendable {
     let loader: ConfigLoader
     let worktrees: WorktreeService
@@ -39,7 +40,10 @@ struct ProjectConfigs: Sendable {
         } else if trust.honoured {
             state = .trusted
         } else {
-            state = project.trustedConfigHash == nil ? .untrusted : .changed
+            // `changed` when a gate that no longer holds was approved before; a gate never approved is `untrusted`.
+            let changed = (!trust.shared.honoured && project.trustedConfigHash != nil)
+                || (!trust.local.honoured && project.trustedLocalHash != nil)
+            state = changed ? .changed : .untrusted
         }
         return ProjectTrustStatus(projectID: project.id, state: state, hash: trust.hash, items: trust.items)
     }
@@ -76,8 +80,8 @@ struct ProjectConfigs: Sendable {
         case .other: true
         }
         let result = loader.loadWithTrust(
-            repositoryRoot: root, trustsLocalLayer: !tracked, approvedHash: project.trustedConfigHash, userSettings: project.userSettings,
-            userSettingsRoot: root
+            repositoryRoot: root, localLayer: tracked ? .repo : .person(approvedHash: project.trustedLocalHash),
+            approvedHash: project.trustedConfigHash, userSettings: project.userSettings, userSettingsRoot: root
         )
         return Read(config: result.config, trust: result.trust, localTracked: tracked, layers: result.layers, issues: result.issues)
     }

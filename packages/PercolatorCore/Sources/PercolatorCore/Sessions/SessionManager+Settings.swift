@@ -10,7 +10,8 @@ extension SessionManager {
     /// Validates every `.set` first (nothing is written when one fails), then writes Shared before User. A failure after
     /// the Shared write still refreshes the settings (they show both files' true state) and reconciles, then throws.
     /// Writing `agent.permissionMode` to a gated file (`.percolator.json`, a tracked local file) re-pins the trust hash
-    /// only when the project was `trusted` or `noCommands` before and nothing else gated changed (`repinAllowed`).
+    /// only when that gate was honoured before and nothing else gated changed (`repinAllowed`); writing one (or flushing
+    /// one) into an untracked local file re-pins `trustedLocalHash` the same way (`localRepinAllowed`, #517).
     /// Publishes at most one `project.upserted`, carrying the final settings.
     public func updateProjectSetting(_ params: UpdateProjectSettingParams) async throws -> Project {
         guard let before = await store.project(params.projectID) else {
@@ -26,27 +27,32 @@ extension SessionManager {
         let shared = try await validated(params.shared, key: params.key, project: before)
 
         let snapshot = await configs.layers(for: before)
-        let trustBefore = ProjectConfigs.status(of: snapshot.trust, project: before)
         let sessions = await store.sessions(in: params.projectID)
 
         var failure: (any Error)?
-        var mutation: ProjectMutation?
+        var writes = LayerWrites()
         do {
-            mutation = try await writeLayers(
-                user: user, shared: shared, key: params.key, project: before, localTracked: snapshot.localTracked)
+            writes = try await writeLayers(
+                user: user, shared: shared, key: params.key, project: before,
+                keepsModeOut: snapshot.localTracked || !snapshot.trust.local.honoured)
         } catch {
             failure = error
         }
-        // The gated files this request wrote: `.percolator.json`, and a local file git tracks.
+        var mutation = writes.mutation
+        // The files of the shared gate this request wrote: `.percolator.json`, and a local file git tracks.
         var gatedFiles: Set<String> = []
         if shared != nil { gatedFiles.insert(ConfigLoader.repositoryFileName) }
         if user != nil, before.isGitRepository, snapshot.localTracked { gatedFiles.insert(ConfigLoader.localFileName) }
-        if params.key == .permissionMode, !gatedFiles.isEmpty, trustBefore.state == .trusted || trustBefore.state == .noCommands {
-            let after = await configs.trustStatus(for: before)
-            if Self.repinAllowed(before: trustBefore.items, after: after.items, writtenFiles: gatedFiles) {
+        if params.key == .permissionMode, !gatedFiles.isEmpty, snapshot.trust.shared.honoured {
+            let after = await configs.layers(for: before).trust.shared
+            if Self.repinAllowed(before: snapshot.trust.shared.items, after: after.items, writtenFiles: gatedFiles) {
                 let hash = after.hash
                 mutation = Self.combine(mutation) { $0.trustedConfigHash = hash }
             }
+        }
+        // An untracked local file the daemon wrote a mode into: its own pin follows when nothing else changed (#517).
+        if user != nil, writes.modeWritten, let repin = await localRepin(before, before: snapshot, wroteMode: writes.mode) {
+            mutation = Self.combine(mutation, repin)
         }
         // One `project.upserted` with the stored changes and the settings computed for them.
         // Reconciled from the config the refresh before this one recorded: a refresh after the write (the watcher's)
@@ -202,6 +208,29 @@ extension SessionManager {
         return others(before) == others(after)
     }
 
+    /// Whether an untracked local file's pin may move to `after` (its gated items once the daemon wrote `wroteMode` as
+    /// `agent.permissionMode`, nil = removed): only when its items were honoured before the write and `after` is exactly
+    /// `before` with that mode. An edit nobody approved, before or racing the write, is never approved by it (#517).
+    static func localRepinAllowed(before: [TrustItem], beforeHonoured: Bool, after: [TrustItem], wroteMode: String?) -> Bool {
+        guard beforeHonoured else { return false }
+        let key = "agent.permissionMode"
+        var expected = Set(before.filter { $0.key != key })
+        if let wroteMode { expected.insert(TrustItem(file: ConfigLoader.localFileName, key: key, value: wroteMode)) }
+        return Set(after) == expected && after.count == expected.count
+    }
+
+    /// The local file's pin after the daemon wrote `mode` into it, when `localRepinAllowed`; nil otherwise. For writers
+    /// outside `updateProjectSetting` (migration flush, provider switch).
+    func localRepin(_ project: Project, before: ProjectConfigs.Read, wroteMode mode: String?) async -> ProjectMutation? {
+        guard project.isGitRepository, !before.localTracked else { return nil }
+        let after = await configs.layers(for: project)
+        guard !after.localTracked, Self.localRepinAllowed(
+            before: before.trust.local.items, beforeHonoured: before.trust.local.honoured, after: after.trust.local.items, wroteMode: mode
+        ) else { return nil }
+        let hash = after.trust.local.hash
+        return { $0.trustedLocalHash = hash }
+    }
+
     static func combine(_ first: ProjectMutation?, _ second: @escaping ProjectMutation) -> ProjectMutation {
         guard let first else { return second }
         return { project in
@@ -214,25 +243,25 @@ extension SessionManager {
     /// the caller applies together with the settings. A User write in git moves the migration fallback into the local
     /// file: the fallback is read from the store right before the file writes (no suspension in between), and the
     /// answered change clears only the keys still holding the values flushed (compare-and-clear), so a fallback edited
-    /// meanwhile is neither resurrected nor lost. With a tracked local file (`localTracked`) `agent.permissionMode` isn't
-    /// flushed: it would be gated there.
+    /// meanwhile is neither resurrected nor lost. With `keepsModeOut` (a tracked local file, or an untracked one whose
+    /// gated items aren't honoured) `agent.permissionMode` isn't flushed: it would be gated there.
     func writeLayers(
-        user: SettingChange?, shared: SettingChange?, key: ProjectSettingKey, project: Project, localTracked: Bool
-    ) async throws -> ProjectMutation? {
+        user: SettingChange?, shared: SettingChange?, key: ProjectSettingKey, project: Project, keepsModeOut: Bool
+    ) async throws -> LayerWrites {
         guard project.isGitRepository else {
-            guard let user else { return nil }
+            guard let user else { return LayerWrites() }
             let value = Self.value(of: user)
-            return { project in
+            return LayerWrites(mutation: { project in
                 var settings = project.userSettings ?? ProjectUserSettings()
                 settings[key] = value
                 project.userSettings = settings.isEmpty ? nil : settings
-            }
+            })
         }
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
         if let shared {
             try Self.apply(shared, key: key, to: root.appending(path: ConfigLoader.repositoryFileName))
         }
-        guard let user else { return nil }
+        guard let user else { return LayerWrites() }
         // A removal with no fallback to flush writes nothing new: `.git/info/exclude` is left alone.
         let pending = await store.project(project.id)?.userSettings ?? ProjectUserSettings()
         let excludes = Self.value(of: user) != nil || !pending.isEmpty
@@ -251,43 +280,61 @@ extension SessionManager {
         } else {
             ProjectUserSettings()
         }
-        // A gated key a tracked local file would gate (an unapproved item, the trust `changed`) stays in the fallback.
+        // A gated key the local file would gate (an unapproved item, the trust `changed`) stays in the fallback.
         var flush = LocalFlush()
         if !fallback.isEmpty {
             // Each key the file doesn't set (the one being written aside) moves into it.
-            try flushToLocalFile(fallback, root: root, except: key, localTracked: localTracked, into: &flush)
+            try flushToLocalFile(fallback, root: root, except: key, keepsModeOut: keepsModeOut, into: &flush)
         }
         try Self.apply(user, key: key, to: local)
-        guard !fallback.isEmpty else { return nil }
-        return { [kept = flush.kept] project in
+        var writes = LayerWrites()
+        if key == .permissionMode {
+            writes.modeWritten = true
+            writes.mode = Self.value(of: user)?.stringValue
+        } else if flush.written.contains(.permissionMode) {
+            writes.modeWritten = true
+            writes.mode = fallback.permissionMode
+        }
+        guard !fallback.isEmpty else { return writes }
+        writes.mutation = { [kept = flush.kept] project in
             guard var current = project.userSettings else { return }
             for other in ProjectSettingKey.allCases where !kept.contains(other) && current[other] == fallback[other] {
                 current[other] = nil
             }
             project.userSettings = current.isEmpty ? nil : current
         }
+        return writes
     }
 
-    /// What `flushToLocalFile` did: the keys it wrote to the local file, and the keys it left out because a tracked
-    /// local file would gate them.
+    /// What `writeLayers` did: the change the stored project still needs, and whether (and what) it wrote as
+    /// `agent.permissionMode` into the local file (`mode` nil = removed).
+    struct LayerWrites {
+        var mutation: ProjectMutation?
+        var modeWritten = false
+        var mode: String?
+    }
+
+    /// What `flushToLocalFile` did: the keys it wrote to the local file, and the keys it left out because the local
+    /// file would gate them.
     struct LocalFlush {
         var written: Set<ProjectSettingKey> = []
         var kept: Set<ProjectSettingKey> = []
     }
 
-    /// Writes each key of `values` that `.percolator.local.json` doesn't set (read now; `skip` aside) into it. With a
-    /// tracked local file (`localTracked`) `agent.permissionMode` isn't written (it would be gated there) but recorded in
-    /// `kept`. `flush` records each key as it is written, so after a throw the caller knows what reached the file. No
-    /// suspension. Shared by a User write's flush of the migration fallback and the startup migration.
+    /// Writes each key of `values` that `.percolator.local.json` doesn't set (read now; `skip` aside) into it. With
+    /// `keepsModeOut` (a tracked local file, or an untracked one whose gated items aren't honoured) `agent.permissionMode`
+    /// isn't written (it would be gated there) but recorded in `kept`. `flush` records each key as it is written, so after
+    /// a throw the caller knows what reached the file. No suspension. Shared by a User write's flush of the migration
+    /// fallback and the startup migration.
     func flushToLocalFile(
-        _ values: ProjectUserSettings, root: URL, except skip: ProjectSettingKey? = nil, localTracked: Bool, into flush: inout LocalFlush
+        _ values: ProjectUserSettings, root: URL, except skip: ProjectSettingKey? = nil, keepsModeOut: Bool, into flush: inout LocalFlush
     ) throws {
         let local = root.appending(path: ConfigLoader.localFileName)
         try Self.checkWritable(local)
         let file = configs.loader.readLayers(repositoryRoot: root).local
         for key in ProjectSettingKey.allCases where key != skip && file?.settingValue(key) == nil {
             guard let value = values[key] else { continue }
-            if localTracked, key == .permissionMode {
+            if keepsModeOut, key == .permissionMode {
                 flush.kept.insert(key)
                 continue
             }

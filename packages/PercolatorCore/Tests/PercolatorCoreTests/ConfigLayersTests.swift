@@ -49,7 +49,7 @@ import Testing
         let user = ProjectUserSettings(tint: "#000003", model: "u")
         try f.write(##"{"appearance": {"tint": "#000004"}}"##, to: f.localFile)
 
-        let all = f.loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: true, approvedHash: nil, userSettings: user).config
+        let all = f.loader.loadWithTrust(repositoryRoot: f.repo, localLayer: f.loader.approvedLocal(f.repo), approvedHash: nil, userSettings: user).config
         #expect(all.tint == "#000004")
         #expect(all.agentModel == "u")
         #expect(all.agentEffort == "medium")
@@ -106,17 +106,27 @@ import Testing
         #expect(result.issues.isEmpty)
     }
 
-    @Test func untrackedLocalPermissionModeApplies() async throws {
+    @Test func untrackedLocalPermissionModeAppliesOnlyWhilePinned() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
         let repo = try await GitFixture.makeRepository(in: f.temp.url, name: "git")
         try GitFixture.write(#"{"agent": {"permissionMode": "plan"}}"#, to: ".percolator.local.json", in: repo)
         let configs = ProjectConfigs(loader: f.loader, worktrees: WorktreeService())
-        let project = Self.project(repo)
-        #expect(await configs.config(for: project).permissionMode == "plan")
+        var project = Self.project(repo)
+        #expect(await configs.config(for: project).permissionMode == nil)
         let layers = await configs.layers(for: project)
         #expect(!layers.localTracked)
         #expect(layers.layers.local?.agent?.permissionMode == "plan")
+        #expect(ProjectConfigs.status(of: layers.trust, project: project).state == .untrusted)
+        project.trustedLocalHash = layers.trust.local.hash
+        #expect(await configs.config(for: project).permissionMode == "plan")
+        #expect(await configs.trustStatus(for: project).state == .trusted)
+        // A pin that no longer matches is `changed`; the shared gate's hash doesn't stand in for it.
+        try GitFixture.write(#"{"agent": {"permissionMode": "bypassPermissions"}}"#, to: ".percolator.local.json", in: repo)
+        #expect(await configs.trustStatus(for: project).state == .changed)
+        project.trustedLocalHash = nil
+        project.trustedConfigHash = layers.trust.local.hash
+        #expect(await configs.trustStatus(for: project).state == .untrusted)
     }
 
     @Test func trackedLocalPermissionModeIsStrippedUntilTrusted() async throws {
@@ -307,7 +317,7 @@ import Testing
         defer { f.temp.remove() }
         try f.write(#"{"appearance": {"icon": {"symbol": "star"}}}"#, to: f.repoFile)
         try f.write(#"{"appearance": {"icon": {"image": "../x.png"}}}"#, to: f.localFile)
-        let result = f.loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: true, approvedHash: nil)
+        let result = f.loader.loadWithTrust(repositoryRoot: f.repo, localLayer: f.loader.approvedLocal(f.repo), approvedHash: nil)
         #expect(result.config.icon == .symbol("star"))
         #expect(result.issues.map(\.file) == [f.localFile.path])
     }

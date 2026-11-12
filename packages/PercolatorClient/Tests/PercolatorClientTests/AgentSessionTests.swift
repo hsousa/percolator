@@ -150,6 +150,17 @@ import Testing
         #expect(session.failure == "boom")
     }
 
+    /// #561: an answer refused because this connection isn't verified as the person says so and how to fix it, not the
+    /// daemon's generic sentence.
+    @Test(.timeLimit(.minutes(1)))
+    func aPersonRequiredRefusalExplainsTheUnverifiedWindow() async {
+        let source = FakeAgentSource()
+        let session = makeSession(source)
+        source.failResponds(with: ProtocolError(code: .personRequired, message: "Only the person can answer this, in Percolator"))
+        #expect(await session.respond(to: "r", decision: .allow) == false)
+        #expect(session.failure == PersonVerification.refusal)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anUnknownAgentStopsResubscribing() async {
         let source = FakeAgentSource()

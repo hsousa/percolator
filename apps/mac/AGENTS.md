@@ -59,7 +59,7 @@ XcodeGen: edit `project.yml`, never generated `Percolator.xcodeproj`/`Info.plist
 
 ## Browser site approval (#321)
 - Sheet buttons arm 1 s after each appearance, Return = Deny, Escape ignored; one window presents a request (others rely on the notification). Clear = "cookies and storage", never "all site data".
-- Read `docs/internals/mac-app.md` before changing the site or person (#492) approval sheet or its window, Settings > Browser sites, or the remote inspector.
+- Read `docs/internals/mac-app.md` before changing the site or person (#492) approval sheet or its window, the unverified banner, Settings > Browser sites, or the remote inspector.
 
 ## Release (#114, #264)
 - `scripts/release.sh`, `docs/releasing.md`. Refuses version/build not newer than live appcast, dirty tree, wrong EdDSA key, missing compiled `release-notes/mac/<v>.md`. Version `YY.N` from `mac/<YY>.<N>` tags; `MARKETING_VERSION` is a placeholder. Sparkle app-only, off in Debug/UI/unit tests. `scripts/tests/test-release.sh` (~5 min).

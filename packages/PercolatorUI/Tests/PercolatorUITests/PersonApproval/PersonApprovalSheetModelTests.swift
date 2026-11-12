@@ -43,6 +43,13 @@ enum PersonApprovalFixtures {
         #expect(PersonApprovalPresentation.choose(pending: [A.request("b")], current: "a", active: false, eligible: true) == nil)
         #expect(PersonApprovalPresentation.choose(pending: [], current: "a", active: true, eligible: true) == nil)
     }
+
+    /// #561: a window the daemon doesn't know as the person can't answer: nothing presents, a presented one goes.
+    @Test func anUnverifiedWindowPresentsNothing() {
+        let pending = [A.request("a")]
+        #expect(PersonApprovalPresentation.choose(pending: pending, current: nil, active: true, eligible: true, unverified: true) == nil)
+        #expect(PersonApprovalPresentation.choose(pending: pending, current: "a", active: true, eligible: true, unverified: true) == nil)
+    }
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PersonApprovalSheetModelTests {
@@ -116,6 +123,20 @@ enum PersonApprovalFixtures {
         rig.failure = nil
         await model.answer(allow: true)
         #expect(!model.answerFailed)
+    }
+
+    /// #561: `personRequired` isn't "try again": the sheet explains the window isn't verified and stops answering.
+    @Test func aPersonRequiredRefusalExplainsAndStopsAnswering() async {
+        let rig = Rig()
+        let model = rig.model()
+        rig.failure = ProtocolError(code: .personRequired, message: "Only the person can answer this, in Percolator")
+        await model.answer(allow: true)
+        #expect(model.notThePerson && !model.answerFailed)
+        #expect(!model.canAct(now: rig.clock))
+        rig.failure = nil
+        await model.answer(allow: true)
+        #expect(rig.answers.isEmpty, "no retry loop")
+        #expect(PersonApprovalSheetModel.notThePersonLine == PersonVerification.refusal)
     }
 
     @Test func theWordingCarriesTheSummaryOriginProvenanceAndRemoteHost() {

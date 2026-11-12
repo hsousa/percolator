@@ -189,8 +189,15 @@ public struct Welcome: Codable, Hashable, Sendable {
     public var epoch: String?
     /// The host's current reachable addresses for a remote connection (`ws://…`); nil from a local connection, an older daemon or when it has none.
     public var routes: [String]?
+    /// True only for a local connection the person gate counts as an unverified caller (no redeemed person ticket, #561):
+    /// its person-only requests are refused (`personRequired`) and its browser requests act as an agent's. Nil otherwise,
+    /// and from an older daemon. Display only: the daemon decides, never the client.
+    public var unverified: Bool?
 
-    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil, routes: [String]? = nil) {
+    public init(
+        protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil, routes: [String]? = nil,
+        unverified: Bool? = nil
+    ) {
         self.protocolVersion = protocolVersion
         self.daemonVersion = daemonVersion
         self.hostID = hostID
@@ -198,9 +205,10 @@ public struct Welcome: Codable, Hashable, Sendable {
         self.seq = seq
         self.epoch = epoch
         self.routes = routes
+        self.unverified = unverified
     }
 
-    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes }
+    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes, unverified }
 
     /// Tolerant: a daemon that predates `seq` decodes as 0, meaning "every event is newer".
     public init(from decoder: any Decoder) throws {
@@ -212,6 +220,7 @@ public struct Welcome: Codable, Hashable, Sendable {
         seq = try container.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
         epoch = try container.decodeIfPresent(String.self, forKey: .epoch)
         routes = try container.decodeIfPresent([String].self, forKey: .routes)
+        unverified = (try? container.decodeIfPresent(Bool.self, forKey: .unverified)) ?? nil
     }
 }
 

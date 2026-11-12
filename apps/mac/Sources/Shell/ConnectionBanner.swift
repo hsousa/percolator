@@ -30,9 +30,16 @@ struct ConnectionBanner: View {
         return app.local.store.drain
     }
 
+    /// This Mac's daemon doesn't know this app as the person (#561, `Welcome.unverified`); remote hosts never say so.
+    private var unverified: Bool {
+        guard case .connected = app.local.store.connection else { return false }
+        return app.local.store.isUnverified
+    }
+
     var body: some View {
         let model = self.model
         let drain = connectedDrain
+        let unverified = self.unverified
         VStack(spacing: 0) {
             if let message = model.message {
                 banner(message, model: model)
@@ -42,8 +49,13 @@ struct ConnectionBanner: View {
                 drainBanner(drain)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+            if unverified {
+                unverifiedBanner
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: drain)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: unverified)
         // The whole model: the banner appearing, and what changes inside it (spinner, Replace, Open Settings,
         // Start Daemon).
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model)
@@ -106,6 +118,25 @@ struct ConnectionBanner: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("connection-banner")
+    }
+
+    /// Verify Again reconnects: the connector asks the rendezvous for a fresh person ticket.
+    private var unverifiedBanner: some View {
+        HStack(spacing: Spacing.m) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
+            Text(verbatim: PersonVerification.banner)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("person-unverified-message")
+            Spacer()
+            Button("Verify Again") { Task { await app.local.store.restart() } }
+                .help("Reconnect to the daemon and ask it again to verify this app as you.")
+                .accessibilityIdentifier("person-unverified-verify-again")
+        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.m)
+        .background(.bar)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("person-unverified-banner")
     }
 
     private func drainBanner(_ drain: DaemonDrain) -> some View {

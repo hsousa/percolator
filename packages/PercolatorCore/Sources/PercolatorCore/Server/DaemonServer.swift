@@ -322,7 +322,7 @@ public final class DaemonServer: @unchecked Sendable {
             notifications: notifications, slots: slots, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
             connectionID: connectionID, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, toolTokens: toolTokens,
-            persons: persons, deviceID: deviceID
+            persons: persons, deviceID: deviceID, peerPID: peer?.pid
         )
         switch kind {
         case .local:
@@ -551,10 +551,15 @@ public final class DaemonServer: @unchecked Sendable {
                             if case .welcome = response, scope == nil { redeemable = personTicket }
                             if await persons.verify(redeemable, connection: connectionID) { typist = .person }
                         }
-                        // #520: no `contextID` for an unverified local client (decided once verification above ran).
+                        // #520: no `contextID` for an unverified local client (decided once verification above ran); #561:
+                        // the welcome says so, so the client can explain refusals, and the log keeps who it was.
                         if case .welcome = response,
                            await Self.isUnverifiedLocal(remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons) {
-                            response = Self.withoutBrowserContext(response)
+                            response = Self.unverifiedWelcome(response)
+                            // Only `.mac` (the app and its menu bar helper): other local clients are expected unverified.
+                            if hello.clientKind == .mac {
+                                Self.logUnverified(connectionID, kind: hello.clientKind, ticket: personTicket != nil, pid: served.peerPID)
+                            }
                         }
                         // Open person approvals (#490), after the welcome's watermark like the handler's; never to a tool.
                         if case .welcome = response, scope == nil, let persons = served.persons {

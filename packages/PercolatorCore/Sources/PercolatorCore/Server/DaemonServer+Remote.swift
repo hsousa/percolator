@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OSLog
 import PercolatorProtocol
 
 /// The remote gate of `DaemonServer`: the Noise handshake, the paired-device check and an unknown device's pending
@@ -40,6 +41,8 @@ extension DaemonServer {
         let persons: PersonConnections?
         /// The paired device this connection was admitted as (nil: local, or not yet admitted).
         let deviceID: @Sendable () -> String?
+        /// The local peer's pid read at accept, for the log only (#561); nil for remote or adopted connections.
+        var peerPID: Int32?
     }
 
     /// Events only local connections receive: the daemon's stopping notice (a paired device may not stop the daemon) and
@@ -120,6 +123,23 @@ extension DaemonServer {
         if remote || scoped { return false }
         guard let persons, await persons.isEnforcing else { return false }
         return await !persons.isPerson(connection)
+    }
+
+    /// An unverified local client's welcome (#561): flagged `unverified`, without `contextID` (#520).
+    static func unverifiedWelcome(_ response: Response) -> Response {
+        guard case .welcome(var welcome) = withoutBrowserContext(response) else { return response }
+        welcome.unverified = true
+        return .welcome(welcome)
+    }
+
+    /// Kept in the system log (notice): an app or helper that should have been the person shows why it wasn't (no ticket
+    /// in its hello, or one the daemon refused, logged by `PersonConnections.verify`).
+    static func logUnverified(_ connection: UUID, kind: ClientKind, ticket: Bool, pid: Int32?) {
+        let process = pid.map { "pid \($0)" } ?? "pid unknown"
+        let reason = ticket ? "its ticket was refused" : "its hello carried no ticket"
+        PersonConnections.logger.notice(
+            "connection \(connection.uuidString, privacy: .public) (\(kind.rawValue, privacy: .public), \(process, privacy: .public)) is unverified: \(reason, privacy: .public)"
+        )
     }
 
     /// `event` without the open invitation; nil when it carries none (nothing to ask `hidesInvitation`).

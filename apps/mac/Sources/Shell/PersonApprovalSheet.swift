@@ -29,7 +29,13 @@ struct PersonApprovalSheet: View {
                 Text(verbatim: PersonApprovalSheetModel.warningLine)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if model.answerFailed {
+                if model.notThePerson {
+                    Text(verbatim: PersonApprovalSheetModel.notThePersonLine)
+                        .font(.callout)
+                        .foregroundStyle(.statusError)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("person-approval-error")
+                } else if model.answerFailed {
                     Text("Couldn't send your answer. Try again.")
                         .font(.callout)
                         .foregroundStyle(.statusError)

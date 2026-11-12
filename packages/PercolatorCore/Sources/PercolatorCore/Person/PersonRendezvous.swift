@@ -21,23 +21,29 @@ final class PersonRendezvous: Sendable {
         guard AuditToken.isAvailable else { throw NoAuditToken() }
         let peer = XPCPeerRequirement.codeRequirement(try requirement.codeRequirement())
         listener = try XPCListener(service: service, requirement: peer) { request in
-            request.accept { (message: XPCDictionary) -> XPCDictionary? in
-                Self.answer(message, tickets: tickets)
-            }
+            Self.accept(request, tickets: tickets)
         }
     }
 
-    /// The reply to one request: a ticket under `PersonTicketReply.ticketKey`, or none when refused.
-    private static func answer(_ message: XPCDictionary, tickets: PersonTickets<ContinuousClock>) -> XPCDictionary? {
-        message.withUnsafeUnderlyingDictionary { raw -> XPCDictionary? in
-            guard let reply = xpc_dictionary_create_reply(raw) else { return nil }
-            var answer = XPCDictionary(reply)
-            let nonce: String? = message[PersonTicketRequest.nonceKey]
-            if let ticket = ticket(nonce: nonce, sender: AuditToken.sender(of: raw), tickets: tickets) {
-                answer[PersonTicketReply.ticketKey] = ticket
-            }
-            return answer
+    /// Accepts one asker's session (the listener's code requirement already passed). Separate so tests run it on an
+    /// anonymous listener.
+    static func accept(_ request: XPCListener.IncomingSessionRequest, tickets: PersonTickets<ContinuousClock>) -> XPCListener.IncomingSessionRequest.Decision {
+        request.accept { (message: XPCDictionary) -> XPCDictionary? in
+            Self.answer(message, tickets: tickets)
         }
+    }
+
+    /// The reply to one request: a ticket under `PersonTicketReply.ticketKey`, or none when refused. A PLAIN dictionary:
+    /// the Swift handler makes the reply from it; one made with `xpc_dictionary_create_reply` interrupts the asker's
+    /// connection, so no ticket ever arrived (#561).
+    private static func answer(_ message: XPCDictionary, tickets: PersonTickets<ContinuousClock>) -> XPCDictionary? {
+        var answer = XPCDictionary()
+        let nonce: String? = message[PersonTicketRequest.nonceKey]
+        let sender = message.withUnsafeUnderlyingDictionary { AuditToken.sender(of: $0) }
+        if let ticket = ticket(nonce: nonce, sender: sender, tickets: tickets) {
+            answer[PersonTicketReply.ticketKey] = ticket
+        }
+        return answer
     }
 
     /// The ticket for a request carrying `nonce` from `sender`, or nil (logged) when either is missing or refused.

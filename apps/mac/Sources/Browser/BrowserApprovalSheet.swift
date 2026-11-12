@@ -1,3 +1,4 @@
+import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
@@ -41,7 +42,13 @@ struct BrowserApprovalSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("browser-approval-first-grant")
                 }
-                if model.answerFailed {
+                if model.notThePerson {
+                    Text(verbatim: PersonVerification.refusal)
+                        .font(.callout)
+                        .foregroundStyle(.statusError)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("browser-approval-error")
+                } else if model.answerFailed {
                     Text("Couldn't send your answer. Try again.")
                         .font(.callout)
                         .foregroundStyle(.statusError)

@@ -54,6 +54,9 @@ public final class DaemonStore {
     /// Whether this host's daemon has Full Disk Access: from Welcome, `host.access` and `checkFullDiskAccess()`'s answer;
     /// nil from a daemon that doesn't report it (older), and until connected.
     public private(set) var fullDiskAccess: Bool?
+    /// The daemon counts this connection as an unverified local caller (`Welcome.unverified`, #561): person-only answers
+    /// are refused (`personRequired`) and browser requests ask for site approval. Per link; false when not connected.
+    public private(set) var isUnverified = false
     /// Build queue and Session naming (#212): Welcome, then `host.settings`; nil until connected or from an older daemon.
     public private(set) var hostSettings: HostSettings?
     /// The restart/quit the connected daemon waits to make once its agents are idle (#494): Welcome, then `daemon.drain`.
@@ -349,6 +352,7 @@ public final class DaemonStore {
         // A start() came in while the old loop wound down: the state is the new loop's now.
         guard lifecycle == mine else { return }
         connection = .connecting
+        isUnverified = false
         mismatchPersists = false
         mismatch = nil
         awaitingReplace = false
@@ -521,6 +525,7 @@ public final class DaemonStore {
         usage = welcome.snapshot.usage
         providers = welcome.snapshot.providers
         fullDiskAccess = welcome.snapshot.fullDiskAccess
+        isUnverified = welcome.unverified == true
         hostSettings = welcome.snapshot.hostSettings
         drain = welcome.snapshot.drain
         modelCatalogs = welcome.snapshot.modelCatalogs

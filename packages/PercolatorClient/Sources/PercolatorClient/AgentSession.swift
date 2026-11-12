@@ -230,7 +230,12 @@ public final class AgentSession {
             return false
         } catch {
             lastSendError = error as? ProtocolError
-            failure = (error as? ProtocolError)?.message ?? String(describing: error)
+            if let error = error as? ProtocolError, error.code == .personRequired {
+                // #561: this window isn't verified as the person; the daemon's sentence doesn't say how to fix it.
+                failure = PersonVerification.refusal
+            } else {
+                failure = (error as? ProtocolError)?.message ?? String(describing: error)
+            }
             return false
         }
     }

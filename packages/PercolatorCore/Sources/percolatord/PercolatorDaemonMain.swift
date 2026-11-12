@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import PercolatorCore
 
 /// Signal sources must outlive `main`'s locals.
@@ -75,6 +76,10 @@ struct PercolatorDaemonMain {
                     )
                 } catch {
                     FileHandle.standardError.write(Data("percolatord: no person rendezvous on \(service): \(error)\n".utf8))
+                    // Also kept in the system log (#561): a LaunchAgent's stderr goes nowhere, and without the rendezvous
+                    // every client of the enforcing gate is unverified.
+                    Logger(subsystem: "dev.percolator.daemon", category: "person")
+                        .error("no person rendezvous on \(service, privacy: .public): \(String(describing: error), privacy: .public)")
                 }
             }
             #if DEBUG

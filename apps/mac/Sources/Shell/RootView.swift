@@ -422,7 +422,7 @@ private struct SceneSideEffects: View {
         BrowserApprovalPresentation.choose(
             pending: host.store.pendingBrowserApprovals, current: scene.browserApprovalID, viewing: viewed?.session,
             // Computed in the same pass as the person choice, which wins: the two are never both chosen.
-            eligible: nothingModalUp && personApprovalChoice == nil
+            eligible: nothingModalUp && personApprovalChoice == nil, unverified: host.store.isUnverified
         )
     }
 
@@ -440,7 +440,8 @@ private struct SceneSideEffects: View {
         let connected = if case .connected = host.store.connection { true } else { false }
         return PersonApprovalPresentation.choose(
             pending: connected ? host.store.pendingPersonApprovals : [], current: scene.personApprovalID,
-            active: appearsActive, eligible: personApprovalEligible, elsewhere: app.personApprovalsPresented(besides: scene.id)
+            active: appearsActive, eligible: personApprovalEligible, elsewhere: app.personApprovalsPresented(besides: scene.id),
+            unverified: host.store.isUnverified
         )
     }
 

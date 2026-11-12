@@ -43,6 +43,13 @@ enum BrowserApprovalFixtures {
         #expect(BrowserApprovalPresentation.choose(pending: [], current: "a", viewing: A.first, eligible: true) == nil)
         #expect(BrowserApprovalPresentation.choose(pending: [A.request("b")], current: "a", viewing: A.first, eligible: false) == nil)
     }
+
+    /// #561: a window the daemon doesn't know as the person can't answer (`personRequired`): no sheet, a presented one goes.
+    @Test func anUnverifiedWindowPresentsNothing() {
+        let pending = [A.request("a")]
+        #expect(BrowserApprovalPresentation.choose(pending: pending, current: nil, viewing: A.first, eligible: true, unverified: true) == nil)
+        #expect(BrowserApprovalPresentation.choose(pending: pending, current: "a", viewing: A.first, eligible: true, unverified: true) == nil)
+    }
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserApprovalSheetModelTests {
@@ -153,5 +160,18 @@ enum BrowserApprovalFixtures {
         await model.answer(.allow)
         #expect(!model.answerFailed)
         #expect(rig.answers.count == 1)
+    }
+
+    /// #561: `personRequired` is not "Try again": the sheet explains the window isn't verified and stops answering.
+    @Test func aPersonRequiredRefusalExplainsAndStopsAnswering() async {
+        let rig = Rig()
+        let model = rig.model()
+        rig.failure = ProtocolError(code: .personRequired, message: "Only the person can answer this, in Percolator")
+        await model.answer(.allowOnce)
+        #expect(model.notThePerson && !model.answerFailed)
+        #expect(!model.canAct(now: rig.clock))
+        rig.failure = nil
+        await model.answer(.allowOnce)
+        #expect(rig.answers.isEmpty, "no retry loop")
     }
 }

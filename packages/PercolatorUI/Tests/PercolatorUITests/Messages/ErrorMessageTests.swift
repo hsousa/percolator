@@ -104,8 +104,9 @@ import Testing
     }
 
     @Test func personCodesHaveTheirOwnText() {
-        #expect(ErrorMessage.text(for: ProtocolError(code: .personRequired, message: ""))
-            == "Only you can do that, from the Percolator app or a paired device.")
+        // #561: in an app, `personRequired` means its window isn't verified as the person; the daemon's sentence adds nothing.
+        #expect(ErrorMessage.text(for: ProtocolError(code: .personRequired, message: "")) == PersonVerification.refusal)
+        #expect(ErrorMessage.text(for: ProtocolError(code: .personRequired, message: "Only the person can answer this")) == PersonVerification.refusal)
         #expect(ErrorMessage.text(for: ProtocolError(code: .personDenied, message: "")) == "That wasn't approved.")
     }
 }

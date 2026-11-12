@@ -94,6 +94,8 @@
 ///     connection whose nonce it was issued for (#515, ADR 0007)
 /// 94: BrowserApprovalRequest.asker (optional, nil = the session's agent): an unverified local caller's prompt names it
 ///     (#547)
+/// 95: Welcome.unverified (optional, true only for a local connection the person gate counts as an unverified caller)
+///     (#561)
 public enum ProtocolVersion {
-    public static let current = 94
+    public static let current = 95
 }

@@ -15,10 +15,14 @@ public enum PersonApprovalPresentation {
     ///   - active: the window is the key window of the active app.
     ///   - eligible: nothing else window-modal is up.
     ///   - elsewhere: the requests other windows present: never a second sheet for one request.
+    ///   - unverified: the host's daemon doesn't know this app as the person (`DaemonStore.isUnverified`, #561): it can't
+    ///     answer, so nothing presents (a presented one goes too); the window's banner says why.
     /// - Returns: the id to present, nil for none.
     public static func choose(
-        pending: [PersonApprovalRequest], current: String?, active: Bool, eligible: Bool, elsewhere: Set<String> = []
+        pending: [PersonApprovalRequest], current: String?, active: Bool, eligible: Bool, elsewhere: Set<String> = [],
+        unverified: Bool = false
     ) -> String? {
+        guard !unverified else { return nil }
         if let current, pending.contains(where: { $0.id == current }) { return current }
         guard active, eligible else { return nil }
         return pending.first { !elsewhere.contains($0.id) }?.id
@@ -42,6 +46,8 @@ public final class PersonApprovalSheetModel {
     public let hostName: String?
     public private(set) var isWorking = false
     public private(set) var answerFailed = false
+    /// The daemon refused the answer as not the person's (`personRequired`, #561): the sheet explains and stops answering.
+    public private(set) var notThePerson = false
     /// When the sheet last appeared (every presentation arms again); nil until it has.
     public private(set) var shownAt: Date?
 
@@ -66,7 +72,9 @@ public final class PersonApprovalSheetModel {
         return now >= shownAt.addingTimeInterval(Self.armDelay)
     }
 
-    public func canAct(now: Date) -> Bool { isArmed(now: now) && !isWorking }
+    public func canAct(now: Date) -> Bool { isArmed(now: now) && !isWorking && !notThePerson }
+
+    public static let notThePersonLine = PersonVerification.refusal
 
     /// "Pair a new device with this Mac?" (the daemon words the summary).
     public var title: String { String(localized: "\(request.summary)?", bundle: #bundle) }
@@ -84,7 +92,7 @@ public final class PersonApprovalSheetModel {
 
     /// Sends the answer unless the buttons aren't armed yet or one is under way.
     public func answer(allow: Bool) async {
-        guard isArmed(now: now()), !isWorking else { return }
+        guard canAct(now: now()) else { return }
         isWorking = true
         answerFailed = false
         defer { isWorking = false }
@@ -92,6 +100,8 @@ public final class PersonApprovalSheetModel {
             try await answerAction(request.id, allow)
         } catch let error as ProtocolError where error.code == .notFound {
             // Answered elsewhere, expired or the asker left: the store dropped it already.
+        } catch let error as ProtocolError where error.code == .personRequired {
+            notThePerson = true
         } catch {
             answerFailed = true
         }

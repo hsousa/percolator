@@ -33,7 +33,7 @@ public enum ErrorMessage {
         // The daemon's message names the branch and the rule it breaks; the fixed text is the fallback.
         if error.code == .invalidBranchName, !error.message.isEmpty { return error.message }
         // The daemon's message says the same thing as the fixed text: never both.
-        if error.code == .worktreeMissing || error.code == .permissionDenied { return summary(for: error.code) }
+        if error.code == .worktreeMissing || error.code == .permissionDenied || error.code == .personRequired { return summary(for: error.code) }
         let detail = error.message.isEmpty ? "" : " (\(error.message))"
         return summary(for: error.code) + detail
     }
@@ -87,7 +87,7 @@ public enum ErrorMessage {
         case .conversationStarted:
             String(localized: "This conversation has started, so it can't move to another provider. Start a new session instead.", bundle: #bundle)
         case .fileTooLarge: String(localized: "That file is too large to preview.", bundle: #bundle)
-        case .personRequired: String(localized: "Only you can do that, from the Percolator app or a paired device.", bundle: #bundle)
+        case .personRequired: PersonVerification.refusal  // #561: in an app it means this window isn't verified as the person
         case .personDenied: String(localized: "That wasn't approved.", bundle: #bundle)
         }
     }

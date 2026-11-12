@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import PercolatorProtocol
 
 /// One live connection to a daemon, as `DaemonStore` sees it. `DaemonClient` is the real one; tests script their own.
@@ -94,15 +95,37 @@ public struct SocketConnector: DaemonConnecting {
     /// A socket path too long to dial throws `SocketPathTooLongError` (permanent); every other failure as thrown.
     public func connect() async throws -> any DaemonLink { try await connect(restartWhenIdle: false) }
 
+    /// Kept in the system log (#561): why a person connect ended unverified.
+    static let logger = Logger(subsystem: "dev.percolator.client", category: "person")
+
+    /// A person connect the daemon welcomes as unverified (`Welcome.unverified`, #561: no ticket in time, or one refused)
+    /// is closed and made once more with a fresh ticket; the second answer stands either way.
     public func connect(restartWhenIdle: Bool) async throws -> any DaemonLink {
+        let first = try await connectOnce(restartWhenIdle: restartWhenIdle)
+        guard personTicket != nil, first.welcome.unverified == true else { return first }
+        Self.logger.notice("the daemon welcomed this connection as unverified; connecting once more with a fresh ticket")
+        await first.close()
+        let second = try await connectOnce(restartWhenIdle: restartWhenIdle)
+        if second.welcome.unverified == true {
+            Self.logger.error("the daemon welcomed this connection as unverified again: person-only answers will be refused")
+        }
+        return second
+    }
+
+    private func connectOnce(restartWhenIdle: Bool) async throws -> any DaemonLink {
         do {
             let connection = try await FramedConnection.connect(unixPath: socket.path)
             var source: (@Sendable (DaemonClient) async -> String?)?
             if let fetch = personTicket {
                 let clock = clock
                 source = { @Sendable (client: DaemonClient) async -> String? in
-                    guard let nonce = await client.connectionNonce(within: Self.nonceWait, clock: clock) else { return nil }
-                    return await fetch(nonce)
+                    guard let nonce = await client.connectionNonce(within: Self.nonceWait, clock: clock) else {
+                        Self.logger.notice("no nonce from the daemon within \(String(describing: Self.nonceWait), privacy: .public): saying hello without a person ticket")
+                        return nil
+                    }
+                    let ticket = await fetch(nonce)
+                    if ticket == nil { Self.logger.notice("the person rendezvous gave no ticket: saying hello without one") }
+                    return ticket
                 }
             }
             let (client, welcome) = try await DaemonClient.connect(

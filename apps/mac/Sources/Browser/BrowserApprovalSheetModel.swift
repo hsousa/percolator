@@ -13,8 +13,13 @@ enum BrowserApprovalPresentation {
     ///   - current: the request id this window presented last.
     ///   - viewing: the session the active window shows (nil: inactive, none selected, or the host's state shown).
     ///   - eligible: nothing else window-modal is up.
+    ///   - unverified: the host's daemon doesn't know this app as the person (`DaemonStore.isUnverified`, #561): its
+    ///     answer would be refused, so nothing presents (a presented one goes too); the window's banner says why.
     /// - Returns: the id to present, nil for none.
-    static func choose(pending: [BrowserApprovalRequest], current: String?, viewing: SessionID?, eligible: Bool) -> String? {
+    static func choose(
+        pending: [BrowserApprovalRequest], current: String?, viewing: SessionID?, eligible: Bool, unverified: Bool = false
+    ) -> String? {
+        guard !unverified else { return nil }
         if let current, pending.contains(where: { $0.id == current }) { return current }
         guard eligible, let viewing else { return nil }
         return pending.first { $0.sessionID == viewing }?.id
@@ -38,6 +43,8 @@ final class BrowserApprovalSheetModel {
     let sessionName: String
     private(set) var isWorking = false
     private(set) var answerFailed = false
+    /// The daemon refused the answer as not the person's (`personRequired`, #561): the sheet explains and stops answering.
+    private(set) var notThePerson = false
     /// When the sheet last appeared (every presentation arms again); nil until it has.
     private(set) var shownAt: Date?
 
@@ -62,7 +69,7 @@ final class BrowserApprovalSheetModel {
         return now >= shownAt.addingTimeInterval(Self.armDelay)
     }
 
-    func canAct(now: Date) -> Bool { isArmed(now: now) && !isWorking }
+    func canAct(now: Date) -> Bool { isArmed(now: now) && !isWorking && !notThePerson }
 
     var title: String {
         guard request.asker != nil else { return String(localized: "Allow \(sessionName) to use \(request.site)?") }
@@ -109,7 +116,7 @@ final class BrowserApprovalSheetModel {
 
     /// Sends `answer` unless the buttons aren't armed yet or one is under way.
     func answer(_ answer: BrowserApprovalAnswer) async {
-        guard isArmed(now: now()), !isWorking else { return }
+        guard canAct(now: now()) else { return }
         isWorking = true
         answerFailed = false
         defer { isWorking = false }
@@ -117,6 +124,8 @@ final class BrowserApprovalSheetModel {
             try await answerAction(request.id, answer)
         } catch let error as ProtocolError where error.code == .notFound {
             // Answered elsewhere or timed out: the store dropped it already.
+        } catch let error as ProtocolError where error.code == .personRequired {
+            notThePerson = true
         } catch {
             answerFailed = true
         }

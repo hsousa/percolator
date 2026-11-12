@@ -102,22 +102,6 @@ enum TranscriptFileLinks {
 
     // MARK: Rewrite
 
-    /// `rewrite`, remembered by text: a row is hosted and measured more than once, and each would parse it again.
-    static func rewritten(_ markdown: String) -> String {
-        let key = markdown as NSString
-        if let cached = rewrites.object(forKey: key) { return cached as String }
-        let result = rewrite(markdown)
-        rewrites.setObject(result as NSString, forKey: key, cost: result.utf8.count)
-        return result
-    }
-
-    nonisolated(unsafe) private static let rewrites: NSCache<NSString, NSString> = {
-        let cache = NSCache<NSString, NSString>()
-        cache.countLimit = 256
-        cache.totalCostLimit = 8 << 20
-        return cache
-    }()
-
     /// `markdown` with every file link and image pointing at `percolator-file:` and every file code span wrapped in such a
     /// link (code already inside a link stays as it is). Text with nothing to rewrite comes back unchanged.
     static func rewrite(_ markdown: String) -> String {

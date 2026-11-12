@@ -312,11 +312,12 @@ enum AgentMarkdown {
     }
 }
 
-/// Parsed blocks by message text, so a row re-hosted or re-rendered never parses again. Thread-safe (NSCache), so
-/// parsing ahead off the main thread (#556) can fill it.
+/// Parsed blocks by message text, so a row re-hosted or re-rendered never parses again. Thread-safe (NSCache):
+/// `MarkdownPrewarm` fills it off the main thread (#556). Keyed by the original text, so a hit costs no file-link
+/// rewrite either.
 final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe; `parseCount` is a Mutex.
     /// Cost = text UTF-8 bytes × `costPerByte` (key copy + attributed runs), so a long session of big replies stays
-    /// bounded (`TranscriptFileLinks` rewrites cap at 8 MB the same way).
+    /// bounded.
     static let shared = MarkdownBlockCache(countLimit: 2000, totalCostLimit: 64 << 20)
     static let costPerByte = 8
 
@@ -336,10 +337,13 @@ final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe
     /// How many texts this cache has parsed (misses).
     var parses: Int { parseCount.withLock { $0 } }
 
-    func blocks(_ text: String, imageScheme: String?) -> [AgentMarkdownBlock] {
-        let key = "\(imageScheme ?? "")|\(text)" as NSString
+    /// `text`'s blocks; `linkingFiles`: its file links and images rewritten first (`TranscriptFileLinks.rewrite`).
+    func blocks(_ text: String, linkingFiles: Bool) -> [AgentMarkdownBlock] {
+        let key = "\(linkingFiles ? "f" : "")|\(text)" as NSString
         if let hit = cache.object(forKey: key) { return hit.blocks }
-        let blocks = AgentMarkdown.parse(text, imageScheme: imageScheme)
+        let blocks = linkingFiles
+            ? AgentMarkdown.parse(TranscriptFileLinks.rewrite(text), imageScheme: TranscriptFileLinks.scheme)
+            : AgentMarkdown.parse(text, imageScheme: nil)
         parseCount.withLock { $0 += 1 }
         cache.setObject(Box(blocks), forKey: key, cost: text.utf8.count * Self.costPerByte)
         return blocks

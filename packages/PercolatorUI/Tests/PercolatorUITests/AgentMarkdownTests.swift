@@ -365,12 +365,12 @@ import Testing
 
     @Test func theCacheParsesEachTextOnce() {
         let cache = MarkdownBlockCache(countLimit: 10)
-        let first = cache.blocks("Hello *there*", imageScheme: nil)
-        let second = cache.blocks("Hello *there*", imageScheme: nil)
+        let first = cache.blocks("Hello *there*", linkingFiles: false)
+        let second = cache.blocks("Hello *there*", linkingFiles: false)
         #expect(first == second)
         #expect(cache.parses == 1)
-        _ = cache.blocks("Hello *there*", imageScheme: TranscriptFileLinks.scheme)
-        _ = cache.blocks("Other", imageScheme: nil)
+        _ = cache.blocks("Hello *there*", linkingFiles: true)
+        _ = cache.blocks("Other", linkingFiles: false)
         #expect(cache.parses == 3)
     }
 }

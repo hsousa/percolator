@@ -57,6 +57,21 @@ enum HighlightedText {
         return await cancellable { highlighter.spans(for: code, language: language) } ?? []
     }
 
+    /// What a code block draws: its cached highlight (prepared ahead, #556), else this view's own finished pass, else
+    /// plain text.
+    static func shown(_ code: String, language: String?, cache: CodeHighlightCache,
+                      highlighted: Tagged<String>?) -> AttributedString {
+        cache.text(code, language: language) ?? pick(highlighted, for: code, plain: [AttributedString(code)])[0]
+    }
+
+    /// A code block's pass: `cache`'s entry (kept by the view, so an eviction while shown never reverts to plain),
+    /// else highlighted off the main actor into `cache`; nil on cancellation.
+    static func highlight(_ code: String, language: String?, cache: CodeHighlightCache,
+                          highlighter: any CodeHighlighter) async -> AttributedString? {
+        if let hit = cache.text(code, language: language) { return hit }
+        return await cancellable { cache.highlighted(code, language: language, highlighter: highlighter) }
+    }
+
     /// Runs `work` detached, cancelling it when the caller is cancelled.
     static func cancellable<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T? {
         let task = Task.detached(priority: .userInitiated) { () -> T? in
@@ -66,27 +81,30 @@ enum HighlightedText {
     }
 }
 
-/// Shows plain monospaced text at once, then swaps in the highlighted text when the background pass finishes.
+/// Shows its cached highlight at once; on a miss plain monospaced text, then the highlighted text when the background
+/// pass finishes (which fills the cache).
+/// Always `HighlightedText.highlighter`: the cache is keyed by code and language only.
 struct HighlightedCodeBlock: View {
-    let highlighter: any CodeHighlighter
     let code: String
     let language: String?
+    var cache: CodeHighlightCache = .shared
     @State private var highlighted: HighlightedText.Tagged<String>?
 
     private struct Input: Hashable { let code: String; let language: String? }
 
     var body: some View {
         ScrollView(.horizontal) {
-            Text(HighlightedText.pick(highlighted, for: code, plain: [AttributedString(code)])[0])
+            Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
                 .font(.callout.monospaced()).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(Spacing.m)
         }
         .background(.quinary, in: .rect(cornerRadius: 10))
         .accessibilityIdentifier("code-block")
         .task(id: Input(code: code, language: language)) {
-            let spans = await HighlightedText.spans(highlighter, code: code, language: language)
-            guard !Task.isCancelled else { return }
-            highlighted = spans.isEmpty ? nil : .init(source: code, text: [HighlightedText.attributed(code, spans: spans)])
+            guard let text = await HighlightedText.highlight(
+                code, language: language, cache: cache, highlighter: HighlightedText.highlighter), !Task.isCancelled
+            else { return }
+            highlighted = .init(source: code, text: [text])
         }
     }
 }

@@ -289,6 +289,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // prepended in the same change must not).
         let previousIDs = Set(oldIndex.keys)
         let anchor = loadEarlierAnchorIfPrepending(diff, newIndex: newIndex) ?? currentAnchor()
+        // Before any cell is hosted: rows that scroll into view later find their blocks parsed (#556).
+        MarkdownPrewarm.schedule(MarkdownPrewarm.texts(newItems, diff), linkingFiles: transcriptFiles != nil)
         isAdjusting = true
         items = newItems
         versions = newVersions

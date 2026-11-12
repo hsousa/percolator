@@ -1,17 +1,15 @@
 import SwiftUI
 
-/// A finished agent message drawn by our own renderer (ADR 0009): its blocks from `MarkdownBlockCache`, drawn by
-/// `AgentMarkdownBlocks`. Equatable on its text and row, so the text is rewritten and its blocks looked up again only
-/// when they change.
+/// A finished agent message drawn by our own renderer (ADR 0009): its blocks from `MarkdownBlockCache` (usually
+/// prepared off the main thread by `MarkdownPrewarm`, #556), drawn by `AgentMarkdownBlocks`. Equatable on its text and
+/// row, so its blocks are looked up again only when they change.
 struct AgentMarkdownView: View, Equatable {
     let text: String
     /// The transcript row (thumbnails are cached per row); nil: no file links, file images stay prose.
     let fileRow: String?
 
     var body: some View {
-        let blocks = fileRow == nil
-            ? MarkdownBlockCache.shared.blocks(text, imageScheme: nil)
-            : MarkdownBlockCache.shared.blocks(TranscriptFileLinks.rewritten(text), imageScheme: TranscriptFileLinks.scheme)
+        let blocks = MarkdownBlockCache.shared.blocks(text, linkingFiles: fileRow != nil)
         AgentMarkdownBlocks(blocks: blocks, fileRow: fileRow)
     }
 }
@@ -29,7 +27,7 @@ struct AgentMarkdownBlocks: View {
                 switch blocks[index] {
                 case .prose(let rows): ProseRows(rows: rows)
                 case .code(let code, let language):
-                    HighlightedCodeBlock(highlighter: HighlightedText.highlighter, code: code, language: language)
+                    HighlightedCodeBlock(code: code, language: language)
                 case .table(let table): MarkdownTableView(table: table)
                 case .rule: Divider()
                 case .image(let path, let caption):

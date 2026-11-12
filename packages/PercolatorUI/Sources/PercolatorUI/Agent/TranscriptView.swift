@@ -17,6 +17,9 @@ public struct TranscriptView: View {
     @State private var showsJumpToLatest = false
     @State private var jumpRequest = 0
     @Environment(\.messageActionContext) private var messageActionContext
+    #if !os(macOS)
+    @Environment(\.transcriptFiles) private var files
+    #endif
 
     public init(
         rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
@@ -72,6 +75,11 @@ public struct TranscriptView: View {
         }
         .defaultScrollAnchor(.bottom)
         .accessibilityIdentifier("transcript")
+        // Finished replies parsed ahead (#556) each time their number changes (a reply finishes, a page loads), not
+        // per streamed chunk; texts already cached cost a lookup.
+        .task(id: MarkdownPrewarm.finishedCount(rows)) {
+            MarkdownPrewarm.schedule(MarkdownPrewarm.texts(rows), linkingFiles: files != nil)
+        }
         #endif
     }
 }

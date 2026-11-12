@@ -125,14 +125,6 @@ import Testing
         #expect(TranscriptFileLinks.rewrite("[](a.md)") == "[](percolator-file:a.md)")
     }
 
-    @Test func rewrittenRemembersTheRewriteByText() {
-        let text = "See `docs/spec.md` (\(UUID().uuidString))."
-        let first = TranscriptFileLinks.rewritten(text)
-        #expect(first == TranscriptFileLinks.rewrite(text))
-        #expect(TranscriptFileLinks.rewritten(text) == first)
-        #expect(TranscriptFileLinks.rewritten("plain") == "plain")
-    }
-
     @Test func codeInsideALinkIsNotLinkedAgain() {
         let text = "[`docs/spec.md`](https://example.com/spec)"
         #expect(TranscriptFileLinks.rewrite(text) == text)

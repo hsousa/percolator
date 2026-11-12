@@ -153,8 +153,9 @@ enum RowHeightEstimator {
 
     /// Markdown text: prose wraps by character count, table rows and fenced code count by line. A paragraph's source
     /// lines join (soft breaks); a hard break, list item or heading starts a line. A gap goes between blocks (text after
-    /// a blank line, a fence or a table), never between a block's lines or list items: the renderer (`AgentMarkdown`)
-    /// draws them as one run. Erring tall pulls Jump to latest back up.
+    /// a blank line, a fence or a table), never between a block's lines or list items, as the renderer spaces its rows
+    /// (`AgentMarkdown.rowGap`, `rowSpacing`). Indented rows wrap narrower: they only render taller. Erring tall pulls
+    /// Jump to latest back up.
     static func markdown(_ text: String, width: Double) -> Double {
         let usable = max(width, minimumWidth)
         let codeCharsPerLine = max((usable / codeCharWidth).rounded(.down), 1)

@@ -8,12 +8,22 @@ import Testing
         AgentMarkdown.parse(text, imageScheme: imageScheme)
     }
 
-    private func prose(_ text: String) throws -> AttributedString {
-        let blocks = blocks(text)
+    private func rows(_ text: String, imageScheme: String? = nil) throws -> [ProseRow] {
+        let blocks = blocks(text, imageScheme: imageScheme)
         try #require(blocks.count == 1, "expected one prose block: \(blocks)")
-        guard case .prose(let prose) = blocks[0] else { throw Failure("not prose: \(blocks[0])") }
-        return prose
+        guard case .prose(let rows) = blocks[0] else { throw Failure("not prose: \(blocks[0])") }
+        return rows
     }
+
+    /// The text of `text`'s one prose row.
+    private func prose(_ text: String) throws -> AttributedString {
+        let rows = try rows(text)
+        try #require(rows.count == 1, "expected one row: \(rows)")
+        return rows[0].text
+    }
+
+    /// A prose block of one plain row.
+    private func plainBlock(_ text: String) -> AgentMarkdownBlock { .prose([ProseRow(AttributedString(text))]) }
 
     private struct Failure: Error, CustomStringConvertible { let description: String; init(_ text: String) { description = text } }
 
@@ -32,6 +42,7 @@ import Testing
         #expect(blocks("  \n\n \n").isEmpty)
     }
 
+    /// Headings and paragraphs at one indent are one row: one `Text`, so a selection runs across them.
     @Test func consecutiveProseBlocksAreOneRunWithAGapBetween() throws {
         let text = try prose("# Title\n\nFirst para.\n\nSecond para.")
         #expect(plain(text) == "Title\n\nFirst para.\n\nSecond para.")
@@ -52,38 +63,69 @@ import Testing
         #expect(text.runs.allSatisfy { $0[HeadingKey.self] == nil })
     }
 
+    /// Each item is its own row: marker in a column, nested items indented by their parent's column (#555).
     @Test func unorderedListsAlternateBulletsByDepth() throws {
-        let text = try prose("- one\n- two\n  - nested\n    - deeper")
-        #expect(plain(text) == "•  one\n•  two\n    ◦  nested\n        •  deeper")
-        #expect(try run("•  ", in: text).runs.first?.foregroundColor == .secondary)
+        let rows = try rows("- one\n- two\n  - nested\n    - deeper")
+        let column = AgentMarkdown.bulletColumn
+        #expect(rows.map { plain($0.text) } == ["one", "two", "nested", "deeper"])
+        #expect(rows.map(\.marker) == ["•", "•", "◦", "•"])
+        #expect(rows.map(\.leading) == [0, 0, column, 2 * column])
+        #expect(rows.allSatisfy { $0.markerColumn == column && $0.quoteBar == nil })
+        #expect(rows.map(\.gap) == [false, false, false, false])
     }
 
     @Test func orderedListsCountFromTheirStart() throws {
-        #expect(plain(try prose("3. three\n4. four")) == "3. three\n4. four")
-        #expect(plain(try prose("1. a\n1. b\n1. c")) == "1. a\n2. b\n3. c")
+        #expect(try rows("3. three\n4. four").map(\.marker) == ["3.", "4."])
+        #expect(try rows("1. a\n1. b\n1. c").map(\.marker) == ["1.", "2.", "3."])
+    }
+
+    /// The column fits the list's widest number, the same for every item, so their text lines up.
+    @Test func anOrderedListsColumnFitsItsWidestMarker() throws {
+        let short = try rows("1. a\n2. b")
+        let long = try rows((1...10).map { "\($0). x" }.joined(separator: "\n"))
+        #expect(Set(long.map(\.markerColumn)).count == 1)
+        #expect(long[0].markerColumn == 3 * AgentMarkdown.markerCharWidth + AgentMarkdown.markerGap)
+        #expect(short[0].markerColumn < long[0].markerColumn)
+        #expect(short[0].markerColumn >= AgentMarkdown.bulletColumn)
     }
 
     @Test func taskListsShowTheirCheckboxes() throws {
-        #expect(plain(try prose("- [x] done\n- [ ] todo")) == "☑︎ done\n☐ todo")
+        let rows = try rows("- [x] done\n- [ ] todo")
+        #expect(rows.map(\.marker) == ["☑︎", "☐"])
+        #expect(rows.map { plain($0.text) } == ["done", "todo"])
+        #expect(rows.allSatisfy { $0.markerColumn == AgentMarkdown.taskColumn })
     }
 
-    @Test func aListAfterAParagraphStartsOnItsOwnLineWithAGap() throws {
-        #expect(plain(try prose("Intro:\n\n- a\n- b")) == "Intro:\n\n•  a\n•  b")
+    @Test func aListAfterAParagraphStartsOnItsOwnRowWithAGap() throws {
+        let rows = try rows("Intro:\n\n- a\n- b")
+        #expect(rows.map { plain($0.text) } == ["Intro:", "a", "b"])
+        #expect(rows.map(\.marker) == [nil, "•", "•"])
+        #expect(rows.map(\.gap) == [false, true, false])
     }
 
-    @Test func aListItemsLaterParagraphsStayInTheRun() throws {
-        #expect(plain(try prose("- first\n\n  more of first\n- second")) == "•  first\n\nmore of first\n•  second")
+    /// An item's later paragraph is its own row under the item's text, with a gap above.
+    @Test func aListItemsLaterParagraphSitsUnderItsText() throws {
+        let rows = try rows("- first\n\n  more of first\n\n  and more\n- second")
+        #expect(rows.map { plain($0.text) } == ["first", "more of first\n\nand more", "second"])
+        #expect(rows.map(\.marker) == ["•", nil, "•"])
+        #expect(rows[1].textX == rows[0].textX)
+        #expect(rows.map(\.gap) == [false, true, false])
     }
 
     @Test func quotesGetABarAndSecondaryText() throws {
-        let text = try prose("> quoted *words*")
-        #expect(plain(text) == "▍ quoted words")
+        let rows = try rows("> quoted *words*")
+        try #require(rows.count == 1)
+        let text = rows[0].text
+        #expect(plain(text) == "quoted words")
+        #expect(rows[0].quoteBar == 0)
+        #expect(rows[0].textX == AgentMarkdown.quoteInset)
         #expect(try run("quoted ", in: text).runs.first?.foregroundColor == .secondary)
         #expect(try run("words", in: text).runs.first?.inlinePresentationIntent == .emphasized)
     }
 
-    @Test func aQuotesHardBreakLinesKeepTheBar() throws {
-        #expect(plain(try prose("> one  \n> two")) == "▍ one\n▍ two")
+    @Test func aQuotesLinesAndParagraphsAreOneRow() throws {
+        #expect(plain(try prose("> one  \n> two")) == "one\ntwo")
+        #expect(plain(try prose("> a\n>\n> b")) == "a\n\nb")
     }
 
     @Test func linksInQuotesKeepTheirColour() throws {
@@ -93,7 +135,29 @@ import Testing
     }
 
     @Test func aQuotedListKeepsItsBar() throws {
-        #expect(plain(try prose("> - a\n> - b")) == "▍ •  a\n▍ •  b")
+        let rows = try rows("> - a\n> - b")
+        #expect(rows.map(\.quoteBar) == [0, 0])
+        #expect(rows.map(\.leading) == [AgentMarkdown.quoteInset, AgentMarkdown.quoteInset])
+        #expect(rows.map(\.marker) == ["•", "•"])
+    }
+
+    /// A quote inside an item: its bar under the item's text; a quote inside a quote keeps the outer bar.
+    @Test func nestedQuotesPlaceTheirBar() throws {
+        let inItem = try rows("- item\n\n  > quoted")
+        #expect(inItem[1].quoteBar == AgentMarkdown.bulletColumn)
+        #expect(inItem[1].textX == AgentMarkdown.bulletColumn + AgentMarkdown.quoteInset)
+        let inQuote = try rows("> outer\n>\n> > inner")
+        #expect(inQuote.map(\.quoteBar) == [0, 0])
+        #expect(inQuote.map(\.leading) == [AgentMarkdown.quoteInset, 2 * AgentMarkdown.quoteInset])
+    }
+
+    @Test func aRowTakesOnlyUnmarkedTextAtItsOwnPlace() {
+        let plain = ProseRow(AttributedString("a"))
+        #expect(plain.takes(ProseRow(AttributedString("b"))))
+        #expect(!plain.takes(ProseRow(AttributedString("b"), marker: "•", markerColumn: 20)))
+        #expect(!ProseRow(AttributedString("a"), marker: "•", markerColumn: 20).takes(plain))
+        #expect(!plain.takes(ProseRow(AttributedString("b"), leading: 20)))
+        #expect(!plain.takes(ProseRow(AttributedString("b"), quoteBar: 0)))
     }
 
     @Test func htmlBlocksShowAsText() throws {
@@ -102,9 +166,9 @@ import Testing
 
     @Test func fencedCodeIsItsOwnBlockWithoutTheTrailingNewline() {
         #expect(blocks("Before\n\n```swift\nlet a = 1\n```\n\nAfter") == [
-            .prose(AttributedString("Before")),
+            plainBlock("Before"),
             .code("let a = 1", language: "swift"),
-            .prose(AttributedString("After")),
+            plainBlock("After"),
         ])
         #expect(blocks("```\nplain\n```") == [.code("plain", language: nil)])
     }
@@ -114,7 +178,7 @@ import Testing
     }
 
     @Test func rulesSplitProse() {
-        #expect(blocks("a\n\n---\n\nb") == [.prose(AttributedString("a")), .rule, .prose(AttributedString("b"))])
+        #expect(blocks("a\n\n---\n\nb") == [plainBlock("a"), .rule, plainBlock("b")])
     }
 
     @Test func tablesAreTheirOwnBlock() throws {
@@ -134,8 +198,7 @@ import Testing
         #expect(table.header.map(\.plainText) == ["Category", "Tokens"])
         #expect(table.rows.map { $0.map(\.plainText) } == [["System prompt", "3.1k"], ["Bash tool", "12"]])
         #expect(table.alignments == [.leading, .trailing])
-        guard case .prose(let after) = blocks[2] else { Issue.record("not prose"); return }
-        #expect(plain(after) == "Free space: 140k")
+        #expect(blocks[2] == plainBlock("Free space: 140k"))
     }
 
     @Test func tableCellsKeepInlineStylingWithCodeAsAnIntent() throws {
@@ -232,17 +295,14 @@ import Testing
     @Test func aParagraphThatIsOnlyAFileImageIsAnImageBlock() {
         let text = "Look:\n\n![shot](percolator-file:/tmp/a%20b.png)\n\nDone"
         #expect(blocks(text, imageScheme: TranscriptFileLinks.scheme) == [
-            .prose(AttributedString("Look:")),
+            plainBlock("Look:"),
             .image(path: "/tmp/a b.png", caption: "shot"),
-            .prose(AttributedString("Done")),
+            plainBlock("Done"),
         ])
     }
 
     @Test func aFileImageIsProseWithoutTheScheme() throws {
-        let blocks = blocks("![shot](percolator-file:a.png)")
-        try #require(blocks.count == 1)
-        guard case .prose(let prose) = blocks[0] else { Issue.record("not prose"); return }
-        #expect(plain(prose) == "shot")
+        #expect(plain(try prose("![shot](percolator-file:a.png)")) == "shot")
     }
 
     @Test func otherImagesStayProse() throws {
@@ -263,26 +323,30 @@ import Testing
     @Test func aFileImageWithinTextSplitsTheParagraph() throws {
         let blocks = blocks("Intro\n\nSee ![shot](percolator-file:a.png) for *details*", imageScheme: TranscriptFileLinks.scheme)
         try #require(blocks.count == 3)
-        guard case .prose(let before) = blocks[0], case .prose(let after) = blocks[2] else { Issue.record("\(blocks)"); return }
-        #expect(plain(before) == "Intro\n\nSee")
+        guard case .prose(let before) = blocks[0], case .prose(let after) = blocks[2], after.count == 1 else {
+            Issue.record("\(blocks)"); return
+        }
+        #expect(before.map { plain($0.text) } == ["Intro\n\nSee"])
         #expect(blocks[1] == .image(path: "a.png", caption: "shot"))
-        #expect(plain(after) == "for details")
-        #expect(try run("details", in: after).runs.first?.inlinePresentationIntent == .emphasized)
+        let afterText = after[0].text
+        #expect(plain(afterText) == "for details")
+        #expect(try run("details", in: afterText).runs.first?.inlinePresentationIntent == .emphasized)
     }
 
     @Test func codeNextToAFileImageKeepsItsPadding() throws {
         let blocks = blocks("![shot](percolator-file:a.png) `code`", imageScheme: TranscriptFileLinks.scheme)
         try #require(blocks.count == 2)
         guard case .prose(let after) = blocks[1] else { Issue.record("\(blocks)"); return }
-        #expect(plain(after) == "\u{2009}code\u{2009}")
+        #expect(after.map { plain($0.text) } == ["\u{2009}code\u{2009}"])
     }
 
     @Test func aQuotedFileImageKeepsTheQuoteAroundIt() throws {
         let blocks = blocks("> look ![shot](percolator-file:a.png) here", imageScheme: TranscriptFileLinks.scheme)
         try #require(blocks.count == 3)
         guard case .prose(let before) = blocks[0], case .prose(let after) = blocks[2] else { Issue.record("\(blocks)"); return }
-        #expect(plain(before) == "▍ look")
-        #expect(plain(after) == "▍ here")
+        #expect(before.map { plain($0.text) } == ["look"])
+        #expect(after.map { plain($0.text) } == ["here"])
+        #expect((before + after).allSatisfy { $0.quoteBar == 0 })
     }
 
     // MARK: Prose Text
@@ -361,7 +425,7 @@ import Testing
     /// One interpolated `Text` of a few hundred parts collapsed to an empty line (a 100-item list rendered 14 pt high).
     @Test(arguments: [10, 100, 400])
     func aLongProseRunLaysOutWhole(items: Int) throws {
-        let text = (0..<items).map { "- `item-\($0)` **plugin** \($0 * 37)" }.joined(separator: "\n")
+        let text = (0..<items).map { "`item-\($0)` **plugin** \($0 * 37)" }.joined(separator: "  \n")
         let prose = try prose(text)
         #expect(AgentMarkdown.parts(of: prose).count >= items * 2)
         let expected = height(SwiftUI.Text(prose).lineSpacing(AgentMarkdown.lineSpacing).fixedSize(horizontal: false, vertical: true))
@@ -389,10 +453,10 @@ import Testing
     }
 
     private func prose(_ text: String) throws -> AttributedString {
-        guard case .prose(let prose) = try #require(AgentMarkdown.parse(text, imageScheme: nil).first) else {
+        guard case .prose(let rows) = try #require(AgentMarkdown.parse(text, imageScheme: nil).first), rows.count == 1 else {
             throw CancellationError()
         }
-        return prose
+        return rows[0].text
     }
 
     @Test func aChipIsDrawnBehindInlineCode() throws {
@@ -450,6 +514,10 @@ import Testing
         "> quoted\n> more\n\nafter",
         "Intro:\n- a\n- b\n# Title\nText",
         "Wrapped source\nlines of one\nparagraph.\n\n- loose\n\n- list\n\n  later paragraph\n\nAfter.",
+        "> a quote\n>\n> - quoted item\n\n- item\n\n  > quote in an item\n\n10. ten\n11. eleven",
+        // Indented items wrap at a narrower width than the estimate assumes: they only grow taller.
+        "- " + String(repeating: "Wrapped Item, Mixed WORDS 42; ", count: 14) + "\n  - " + String(repeating: "Nested Item OK ", count: 20)
+            + "\n\nAfter.",
     ]
 
     @Test func theEstimateIsNoTallerThanTheRenderedText() {
@@ -467,5 +535,125 @@ import Testing
         let estimate = RowHeightEstimator.markdown(text, width: 700)
         let height = rendered(text, width: 700)
         #expect(estimate <= height, "estimate \(estimate) > rendered \(height) for \(text.prefix(30).debugDescription)")
+    }
+}
+
+/// Wrapped list items and quote lines start under their text, not at the left edge (#555).
+@Suite(.timeLimit(.minutes(1))) @MainActor struct ProseRowsTests {
+    nonisolated private static let words = String(repeating: "wrapping words ", count: 12)
+
+    /// For each pixel row of `view` drawn at scale 1, the leftmost covered x at or past `from` (nil: none).
+    private func leftEdges(_ view: some View, from: Int) throws -> [Int?] {
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .light))
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        try #require(drawn)
+        // Row 0 of the buffer is the image's top.
+        return (0..<height).map { y in (from..<width).first { pixels[(y * width + $0) * 4 + 3] > 0 } }
+    }
+
+    private func lastRow(_ text: String) throws -> ProseRow {
+        guard case .prose(let rows)? = AgentMarkdown.parse(text, imageScheme: nil).last, let row = rows.last else {
+            throw CancellationError()
+        }
+        return row
+    }
+
+    @Test(arguments: [
+        "- " + words,
+        "1. " + words,
+        "- [ ] " + words,
+        "- parent\n  - " + words,
+        "> " + words,
+        "> - " + words,
+    ])
+    func wrappedLinesStartUnderTheText(text: String) throws {
+        let row = try lastRow(text)
+        let textX = Int(row.textX)
+        // Past the quote bar, if any.
+        let from = row.quoteBar.map { Int($0 + AgentMarkdown.quoteBarWidth) + 1 } ?? 0
+        let edges = try leftEdges(ProseRows(rows: [row]).frame(width: 260).fixedSize(horizontal: false, vertical: true), from: from)
+        let firstLine = 18
+        try #require(edges.count > firstLine * 2, "the row did not wrap: \(edges.count) pt high")
+        let later = edges.dropFirst(firstLine + 4).compactMap { $0 }
+        try #require(!later.isEmpty)
+        #expect(later.min()! >= textX - 1, "wrapped line at x \(later.min()!), text at \(textX)")
+        let first = edges.prefix(firstLine).compactMap { $0 }
+        if row.marker != nil {
+            #expect(first.min()! < textX - Int(AgentMarkdown.markerGap) + 1, "no marker left of the text: \(first.min()!)")
+        } else {
+            #expect(first.min()! >= textX - 1)
+        }
+    }
+
+    /// Topmost covered y within columns `xs` of `view` (scale 1).
+    private func top(_ view: some View, columns xs: Range<Int>) throws -> Int? {
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .light))
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        _ = pixels.withUnsafeMutableBytes { buffer in
+            CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return (0..<height).first { y in xs.contains { $0 < width && pixels[(y * width + $0) * 4 + 3] > 0 } }
+    }
+
+    /// The marker sits on its item's first line: the digit "1" as marker and as text starts at the same height.
+    @Test func theMarkerSharesItsTextsBaseline() throws {
+        let row = try lastRow("1. 1.5 same")
+        let view = ProseRows(rows: [row]).frame(width: 260).fixedSize(horizontal: false, vertical: true)
+        let column = Int(row.markerColumn)
+        let marker = try #require(try top(view, columns: 0..<column))
+        let text = try #require(try top(view, columns: column..<(column + 12)))
+        #expect(abs(marker - text) <= 1, "marker top \(marker), text top \(text)")
+    }
+
+    /// Widths are designed at the platform's body size and scale with it (Dynamic Type, iOS's 17 pt body), so a
+    /// marker never outgrows its column.
+    @Test func rowWidthsScaleWithTheBodySize() {
+        #expect(ProseRows.scale(bodySize: AgentMarkdown.designBodySize) == 1)
+        #expect(ProseRows.scale(bodySize: AgentMarkdown.designBodySize * 2) == 2)
+        #expect(ProseRows.scale(bodySize: 1) == 1, "never narrower than designed")
+    }
+
+    /// A list of hundreds of items is hundreds of rows, each laid out (a single `Text` of that many parts once laid
+    /// out as one empty line).
+    @Test func aLongListLaysOutEveryItem() throws {
+        let rows = try #require({ () -> [ProseRow]? in
+            guard case .prose(let rows)? = AgentMarkdown.parse((0..<400).map { "- `item-\($0)` **plugin**" }.joined(separator: "\n"),
+                                                             imageScheme: nil).first else { return nil }
+            return rows
+        }())
+        #expect(rows.count == 400)
+        let host = NSHostingView(rootView: ProseRows(rows: rows).frame(width: 700))
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.height >= 400 * (16 + AgentMarkdown.rowSpacing) - AgentMarkdown.rowSpacing)
+    }
+
+    @Test func aRowsSpaceAboveIsAGapOrLineSpacing() {
+        let rows = [ProseRow(AttributedString("a")), ProseRow(AttributedString("b"), marker: "•", markerColumn: 20, gap: true),
+                    ProseRow(AttributedString("c"), marker: "•", markerColumn: 20)]
+        #expect(rows.indices.map { ProseRows.space(above: $0, in: rows) } == [0, AgentMarkdown.rowGap, AgentMarkdown.rowSpacing])
+    }
+
+    /// Rows of one quote draw one unbroken bar: it covers the space above a row whose row above has the same bar.
+    @Test func theQuoteBarSpansTheSpaceBetweenItsRows() {
+        let rows = [ProseRow(AttributedString("a")), ProseRow(AttributedString("q"), leading: 12, quoteBar: 0, gap: true),
+                    ProseRow(AttributedString("r"), leading: 12, marker: "•", markerColumn: 20, quoteBar: 0, gap: true),
+                    ProseRow(AttributedString("s"), leading: 32, quoteBar: 20, gap: true)]
+        #expect(rows.indices.map { ProseRows.barJoinsAbove($0, in: rows) } == [false, false, true, false])
     }
 }

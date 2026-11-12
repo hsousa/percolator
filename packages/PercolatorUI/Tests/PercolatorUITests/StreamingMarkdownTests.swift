@@ -109,7 +109,7 @@ import Testing
 
     @Test func halfWrittenSpansRenderAsTheyAreHeading() throws {
         let blocks = AgentMarkdown.parse(MarkdownTail.close("Say **hi and `x"), imageScheme: nil)
-        guard case .prose(let prose)? = blocks.first, blocks.count == 1 else { throw Failure("\(blocks)") }
+        guard case .prose(let rows)? = blocks.first, blocks.count == 1, let prose = rows.first?.text else { throw Failure("\(blocks)") }
         #expect(String(prose.characters) == "Say hi and \u{2009}x\u{2009}")
         let hi = try #require(prose.range(of: "hi"))
         #expect(prose[hi].inlinePresentationIntent == .stronglyEmphasized)
@@ -144,6 +144,8 @@ import Testing
         "<!--\nnote\n\nhidden text\n-->\n\nAfter",
         "<pre>\nkept\n\nas is\n</pre>\n\nAfter **all**",
         "- item\n\n      ```\n      code\n\n      more\n      ```\n\nEnd",
+        "> quoted\n> more\n\n> again\n\nAfter **x**\n\n- a\n  - b\n\n  later\n\n  > in item\n\nEnd",
+        "1. one\n2. two\n\n   under two\n\nPara\n\n> - quoted item\n\nLast",
     ]
 
     @Test(arguments: corpus)

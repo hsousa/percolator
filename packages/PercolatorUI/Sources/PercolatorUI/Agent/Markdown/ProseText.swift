@@ -134,6 +134,76 @@ struct LinkHover {
     }
 }
 
+/// A prose block (ADR 0010): each row one `ProseText` at its indent, so its wrapped lines start under its text; a list
+/// marker in a fixed column beside it; a quote bar at its left. Fixed widths only: nothing reads text layout (ADR 0009).
+struct ProseRows: View {
+    let rows: [ProseRow]
+
+    /// Space above row `index`: none on the first, a block gap, or line spacing (the next list item).
+    static func space(above index: Int, in rows: [ProseRow]) -> Double {
+        index == 0 ? 0 : rows[index].gap ? AgentMarkdown.rowGap : AgentMarkdown.rowSpacing
+    }
+
+    /// The body text size, following Dynamic Type; row widths scale by `scale(bodySize:)`.
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .body) private var bodySize = 13.0
+    #else
+    @ScaledMetric(relativeTo: .body) private var bodySize = 17.0
+    #endif
+
+    /// How much wider than designed (`AgentMarkdown.designBodySize`) row insets and marker columns draw, so a marker
+    /// fits its column at any body size; never narrower.
+    static func scale(bodySize: Double) -> Double { max(bodySize / AgentMarkdown.designBodySize, 1) }
+
+    /// Row `index` has the same quote bar as the row above: its bar also covers the space between them.
+    static func barJoinsAbove(_ index: Int, in rows: [ProseRow]) -> Bool {
+        index > 0 && rows[index].quoteBar != nil && rows[index - 1].quoteBar == rows[index].quoteBar
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows.indices, id: \.self) { index in
+                ProseRowView(row: rows[index], scale: Self.scale(bodySize: bodySize), space: Self.space(above: index, in: rows),
+                             barJoinsAbove: Self.barJoinsAbove(index, in: rows))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ProseRowView: View {
+    let row: ProseRow
+    let scale: Double
+    let space: Double
+    let barJoinsAbove: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            if let marker = row.marker {
+                // Never truncated: a marker wider than its column overflows into the space before it.
+                SwiftUI.Text(verbatim: marker)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .frame(width: (row.markerColumn - AgentMarkdown.markerGap) * scale, alignment: .trailing)
+                    .padding(.trailing, AgentMarkdown.markerGap * scale)
+            }
+            ProseText(prose: row.text)
+        }
+        .padding(.leading, row.leading * scale)
+        .padding(.top, space)
+        .overlay(alignment: .topLeading) {
+            if let bar = row.quoteBar {
+                Rectangle()
+                    .fill(.secondary.opacity(0.5))
+                    .frame(width: AgentMarkdown.quoteBarWidth)
+                    .padding(.top, barJoinsAbove ? 0 : space)
+                    .padding(.leading, bar * scale)
+            }
+        }
+    }
+}
+
 /// A prose run's `Text` with its chips and, on macOS, the pointing hand over its links.
 struct ProseText: View {
     let prose: AttributedString

@@ -3,16 +3,51 @@ import Markdown
 import Synchronization
 import SwiftUI
 
-/// One top-level piece of an agent message (ADR 0009). Consecutive headings, paragraphs, lists and quotes merge into
-/// one `.prose` run (one `Text`, so a selection runs across them); everything else is its own view.
+/// One top-level piece of an agent message (ADR 0009, 0010). Consecutive headings, paragraphs, lists and quotes are one
+/// `.prose` block of rows; everything else is its own view.
 enum AgentMarkdownBlock: Equatable, Sendable {
-    case prose(AttributedString)
+    case prose([ProseRow])
     /// A fenced or indented code block, without its trailing newline.
     case code(String, language: String?)
     case table(MarkdownTableModel)
     case rule
     /// A paragraph that is only an image in the file-image scheme (`TranscriptFileLinks.scheme`).
     case image(path: String?, caption: String?)
+}
+
+/// One row of a prose block, drawn as one `Text` (ADR 0010): a run of headings and paragraphs at one indent (a
+/// selection runs across them), or a list item's first paragraph beside its marker. Wrapped lines start under the
+/// row's text, at `textX`.
+struct ProseRow: Equatable, Sendable {
+    var text: AttributedString
+    /// Points before the marker column (list nesting, quote inset).
+    var leading = 0.0
+    /// A list item's marker (`•`, `◦`, `3.`, `☑︎`, `☐`), drawn secondary and trailing-aligned in `markerColumn`.
+    var marker: String?
+    /// Width of the marker column: the widest marker of the row's list plus a gap; 0 without a marker.
+    var markerColumn = 0.0
+    /// Where the quote bar is drawn; nil: not quoted.
+    var quoteBar: Double?
+    /// A block gap above the row (`AgentMarkdown.rowGap`); else line spacing only (between list items).
+    var gap = false
+
+    init(_ text: AttributedString, leading: Double = 0, marker: String? = nil, markerColumn: Double = 0,
+         quoteBar: Double? = nil, gap: Bool = false) {
+        self.text = text
+        self.leading = leading
+        self.marker = marker
+        self.markerColumn = markerColumn
+        self.quoteBar = quoteBar
+        self.gap = gap
+    }
+
+    /// Where the row's text, and each of its wrapped lines, starts.
+    var textX: Double { leading + markerColumn }
+
+    /// `next` continues this row's `Text`: neither has a marker and both sit at the same indent and quote.
+    func takes(_ next: ProseRow) -> Bool {
+        marker == nil && next.marker == nil && leading == next.leading && quoteBar == next.quoteBar
+    }
 }
 
 /// Marks an inline code span in a prose run (its characters include the thin-space padding).
@@ -51,16 +86,42 @@ enum AgentMarkdown {
         return AttributedString("\n") + spacer
     }()
 
-    /// Blocks of two consecutive pieces of one message, parsed apart: prose meeting prose joins into one run with a
-    /// block gap, as one parse of the whole text would build it (`StreamingMarkdown` cuts only between blocks).
+    /// Space above a row with a block gap: what the gap line (6 pt font, about 7.2 pt high) adds between two lines of
+    /// one `Text`, rounded up so rows never render shorter than `RowHeightEstimator.markdown` counts.
+    static let rowGap = 2 * lineSpacing + 8
+    /// Space above a row without one (the next list item): a `Text`'s own line spacing.
+    static let rowSpacing = lineSpacing
+
+    /// The body size row widths are designed at (macOS `.body`); `ProseRows` scales them to the actual one.
+    static let designBodySize = 13.0
+    /// Marker columns (fixed widths: nothing measures text in a cell, ADR 0009). Space between marker and text.
+    static let markerGap = 6.0
+    /// A digit or `.` of an ordered marker (monospaced digits at body size).
+    static let markerCharWidth = 8.0
+    static let bulletColumn = 20.0
+    static let taskColumn = 22.0
+    /// Quote bar width, and the bar plus the space after it before the quoted text.
+    static let quoteBarWidth = 3.0
+    static let quoteInset = 12.0
+
+    /// Blocks of two consecutive pieces of one message, parsed apart, as one parse of the whole text would build them
+    /// (`StreamingMarkdown` cuts only between blocks): prose meeting prose is one block; its two rows at the cut join
+    /// into one `Text` with a block gap when the first takes the second, else the second row keeps a gap above.
     static func joined(_ head: [AgentMarkdownBlock], _ tail: [AgentMarkdownBlock]) -> [AgentMarkdownBlock] {
-        guard case .prose(let last)? = head.last, case .prose(let first)? = tail.first else { return head + tail }
-        return head.dropLast() + [.prose(last + blockGap + first)] + tail.dropFirst()
+        guard case .prose(var rows)? = head.last, case .prose(var next)? = tail.first,
+              let last = rows.last, let first = next.first else { return head + tail }
+        if last.takes(first) {
+            rows[rows.count - 1].text = last.text + blockGap + first.text
+            next.removeFirst()
+        } else {
+            next[0].gap = true
+        }
+        return head.dropLast() + [.prose(rows + next)] + tail.dropFirst()
     }
 
     static func parse(_ text: String, imageScheme: String?) -> [AgentMarkdownBlock] {
         var builder = Builder(imageScheme: imageScheme)
-        for child in Document(parsing: text).children { builder.block(child, depth: 0, quote: false) }
+        for child in Document(parsing: text).children { builder.block(child, depth: 0, at: Place()) }
         builder.flush()
         return builder.out
     }
@@ -102,42 +163,71 @@ enum AgentMarkdown {
         }
     }
 
+    /// Where a block's rows sit: their indent and quote bar.
+    private struct Place {
+        var leading = 0.0
+        var quoteBar: Double?
+
+        /// Inside a quote: one bar, where the outermost quote starts; the text inset past it.
+        var quoted: Place { Place(leading: leading + AgentMarkdown.quoteInset, quoteBar: quoteBar ?? leading) }
+
+        /// A list item's later children: under the item's text.
+        func nested(_ column: Double) -> Place { Place(leading: leading + column, quoteBar: quoteBar) }
+    }
+
     private struct Builder {
         let imageScheme: String?
         var out: [AgentMarkdownBlock] = []
-        var prose = AttributedString()
+        var rows: [ProseRow] = []
 
         mutating func flush() {
-            if !prose.characters.isEmpty { out.append(.prose(prose)) }
-            prose = AttributedString()
+            if !rows.isEmpty { out.append(.prose(rows)) }
+            rows = []
         }
 
-        /// Ends the current prose line before the next block: with a small gap line between blocks, without one
-        /// between list items.
-        mutating func separate(gap: Bool = true) {
-            guard !prose.characters.isEmpty else { return }
-            prose += gap ? AgentMarkdown.blockGap : AttributedString("\n")
+        /// Adds prose at `place`: onto the last row's `Text` when that row takes it (a block gap between), else as a
+        /// new row, with a block gap above unless `gap` is false (list items after the first). Quoted text is
+        /// secondary except on links.
+        mutating func add(_ text: AttributedString, at place: Place, marker: String? = nil, column: Double = 0, gap: Bool = true) {
+            var body = text
+            if place.quoteBar != nil {
+                for (link, range) in body.runs[AttributeScopes.FoundationAttributes.LinkAttribute.self] where link == nil {
+                    body[range].foregroundColor = .secondary
+                }
+            }
+            let row = ProseRow(body, leading: place.leading, marker: marker, markerColumn: column, quoteBar: place.quoteBar,
+                               gap: gap && !rows.isEmpty)
+            if let last = rows.last, last.takes(row) {
+                rows[rows.count - 1].text += AgentMarkdown.blockGap + body
+            } else {
+                rows.append(row)
+            }
         }
 
-        mutating func block(_ markup: any Markup, depth: Int, quote: Bool) {
+        mutating func block(_ markup: any Markup, depth: Int, at place: Place) {
             switch markup {
             case let heading as Heading:
-                separate()
                 var line = inline(heading.children)
                 line[HeadingKey.self] = heading.level
-                prose += quoted(line, quote)
+                add(line, at: place)
             case let paragraph as Paragraph:
-                self.paragraph(paragraph, quote: quote)
+                self.paragraph(paragraph, at: place)
             case let list as UnorderedList:
-                for (index, element) in list.listItems.enumerated() {
-                    item(element, marker: nil, index: index, depth: depth, quote: quote)
+                let items = Array(list.listItems)
+                let column = Self.column(items, digits: nil)
+                for (index, element) in items.enumerated() {
+                    item(element, marker: depth.isMultiple(of: 2) ? "•" : "◦", column: column, gap: index == 0 && depth == 0,
+                         depth: depth, at: place)
                 }
             case let list as OrderedList:
-                for (index, element) in list.listItems.enumerated() {
-                    item(element, marker: "\(Int(list.startIndex) + index). ", index: index, depth: depth, quote: quote)
+                let items = Array(list.listItems)
+                let start = Int(list.startIndex)
+                let column = Self.column(items, digits: "\(start + max(items.count - 1, 0)).".count)
+                for (index, element) in items.enumerated() {
+                    item(element, marker: "\(start + index).", column: column, gap: index == 0 && depth == 0, depth: depth, at: place)
                 }
             case let blockQuote as BlockQuote:
-                for child in blockQuote.children { block(child, depth: depth, quote: true) }
+                for child in blockQuote.children { block(child, depth: depth, at: place.quoted) }
             case let code as CodeBlock:
                 flush()
                 out.append(.code(code.code.hasSuffix("\n") ? String(code.code.dropLast()) : code.code, language: code.language))
@@ -148,43 +238,47 @@ enum AgentMarkdown {
                 flush()
                 out.append(.rule)
             case let html as HTMLBlock:
-                separate()
                 let raw = html.rawHTML.hasSuffix("\n") ? String(html.rawHTML.dropLast()) : html.rawHTML
-                prose += quoted(AttributedString(raw), quote)
+                add(AttributedString(raw), at: place)
             default:
-                for child in markup.children { block(child, depth: depth, quote: quote) }
+                for child in markup.children { block(child, depth: depth, at: place) }
             }
         }
 
-        /// A list item: its marker and first paragraph on one line, later children as blocks one level deeper.
-        /// `marker` nil = a bullet (alternating by depth); a task item's checkbox replaces either.
-        mutating func item(_ item: ListItem, marker: String?, index: Int, depth: Int, quote: Bool) {
-            separate(gap: index == 0 && depth == 0)
-            var lead = String(repeating: "    ", count: depth)
-            switch item.checkbox {
-            case .checked?: lead += "☑︎ "
-            case .unchecked?: lead += "☐ "
-            case nil: lead += marker ?? (depth.isMultiple(of: 2) ? "•  " : "◦  ")
+        /// A list's marker column: its widest ordered marker (`digits` characters) or a bullet, a checkbox if any item
+        /// has one.
+        static func column(_ items: [ListItem], digits: Int?) -> Double {
+            var width = digits.map { max(Double($0) * AgentMarkdown.markerCharWidth + AgentMarkdown.markerGap, AgentMarkdown.bulletColumn) }
+                ?? AgentMarkdown.bulletColumn
+            if items.contains(where: { $0.checkbox != nil }) { width = max(width, AgentMarkdown.taskColumn) }
+            return width
+        }
+
+        /// A list item: its marker and first paragraph as one row, later children as blocks under its text, one level
+        /// deeper. A task item's checkbox replaces the marker.
+        mutating func item(_ item: ListItem, marker: String, column: Double, gap: Bool, depth: Int, at place: Place) {
+            let shown = switch item.checkbox {
+            case .checked?: "☑︎"
+            case .unchecked?: "☐"
+            case nil: marker
             }
-            var leadText = AttributedString(lead)
-            leadText.foregroundColor = .secondary
             var children = Array(item.children)
-            var line = leadText
+            var line = AttributedString()
             if let paragraph = children.first as? Paragraph {
-                line += inline(paragraph.children)
+                line = inline(paragraph.children)
                 children.removeFirst()
             }
-            prose += quoted(line, quote)
-            for child in children { block(child, depth: depth + 1, quote: quote) }
+            add(line, at: place, marker: shown, column: column, gap: gap)
+            for child in children { block(child, depth: depth + 1, at: place.nested(column)) }
         }
 
         /// A paragraph; each file image in it is an `.image` block, the text around it prose (cmark makes consecutive
         /// image lines one paragraph).
-        mutating func paragraph(_ paragraph: Paragraph, quote: Bool) {
+        mutating func paragraph(_ paragraph: Paragraph, at place: Place) {
             var segment = AttributedString()
             for child in paragraph.children {
                 if let image = fileImage(child) {
-                    addSegment(segment, quote: quote)
+                    addSegment(segment, at: place)
                     segment = AttributedString()
                     flush()
                     out.append(image)
@@ -192,34 +286,16 @@ enum AgentMarkdown {
                     AgentMarkdown.appendInline(child, codeSpans: .chip, to: &segment)
                 }
             }
-            addSegment(segment, quote: quote)
+            addSegment(segment, at: place)
         }
 
         /// Text of a paragraph up to or after a file image, without the spaces and breaks next to the image.
-        private mutating func addSegment(_ segment: AttributedString, quote: Bool) {
+        private mutating func addSegment(_ segment: AttributedString, at place: Place) {
             // A code span's thin-space padding is part of its chip, not space to trim.
             func kept(_ character: Character) -> Bool { !character.isWhitespace || String(character) == AgentMarkdown.thinSpace }
             let chars = segment.characters
             guard let first = chars.firstIndex(where: kept), let last = chars.lastIndex(where: kept) else { return }
-            separate()
-            prose += quoted(AttributedString(segment[first ... last]), quote)
-        }
-
-        /// Quoted text: a bar at the start of each of its lines, secondary colour except on links.
-        func quoted(_ text: AttributedString, _ quote: Bool) -> AttributedString {
-            guard quote else { return text }
-            var bar = AttributedString("▍ ")
-            bar.foregroundColor = .secondary.opacity(0.5)
-            var body = text
-            for (link, range) in body.runs[AttributeScopes.FoundationAttributes.LinkAttribute.self] where link == nil {
-                body[range].foregroundColor = .secondary
-            }
-            let breaks = body.characters.indices.filter { body.characters[$0] == "\n" }
-            for index in breaks.reversed() {
-                let next = body.characters.index(after: index)
-                if next < body.endIndex { body.insert(bar, at: next) }
-            }
-            return bar + body
+            add(AttributedString(segment[first ... last]), at: place)
         }
 
         func fileImage(_ markup: any Markup) -> AgentMarkdownBlock? {

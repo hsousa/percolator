@@ -13,3 +13,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0007](0007-threat-model.md) Threat model and accepted residuals (#486)
 - [0008](0008-person-ticket-accept-time-binding.md) Person tickets bind to the accept-time peer; exec before accept is a residual (#515)
 - [0009](0009-own-markdown-renderer.md) Render agent Markdown ourselves on SwiftUI Text (#376)
+- [0010](0010-prose-rows-for-lists-and-quotes.md) Lists and quotes are rows, each its own Text (#555)

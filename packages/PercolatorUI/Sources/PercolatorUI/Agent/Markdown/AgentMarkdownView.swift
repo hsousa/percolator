@@ -27,7 +27,7 @@ struct AgentMarkdownBlocks: View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             ForEach(blocks.indices, id: \.self) { index in
                 switch blocks[index] {
-                case .prose(let prose): ProseText(prose: prose)
+                case .prose(let rows): ProseRows(rows: rows)
                 case .code(let code, let language):
                     HighlightedCodeBlock(highlighter: HighlightedText.highlighter, code: code, language: language)
                 case .table(let table): MarkdownTableView(table: table)

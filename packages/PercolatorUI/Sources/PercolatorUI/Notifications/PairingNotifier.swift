@@ -2,7 +2,8 @@ import PercolatorProtocol
 
 /// Posts a notification when a device asks to pair with this Mac and the person can't see its prompt (the app is in
 /// the background, or no window can show it: `PairingPromptState.needsNotification`), once per pairing, and removes
-/// it once that pairing is resolved (approved, denied or expired, here or elsewhere) or replaced.
+/// it once that pairing is resolved (approved, denied or expired, here or elsewhere) or replaced. A `quiet` pairing (the
+/// daemon's hourly allowance is spent, #524) is never notified: its prompt still shows in a window.
 @MainActor
 public final class PairingNotifier {
     private var center: any NotificationPosting
@@ -24,7 +25,7 @@ public final class PairingNotifier {
             self.delivered = nil
             await center.removePairing(id: delivered)
         }
-        guard let pending, notify, posted.insert(pending.id).inserted else { return }
+        guard let pending, notify, pending.quiet != true, posted.insert(pending.id).inserted else { return }
         delivered = pending.id
         await center.postPairing(PairingNotificationContent.make(from: pending))
     }

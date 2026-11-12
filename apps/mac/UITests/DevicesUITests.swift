@@ -121,4 +121,24 @@ final class DevicesUITests: PercolatorUITestCase {
         let devices = try await daemon.pairedDevices()
         XCTAssertTrue(devices.isEmpty)
     }
+
+    /// #524: someone typing presses Return as the prompt pops up: once armed, Return denies, never approves.
+    func testPairingPromptReturnDenies() async throws {
+        launchApp()
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+
+        let device = daemon.requestPairing(deviceName: Self.deviceName)
+        defer { device.cancel() }
+        _ = try await armedPromptButton("pairing-deny", for: device)
+        app.typeKey(.return, modifierFlags: [])
+        do {
+            _ = try await device.link()
+            XCTFail("Return paired the device")
+        } catch let error as RemoteTrustError {
+            XCTAssertEqual(error, .pairingDenied)
+        }
+        XCTAssertTrue(element("pairing-prompt-code").waitForNonExistence(timeout: 10))
+        let devices = try await daemon.pairedDevices()
+        XCTAssertTrue(devices.isEmpty)
+    }
 }

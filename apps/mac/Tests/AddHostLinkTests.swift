@@ -135,6 +135,26 @@ import Testing
         #expect(host.invitations == 0)
     }
 
+    /// #524: a link that arrived by URL (anyone can send one) is never connected by a stray Return; a link the person
+    /// pasted or edited, or an address, keeps Return = Connect.
+    @Test func connectIsTheDefaultButtonExceptForAnUneditedOpenedLink() throws {
+        let model = AddHostModel()
+        #expect(model.connectIsDefault)
+        model.open(invitation: try Self.text())
+        #expect(!model.connectIsDefault)
+        model.mode = .address
+        #expect(model.connectIsDefault)
+        model.mode = .link
+        #expect(!model.connectIsDefault)
+        model.linkText = try Self.text(Self.link(token: Data(repeating: 0x08, count: InvitationProofs.tokenLength), hostName: "Mini"))
+        #expect(model.connectIsDefault)
+
+        let pasted = AddHostModel()
+        pasted.mode = .link
+        pasted.linkText = try Self.text()
+        #expect(pasted.connectIsDefault)
+    }
+
     @Test func anOpenedLinkIsIgnoredWhileConnecting() throws {
         let hosts = Self.hosts(FakeHost(.unreachable))
         let text = try Self.text()

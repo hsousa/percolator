@@ -220,7 +220,8 @@ extension DaemonServer {
             // An invited one proved the invitation's PSK, so it isn't a guess.
             let guessAllowed = if secure.invitationID != nil { true } else { await remote.limiter.admitUnknownKey() }
             guard guessAllowed, let (paired, hello) = await pendingPairing(
-                gated, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, remote: remote, gate: gate, deadline: deadline
+                gated, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, source: ticket.source, remote: remote,
+                gate: gate, deadline: deadline
             ) else {
                 secure.cancel()
                 return
@@ -280,10 +281,11 @@ extension DaemonServer {
     /// pending slot: paired, it is returned like an approved device's hello (a
     /// normal welcome follows); refused (`invitationInvalid`/`Expired`/`Used`, or the store failing), it is answered with
     /// the failure and the connection closes. A hello without one is refused with `notPaired` and closed when
-    /// `remote.invitationOnly`, and asks for a pairing otherwise. The hello deadline bounds all of it until pending.
+    /// `remote.invitationOnly`, and asks for a pairing otherwise (refused with `pairingPaused` while `source`, the peer's
+    /// address, cools down after a denied, expired or dropped pairing, #524). The hello deadline bounds all of it until pending.
     static func pendingPairing(
         _ connection: any FrameTransport, frames: inout AsyncThrowingStream<Frame, any Error>.AsyncIterator, key: Data,
-        hash: Data, invitationID: Data?, remote: RemoteService, gate: VersionGate, deadline: ConnectionDeadline
+        hash: Data, invitationID: Data?, source: String, remote: RemoteService, gate: VersionGate, deadline: ConnectionDeadline
     ) async -> (Device, Frame)? {
         var pending: PairingInfo?
         var outcomeTask: Task<Void, Never>?
@@ -336,9 +338,11 @@ extension DaemonServer {
                 }
                 let pairing: (info: PairingInfo, outcome: AsyncStream<PairingOutcome>)
                 do {
-                    pairing = try await remote.pairing.request(deviceName: hello.deviceName, key: key, handshakeHash: hash, kind: hello.clientKind)
+                    pairing = try await remote.pairing.request(
+                        deviceName: hello.deviceName, key: key, handshakeHash: hash, kind: hello.clientKind, source: source
+                    )
                 } catch {
-                    // Busy (or shutting down): answer, then close.
+                    // Busy, paused (or shutting down): answer, then close.
                     let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
                     try await send(.failure(failure), id: id, on: connection)
                     break reading

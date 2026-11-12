@@ -472,6 +472,9 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 87 (#488, ADR 0005): the person denied the request's `person.approval`, it expired, or the asker
         /// disconnected first.
         case personDenied
+        /// Added in 96 (#524, ADR 0007): this source's last pairing was denied, expired or dropped; it may ask again
+        /// once its cooldown ends.
+        case pairingPaused
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

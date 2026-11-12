@@ -109,4 +109,11 @@ import Testing
         #expect(ErrorMessage.text(for: ProtocolError(code: .personRequired, message: "Only the person can answer this")) == PersonVerification.refusal)
         #expect(ErrorMessage.text(for: ProtocolError(code: .personDenied, message: "")) == "That wasn't approved.")
     }
+
+    /// #524: the daemon's sentence says the same thing as the fixed text: shown once.
+    @Test func pairingPausedHasItsOwnText() {
+        let text = "This Mac paused pairing from this network for a few minutes."
+        #expect(ErrorMessage.text(for: ProtocolError(code: .pairingPaused, message: "")) == text)
+        #expect(ErrorMessage.text(for: ProtocolError(code: .pairingPaused, message: text)) == text)
+    }
 }

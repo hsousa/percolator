@@ -89,6 +89,8 @@ final class AddHostModel {
     @ObservationIgnored private var namedLink: Data?
     /// The name the link filled in (nil once none applies).
     @ObservationIgnored private var defaultedName: String?
+    /// The link text an opened URL put in place (#524): while the field still holds it, Return never connects.
+    private var openedLink: String?
 
     var phase: Phase {
         switch pairing.phase {
@@ -118,6 +120,10 @@ final class AddHostModel {
         return mode == .address || linkInput.preview != nil
     }
 
+    /// Whether Connect is the default button (Return). Not for an opened link left as it arrived: anyone can send a
+    /// `percolator://pair` URL, so connecting takes a click (#524, ADR 0007).
+    var connectIsDefault: Bool { mode != .link || openedLink != linkText }
+
     /// The registered host a valid link is for (its pinned key), if any: connecting re-invites it.
     func knownHost(hosts: HostsStore) -> HostConnection? {
         guard let preview = linkInput.preview else { return nil }
@@ -130,6 +136,7 @@ final class AddHostModel {
         guard showsForm else { return }
         mode = .link
         linkText = text
+        openedLink = text
         resetFailure()
     }
 
@@ -347,7 +354,7 @@ struct AddHostSheet: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("add-host-cancel")
                 Button("Connect") { connect() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(model.connectIsDefault ? .defaultAction : nil)
                     .disabled(!model.canConnect)
                     .accessibilityIdentifier("add-host-connect")
             }

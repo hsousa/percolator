@@ -1,0 +1,1 @@
+FIXED: Pressing Return on a "wants to pair" prompt now denies it (Approve takes a click), a network whose pairing was denied, expired or dropped can't ask again for 5 minutes, and past 3 pairing prompts in an hour Percolator stops sending notifications for them. An invitation link opened from elsewhere connects only with a click. (#524)

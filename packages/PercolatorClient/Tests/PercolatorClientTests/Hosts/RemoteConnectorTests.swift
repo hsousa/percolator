@@ -89,7 +89,7 @@ import PercolatorProtocol
         // As `DaemonStore` sees them: an `any Error` from `connect()`.
         let permanent: [any Error] = [RemoteTrustError.hostKeyMismatch(expected: "a", actual: "b"), RemoteTrustError.pairingDenied, RemoteTrustError.pairingExpired,
                                       RemoteTrustError.pairingCodeMismatch]
-        let retryable: [any Error] = [RemoteConnectError.pairingBusy, RemoteConnectError.notPaired,
+        let retryable: [any Error] = [RemoteConnectError.pairingBusy, RemoteConnectError.pairingPaused, RemoteConnectError.notPaired,
                                       RemoteConnectError.unexpectedResponse, RemoteConnectError.timedOut]
         #expect(permanent.allSatisfy { $0 is any PermanentConnectError })
         #expect(retryable.allSatisfy { !($0 is any PermanentConnectError) })
@@ -250,7 +250,7 @@ import PercolatorProtocol
 
     @Test(.timeLimit(.minutes(1)))
     func pairingBusyAndNotPairedMapToTypedErrors() async throws {
-        for (code, expected) in [(ProtocolError.Code.pairingBusy, RemoteConnectError.pairingBusy), (.notPaired, .notPaired)] {
+        for (code, expected) in [(ProtocolError.Code.pairingBusy, RemoteConnectError.pairingBusy), (.notPaired, .notPaired), (.pairingPaused, .pairingPaused)] {
             let daemon = FakeRemoteDaemon { _, _, _ in [Self.failure(code), .close] }
             await #expect(throws: expected) { _ = try await Self.connector(daemon).connect() }
             #expect(Self.allClosed(daemon))

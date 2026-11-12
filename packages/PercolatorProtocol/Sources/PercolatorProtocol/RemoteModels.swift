@@ -54,12 +54,27 @@ public struct PairingInfo: Codable, Sendable, Equatable {
     public var code: String
     public var deviceName: String?
     public var expiresAt: Date
+    /// Added in 96 (#524): too many prompts this hour, so clients show it without a notification. Nil = notify;
+    /// omitted unless set; malformed decodes nil.
+    public var quiet: Bool?
 
-    public init(id: String, code: String, deviceName: String? = nil, expiresAt: Date) {
+    public init(id: String, code: String, deviceName: String? = nil, expiresAt: Date, quiet: Bool? = nil) {
         self.id = id
         self.code = code
         self.deviceName = deviceName
         self.expiresAt = expiresAt
+        self.quiet = quiet
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, code, deviceName, expiresAt, quiet }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        code = try container.decode(String.self, forKey: .code)
+        deviceName = try container.decodeIfPresent(String.self, forKey: .deviceName)
+        expiresAt = try container.decode(Date.self, forKey: .expiresAt)
+        quiet = (try? container.decodeIfPresent(Bool.self, forKey: .quiet)) ?? nil
     }
 }
 

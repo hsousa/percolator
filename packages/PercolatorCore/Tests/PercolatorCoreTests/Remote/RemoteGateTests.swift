@@ -210,6 +210,32 @@ import Testing
         await f.finish()
     }
 
+    /// #524: after a Deny the same source (its /64) is refused with `pairingPaused` and closed, without a prompt;
+    /// another source still raises one.
+    @Test func aDeniedSourceReconnectingIsPausedAndClosed() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let (remote, _, info) = try await pending(f, source: "2001:db8:1:2::5")
+        #expect(try await local.event() == .pairingRequested(info))
+        #expect(try await local.request(.pairingDeny(id: info.id)) == .pairing(info))
+        #expect(try await local.event() == .pairingResult(PairingResult(id: info.id, outcome: .denied)))
+        #expect(try await remote.event() == .pairingResult(PairingResult(id: info.id, outcome: .denied)))
+        #expect(await remote.closes())
+
+        let (again, _, _) = try await f.remoteClient(source: "2001:db8:1:2::77")
+        guard case .failure(let error) = try await again.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios))) else {
+            Issue.record("expected pairingPaused")
+            return
+        }
+        #expect(error.code == .pairingPaused)
+        #expect(await again.closes())
+        #expect(await f.remote.pairing.pending == nil)
+
+        let (_, _, other) = try await pending(f, source: "2001:db8:9:9::5")
+        #expect(try await local.event() == .pairingRequested(other))
+        await f.finish()
+    }
+
     @Test func timeoutClosesThePendingConnectionAndLocalSeesItExpire() async throws {
         let f = try await RemoteFixture()
         let local = try await f.local()

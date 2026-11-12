@@ -96,6 +96,8 @@
 ///     (#547)
 /// 95: Welcome.unverified (optional, true only for a local connection the person gate counts as an unverified caller)
 ///     (#561)
+/// 96: PairingInfo.quiet (optional: show without a notification), error code `pairingPaused` (a source cooling down
+///     after a denied, expired or dropped pairing) (#524, ADR 0007)
 public enum ProtocolVersion {
-    public static let current = 95
+    public static let current = 96
 }

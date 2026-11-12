@@ -80,11 +80,11 @@ struct PairingPromptState: Equatable, Sendable {
 }
 
 /// One pairing request's prompt: approve or deny it on This Mac's daemon. A failure stays on the sheet (never an
-/// alert, never swallowed); the sheet goes when the daemon's pending pairing does. The buttons arm `armDelay` after
-/// the sheet appears, so a Return pressed just as an unsolicited request pops up never approves it.
+/// alert, never swallowed); the sheet goes when the daemon's pending pairing does. Return = Deny, Approve takes a
+/// click (#524, like the other approval sheets), and the buttons arm `armDelay` after the sheet appears.
 @MainActor @Observable
 final class PairingPromptModel {
-    /// How long after the sheet appears Approve (the default button) and Deny wait before they work.
+    /// How long after the sheet appears Approve and Deny (the default button) wait before they work.
     static let armDelay: TimeInterval = 1
 
     let info: PairingInfo
@@ -219,10 +219,11 @@ struct PairingPromptSheet: View {
                     Spacer()
                     if model.isWorking { ProgressView().controlSize(.small) }
                     Button("Deny", role: .destructive) { Task { await model.deny() } }
+                        .keyboardShortcut(.defaultAction)
                         .disabled(!canAct)
                         .accessibilityIdentifier("pairing-deny")
+                    // Never the default: someone typing as an unsolicited request pops up would pair a device.
                     Button("Approve") { Task { await model.approve() } }
-                        .keyboardShortcut(.defaultAction)
                         .disabled(!canAct)
                         .accessibilityIdentifier("pairing-approve")
                 }

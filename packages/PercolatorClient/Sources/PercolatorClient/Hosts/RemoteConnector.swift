@@ -62,6 +62,9 @@ public enum RemoteInvitationError: PermanentConnectError, Equatable {
 public enum RemoteConnectError: Error, Equatable, Sendable {
     /// Another device is pairing with the host right now.
     case pairingBusy
+    /// The host paused pairing from this network (a denied, expired or dropped pairing, #524); the store's backoff
+    /// asks again.
+    case pairingPaused
     case notPaired
     /// The host answered hello with something that isn't a welcome, a pairing or a failure.
     case unexpectedResponse
@@ -495,7 +498,7 @@ public struct RemoteConnector: DaemonConnecting {
         }
     }
 
-    /// The host's answer to `hello`, with failures mapped: busy/not paired to `RemoteConnectError`, an invitation's
+    /// The host's answer to `hello`, with failures mapped: busy/paused/not paired to `RemoteConnectError`, an invitation's
     /// verdict to `RemoteInvitationError` (spending the token), the rest (version mismatch included) thrown as the
     /// `ProtocolError` itself.
     private func answer(to hello: Hello, on client: DaemonClient) async throws -> Response {
@@ -508,6 +511,7 @@ public struct RemoteConnector: DaemonConnecting {
             status(.versionMismatch)
             throw error
         case .pairingBusy: throw RemoteConnectError.pairingBusy
+        case .pairingPaused: throw RemoteConnectError.pairingPaused
         case .notPaired: throw RemoteConnectError.notPaired
         case .invitationExpired: throw refused(.expired, shown: .invitationExpired)
         case .invitationUsed: throw refused(.used, shown: .invitationUsed)

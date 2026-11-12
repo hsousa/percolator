@@ -18,19 +18,26 @@ public struct WorktreeService: Sendable {
         self.git = git
     }
 
+    /// Read-only git: `DiffComputer.readOnly` first (no `index.lock`, no repo-named fsmonitor or hooks, #527).
+    /// Mutating calls (`worktree add`, `branch -d`, `apply`) use `git.run` and keep the repo's config and hooks.
+    @discardableResult
+    private func read(_ arguments: [String], in directory: URL) async throws -> String {
+        try await git.run(DiffComputer.readOnly + arguments, in: directory)
+    }
+
     public func isRepository(_ directory: URL) async -> Bool {
-        let output = try? await git.run(["rev-parse", "--is-inside-work-tree"], in: directory)
+        let output = try? await read(["rev-parse", "--is-inside-work-tree"], in: directory)
         return output?.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
     }
 
     public func repositoryRoot(_ directory: URL) async throws -> URL {
-        let output = try await git.run(["rev-parse", "--show-toplevel"], in: directory)
+        let output = try await read(["rev-parse", "--show-toplevel"], in: directory)
         return URL(fileURLWithPath: output.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
     }
 
     /// `-z` (git ≥ 2.36): NUL-terminated fields, so a path or lock reason holding a newline can't split a record.
     public func list(repository: URL) async throws -> [WorktreeInfo] {
-        Self.parsePorcelain(try await git.run(["worktree", "list", "--porcelain", "-z"], in: repository))
+        Self.parsePorcelain(try await read(["worktree", "list", "--porcelain", "-z"], in: repository))
     }
 
     /// Throws `GitError` unless `name` is a plain, valid branch name (not an option, `@{-1}` shorthand, etc.).
@@ -81,7 +88,7 @@ public struct WorktreeService: Sendable {
     /// The short name of the branch checked out in `worktree`; nil when HEAD is detached.
     public func currentBranch(worktree: URL) async throws -> String? {
         do {
-            let output = try await git.run(["symbolic-ref", "--quiet", "HEAD"], in: worktree)
+            let output = try await read(["symbolic-ref", "--quiet", "HEAD"], in: worktree)
             let ref = output.trimmingCharacters(in: .whitespacesAndNewlines)
             // A HEAD outside refs/heads is not a branch; the full ref keeps a same-named tag from being confused with it.
             guard ref.hasPrefix("refs/heads/") else { return nil }
@@ -94,7 +101,7 @@ public struct WorktreeService: Sendable {
 
     /// Local branch names (`refs/heads`), sorted; empty for a repository with no commits.
     public func localBranches(repository: URL) async throws -> [String] {
-        let output = try await git.run(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], in: repository)
+        let output = try await read(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], in: repository)
         return output.split(separator: "\n").map(String.init).sorted()
     }
 
@@ -119,7 +126,7 @@ public struct WorktreeService: Sendable {
     /// True when the local branch `branch` exists (it may have been deleted outside Percolator).
     public func branchExists(repository: URL, branch: String) async throws -> Bool {
         do {
-            try await git.run(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: repository)
+            try await read(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: repository)
             return true
         } catch let error as GitError where error.status == 1 {
             return false
@@ -130,17 +137,17 @@ public struct WorktreeService: Sendable {
     /// which also accepts a branch merged into its upstream: spec deviation, so archive refuses a branch that is only
     /// merged remotely until the person updates the base branch (or force-archives).
     public func isBranchMerged(repository: URL, branch: String) async throws -> Bool {
-        let output = try await git.run(["branch", "--list", "--merged", "HEAD", "--end-of-options", branch], in: repository)
+        let output = try await read(["branch", "--list", "--merged", "HEAD", "--end-of-options", branch], in: repository)
         return !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public func hasUncommittedChanges(_ worktree: URL) async throws -> Bool {
-        !(try await git.run(["status", "--porcelain"], in: worktree)).isEmpty
+        !(try await read(["status", "--porcelain"], in: worktree)).isEmpty
     }
 
     /// The commit `worktree`'s HEAD points at (full sha).
     public func headCommit(of worktree: URL) async throws -> String {
-        try await git.run(["rev-parse", "--verify", "HEAD"], in: worktree).trimmingCharacters(in: .whitespacesAndNewlines)
+        try await read(["rev-parse", "--verify", "HEAD"], in: worktree).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Copies `source`'s uncommitted state into `destination` (a worktree at the same HEAD): the tracked diff against HEAD
@@ -155,13 +162,13 @@ public struct WorktreeService: Sendable {
         let patch = patchDirectory.appending(path: "percolator-copystate-\(UUID().uuidString).patch")
         defer { try? fileManager.removeItem(at: patch) }
         try await git.run(
-            DiffComputer.readOnly + ["diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--output=\(patch.path)"], in: source
+            DiffComputer.readOnly + ["diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--output=\(patch.path)"], in: source
         )
         let size = (try fileManager.attributesOfItem(atPath: patch.path)[.size] as? Int) ?? 0
         if size > 0 {
             try await git.run(["apply", "--whitespace=nowarn", "--", patch.path], in: destination)
         }
-        let listing = try await git.run(DiffComputer.readOnly + ["ls-files", "--others", "--exclude-standard", "-z"], in: source)
+        let listing = try await read(["ls-files", "--others", "--exclude-standard", "-z"], in: source)
         // A trailing "/" is a nested repository git won't descend into: left alone.
         for path in listing.split(separator: "\0").map(String.init) where !path.hasSuffix("/") {
             let target = destination.appending(path: path)
@@ -175,7 +182,7 @@ public struct WorktreeService: Sendable {
     /// case-sensitive even with `core.ignorecase`, and a case-insensitive volume opens a tracked case variant (#516).
     public func isTracked(_ file: URL, repository: URL) async -> Bool {
         do {
-            try await git.run(["ls-files", "--error-unmatch", "--", ":(literal,icase)\(file.path)"], in: repository)
+            try await read(["ls-files", "--error-unmatch", "--", ":(literal,icase)\(file.path)"], in: repository)
             return true
         } catch let error as GitError where error.status == 1 {
             return false

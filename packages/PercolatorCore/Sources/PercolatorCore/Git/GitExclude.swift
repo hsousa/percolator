@@ -31,13 +31,13 @@ enum GitExclude {
     }
 
     private static func excludeFile(root: URL, git: Git) async throws -> URL {
-        let path = try await git.run(["rev-parse", "--git-path", "info/exclude"], in: root).trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = try await git.run(DiffComputer.readOnly + ["rev-parse", "--git-path", "info/exclude"], in: root).trimmingCharacters(in: .whitespacesAndNewlines)
         return path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appending(path: path)
     }
 
     private static func ensure(entry: String, probe: String, root: URL, git: Git) async throws {
         do {
-            try await git.run(["check-ignore", "-q", "--", probe], in: root)
+            try await git.run(DiffComputer.readOnly + ["check-ignore", "-q", "--", probe], in: root)
             return
         } catch let error as GitError where error.status == 1 {
             // Not ignored: add the entry.

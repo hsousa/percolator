@@ -26,7 +26,12 @@ struct DiffComputer: Sendable {
     /// Global options for every git the diff runs: it only reads, so it must never take `index.lock` and make an agent's
     /// `git commit` fail. `diff` ignores `--no-optional-locks` and writes refreshed stat info back to the index unless
     /// `diff.autoRefreshIndex` is off; its numstat still leaves out files whose content didn't change.
-    static let readOnly = ["--no-optional-locks", "-c", "diff.autoRefreshIndex=false"]
+    /// It never runs code the repo's own config names (#527, ADR 0007): a folder delivered with its `.git` could point
+    /// `core.fsmonitor` (run by anything reading the index) or `core.hooksPath` at a script. Diffs add `--no-ext-diff`
+    /// and `--no-textconv`.
+    static let readOnly = [
+        "--no-optional-locks", "-c", "diff.autoRefreshIndex=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+    ]
 
     /// Runs read-only git (`readOnly` first) in `workspace`.
     func read(_ arguments: [String], in workspace: URL) async throws -> String {

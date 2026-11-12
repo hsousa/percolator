@@ -1,6 +1,6 @@
 # PercolatorSlots
 
-Library `Slots` (machine-wide build/test slot queue: store, admission, sim registry, device lease, watchdog) + executable `xcslot`. No deps. Pure logic in `Slots/` (unit-tested: `RunPlan`, `Shims`, `Admission`, `DevicePlan`, `Watchdog`, `OutputLog`); `Sources/xcslot` = I/O only.
+Library `Slots` (machine-wide build/test slot queue: store, admission, sim registry, device lease, watchdog) + executable `xcslot`. No deps. Pure logic in `Slots/` (unit-tested: `RunPlan`, `Shims`, `Admission`, `DevicePlan`, `Watchdog`, `OutputLog`, `SimEnsure`); `Sources/xcslot` = I/O only.
 
 ## Invariants (every change)
 - Store `$XCSLOT_HOME/v1` (else `~/Library/Application Support/xcslot/v1`) is shared with other worktrees, Debug/Release and non-Percolator callers: incompatible format change -> `v2/`, never rewrite v1 semantics. New ticket/claim fields optional, decode tolerant.
@@ -12,9 +12,10 @@ Library `Slots` (machine-wide build/test slot queue: store, admission, sim regis
 - Watchdog: hang report written BEFORE the kill; signal targets are pid + start time (never a recycled pid); a stalled stderr consumer never blocks the kill. `test-vm.sh` sets limits via env, never flags (older PATH `xcslot` rejects flags with 64).
 
 ## Read `docs/internals/xcslot.md` before changing
-Store layout, liveness, sweep, admission order, budgets, `HeldTicket.changes`; CLI wait/nesting/signals/child spawn/job control/PATH shims; device lease plan, order in `RunCommand`, slot/device inversion, `XCSLOT_DEVICES`; watchdog limits, `test.sh` per-lane caps, kill, hang report, last output, overdue reaping, idle activity.
+Store layout, liveness, sweep, admission order, budgets, `HeldTicket.changes`; CLI wait/nesting/signals/child spawn/job control/PATH shims, `sim ensure` rules; device lease plan, order in `RunCommand`, slot/device inversion, `XCSLOT_DEVICES`; watchdog limits, `test.sh` per-lane caps, kill, hang report, last output, overdue reaping, idle activity.
 
 ## Tests
 - `CLITests` (`.serialized`): `XcslotBinary` finds the built binary next to the `.xctest` via `dladdr`. Terminal tests run under `script -q /dev/null`, status via file. `CLISandbox` uses `realpath` (not `resolvingSymlinksInPath`: `/private/var` -> `/var`), own `XCSLOT_HOME`/`XCSLOT_BUDGET`, blockers released by `go-<name>`/`go-all` files.
 - `WatchdogCLITests`: sandbox per test, short intervals, fake `XCSLOT_SAMPLE`, perl children set `$SIG{TERM}` first. Ctrl-Z `suspend`/`resume` hooks untested (`script` hangs on a stopped job).
+- Never real `simctl`: `SimEnsureTests` over fixture `simctl list -j`; `SimEnsureCLITests` = one fake `XCSLOT_XCRUN` script per test process, behaviour from `FAKE_SIM_DIR` files.
 - `DeviceLeaseCLITests`: fake `xcodebuild` = symlink to `/bin/sh` run as `xcodebuild -c '<script>' test -destination id=X`. In-process lock tests: "released" is `eventually` (a child forked by a parallel CLI test holds our fds until its exec).

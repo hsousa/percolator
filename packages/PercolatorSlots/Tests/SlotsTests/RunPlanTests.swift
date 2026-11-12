@@ -69,6 +69,13 @@ import Testing
         ["sim", "register"],
         ["sim", "list", "--xml"],
         ["sim", "prune", "now"],
+        ["sim", "ensure"],
+        ["sim", "ensure", "--name", "x"],
+        ["sim", "ensure", "--type", "iPhone 17"],
+        ["sim", "ensure", "--name", "", "--type", "iPhone 17"],
+        ["sim", "ensure", "--name", "x", "--type", ""],
+        ["sim", "ensure", "--name", "x", "--type", "t", "--runtime"],
+        ["sim", "ensure", "--name", "x", "--type", "t", "--bogus"],
     ])
     func usageErrors(_ args: [String]) {
         #expect(throws: UsageError.self) { try parse(args) }
@@ -91,6 +98,10 @@ import Testing
         #expect(try parse(["sim", "list"]) == .simList(json: false))
         #expect(try parse(["sim", "list", "--json"]) == .simList(json: true))
         #expect(try parse(["sim", "prune"]) == .simPrune)
+        #expect(try parse(["sim", "ensure", "--name", "n", "--type", "iPhone 17"])
+            == .simEnsure(name: "n", type: "iPhone 17", runtime: nil, worktree: nil))
+        #expect(try parse(["sim", "ensure", "--runtime", "27.0", "--worktree", "/w", "--type", "t", "--name", "n"])
+            == .simEnsure(name: "n", type: "t", runtime: "27.0", worktree: "/w"))
     }
 
     @Test func versionForms() throws {

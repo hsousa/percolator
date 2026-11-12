@@ -21,6 +21,8 @@ case .prioritize(let worktree, let duration, let clear):
 case .simRegister(let udid, let worktree): exit(SimCommand.register(udid: udid, worktree: worktree, environment: environment))
 case .simList(let json): exit(SimCommand.list(json: json, environment: environment))
 case .simPrune: exit(SimCommand.prune(environment: environment))
+case .simEnsure(let name, let type, let runtime, let worktree):
+    exit(SimCommand.ensure(name: name, type: type, runtime: runtime, worktree: worktree, environment: environment))
 case .shim(let tool, let arguments):
     exit(await ShimCommand(tool: tool, arguments: arguments, environment: environment, dispositions: dispositions).execute())
 case .shimsInstall: exit(ShimsCommand.install(environment: environment))

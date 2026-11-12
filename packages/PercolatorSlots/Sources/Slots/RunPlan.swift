@@ -53,6 +53,8 @@ public enum CLICommand: Sendable, Equatable {
     case simRegister(udid: String, worktree: String?)
     case simList(json: Bool)
     case simPrune
+    /// `sim ensure --name N --type T [--runtime S] [--worktree PATH]`.
+    case simEnsure(name: String, type: String, runtime: String?, worktree: String?)
     case version
     /// `xcslot shim <tool> -- args…`: what the PATH shims exec; queues or passes through per `ShimPlan`.
     case shim(tool: ShimTool, arguments: [String])
@@ -74,6 +76,7 @@ public enum CLIParse {
                xcslot status [--json] [--pool P]
                xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
                xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
+               xcslot sim ensure --name N --type T [--runtime S] [--worktree PATH]
                xcslot shims install|uninstall|path
                xcslot --version
         D: seconds, or 90s, 30m, 2h.
@@ -249,7 +252,7 @@ public enum CLIParse {
     }
 
     static func parseSim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
-        guard let sub = rest.next() else { throw UsageError("sim: missing register|list|prune") }
+        guard let sub = rest.next() else { throw UsageError("sim: missing register|list|prune|ensure") }
         switch sub {
         case "register":
             guard let udid = rest.next(), !udid.hasPrefix("-") else { throw UsageError("sim register: missing udid") }
@@ -269,6 +272,20 @@ public enum CLIParse {
         case "prune":
             try rest.expectEnd("sim prune")
             return .simPrune
+        case "ensure":
+            var name: String?, type: String?, runtime: String?, worktree: String?
+            while let arg = rest.next() {
+                switch arg {
+                case "--name": name = try rest.value(for: arg)
+                case "--type": type = try rest.value(for: arg)
+                case "--runtime": runtime = try rest.value(for: arg)
+                case "--worktree": worktree = try rest.value(for: arg)
+                default: throw UsageError("sim ensure: unexpected argument '\(arg)'")
+                }
+            }
+            guard let name, !name.isEmpty else { throw UsageError("sim ensure: missing --name") }
+            guard let type, !type.isEmpty else { throw UsageError("sim ensure: missing --type") }
+            return .simEnsure(name: name, type: type, runtime: runtime.flatMap { $0.isEmpty ? nil : $0 }, worktree: worktree)
         default: throw UsageError("sim: unknown subcommand '\(sub)'")
         }
     }

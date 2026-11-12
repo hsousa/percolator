@@ -84,6 +84,9 @@ import Testing
         let first = try await store.acquire(udids: ["A"], claim: claim(), deadline: .now) { _ in }
         guard case .acquired(let lease) = first else { Issue.record("not acquired"); return }
         lease.release()
+        // A child forked by a parallel CLI test may hold A's fd until its exec: with deadline .now the next acquire
+        // would give up on A before ever reaching B.
+        #expect(await eventually { !isLockedElsewhere(root.url.appending(path: "devices/A.lock")) })
         // B's lock file can't be opened (a directory there): the throw must also release A.
         try FileManager.default.createDirectory(at: root.url.appending(path: "devices/B.lock"), withIntermediateDirectories: true)
         await #expect(throws: SlotError.self) { try await store.acquire(udids: ["A", "B"], claim: claim(), deadline: .now) { _ in } }

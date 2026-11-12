@@ -1,0 +1,1 @@
+INTERNAL: `xcslot sim ensure --name <name> --type <type> [--runtime <spec>]` prints the UDID of a named simulator, creating it on the newest iOS runtime supporting the type and registering it to the worktree; `scripts/test.sh --ios` resolves its simulator through it. (#493)

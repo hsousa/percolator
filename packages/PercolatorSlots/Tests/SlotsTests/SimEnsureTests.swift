@@ -1,0 +1,270 @@
+import Foundation
+@testable import Slots
+import Testing
+
+/// `SimCatalog` (decoding `simctl list -j`) and `SimEnsure.plan` over fixture JSON: no real `simctl`.
+@Suite(.timeLimit(.minutes(1))) struct SimEnsureTests {
+    static let iPhone17 = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+    static let iPhoneDuo = "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
+
+    /// The newest iOS runtime (27.1) lacks iPhone 17: the newest one that supports it (27.0) wins, not the newest
+    /// overall; tvOS never counts; 28.0 iOS is not available.
+    static func catalog(devices: String = "{}") throws -> SimCatalog {
+        try SimCatalog.parse(Data("""
+        {"devicetypes":[{"name":"iPhone 17","identifier":"\(iPhone17)"},{"name":"iPhone Duo","identifier":"\(iPhoneDuo)"}],
+         "runtimes":[
+          {"platform":"iOS","isAvailable":true,"version":"26.5","name":"iOS 26.5","identifier":"rt-26-5","supportedDeviceTypes":[{"identifier":"\(iPhone17)"}]},
+          {"platform":"iOS","isAvailable":true,"version":"27.0","name":"iOS 27.0","identifier":"rt-27-0","supportedDeviceTypes":[{"identifier":"\(iPhone17)"}]},
+          {"platform":"iOS","isAvailable":true,"version":"27.1","name":"iOS 27.1","identifier":"rt-27-1","supportedDeviceTypes":[{"identifier":"\(iPhoneDuo)"}]},
+          {"platform":"iOS","isAvailable":false,"version":"28.0","name":"iOS 28.0","identifier":"rt-28-0","supportedDeviceTypes":[{"identifier":"\(iPhone17)"}]},
+          {"platform":"tvOS","isAvailable":true,"version":"29.0","name":"tvOS 29.0","identifier":"rt-tv","supportedDeviceTypes":[{"identifier":"\(iPhone17)"}]}
+         ],
+         "devices":\(devices),
+         "pairs":{}}
+        """.utf8))
+    }
+
+    static func device(_ name: String, _ udid: String, available: Bool = true) -> String {
+        #"{"name":"\#(name)","udid":"\#(udid)","isAvailable":\#(available),"state":"Shutdown"}"#
+    }
+
+    let here = "/wt/here"
+
+    func plan(
+        _ catalog: SimCatalog, name: String = "ptr-4-iPhone", type: String = "iPhone 17", runtime: String? = nil,
+        registry: [SimRegistry.Entry] = [], live: Set<String> = []
+    ) throws(SimEnsureError) -> SimEnsurePlan {
+        try SimEnsure.plan(
+            catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: here,
+            isDirectory: { live.contains($0) })
+    }
+
+    func entry(_ udid: String, _ worktree: String) -> SimRegistry.Entry {
+        SimRegistry.Entry(udid: udid, worktree: worktree, registeredAt: Date(timeIntervalSince1970: 0))
+    }
+
+    // MARK: - Catalog
+
+    @Test func parsesEveryPart() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("a", "U-A"))]}"#)
+        #expect(catalog.deviceTypes.map(\.name) == ["iPhone 17", "iPhone Duo"])
+        #expect(catalog.runtimes.map(\.identifier) == ["rt-26-5", "rt-27-0", "rt-27-1", "rt-28-0", "rt-tv"])
+        #expect(catalog.runtimes[1].supportedDeviceTypes == [Self.iPhone17])
+        #expect(catalog.devices == [SimCatalog.Device(name: "a", udid: "U-A", runtime: "rt-27-0", isAvailable: true)])
+    }
+
+    @Test func malformedEntriesAreDroppedNotFatal() throws {
+        let catalog = try SimCatalog.parse(Data("""
+        {"devicetypes":[{"name":"ok","identifier":"t"},{"nope":1}],
+         "runtimes":[{"identifier":"r","version":"1.0","isAvailable":true,"name":"iOS 1.0"},7],
+         "devices":{"r":[{"name":"d","udid":"U"},{"udid":5}],"broken":"x"}}
+        """.utf8))
+        #expect(catalog.deviceTypes.map(\.identifier) == ["t"])
+        #expect(catalog.runtimes.map(\.identifier) == ["r"])
+        #expect(catalog.runtimes.first?.platform == "iOS", "platform falls back to the name's first word")
+        #expect(catalog.runtimes.first?.supportedDeviceTypes == [])
+        #expect(catalog.devices == [SimCatalog.Device(name: "d", udid: "U", runtime: "r", isAvailable: true)])
+    }
+
+    @Test func notJSONThrows() {
+        #expect(throws: (any Error).self) { try SimCatalog.parse(Data("simctl exploded".utf8)) }
+        #expect(throws: (any Error).self) { try SimCatalog.parse(Data("[]".utf8)) }
+    }
+
+    @Test func versionsCompareAsNumbers() {
+        #expect(SimEnsure.versionKey("27.10") > SimEnsure.versionKey("27.2"))
+        #expect(SimEnsure.versionKey("com.apple.CoreSimulator.SimRuntime.iOS-27-10") > SimEnsure.versionKey("com.apple.CoreSimulator.SimRuntime.iOS-27-2"))
+        #expect(SimEnsure.versionKey("27") < SimEnsure.versionKey("27.0.1"))
+        #expect(SimEnsure.versionKey("none") == [])
+    }
+
+    // MARK: - Create
+
+    @Test func missingCreatesOnTheNewestIOSRuntimeSupportingTheType() throws {
+        #expect(try plan(Self.catalog()) == .create(typeID: Self.iPhone17, runtimeID: "rt-27-0", runtimeName: "iOS 27.0"))
+        #expect(try plan(Self.catalog(), type: "iPhone Duo") == .create(typeID: Self.iPhoneDuo, runtimeID: "rt-27-1", runtimeName: "iOS 27.1"))
+    }
+
+    @Test func typeByIdentifier() throws {
+        #expect(try plan(Self.catalog(), type: Self.iPhoneDuo) == .create(typeID: Self.iPhoneDuo, runtimeID: "rt-27-1", runtimeName: "iOS 27.1"))
+    }
+
+    @Test func unknownTypeOrNoRuntime() throws {
+        #expect(throws: SimEnsureError.unknownType("iPhone 1")) { try plan(Self.catalog(), type: "iPhone 1") }
+        let bare = try SimCatalog.parse(Data(#"{"devicetypes":[{"name":"iPhone 17","identifier":"t"}],"runtimes":[],"devices":{}}"#.utf8))
+        #expect(throws: SimEnsureError.noRuntime(type: "iPhone 17", runtime: nil)) { try plan(bare) }
+    }
+
+    @Test func runtimeSpecForms() throws {
+        let want = SimEnsurePlan.create(typeID: Self.iPhone17, runtimeID: "rt-26-5", runtimeName: "iOS 26.5")
+        #expect(try plan(Self.catalog(), runtime: "rt-26-5") == want)
+        #expect(try plan(Self.catalog(), runtime: "26.5") == want)
+        #expect(try plan(Self.catalog(), runtime: "iOS 26.5") == want)
+    }
+
+    @Test func runtimeSpecErrors() throws {
+        #expect(throws: SimEnsureError.unknownRuntime("25.0")) { try plan(Self.catalog(), runtime: "25.0") }
+        #expect(throws: SimEnsureError.unknownRuntime("28.0"), "unavailable runtime") { try plan(Self.catalog(), runtime: "28.0") }
+        #expect(throws: SimEnsureError.noRuntime(type: "iPhone 17", runtime: "27.1"), "runtime lacks the type") {
+            try plan(Self.catalog(), runtime: "27.1")
+        }
+    }
+
+    // MARK: - Reuse
+
+    @Test func existingIsReusedAndRegistered() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("ptr-4-iPhone", "OLD"))]}"#)
+        #expect(try plan(catalog) == .reuse(udid: "OLD", register: true))
+        // The type only matters for a create: an existing simulator is reused even when the type is unknown.
+        #expect(try plan(catalog, type: "iPhone 1") == .reuse(udid: "OLD", register: true))
+    }
+
+    @Test func existingRegisteredHereIsNotReRegistered() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("ptr-4-iPhone", "OLD"))]}"#)
+        #expect(try plan(catalog, registry: [entry("OLD", here)]) == .reuse(udid: "OLD", register: false))
+    }
+
+    @Test func existingRegisteredToAnotherLiveWorktreeIsRefused() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("ptr-4-iPhone", "OLD"))]}"#)
+        #expect(throws: SimEnsureError.ownedElsewhere(udid: "OLD", worktree: "/wt/other")) {
+            try plan(catalog, registry: [entry("OLD", "/wt/other")], live: ["/wt/other"])
+        }
+    }
+
+    @Test func existingRegisteredToAGoneWorktreeIsAdopted() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("ptr-4-iPhone", "OLD"))]}"#)
+        #expect(try plan(catalog, registry: [entry("OLD", "/wt/gone")]) == .reuse(udid: "OLD", register: true))
+    }
+
+    @Test func sameNameOnARemovedRuntimeCountsAsMissing() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-26-5":[\#(Self.device("ptr-4-iPhone", "STRANDED", available: false))]}"#)
+        #expect(try plan(catalog) == .create(typeID: Self.iPhone17, runtimeID: "rt-27-0", runtimeName: "iOS 27.0"))
+    }
+
+    @Test func otherNamesAreIgnored() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("ptr-44-iPhone", "X")), \#(Self.device("ptr-4-iPhone ", "Y"))]}"#)
+        #expect(try plan(catalog) == .create(typeID: Self.iPhone17, runtimeID: "rt-27-0", runtimeName: "iOS 27.0"))
+    }
+
+    @Test func sameNameOnTwoRuntimesPicksTheNewest() throws {
+        let catalog = try Self.catalog(devices: """
+            {"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[\(Self.device("ptr-4-iPhone", "TWO"))],
+             "com.apple.CoreSimulator.SimRuntime.iOS-27-10":[\(Self.device("ptr-4-iPhone", "TEN"))]}
+            """)
+        #expect(try plan(catalog) == .reuse(udid: "TEN", register: true))
+    }
+
+    @Test func runtimeSpecLimitsReuse() throws {
+        let catalog = try Self.catalog(devices: """
+            {"rt-27-0":[\(Self.device("ptr-4-iPhone", "NEW"))],"rt-26-5":[\(Self.device("ptr-4-iPhone", "OLD"))]}
+            """)
+        #expect(try plan(catalog, runtime: "26.5") == .reuse(udid: "OLD", register: true))
+        let onlyNew = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("ptr-4-iPhone", "NEW"))]}"#)
+        #expect(try plan(onlyNew, runtime: "26.5") == .create(typeID: Self.iPhone17, runtimeID: "rt-26-5", runtimeName: "iOS 26.5"))
+    }
+
+    @Test func runtimeVersionSpecPrefersTheRuntimeSupportingTheType() throws {
+        // tvOS 27.0 listed first, same version as iOS 27.0: the iOS one (it supports the type) is pinned.
+        let catalog = try SimCatalog.parse(Data("""
+        {"devicetypes":[{"name":"iPhone 17","identifier":"t17"}],
+         "runtimes":[
+          {"platform":"tvOS","isAvailable":true,"version":"27.0","name":"tvOS 27.0","identifier":"rt-tv","supportedDeviceTypes":[]},
+          {"platform":"iOS","isAvailable":true,"version":"27.0","name":"iOS 27.0","identifier":"rt-ios","supportedDeviceTypes":[{"identifier":"t17"}]}
+         ],
+         "devices":{"rt-tv":[\(Self.device("ptr-4-iPhone", "TV"))]}}
+        """.utf8))
+        #expect(try plan(catalog, runtime: "27.0") == .create(typeID: "t17", runtimeID: "rt-ios", runtimeName: "iOS 27.0"))
+        // Unknown type: iOS still wins over tvOS for the same version.
+        let ios = try SimCatalog.parse(Data("""
+        {"runtimes":[
+          {"platform":"tvOS","isAvailable":true,"version":"27.0","name":"tvOS 27.0","identifier":"rt-tv"},
+          {"platform":"iOS","isAvailable":true,"version":"27.0","name":"iOS 27.0","identifier":"rt-ios"}],
+         "devices":{"rt-ios":[\(Self.device("ptr-4-iPhone", "IOS"))],"rt-tv":[\(Self.device("ptr-4-iPhone", "TV"))]}}
+        """.utf8))
+        #expect(try plan(ios, type: "nope", runtime: "27.0") == .reuse(udid: "IOS", register: true))
+    }
+
+    @Test func ownerOnAnUnmountedVolumeIsNotGone() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("ptr-4-iPhone", "OLD"))]}"#)
+        let owner = "/Volumes/Ext/ptr-4"
+        // Neither the worktree nor /Volumes/Ext is a directory: the disk is unmounted, the owner may come back.
+        #expect(throws: SimEnsureError.ownedElsewhere(udid: "OLD", worktree: owner)) {
+            try plan(catalog, registry: [entry("OLD", owner)])
+        }
+        // Mounted volume, worktree gone: adopted.
+        #expect(try plan(catalog, registry: [entry("OLD", owner)], live: ["/Volumes/Ext"]) == .reuse(udid: "OLD", register: true))
+    }
+
+    @Test func ownSimulatorWinsOverANewerOneOwnedElsewhere() throws {
+        let catalog = try Self.catalog(devices: """
+            {"rt-27-0":[\(Self.device("ptr-4-iPhone", "THEIRS"))],"rt-26-5":[\(Self.device("ptr-4-iPhone", "MINE"))]}
+            """)
+        let registry = [entry("THEIRS", "/wt/other"), entry("MINE", here)]
+        #expect(try plan(catalog, registry: registry, live: ["/wt/other"]) == .reuse(udid: "MINE", register: false))
+    }
+
+    // MARK: - Ensure lock
+
+    /// Holds `name`'s ensure lock through another open file description (flock contends within one process).
+    func holdEnsureLock(_ root: URL, _ name: String) throws -> Int32 {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let fd = try FileLock.open(root.appending(path: SimEnsure.lockName(for: name)).path, flags: O_RDWR | O_CREAT)
+        try FileLock.lock(fd)
+        return fd
+    }
+
+    @Test func ensureLockGivesUpAfterTheTimeout() throws {
+        let root = TempRoot()
+        let holder = try holdEnsureLock(root.url, "n")
+        defer { FileLock.close(holder) }
+        var slept: [Duration] = [], waits = 0, ran = false
+        #expect(throws: SimRegistry.EnsureLockTimeout.self) {
+            try SimRegistry(root: root.url).withEnsureLock(
+                name: "n", timeout: .seconds(1), poll: .milliseconds(250), onWait: { waits += 1 }, sleep: { slept.append($0) }, { ran = true }
+            )
+        }
+        #expect(!ran)
+        #expect(slept == Array(repeating: .milliseconds(250), count: 4))
+        #expect(waits == 1, "the wait is announced once")
+    }
+
+    @Test func ensureLockRunsOnceTheHolderLetsGo() throws {
+        let root = TempRoot()
+        var holder: Int32? = try holdEnsureLock(root.url, "n")
+        var sleeps = 0
+        let value = try SimRegistry(root: root.url).withEnsureLock(
+            name: "n", timeout: .seconds(10), poll: .milliseconds(100), onWait: {},
+            sleep: { _ in
+                sleeps += 1
+                if sleeps == 2, let fd = holder { FileLock.close(fd); holder = nil }
+                // After the release a child forked by a parallel CLI test may hold the fd until its exec: wait for real.
+                if sleeps > 2 { usleep(10_000) }
+            }, { 42 }
+        )
+        #expect(value == 42)
+        #expect(sleeps >= 2, "waited while held, ran once released")
+    }
+
+    @Test func ensureLockFreeNeverWaits() throws {
+        let root = TempRoot()
+        var waited = false
+        let value = try SimRegistry(root: root.url).withEnsureLock(
+            name: "n", timeout: .seconds(1), poll: .milliseconds(100), onWait: { waited = true }, sleep: { _ in waited = true }, { "ran" }
+        )
+        #expect(value == "ran" && !waited)
+        // Another name's lock never blocks this one.
+        let other = try holdEnsureLock(root.url, "other")
+        defer { FileLock.close(other) }
+        #expect(try SimRegistry(root: root.url).withEnsureLock(name: "n", timeout: .zero, poll: .milliseconds(1), onWait: {}, sleep: { _ in }, { 1 }) == 1)
+    }
+
+    // MARK: - Lock name
+
+    @Test func lockNameIsStableAndFileSafe() {
+        let name = SimEnsure.lockName(for: "ptr-4 / iPhone")
+        #expect(name == SimEnsure.lockName(for: "ptr-4 / iPhone"))
+        #expect(name != SimEnsure.lockName(for: "ptr-5 / iPhone"))
+        #expect(name.hasPrefix(".sim-ensure-"))
+        #expect(name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." })
+    }
+}

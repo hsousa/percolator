@@ -67,21 +67,25 @@ case "$1" in
 esac
 exit 0
 STUB
-# The --ios lane's simulator (scripts/ios-simulator.sh + test.sh's shutdown): `sim-xcrun` lists $STUB_SIM_DEVICES
-# (default: none) and no device types; `sim-xcslot` answers the registry; `sim-lockf` runs its command; `sim-pgrep`
-# exits STUB_PGREP_RC (1 = no other run). jq is the real one.
+# The --ios lane's simulator (scripts/ios-simulator.sh + test.sh's state/shutdown): `sim-xcrun` lists $STUB_SIM_DEVICES
+# (default: none); `sim-xcslot sim ensure` prints SIM-9 when $STUB_SIM_DEVICES is set, else fails like xcslot with no
+# device type; `sim-pgrep` exits STUB_PGREP_RC (1 = no other run). jq is the real one.
 cat > "$work/bin/sim-xcrun" << 'STUB'
 #!/usr/bin/env bash
 echo "sim-xcrun $*" >> "$STUB_LOG"
 case "$2 $3" in
   "list devices") devices=${STUB_SIM_DEVICES:-}; [[ -n "$devices" ]] || devices='{"devices":{}}'; echo "$devices" ;;
-  "list devicetypes") echo '{"devicetypes":[]}' ;;
-  "list runtimes") echo '{"runtimes":[]}' ;;
 esac
 exit 0
 STUB
-printf '#!/usr/bin/env bash\necho "sim-xcslot $*" >> "$STUB_LOG"\n[[ "$1 $2" == "sim list" ]] && echo "[]"\nexit 0\n' > "$work/bin/sim-xcslot"
-printf '#!/usr/bin/env bash\nshift 4\nexec "$@"\n' > "$work/bin/sim-lockf"
+cat > "$work/bin/sim-xcslot" << 'STUB'
+#!/usr/bin/env bash
+echo "sim-xcslot $*" >> "$STUB_LOG"
+[[ "$1 $2" == "sim ensure" ]] || exit 0
+[[ -n "${STUB_SIM_DEVICES:-}" ]] && { echo SIM-9; exit 0; }
+echo "xcslot: no simulator device type named 'iPhone 17'" >&2
+exit 1
+STUB
 printf '#!/usr/bin/env bash\necho "sim-pgrep $*" >> "$STUB_LOG"\nexit "${STUB_PGREP_RC:-1}"\n' > "$work/bin/sim-pgrep"
 # --ui-ios's fixture harness (PERCOLATOR_UI_HARNESS_BIN=$work/hbin): logs its argv, writes port 4242 (not with
 # STUB_HARNESS_SILENT; exits 1 at once with STUB_HARNESS_DIES), logs "harness stopped" on SIGTERM.
@@ -365,8 +369,7 @@ check "--ios: 124 passes through" $((status == 124 ? 0 : 1))
 grep -q 'test --ios hung (xcslot exit 124); hang report: ' "$work/out"; check "--ios: 124 names the report" $?
 rm -f "$work/home/v1/hangs/"xcode-7-*
 # This worktree's simulator from the real ios-simulator.sh over stubs.
-sim=(PERCOLATOR_XCRUN="$work/bin/sim-xcrun" PERCOLATOR_XCSLOT="$work/bin/sim-xcslot" PERCOLATOR_LOCKF="$work/bin/sim-lockf"
-  PERCOLATOR_PGREP="$work/bin/sim-pgrep")
+sim=(PERCOLATOR_XCRUN="$work/bin/sim-xcrun" PERCOLATOR_XCSLOT="$work/bin/sim-xcslot" PERCOLATOR_PGREP="$work/bin/sim-pgrep")
 case "$(basename "$root")" in percolator) sim_name=ptr-main-iPhone ;; ptr-?*) sim_name="$(basename "$root")-iPhone" ;; *) sim_name="ptr-$(basename "$root")-iPhone" ;; esac
 sim_devices() { printf '{"devices":{"rt":[{"name":"%s","udid":"SIM-9","isAvailable":true,"state":"%s"}]}}' "$sim_name" "$1"; }
 # No simulator and none can be made (no device type): nothing queues.
@@ -375,6 +378,7 @@ check "--ios: no simulator exits 1" $((status == 1 ? 0 : 1))
 grep -q "no simulator device type named 'iPhone 17'" "$work/out" && grep -q 'no iOS simulator for this worktree' "$work/out"
 check "--ios: no simulator says why" $?
 ! logged '^xcslot run'; check "--ios: no simulator queues nothing" $?
+logged "^sim-xcslot sim ensure --name $sim_name --type iPhone 17 --worktree $root\$"; check "--ios: the simulator comes from xcslot sim ensure" $?
 # xcodebuild boots the simulator; the lane shuts it down after, unless it was booted before or another run uses it.
 run env "${sim[@]}" STUB_SIM_DEVICES="$(sim_devices Shutdown)" "$test_sh" --ios
 logged ' -destination platform=iOS Simulator,id=SIM-9 ' && logged '^sim-pgrep -f -- id=SIM-9$' && logged '^sim-xcrun simctl shutdown SIM-9$'

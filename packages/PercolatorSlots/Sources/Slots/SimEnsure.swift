@@ -1,0 +1,166 @@
+import Foundation
+
+/// What `xcrun simctl list -j` reports: devices (keyed by runtime identifier), device types, runtimes. Decoding is
+/// lenient: an entry missing a required field is dropped, the rest kept.
+public struct SimCatalog: Sendable, Equatable {
+    public struct Device: Sendable, Equatable {
+        public var name: String
+        public var udid: String
+        /// The runtime identifier the device is listed under.
+        public var runtime: String
+        /// False when its runtime was removed (the device is stranded).
+        public var isAvailable: Bool
+    }
+
+    public struct DeviceType: Sendable, Equatable {
+        public var name: String
+        public var identifier: String
+    }
+
+    public struct Runtime: Sendable, Equatable {
+        public var identifier: String
+        public var name: String
+        public var version: String
+        /// `platform`, else the first word of `name` (older simctl has no `platform`).
+        public var platform: String
+        public var isAvailable: Bool
+        /// Device type identifiers.
+        public var supportedDeviceTypes: [String]
+    }
+
+    public var devices: [Device]
+    public var deviceTypes: [DeviceType]
+    public var runtimes: [Runtime]
+
+    public struct Unreadable: Error, Sendable {}
+
+    /// Throws when `data` is not a JSON object.
+    public static func parse(_ data: Data) throws -> SimCatalog {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Unreadable() }
+        let types: [DeviceType] = (root["devicetypes"] as? [Any] ?? []).compactMap { item in
+            guard let item = item as? [String: Any], let name = item["name"] as? String,
+                  let identifier = item["identifier"] as? String else { return nil }
+            return DeviceType(name: name, identifier: identifier)
+        }
+        let runtimes: [Runtime] = (root["runtimes"] as? [Any] ?? []).compactMap { item in
+            guard let item = item as? [String: Any], let identifier = item["identifier"] as? String else { return nil }
+            let name = item["name"] as? String ?? ""
+            let supported = (item["supportedDeviceTypes"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["identifier"] as? String }
+            return Runtime(
+                identifier: identifier, name: name, version: item["version"] as? String ?? "",
+                platform: item["platform"] as? String ?? String(name.split(separator: " ").first ?? ""),
+                isAvailable: item["isAvailable"] as? Bool ?? false, supportedDeviceTypes: supported)
+        }
+        var devices: [Device] = []
+        for (runtime, list) in (root["devices"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
+            for item in list as? [Any] ?? [] {
+                guard let item = item as? [String: Any], let name = item["name"] as? String, let udid = item["udid"] as? String else { continue }
+                devices.append(Device(name: name, udid: udid, runtime: runtime, isAvailable: item["isAvailable"] as? Bool ?? true))
+            }
+        }
+        return SimCatalog(devices: devices, deviceTypes: types, runtimes: runtimes)
+    }
+}
+
+/// What `xcslot sim ensure` does next.
+public enum SimEnsurePlan: Sendable, Equatable {
+    /// Use the existing simulator; `register` when the registry doesn't already hold it for this worktree.
+    case reuse(udid: String, register: Bool)
+    /// `simctl create <name> <typeID> <runtimeID>`, then register.
+    case create(typeID: String, runtimeID: String, runtimeName: String)
+}
+
+public enum SimEnsureError: Error, Sendable, Equatable {
+    case unknownType(String)
+    /// `--runtime` matches no available runtime.
+    case unknownRuntime(String)
+    /// No available runtime (the `--runtime` one, else any iOS one) supports the type.
+    case noRuntime(type: String, runtime: String?)
+    /// The simulator is registered to another worktree that still exists.
+    case ownedElsewhere(udid: String, worktree: String)
+
+    public var message: String {
+        switch self {
+        case .unknownType(let type): "no simulator device type named '\(type)'"
+        case .unknownRuntime(let spec): "no available simulator runtime matches '\(spec)'"
+        case .noRuntime(let type, nil): "no available iOS runtime supports '\(type)'; install one (Xcode > Settings > Components)"
+        case .noRuntime(let type, let spec?): "runtime '\(spec)' does not support '\(type)'"
+        case .ownedElsewhere(let udid, let worktree): "simulator \(udid) belongs to \(worktree); pick another name"
+        }
+    }
+}
+
+/// Pure decisions of `xcslot sim ensure` (I/O in `Sources/xcslot/SimCommand.swift`).
+public enum SimEnsure {
+    /// Name match: available devices called exactly `name` (on the `runtime` spec's runtime when given), this
+    /// worktree's own first, else the newest runtime's. A device on a removed runtime (`isAvailable` false) counts as
+    /// missing. The type only matters for a create. Create: the type by name or identifier, on the `runtime` spec's
+    /// runtime, else the newest available iOS runtime supporting it. Ownership: a registry entry for another worktree
+    /// that is not gone (`SimRegistry.worktreeIsGone`, as prune) refuses; one for a gone worktree is adopted.
+    public static func plan(
+        catalog: SimCatalog, name: String, type: String, runtime spec: String?, registry: [SimRegistry.Entry], worktree: String,
+        isDirectory: (String) -> Bool
+    ) throws(SimEnsureError) -> SimEnsurePlan {
+        let deviceType = catalog.deviceTypes.first { $0.name == type } ?? catalog.deviceTypes.first { $0.identifier == type }
+        let pinned = try spec.map { spec throws(SimEnsureError) -> SimCatalog.Runtime in
+            // Platforms share versions (iOS/tvOS 27.0): prefer the runtime supporting the type, then iOS.
+            let matching = catalog.runtimes.filter { $0.isAvailable && matches($0, spec) }
+            guard let match = matching.first(where: { rt in deviceType.map { rt.supportedDeviceTypes.contains($0.identifier) } ?? false })
+                ?? matching.first(where: { $0.platform == "iOS" }) ?? matching.first
+            else { throw .unknownRuntime(spec) }
+            return match
+        }
+        let owners = Dictionary(registry.map { ($0.udid, $0.worktree) }, uniquingKeysWith: { $1 })
+        // Newest runtime first, but this worktree's own simulator before any other.
+        let existing = catalog.devices
+            .filter { $0.name == name && $0.isAvailable && (pinned == nil || $0.runtime == pinned?.identifier) }
+            .sorted { versionKey(for: $0.runtime, in: catalog) > versionKey(for: $1.runtime, in: catalog) }
+        if let device = existing.first(where: { owners[$0.udid] == worktree }) ?? existing.first {
+            let owner = owners[device.udid]
+            // Same rule as prune: an owner on an unmounted volume is not gone.
+            if let owner, owner != worktree, !SimRegistry.worktreeIsGone(owner, isDirectory: isDirectory) {
+                throw .ownedElsewhere(udid: device.udid, worktree: owner)
+            }
+            return .reuse(udid: device.udid, register: owner != worktree)
+        }
+        guard let deviceType else { throw .unknownType(type) }
+        let candidates = pinned.map { [$0] } ?? catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" }
+        guard let chosen = candidates.filter({ $0.supportedDeviceTypes.contains(deviceType.identifier) })
+            .max(by: { versionKey($0.version) < versionKey($1.version) })
+        else { throw .noRuntime(type: type, runtime: spec) }
+        return .create(typeID: deviceType.identifier, runtimeID: chosen.identifier, runtimeName: chosen.name)
+    }
+
+    /// `--runtime` spec: the identifier, the version (`27.0`) or the name (`iOS 27.0`).
+    static func matches(_ runtime: SimCatalog.Runtime, _ spec: String) -> Bool {
+        runtime.identifier == spec || runtime.version == spec || runtime.name == spec
+    }
+
+    /// A device's runtime version: the catalog's runtime entry, else the digits in its identifier (`…iOS-27-10`).
+    static func versionKey(for runtime: String, in catalog: SimCatalog) -> VersionKey {
+        catalog.runtimes.first { $0.identifier == runtime && !$0.version.isEmpty }.map { versionKey($0.version) } ?? versionKey(runtime)
+    }
+
+    /// The numbers in `text`, in order, compared as numbers (27.10 > 27.2); none -> `[]`.
+    public static func versionKey(_ text: String) -> VersionKey {
+        VersionKey(text.split { !$0.isNumber }.compactMap { Int($0) })
+    }
+
+    /// The store file serializing ensures of one simulator name: `.sim-ensure-<FNV-1a 64 of the name, hex>`.
+    public static func lockName(for name: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in name.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return ".sim-ensure-" + String(hash, radix: 16)
+    }
+}
+
+/// Numeric version parts, compared lexicographically (`[27]` < `[27, 0, 1]`).
+public struct VersionKey: Sendable, Comparable, ExpressibleByArrayLiteral {
+    public var parts: [Int]
+    public init(arrayLiteral elements: Int...) { parts = elements }
+    public init(_ parts: [Int]) { self.parts = parts }
+    public static func < (lhs: VersionKey, rhs: VersionKey) -> Bool { lhs.parts.lexicographicallyPrecedes(rhs.parts) }
+}

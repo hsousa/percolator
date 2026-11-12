@@ -45,6 +45,31 @@ public struct SimRegistry: Sendable {
         return true
     }
 
+    /// Another holder kept the ensure lock past the timeout (a hung `simctl` must not block every later run).
+    public struct EnsureLockTimeout: Error, Sendable {}
+
+    /// Runs `body` holding `<root>/<SimEnsure.lockName(for: name)>` (never unlinked): two `sim ensure` runs for one
+    /// name never both create. Separate from `.sims.lock`, which `register` takes inside `body`. Polls a non-blocking
+    /// flock every `poll` (`onWait` once, before the first sleep); after sleeping `timeout` in total throws
+    /// `EnsureLockTimeout`. Other lock I/O failures throw their `SlotError`.
+    public func withEnsureLock<T>(
+        name: String, timeout: Duration, poll: Duration = .milliseconds(200), onWait: () -> Void,
+        sleep: (Duration) -> Void = { Thread.sleep(forTimeInterval: Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18) },
+        _ body: () throws -> T
+    ) throws -> T {
+        try StoreFiles.createDirectory(root)
+        let fd = try FileLock.open(root.appending(path: SimEnsure.lockName(for: name)).path, flags: O_RDWR | O_CREAT)
+        defer { FileLock.close(fd) }
+        var waited = Duration.zero
+        while try !FileLock.tryLock(fd) {
+            guard waited < timeout else { throw EnsureLockTimeout() }
+            if waited == .zero { onWait() }
+            sleep(poll)
+            waited += poll
+        }
+        return try body()
+    }
+
     public func remove(udids: Set<String>) throws {
         guard !udids.isEmpty else { return }
         try mutate { $0.removeAll { udids.contains($0.udid) } }

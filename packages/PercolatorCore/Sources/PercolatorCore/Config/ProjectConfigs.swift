@@ -46,11 +46,17 @@ struct ProjectConfigs: Sendable {
 
     enum LocalFileKind { case absent, regular, other }
 
-    /// What `file` is, not following a final symbolic link (`lstat`); an unreadable entry counts as `other`.
+    /// What `file` is, not following a final symbolic link (`lstat`); an unreadable entry counts as `other`, and so does
+    /// a regular file whose on-disk name isn't exactly `file`'s (a case-insensitive volume finds `.Percolator.Local.json`
+    /// under the local file's name, #516).
     static func localFileKind(_ file: URL) -> LocalFileKind {
         var info = stat()
         guard lstat(file.path, &info) == 0 else { return errno == ENOENT ? .absent : .other }
-        return info.st_mode & S_IFMT == S_IFREG ? .regular : .other
+        guard info.st_mode & S_IFMT == S_IFREG,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path),
+              names.contains(file.lastPathComponent)
+        else { return .other }
+        return .regular
     }
 
     private func resolve(_ project: Project) async -> Read {
@@ -62,7 +68,7 @@ struct ProjectConfigs: Sendable {
             return Read(config: result.config, trust: result.trust, localTracked: false, layers: result.layers, issues: result.issues)
         }
         let local = root.appending(path: ConfigLoader.localFileName)
-        // A symbolic link (dangling or not) or other non-regular local file is treated as tracked: the repo can commit
+        // A symbolic link (dangling or not), other non-regular local file or case variant is treated as tracked: the repo can commit
         // it, its content isn't the person's, and the daemon won't write through it (`localTracked` → the UI warns).
         let tracked: Bool = switch Self.localFileKind(local) {
         case .absent: false

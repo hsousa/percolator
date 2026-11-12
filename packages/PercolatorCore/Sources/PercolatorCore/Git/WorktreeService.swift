@@ -171,10 +171,11 @@ public struct WorktreeService: Sendable {
     }
 
     /// True when git tracks `file`. Fails closed: any error other than "not tracked" counts as tracked,
-    /// because the answer decides whether the file is trusted.
+    /// because the answer decides whether the file is trusted. Letter case is ignored (`icase`): pathspecs are
+    /// case-sensitive even with `core.ignorecase`, and a case-insensitive volume opens a tracked case variant (#516).
     public func isTracked(_ file: URL, repository: URL) async -> Bool {
         do {
-            try await git.run(["ls-files", "--error-unmatch", "--", file.path], in: repository)
+            try await git.run(["ls-files", "--error-unmatch", "--", ":(literal,icase)\(file.path)"], in: repository)
             return true
         } catch let error as GitError where error.status == 1 {
             return false

@@ -138,6 +138,33 @@ import Testing
         #expect(await configs.layers(for: project).trust.honoured)
     }
 
+    /// A committed case variant of the local file is what a case-insensitive volume opens as `.percolator.local.json`;
+    /// git's case-sensitive pathspec misses it, so it must still be gated (#516).
+    @Test func committedCaseVariantOfLocalFileIsGated() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: f.temp.url, name: "git")
+        try GitFixture.write(#"{"agent": {"permissionMode": "plan"}}"#, to: ".Percolator.Local.json", in: repo)
+        try await GitFixture.commitAll("variant", in: repo)
+        let configs = ProjectConfigs(loader: f.loader, worktrees: WorktreeService())
+        let project = Self.project(repo)
+        #expect(await configs.config(for: project).permissionMode == nil)
+        #expect(await configs.layers(for: project).localTracked)
+        #expect(await configs.trustStatus(for: project).state == .untrusted)
+    }
+
+    /// An untracked file whose on-disk name isn't exactly `.percolator.local.json` isn't the person's: gated (#516).
+    @Test func untrackedCaseVariantOfLocalFileIsGated() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: f.temp.url, name: "git")
+        try GitFixture.write(#"{"agent": {"permissionMode": "plan"}}"#, to: ".Percolator.Local.json", in: repo)
+        let configs = ProjectConfigs(loader: f.loader, worktrees: WorktreeService())
+        let project = Self.project(repo)
+        #expect(await configs.config(for: project).permissionMode == nil)
+        #expect(await configs.layers(for: project).localTracked)
+    }
+
     @Test func projectConfigsPassUserSettings() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }

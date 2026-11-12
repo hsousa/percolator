@@ -12,7 +12,7 @@ Consumers: `Project.settings`, `project.updateSetting`, migration (#248): `../Se
 - Global-only keys (`removingGlobalOnlyKeys`: `claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `sessions.autoName.instructions`) are dropped from repo layers with an issue. `xcslot.shims`: `../Slots/AGENTS.md`. `claude.settings` paths absolute or `~`.
 
 ## Trust gate
-- Repo layers = `.percolator.json` + the local file when git tracks it or it is a symlink/non-regular (`ProjectConfigs.localFileKind`, `lstat`; reported as `localTracked`). A regular untracked local file is always trusted. Trusted-only keys (commands, `agent.permissionMode`, env, system prompt, `resolve` argv) apply only while `ConfigLoader.Trust.hash` equals `Project.trustedConfigHash`; any change stops honouring. Global and `userSettings` always trusted.
+- Repo layers = `.percolator.json` + the local file when git tracks it in any letter case (`isTracked`, `:(literal,icase)` pathspec) or it is a symlink/non-regular or its on-disk name isn't exactly `.percolator.local.json` (case-insensitive APFS opens `.Percolator.Local.json`; `ProjectConfigs.localFileKind`, `lstat` + dir listing; reported as `localTracked`, #516). An untracked regular file under the exact name is always trusted. Trusted-only keys (commands, `agent.permissionMode`, env, system prompt, `resolve` argv) apply only while `ConfigLoader.Trust.hash` equals `Project.trustedConfigHash`; any change stops honouring. Global and `userSettings` always trusted.
 - `ProjectConfigs.status`: no items `noCommands`; honoured `trusted`; else `untrusted`/`changed`.
 
 ## `ConfigFileEditor`

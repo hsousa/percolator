@@ -133,4 +133,20 @@ import Testing
         #expect(await service.isTracked(local, repository: repo) == true)
         #expect(await service.isTracked(repo.appending(path: "README.md"), repository: repo) == true)
     }
+
+    /// The index holds `.Percolator.Local.json`, the working copy the exact name: still tracked (#516).
+    @Test func isTrackedIgnoresLetterCase() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        let service = WorktreeService()
+        let variant = repo.appending(path: ".Percolator.Local.json")
+        try "{}".write(to: variant, atomically: true, encoding: .utf8)
+        try await Git().run(["add", "--", variant.path], in: repo)
+        let local = repo.appending(path: ".percolator.local.json")
+        try FileManager.default.moveItem(at: variant, to: repo.appending(path: "renamed.tmp"))
+        try FileManager.default.moveItem(at: repo.appending(path: "renamed.tmp"), to: local)
+        #expect(await service.isTracked(local, repository: repo) == true)
+        #expect(await service.isTracked(repo.appending(path: "other.json"), repository: repo) == false)
+    }
 }

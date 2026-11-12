@@ -129,13 +129,42 @@ public struct ResolvedConfig: Sendable, Equatable {
     }
 
     /// Folder holding this project's worktrees (each session gets `<folder>/<session-slug>`).
-    public func worktreeDirectory(projectName: String, paths: PercolatorPaths) -> URL {
+    /// Throws `invalidRequest` when `worktrees.directory` resolves into a place a checkout could plant files that other
+    /// tools load (`refusal(of:paths:otherProjectRoots:home:)`, #526).
+    public func worktreeDirectory(
+        projectName: String, paths: PercolatorPaths, otherProjectRoots: [String] = [],
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws -> URL {
         let component = Self.pathComponent(projectName)
         guard let template = worktreeDirectoryTemplate else {
             return paths.worktreesRoot.appending(path: component, directoryHint: .isDirectory)
         }
         let substituted = template.replacingOccurrences(of: "{project}", with: component)
-        return URL(fileURLWithPath: (substituted as NSString).expandingTildeInPath, isDirectory: true)
+        let directory = URL(fileURLWithPath: (substituted as NSString).expandingTildeInPath, isDirectory: true)
+        if let reason = Self.refusal(of: directory, paths: paths, otherProjectRoots: otherProjectRoots, home: home) {
+            throw ProtocolError(code: .invalidRequest, message: "worktrees.directory \(directory.path) is \(reason); refused")
+        }
+        return directory
+    }
+
+    /// Why `directory` can't hold worktrees, or nil. Judged on the canonical path (symlinks, `..`, volume letter case), so
+    /// `~/link` → `~/.claude` is caught: inside a hidden folder of `home` (`~/.claude/skills`, `~/.codex`: tools there
+    /// load the checkout's files in every project) unless inside Percolator's own worktrees root, or inside another
+    /// project's root (its `.claude/` would load them). The project's own root is allowed: the repo already writes there.
+    static func refusal(of directory: URL, paths: PercolatorPaths, otherProjectRoots: [String], home: URL) -> String? {
+        let target = directory.canonicalized.path
+        let caseInsensitive = directory.isOnCaseInsensitiveVolume
+        func inside(_ root: URL) -> Bool { Confinement.isInside(target, root.canonicalized.path, caseInsensitive: caseInsensitive) }
+        if inside(paths.worktreesRoot) { return nil }
+        let homePath = home.canonicalized.path
+        if Confinement.isInside(target, homePath, caseInsensitive: caseInsensitive),
+           let first = target.split(separator: "/").dropFirst(homePath.split(separator: "/").count).first, first.hasPrefix(".") {
+            return "inside the hidden folder ~/\(first)"
+        }
+        if let project = otherProjectRoots.first(where: { inside(URL(fileURLWithPath: $0, isDirectory: true)) }) {
+            return "inside the project at \(project)"
+        }
+        return nil
     }
 
     /// `name` as exactly one path component, so `{project}` can't climb out of or nest under the template's folder.

@@ -96,6 +96,25 @@ import PercolatorProtocol
         #expect(FileManager.default.fileExists(atPath: path + "/README.md"))
     }
 
+    @Test func refusesAWorktreeDirectoryInsideAnotherProject() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let other = try await GitFixture.makeRepository(in: f.temp.url, name: "other")
+        _ = try await f.manager.addProject(path: other.path)
+        let skills = other.appending(path: ".claude/skills", directoryHint: .isDirectory)
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, worktreesDirectory: skills.path)
+        _ = try await GitFixture.git(["branch", "spare"], in: f.repo)
+        let project = try await f.manager.addProject(path: f.repo.path)
+        for workspace: WorkspaceRequest in [.newWorktree(branch: nil, baseRef: nil), .existingBranch(name: "spare")] {
+            let error = await #expect(throws: ProtocolError.self) {
+                try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "plant", workspace: workspace))
+            }
+            #expect(error?.code == .invalidRequest)
+        }
+        #expect(!FileManager.default.fileExists(atPath: skills.path))
+        #expect(await f.nonHomeSessions().isEmpty)
+    }
+
     @Test func rejectsDuplicateWorktreeFolder() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

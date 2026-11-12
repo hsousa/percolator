@@ -120,7 +120,7 @@ extension SessionManager {
             }
             let head = try await mappingGitErrors { try await worktrees.headCommit(of: sourceURL) }
             let config = await configs.config(for: project)
-            let root = config.worktreeDirectory(projectName: project.name, paths: paths)
+            let root = try await worktreeRoot(for: project, config: config)
             let registered = try await mappingGitErrors { try await worktrees.list(repository: projectURL) }
             let slug = try freeWorktreeDirectory(in: root, base: Slug.make(name), registered: registered).lastPathComponent
             let workspace = try await makeWorkspace(

@@ -99,7 +99,7 @@ extension SessionManager {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
             }
             let base = baseRef ?? config.baseRef
-            let worktreeRoot = config.worktreeDirectory(projectName: project.name, paths: paths)
+            let worktreeRoot = try await worktreeRoot(for: project, config: config)
             let branchName: String
             let directory: URL
             if let branch {
@@ -147,7 +147,7 @@ extension SessionManager {
             // The directory is named after the branch (not the session), suffixed while taken; the branch is never renamed
             // for it. A path git still has registered (a stale worktree whose folder is gone) is taken too, so a failed
             // checkout's cleanup can never remove or prune someone else's registration.
-            let worktreeRoot = config.worktreeDirectory(projectName: project.name, paths: paths)
+            let worktreeRoot = try await worktreeRoot(for: project, config: config)
             let directory = try freeWorktreeDirectory(in: worktreeRoot, base: Slug.make(branch), registered: registered)
             return .existingBranch(directory: directory, branch: branch)
 
@@ -307,6 +307,12 @@ extension SessionManager {
         case let .existingWorktree(path, branch):
             return .worktree(path: path, branch: branch, baseRef: nil, owned: false)
         }
+    }
+
+    /// `project`'s worktree folder, refused (`invalidRequest`) inside a hidden home folder or another registered project (#526).
+    func worktreeRoot(for project: Project, config: ResolvedConfig) async throws -> URL {
+        let others = await store.projects.filter { $0.id != project.id }.map(\.path)
+        return try config.worktreeDirectory(projectName: project.name, paths: paths, otherProjectRoots: others)
     }
 
     /// The first of `<root>/<base>`, `<base>-2`, … up to `maxBranchSuffix` that neither exists nor is a path git still has

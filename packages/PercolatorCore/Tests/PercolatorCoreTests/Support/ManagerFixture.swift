@@ -104,9 +104,10 @@ struct ManagerFixture {
     }
 
     /// A global config that points agents at the fake `claude` (global config is a trusted layer).
-    static func writeConfig(paths: PercolatorPaths, fake: FakeClaude, claudeHome: URL, binaryPath: String? = nil) throws {
+    static func writeConfig(paths: PercolatorPaths, fake: FakeClaude, claudeHome: URL, binaryPath: String? = nil, worktreesDirectory: String? = nil) throws {
+        let worktrees = worktreesDirectory.map { #""worktrees": {"directory": "\#($0)"},"# } ?? ""
         let json = #"""
-        {"claude": {"binaryPath": "\#(binaryPath ?? fake.executable.path)"},
+        {\#(worktrees)"claude": {"binaryPath": "\#(binaryPath ?? fake.executable.path)"},
          "env": {"FAKE_CLAUDE_DIR": "\#(fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(claudeHome.path)"}}
         """#
         try json.write(to: paths.configFile, atomically: true, encoding: .utf8)

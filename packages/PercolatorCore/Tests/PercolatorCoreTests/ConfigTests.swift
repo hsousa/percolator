@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
@@ -411,12 +412,114 @@ import Testing
         let f = try Fixture()
         defer { f.temp.remove() }
         let (defaults, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
-        #expect(defaults.worktreeDirectory(projectName: "snout", paths: f.paths).path == f.paths.worktreesRoot.appending(path: "snout").path)
+        #expect(try defaults.worktreeDirectory(projectName: "snout", paths: f.paths).path == f.paths.worktreesRoot.appending(path: "snout").path)
 
-        try f.write(#"{"worktrees": {"directory": "~/wt/{project}"}}"#, to: f.repoFile)
+        try f.write(#"{"worktrees": {"directory": "~/wt/{project}"}}"#, to: f.global)
         let (custom, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         let expected = FileManager.default.homeDirectoryForCurrentUser.appending(path: "wt/snout").path
-        #expect(custom.worktreeDirectory(projectName: "snout", paths: f.paths).path == expected)
+        #expect(try custom.worktreeDirectory(projectName: "snout", paths: f.paths).path == expected)
+    }
+
+    // MARK: worktrees.directory (#526)
+
+    private static let worktreesDirectoryJSON = #"{"worktrees": {"directory": "/w/{project}", "branchPrefix": "p/"}}"#
+
+    @Test func untrustedRepoWorktreeDirectoryIsListedAndIgnored() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(Self.worktreesDirectoryJSON, to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let untrusted = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(untrusted.trust.items.map(\.key) == ["worktrees.directory"])
+        #expect(untrusted.trust.items.first?.value == "/w/{project}")
+        #expect(untrusted.config.worktreeDirectoryTemplate == nil)
+        #expect(untrusted.config.branchPrefix == "p/")
+        #expect(untrusted.issues.map(\.message) == [#""worktrees.directory" is only allowed in the global config or an untracked .percolator.local.json; ignored"#])
+        #expect(try untrusted.config.worktreeDirectory(projectName: "snout", paths: f.paths).path == f.paths.worktreesRoot.appending(path: "snout").path)
+
+        let trusted = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: untrusted.trust.hash)
+        #expect(trusted.trust.honoured && trusted.issues.isEmpty)
+        #expect(try trusted.config.worktreeDirectory(projectName: "snout", paths: f.paths).path == "/w/snout")
+    }
+
+    @Test func untrackedLocalWorktreeDirectoryNeedsItsOwnTrust() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(Self.worktreesDirectoryJSON, to: f.localFile)
+        let untrusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(untrusted.config.worktreeDirectoryTemplate == nil)
+        #expect(untrusted.issues.count == 1)
+        let trusted = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
+        #expect(trusted.config.worktreeDirectoryTemplate == "/w/{project}")
+        #expect(trusted.issues.isEmpty)
+    }
+
+    /// A `ResolvedConfig` whose `worktrees.directory` is `template` (global config: always trusted).
+    private func configWithDirectory(_ template: String, _ f: Fixture) throws -> ResolvedConfig {
+        try f.write(#"{"worktrees": {"directory": "\#(template)"}}"#, to: f.global)
+        return ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config
+    }
+
+    @Test(arguments: ["{home}/.claude/skills", "{home}/.codex", "{home}/.claude", "{home}/x/../.claude/commands", "{home}/link/skills", "{home}/.Claude/skills"])
+    func worktreeDirectoryInAHiddenHomeFolderIsRefused(_ template: String) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let home = f.temp.url.appending(path: "user", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: home.appending(path: ".claude"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home.appending(path: "x"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: home.appending(path: "link"), withDestinationURL: home.appending(path: ".claude"))
+        let config = try configWithDirectory(template.replacingOccurrences(of: "{home}", with: home.path), f)
+        let error = #expect(throws: ProtocolError.self) {
+            try config.worktreeDirectory(projectName: "snout", paths: f.paths, home: home)
+        }
+        #expect(error?.code == .invalidRequest)
+        #expect(error?.message.contains("worktrees.directory") == true)
+    }
+
+    @Test func worktreeDirectoryInsideAnotherProjectIsRefused() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let other = f.temp.url.appending(path: "other", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let config = try configWithDirectory(other.path + "/.claude/skills", f)
+        let error = #expect(throws: ProtocolError.self) {
+            try config.worktreeDirectory(projectName: "snout", paths: f.paths, otherProjectRoots: [other.path], home: f.temp.url)
+        }
+        #expect(error?.code == .invalidRequest)
+        let atRoot = try configWithDirectory(other.path, f)
+        #expect(throws: ProtocolError.self) {
+            try atRoot.worktreeDirectory(projectName: "snout", paths: f.paths, otherProjectRoots: [other.path + "/"], home: f.temp.url)
+        }
+    }
+
+    @Test func worktreeDirectoryOutsideHiddenFoldersAndOtherProjectsIsAllowed() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let home = f.temp.url.appending(path: "user", directoryHint: .isDirectory)
+        let other = f.temp.url.appending(path: "other", directoryHint: .isDirectory)
+        // Its own project's folder, a plain home folder, a sibling whose name only starts like the other project's.
+        for template in [f.repo.path + "/.wt/{project}", home.path + "/wt/{project}", other.path + "-wt/{project}", home.path] {
+            let config = try configWithDirectory(template, f)
+            #expect(throws: Never.self) {
+                try config.worktreeDirectory(projectName: "snout", paths: f.paths, otherProjectRoots: [other.path], home: home)
+            }
+        }
+    }
+
+    @Test func worktreeDirectoryInPercolatorsOwnHiddenHomeIsAllowed() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let home = temp.url.appending(path: "user", directoryHint: .isDirectory)
+        let paths = PercolatorPaths(root: home.appending(path: ".percolator", directoryHint: .isDirectory))
+        try paths.createDirectories()
+        let defaults = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
+        #expect(try defaults.worktreeDirectory(projectName: "snout", paths: paths, home: home).path == paths.worktreesRoot.appending(path: "snout").path)
+        try #"{"worktrees": {"directory": "\#(paths.worktreesRoot.path)/mine/{project}"}}"#.write(to: paths.configFile, atomically: true, encoding: .utf8)
+        let custom = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
+        #expect(throws: Never.self) { try custom.worktreeDirectory(projectName: "snout", paths: paths, home: home) }
+        try #"{"worktrees": {"directory": "\#(paths.root.path)/{project}"}}"#.write(to: paths.configFile, atomically: true, encoding: .utf8)
+        let beside = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
+        #expect(throws: ProtocolError.self) { try beside.worktreeDirectory(projectName: "snout", paths: paths, home: home) }
     }
 
     @Test func repoTerminalCommandsAreIgnored() throws {
@@ -485,12 +588,13 @@ import Testing
     @Test func projectPlaceholderIsOneFolder() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.write(#"{"worktrees": {"directory": "/w/{project}"}}"#, to: f.repoFile)
+        try f.write(#"{"worktrees": {"directory": "/w/{project}"}}"#, to: f.global)
         let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
-        #expect(config.worktreeDirectory(projectName: "a/b", paths: f.paths).path == "/w/a-b")
-        #expect(config.worktreeDirectory(projectName: "..", paths: f.paths).path == "/w/project")
+        #expect(try config.worktreeDirectory(projectName: "a/b", paths: f.paths).path == "/w/a-b")
+        #expect(try config.worktreeDirectory(projectName: "..", paths: f.paths).path == "/w/project")
+        try f.write("{}", to: f.global)
         let defaults = ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config
-        #expect(defaults.worktreeDirectory(projectName: "..", paths: f.paths).path == f.paths.worktreesRoot.appending(path: "project").path)
+        #expect(try defaults.worktreeDirectory(projectName: "..", paths: f.paths).path == f.paths.worktreesRoot.appending(path: "project").path)
     }
 
     @Test func remoteDefaultsToOff() throws {

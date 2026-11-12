@@ -193,7 +193,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
     /// terminal starts (#26, #40): terminal commands, `agent.permissionMode`, `agent.appendSystemPrompt`,
-    /// `agent.env` and `env`. #21's setup commands join this list.
+    /// `agent.env` and `env`. #21's setup commands join this list. `worktrees.directory` too (#526): checking a repo out
+    /// into `~/.claude/skills` would make its files user-level skills in every project.
     func removingTrustedOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -201,6 +202,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 file: file,
                 message: #""\#(key)" is only allowed in the global config or an untracked .percolator.local.json; ignored"#
             ))
+        }
+        if worktrees?.directory != nil {
+            report("worktrees.directory")
+            copy.worktrees?.directory = nil
         }
         if env != nil {
             report("env")
@@ -257,6 +262,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if let mode = agent?.permissionMode { add("agent.permissionMode", mode) }
         if let prompt = agent?.appendSystemPrompt { add("agent.appendSystemPrompt", prompt) }
         for (name, value) in agent?.env ?? [:] { add("agent.env.\(name)", value) }
+        if let directory = worktrees?.directory { add("worktrees.directory", directory) }
         for (index, reference) in (sessions?.autoName?.references ?? []).enumerated() {
             if let resolve = reference.resolve { add("sessions.autoName.references.\(index).resolve", Self.displayed(argv: resolve)) }
         }

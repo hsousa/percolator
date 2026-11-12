@@ -1,0 +1,1 @@
+INTERNAL: Moved agent how-it-works notes out of the auto-loaded agent docs so they fit the size budget again. (#564)

@@ -1,15 +1,5 @@
 import CoreGraphics
-import MarkdownView
 import SwiftUI
-
-/// Draws `![caption](percolator-file:…)` images of one transcript row (`TranscriptFileLinks.rewrite`) as `InlineFileImage`.
-struct InlineFileImageRenderer: MarkdownImageRenderer {
-    let row: String
-
-    @MainActor func makeBody(configuration: MarkdownImageRendererConfiguration) -> some View {
-        InlineFileImage(path: TranscriptFileLinks.path(ofLink: configuration.url), caption: configuration.alternativeText, row: row)
-    }
-}
 
 /// An agent's inline picture (#477): a fixed-height thumbnail read through the daemon (`TranscriptFiles.thumbnail`), a
 /// click opens the viewer sheet. While it loads a same-height placeholder holds the row's height

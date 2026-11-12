@@ -6,6 +6,8 @@ import PercolatorProtocol
 enum RowHeightEstimator {
     /// Body text line height, points.
     static let lineHeight = 20.0
+    /// One line of agent Markdown prose: a body line plus its line spacing.
+    static let markdownLineHeight = 16.0 + AgentMarkdown.lineSpacing
     /// Average glyph advance of proportional body text, points.
     static let averageCharWidth = 7.5
     /// Monospaced code advance, points.
@@ -149,22 +151,44 @@ enum RowHeightEstimator {
         return Double(pictures.count) * ToolBodyMetrics.maxContentHeight + text
     }
 
-    /// Markdown text: paragraphs wrap by character count, table rows and fenced code count by line.
+    /// Markdown text: prose wraps by character count, table rows and fenced code count by line. A paragraph's source
+    /// lines join (soft breaks); a hard break, list item or heading starts a line. A gap goes between blocks (text after
+    /// a blank line, a fence or a table), never between a block's lines or list items: the renderer (`AgentMarkdown`)
+    /// draws them as one run. Erring tall pulls Jump to latest back up.
     static func markdown(_ text: String, width: Double) -> Double {
         let usable = max(width, minimumWidth)
-        let charsPerLine = max((usable / averageCharWidth).rounded(.down), 1)
         let codeCharsPerLine = max((usable / codeCharWidth).rounded(.down), 1)
+        var prose = ProseLines(charsPerLine: max((usable / averageCharWidth).rounded(.down), 1))
         var height = 0.0
         var inFence = false
         var paragraphs = 0
+        var inBlock = false
+        /// The last prose line was a list item: a blank line then another item is a loose list, still one run.
+        var inList = false
+        var afterHeading = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if !inFence, !trimmed.isEmpty, !trimmed.hasPrefix("|"), !trimmed.hasPrefix("```"), !trimmed.hasPrefix("~~~"),
+               TranscriptFileLinks.fileImages(inLine: trimmed) == 0 {
+                let content = trimmed.drop { $0 == ">" || $0 == " " }
+                let item = ProseLines.isListItem(content), heading = content.hasPrefix("#")
+                prose.add(line)
+                // A new block after a blank line (a loose list's next item is not), or without one: a heading, the
+                // line after it, a list's first item.
+                if inBlock ? (heading || afterHeading || (item && !inList)) : !(item && inList) { paragraphs += 1 }
+                inBlock = true
+                inList = item || (inList && line.first == " ")
+                afterHeading = heading
+                continue
+            }
+            height += prose.end()
+            inBlock = false
+            afterHeading = false
+            if !trimmed.isEmpty { inList = false }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 if !inFence { height += codeBlockPadding }
                 inFence.toggle()
-                continue
-            }
-            if inFence {
+            } else if inFence {
                 height += max((Double(line.count) / codeCharsPerLine).rounded(.up), 1) * codeLineHeight
             } else if trimmed.hasPrefix("|") {
                 height += tableRowHeight
@@ -172,12 +196,60 @@ enum RowHeightEstimator {
                 // Inline file images (#477) draw at a fixed thumbnail height, never measured from the picture.
                 height += Double(images) * InlineImageMetrics.thumbnailHeight
                 paragraphs += 1
-            } else if !trimmed.isEmpty {
-                height += (Double(trimmed.count) / charsPerLine).rounded(.up) * lineHeight
-                paragraphs += 1
             }
         }
-        return height + Double(max(paragraphs - 1, 0)) * paragraphSpacing
+        return height + prose.end() + Double(max(paragraphs - 1, 0)) * paragraphSpacing
+    }
+
+    /// Joins a prose block's source lines into rendered lines and counts their wrapped height.
+    private struct ProseLines {
+        let charsPerLine: Double
+        /// Height of the lines finished since the last `end()`.
+        private var height = 0.0
+        /// Characters of the rendered line being joined, and whether the next source line continues it.
+        private var pending = 0
+        private var continues = false
+
+        init(charsPerLine: Double) { self.charsPerLine = charsPerLine }
+
+        /// Adds a non-blank source line: joined to the line being built, or starting the next one.
+        mutating func add(_ line: Substring) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let content = trimmed.drop { $0 == ">" || $0 == " " }
+            if continues, !Self.startsLine(content) {
+                pending += 1 + content.count
+            } else {
+                finishLine()
+                pending = content.count
+            }
+            continues = !(line.hasSuffix("  ") || trimmed.hasSuffix("\\") || content.hasPrefix("#"))
+        }
+
+        /// The height of everything added since the last call; the next source line starts afresh.
+        mutating func end() -> Double {
+            finishLine()
+            defer { height = 0 }
+            return height
+        }
+
+        private mutating func finishLine() {
+            if pending > 0 { height += (Double(pending) / charsPerLine).rounded(.up) * markdownLineHeight }
+            pending = 0
+            continues = false
+        }
+
+        /// A list item or heading: its own line, never joined to the line above.
+        static func startsLine(_ content: Substring) -> Bool {
+            content.hasPrefix("#") || isListItem(content)
+        }
+
+        static func isListItem(_ content: Substring) -> Bool {
+            if let first = content.first, "-*+".contains(first), content.dropFirst().first == " " { return true }
+            let digits = content.prefix { $0.isASCII && $0.isNumber }
+            guard !digits.isEmpty, digits.count <= 9 else { return false }
+            let rest = content.dropFirst(digits.count)
+            return (rest.first == "." || rest.first == ")") && rest.dropFirst().first == " "
+        }
     }
 
     /// Plain text (a prompt, shown verbatim): every line, blank ones included, wraps by character count; no paragraph

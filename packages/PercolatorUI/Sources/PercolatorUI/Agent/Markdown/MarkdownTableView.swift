@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A markdown table as a plain `Grid` of `Text`: no per-cell geometry readers or preferences, so it costs nothing to
-/// scroll past (see `MarkdownSegments`). Header row semibold, rows separated by dividers, inside a rounded border.
+/// scroll past. Header row semibold, rows separated by dividers, inside a rounded border.
 struct MarkdownTableView: View {
     let table: MarkdownTableModel
 
@@ -31,13 +31,14 @@ struct MarkdownTableView: View {
         Text(Self.styled(cell.text)).multilineTextAlignment(table.alignments[column].text)
     }
 
-    /// `Text` doesn't draw the code intent itself: inline code gets MarkdownView's look (monospaced, tinted).
+    /// `Text` doesn't draw the code intent itself: inline code is monospaced and neutral like prose chips (a cell has
+    /// no `ProseRenderer`, so a plain background stands in for the chip).
     static func styled(_ text: AttributedString) -> AttributedString {
         var text = text
         for (intent, range) in text.runs[\.inlinePresentationIntent] where intent?.contains(.code) == true {
             text[range].font = .body.monospaced()
-            text[range].foregroundColor = .accentColor
-            text[range].backgroundColor = .accentColor.opacity(0.1)
+            text[range].foregroundColor = .primary
+            text[range].backgroundColor = .primary.opacity(ChipRects.opacity)
         }
         return text
     }

@@ -1,0 +1,1 @@
+IMPROVED: Agent replies use Percolator's own Markdown renderer: inline code shows as a monospaced chip, and a selection now runs across headings, paragraphs and lists. (#552)

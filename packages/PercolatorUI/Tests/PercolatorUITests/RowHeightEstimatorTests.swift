@@ -135,6 +135,29 @@ import Testing
         #expect(estimate(body, .nan) == estimate(body, RowHeightEstimator.defaultWidth))
     }
 
+    /// The renderer puts a gap between blocks only, never between list items or a paragraph's lines (#552).
+    @Test func markdownGapsAreBetweenBlocksNotLines() {
+        let line = RowHeightEstimator.markdownLineHeight, gap = RowHeightEstimator.paragraphSpacing
+        #expect(RowHeightEstimator.markdown("- a\n- b\n- c", width: 700) == 3 * line)
+        // A paragraph's source lines join (soft breaks); a hard break, list item or heading starts a line.
+        #expect(RowHeightEstimator.markdown("one\ntwo", width: 700) == line)
+        #expect(RowHeightEstimator.markdown("> quoted\n> more", width: 700) == line)
+        #expect(RowHeightEstimator.markdown("one  \ntwo", width: 700) == 2 * line)
+        #expect(RowHeightEstimator.markdown("one\\\ntwo", width: 700) == 2 * line)
+        #expect(RowHeightEstimator.markdown("- a\n* b\n+ c\n1. d\n2) e", width: 700) == 5 * line)
+        // Without blank lines the renderer still separates a heading and a list from the prose around them.
+        #expect(RowHeightEstimator.markdown("intro\n- a\n- b\n# h\ntext", width: 700) == 5 * line + 3 * gap)
+        #expect(RowHeightEstimator.markdown("> - a\n> - b", width: 700) == 2 * line)
+        // Joined lines wrap together: three 60-character lines are two wrapped lines at 93 characters per line.
+        let sixty = String(repeating: "a", count: 60)
+        #expect(RowHeightEstimator.markdown([sixty, sixty, sixty].joined(separator: "\n"), width: 700) == 2 * line)
+        #expect(RowHeightEstimator.markdown("a\n\nb", width: 700) == 2 * line + gap)
+        #expect(RowHeightEstimator.markdown("## H\n\npara\n\n- one\n- two\n", width: 700) == 4 * line + 2 * gap)
+        #expect(RowHeightEstimator.markdown("a\n\n\n\nb", width: 700) == 2 * line + gap)
+        // A loose list is still one run; an item's later paragraph and text after the list get their gap.
+        #expect(RowHeightEstimator.markdown("- a\n\n- b\n\n  more\n\n- c\n\nafter", width: 700) == 5 * line + 2 * gap)
+    }
+
     @Test func topLevelMessagesIncludeTheActionStrip() {
         #expect(estimate(prompt("hi")) == promptChrome + RowHeightEstimator.plainLineHeight)
         #expect(estimate(text("hello")) == RowHeightEstimator.rowInsets
@@ -199,10 +222,9 @@ import Testing
         #expect(estimate(prompt(wrapped + "a")) == promptChrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight)
     }
 
-    /// Markdown counting (20pt lines and 8pt gaps) overflowed at 8 lines; the view's body text clamps past 13.
+    /// Prompts count plain lines, not Markdown ones (that overflowed at 8 lines); the view's body text clamps past 13.
     @Test func aTenLinePromptIsNotClamped() {
         #expect(estimate(prompt(lines(10))) == promptChrome + 10 * line)
-        #expect(RowHeightEstimator.markdown(lines(10), width: bubbleTextWidth()) > PromptBubbleMetrics.clampHeight)
     }
 
     @Test func aPromptWithANonFiniteWidthStillEstimatesFinitely() {

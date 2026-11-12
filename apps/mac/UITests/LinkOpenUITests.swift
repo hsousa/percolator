@@ -85,6 +85,10 @@ final class LinkOpenUITests: PercolatorUITestCase {
             try await self.daemon.sessions().lazy.compactMap { $0.browserTabs?.first }.first { $0.title == "Link Fixture" }
         }
         XCTAssertEqual(titled.url, canonical)
+        // The transcript beside the new tab still shows the reply (with our renderer it once went blank until the tab
+        // closed, #552).
+        XCTAssertTrue(reply.exists && reply.frame.height > 0 && !reply.frame.intersection(transcript.frame).isNull,
+                      "the transcript went blank once the browser tab opened: \(transcript.debugDescription.prefix(1500))")
 
         // The same page again focuses that tab: still one tab.
         clickLink(in: transcript, reply: reply)

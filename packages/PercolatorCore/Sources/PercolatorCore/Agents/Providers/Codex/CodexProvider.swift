@@ -199,7 +199,10 @@ struct CodexProvider: AgentProvider {
     ) -> ProcessConfiguration {
         ProcessConfiguration(
             executable: binary, arguments: ["app-server"] + CodexMcpOverrides.arguments(for: mcp) + ["--listen", "stdio://"],
-            environment: launchEnvironment(base: baseEnvironment, config: config, accountOverlay: accountOverlay), currentDirectory: workspace
+            // The MCP token last: no config `env` replaces it.
+            environment: launchEnvironment(base: baseEnvironment, config: config, accountOverlay: accountOverlay)
+                .merging(CodexMcpOverrides.environment(for: mcp)) { _, new in new },
+            currentDirectory: workspace
         )
     }
 
@@ -233,7 +236,7 @@ struct CodexProvider: AgentProvider {
         guard isValidConversationID(conversationID) else { return nil }
         return TerminalProgram(
             executable: binary, arguments: Self.resumeArguments(conversationID: conversationID, settings: settings, mcp: mcp),
-            accountOverlay: accountOverlay, strippedVariables: strippedVariables
+            accountOverlay: accountOverlay, launchVariables: CodexMcpOverrides.environment(for: mcp), strippedVariables: strippedVariables
         )
     }
 

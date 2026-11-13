@@ -174,7 +174,7 @@ actor TerminalSupervisor: TerminalAttaching {
         let configuration = ptyConfiguration(
             program, environment: TerminalLaunch.environment(
                 base: base, config: config, isAgent: agent != nil, accountOverlay: program.accountOverlay,
-                strippedVariables: program.strippedVariables
+                strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
             ),
             workspace: workspace, size: size
         )
@@ -242,6 +242,14 @@ actor TerminalSupervisor: TerminalAttaching {
             switch self {
             case .shell: [:]
             case let .direct(program): program.accountOverlay
+            }
+        }
+
+        /// The variables a hand-off program's launch needs off argv (`TerminalProgram.launchVariables`).
+        var launchVariables: [String: String] {
+            switch self {
+            case .shell: [:]
+            case let .direct(program): program.launchVariables
             }
         }
 
@@ -369,7 +377,7 @@ actor TerminalSupervisor: TerminalAttaching {
         let configuration = ptyConfiguration(
             program, environment: TerminalLaunch.environment(
                 base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
-                strippedVariables: program.strippedVariables
+                strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
             ),
             workspace: workspace, size: PTYSize(cols: cols, rows: rows)
         )
@@ -815,7 +823,7 @@ extension TerminalSupervisor {
                     configuration = ptyConfiguration(
                         program, environment: TerminalLaunch.environment(
                             base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
-                            strippedVariables: program.strippedVariables
+                            strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
                         ),
                         workspace: workspace, size: PTYSize(cols: 80, rows: 24)
                     )

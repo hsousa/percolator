@@ -8,16 +8,31 @@ import Foundation
 /// No hint: `thread/start`'s `developerInstructions` (and `-c developer_instructions`) replace the person's own
 /// `developer_instructions` from `config.toml` rather than adding to it (checked with `codex debug prompt-input`), so
 /// Codex learns the tools from their descriptions alone.
+///
+/// The token never goes into argv (#539: process lists, spindumps): it rides the Codex process's own environment
+/// (`environment(for:)`) and `env_vars` forwards it to the server (Codex starts stdio servers with a filtered environment;
+/// verified on 0.166.0 with a live app-server).
 enum CodexMcpOverrides {
+    /// The launch variables kept off argv.
+    static let forwardedVariables: Set<String> = [McpServerLaunch.tokenVariable]
+
+    /// The variables the Codex process (app-server or hand-off TUI) carries for `launch`; none for nil.
+    static func environment(for launch: McpServerLaunch?) -> [String: String] {
+        launch?.env.filter { forwardedVariables.contains($0.key) } ?? [:]
+    }
+
     /// The `-c` pairs for `launch`; none for nil.
     static func arguments(for launch: McpServerLaunch?) -> [String] {
         guard let launch else { return [] }
         let prefix = "mcp_servers.\(CodexToml.key(launch.serverName))."
-        return [
+        var arguments = [
             "-c", prefix + "command=" + CodexToml.string(launch.command.path),
             "-c", prefix + "args=[]",
-            "-c", prefix + "env=" + CodexToml.inlineTable(launch.env),
+            "-c", prefix + "env=" + CodexToml.inlineTable(launch.env.filter { !forwardedVariables.contains($0.key) }),
         ]
+        let forwarded = environment(for: launch).keys.sorted()
+        if !forwarded.isEmpty { arguments += ["-c", prefix + "env_vars=" + CodexToml.stringArray(forwarded)] }
+        return arguments
     }
 }
 
@@ -50,6 +65,11 @@ enum CodexToml {
             (0x30 ... 0x39).contains(byte) || (0x41 ... 0x5A).contains(byte) || (0x61 ... 0x7A).contains(byte) || byte == 0x5F || byte == 0x2D
         }
         return bare ? value : string(value)
+    }
+
+    /// An array of strings: `["a", "b"]`.
+    static func stringArray(_ values: [String]) -> String {
+        "[" + values.map(string).joined(separator: ", ") + "]"
     }
 
     /// An inline table of strings, keys (always quoted) sorted: `{"A" = "x", "B" = "y"}` (`{}` when empty).

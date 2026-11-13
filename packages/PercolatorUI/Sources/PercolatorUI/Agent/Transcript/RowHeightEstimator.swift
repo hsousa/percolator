@@ -27,7 +27,6 @@ enum RowHeightEstimator {
     static let loadEarlierHeight = 44.0
     static let bottomHeight = 1.0
     static let thinkingLineHeight = 30.0
-    static let noticeHeight = 44.0
     /// The glyph and its gap before an agent notice's text (`AgentNoticeRow`).
     static let agentNoticeGlyphWidth = 22.0
     /// Horizontal padding a row's content loses inside its column: `Spacing.xxl` each side (`TranscriptCellContent`).
@@ -95,8 +94,10 @@ enum RowHeightEstimator {
             return rowInsets + lineHeight + (exit.message.map { codeBlock($0, width: contentWidth) } ?? 0)
         case .agentExit:
             return rowInsets + lineHeight * 2
-        case .notice:
-            return noticeHeight
+        case .notice(_, let value):
+            // Unrecognized output (`RawJSONTile`, captioned): its pretty-printed JSON by line, capped as the tile scrolls.
+            let lines = value.prettyPrinted.split(separator: "\n", omittingEmptySubsequences: false).count
+            return rowInsets + RawJSONTileMetrics.height(lines: lines, captioned: true)
         case .agentNotice(_, let notice):
             // Callout text beside a glyph, estimated with body line metrics: a slight overestimate on purpose (the cell
             // measures itself; too tall settles without a jump back up).

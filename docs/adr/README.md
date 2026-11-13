@@ -14,3 +14,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0008](0008-person-ticket-accept-time-binding.md) Person tickets bind to the accept-time peer; exec before accept is a residual (#515)
 - [0009](0009-own-markdown-renderer.md) Render agent Markdown ourselves on SwiftUI Text (#376)
 - [0010](0010-prose-rows-for-lists-and-quotes.md) Lists and quotes are rows, each its own Text (#555)
+- [0011](0011-checked-in-xcode-json-projects.md) Checked-in Xcode JSON projects replace XcodeGen (#574)

@@ -1,0 +1,1 @@
+INTERNAL: Decided to replace XcodeGen with checked-in Xcode JSON projects (ADR 0011); the migration is #585. (#574)

@@ -6,6 +6,14 @@ import Testing
 @testable import PercolatorCore
 
 @Suite(.timeLimit(.minutes(1))) struct RemoteListenerTests {
+    /// The OS hands ephemeral ports to any `bind(0)` or outgoing connect, so one freed there could be taken again before
+    /// the test binds it (a whole run's rebind found its "free" port gone, #588); below the range only explicit binds land.
+    @Test func aFreePortIsBelowTheEphemeralRangeAndBindable() async throws {
+        let port = try await freePort()
+        #expect(port >= 20000 && port < 49152)
+        #expect(await portIsFree(port))
+    }
+
     private func listener(
         _ f: RemoteFixture, bind: [String] = ["127.0.0.1"], port: UInt16 = 0, made: MadeListeners = MadeListeners(),
         backoff: [Duration] = [.milliseconds(20)]

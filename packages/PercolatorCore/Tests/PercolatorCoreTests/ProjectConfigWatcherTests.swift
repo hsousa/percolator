@@ -164,8 +164,14 @@ import Testing
         let project = Self.project(at: repo.path)
         await watcher.watch(project)
         let local = repo.appending(path: ".percolator.local.json")
+        // A second, unfiltered stream on the same root: if the config callback never comes, it tells a filter or debounce
+        // problem (events arrived) from fseventsd delivering nothing for the root (#588).
+        let raw = Mutex<[String]>([])
+        let rawHandle = FSEventsWatching(latency: 0.05).watch(repo, isRelevant: { path in raw.withLock { $0.append(path) }; return false }) {}
+        await rawHandle.started()
+        defer { rawHandle.stop() }
         // Atomic saves (temp file + rename) of the local file report.
-        #expect(try await calls.rewrite(local, untilPast: 0))
+        #expect(try await calls.rewrite(local, untilPast: 0), "raw events under the root: \(raw.withLock { $0.suffix(5) }) (\(raw.withLock { $0.count }) total), raw stream watching: \(rawHandle.isWatching)")
 
         // In-place writes report too.
         #expect(try await calls.rewrite(local, untilPast: calls.settled(), atomically: false))

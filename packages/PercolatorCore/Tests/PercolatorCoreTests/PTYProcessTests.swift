@@ -181,7 +181,10 @@ private final class Counter: Sendable {
         let terminal = try #require(controllingTerminal(of: process.pid))
         #expect(terminal.device == device)
         #expect(terminal.foreground == UInt32(process.pid))
-        #expect(openDescriptors(of: process.pid) == [0, 1, 2])
+        // `launch` returns at the exec; dyld may still hold the program's image or volume open for a moment (2 in 500
+        // fresh `/bin/sleep`s showed `/bin/sleep`, `/` or the OS cryptex as fd 3+, #588). A leaked descriptor never goes.
+        let pid = process.pid
+        #expect(await TerminalProbe.eventually { openDescriptors(of: pid) == [0, 1, 2] }, "\(openDescriptors(of: pid))")
         await process.terminate(grace: .milliseconds(200))
     }
 

@@ -407,11 +407,16 @@ func portIsFree(_ port: UInt16) async -> Bool {
     return (try? await probe.start()) != nil
 }
 
-/// A loopback port that is free now (bound by a probe, then released).
+/// A loopback port that is free now (bound by a probe, then released), below the ephemeral range (49152+): the OS hands a
+/// freed ephemeral port to the next `bind(0)` or outgoing connect, which in a parallel run took a test's "free" port
+/// before it bound it (#588). Below it only explicit binds land, and two callers rarely draw the same random port.
 func freePort() async throws -> UInt16 {
-    let probe = WebSocketListener(host: "127.0.0.1", port: 0)
-    let port = try await probe.start()
-    probe.stop()
-    for await _ in probe.stopped {}
-    return port
+    for _ in 0 ..< 50 {
+        let probe = WebSocketListener(host: "127.0.0.1", port: UInt16.random(in: 20000 ..< 49152))
+        guard let port = try? await probe.start() else { probe.stop(); continue }
+        probe.stop()
+        for await _ in probe.stopped {}
+        return port
+    }
+    throw POSIXError(.EADDRINUSE)
 }

@@ -42,6 +42,7 @@ cat > "$work/bin/swift" << 'STUB'
 #!/usr/bin/env bash
 echo "swift $*" >> "$STUB_LOG"
 [[ -d "${PERCOLATOR_TEST_ROOT:-/nonexistent}" ]] && echo "swift-root $PERCOLATOR_TEST_ROOT" >> "$STUB_LOG"
+echo "swift-width ${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH-unset}" >> "$STUB_LOG"
 [[ -n "${STUB_FAIL_PKG:-}" && "$*" == *"/packages/$STUB_FAIL_PKG"* ]] && exit 1
 exit 0
 STUB
@@ -109,7 +110,7 @@ run() { # run <env assignments...> <script> [args]; sets $status, log in $work/l
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCLIENT -u PERCOLATOR_TEST_MAX_RUN_BROWSERHOST -u PERCOLATOR_TEST_MAX_RUN_MAC \
     -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_TEST_MAX_RUN_IOS -u PERCOLATOR_TEST_MAX_RUN_UI_IOS -u PERCOLATOR_UI_HARNESS_BIN \
     -u PERCOLATOR_UI_HARNESS_WAIT -u TEST_RUNNER_PERCOLATOR_UI_HARNESS -u TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
-    -u PERCOLATOR_VM_QUEUED PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
+    -u PERCOLATOR_VM_QUEUED -u SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
     TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
     PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
   status=$?
@@ -142,6 +143,10 @@ roots=$(grep '^swift-root ' "$work/log" | cut -d' ' -f2 | sort -u)
 check "every package run sees its own PERCOLATOR_TEST_ROOT" $?
 leftover=0; for dir in $roots; do [[ -e "$dir" ]] && leftover=1; done
 check "every run's temp root is removed after it" $leftover
+# #588: Swift Testing starts every test at once and a test's time limit counts its wait for a cooperative thread, so a
+# whole Core run failed ~1500 tests on time; every package run caps the tests in flight (64 unless the caller set it).
+[[ $(grep -c '^swift-width 64$' "$work/log") -eq $(grep -c '^swift test ' "$work/log") ]]
+check "every package run caps Swift Testing's parallelism at 64" $?
 # ADR 0002: Protocol, Client and UI also build for iOS, inside the package's own ticket, right after its swift test.
 ios_build() { echo "^xcodebuild build -quiet -scheme $1 -destination generic/platform=iOS -skipPackagePluginValidation\$"; }
 for pkg in PercolatorProtocol PercolatorClient PercolatorUI; do
@@ -161,6 +166,9 @@ logged "^xcslot run --weight 1 --label test BrowserHost -- $work/bin/browser-hos
 check "all packages: the browser host tests queue too (weight 1, label 'test BrowserHost')" $?
 in_order() { [[ $(grep -n -m1 -e "$1" "$work/log" | cut -d: -f1) -lt $(grep -n -m1 -e "$2" "$work/log" | cut -d: -f1) ]]; }
 in_order 'label test ProjectFormatCheck' 'label test BrowserHost'; check "all packages: the browser host tests run last" $?
+run env SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8 "$test_sh" PercolatorCore
+logged '^swift-width 8$' && ! logged '^swift-width 64$'
+check "a caller's SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH wins" $?
 
 run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorClient "$test_sh"
 check "a failing iOS build makes the run exit 1" $((status == 1 ? 0 : 1))

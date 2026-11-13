@@ -473,9 +473,23 @@ final class FactoryCalls: @unchecked Sendable {
         return out as Data
     }
 
-    private static let noisyFixture = Result { try noisyPNG() }
-    /// The 2000x2000 noise PNG, built once per process (it costs seconds of CPU).
-    static func noisy() throws -> Data { try noisyFixture.get() }
+    /// Built once per process on a thread of its own: it costs seconds of CPU. As a plain `static let` the first caller
+    /// built it on its cooperative thread and every concurrent caller blocked another one in `dispatch_once` (6 of the
+    /// pool's 18 in a whole Core run, #588).
+    private static let noisyFixture: Task<Data, any Error> = {
+        let executor = ThreadTaskExecutor()
+        return Task(executorPreference: executor) {
+            defer { executor.shutdown() }
+            return try noisyPNG()
+        }
+    }()
+
+    /// The 2000x2000 noise PNG. Callers suspend while it is built; a caller's cancellation (its time limit) ends only its
+    /// own wait, never the shared build.
+    static func noisy() async throws -> Data {
+        guard let result = await untilCancelled({ await noisyFixture.result }) else { throw CancellationError() }
+        return try result.get()
+    }
 
     /// A fresh cache removed (awaited) when `body` ends, so no `percolator-sim-full-*` directory outlives the test.
     private func withCache(_ body: (ScreenshotCache) async throws -> Void) async throws {
@@ -484,8 +498,15 @@ final class FactoryCalls: @unchecked Sendable {
         await cache.removeAll()
     }
 
+    @Test(.timeLimit(.minutes(1))) func aCancelledWaitForTheNoisyFixtureLeavesTheSharedBuildRunning() async throws {
+        let cancelled = Task { try await Self.noisy() }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        #expect(try await Self.noisy().count > Int(AttachmentLimits.maxReadBytes))
+    }
+
     @Test(.timeLimit(.minutes(1))) func anOversizedScreenshotIsDownscaledInlineButStoredInFull() async throws {
-        let original = try Self.noisy()
+        let original = try await Self.noisy()
         #expect(original.count > Int(AttachmentLimits.maxReadBytes))
         let attach = RecordingAttacher()
         let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
@@ -510,7 +531,7 @@ final class FactoryCalls: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1))) func anOversizedCaptureIsKeptInFullForChunkedReads() async throws {
-        let original = try Self.noisy()
+        let original = try await Self.noisy()
         try await withCache { cache in
             let service = make(simctl: FakeSimctl(responses: [original]), cache: cache)
             let result = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
@@ -526,7 +547,7 @@ final class FactoryCalls: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1))) func aToolScopedCaptureIsNotKeptInTheCache() async throws {
-        let original = try Self.noisy()
+        let original = try await Self.noisy()
         try await withCache { cache in
             let service = make(simctl: FakeSimctl(responses: [original, original]), cache: cache)
             let params = SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil)
@@ -558,7 +579,7 @@ final class FactoryCalls: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1))) func shutdownAllEmptiesTheScreenshotCache() async throws {
-        let png = try Self.noisy()
+        let png = try await Self.noisy()
         try await withCache { cache in
             let service = make(simctl: FakeSimctl(responses: [png]), cache: cache)
             let result = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
@@ -570,7 +591,7 @@ final class FactoryCalls: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1))) func aScreenshotReadChecksTheDeviceIdAndTheCachedOwner() async throws {
-        let png = try Self.noisy()
+        let png = try await Self.noisy()
         try await withCache { cache in
             let service = make(simctl: FakeSimctl(responses: [png]), cache: cache)
             let full = try #require(try await service.screenshot(

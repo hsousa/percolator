@@ -57,6 +57,10 @@ actor TerminalSupervisor: TerminalAttaching {
     private let scrollbackCapacity: Int
     private let flushInterval: Duration
     private let flushMaxStaleness: Duration
+    /// Times the periodic flush: its tick and how long a terminal has been dirty (tests drive it with a manual clock).
+    private let flushClock: any Clock<Duration>
+    /// Time on `flushClock` since this supervisor was made.
+    private let flushElapsed: @Sendable () -> Duration
     private let subscriberPendingLimit: Int
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
@@ -70,7 +74,7 @@ actor TerminalSupervisor: TerminalAttaching {
     private var flushTask: Task<Void, Never>?
     /// Idle-flush bookkeeping: the end offset seen at the previous tick, and when a terminal first became dirty.
     private var observed: [TerminalID: UInt64] = [:]
-    private var dirtySince: [TerminalID: ContinuousClock.Instant] = [:]
+    private var dirtySince: [TerminalID: Duration] = [:]
     /// The periodic tick's off-actor file writes; synchronous flushes (exit, shutdown) wait for it so an older snapshot can't land after a newer one.
     private var inFlightWrites: Task<[TerminalID: UInt64], Never>?
     #if DEBUG
@@ -97,6 +101,7 @@ actor TerminalSupervisor: TerminalAttaching {
         paths: PercolatorPaths? = nil,
         flushInterval: Duration = TerminalSupervisor.flushInterval,
         flushMaxStaleness: Duration = TerminalSupervisor.flushMaxStaleness,
+        flushClock: any Clock<Duration> = ContinuousClock(),
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         now: @escaping @Sendable () -> Date = { Date() },
@@ -113,6 +118,8 @@ actor TerminalSupervisor: TerminalAttaching {
         self.paths = paths
         self.flushInterval = flushInterval
         self.flushMaxStaleness = flushMaxStaleness
+        self.flushClock = flushClock
+        flushElapsed = Self.elapsed(on: flushClock)
         self.scrollbackCapacity = scrollbackCapacity
         self.subscriberPendingLimit = subscriberPendingLimit
         self.now = now
@@ -653,6 +660,12 @@ extension TerminalSupervisor {
     static let restoredMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
     static let restartedMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: terminal restarted]\u{1B}[0m\r\n"
 
+    /// Time on `clock` since this call, as a closure (an `any Clock`'s instants can't be subtracted without opening it).
+    fileprivate static func elapsed<C: Clock<Duration>>(on clock: C) -> @Sendable () -> Duration {
+        let start = clock.now
+        return { start.duration(to: clock.now) }
+    }
+
     fileprivate func scrollbackStore(_ projectID: ProjectID) -> ScrollbackStore? {
         paths.map { ScrollbackStore(directory: $0.projectDirectory(projectID).appending(path: "terminals", directoryHint: .isDirectory)) }
     }
@@ -685,7 +698,7 @@ extension TerminalSupervisor {
     /// on the actor; the file write runs off it, so terminal requests aren't stalled behind disk I/O.
     fileprivate func flushIdle() async {
         guard inFlightWrites == nil else { return }
-        let instant = ContinuousClock.now
+        let instant = flushElapsed()
         var jobs: [(id: TerminalID, store: ScrollbackStore, endOffset: UInt64, data: Data)] = []
         for (id, entry) in entries where !entry.closing {
             guard let store = entry.scrollback, let snapshot = hub.snapshot(id), flushed[id] != snapshot.endOffset else {
@@ -730,9 +743,10 @@ extension TerminalSupervisor {
     fileprivate func startFlushing() {
         guard flushTask == nil, !shuttingDown, paths != nil else { return }
         let interval = flushInterval
+        let clock = flushClock
         flushTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: interval)
+                try? await clock.sleep(for: interval)
                 if Task.isCancelled { return }
                 await self?.flushIdle()
             }

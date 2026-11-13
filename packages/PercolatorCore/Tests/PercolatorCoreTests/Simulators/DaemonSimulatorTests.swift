@@ -163,7 +163,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func anOversizedScreenshotIsReadBackInChunksAndHostileRangesAreRefused() async throws {
-        let original = try SimulatorServiceTests.noisy()
+        let original = try await SimulatorServiceTests.noisy()
         try await Self.run(FakeSimctl(script: [.success(original)])) { rig in
         guard case .simulatorScreenshot(let shot) = try await rig.client.request(
             .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.session, udid: "B2", attachTo: nil))),

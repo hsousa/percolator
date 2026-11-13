@@ -119,7 +119,7 @@ import PercolatorProtocol
     @Test func aRemoteConnectionsOversizedScreenshotCarriesNoPath() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let original = try SimulatorServiceTests.noisy()
+        let original = try await SimulatorServiceTests.noisy()
         let cache = ScreenshotCache()
         let service = SimulatorService(simctl: FakeSimctl(responses: [original]), workerFactory: { _ in StubWorker() },
                                        attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose,

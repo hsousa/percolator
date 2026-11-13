@@ -7,7 +7,9 @@ import PercolatorClient
 /// A preview tab's file model (#476) against a real daemon: it reads the file, reads it again when an editor saves it over
 /// (an atomic rename), and shows a deletion over the last content. Caught `files.watch` keying a workspace file by a
 /// directory-hinted URL (`spec.md/`), which no FSEvents path ever matched.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct FilePreviewIntegrationTests {
+/// Three minutes, like `ProjectConfigWatcherTests`' real stream: fseventsd delays or drops changes under a loaded whole
+/// Core run, and the saves below are retried until one lands (27 s alone on a busy Mac, past one minute in a whole run, #588).
+@MainActor @Suite(.timeLimit(.minutes(3))) struct FilePreviewIntegrationTests {
     @Test func aPreviewFollowsSavesAndADeletionOfItsFile() async throws {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }

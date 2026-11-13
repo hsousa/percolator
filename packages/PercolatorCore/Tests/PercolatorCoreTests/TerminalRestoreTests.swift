@@ -352,44 +352,63 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         await f.terminals.shutdown()
     }
 
+    /// One flush tick on `clock`: advances past it and returns once the tick (its file write included) is done and the
+    /// loop sleeps again.
+    private func tick(_ clock: ManualClock, _ interval: Duration) async {
+        await clock.waitForSleepers(1)
+        clock.advance(by: interval)
+        await clock.waitForSleepers(1)
+    }
+
+    /// Ticks on a manual clock (#588: real 20 ms appends against a 50 ms tick flaked once a loaded run stretched a sleep).
     @Test(.timeLimit(.minutes(1)))
     func aTerminalThatKeepsPrintingIsNotRewrittenEveryTickButOnceItGoesQuiet() async throws {
-        let f = try await ManagerFixture.make(flushInterval: .milliseconds(50), flushMaxStaleness: .seconds(3600))
+        let clock = ManualClock()
+        let interval: Duration = .seconds(5)
+        let f = try await ManagerFixture.make(flushInterval: interval, flushMaxStaleness: .seconds(3600), flushClock: clock)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
         let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
-        #expect(await TerminalProbe.eventually { store.exists(info.id) })
         await f.terminals.flushForTesting()
         let before = try #require(store.read(info.id)).endOffset
-        for _ in 0 ..< 30 {
+        for _ in 0 ..< 5 {
             f.terminals.hub.append(Data("tick\n".utf8), to: info.id)
-            try await Task.sleep(for: .milliseconds(20))
+            await tick(clock, interval)
+            #expect(store.read(info.id)?.endOffset == before)
         }
-        #expect(store.read(info.id)?.endOffset == before)
+        // Quiet now; the shell may still print once (its prompt), which only delays the write by a tick.
+        var ticks = 0
+        while flushedOffset(store, info.id) < (f.terminals.hub.snapshot(info.id)?.endOffset ?? .max), ticks < 3 {
+            await tick(clock, interval)
+            ticks += 1
+        }
         let target = try #require(f.terminals.hub.snapshot(info.id)).endOffset
         #expect(target > before)
-        #expect(await TerminalProbe.eventually { flushedOffset(store, info.id) >= target })
+        #expect(flushedOffset(store, info.id) == target)
         await f.terminals.shutdown()
     }
 
     @Test(.timeLimit(.minutes(1)))
     func aTerminalThatNeverGoesQuietIsStillWrittenAfterTheStalenessBound() async throws {
-        let f = try await ManagerFixture.make(flushInterval: .milliseconds(50), flushMaxStaleness: .milliseconds(200))
+        let clock = ManualClock()
+        let interval: Duration = .seconds(5)
+        let f = try await ManagerFixture.make(flushInterval: interval, flushMaxStaleness: .seconds(15), flushClock: clock)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
         let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
-        #expect(await TerminalProbe.eventually { store.exists(info.id) })
-        let before = store.read(info.id)?.endOffset ?? 0
-        let streaming = Task {
-            while !Task.isCancelled {
-                f.terminals.hub.append(Data("tick\n".utf8), to: info.id)
-                do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-            }
+        await f.terminals.flushForTesting()
+        let before = try #require(store.read(info.id)).endOffset
+        // Dirty from the first tick on: ticks 2 and 3 are 5 s and 10 s in, short of the bound; tick 4 reaches 15 s.
+        for _ in 0 ..< 3 {
+            f.terminals.hub.append(Data("tick\n".utf8), to: info.id)
+            await tick(clock, interval)
+            #expect(flushedOffset(store, info.id) == before)
         }
-        #expect(await TerminalProbe.eventually { flushedOffset(store, info.id) > before })
-        streaming.cancel()
+        f.terminals.hub.append(Data("tick\n".utf8), to: info.id)
+        await tick(clock, interval)
+        #expect(flushedOffset(store, info.id) > before)
         await f.terminals.shutdown()
     }
 

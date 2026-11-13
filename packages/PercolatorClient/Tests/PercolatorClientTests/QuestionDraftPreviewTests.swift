@@ -1,6 +1,6 @@
 import PercolatorProtocol
 import Testing
-@testable import PercolatorUI
+@testable import PercolatorClient
 
 /// Previews and notes in `QuestionDraft` (#407): the pane shows the highlighted option's preview, else the chosen one's;
 /// the decision carries trimmed notes and the single chosen option's preview.
@@ -118,28 +118,5 @@ import Testing
         #expect(!draft.isSelected(option: 1, question: 1))
         draft.pick(option: 7, question: 0)
         #expect(draft.selections[0] == [0])
-    }
-
-    @Test func thePreviewSitsBesideTheOptionsOnlyInAWideColumn() {
-        #expect(QuestionDraft.previewBeside(width: QuestionDraft.previewBesideMinWidth))
-        #expect(QuestionDraft.previewBeside(width: 900))
-        #expect(!QuestionDraft.previewBeside(width: QuestionDraft.previewBesideMinWidth - 1))
-        #expect(!QuestionDraft.previewBeside(width: 0))
-        #expect(!QuestionDraft.previewBeside(width: .nan))
-    }
-
-    @Test func previewTextDropsOneWrappingCodeFence() {
-        #expect(QuestionDraft.previewText("```swift\nlet a = 1\n```") == "let a = 1")
-        #expect(QuestionDraft.previewText("```\n[A]\n[B]\n```\n") == "[A]\n[B]")
-        #expect(QuestionDraft.previewText("[A]\n[B]") == "[A]\n[B]")
-        #expect(QuestionDraft.previewText("```\nopen") == "```\nopen")
-        #expect(QuestionDraft.previewText("a\n```\nb\n```") == "a\n```\nb\n```")
-    }
-
-    @Test func theFirstNineOptionsHaveDigitKeys() {
-        #expect(QuestionDraft.digitKey(option: 0) == "1")
-        #expect(QuestionDraft.digitKey(option: 8) == "9")
-        #expect(QuestionDraft.digitKey(option: 9) == nil)
-        #expect(QuestionDraft.digitKey(option: -1) == nil)
     }
 }

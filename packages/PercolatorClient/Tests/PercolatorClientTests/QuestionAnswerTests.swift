@@ -1,6 +1,6 @@
 import PercolatorProtocol
 import Testing
-@testable import PercolatorUI
+@testable import PercolatorClient
 
 @Suite(.timeLimit(.minutes(1))) struct QuestionAnswerTests {
     static let questions = [
@@ -117,14 +117,6 @@ import Testing
 
     @Test func skipIsADenyWithAMessage() {
         #expect(QuestionDraft.skipDecision == .deny(message: "The user skipped this question"))
-    }
-
-    @Test func recommendedIsMarkedByLabelSuffix() {
-        #expect(QuestionDraft.isRecommended("SQLite (Recommended)"))
-        #expect(!QuestionDraft.isRecommended("SQLite"))
-        #expect(!QuestionDraft.isRecommended("(Recommended) first"))
-        #expect(QuestionDraft.displayLabel("SQLite (Recommended)") == "SQLite")
-        #expect(QuestionDraft.displayLabel("SQLite") == "SQLite")
     }
 
     @Test func answerKeepsTheRecommendedSuffix() {

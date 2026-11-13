@@ -1,0 +1,1 @@
+FIXED: An agent's question keeps the answers you started (page, choices, typed answer, notes) when you switch sessions or move its tab. (#594)

@@ -1,10 +1,12 @@
+import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
 /// `AskUserQuestion`: one card, one question at a time ("1 of N" with prev/next), options with their descriptions,
 /// the recommended one marked, a preview pane when options carry previews (beside the options in a wide column, below
 /// them otherwise; the last hovered option's preview, else the chosen one's), a typed-answer field, a notes field and Skip.
-/// Answers are kept while paging. Keys: digits pick, ↩ = Next/Submit everywhere (⌥↩ is a newline in Notes), ⌘↩ too.
+/// Answers are kept while paging and while the card is rebuilt (the draft is the session's, #594).
+/// Keys: digits pick, ↩ = Next/Submit everywhere (⌥↩ is a newline in Notes), ⌘↩ too.
 /// Card keys are window shortcuts (`keyboardShortcut`, like `ApprovalBlock`), not `onKeyPress` on a focusable card: in
 /// the agent surface the card never took focus, not even from a click (VM runs, #407).
 struct QuestionBlock: View {
@@ -14,19 +16,23 @@ struct QuestionBlock: View {
     let isResponding: Bool
     let bindsShortcuts: Bool
     let respond: (PermissionDecision) -> Void
-    @State private var draft: QuestionDraft
+    /// The answers so far: the agent's `AgentSession.questionDrafts` entry, so they outlive this view (#594).
+    @Binding private var draft: QuestionDraft
     /// The option last under the pointer, whose preview the pane shows. Kept while the pointer moves on inside the card
     /// (into the pane to scroll or copy it); cleared when it leaves the card or an option is picked.
     @State private var hovered: Int?
     @State private var width = 0.0
     @FocusState private var focus: Field?
 
-    init(request: PermissionRequest, isResponding: Bool, bindsShortcuts: Bool, respond: @escaping (PermissionDecision) -> Void) {
+    init(
+        request: PermissionRequest, draft: Binding<QuestionDraft>, isResponding: Bool, bindsShortcuts: Bool,
+        respond: @escaping (PermissionDecision) -> Void
+    ) {
         self.request = request
+        _draft = draft
         self.isResponding = isResponding
         self.bindsShortcuts = bindsShortcuts
         self.respond = respond
-        _draft = State(initialValue: QuestionDraft(questions: request.questions ?? []))
     }
 
     var body: some View {

@@ -91,4 +91,49 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         selectHomeAgent(timeout: 20)
         assertAnsweredCard(toolUseID, timeout: 30)
     }
+
+    /// #594: answers in progress outlive the card's view. Question 1 answered, on question 2 with notes typed, another
+    /// session shown and this one again: still question 2, the notes, and question 1's pick.
+    /// The card's "N of M" (a static text: XCUITest may give its text as the value, the label empty).
+    private func waitForProgress(_ text: String) {
+        let progress = element("question-progress")
+        let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text), object: progress)
+        XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: 10), .completed, "progress is \"\(progress.label)\" / \(String(describing: progress.value))")
+    }
+
+    func testAPartialAnswerSurvivesSwitchingSessions() async throws {
+        try installQuestionFakeClaude(secondQuestion: true)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
+        launchApp()
+        selectHomeAgent(timeout: 20)
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        send("ask me")
+
+        let stacked = element("question-option-0-0")
+        XCTAssertTrue(stacked.waitForExistence(timeout: 20), "no question card")
+        waitForProgress("1 of 2")
+        stacked.click()
+        element("question-next").click()
+        waitForProgress("2 of 2")
+        let notes = element("question-notes-1")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), "question 2 has no notes field")
+        notes.click()
+        notes.typeText("half done")
+
+        let work = element("session-row-work")
+        XCTAssertTrue(work.waitForExistence(timeout: 10), "no row for work")
+        work.click()
+        waitUntilGone("question-card")
+        selectHomeAgent(timeout: 20)
+
+        XCTAssertTrue(element("question-card").waitForExistence(timeout: 10), "the question card didn't come back")
+        waitForProgress("2 of 2")
+        let kept = element("question-notes-1")
+        XCTAssertTrue(kept.waitForExistence(timeout: 5), "not on question 2")
+        XCTAssertEqual(kept.value as? String, "half done", "the notes were lost")
+        element("question-previous").click()
+        waitForProgress("1 of 2")
+        element("question-notes-0").hover()
+        assertPicked(pane: element("question-preview"))
+    }
 }

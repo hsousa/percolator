@@ -48,6 +48,10 @@ public final class AgentSession {
     public private(set) var failure: String?
     /// Requests with a `respond` in flight: the UI disables their buttons, and a second respond is dropped.
     public private(set) var respondingTo: Set<String> = []
+    /// The person's in-progress answers to pending `AskUserQuestion` requests, by request id (#594): shared by every view
+    /// of the agent and kept while the card's view is torn down (a session switch, a tab move). A draft goes once its
+    /// request leaves `conversation.pendingRequests` (answered, cancelled, missing from a reconnect's snapshot).
+    public private(set) var questionDrafts: [String: QuestionDraft] = [:]
     /// Subagents and background commands, from the daemon's stream.
     public var tasks: [AgentTask] { conversation.tasks }
     /// Prompts sent during a turn, held by the daemon until it ends (empty when none).
@@ -160,6 +164,25 @@ public final class AgentSession {
         guard respondingTo.insert(requestID).inserted else { return false }
         defer { respondingTo.remove(requestID) }
         return await perform(ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
+    }
+
+    /// The person's answers to a question request so far: the kept draft, else a fresh one on question 1.
+    public func questionDraft(for request: PermissionRequest) -> QuestionDraft {
+        questionDrafts[request.id] ?? QuestionDraft(questions: request.questions ?? [])
+    }
+
+    /// Keeps the person's answers to a pending question request. Dropped unless the request is pending with the draft's
+    /// questions: a card's late write after its request went (or was asked again with other questions) must not leave a
+    /// draft behind.
+    public func setQuestionDraft(_ draft: QuestionDraft, for requestID: String) {
+        guard Self.fits(draft, conversation.pendingRequests.first { $0.id == requestID }) else { return }
+        questionDrafts[requestID] = draft
+    }
+
+    /// A kept draft indexes the questions it was made for: it fits only its pending request asking exactly those.
+    private static func fits(_ draft: QuestionDraft, _ request: PermissionRequest?) -> Bool {
+        guard let request else { return false }
+        return draft.questions == (request.questions ?? [])
     }
 
     /// Asks the daemon to stop the running task with this key. One request per task until Claude reports it (a second call is
@@ -319,5 +342,10 @@ public final class AgentSession {
         conversation = working
         if let commands = working.info?.slashCommands, !commands.isEmpty, commands != slashCommands { slashCommands = commands }
         if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in working.tasks.contains { $0.key == key && $0.isRunning } } }
+        if !questionDrafts.isEmpty {
+            let pending = Dictionary(working.pendingRequests.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let kept = questionDrafts.filter { Self.fits($0.value, pending[$0.key]) }
+            if kept.count != questionDrafts.count { questionDrafts = kept }
+        }
     }
 }

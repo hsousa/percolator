@@ -1,3 +1,4 @@
+import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 

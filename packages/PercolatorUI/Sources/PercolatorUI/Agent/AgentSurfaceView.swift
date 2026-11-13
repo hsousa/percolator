@@ -172,6 +172,7 @@ public struct AgentSurfaceView: View {
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
                 PendingRequestView(
                     request: request,
+                    draft: session.questionDraftBinding(for: request),
                     isResponding: session.respondingTo.contains(request.id),
                     // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
                     bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus)

@@ -14,12 +14,20 @@ extension PercolatorUITestCase {
     /// turn up to its `can_use_tool` request, waits for the daemon's `control_response` (written to `questionAnswerFile`),
     /// writes Claude's recorded transcript of that turn (session id swapped for its own) under `claudeConfigDirectory`,
     /// then prints the rest (the answered tool result, the closing text, `result`) and idles. A daemon restart then rebuilds
-    /// the conversation from that transcript. Returns the question's tool use id.
+    /// the conversation from that transcript. Returns the question's tool use id. `secondQuestion` adds "Which accent
+    /// colour?" (Blue / Orange) to the request, for tests that page (#594); don't submit it (the transcript has one).
     @discardableResult
-    func installQuestionFakeClaude() throws -> String {
-        let lines = try String(contentsOf: Self.claudeFixtures.appending(path: "ask-question-preview.jsonl"), encoding: .utf8)
+    func installQuestionFakeClaude(secondQuestion: Bool = false) throws -> String {
+        var lines = try String(contentsOf: Self.claudeFixtures.appending(path: "ask-question-preview.jsonl"), encoding: .utf8)
             .split(separator: "\n").map(String.init)
         let requestIndex = try XCTUnwrap(lines.firstIndex { $0.contains(#""subtype":"can_use_tool""#) }, "no can_use_tool in the fixture")
+        if secondQuestion {
+            let end = #""multiSelect":false}]}"#
+            XCTAssertTrue(lines[requestIndex].contains(end), "the fixture's question list changed shape")
+            let accent = #"{"question":"Which accent colour?","header":"Accent","options":[{"label":"Blue","description":"Calm"},"#
+                + #"{"label":"Orange","description":"Warm"}],"multiSelect":false}"#
+            lines[requestIndex] = lines[requestIndex].replacingOccurrences(of: end, with: #""multiSelect":false},"# + accent + "]}")
+        }
         let request = try JSONSerialization.jsonObject(with: Data(lines[requestIndex].utf8)) as? [String: Any]
         let toolUseID = try XCTUnwrap((request?["request"] as? [String: Any])?["tool_use_id"] as? String)
         let initLine = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(lines.first).utf8)) as? [String: Any]

@@ -77,7 +77,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
             : Set([mainShown, secondaryShown].compactMap(\.self))
         let pruned = unseen.filter { layout.region(of: $0) != nil && !shown.contains($0) }
         prunedUnseen = pruned
-        let git = SidebarRowText.git(session.git, fallbackBranch: nil)
+        let stat = Self.diffStat(session.git)
         let pinned = pinned
         sections = Self.regions.compactMap { region in
             let surfaces = layout.surfaces(in: region)
@@ -88,7 +88,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
                 let isDiff = surface == .diff
                 return Row(
                     surface: surface, region: region, title: tab.title, symbol: tab.symbol, isExited: tab.isExited,
-                    added: isDiff ? git?.added : nil, removed: isDiff ? git?.removed : nil,
+                    added: isDiff ? stat?.added : nil, removed: isDiff ? stat?.removed : nil,
                     isShown: shown.contains(surface), isUnseen: pruned.contains(surface),
                     canClose: session.canClose(surface, isHome: isHome),
                     canMoveUp: movable && index > 0 && surfaces[index - 1] != pinned,
@@ -98,6 +98,13 @@ public struct WorkspacePresentation: Equatable, Sendable {
             }
             return Section(region: region, rows: rows)
         }
+    }
+
+    /// The Diff row's `+a −d`, each past 999 as "999+" (a huge diff never widens the row); nil without line changes.
+    static func diffStat(_ git: GitSummary?) -> (added: String, removed: String)? {
+        guard let git, git.additions > 0 || git.deletions > 0 else { return nil }
+        let capped = { (count: Int) in count > 999 ? "999+" : "\(count)" }
+        return ("+\(capped(git.additions))", "−\(capped(git.deletions))")
     }
 
     public var isEmpty: Bool { sections.isEmpty }

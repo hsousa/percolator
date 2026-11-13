@@ -12,14 +12,16 @@ public enum SidebarMetrics {
     /// A group member's header leading padding (#304): the tile sits inset from the group header's folder glyph.
     public static let memberProjectLeading: CGFloat = headerHorizontalPadding
     /// A top-level (ungrouped) project header's leading padding (#304): its tile's left edge lines up with a group
-    /// header's folder glyph (the List places a selectable row's content ~10pt further in than a group header's, so the
-    /// glyph's 10pt padding lands ~6pt left of a member's tile: VM-measured on macOS 27, `SidebarGroupsUITests`).
+    /// header's folder glyph, drawn at the group row's leading edge (#589; VM screenshot on macOS 27, `SidebarGroupsUITests`).
     public static let topLevelProjectLeading: CGFloat = 0
     /// Where a session row's text starts: the header's padding, its tile and the gap before the project name.
     public static let sessionTextInset: CGFloat = sessionTextInset(projectLeading: headerHorizontalPadding)
 
     /// Where a session row's text starts under a project header with `projectLeading` padding: in line with its name.
     public static func sessionTextInset(projectLeading: CGFloat) -> CGFloat { projectLeading + tile + Spacing.m }
+    /// The x a session row's state glyph is centred on (#589): the middle of the gutter under its project's tile, from the
+    /// row's text inset (`sessionTextInset(projectLeading:)`).
+    public static func gutterCentre(textInset: CGFloat) -> CGFloat { textInset - Spacing.m - tile / 2 }
     /// The state glyph's square; the unread dot inside it.
     public static let glyph: CGFloat = 14
     public static let unreadDot: CGFloat = 9
@@ -40,7 +42,9 @@ public enum SidebarMetrics {
 }
 
 /// The parts of a sidebar row whose frames the layout tests read (anchors only: nothing is measured at run time).
-enum SidebarLayoutPart: Hashable, Sendable { case title, subtitle, tile, glyph, approvalTool, approvalButtons }
+enum SidebarLayoutPart: Hashable, Sendable {
+    case title, subtitle, tile, glyph, slot, tasks, workspace, approvalTool, approvalButtons
+}
 
 struct SidebarLayoutAnchors: PreferenceKey {
     static let defaultValue: [SidebarLayoutPart: Anchor<CGRect>] = [:]
@@ -51,6 +55,7 @@ struct SidebarLayoutAnchors: PreferenceKey {
 
 extension View {
     func sidebarAnchor(_ part: SidebarLayoutPart) -> some View {
-        anchorPreference(key: SidebarLayoutAnchors.self, value: .bounds) { [part: $0] }
+        // Merges, so a part inside another part (the workspace icon in the subtitle) keeps its own anchor.
+        transformAnchorPreference(key: SidebarLayoutAnchors.self, value: .bounds) { $0[part] = $1 }
     }
 }

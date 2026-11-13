@@ -60,7 +60,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 
 ## Sidebar (`Sidebar/`)
 - Row views take `SidebarRowContent`/`SidebarModel.Row`, never the store. Style/wording pure (`StatusGlyphStyle`, `ProjectTileStyle`, `SidebarRowStyle`, `SidebarRowText`); selection never changes colours.
-- Title x = project name x = `SidebarMetrics.sessionTextInset(projectLeading:)`; tests measure via `SidebarLayoutAnchors`.
+- Title x = project name x = `SidebarMetrics.sessionTextInset(projectLeading:)`; tests measure via `SidebarLayoutAnchors`. Session glyph sits in the gutter under the tile (`gutterCentre(textInset:)`), a project header's at its trailing edge; trailing order = `SidebarRowStyle.trailingItems` (`+` room reserved only with an `onNewSession`; iOS passes nil). Rows hold and show no git changes (#589: diff, files, clean, ↑/↓ not in row, tooltip or label).
 - A11y: text block = `SidebarRowLeaf`, always `.ignore` with combined label/id/value/help, never flips type; controls are siblings (approval buttons below, header `+` in an overlay over a hidden slot copy). `ProjectTile(accessibilityID:)` value element must be `.isStaticText` or XCUITest reads "".
 - `ProjectTile` image keys include host+project+pixels+token (tokens collide across projects/hosts); preview decodes under a distinct `preview\n...` key.
 

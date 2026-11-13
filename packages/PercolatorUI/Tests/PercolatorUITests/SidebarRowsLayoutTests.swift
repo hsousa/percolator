@@ -48,6 +48,54 @@ import Testing
         #expect(abs(try #require(noHome[.title]).minX - SidebarMetrics.sessionTextInset) < 0.5)
     }
 
+    /// #589: a session's glyph sits in the gutter, centred under its project's tile and on the row's two lines; the title
+    /// keeps its x at every sidebar width.
+    @Test(arguments: [220.0, 260.0, 400.0])
+    func aSessionsGlyphSitsInTheGutterUnderTheTile(width: Double) throws {
+        for projectLeading in [SidebarMetrics.memberProjectLeading, SidebarMetrics.topLevelProjectLeading] {
+            let inset = SidebarMetrics.sessionTextInset(projectLeading: projectLeading)
+            let row = try frames(SidebarSessionRowView(content: content(), leadingInset: inset), width: width)
+            let glyph = try #require(row[.glyph])
+            let title = try #require(row[.title])
+            let subtitle = try #require(row[.subtitle])
+            #expect(abs(glyph.midX - SidebarMetrics.gutterCentre(textInset: inset)) < 0.5, "\(width) glyph \(glyph)")
+            #expect(glyph.maxX < title.minX, "glyph \(glyph) left of title \(title)")
+            #expect(abs(title.minX - inset) < 0.5, "\(width) title \(title)")
+            #expect(abs(glyph.midY - (title.minY + subtitle.maxY) / 2) < 1, "glyph \(glyph) on lines \(title) \(subtitle)")
+        }
+    }
+
+    /// A project header's tile owns the gutter: its home's glyph stays at the trailing edge.
+    @Test func aProjectHeadersGlyphStaysAtTheTrailingEdge() throws {
+        let full = try frames(header(home: content("home")), width: 300)
+        let glyph = try #require(full[.glyph])
+        #expect(abs(glyph.maxX - (300 - SidebarMetrics.headerHorizontalPadding)) < 0.5, "glyph \(glyph)")
+    }
+
+    /// #589: a session row trails with its slot then its tasks icon at the edge; the workspace icon leads its subtitle.
+    @Test func aSessionRowTrailsSlotThenTasksAndLeadsItsSubtitleWithTheWorkspaceIcon() throws {
+        var row = content(tasks: 2)
+        row.slot = try SidebarRowStyleTests.runningSlot()
+        row.kind = .worktree
+        let parts = try frames(SidebarSessionRowView(content: row), width: 300)
+        let title = try #require(parts[.title]), slot = try #require(parts[.slot]), tasks = try #require(parts[.tasks])
+        let workspace = try #require(parts[.workspace]), subtitle = try #require(parts[.subtitle])
+        #expect(title.maxX <= slot.minX && slot.maxX <= tasks.minX, "title \(title) slot \(slot) tasks \(tasks)")
+        #expect(abs(tasks.maxX - (300 - SidebarMetrics.headerHorizontalPadding)) < 0.5, "tasks \(tasks)")
+        #expect(abs(workspace.minX - subtitle.minX) < 0.5, "workspace \(workspace) leads subtitle \(subtitle)")
+    }
+
+    /// A project header trails slot → tasks → glyph; its subtitle has no workspace icon.
+    @Test func aProjectHeaderTrailsSlotTasksThenGlyph() throws {
+        var home = content("home", tasks: 1)
+        home.slot = try SidebarRowStyleTests.runningSlot()
+        home.kind = .root
+        let parts = try frames(header(home: home), width: 300)
+        let slot = try #require(parts[.slot]), tasks = try #require(parts[.tasks]), glyph = try #require(parts[.glyph])
+        #expect(slot.maxX <= tasks.minX && tasks.maxX <= glyph.minX, "slot \(slot) tasks \(tasks) glyph \(glyph)")
+        #expect(parts[.workspace] == nil)
+    }
+
     /// The tile is centred against the two text lines of a full header.
     @Test func theTileIsCentredOnTheTwoLinesOfAFullHeader() throws {
         let full = try frames(header(home: content("home")), width: 300)
@@ -75,7 +123,8 @@ import Testing
         // Within a pixel: the hosting view rounds frames to the backing scale, `sizeThatFits` doesn't.
         #expect(abs(glyph.width - idealGlyph.width) < 1 && abs(glyph.height - idealGlyph.height) < 1, "\(glyph) vs \(idealGlyph)")
         #expect(abs(buttons.width - idealButtons.width) < 1, "\(buttons) vs \(idealButtons)")
-        #expect(glyph.maxX <= 200 + 0.5 && buttons.maxX <= 200 + 0.5, "glyph \(glyph) buttons \(buttons)")
+        #expect(glyph.minX >= 0 && glyph.maxX < title.minX, "glyph \(glyph) stays in the gutter")
+        #expect(buttons.maxX <= 200 + 0.5, "buttons \(buttons)")
         // Under 220pt the buttons go below the tool name; wider, beside it.
         let tool = try #require(narrow[.approvalTool])
         #expect(buttons.minY >= tool.maxY - 0.5, "narrow: buttons \(buttons) below tool \(tool)")

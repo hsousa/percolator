@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import AppKit
 import XCTest
 
 /// Sidebar order, custom groups and project names (#304): default creation order, New Group from a project's menu,
@@ -14,6 +15,35 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         var projects: [String: Project] = [:]
         for name in names { projects[name] = try await daemon.seed(projectName: name).project }
         return projects
+    }
+
+    /// The screen x of the leftmost dark pixel across `frame`'s middle row in `screenshot` (of a window at `window`):
+    /// where a glyph is drawn, which an element's AX frame doesn't say.
+    private func inkMinX(in frame: CGRect, screenshot: XCUIScreenshot, window: CGRect) -> CGFloat? {
+        guard let image = screenshot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        let scale = CGFloat(width) / window.width
+        // The context's rows run top-down in memory, as the screenshot's.
+        let row = Int(((frame.midY - window.minY) * scale).rounded())
+        let first = max(0, Int(((frame.minX - window.minX) * scale).rounded()))
+        let last = min(width, Int(((frame.maxX - window.minX) * scale).rounded()))
+        guard (0..<height).contains(row), first < last else { return nil }
+        for x in first..<last {
+            let offset = (row * width + x) * 4
+            let luminance = (Int(pixels[offset]) + Int(pixels[offset + 1]) + Int(pixels[offset + 2])) / 3
+            if luminance < 180 { return window.minX + CGFloat(x) / scale }
+        }
+        return nil
     }
 
     private func waitForHeaders(_ names: [String]) {
@@ -197,14 +227,21 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         let loose = element("project-tile-zeta").frame, member = element("project-tile-mid").frame
         let gapAfterMember = play.frame.minY - element("project-header-mid").frame.maxY
         let stackedGap = side.frame.minY - play.frame.maxY
-        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        let window = app.windows.firstMatch
+        let screenshot = window.screenshot()
+        let shot = XCTAttachment(screenshot: screenshot)
         shot.name = "sidebar"
         shot.lifetime = .keepAlways
         add(shot)
-        let measured = "header \(work.frame.minX), loose tile \(loose.minX), member tile \(member.minX), "
+        // The header's AX frame is its row's, not its glyph's: a leading padding inside the row doesn't move it (#589:
+        // it once drew the glyph 10pt in, right of a member's tile), so the glyph is found in the screenshot.
+        let glyph = try XCTUnwrap(inkMinX(in: work.frame, screenshot: screenshot, window: window.frame), "no group glyph drawn")
+        let measured = "header \(work.frame.minX), glyph \(glyph), loose tile \(loose.minX), member tile \(member.minX), "
             + "gap after member \(gapAfterMember), stacked gap \(stackedGap)"
         print("sidebar insets: \(measured)")
 
+        XCTAssertEqual(glyph, loose.minX, accuracy: 2, "the group glyph lines up with a loose project's tile: \(measured)")
+        XCTAssertLessThan(glyph, member.minX, "the group glyph sits left of its members' tiles: \(measured)")
         XCTAssertEqual(loose.minX, work.frame.minX, accuracy: 1.5, "a loose project's tile lines up with the group glyph: \(measured)")
         XCTAssertGreaterThanOrEqual(member.minX - loose.minX, 4, "a member is inset from loose projects: \(measured)")
         XCTAssertLessThanOrEqual(stackedGap, 6, "stacked group headers sit ~4pt apart: \(measured)")

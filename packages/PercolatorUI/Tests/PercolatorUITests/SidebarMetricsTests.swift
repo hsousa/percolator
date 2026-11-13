@@ -11,6 +11,13 @@ import Testing
         #expect(SidebarMetrics.sessionTextInset == SidebarMetrics.headerHorizontalPadding + SidebarMetrics.tile + Spacing.m)
     }
 
+    /// A session's glyph sits in the gutter under its project's tile, centred on the tile, whatever the project's padding.
+    @Test(arguments: [SidebarMetrics.memberProjectLeading, SidebarMetrics.topLevelProjectLeading])
+    func theGutterIsCentredUnderTheTile(projectLeading: CGFloat) {
+        let inset = SidebarMetrics.sessionTextInset(projectLeading: projectLeading)
+        #expect(SidebarMetrics.gutterCentre(textInset: inset) == projectLeading + SidebarMetrics.tile / 2)
+    }
+
     // MARK: Elapsed
 
     @Test func elapsedIsCompact() {
@@ -30,11 +37,11 @@ import Testing
 
     private func content(
         glyph: SidebarModel.GlyphState = .working, started: TimeInterval? = 28, tasks: Int = 0,
-        pending: PendingRequestSummary? = nil, git: GitSummary? = nil
+        pending: PendingRequestSummary? = nil, git: GitSummary? = nil, kind: SidebarModel.Kind? = nil
     ) -> SidebarRowContent {
         SidebarRowContent(
             name: "fix-login", glyph: glyph, runningTasks: tasks,
-            turnStartedAt: started.map { now.addingTimeInterval(-$0) }, pending: pending, git: git
+            turnStartedAt: started.map { now.addingTimeInterval(-$0) }, pending: pending, git: git, kind: kind
         )
     }
 
@@ -45,10 +52,10 @@ import Testing
         #expect(SidebarRowText.help(content(glyph: .idle, started: nil), now: now) == nil)
     }
 
-    @Test func accessibilityLabelCombinesEverything() {
+    @Test func accessibilityLabelCombinesEverythingButGitChanges() {
         let label = SidebarRowText.accessibilityLabel(
             content(
-                tasks: 2, git: GitSummary(branch: "feat/login", additions: 12, deletions: 3, ahead: 1, behind: 0)
+                tasks: 2, git: GitSummary(branch: "feat/login", additions: 12, deletions: 3, ahead: 1, behind: 2), kind: .worktree
             ),
             provider: "Codex", now: now
         )
@@ -57,24 +64,33 @@ import Testing
         #expect(label.contains("28s"), "\(label)")
         #expect(label.contains("2 running tasks"), "\(label)")
         #expect(label.contains("Provider: Codex"), "\(label)")
-        #expect(label.contains("feat/login"), "\(label)")
-        #expect(label.contains("1 ahead"), "\(label)")
-        #expect(!label.contains("behind"), "\(label)")
-        #expect(label.contains("12 added"), "\(label)")
-        #expect(label.contains("3 removed"), "\(label)")
+        #expect(label.contains("Worktree"), "\(label)")
+        #expect(label.contains("Branch feat/login"), "\(label)")
+        // #589: changes, ahead/behind and clean left the sidebar row (#408 gives them a home).
+        for gone in ["ahead", "behind", "added", "removed", "files changed", "No changes"] {
+            #expect(!label.contains(gone), "\(gone): \(label)")
+        }
     }
 
-    @Test func accessibilityLabelSaysOneTaskAndCleanAndLeavesOutWhatIsAbsent() {
+    @Test func accessibilityLabelSaysOneTaskAndLeavesOutWhatIsAbsent() {
         let label = SidebarRowText.accessibilityLabel(
-            content(glyph: .unread, started: nil, tasks: 1, git: GitSummary(branch: "main")), provider: nil, now: now
+            content(glyph: .unread, started: nil, tasks: 1, git: GitSummary(branch: "main", dirtyFiles: 3), kind: .root),
+            provider: nil, now: now
         )
         #expect(label.contains("1 running task"), "\(label)")
         #expect(!label.contains("tasks"), "\(label)")
         #expect(label.contains("Unread"), "\(label)")
-        #expect(label.contains("No changes"), "\(label)")
+        #expect(label.contains("Project root"), "\(label)")
+        #expect(!label.contains("files changed") && !label.contains("No changes"), "\(label)")
         #expect(!label.contains("Provider:"), "\(label)")
         let bare = SidebarRowText.accessibilityLabel(content(glyph: .idle, started: nil), provider: nil, now: now)
-        #expect(bare == "fix-login", "\(bare)")
+        #expect(bare == "fix-login", "no kind (a project header's home): no workspace words: \(bare)")
+    }
+
+    @Test func helpNamesRunningTasksAfterTheStateAndSlot() {
+        #expect(SidebarRowText.help(content(tasks: 2), now: now) == "Working 28s\n2 running tasks")
+        #expect(SidebarRowText.help(content(glyph: .idle, started: nil, tasks: 1), now: now) == "1 running task")
+        #expect(SidebarRowText.help(content(glyph: .idle, started: nil, tasks: 0), now: now) == nil)
     }
 
     @Test func aPendingApprovalNamesTheToolAndTheOthersWaiting() {
@@ -88,17 +104,18 @@ import Testing
         #expect(SidebarRowText.approvalTool(PendingRequestSummary(requestID: "q", kind: .question, tool: "Ask")) == nil)
     }
 
-    // MARK: Git subtitle
+    // MARK: Subtitle
 
-    @Test func gitPartShowsAheadBehindAndStatOrClean() {
-        let dirty = SidebarRowText.git(GitSummary(branch: "b", additions: 4, deletions: 2, ahead: 1, behind: 3), fallbackBranch: nil)
-        #expect(dirty == SidebarRowText.Git(branch: "b", ahead: "↑1", behind: "↓3", added: "+4", removed: "−2", isClean: false))
-        let clean = SidebarRowText.git(GitSummary(branch: nil), fallbackBranch: "created-as")
-        #expect(clean == SidebarRowText.Git(branch: "created-as", ahead: nil, behind: nil, added: nil, removed: nil, isClean: true))
-        let onlyAdded = SidebarRowText.git(GitSummary(branch: "b", additions: 1), fallbackBranch: nil)
-        #expect(onlyAdded?.added == "+1" && onlyAdded?.removed == "−0" && onlyAdded?.isClean == false)
-        #expect(SidebarRowText.git(nil, fallbackBranch: nil) == nil)
-        #expect(SidebarRowText.git(nil, fallbackBranch: "wt")?.branch == "wt")
-        #expect(SidebarRowText.git(nil, fallbackBranch: "wt")?.isClean == false, "no summary: no stat claimed")
+    @Test func theSubtitleShowsTheBranchOnly() {
+        #expect(SidebarRowText.branch(GitSummary(branch: "b", additions: 4, deletions: 2, ahead: 1, behind: 3), fallbackBranch: nil) == "b")
+        #expect(SidebarRowText.branch(GitSummary(branch: nil), fallbackBranch: "created-as") == "created-as")
+        #expect(SidebarRowText.branch(nil, fallbackBranch: "wt") == "wt")
+        #expect(SidebarRowText.branch(nil, fallbackBranch: nil) == nil)
+    }
+
+    @Test func workspaceWordsNameRootAndWorktree() {
+        #expect(SidebarRowText.workspaceWords(.root) == "Project root")
+        #expect(SidebarRowText.workspaceWords(.worktree) == "Worktree")
+        #expect(SidebarRowText.workspaceWords(nil) == nil)
     }
 }

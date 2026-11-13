@@ -54,9 +54,10 @@ struct StatusGlyphStyle: Equatable, Sendable {
     }
 }
 
-/// A row's state at its trailing edge: spinner (working green, creating gray), waiting `!`/`?`, unread dot, limit,
-/// stopped square, missing warning; nothing when idle. Fixed size, so it never truncates. Decorative:
-/// the row's label says the state, and its tooltip (no tooltip of its own, which would hide the row's elapsed time).
+/// A row's state (a session's in its leading gutter, a project header's at its trailing edge, #589): spinner (working
+/// green, creating gray), waiting `!`/`?`, unread dot, limit, stopped square, missing warning; nothing when idle. Fixed
+/// size, so it never truncates. Decorative: the row's label says the state; the tooltip is the row's (the session row
+/// puts it on the glyph too, outside its leaf).
 public struct StatusGlyph: View {
     private let style: StatusGlyphStyle
 

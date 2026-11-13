@@ -22,6 +22,23 @@ public struct SidebarRowStyle: Equatable {
     /// The selection ring: only an attention row, only while the window is active.
     public static func showsSelectionRing(needsAttention: Bool, appearsActive: Bool) -> Bool { needsAttention && appearsActive }
 
+    /// What a row's title line shows after the title, in order.
+    enum TrailingItem: Equatable { case newSession, slot, tasks, glyph }
+
+    /// A project header: `+` when it has a new-session action (`newSession`; its room always kept, drawn while hovered or
+    /// selected), then, while its home is shown, the slot and tasks icons and the home's glyph. A session row: the slot and
+    /// tasks icons only (its glyph is in the gutter, #589). Both icons show together; their details are in the tooltip.
+    static func trailingItems(
+        _ content: SidebarRowContent, header: Bool, newSession: Bool = false, showsDetails: Bool
+    ) -> [TrailingItem] {
+        var items: [TrailingItem] = header && newSession ? [.newSession] : []
+        guard showsDetails else { return items }
+        if content.slot != nil { items.append(.slot) }
+        if content.runningTasks > 0 { items.append(.tasks) }
+        if header { items.append(.glyph) }
+        return items
+    }
+
     /// The header's `+` (new session) shows while the header is hovered or selected.
     static func showsNewSession(hovering: Bool, selected: Bool) -> Bool { hovering || selected }
 }

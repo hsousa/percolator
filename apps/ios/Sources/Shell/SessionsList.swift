@@ -159,7 +159,7 @@ private struct ProjectHeaderRow: View {
                 SidebarRowInputs.content(for: $0, session: homeSession, account: homeSession.flatMap { rowAccount($0, store: store) })
             },
             providerBadge: rowProviderBadge(homeSession, store: store),
-            selected: false, hovering: false, onNewSession: {}
+            selected: false, hovering: false, onNewSession: nil
         )
         .tag(section.headerTag)
         .selectionDisabled(section.home == nil)

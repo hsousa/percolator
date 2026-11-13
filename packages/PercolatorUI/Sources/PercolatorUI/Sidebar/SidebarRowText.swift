@@ -11,34 +11,36 @@ public struct SidebarRowContent: Equatable, Sendable {
     public var runningTasks: Int
     public var turnStartedAt: Date?
     public var pending: PendingRequestSummary?
-    public var git: GitSummary?
     public var hasAgent: Bool
-    /// The branch the session was created on (`Workspace.worktree.branch`), shown while there is no live git summary.
-    public var fallbackBranch: String?
+    /// The live branch, else the one the session was created on (`fallbackBranch`, `Workspace.worktree.branch`). Only
+    /// the branch, not the whole git summary: a change count changing must not re-render the row (#589).
+    public var branch: String?
     /// The session's account, only when it is worth naming (not the default, or it needs attention).
     public var account: SidebarAccountBadge?
     /// Another session uses this session's folder (`SidebarModel.Row.sharedWorkspace`).
     public var sharedWorkspace: Bool
     /// The session's place in the machine-wide build/test queue (#192); nil when it has no job there.
     public var slot: SlotStatus?
+    /// Where the session runs (project root or a worktree); nil for a project header's home, which is always the root.
+    public var kind: SidebarModel.Kind?
 
     public init(
         name: String, glyph: SidebarModel.GlyphState, runningTasks: Int = 0, turnStartedAt: Date? = nil,
         pending: PendingRequestSummary? = nil, git: GitSummary? = nil, hasAgent: Bool = true,
         fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil,
-        sharedWorkspace: Bool = false, slot: SlotStatus? = nil
+        sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil
     ) {
         self.name = name
         self.glyph = glyph
         self.runningTasks = runningTasks
         self.turnStartedAt = turnStartedAt
         self.pending = pending
-        self.git = git
         self.hasAgent = hasAgent
-        self.fallbackBranch = fallbackBranch
+        self.branch = SidebarRowText.branch(git, fallbackBranch: fallbackBranch)
         self.account = account
         self.sharedWorkspace = sharedWorkspace
         self.slot = slot
+        self.kind = kind
     }
 
     public init(
@@ -47,7 +49,8 @@ public struct SidebarRowContent: Equatable, Sendable {
         self.init(
             name: row.name, glyph: row.glyph, runningTasks: row.runningTasks, turnStartedAt: row.turnStartedAt,
             pending: row.pending, git: row.git, hasAgent: row.hasAgent,
-            fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot
+            fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot,
+            kind: row.kind
         )
     }
 
@@ -72,51 +75,19 @@ public struct SidebarAccountBadge: Equatable, Sendable {
 /// The words of a sidebar row: its subtitle's git part, its tooltip and its accessibility label. Pure, so the wording
 /// is tested; `now` is passed in (never the real clock).
 enum SidebarRowText {
-    /// The subtitle's git part: branch (with ↑/↓ when non-zero), then `+a −d`, or `clean`.
-    struct Git: Equatable, Sendable {
-        var branch: String?
-        var ahead: String?
-        var behind: String?
-        var added: String?
-        var removed: String?
-        /// "n files" for changed files without a line stat (untracked or binary only); nil when there is a stat.
-        var files: String?
-        /// The summary says nothing changed (not claimed without a summary).
-        var isClean: Bool
+    /// The subtitle's branch: git's, else the one the session was made on. The row says nothing else about git (#589:
+    /// changes, ahead/behind and `clean` left the sidebar).
+    static func branch(_ git: GitSummary?, fallbackBranch: String?) -> String? {
+        git?.branch ?? fallbackBranch
+    }
 
-        init(
-            branch: String?, ahead: String? = nil, behind: String? = nil, added: String? = nil, removed: String? = nil,
-            files: String? = nil, isClean: Bool
-        ) {
-            self.branch = branch
-            self.ahead = ahead
-            self.behind = behind
-            self.added = added
-            self.removed = removed
-            self.files = files
-            self.isClean = isClean
+    /// Where the session runs, in words (tooltip of the subtitle's icon and part of the row's label); nil without a kind.
+    static func workspaceWords(_ kind: SidebarModel.Kind?) -> String? {
+        switch kind {
+        case .root: String(localized: "Project root", bundle: #bundle)
+        case .worktree: String(localized: "Worktree", bundle: #bundle)
+        case nil: nil
         }
-    }
-
-    static func git(_ git: GitSummary?, fallbackBranch: String?) -> Git? {
-        guard let git else { return fallbackBranch.map { Git(branch: $0, isClean: false) } }
-        let changed = git.additions > 0 || git.deletions > 0
-        return Git(
-            branch: git.branch ?? fallbackBranch,
-            ahead: git.ahead > 0 ? "↑\(git.ahead)" : nil,
-            behind: git.behind > 0 ? "↓\(git.behind)" : nil,
-            added: changed ? "+\(capped(git.additions))" : nil,
-            removed: changed ? "−\(capped(git.deletions))" : nil,
-            files: !changed && git.dirtyFiles > 0 ? fileCount(git.dirtyFiles) : nil,
-            isClean: !changed && git.dirtyFiles == 0
-        )
-    }
-
-    /// A line count for the subtitle: past 999 it reads "999+" (a huge diff never widens the row).
-    private static func capped(_ count: Int) -> String { count > 999 ? "999+" : "\(count)" }
-
-    private static func fileCount(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 file", bundle: #bundle) : String(localized: "\(count) files", bundle: #bundle)
     }
 
     /// Compact elapsed time: "28s", "4m", "1h", "1h 5m". Never negative (a clock behind the daemon's shows 0s).
@@ -148,8 +119,8 @@ enum SidebarRowText {
         return elapsed(now.timeIntervalSince(start))
     }
 
-    /// The tooltip: the state, with a working turn's elapsed time ("Working 28s"), then the queue slot's full text on its own
-    /// line; nil while idle without a slot.
+    /// The tooltip: the state, with a working turn's elapsed time ("Working 28s"), then the queue slot's full text and the
+    /// running tasks ("2 running tasks"), each on its own line (the row shows their icons only); nil when there is none.
     static func help(_ content: SidebarRowContent, now: Date) -> String? {
         var lines: [String] = []
         if let state = stateWords(content.glyph) {
@@ -160,6 +131,7 @@ enum SidebarRowText {
             }
         }
         if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
+        if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
@@ -180,15 +152,15 @@ enum SidebarRowText {
     /// The tooltip and accessibility phrase of the shared-folder marker.
     static var sharedFolderText: String { String(localized: "Another session uses this folder", bundle: #bundle) }
 
-    /// Whether the row has a subtitle line: the git part, provider mark, account or shared-folder marker.
+    /// Whether the row has a subtitle line: branch, root/worktree icon, provider mark, account or shared-folder marker.
     static func showsSubtitle(_ content: SidebarRowContent, provider: ProviderBadge.Label?, showsDetails: Bool) -> Bool {
         guard showsDetails else { return false }
-        return git(content.git, fallbackBranch: content.fallbackBranch) != nil || provider != nil || content.account != nil
-            || content.sharedWorkspace
+        return content.branch != nil || content.kind != nil || provider != nil
+            || content.account != nil || content.sharedWorkspace
     }
 
-    /// Name, state, elapsed time, pending tool, the queue slot's full text, "N running task(s)", "Provider: <name>", "Account: <label>", "Another
-    /// session uses this folder", branch, change summary.
+    /// Name, state, elapsed time, pending tool, the queue slot's full text, "N running task(s)", "Provider: <name>", "Account:
+    /// <label>", "Another session uses this folder", "Project root"/"Worktree", branch. No change summary (#589).
     static func accessibilityLabel(_ content: SidebarRowContent, provider: String?, now: Date) -> String {
         var parts = [content.name]
         if let state = stateWords(content.glyph) { parts.append(state) }
@@ -204,23 +176,9 @@ enum SidebarRowText {
         if let provider { parts.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
         if let account = content.account { parts.append(accountLabel(account)) }
         if content.sharedWorkspace { parts.append(sharedFolderText) }
-        if let git = git(content.git, fallbackBranch: content.fallbackBranch) {
-            if let branch = git.branch { parts.append(String(localized: "Branch \(branch)", bundle: #bundle)) }
-            if let summary = content.git {
-                if summary.ahead > 0 { parts.append(String(localized: "\(summary.ahead) ahead", bundle: #bundle)) }
-                if summary.behind > 0 { parts.append(String(localized: "\(summary.behind) behind", bundle: #bundle)) }
-                if git.added != nil {
-                    parts.append(String(localized: "\(summary.additions) added, \(summary.deletions) removed", bundle: #bundle))
-                } else if summary.dirtyFiles > 0 {
-                    parts.append(
-                        summary.dirtyFiles == 1
-                            ? String(localized: "1 file changed", bundle: #bundle)
-                            : String(localized: "\(summary.dirtyFiles) files changed", bundle: #bundle)
-                    )
-                } else if git.isClean {
-                    parts.append(String(localized: "No changes", bundle: #bundle))
-                }
-            }
+        if let words = workspaceWords(content.kind) { parts.append(words) }
+        if let branch = content.branch {
+            parts.append(String(localized: "Branch \(branch)", bundle: #bundle))
         }
         return parts.joined(separator: ", ")
     }

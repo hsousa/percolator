@@ -64,14 +64,17 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
         }
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, SidebarMetrics.headerHorizontalPadding + Spacing.xs)
+        // No leading padding (#589): the glyph sits at the row's leading edge, in line with a loose project's tile and
+        // left of a member's (VM screenshot: a leading padding shows, unlike the row's AX frame suggests).
+        .padding(.trailing, SidebarMetrics.headerHorizontalPadding + Spacing.xs)
         .frame(minHeight: 22)
         // The hover wash only: the drop target's "append" outline is drawn by the List-level `SidebarDragFeedback`
-        // (`outlineRect`), since a row can't draw past its own edges and the glyph sits at the row's leading edge
-        // (hosted- and VM-measured: this row's horizontal padding doesn't show, glyph x = row x).
+        // (`outlineRect`), since a row can't draw past its own edges.
         .background {
+            // Reaches past the glyph by the trailing padding, so the wash keeps even room on both sides.
             RoundedRectangle(cornerRadius: 7)
                 .fill(hovering ? Color.primary.opacity(0.04) : .clear)
+                .padding(.leading, -(SidebarMetrics.headerHorizontalPadding + Spacing.xs))
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

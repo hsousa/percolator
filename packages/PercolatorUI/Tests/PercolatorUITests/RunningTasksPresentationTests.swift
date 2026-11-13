@@ -9,13 +9,11 @@ import Testing
 
     @Test func oneIsSingular() throws {
         let presentation = try #require(RunningTasksPresentation(count: 1))
-        #expect(presentation.text == "1")
         #expect(presentation.label == "1 running task")
     }
 
     @Test func manyIsPlural() throws {
         let presentation = try #require(RunningTasksPresentation(count: 3))
-        #expect(presentation.text == "3")
         #expect(presentation.label == "3 running tasks")
     }
 }

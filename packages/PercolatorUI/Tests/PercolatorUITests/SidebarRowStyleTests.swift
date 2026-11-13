@@ -138,15 +138,6 @@ import Testing
         }
     }
 
-    // MARK: Huge diffs
-
-    @Test(arguments: [(999, "+999", "−999"), (1_000, "+999+", "−999+"), (100_000, "+999+", "−999+")])
-    func hugeDiffsAreCappedAt999(count: Int, added: String, removed: String) {
-        let git = SidebarRowText.git(GitSummary(branch: "b", additions: count, deletions: count), fallbackBranch: nil)
-        #expect(git?.added == added)
-        #expect(git?.removed == removed)
-    }
-
     // MARK: Approval layout
 
     @Test func theApprovalPartWrapsBelowItsInlineWidth() {
@@ -157,20 +148,37 @@ import Testing
         #expect(layout.isInline(width: nil), "an unconstrained proposal is inline")
     }
 
-    // MARK: Git fallback
+    // MARK: Trailing items
 
-    @Test func dirtyFilesWithoutALineStatStillShow() {
-        let one = SidebarRowText.git(GitSummary(branch: "b", dirtyFiles: 1), fallbackBranch: nil)
-        #expect(one?.files == "1 file" && one?.added == nil && one?.isClean == false)
-        let many = SidebarRowText.git(GitSummary(branch: "b", dirtyFiles: 3), fallbackBranch: nil)
-        #expect(many?.files == "3 files")
-        #expect(SidebarRowText.git(GitSummary(branch: "b", additions: 2, dirtyFiles: 3), fallbackBranch: nil)?.files == nil,
-                "a line stat wins")
-        #expect(SidebarRowText.git(GitSummary(branch: "b"), fallbackBranch: nil)?.files == nil)
-        let label = SidebarRowText.accessibilityLabel(
-            SidebarRowContent(name: "a", glyph: .idle, git: GitSummary(branch: "b", dirtyFiles: 3)), provider: nil, now: start
-        )
-        #expect(label.contains("3 files changed"), "\(label)")
-        #expect(!label.contains("No changes"), "\(label)")
+    static func runningSlot() throws -> SlotStatus {
+        let started = Date(timeIntervalSinceReferenceDate: 1)
+        let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [
+            SlotJob(
+                id: "xcode:1", pool: "xcode", weight: 1, state: .running, position: nil, project: "p", worktree: "/w/a",
+                sessionID: SlotPresentationTests.mine, label: "build", command: "xcodebuild", enqueuedAt: started, admittedAt: started
+            ),
+        ])
+        return try #require(SlotStatus.of(SlotPresentationTests.mine, in: snapshot))
+    }
+
+    /// #589: a session row's glyph is in the gutter, so its trailing edge holds only the slot and tasks icons, both at once.
+    @Test func aSessionRowTrailsWithItsSlotAndTasksIcons() throws {
+        let busy = SidebarRowContent(name: "a", glyph: .waitingApproval, runningTasks: 3, slot: try Self.runningSlot())
+        #expect(SidebarRowStyle.trailingItems(busy, header: false, showsDetails: true) == [.slot, .tasks])
+        let tasksOnly = SidebarRowContent(name: "a", glyph: .working, runningTasks: 1)
+        #expect(SidebarRowStyle.trailingItems(tasksOnly, header: false, showsDetails: true) == [.tasks])
+        let idle = SidebarRowContent(name: "a", glyph: .idle)
+        #expect(SidebarRowStyle.trailingItems(idle, header: false, showsDetails: true).isEmpty)
+    }
+
+    /// A project header keeps `+` (always reserved, drawn while hovered or selected), then slot, tasks and its home's glyph.
+    @Test func aProjectHeaderTrailsWithNewSessionSlotTasksAndGlyph() throws {
+        let busy = SidebarRowContent(name: "p", glyph: .working, runningTasks: 2, slot: try Self.runningSlot())
+        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: true, showsDetails: true) == [.newSession, .slot, .tasks, .glyph])
+        let idle = SidebarRowContent(name: "p", glyph: .idle)
+        #expect(SidebarRowStyle.trailingItems(idle, header: true, newSession: true, showsDetails: true) == [.newSession, .glyph])
+        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: true, showsDetails: false) == [.newSession], "minimal header")
+        // A header without a new-session action (iOS) reserves no room for `+`.
+        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: false, showsDetails: true) == [.slot, .tasks, .glyph])
     }
 }

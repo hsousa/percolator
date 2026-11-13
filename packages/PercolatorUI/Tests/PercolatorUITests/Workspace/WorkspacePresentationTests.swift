@@ -90,6 +90,14 @@ import Testing
         #expect(clean.row(for: .diff)?.added == nil)
     }
 
+    @Test(arguments: [(999, 5, "+999", "−5"), (1_000, 0, "+999+", "−0"), (100_000, 100_000, "+999+", "−999+")])
+    func hugeDiffStatsAreCappedAt999(additions: Int, deletions: Int, added: String, removed: String) {
+        let stat = WorkspacePresentation.diffStat(GitSummary(branch: "b", additions: additions, deletions: deletions))
+        #expect(stat?.added == added && stat?.removed == removed, "\(String(describing: stat))")
+        #expect(WorkspacePresentation.diffStat(GitSummary(branch: "b", dirtyFiles: 3)) == nil, "files without a line stat")
+        #expect(WorkspacePresentation.diffStat(nil) == nil)
+    }
+
     @Test func anUnknownKindIsListedByItsKind() {
         let unknown = Surface.unknown(kind: "whiteboard", id: "w1")
         let p = Self.presentation(SessionLayout(main: [.agent(Self.core), unknown]))

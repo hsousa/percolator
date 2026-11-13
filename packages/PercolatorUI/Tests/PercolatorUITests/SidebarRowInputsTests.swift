@@ -36,14 +36,14 @@ import Testing
         let worktree = Self.session("feature", workspace: .worktree(path: "/w", branch: "feat/x", baseRef: "main", owned: true))
         let row = try #require(Self.rows([worktree]).first)
         let content = SidebarRowInputs.content(for: row, session: worktree)
-        #expect(content.fallbackBranch == "feat/x")
+        #expect(content.branch == "feat/x")
         #expect(content.name == "feature")
         #expect(content.account == nil)
         #expect(SidebarRowInputs.fallbackBranch(of: Self.session("root")) == nil)
         let detached = Self.session("d", workspace: .worktree(path: "/d", branch: nil, baseRef: nil, owned: true))
         #expect(SidebarRowInputs.fallbackBranch(of: detached) == nil)
         // No session in the store (not loaded yet): the row alone.
-        #expect(SidebarRowInputs.content(for: row, session: nil).fallbackBranch == nil)
+        #expect(SidebarRowInputs.content(for: row, session: nil).branch == nil)
     }
 
     @Test func theSharedFolderFlagReachesTheContentAndAHomeCarriesItsAccount() throws {

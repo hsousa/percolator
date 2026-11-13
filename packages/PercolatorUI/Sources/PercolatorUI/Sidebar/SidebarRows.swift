@@ -3,13 +3,16 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A sidebar session row: title (tail-truncated, bold when unread), build/test queue glyph, running-tasks capsule, state glyph; subtitle of
-/// provider mark, live branch and `+a −d`/`clean`; and, while an approval waits, the tool with Allow / Deny. No state
-/// wording in the row: the state and the turn's elapsed time are in the tooltip and the accessibility label.
+/// A sidebar session row: the state glyph in the gutter under the project's tile (centred on the row's two lines), then
+/// title (tail-truncated, bold when unread) with the build/test queue icon and running-tasks icon; subtitle of provider
+/// mark, account, root/worktree icon, branch and shared-folder marker; and, while an approval waits, the tool with
+/// Allow / Deny. No state wording or git changes in the row (#589): state, elapsed time, slot and tasks are in the
+/// tooltip and the accessibility label.
 ///
-/// The row fills the List row's width (so does its selection); only its content is inset by `leadingInset`, which
-/// lines the title up with the project name (`SidebarMetrics.sessionTextInset`). The host clears the List's own
-/// leading inset for both header and session rows so the two agree.
+/// The row fills the List row's width (so does its selection); its text is inset by `leadingInset`, which lines the
+/// title up with the project name (`SidebarMetrics.sessionTextInset`), and the glyph sits at
+/// `SidebarMetrics.gutterCentre(textInset:)`. The host clears the List's own leading inset for both header and session
+/// rows so the two agree.
 ///
 /// Accessibility: the text block (title, subtitle, state) is always one leaf element with the combined label and
 /// `rowID` (given here, so the host never puts it on a wrapper); Allow / Deny are separate elements beside it.
@@ -48,14 +51,21 @@ public struct SidebarSessionRowView: View {
 
     public var body: some View {
         let style = SidebarRowStyle(content: content)
-        SidebarRowLines(
-            content: content, title: content.name, titleWeight: style.titleWeight, providerBadge: providerBadge,
-            showsDetails: true,
-            approvalInlineWidth: SidebarMetrics.approvalWrapWidth - leadingInset - SidebarMetrics.headerHorizontalPadding,
-            leaf: leaf,
-            respond: respond
-        )
-        .padding(.leading, leadingInset)
+        let glyphLeading = max(0, SidebarMetrics.gutterCentre(textInset: leadingInset) - SidebarMetrics.glyph / 2)
+        HStack(alignment: .sidebarTwoLines, spacing: 0) {
+            StatusGlyph(content.glyph)
+                .modifier(GlyphHelp(content: content))
+                .sidebarAnchor(.glyph)
+                .padding(.leading, glyphLeading)
+            SidebarRowLines(
+                content: content, title: content.name, titleWeight: style.titleWeight, providerBadge: providerBadge,
+                header: false, showsDetails: true,
+                approvalInlineWidth: SidebarMetrics.approvalWrapWidth - leadingInset - SidebarMetrics.headerHorizontalPadding,
+                leaf: leaf,
+                respond: respond
+            )
+            .padding(.leading, max(0, leadingInset - glyphLeading - SidebarMetrics.glyph))
+        }
         .padding(.trailing, SidebarMetrics.headerHorizontalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -63,7 +73,8 @@ public struct SidebarSessionRowView: View {
 }
 
 /// A project's header. Full (its home is alive): the tile centred against two lines, the project name with the home's
-/// glyph, then the home's subtitle and approval part, as a session row. Minimal (no home, or a home never used): tile
+/// slot and tasks icons and glyph at the trailing edge (the tile owns the gutter), then the home's subtitle and approval
+/// part, as a session row (without the root/worktree icon: a home is always the root). Minimal (no home, or a home never used): tile
 /// and name. The tile is the same size in both, so the name never moves; `+` (new session) shows while hovered or
 /// selected. Selected = the home is selected. The text block is the leaf element `project-header-<name>` (value = tint
 /// or `default`); `+` (`new-session-<name>`) and Allow / Deny are separate elements beside it.
@@ -76,7 +87,7 @@ public struct SidebarProjectHeaderView: View {
     private let providerBadge: ProviderBadge.Label?
     private let selected: Bool
     private let hovering: Bool
-    private let onNewSession: () -> Void
+    private let onNewSession: (() -> Void)?
     private let respond: ((PermissionDecision) -> Void)?
     private let leadingPadding: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,7 +98,7 @@ public struct SidebarProjectHeaderView: View {
         projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?, home: SidebarRowContent?,
         providerBadge: ProviderBadge.Label? = nil, selected: Bool, hovering: Bool,
         leadingPadding: CGFloat = SidebarMetrics.headerHorizontalPadding,
-        onNewSession: @escaping () -> Void, respond: ((PermissionDecision) -> Void)? = nil
+        onNewSession: (() -> Void)?, respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.leadingPadding = leadingPadding
         self.projectName = projectName
@@ -106,7 +117,7 @@ public struct SidebarProjectHeaderView: View {
         projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?, home: SidebarModel.Row?, fallbackBranch: String? = nil,
         providerBadge: ProviderBadge.Label? = nil, selected: Bool, hovering: Bool,
         leadingPadding: CGFloat = SidebarMetrics.headerHorizontalPadding,
-        onNewSession: @escaping () -> Void, respond: ((PermissionDecision) -> Void)? = nil
+        onNewSession: (() -> Void)?, respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.init(
             projectName: projectName, icon: icon, iconImage: iconImage, tint: tint,
@@ -116,12 +127,13 @@ public struct SidebarProjectHeaderView: View {
     }
 
     private var isFull: Bool { home?.isAlive ?? false }
-    private var showsNewSession: Bool { SidebarRowStyle.showsNewSession(hovering: hovering, selected: selected) }
+    private var showsNewSession: Bool { onNewSession != nil && SidebarRowStyle.showsNewSession(hovering: hovering, selected: selected) }
 
     /// The home's content under the project's name; a bare name while the header is minimal.
     private var content: SidebarRowContent {
         guard isFull, var content = home else { return SidebarRowContent(name: projectName, glyph: .idle, hasAgent: false) }
         content.name = projectName
+        content.kind = nil
         return content
     }
 
@@ -143,14 +155,14 @@ public struct SidebarProjectHeaderView: View {
                 .sidebarAnchor(.tile)
             SidebarRowLines(
                 content: content, title: projectName, titleWeight: .semibold, providerBadge: providerBadge,
-                showsDetails: isFull,
+                header: true, newSession: onNewSession != nil, showsDetails: isFull,
                 approvalInlineWidth: SidebarMetrics.approvalWrapWidth - SidebarMetrics.sessionTextInset
                     - SidebarMetrics.headerHorizontalPadding,
                 leaf: leaf,
                 showsAccessory: showsNewSession,
                 respond: respond
             ) {
-                Button { onNewSession() } label: {
+                Button { onNewSession?() } label: {
                     Label { Text("New Session", bundle: #bundle) } icon: { Image(systemName: "plus") }
                 }
                 .labelStyle(.iconOnly)
@@ -183,15 +195,18 @@ private struct AccessorySlot: PreferenceKey {
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
-/// A row's text block: title line, then (with `showsDetails`) subtitle and approval part. The title line and subtitle
-/// are the leaf element (`leaf`); the accessory (shown with `showsAccessory`) and the approval buttons sit beside it in
-/// the accessibility tree. The accessory keeps its place in the title line (a hidden copy reserves the room) but is
-/// drawn in an overlay of the leaf, so it is never inside the leaf.
+/// A row's text block: title line (title, then `SidebarRowStyle.trailingItems`), then (with `showsDetails`) subtitle and
+/// approval part. The title line and subtitle are the leaf element (`leaf`); the accessory (shown with
+/// `showsAccessory`) and the approval buttons sit beside it in the accessibility tree. A header's accessory always
+/// keeps its place in the title line (a hidden copy reserves the room, so nothing shifts when it shows) but is drawn in
+/// an overlay of the leaf, so it is never inside the leaf.
 private struct SidebarRowLines<Accessory: View>: View {
     let content: SidebarRowContent
     let title: String
     let titleWeight: Font.Weight
     let providerBadge: ProviderBadge.Label?
+    let header: Bool
+    var newSession = false
     let showsDetails: Bool
     let approvalInlineWidth: CGFloat
     let leaf: SidebarRowLeaf
@@ -200,8 +215,8 @@ private struct SidebarRowLines<Accessory: View>: View {
     @ViewBuilder var accessory: () -> Accessory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var git: SidebarRowText.Git? {
-        showsDetails ? SidebarRowText.git(content.git, fallbackBranch: content.fallbackBranch) : nil
+    private var branch: String? {
+        showsDetails ? content.branch : nil
     }
     private var subtitleProvider: ProviderBadge.Label? { showsDetails ? providerBadge : nil }
     private var subtitleAccount: SidebarAccountBadge? { showsDetails ? content.account : nil }
@@ -213,7 +228,8 @@ private struct SidebarRowLines<Accessory: View>: View {
                 titleLine
                 if SidebarRowText.showsSubtitle(content, provider: providerBadge, showsDetails: showsDetails) {
                     SidebarSubtitle(
-                        git: git, provider: subtitleProvider, account: subtitleAccount, shared: content.sharedWorkspace
+                        branch: branch, kind: content.kind, provider: subtitleProvider, account: subtitleAccount,
+                        shared: content.sharedWorkspace
                     )
                         .sidebarAnchor(.subtitle)
                         .transition(.opacity)
@@ -239,7 +255,7 @@ private struct SidebarRowLines<Accessory: View>: View {
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: approvalTool)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsDetails)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.runningTasks)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.runningTasks > 0)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.slot)
     }
 
@@ -251,24 +267,28 @@ private struct SidebarRowLines<Accessory: View>: View {
                 .truncationMode(.tail)
                 .sidebarAnchor(.title)
             Spacer(minLength: 0)
-            if showsAccessory {
-                accessory()
-                    .hidden()
-                    .anchorPreference(key: AccessorySlot.self, value: .bounds) { $0 }
-            }
-            if showsDetails, let slot = content.slot {
-                SlotGlyph(status: slot)
-                    .fixedSize()
-                    .transition(.opacity.combined(with: .scale))
-            }
-            if showsDetails, let tasks = RunningTasksPresentation(count: content.runningTasks) {
-                RunningTasksCapsule(presentation: tasks)
-                    .fixedSize()
-                    .transition(.opacity.combined(with: .scale))
-            }
-            if showsDetails {
-                StatusGlyph(content.glyph)
-                    .sidebarAnchor(.glyph)
+            ForEach(SidebarRowStyle.trailingItems(content, header: header, newSession: newSession, showsDetails: showsDetails), id: \.self) { item in
+                switch item {
+                case .newSession:
+                    accessory()
+                        .hidden()
+                        .anchorPreference(key: AccessorySlot.self, value: .bounds) { $0 }
+                case .slot:
+                    if let slot = content.slot {
+                        SlotGlyph(status: slot)
+                            .fixedSize()
+                            .sidebarAnchor(.slot)
+                            .transition(.opacity.combined(with: .scale))
+                    }
+                case .tasks:
+                    TasksGlyph()
+                        .fixedSize()
+                        .sidebarAnchor(.tasks)
+                        .transition(.opacity.combined(with: .scale))
+                case .glyph:
+                    StatusGlyph(content.glyph)
+                        .sidebarAnchor(.glyph)
+                }
             }
         }
     }
@@ -277,19 +297,21 @@ private struct SidebarRowLines<Accessory: View>: View {
 extension SidebarRowLines where Accessory == EmptyView {
     init(
         content: SidebarRowContent, title: String, titleWeight: Font.Weight, providerBadge: ProviderBadge.Label?,
-        showsDetails: Bool, approvalInlineWidth: CGFloat, leaf: SidebarRowLeaf,
+        header: Bool, showsDetails: Bool, approvalInlineWidth: CGFloat, leaf: SidebarRowLeaf,
         respond: ((PermissionDecision) -> Void)?
     ) {
         self.init(
-            content: content, title: title, titleWeight: titleWeight, providerBadge: providerBadge,
+            content: content, title: title, titleWeight: titleWeight, providerBadge: providerBadge, header: header,
             showsDetails: showsDetails, approvalInlineWidth: approvalInlineWidth, leaf: leaf, respond: respond
         ) { EmptyView() }
     }
 }
 
-/// Provider mark, account (when worth naming), branch (middle-truncated first when narrow), ↑/↓, `+a −d`, `n files` or `clean`.
+/// Provider mark, account (when worth naming), root/worktree icon, branch (middle-truncated first when narrow), and the
+/// shared-folder marker at the trailing edge. Nothing about changes (#589).
 private struct SidebarSubtitle: View {
-    let git: SidebarRowText.Git?
+    let branch: String?
+    let kind: SidebarModel.Kind?
     let provider: ProviderBadge.Label?
     let account: SidebarAccountBadge?
     let shared: Bool
@@ -311,22 +333,15 @@ private struct SidebarSubtitle: View {
                 .layoutPriority(-1)
                 .help(Text(verbatim: SidebarRowText.accountHelp(account)))
             }
-            if let git {
-                if let branch = git.branch {
-                    Text(verbatim: branch)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                if let ahead = git.ahead { Text(verbatim: ahead).fixedSize() }
-                if let behind = git.behind { Text(verbatim: behind).fixedSize() }
-                if let added = git.added, let removed = git.removed {
-                    Text(verbatim: added).foregroundStyle(Color.diffAdded).fixedSize()
-                    Text(verbatim: removed).foregroundStyle(Color.diffRemoved).fixedSize()
-                } else if let files = git.files {
-                    Text(verbatim: files).fixedSize()
-                } else if git.isClean {
-                    Text("clean", bundle: #bundle).fixedSize()
-                }
+            if let kind, let words = SidebarRowText.workspaceWords(kind) {
+                Image(systemName: kind == .root ? "house" : "arrow.triangle.branch")
+                    .help(Text(verbatim: words))
+                    .sidebarAnchor(.workspace)
+            }
+            if let branch {
+                Text(verbatim: branch)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
             if shared {
                 Spacer(minLength: 0)
@@ -337,6 +352,17 @@ private struct SidebarSubtitle: View {
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The running-tasks icon at a row's trailing edge: plain and secondary, as the queue icon (#589); the count is in the
+/// row's tooltip and label.
+private struct TasksGlyph: View {
+    var body: some View {
+        Image(systemName: RunningTasksPresentation.symbol)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
     }
 }
 
@@ -439,6 +465,17 @@ struct SidebarRowLeaf: ViewModifier, Equatable {
                 // An `.ignore` leaf is an AXGroup, whose value XCUITest reads as "": a leaf with a value (the header's
                 // tint or "default", TintUITests) is static text, as the old combined header was.
                 .accessibilityAddTraits(value != nil ? .isStaticText : [])
+        }
+    }
+}
+
+/// The row's tooltip on a session's gutter glyph, which sits outside the leaf (#589): the state is what one hovers.
+private struct GlyphHelp: ViewModifier {
+    let content: SidebarRowContent
+
+    func body(content view: Content) -> some View {
+        TimelineView(ElapsedSchedule(content)) { context in
+            view.modifier(RowHelp(text: SidebarRowText.help(content, now: context.date)))
         }
     }
 }

@@ -1,0 +1,1 @@
+NEW: Sidebar rows were simplified: status glyph in the gutter, worktree icon, plain task icon, no diff stats. (#595)

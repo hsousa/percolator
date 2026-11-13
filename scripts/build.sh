@@ -21,6 +21,7 @@ for arg in "$@"; do
     *) args+=("$arg") ;;
   esac
 done
+"$root/scripts/remove-stale-pbxproj.sh" "$root"
 if ((ios)); then
   exec "$root/scripts/xcslot" run --weight 1 --label "build --ios" -- xcodebuild build \
     -project "$root/apps/ios/PercolatorCompanion.xcodeproj" \

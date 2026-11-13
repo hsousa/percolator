@@ -1,0 +1,1 @@
+INTERNAL: App builds and run.sh remove the stale XcodeGen project file older checkouts kept. (#611)

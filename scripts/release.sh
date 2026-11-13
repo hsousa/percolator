@@ -168,6 +168,7 @@ echo "Percolator $version ($build), signed as $identity ($identity_hash)"
 
 # 3. Archive and export
 step "Archiving"
+"$here/remove-stale-pbxproj.sh" "$root"
 "$XCODEBUILD" archive \
   -project "$root/apps/mac/Percolator.xcodeproj" \
   -scheme Percolator \

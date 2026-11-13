@@ -38,6 +38,7 @@ set -euo pipefail
 # swiftc colors diagnostics even when piped; xcsift can't parse colored warnings and reports 0.
 export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
+"$root/scripts/remove-stale-pbxproj.sh" "$root"
 # A test.sh stopped mid-package (Ctrl-C, TERM) still reaps that package run's temp root (#462).
 test_root=""
 # --ui-ios: the fixture harness (stopped first, so it stops its daemons; the reap is the backstop).

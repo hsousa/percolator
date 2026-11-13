@@ -1,0 +1,1 @@
+INTERNAL: The PercolatorUI agent notes are back under their size budget; composer internals moved to docs/internals/composer.md. (#562)

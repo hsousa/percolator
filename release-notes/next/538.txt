@@ -1,0 +1,1 @@
+FIXED mac: When an agent reads a browser page, one-time codes, card numbers, security codes, expiry dates and saved or new passwords typed into the page now show as hidden, so they no longer reach the agent or its transcript. (#538)

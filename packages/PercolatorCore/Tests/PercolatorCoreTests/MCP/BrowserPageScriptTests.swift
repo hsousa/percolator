@@ -165,6 +165,28 @@ import PercolatorProtocol
         #expect(value["omitted"] == .number(0))
     }
 
+    @Test func hidesValuesOfSecretAutocompleteFields() throws {
+        let secret = [
+            "one-time-code", "cc-number", "cc-csc", "cc-exp", "cc-exp-month", "cc-exp-year",
+            "current-password", "new-password", "section-pay billing CC-Number", "  ONE-TIME-CODE\tx ",
+        ]
+        let visible = ["cc-name", "email", "xcc-numberx", "one-time-codes", ""]
+        let fields = (secret + visible).enumerated().map { index, token in
+            "h('input', { type: 'text', 'aria-label': 'F\(index)', autocomplete: '\(token.replacingOccurrences(of: "\t", with: "\\t"))' }, { value: 'v\(index)' })"
+        }
+        let value = try Self.run("""
+            document = page(h('body', {}, {}, [
+              \(fields.joined(separator: ",\n  ")),
+              h('div', { contenteditable: 'true', 'aria-label': 'Code', autocomplete: 'one-time-code' }, {}, ['123456']),
+            ]));
+            """)
+        let expected = (secret + visible).indices.map { index in
+            let shown = index < secret.count ? "value=(hidden)" : #"value="v\#(index)""#
+            return #"textbox "F\#(index)" [ref=\#(Self.r(index + 1))] \#(shown)"#
+        } + [#"textbox "Code" [ref=\#(Self.r(secret.count + visible.count + 1))] value=(hidden)"#]
+        #expect(Self.lines(value) == expected)
+    }
+
     @Test func readsOpenShadowRootsAndFlattenedSlots() throws {
         let value = try Self.run("""
             const host = h('my-card', {}, { shadow: [

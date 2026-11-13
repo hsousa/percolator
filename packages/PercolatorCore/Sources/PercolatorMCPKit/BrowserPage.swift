@@ -217,6 +217,11 @@ enum BrowserPage {
             'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'switch', 'treeitem', 'generic']);
           const namedByContent = new Set(['link', 'button', 'heading', 'option', 'menuitem', 'tab', 'treeitem']);
           const textual = new Set(['textbox', 'searchbox', 'combobox']);
+          // Values never shown: password inputs and fields whose autocomplete list names a code, card or password token.
+          const secretTokens = new Set(['one-time-code', 'cc-number', 'cc-csc', 'cc-exp', 'cc-exp-month', 'cc-exp-year',
+            'current-password', 'new-password']);
+          const isSecret = (el) => (el.getAttribute('type') || '').toLowerCase() === 'password'
+            || (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).some((token) => secretTokens.has(token));
           const inline = new Set(['A', 'SPAN', 'B', 'I', 'EM', 'STRONG', 'CODE', 'SMALL', 'U', 'S', 'MARK', 'ABBR', 'SUB', 'SUP', 'LABEL']);
           // Text content of a subtree, stopping once `limit` characters are gathered (bounded in nodes and characters).
           const textOf = (root, limit) => {
@@ -287,7 +292,7 @@ enum BrowserPage {
                 if (el.disabled) line += ' disabled';
                 if ((role === 'checkbox' || role === 'radio') && el.checked) line += ' checked';
                 if (textual.has(role)) {
-                  const secret = (el.getAttribute('type') || '').toLowerCase() === 'password';
+                  const secret = isSecret(el);
                   const value = el.isContentEditable ? textOf(el, maxName * 4) : el.value;
                   if (value) line += secret ? ' value=(hidden)' : ' value="' + clean(value, maxName) + '"';
                 }

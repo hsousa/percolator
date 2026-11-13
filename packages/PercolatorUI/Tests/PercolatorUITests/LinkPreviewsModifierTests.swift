@@ -8,7 +8,8 @@ import Testing
 
 /// The modifier's `openURL` as a link run below it sees it (a probe calls the environment action, as SwiftUI `Text`
 /// does for a clicked `.link` run): web links never reach the inherited action (plain and ⌘-click both go to
-/// `previewer.open` with the ⌘ state); other schemes go to the inherited action; nil previewer leaves the inherited action in place.
+/// `previewer.open` with the ⌘ state); `mailto:` and, without a previewer, web links go to the inherited action; every
+/// other scheme reaches it only once the ask is accepted (#521).
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct LinkPreviewsModifierTests {
     static let a = URL(string: "https://example.com/a")!
@@ -23,6 +24,8 @@ import Testing
         var opened: [(URL, Bool)] = []
         var lookups: [URL] = []
         var files: [String] = []
+        var asked: [URL] = []
+        var local: [URL] = []
     }
 
     private struct Probe: View {
@@ -47,10 +50,14 @@ import Testing
         let commandDown: Bool
         let log: Log
         var files: TranscriptFiles?
+        var accepts = false
 
         var body: some View {
             Probe(urls: urls)
-                .modifier(LinkPreviewsModifier(previewer: previewer, files: files, item: item, state: state, commandDown: { commandDown }))
+                .modifier(LinkPreviewsModifier(
+                    previewer: previewer, files: files, item: item, state: state, commandDown: { commandDown },
+                    confirm: { [log, accepts] url in log.asked.append(url); return accepts }
+                ))
                 .environment(\.openURL, OpenURLAction { url in log.inherited.append(url); return .handled })
         }
     }
@@ -78,12 +85,14 @@ import Testing
 
     private func run(
         _ urls: [URL], commandDown: Bool = false, previewer hasPreviewer: Bool = true, opensFiles: Bool = false,
+        opensLocal: Bool = false, accepts: Bool = false,
         lookup: @escaping @MainActor (URL) async -> LinkPreviewCache.Outcome = { _ in .unavailable }
     ) async throws -> (Log, LinkPreviewPresentation, Hosted) {
         let log = Log()
+        let openLocal: (@MainActor (URL) -> Void)? = opensLocal ? { @MainActor url in log.local.append(url) } : nil
         let files = TranscriptFiles(
             session: SessionID(host: HostID(rawValue: "h"), local: "s"), thumbnails: TranscriptThumbnails(),
-            open: { log.files.append($0) }, read: { _ in Data() })
+            open: { log.files.append($0) }, read: { _ in Data() }, openLocal: openLocal)
         let previewer = LinkPreviewer(
             hostName: nil, lookup: { log.lookups.append($0); return await lookup($0) }, cached: { _ in nil },
             open: { log.opened.append(($0, $1)) }
@@ -91,7 +100,7 @@ import Testing
         let state = LinkPreviewPresentation()
         let hosted = Hosted(Root(
             urls: urls, item: "row-1", previewer: hasPreviewer ? previewer : nil, state: state, commandDown: commandDown, log: log,
-            files: opensFiles ? files : nil
+            files: opensFiles ? files : nil, accepts: accepts
         ))
         try await hosted.settle(100 * urls.count + 400)
         return (log, state, hosted)
@@ -154,10 +163,46 @@ import Testing
         #expect(state.outcome == nil)
     }
 
-    @Test func otherSchemesReachTheInheritedAction() async throws {
-        let (log, _, _) = try await run([URL(string: "mailto:a@example.com")!, URL(string: "percolator-dev://session?id=h:1")!])
-        #expect(log.inherited == [URL(string: "mailto:a@example.com")!, URL(string: "percolator-dev://session?id=h:1")!])
+    static let ssh = URL(string: "ssh://root@example.com")!
+    static let mail = URL(string: "mailto:a@example.com")!
+
+    @Test func mailReachesTheInheritedActionWithoutAsking() async throws {
+        let (log, _, _) = try await run([Self.mail])
+        #expect(log.inherited == [Self.mail])
+        #expect(log.asked.isEmpty)
+    }
+
+    /// #521: a non-web scheme asks; declined, nothing opens.
+    @Test func aDeclinedAskOpensNothing() async throws {
+        let dev = URL(string: "percolator-dev://session?id=h:1")!
+        let (log, _, _) = try await run([Self.ssh, dev])
+        #expect(log.asked == [Self.ssh, dev])
+        #expect(log.inherited.isEmpty)
         #expect(log.opened.isEmpty)
+    }
+
+    @Test func anAcceptedAskOpensThroughTheInheritedAction() async throws {
+        let (log, _, _) = try await run([Self.ssh], accepts: true)
+        #expect(log.asked == [Self.ssh])
+        #expect(log.inherited == [Self.ssh])
+    }
+
+    /// #521: without a previewer or files the modifier still routes: nothing reaches the system unasked.
+    @Test func withNeitherPreviewerNorFilesOtherSchemesStillAsk() async throws {
+        let (log, _, _) = try await run([Self.ssh, URL(string: "docs/spec.md")!], previewer: false)
+        #expect(log.asked == [Self.ssh])
+        #expect(log.inherited.isEmpty)
+    }
+
+    /// #521: a `file:` URL outside the transcript rules goes to the host's default-app gate (which asks itself), or does
+    /// nothing where there is none (a remote host, iOS).
+    @Test func refusedFileURLsGoToTheHostsGateOrNowhere() async throws {
+        let command = URL(string: "file:///tmp/../Users/me/run.command")!
+        let (log, _, _) = try await run([command], opensFiles: true, opensLocal: true)
+        #expect(log.local == [command])
+        #expect(log.inherited.isEmpty && log.asked.isEmpty && log.files.isEmpty)
+        let (remote, _, _) = try await run([command], opensFiles: true)
+        #expect(remote.local.isEmpty && remote.inherited.isEmpty && remote.asked.isEmpty)
     }
 
     @Test func withoutAPreviewerTheInheritedActionStays() async throws {
@@ -177,10 +222,11 @@ import Testing
         #expect(alone.inherited == [Self.a])
     }
 
-    @Test func withoutFilesAFileLinkReachesTheInheritedAction() async throws {
+    @Test func withoutFilesAFileLinkDoesNothing() async throws {
         let (log, _, _) = try await run([URL(string: "docs/spec.md")!])
-        #expect(log.inherited == [URL(string: "docs/spec.md")!])
+        #expect(log.inherited.isEmpty)
         #expect(log.files.isEmpty)
+        #expect(log.asked.isEmpty)
     }
 }
 #endif

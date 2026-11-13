@@ -28,13 +28,21 @@ public struct FilePreviewSurface: View {
     let preview: FilePreviewSession
     let onThisMac: Bool
     let actions: Actions
+    /// The rendered Markdown's links (#521): the same routing as a transcript's (`LinkClickRoute`); nil previewer: no
+    /// cards, web links through the system; nil files: file links do nothing.
+    let linkPreviewer: LinkPreviewer?
+    let files: TranscriptFiles?
     @State private var showsSource = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(preview: FilePreviewSession, onThisMac: Bool, actions: Actions) {
+    public init(
+        preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil
+    ) {
         self.preview = preview
         self.onThisMac = onThisMac
         self.actions = actions
+        self.linkPreviewer = linkPreviewer
+        self.files = files
     }
 
     private var path: String { preview.key.path }
@@ -78,6 +86,7 @@ public struct FilePreviewSurface: View {
                 FileTextView(text: text, truncated: truncated, path: path, idPrefix: "preview-source")
             } else {
                 MarkdownPreviewView(text: text, truncated: truncated, revision: preview.revision)
+                    .linkPreviews(linkPreviewer, files: files, item: path)
             }
         case let .text(text, truncated):
             FileTextView(text: text, truncated: truncated, path: path, idPrefix: "preview")

@@ -132,8 +132,20 @@ extension HostScope {
                 }
             },
             read: { [store] path in try await store.readImageBytes(session: sessionID, path: path) },
-            quarantine: { [connection] in FileQuarantine.for(connection) }
+            quarantine: { [connection] in FileQuarantine.for(connection) },
+            openLocal: Self.localFileOpener(isLocal: ref == .local, scene: scene)
         )
+    }
+
+    /// A `file:` link outside the transcript rules (#521): This Mac's go through `LocalFileLink` (refusals in the window's
+    /// alert); a remote host's path isn't on this Mac, so it has none.
+    static func localFileOpener(
+        isLocal: Bool, scene: SceneModel, link: LocalFileLink = LocalFileLink()
+    ) -> (@MainActor (URL) -> Void)? {
+        guard isLocal else { return nil }
+        return { [weak scene] url in
+            Task { await link.open(url) { scene?.errorMessage = $0 } }
+        }
     }
 
     /// A transcript's link previewer for one agent surface of `sessionID`: the host's previews, opening through

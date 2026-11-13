@@ -14,6 +14,9 @@ struct PreviewTab: View {
     @State private var lease: Lease?
     /// Open in Default App is offered (#522): asked again whenever the file changes.
     @State private var opensInDefaultApp = false
+    /// The rendered Markdown's links (#521), one per tab like an agent surface's (identity-compared).
+    @State private var linkPreviewer: LinkPreviewer?
+    @State private var files: TranscriptFiles?
 
     /// One file's lease: the tab's path may change only by closing and reopening (one tab per file), so a lease is keyed
     /// by the path it was taken for.
@@ -28,7 +31,10 @@ struct PreviewTab: View {
         ZStack {
             Color.clear
             if let lease {
-                FilePreviewSurface(preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path))
+                FilePreviewSurface(
+                    preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path),
+                    linkPreviewer: linkPreviewer, files: files
+                )
             }
         }
         // The last answer stays until the next arrives (a file being written must not blink the button); a new file
@@ -38,7 +44,11 @@ struct PreviewTab: View {
             let opens = await previewActions.opensInDefaultApp(path)
             if !Task.isCancelled { opensInDefaultApp = opens }
         }
-        .onAppear { acquire() }
+        .onAppear {
+            if linkPreviewer == nil { linkPreviewer = host.linkPreviewer(scene: scene, session: session.id) }
+            if files == nil { files = host.transcriptFiles(scene: scene, session: session.id) }
+            acquire()
+        }
         .onChange(of: path) { release(); acquire() }
         // Unarchived while shown: the daemon ended (or refused) the watch while archived; follow again.
         .onChange(of: session.status) { old, new in Self.statusChanged(from: old, to: new, preview: lease?.preview) }

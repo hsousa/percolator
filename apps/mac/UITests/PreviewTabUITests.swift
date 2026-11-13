@@ -75,4 +75,31 @@ final class PreviewTabUITests: PercolatorUITestCase {
             try await daemon.sessions().first { $0.id == home }?.previewTabs?.isEmpty ?? true ? true : nil
         }
     }
+
+    /// #521 (ADR 0007): a previewed Markdown file's non-web link asks first, showing the real destination; Escape cancels.
+    func testANonWebLinkInPreviewedMarkdownAsksFirst() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try "# Hosts\n\n[Connect](ssh://root@example.invalid)\n".write(
+            to: seed.repo.appending(path: "hosts.md"), atomically: true, encoding: .utf8)
+        launchApp()
+        selectHome(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+
+        _ = try await openPreview("hosts.md", in: seed.home.id)
+        let markdown = element("preview-markdown")
+        XCTAssertTrue(markdown.waitForExistence(timeout: 10), "the markdown wasn't rendered")
+        let link = markdown.links["Connect"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "the link wasn't rendered")
+        // A `Text` link run is exposed as a link element but reported not hittable (`LinkOpenUITests`): click its centre.
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+
+        let sheet = app.sheets.firstMatch
+        let ask = sheet.waitForExistence(timeout: 5) ? sheet : app.dialogs.firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the link opened without asking")
+        XCTAssertTrue(text("Open this link?", in: ask).exists)
+        XCTAssertTrue(text("ssh://root@example.invalid", in: ask).exists, "the ask didn't show the destination")
+        XCTAssertTrue(ask.buttons["Cancel"].exists && ask.buttons["Open"].exists)
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(ask), "Escape didn't cancel")
+    }
 }

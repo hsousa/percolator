@@ -16,6 +16,9 @@ import SwiftUI
     @ObservationIgnored let read: @MainActor (String) async throws -> Data
     /// What the viewer's Save… marks the saved file with (#536), asked at each save; `.none` for This Mac.
     @ObservationIgnored public let quarantine: @MainActor () -> FileQuarantine
+    /// A clicked `file:` URL the transcript rules refuse (#521): the host's default-app gate (This Mac: plain documents
+    /// only, it asks first); nil (a remote host, iOS): nothing opens.
+    @ObservationIgnored let openLocal: (@MainActor (URL) -> Void)?
     /// The viewer sheet's picture; nil: no sheet.
     public var viewing: ImageViewerItem?
     /// A saved file that couldn't be marked (it was removed): the sheet's own alert (a window alert can't show over it).
@@ -24,8 +27,10 @@ import SwiftUI
     public init(
         session: SessionID, thumbnails: TranscriptThumbnails, open: @escaping @MainActor (String) -> Void,
         read: @escaping @MainActor (String) async throws -> Data,
-        quarantine: @escaping @MainActor () -> FileQuarantine = { .none }
+        quarantine: @escaping @MainActor () -> FileQuarantine = { .none },
+        openLocal: (@MainActor (URL) -> Void)? = nil
     ) {
+        self.openLocal = openLocal
         self.session = session
         self.thumbnails = thumbnails
         self.open = open

@@ -15,13 +15,23 @@ enum ApprovalSummary {
             return "\(request.toolName) \(json)"
         }
     }
+
+    /// Most characters the card lays out: it re-lays its text on every surface layout.
+    static let displayLimit = 10000
+
+    static func display(_ text: String) -> String {
+        guard text.count > displayLimit else { return text }
+        return String(text.prefix(displayLimit)) + "\n" + String(localized: "… (the rest is too long to show)", bundle: #bundle)
+    }
 }
 
-/// "Waiting on you": full width between hairlines, orange symbol, the request in monospace, Allow / Deny.
+/// "Waiting on you": full width between hairlines, orange symbol, the request in monospace, Allow / Deny. Description and
+/// request are shown in full, scrolling together past `PendingRequestLayout.approvalMaxHeight` (#583); the buttons stay put.
 struct ApprovalBlock: View {
     let request: PermissionRequest
     let isResponding: Bool
     let bindsShortcuts: Bool
+    var bodyMaxHeight: Double?
     let respond: (PermissionDecision) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -33,13 +43,22 @@ struct ApprovalBlock: View {
                     .symbolEffect(.pulse, isActive: !reduceMotion)
                     .accessibilityLabel(Text("Waiting on you", bundle: .module))
                 VStack(alignment: .leading, spacing: Spacing.s) {
-                    if let description = request.description {
-                        Text(verbatim: description).font(.headline)
-                    } else {
-                        Text("Allow this tool call?", bundle: .module).font(.headline)
+                    CappedScroll(maxHeight: PendingRequestLayout.approvalMaxHeight(bodyMaxHeight: bodyMaxHeight)) {
+                        VStack(alignment: .leading, spacing: Spacing.s) {
+                            Group {
+                                if let description = request.description {
+                                    Text(verbatim: description).textSelection(.enabled)
+                                } else {
+                                    Text("Allow this tool call?", bundle: .module)
+                                }
+                            }
+                            .font(.headline)
+                            Text(verbatim: ApprovalSummary.display(ApprovalSummary.text(for: request))).font(.callout.monospaced())
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("approval-command")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Text(verbatim: ApprovalSummary.text(for: request)).font(.callout.monospaced())
-                        .textSelection(.enabled).lineLimit(8)
                     HStack {
                         Button { respond(.allow) } label: { Text("Allow", bundle: .module) }
                             .buttonStyle(.borderedProminent)

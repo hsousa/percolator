@@ -48,6 +48,8 @@ public struct AgentSurfaceView: View {
     @State private var followRequest = 0
     /// The composer holds no text (it reports it): a queued message's Edit is offered only then.
     @State private var composerEmpty = true
+    /// The surface's height: a pending request's body scrolls past a share of it (#583).
+    @State private var surfaceHeight = 0.0
     /// A queued message's text taken back by Edit, for the composer to put in.
     @State private var composerInsertion: ComposerInsertion?
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
@@ -175,7 +177,9 @@ public struct AgentSurfaceView: View {
                     draft: session.questionDraftBinding(for: request),
                     isResponding: session.respondingTo.contains(request.id),
                     // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
-                    bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus)
+                    bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus),
+                    bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(
+                        surfaceHeight: surfaceHeight, requests: conversation.pendingRequests.count)
                 ) { decision in
                     Task { await session.respond(to: request.id, decision: decision) }
                 }
@@ -223,6 +227,10 @@ public struct AgentSurfaceView: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
+        // The height the surface is offered, not what its children add up to: measuring an overflowing stack would raise
+        // the cap that made it overflow.
+        .frame(minHeight: 0, maxHeight: .infinity)
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { surfaceHeight = $0 }
         // The composer's slash popover floats over everything above the composer, from a layer the size of the surface.
         .overlayPreferenceValue(SlashPopoverRequestKey.self) { request in
             SlashPopoverLayer(request: request)

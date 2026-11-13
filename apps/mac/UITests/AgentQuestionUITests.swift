@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// `AskUserQuestion` with option previews and notes (#407), over the recorded `ask-question-preview` turn
@@ -135,5 +136,46 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         waitForProgress("1 of 2")
         element("question-notes-0").hover()
         assertPicked(pane: element("question-preview"))
+    }
+
+    /// A ~600-character question (#583) is never cut to "…": its text is as tall as the whole question laid out at its
+    /// width, the card stays inside its window (scrolling its body when too tall), and Skip, Submit and the composer stay
+    /// reachable: Skip answers.
+    func testALongQuestionShowsInFullAndKeepsTheCardsButtonsReachable() async throws {
+        let sentence = "The JSON project can express everything the YAML one does, and a full Debug build from a hand-edited "
+            + "project with a synchronized Sources folder succeeds. "
+        let question = String(repeating: sentence, count: 4) + "Adopt it?"
+        XCTAssertGreaterThanOrEqual(question.count, 600)
+        try installQuestionFakeClaude(question: question)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectHomeAgent(timeout: 20)
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        send("ask me")
+
+        let text = element("question-text-0")
+        XCTAssertTrue(text.waitForExistence(timeout: 20), "no question text")
+        let frames = [
+            "agent-surface", "question-card", "question-text-0", "question-preview", "question-notes-0", "question-skip",
+            "question-submit", "composer-field",
+        ]
+            .map { "\($0) \(element($0).exists ? "\(element($0).frame)" : "missing")" }.joined(separator: ", ")
+            + ", window \(app.windows.firstMatch.frame)"
+        // A long question must not widen the card past its window (a scroll view's ideal width is its content's).
+        XCTAssertLessThanOrEqual(element("question-card").frame.maxX, app.windows.firstMatch.frame.maxX + 1, "card overflows: \(frames)")
+        let needed = (question as NSString).boundingRect(
+            with: NSSize(width: text.frame.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
+            attributes: [.font: NSFont.preferredFont(forTextStyle: .headline)]
+        ).height
+        XCTAssertGreaterThanOrEqual(text.frame.height, needed * 0.9, "question is shorter than its text (\(needed)): \(frames)")
+        XCTAssertTrue(element("question-submit").isHittable, "Submit is out of reach: \(frames)")
+        XCTAssertTrue(element("composer-field").isHittable, "the composer is out of reach: \(frames)")
+        let skip = element("question-skip")
+        XCTAssertTrue(skip.isHittable, "Skip is out of reach: \(frames)")
+        skip.click()
+        let skipped = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: self.questionAnswerFile.path) }, object: nil)
+        let result = await XCTWaiter().fulfillment(of: [skipped], timeout: 20)
+        XCTAssertEqual(result, .completed, "Skip sent no answer")
     }
 }

@@ -17,4 +17,15 @@ import Testing
         let text = ApprovalSummary.text(for: Self.request("Mystery", .object(["b": .string("/x"), "a": .bool(true)])))
         #expect(text == #"Mystery {"a":true,"b":"/x"}"#)
     }
+
+    /// #583: the card shows the request whole (scrolling), but never lays out a huge input on every surface layout.
+    @Test func displayShowsUpToTheLimitThenSaysTheRestIsCut() {
+        let short = String(repeating: "a", count: ApprovalSummary.displayLimit)
+        #expect(ApprovalSummary.display(short) == short)
+        let long = short + "TAIL"
+        let shown = ApprovalSummary.display(long)
+        #expect(shown.hasPrefix(short))
+        #expect(!shown.contains("TAIL"))
+        #expect(shown.count > short.count, "no note that the rest was cut")
+    }
 }

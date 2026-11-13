@@ -16,10 +16,15 @@ extension PercolatorUITestCase {
     /// then prints the rest (the answered tool result, the closing text, `result`) and idles. A daemon restart then rebuilds
     /// the conversation from that transcript. Returns the question's tool use id. `secondQuestion` adds "Which accent
     /// colour?" (Blue / Orange) to the request, for tests that page (#594); don't submit it (the transcript has one).
+    /// `question` replaces the recorded question's text in the live turn (#583; plain text: no quotes or backslashes, it
+    /// goes into the JSON as is).
     @discardableResult
-    func installQuestionFakeClaude(secondQuestion: Bool = false) throws -> String {
+    func installQuestionFakeClaude(secondQuestion: Bool = false, question: String? = nil) throws -> String {
+        let recordedQuestion = "Which card layout do you prefer?"
         var lines = try String(contentsOf: Self.claudeFixtures.appending(path: "ask-question-preview.jsonl"), encoding: .utf8)
-            .split(separator: "\n").map(String.init)
+            .split(separator: "\n").map { line in
+                question.map { line.replacingOccurrences(of: recordedQuestion, with: $0) } ?? String(line)
+            }
         let requestIndex = try XCTUnwrap(lines.firstIndex { $0.contains(#""subtype":"can_use_tool""#) }, "no can_use_tool in the fixture")
         if secondQuestion {
             let end = #""multiSelect":false}]}"#

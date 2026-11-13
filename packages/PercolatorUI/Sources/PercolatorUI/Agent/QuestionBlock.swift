@@ -15,6 +15,8 @@ struct QuestionBlock: View {
     let request: PermissionRequest
     let isResponding: Bool
     let bindsShortcuts: Bool
+    /// The tallest the question body (text, options, preview, fields) may be before it scrolls; header and footer stay put.
+    let bodyMaxHeight: Double?
     let respond: (PermissionDecision) -> Void
     /// The answers so far: the agent's `AgentSession.questionDrafts` entry, so they outlive this view (#594).
     @Binding private var draft: QuestionDraft
@@ -26,12 +28,13 @@ struct QuestionBlock: View {
 
     init(
         request: PermissionRequest, draft: Binding<QuestionDraft>, isResponding: Bool, bindsShortcuts: Bool,
-        respond: @escaping (PermissionDecision) -> Void
+        bodyMaxHeight: Double? = nil, respond: @escaping (PermissionDecision) -> Void
     ) {
         self.request = request
         _draft = draft
         self.isResponding = isResponding
         self.bindsShortcuts = bindsShortcuts
+        self.bodyMaxHeight = bodyMaxHeight
         self.respond = respond
     }
 
@@ -43,10 +46,16 @@ struct QuestionBlock: View {
                     .accessibilityLabel(Text("Needs your input", bundle: .module))
                 VStack(alignment: .leading, spacing: Spacing.m) {
                     header
-                    if draft.questions.indices.contains(draft.page) { questionView(draft.questions[draft.page], index: draft.page) }
+                    if draft.questions.indices.contains(draft.page) {
+                        CappedScroll(maxHeight: bodyMaxHeight) {
+                            questionView(draft.questions[draft.page], index: draft.page)
+                                // The width inside the scroller (less an always-shown scroll bar), whatever the content asks.
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                                .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+                        }
+                    }
                     footer
                 }
-                .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
             }
             .padding(.vertical, Spacing.l)
             Divider()
@@ -82,8 +91,16 @@ struct QuestionBlock: View {
 
     private func questionView(_ question: UserQuestion, index: Int) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            if let header = question.header { Text(verbatim: header).font(.caption).foregroundStyle(.secondary) }
+            // Never truncated (#583): a long question wraps in full and the body scrolls instead.
+            if let header = question.header {
+                Text(verbatim: header).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
             Text(verbatim: question.question).font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("question-text-\(index)")
             if draft.hasPreviews(question: index) {
                 if QuestionDraft.previewBeside(width: width) {
                     // Two fixed halves: a wide preview must not squeeze the options (their text would truncate).

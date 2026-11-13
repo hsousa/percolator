@@ -30,8 +30,9 @@ else
   package=${XCSLOT_PACKAGE:-$root/packages/PercolatorSlots}
   scratch="$package/.build/shim"
   # Every call: an up-to-date build is a quick no-op and the binary never lags the sources. A separate scratch
-  # path keeps SwiftPM's lock off a concurrent `swift test` of the package.
-  if swift build --quiet -c release --package-path "$package" --scratch-path "$scratch" --product xcslot >&2 && [[ -x "$scratch/release/xcslot" ]]; then
+  # path keeps SwiftPM's lock off a concurrent `swift test` of the package. XCSLOT_DISABLE=1 (this command only): a
+  # `swift` xcslot shim on PATH (agent sessions, `install-xcslot.sh --shims`) runs it unqueued (#602).
+  if XCSLOT_DISABLE=1 swift build --quiet -c release --package-path "$package" --scratch-path "$scratch" --product xcslot >&2 && [[ -x "$scratch/release/xcslot" ]]; then
     bin="$scratch/release/xcslot"
   fi
 fi

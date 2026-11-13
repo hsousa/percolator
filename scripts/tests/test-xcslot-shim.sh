@@ -23,7 +23,9 @@ check() { # check <description> <condition-status>
 }
 
 # PATH with swift but without a user-installed xcslot, so the shim has to build the repo copy.
-swift_dir=$(dirname "$(command -v swift)")
+# The toolchain's swift, never an xcslot `swift` shim from the caller's PATH (that would queue every build here).
+real_swift=$(xcrun -f swift)
+swift_dir=$(dirname "$real_swift")
 safe_path="$swift_dir:/usr/bin:/bin"
 if PATH="$safe_path" command -v xcslot > /dev/null; then
   echo "skip: an xcslot is on the PATH next to swift; cannot test the repo build"; exit 0
@@ -35,6 +37,23 @@ grep -q '^hello$' "$work/out"; check "the command's output arrives" $?
 
 run env PATH="$safe_path" "$shim" run --label t -- sh -c 'exit 7'
 check "the command's exit status passes through" $((status == 7 ? 0 : 1))
+
+# An agent session's PATH: a `swift` shim (stand-in: logs XCSLOT_DISABLE, passes through) and no xcslot. The self-build
+# must bypass the queue (#602); the queued command must not inherit the bypass.
+mkdir -p "$work/shimbin"
+printf '#!/bin/sh\necho "$1 XCSLOT_DISABLE=${XCSLOT_DISABLE:-}" >> "%s"\nexec "%s" "$@"\n' "$work/swift.log" "$real_swift" \
+  > "$work/shimbin/swift"
+chmod +x "$work/shimbin/swift"
+run env PATH="$work/shimbin:$safe_path" "$shim" run --label t -- sh -c 'echo "child XCSLOT_DISABLE=${XCSLOT_DISABLE:-}"'
+check "shimmed swift: builds and runs the command" $((status == 0 ? 0 : 1))
+grep -qx 'build XCSLOT_DISABLE=1' "$work/swift.log" && ! grep -qv 'XCSLOT_DISABLE=1$' "$work/swift.log"
+check "the self-build bypasses the queue" $?
+grep -qx 'child XCSLOT_DISABLE=' "$work/out"; check "the queued command does not inherit the bypass" $?
+
+: > "$work/swift.log"
+run env PATH="$work/shimbin:$safe_path" "$shim" status
+check "status runs through a shimmed swift" $((status == 0 ? 0 : 1))
+grep -qx 'build XCSLOT_DISABLE=1' "$work/swift.log"; check "status's self-build bypasses the queue" $?
 
 run env PATH="$safe_path" XCSLOT_PACKAGE="$work/broken" "$shim" run --label t -- echo unqueued
 check "a build failure still runs the command" $((status == 0 ? 0 : 1))

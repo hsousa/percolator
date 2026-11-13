@@ -122,6 +122,47 @@ struct OutputLogTests {
         #expect(summary.unfinishedSuites == ["Slow"])
     }
 
+    /// Lines captured from real `swift test` runs (hang reports, #602): a parameterized test finishes as `… with N test
+    /// cases passed|failed …`, and its cases print `Test case passing … to <test> started.` with no finish line of their own.
+    @Test func swiftTestingParameterizedTestsFinishWithTheirCases() {
+        let text = """
+            􀟈  Test aSnapshotTooBigForAFrameDropsOnlyTheWaitingJobsThatDontFit(kind:) started.
+            􀟈  Test case passing 1 argument kind → "answer" to aSnapshotTooBigForAFrameDropsOnlyTheWaitingJobsThatDontFit(kind:) started.
+            􀟈  Test case passing 1 argument kind → "push" to aSnapshotTooBigForAFrameDropsOnlyTheWaitingJobsThatDontFit(kind:) started.
+            􀟈  Test aQuittingHostIsWaitedOutThenReplaced(unlinks:) started.
+            􀟈  Test case passing 1 argument unlinks → false to aQuittingHostIsWaitedOutThenReplaced(unlinks:) started.
+            􀟈  Test case passing 1 argument unlinks → true to aQuittingHostIsWaitedOutThenReplaced(unlinks:) started.
+            􀟈  Test single(x:) started.
+            􀟈  Test case passing 1 argument x → 1 to single(x:) started.
+            􁁛  Test aSnapshotTooBigForAFrameDropsOnlyTheWaitingJobsThatDontFit(kind:) with 2 test cases passed after 1.620 seconds.
+            􀢄  Test aQuittingHostIsWaitedOutThenReplaced(unlinks:) recorded an issue with 1 argument unlinks → false at \
+            UnixSocketHostLauncherTests.swift:508:6: Time limit was exceeded: 60.000 seconds
+            􀢄  Test aQuittingHostIsWaitedOutThenReplaced(unlinks:) with 2 test cases failed after 60.860 seconds with 2 issues.
+            􁁛  Test single(x:) with 1 test case passed after 0.1 seconds.
+
+            """
+        let summary = Self.log(text).summary()
+        #expect(summary.unfinishedTests.isEmpty)
+    }
+
+    /// A run hung inside one case: that case and its test stay listed, the finished parameterized test does not.
+    @Test func swiftTestingHungParameterizedCaseIsListed() {
+        let text = """
+            􀟈  Test roundTripDecodes(codec:) started.
+            􀟈  Test case passing 1 argument codec → .h264 to roundTripDecodes(codec:) started.
+            􀟈  Test case passing 1 argument codec → .hevc to roundTripDecodes(codec:) started.
+            􁁛  Test roundTripDecodes(codec:) with 2 test cases passed after 0.5 seconds.
+            􀟈  Test archiveKillsEveryTerminalAndClearsThem(removeWorktree:) started.
+            􀟈  Test case passing 1 argument removeWorktree → false to archiveKillsEveryTerminalAndClearsThem(removeWorktree:) started.
+
+            """
+        let summary = Self.log(text).summary()
+        #expect(summary.unfinishedTests == [
+            "case passing 1 argument removeWorktree → false to archiveKillsEveryTerminalAndClearsThem(removeWorktree:)",
+            "archiveKillsEveryTerminalAndClearsThem(removeWorktree:)",
+        ])
+    }
+
     @Test func swiftTestingInterleavedParallelTests() {
         let text = """
             ◇ Suite AlphaTests started.

@@ -134,8 +134,8 @@ public struct TestProgress: Sendable {
         } else if let (kind, rest) = Self.swiftTesting(line) {
             if rest.hasSuffix(" started.") {
                 start(Key(kind: kind, name: String(rest.dropLast(" started.".count))))
-            } else {
-                finish(Self.finishCandidates(rest).map { Key(kind: kind, name: $0) })
+            } else if let name = finish(Self.finishCandidates(rest).map { Key(kind: kind, name: $0) }), kind == .test {
+                finishCases(of: name)
             }
         }
     }
@@ -152,10 +152,21 @@ public struct TestProgress: Sendable {
         }
     }
 
-    /// Finishes the first candidate that is open (a finish without a start is ignored).
-    private mutating func finish(_ candidates: [Key]) {
-        guard let key = candidates.first(where: { open[$0] != nil }), let entry = open[key] else { return }
+    /// Finishes the first candidate that is open (a finish without a start is ignored); its name, if any.
+    @discardableResult
+    private mutating func finish(_ candidates: [Key]) -> String? {
+        guard let key = candidates.first(where: { open[$0] != nil }), let entry = open[key] else { return nil }
         open[key] = entry.count > 1 ? (entry.count - 1, entry.lastStart) : nil
+        return key.name
+    }
+
+    /// Closes the open cases of a finished parameterized test: `swift test` prints `Test case passing … to <test> started.`
+    /// per case but no finish line for a passing one.
+    private mutating func finishCases(of test: String) {
+        let suffix = " to " + test
+        for key in open.keys where key.kind == .test && key.name.hasPrefix("case passing ") && key.name.hasSuffix(suffix) {
+            open[key] = nil
+        }
     }
 
     /// `Test Case '<name>' started…` / `passed|failed|skipped…` (also xcodebuild's `Test case`), `Test Suite '<name>' …`.
@@ -192,12 +203,24 @@ public struct TestProgress: Sendable {
             while let found = rest.range(of: verb, range: from..<rest.endIndex) {
                 let after = rest[found.upperBound...]
                 if after.isEmpty || after.hasPrefix(" after ") || after.hasPrefix(".") || after.hasPrefix(":") || after.hasPrefix(" with ") {
-                    names.append(String(rest[..<found.lowerBound]))
+                    let name = rest[..<found.lowerBound]
+                    names.append(String(name))
+                    if let test = withoutCaseCount(name) { names.append(String(test)) }
                 }
                 from = found.upperBound
             }
         }
         return names
+    }
+
+    /// `<test> with N test case(s)` (a parameterized test's finish) → `<test>`.
+    static func withoutCaseCount(_ name: Substring) -> Substring? {
+        guard let with = name.range(of: " with ", options: .backwards) else { return nil }
+        let tail = name[with.upperBound...]
+        guard let space = tail.firstIndex(of: " "), !tail[..<space].isEmpty, tail[..<space].allSatisfy(\.isASCII),
+              tail[..<space].allSatisfy(\.isNumber), ["test case", "test cases"].contains(tail[tail.index(after: space)...])
+        else { return nil }
+        return name[..<with.lowerBound]
     }
 
     private static let testWord = Array("Test ".utf8)

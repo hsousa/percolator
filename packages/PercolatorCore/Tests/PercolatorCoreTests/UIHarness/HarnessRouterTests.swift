@@ -116,12 +116,28 @@ private struct Boom: Error, CustomStringConvertible {
     func refusesBadArguments(arguments: [String]) {
         #expect(throws: HarnessCommand.UsageError.self) { try HarnessCommand(arguments: arguments) }
     }
+
+    @Test func tokensAre256RandomBitsInHex() {
+        let first = HarnessCommand.makeToken()
+        #expect(first.count == 64 && first.allSatisfy { "0123456789abcdef".contains($0) })
+        #expect(HarnessCommand.makeToken() != first)
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct HarnessServerTests {
-    @Test func parsesTheRequestLineAndLength() throws {
-        let (request, length) = try #require(HarnessServer.parse(head: "POST /daemons HTTP/1.1\r\nHost: x\r\nContent-length: 12"))
-        #expect(request.method == "POST" && request.path == "/daemons" && length == 12)
+    static let token = "s3cret"
+
+    /// The head every accepted request carries: the bound port's Host and the bearer token.
+    static func trusted(_ requestLine: String, port: UInt16, _ extra: String = "") -> String {
+        "\(requestLine)\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(token)\r\n\(extra)"
+    }
+
+    @Test func parsesTheRequestLineLengthAndHeaders() throws {
+        let head = "POST /daemons HTTP/1.1\r\nHost: x\r\nContent-length: 12\r\nX-A:  1 "
+        let parsed = try #require(HarnessServer.parse(head: head))
+        #expect(parsed.request.method == "POST" && parsed.request.path == "/daemons" && parsed.length == 12)
+        #expect(parsed.headers.map(\.name) == ["host", "content-length", "x-a"])
+        #expect(parsed.headers.map(\.value) == ["x", "12", "1"])
         #expect(HarnessServer.parse(head: "GET /health HTTP/1.1")?.length == 0)
     }
 
@@ -130,57 +146,97 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(HarnessServer.parse(head: head) == nil)
     }
 
+    @Test func acceptsTheTokenOnTheBoundHost() throws {
+        let headers = try #require(HarnessServer.parse(head: Self.trusted("GET /health HTTP/1.1", port: 4100))).headers
+        #expect(HarnessServer.refusal(headers: headers, port: 4100, token: Self.token) == nil)
+    }
+
+    /// A DNS-rebinding page reaches 127.0.0.1 under its own Host and with an Origin, and can't read the port file.
+    @Test(arguments: [
+        ("Host: 127.0.0.1:4100", 401), ("Host: 127.0.0.1:4100\r\nAuthorization: Bearer nope", 401),
+        ("Host: 127.0.0.1:4100\r\nAuthorization: s3cret", 401), ("Host: 127.0.0.1:4100\r\nAuthorization: Bearer s3cret2", 401),
+        ("Authorization: Bearer s3cret", 403), ("Host: evil.example:4100\r\nAuthorization: Bearer s3cret", 403),
+        ("Host: localhost:4100\r\nAuthorization: Bearer s3cret", 403), ("Host: 127.0.0.1:4101\r\nAuthorization: Bearer s3cret", 403),
+        ("Host: 127.0.0.1\r\nAuthorization: Bearer s3cret", 403),
+        ("Host: 127.0.0.1:4100\r\nHost: evil.example\r\nAuthorization: Bearer s3cret", 403),
+        ("Host: 127.0.0.1:4100\r\nAuthorization: Bearer s3cret\r\nAuthorization: Bearer s3cret", 401),
+        ("Host: 127.0.0.1:4100\r\nAuthorization: Bearer s3cret\r\nOrigin: http://evil.example", 403),
+        ("Host: 127.0.0.1:4100\r\nAuthorization: Bearer s3cret\r\nOrigin: null", 403),
+        ("Host: 127.0.0.1:4100\r\nAuthorization: Bearer s3cret\r\norigin: http://127.0.0.1:4100", 403),
+    ])
+    func refusesWhatAWebPageCouldSend(headerLines: String, status: Int) throws {
+        let headers = try #require(HarnessServer.parse(head: "GET /health HTTP/1.1\r\n\(headerLines)")).headers
+        #expect(HarnessServer.refusal(headers: headers, port: 4100, token: Self.token)?.status == status)
+    }
+
     @Test func servesOverLoopback() async throws {
-        let server = try await HarnessServer.start { request in
+        let server = try await HarnessServer.start(token: Self.token) { request in
             HarnessResponse(status: 200, body: Data("\(request.method) \(request.path) \(request.body.count)".utf8))
         }
         defer { server.stop() }
         var post = URLRequest(url: URL(string: "http://127.0.0.1:\(server.port)/daemons")!)
         post.httpMethod = "POST"
         post.httpBody = Data(#"{"project":"x"}"#.utf8)
+        post.setValue("Bearer \(Self.token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: post)
         #expect((response as? HTTPURLResponse)?.statusCode == 200)
         #expect(String(decoding: data, as: UTF8.self) == "POST /daemons 15")
     }
 
+    @Test func refusesAnUntrustedRequestWithoutCallingTheHandler() async throws {
+        let called = CallCount()
+        let server = try await HarnessServer.start(token: Self.token) { _ in
+            await called.add()
+            return HarnessResponse(status: 200)
+        }
+        defer { server.stop() }
+        let port = server.port
+        let noToken = await Self.exchange(port: port, Data("POST /daemons HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n".utf8))
+        let foreignHost = await Self.exchange(port: port, Data("POST /daemons HTTP/1.1\r\nHost: evil.example:\(port)\r\nAuthorization: Bearer \(Self.token)\r\n\r\n".utf8))
+        let origin = await Self.exchange(port: port, Data((Self.trusted("POST /daemons HTTP/1.1", port: port, "Origin: http://evil.example\r\n") + "\r\n").utf8))
+        #expect(noToken.hasPrefix("HTTP/1.1 401 "))
+        #expect(foreignHost.hasPrefix("HTTP/1.1 403 "))
+        #expect(origin.hasPrefix("HTTP/1.1 403 "))
+        #expect(await called.count == 0)
+    }
+
     @Test func refusesAnOversizedBodyWithoutCallingTheHandler() async throws {
         let called = CallCount()
-        let server = try await HarnessServer.start { _ in
+        let server = try await HarnessServer.start(token: Self.token) { _ in
             await called.add()
             return HarnessResponse(status: 200)
         }
         defer { server.stop() }
         // Only the head: the server answers from the declared length, before any body.
-        let head = "POST /daemons HTTP/1.1\r\nContent-Length: \(HarnessServer.maxBodyBytes + 1)\r\n\r\n"
+        let head = Self.trusted("POST /daemons HTTP/1.1", port: server.port, "Content-Length: \(HarnessServer.maxBodyBytes + 1)\r\n\r\n")
         let answer = await Self.exchange(port: server.port, Data(head.utf8))
         #expect(answer.hasPrefix("HTTP/1.1 413 "))
         #expect(await called.count == 0)
     }
 
     @Test func answersAMalformedRequestWith400() async throws {
-        let server = try await HarnessServer.start { _ in HarnessResponse(status: 200) }
+        let server = try await HarnessServer.start(token: Self.token) { _ in HarnessResponse(status: 200) }
         defer { server.stop() }
         let answer = await Self.exchange(port: server.port, Data("HELLO\r\n\r\n".utf8))
         #expect(answer.hasPrefix("HTTP/1.1 400 "))
     }
 
     @Test func readsABodyThatArrivesAfterTheHead() async throws {
-        let server = try await HarnessServer.start { request in
+        let server = try await HarnessServer.start(token: Self.token) { request in
             HarnessResponse(status: 200, body: request.body)
         }
         defer { server.stop() }
-        let answer = await Self.exchange(port: server.port, [
-            Data("POST /daemons HTTP/1.1\r\nContent-Length: 11\r\n\r\n".utf8), Data("hello".utf8), Data(" world".utf8),
-        ])
+        let head = Self.trusted("POST /daemons HTTP/1.1", port: server.port, "Content-Length: 11\r\n\r\n")
+        let answer = await Self.exchange(port: server.port, [Data(head.utf8), Data("hello".utf8), Data(" world".utf8)])
         #expect(answer.hasPrefix("HTTP/1.1 200 "))
         #expect(answer.hasSuffix("\r\n\r\nhello world"))
     }
 
     @Test func aPortInUseFailsTheStart() async throws {
-        let first = try await HarnessServer.start { _ in HarnessResponse(status: 200) }
+        let first = try await HarnessServer.start(token: Self.token) { _ in HarnessResponse(status: 200) }
         defer { first.stop() }
         await #expect(throws: (any Error).self) {
-            let second = try await HarnessServer.start(port: first.port) { _ in HarnessResponse(status: 200) }
+            let second = try await HarnessServer.start(port: first.port, token: Self.token) { _ in HarnessResponse(status: 200) }
             second.stop()
         }
     }

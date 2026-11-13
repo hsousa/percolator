@@ -4,28 +4,34 @@ import Synchronization
 
 /// The harness's HTTP/1.1 listener on `127.0.0.1` (the simulator shares the Mac's loopback): one request per
 /// connection, `Content-Length` bodies only, every answer `Connection: close`.
+///
+/// Loopback alone isn't a boundary (#540): a web page can reach 127.0.0.1 by DNS rebinding. So every request needs
+/// `Host: 127.0.0.1:<port>` (exactly one), no `Origin` (browsers always send one on a cross-origin POST), and
+/// `Authorization: Bearer <token>` (the token lives only in the port file); otherwise 403/401, before the body is read.
 public final class HarnessServer: Sendable {
     /// Bodies past this are refused (a spec is a few hundred bytes).
     static let maxBodyBytes = 64 * 1024
     static let maxHeadBytes = 16 * 1024
 
     private let listener: NWListener
+    private let token: String
     private let handler: @Sendable (HarnessRequest) async -> HarnessResponse
     private let queue = DispatchQueue(label: "percolator.ui-harness.http")
     private let boundPort = Mutex<UInt16>(0)
 
     public var port: UInt16 { boundPort.withLock { $0 } }
 
-    /// Listens on `port` (0 = any free one) and returns once bound.
+    /// Listens on `port` (0 = any free one) and returns once bound. `token` = the bearer token every request needs.
     public static func start(
-        port: UInt16 = 0, _ handler: @escaping @Sendable (HarnessRequest) async -> HarnessResponse
+        port: UInt16 = 0, token: String, _ handler: @escaping @Sendable (HarnessRequest) async -> HarnessResponse
     ) async throws -> HarnessServer {
-        let server = try HarnessServer(port: port, handler: handler)
+        let server = try HarnessServer(port: port, token: token, handler: handler)
         try await server.run()
         return server
     }
 
-    private init(port: UInt16, handler: @escaping @Sendable (HarnessRequest) async -> HarnessResponse) throws {
+    private init(port: UInt16, token: String, handler: @escaping @Sendable (HarnessRequest) async -> HarnessResponse) throws {
+        self.token = token
         self.handler = handler
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port) ?? .any)
@@ -68,8 +74,9 @@ public final class HarnessServer: Sendable {
     private func serve(_ connection: NWConnection) async {
         defer { connection.cancel() }
         let response: HarnessResponse
-        switch await Self.read(connection) {
+        switch await Self.read(connection, port: port, token: token) {
         case .request(let request): response = await handler(request)
+        case .refused(let refusal): response = refusal
         case .tooLarge: response = .error(413, "request too large")
         case .malformed: response = .error(400, "malformed request")
         case .closed: return
@@ -83,12 +90,15 @@ public final class HarnessServer: Sendable {
         }
     }
 
+    typealias Header = (name: String, value: String)
+
     enum ReadResult {
         case request(HarnessRequest)
+        case refused(HarnessResponse)
         case tooLarge, malformed, closed
     }
 
-    static func read(_ connection: NWConnection) async -> ReadResult {
+    static func read(_ connection: NWConnection, port: UInt16, token: String) async -> ReadResult {
         var buffer = Data()
         let marker = Data("\r\n\r\n".utf8)
         while buffer.range(of: marker) == nil {
@@ -99,7 +109,8 @@ public final class HarnessServer: Sendable {
         let end = buffer.range(of: marker)!
         let head = String(decoding: buffer[buffer.startIndex..<end.lowerBound], as: UTF8.self)
         var body = Data(buffer[end.upperBound...])
-        guard case let (request, length)? = parse(head: head) else { return .malformed }
+        guard case let (request, length, headers)? = parse(head: head) else { return .malformed }
+        if let refused = refusal(headers: headers, port: port, token: token) { return .refused(refused) }
         guard length <= maxBodyBytes else { return .tooLarge }
         while body.count < length {
             guard let more = await receive(connection) else { return .malformed }
@@ -108,19 +119,43 @@ public final class HarnessServer: Sendable {
         return .request(HarnessRequest(method: request.method, path: request.path, body: Data(body.prefix(length))))
     }
 
-    /// The request line and `Content-Length` (0 when absent); nil when the head isn't HTTP/1.x.
-    static func parse(head: String) -> (request: HarnessRequest, length: Int)? {
+    /// Nil when the request may reach the handler: exactly one `Host: 127.0.0.1:<port>` and no `Origin` (else 403),
+    /// then exactly one `Authorization: Bearer <token>` (else 401).
+    static func refusal(headers: [Header], port: UInt16, token: String) -> HarnessResponse? {
+        let hosts = headers.filter { $0.name == "host" }.map(\.value)
+        guard hosts == ["127.0.0.1:\(port)"] else { return .error(403, "Host must be 127.0.0.1:\(port)") }
+        guard !headers.contains(where: { $0.name == "origin" }) else { return .error(403, "cross-origin requests are refused") }
+        let authorizations = headers.filter { $0.name == "authorization" }.map(\.value)
+        guard authorizations.count == 1, constantTimeEqual(authorizations[0], "Bearer \(token)") else {
+            return .error(401, "missing or wrong token")
+        }
+        return nil
+    }
+
+    /// Compares every byte whatever the first mismatch (the length still shows: the token's is public).
+    static func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
+        let left = Array(lhs.utf8), right = Array(rhs.utf8)
+        guard left.count == right.count else { return false }
+        return zip(left, right).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
+    /// The request line, `Content-Length` (0 when absent) and every header (name lowercased, value trimmed); nil when
+    /// the head isn't HTTP/1.x.
+    static func parse(head: String) -> (request: HarnessRequest, length: Int, headers: [Header])? {
         let lines = head.components(separatedBy: "\r\n")
         let parts = lines[0].split(separator: " ")
         guard parts.count == 3, parts[2].hasPrefix("HTTP/1."), parts[1].hasPrefix("/") else { return nil }
         var length = 0
+        var headers: [Header] = []
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
-            guard line[..<colon].lowercased() == "content-length" else { continue }
-            guard let value = Int(line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)), value >= 0 else { return nil }
+            let header = (name: line[..<colon].lowercased(), value: line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces))
+            headers.append(header)
+            guard header.name == "content-length" else { continue }
+            guard let value = Int(header.value), value >= 0 else { return nil }
             length = value
         }
-        return (HarnessRequest(method: String(parts[0]), path: String(parts[1])), length)
+        return (HarnessRequest(method: String(parts[0]), path: String(parts[1])), length, headers)
     }
 
     private static func receive(_ connection: NWConnection) async -> Data? {

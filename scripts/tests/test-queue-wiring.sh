@@ -49,7 +49,7 @@ cat > "$work/bin/xcodebuild" << 'STUB'
 #!/usr/bin/env bash
 echo "xcodebuild $*" >> "$STUB_LOG"
 echo "xcodebuild-cwd $PWD" >> "$STUB_LOG"
-[[ -n "${TEST_RUNNER_PERCOLATOR_UI_HARNESS:-}" ]] && echo "xcodebuild-harness $TEST_RUNNER_PERCOLATOR_UI_HARNESS" >> "$STUB_LOG"
+[[ -n "${TEST_RUNNER_PERCOLATOR_UI_HARNESS:-}" ]] && echo "xcodebuild-harness $TEST_RUNNER_PERCOLATOR_UI_HARNESS token=${TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN:-}" >> "$STUB_LOG"
 [[ -n "${STUB_XCODEBUILD_FAIL_SCHEME:-}" && " $* " == *" -scheme $STUB_XCODEBUILD_FAIL_SCHEME "* ]] && exit 65
 exit "${STUB_XCODEBUILD_RC:-0}"
 STUB
@@ -97,7 +97,7 @@ echo "harness-groups $(ps -o pgid= -p $$ | tr -d ' ') $(ps -o pgid= -p $PPID | t
 [[ -n "${STUB_HARNESS_DIES:-}" ]] && exit 1
 while [[ $# -gt 0 ]]; do [[ "$1" == --port-file ]] && port_file=$2; shift; done
 trap 'echo "harness stopped" >> "$STUB_LOG"; rm -f "$port_file"; exit 0' TERM
-[[ -n "${STUB_HARNESS_SILENT:-}" ]] || echo 4242 > "$port_file"
+[[ -n "${STUB_HARNESS_SILENT:-}" ]] || echo "4242 t0ken" > "$port_file"
 while true; do sleep 0.1; done
 STUB
 chmod +x "$work/bin/"* "$work/hbin/"*
@@ -109,7 +109,7 @@ run() { # run <env assignments...> <script> [args]; sets $status, log in $work/l
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORSLOTS -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORUI -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORPROTOCOL \
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCLIENT -u PERCOLATOR_TEST_MAX_RUN_BROWSERHOST -u PERCOLATOR_TEST_MAX_RUN_MAC \
     -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_TEST_MAX_RUN_IOS -u PERCOLATOR_TEST_MAX_RUN_UI_IOS -u PERCOLATOR_UI_HARNESS_BIN \
-    -u PERCOLATOR_UI_HARNESS_WAIT -u TEST_RUNNER_PERCOLATOR_UI_HARNESS -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
+    -u PERCOLATOR_UI_HARNESS_WAIT -u TEST_RUNNER_PERCOLATOR_UI_HARNESS -u TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
     -u PERCOLATOR_VM_QUEUED PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
     TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
     PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
@@ -405,7 +405,7 @@ check "--ui-ios: the harness runs the built percolatord under a run temp root" $
 read -r _ harness_group parent_group < <(grep '^harness-groups ' "$work/log")
 [[ -n "$harness_group" && "$harness_group" != "$parent_group" ]]
 check "--ui-ios: the harness runs in its own process group (the reap spares test.sh's)" $?
-logged '^xcodebuild-harness 4242$'; check "--ui-ios: the runner gets the harness port (TEST_RUNNER_PERCOLATOR_UI_HARNESS)" $?
+logged '^xcodebuild-harness 4242 token=t0ken$'; check "--ui-ios: the runner gets the harness port and token (TEST_RUNNER_PERCOLATOR_UI_HARNESS{,_TOKEN})" $?
 in_order 'label test --ui-ios' 'harness stopped'; check "--ui-ios: the harness is stopped after the run" $?
 [[ -n "$harness_root" && ! -e "$harness_root" ]]; check "--ui-ios: the temp root is removed" $?
 ! logged '^xcslot run .*swift build'; check "--ui-ios: PERCOLATOR_UI_HARNESS_BIN skips the build" $?

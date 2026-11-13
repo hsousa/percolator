@@ -16,7 +16,8 @@
 #                                                (scripts/ios-simulator.sh); extra args go to xcodebuild; Debug only
 #   scripts/test.sh --ui-ios                     iOS app UI tests (PercolatorIOSUITests) on that simulator, weight 2: builds
 #                                                percolatord + percolator-ui-harness, runs the harness under a temp root
-#                                                (TEST_RUNNER_PERCOLATOR_UI_HARNESS = its port), stops it after. Takes no
+#                                                (TEST_RUNNER_PERCOLATOR_UI_HARNESS = its port, ..._TOKEN = its
+#                                                bearer token), stops it after. Takes no
 #                                                screen; any agent may run it. PERCOLATOR_UI_HARNESS_BIN=<dir> skips the
 #                                                build (dir holds both binaries); PERCOLATOR_UI_HARNESS_WAIT=<s> (60).
 #   scripts/test.sh --ui                         Mac app UI tests: in the Tart VM (scripts/test-vm.sh) when this Mac has
@@ -172,9 +173,10 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
       sleep 0.1
       waited=$((waited + 1))
     done
-    # xcodebuild hands TEST_RUNNER_* to the runner without the prefix.
-    export TEST_RUNNER_PERCOLATOR_UI_HARNESS
-    TEST_RUNNER_PERCOLATOR_UI_HARNESS=$(tr -d '[:space:]' < "$test_root/harness.port")
+    # xcodebuild hands TEST_RUNNER_* to the runner without the prefix. Port file = `<port> <token>` (#540: every
+    # request needs the token).
+    export TEST_RUNNER_PERCOLATOR_UI_HARNESS TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN
+    read -r TEST_RUNNER_PERCOLATOR_UI_HARNESS TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN < "$test_root/harness.port"
   fi
   scope=("-only-testing:$only")
   for argument in "$@"; do

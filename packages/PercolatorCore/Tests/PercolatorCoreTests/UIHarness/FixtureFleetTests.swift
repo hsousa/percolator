@@ -127,9 +127,20 @@ import Testing
         let running = Task { try await command.run { for await _ in stop { return } } }
         defer { release.finish() }
         #expect(await waitFor { FileManager.default.fileExists(atPath: portFile.path) })
-        let port = try #require(UInt16(try String(contentsOf: portFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        // `<port> <token>\n`: test.sh splits it with `read -r`.
+        let contents = try String(contentsOf: portFile, encoding: .utf8)
+        #expect(contents.hasSuffix("\n"))
+        let fields = contents.split(separator: " ").map { $0.trimmingCharacters(in: .newlines) }
+        #expect(fields.count == 2)
+        let port = try #require(UInt16(fields[0]))
+        let token = try #require(fields.last)
+        #expect(token.count == 64)
         var post = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/daemons")!)
         post.httpMethod = "POST"
+        let (_, refused) = try await URLSession.shared.data(for: post)
+        #expect((refused as? HTTPURLResponse)?.statusCode == 401)
+        #expect(Self.homes(in: temp.url).isEmpty)
+        post.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: post)
         #expect((response as? HTTPURLResponse)?.statusCode == 200)
         let info = try JSONDecoder().decode(FixtureInfo.self, from: data)

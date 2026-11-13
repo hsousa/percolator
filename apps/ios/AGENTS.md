@@ -14,7 +14,7 @@ Design: `docs/adr/0002-ios-client-architecture.md`.
 
 ## UI tests (`PercolatorIOSUITests`, #431)
 - Only `test.sh --ui-ios [-only-testing:…]`; takes no screen: any agent may run it. Per-worktree simulator + harness: worktrees run side by side.
-- Runner can't spawn: test.sh runs Mac-side `percolator-ui-harness` (`PercolatorUIHarnessKit`) under a reaped `/tmp/pt-*`, port via `TEST_RUNNER_PERCOLATOR_UI_HARNESS`. `startFixture` = fresh `percolatord` + invitation, stopped at teardown (a test may `harness.stop` it first: 404 tolerated). `FixtureDaemon` mirrors Mac `TestDaemon` env/config: new DEBUG knob goes in both.
+- Runner can't spawn: test.sh runs Mac-side `percolator-ui-harness` (`PercolatorUIHarnessKit`) under a reaped `/tmp/pt-*`, port + token via `TEST_RUNNER_PERCOLATOR_UI_HARNESS{,_TOKEN}` (port file `<port> <token>`). Every request: `Authorization: Bearer <token>`, `Host: 127.0.0.1:<port>`, no `Origin`, else 401/403 (#540, DNS rebinding). `startFixture` = fresh `percolatord` + invitation, stopped at teardown (a test may `harness.stop` it first: 404 tolerated). `FixtureDaemon` mirrors Mac `TestDaemon` env/config: new DEBUG knob goes in both.
 - App `-UITesting` (DEBUG): temp-dir registry + in-memory secrets per launch; `-PercolatorPairingLink` pairs at launch.
 
 ## Pairing (#433)

@@ -3,7 +3,8 @@ import Foundation
 
 /// `percolator-ui-harness --daemon <percolatord> --port-file <path> [--home-root <dir>] [--port <n>]`: serves
 /// `HarnessRouter` until SIGTERM/SIGINT, then stops every fixture daemon and removes the port file. The port file is
-/// written (atomically, the port in decimal) once the listener is bound: `scripts/test.sh --ui-ios` waits for it.
+/// written (atomically, `<port> <token>\n`) once the listener is bound: `scripts/test.sh --ui-ios` waits for it (and
+/// keeps it in its 0700 temp root). The token is fresh per run; every request needs it (`HarnessServer`).
 public struct HarnessCommand: Equatable, Sendable {
     public var daemon: URL
     public var portFile: URL
@@ -48,9 +49,10 @@ public struct HarnessCommand: Equatable, Sendable {
         }
         let fleet = FixtureFleet(binary: daemon, homeRoot: homeRoot)
         let router = HarnessRouter(fixtures: fleet)
-        let server = try await HarnessServer.start(port: port) { await router.handle($0) }
+        let token = Self.makeToken()
+        let server = try await HarnessServer.start(port: port, token: token) { await router.handle($0) }
         do {
-            try Data("\(server.port)\n".utf8).write(to: portFile, options: .atomic)
+            try Data("\(server.port) \(token)\n".utf8).write(to: portFile, options: .atomic)
         } catch {
             server.stop()
             throw error
@@ -59,6 +61,12 @@ public struct HarnessCommand: Equatable, Sendable {
         server.stop()
         await fleet.stopAll()
         try? FileManager.default.removeItem(at: portFile)
+    }
+
+    /// 256 bits from the system CSPRNG, lowercase hex.
+    static func makeToken() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
     }
 
     /// Returns on the first SIGTERM or SIGINT (both ignored by default handling from then on). Not unit-tested (it

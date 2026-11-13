@@ -131,7 +131,7 @@ targets:
           BUNDLE_LOADER: "$(TEST_HOST)"
 
   # XCUITest runner in the simulator (#431): no `Process` there, so it asks the Mac-side `percolator-ui-harness`
-  # (`scripts/test.sh --ui-ios`, `TEST_RUNNER_PERCOLATOR_UI_HARNESS` = its loopback port) for each test's daemon.
+  # (`scripts/test.sh --ui-ios`, `TEST_RUNNER_PERCOLATOR_UI_HARNESS{,_TOKEN}` = its loopback port and bearer token) for each test's daemon.
   PercolatorIOSUITests:
     type: bundle.ui-testing
     platform: iOS

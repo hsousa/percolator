@@ -30,21 +30,25 @@ enum HarnessError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .notConfigured:
-            "PERCOLATOR_UI_HARNESS is not set: run the iOS UI tests through `scripts/test.sh --ui-ios` (it starts the harness)"
+            "PERCOLATOR_UI_HARNESS(_TOKEN) is not set: run the iOS UI tests through `scripts/test.sh --ui-ios` (it starts the harness)"
         case let .refused(status, message):
             "the harness answered \(status): \(message)"
         }
     }
 }
 
-/// Talks to `percolator-ui-harness` over the loopback the simulator shares with the Mac. Its port arrives as
-/// `TEST_RUNNER_PERCOLATOR_UI_HARNESS` on xcodebuild's side (prefix stripped in the runner).
+/// Talks to `percolator-ui-harness` over the loopback the simulator shares with the Mac. Its port and bearer token
+/// arrive as `TEST_RUNNER_PERCOLATOR_UI_HARNESS{,_TOKEN}` on xcodebuild's side (prefix stripped in the runner).
 struct HarnessClient {
     let base: URL
+    let token: String
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) throws {
-        guard let port = environment["PERCOLATOR_UI_HARNESS"].flatMap(UInt16.init) else { throw HarnessError.notConfigured }
+        guard let port = environment["PERCOLATOR_UI_HARNESS"].flatMap(UInt16.init),
+              let token = environment["PERCOLATOR_UI_HARNESS_TOKEN"], !token.isEmpty
+        else { throw HarnessError.notConfigured }
         base = URL(string: "http://127.0.0.1:\(port)")!
+        self.token = token
     }
 
     func start(_ spec: FixtureSpec) async throws -> Fixture {
@@ -65,10 +69,12 @@ struct HarnessClient {
     }
 
     private func send(_ request: URLRequest, expecting status: Int) async throws -> Data {
+        var request = request
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == status else {
-            let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? String(decoding: data, as: UTF8.self)
+            let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? String(bytes: data, encoding: .utf8) ?? "\(data.count) bytes"
             throw HarnessError.refused(status: code, message: message)
         }
         return data

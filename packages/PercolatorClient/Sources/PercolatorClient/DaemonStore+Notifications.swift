@@ -97,7 +97,7 @@ extension DaemonStore {
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                 }
-                receive(notification)
+                receive(cleansNames ? RemoteNames.clean(notification) : notification)
             }
         }
     }

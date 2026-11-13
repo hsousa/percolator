@@ -192,6 +192,9 @@ public final class DaemonStore {
     @ObservationIgnored var topicTails: [SessionID: Task<Void, Never>] = [:]
     /// False for a daemon that gates no stream on a topic (This Mac's): holds are counted, nothing is sent.
     @ObservationIgnored let joinsTopics: Bool
+    /// A remote host's store (#534): names and titles from its Welcome, events, answers and notifications are cleaned
+    /// (`RemoteNames`) before they reach the mirror.
+    @ObservationIgnored let cleansNames: Bool
     @ObservationIgnored var notifications = NotificationSync()
     /// Backs `notificationEvents` (`DaemonStore+Notifications.swift`, #177); finished by `close()` or deinit.
     @ObservationIgnored let notificationStream = AsyncStream.makeStream(of: SessionNotification.self, bufferingPolicy: .bufferingNewest(64))
@@ -239,9 +242,11 @@ public final class DaemonStore {
         remoteRefreshTimeout: Duration = .seconds(5),
         stableAfter: Duration = .seconds(10),
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-        joinsTopics: Bool = true
+        joinsTopics: Bool = true,
+        cleansNames: Bool = false
     ) {
         self.joinsTopics = joinsTopics
+        self.cleansNames = cleansNames
         self.stableAfter = stableAfter
         self.now = now
         self.remoteRefreshTimeout = remoteRefreshTimeout
@@ -403,7 +408,9 @@ public final class DaemonStore {
                 syncNotifications() // after Welcome, before the refresh: subscribing later loses news a slow refresh spans (no replay)
                 // A daemon that answers nothing (or never) here must not break the connection or stall its events.
                 await refreshRemoteBounded()
-                for await sequenced in link.events { apply(sequenced) }
+                for await sequenced in link.events {
+                    apply(cleansNames ? SequencedEvent(seq: sequenced.seq, event: RemoteNames.clean(sequenced.event)) : sequenced)
+                }
                 if linkOwner == loop {
                     self.link = nil
                     linkOwner = nil
@@ -510,7 +517,7 @@ public final class DaemonStore {
     }
 
     private func adopt(_ link: any DaemonLink) {
-        let welcome = link.welcome
+        let welcome = cleansNames ? RemoteNames.clean(link.welcome) : link.welcome
         self.link = link
         linkGeneration += 1
         notifications.link += 1
@@ -666,7 +673,7 @@ public final class DaemonStore {
         guard let link else { throw ClientError.connectionClosed }
         let response = try await link.request(request)
         if case .failure(let error) = response { throw error }
-        return response
+        return cleansNames ? RemoteNames.clean(response) : response
     }
 
     @discardableResult

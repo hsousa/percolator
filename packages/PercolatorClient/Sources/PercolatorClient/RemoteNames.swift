@@ -1,0 +1,109 @@
+import PercolatorProtocol
+
+/// Cleans the names and titles a remote host sends (#534, ADR 0007) with `DeviceName.cleaned`, as they reach a remote
+/// `DaemonStore` (`cleansNames`): Welcome, events, answers and notifications. Text left empty stays empty. Agent
+/// transcripts and tool details are not names and pass as they are.
+enum RemoteNames {
+    static func clean(_ welcome: Welcome) -> Welcome {
+        var welcome = welcome
+        welcome.snapshot.projects = welcome.snapshot.projects.map(clean)
+        welcome.snapshot.sessions = welcome.snapshot.sessions.map(clean)
+        welcome.snapshot.accounts = welcome.snapshot.accounts.map(clean)
+        welcome.snapshot.sidebar = welcome.snapshot.sidebar.map(clean)
+        return welcome
+    }
+
+    static func clean(_ event: Event) -> Event {
+        switch event {
+        case .projectUpserted(let project): .projectUpserted(clean(project))
+        case .sessionUpserted(let session): .sessionUpserted(clean(session))
+        case .sidebar(let layout): .sidebar(clean(layout))
+        case .accountsUpdated(let accounts): .accountsUpdated(accounts.map(clean))
+        case .devicesUpdated(let devices): .devicesUpdated(devices.map(clean))
+        case .pairingRequested(let info): .pairingRequested(clean(info))
+        case .remoteStatusUpdated(let status): .remoteStatusUpdated(clean(status))
+        case .browserTabState(let state): .browserTabState(BrowserTabState(sessionID: state.sessionID, tab: clean(state.tab)))
+        default: event
+        }
+    }
+
+    static func clean(_ response: Response) -> Response {
+        switch response {
+        case .project(let project): .project(clean(project))
+        case .session(let session): .session(clean(session))
+        case .sessionCreated(let created): .sessionCreated(SessionCreated(session: clean(created.session), promptError: created.promptError))
+        case .sidebarLayout(let layout): .sidebarLayout(clean(layout))
+        case .accounts(let accounts): .accounts(accounts.map(clean))
+        case .account(let account): .account(clean(account))
+        case .devices(let devices): .devices(devices.map(clean))
+        case .pairing(let info): .pairing(clean(info))
+        case .remoteStatus(let status): .remoteStatus(clean(status))
+        default: response
+        }
+    }
+
+    static func clean(_ note: HostNotification) -> HostNotification {
+        HostNotification(
+            id: note.id, sessionID: note.sessionID, kind: note.kind, approval: note.approval, limitKind: note.limitKind,
+            resetsAt: note.resetsAt, terminalID: note.terminalID, title: note.title.map(DeviceName.cleaned),
+            body: note.body.map(DeviceName.cleaned)
+        )
+    }
+
+    static func clean(_ project: Project) -> Project {
+        var project = project
+        project.name = DeviceName.cleaned(project.name)
+        return project
+    }
+
+    static func clean(_ session: Session) -> Session {
+        var session = session
+        session.name = DeviceName.cleaned(session.name)
+        for index in session.terminals.indices {
+            session.terminals[index].name = DeviceName.cleaned(session.terminals[index].name)
+        }
+        session.browserTabs = session.browserTabs?.map(clean)
+        return session
+    }
+
+    static func clean(_ tab: BrowserTab) -> BrowserTab {
+        var tab = tab
+        tab.title = tab.title.map(DeviceName.cleaned)
+        return tab
+    }
+
+    static func clean(_ layout: SidebarLayout) -> SidebarLayout {
+        var layout = layout
+        layout.entries = layout.entries.map { entry in
+            guard case .group(var group) = entry else { return entry }
+            group.name = DeviceName.cleaned(group.name)
+            return .group(group)
+        }
+        return layout
+    }
+
+    static func clean(_ account: Account) -> Account {
+        var account = account
+        account.label = DeviceName.cleaned(account.label)
+        account.orgName = account.orgName.map(DeviceName.cleaned)
+        return account
+    }
+
+    static func clean(_ device: Device) -> Device {
+        var device = device
+        device.name = DeviceName.cleaned(device.name)
+        return device
+    }
+
+    static func clean(_ info: PairingInfo) -> PairingInfo {
+        var info = info
+        info.deviceName = info.deviceName.map(DeviceName.cleaned)
+        return info
+    }
+
+    static func clean(_ status: RemoteStatus) -> RemoteStatus {
+        var status = status
+        status.pendingPairing = status.pendingPairing.map(clean)
+        return status
+    }
+}

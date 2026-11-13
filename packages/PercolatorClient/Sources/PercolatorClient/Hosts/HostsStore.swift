@@ -339,7 +339,7 @@ public final class HostsStore {
     ) {
         self.registry = registry
         self.connectorFactory = connectorFactory
-        let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore = { DaemonStore(connector: $0, backoff: backoff, sleep: sleep) }
+        let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore = { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, cleansNames: true) }
         self.makeRemoteStore = makeRemoteStore
         self.local = local.map { local in
             HostConnection(

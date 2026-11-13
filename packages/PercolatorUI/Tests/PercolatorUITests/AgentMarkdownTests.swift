@@ -498,9 +498,9 @@ import Testing
     }
 }
 
-/// Prose of several lines or blocks is estimated no taller than it renders: rows measured smaller than estimated near
+/// Prose of several lines or blocks, and fenced code, is estimated no taller than it renders: rows measured smaller than estimated near
 /// the bottom pull a Jump to latest back up (`TranscriptTableBehaviourTests.newOutputDuringJumpToLatestDoesNotJitter`).
-/// Not pinned here: a single line (3 pt over: `markdownLineHeight` includes line spacing) and code blocks (#558).
+/// Not pinned here: a single line (3 pt over: `markdownLineHeight` includes line spacing).
 @Suite(.timeLimit(.minutes(1))) @MainActor struct AgentMarkdownHeightTests {
     private func rendered(_ text: String, width: Double) -> Double {
         let host = NSHostingView(rootView: MarkdownBlock(text: text, isStreaming: false).frame(width: width))
@@ -518,6 +518,10 @@ import Testing
         // Indented items wrap at a narrower width than the estimate assumes: they only grow taller.
         "- " + String(repeating: "Wrapped Item, Mixed WORDS 42; ", count: 14) + "\n  - " + String(repeating: "Nested Item OK ", count: 20)
             + "\n\nAfter.",
+        // Fenced code (#558): lines at the code block's font, long lines scroll sideways instead of wrapping.
+        "```swift\n" + (1...40).map { "let value\($0) = compute(\($0))" }.joined(separator: "\n") + "\n```",
+        "Before:\n\n```\none\ntwo\n```\n\nBetween.\n\n~~~\n" + String(repeating: "wide ", count: 60) + "\n~~~\n\nAfter.",
+        "- item\n\n  ```\n  nested\n  ```",
     ]
 
     @Test func theEstimateIsNoTallerThanTheRenderedText() {

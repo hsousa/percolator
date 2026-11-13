@@ -85,6 +85,13 @@ import Testing
         #expect(estimate(text(code(30))) > estimate(text(code(3))))
     }
 
+    /// `HighlightedCodeBlock` scrolls long lines sideways (#558): each source line is one line at its metrics.
+    @Test func fencedCodeLinesNeverWrap() {
+        let wide = "```\n" + String(repeating: "wide ", count: 200) + "\n```"
+        #expect(RowHeightEstimator.markdown(wide, width: 300) == CodeBlockMetrics.lineHeight + 2 * CodeBlockMetrics.padding)
+        #expect(RowHeightEstimator.markdown("```\na\nb\n```", width: 300) == 2 * CodeBlockMetrics.lineHeight + 2 * CodeBlockMetrics.padding)
+    }
+
     @Test func paragraphsAddUp() {
         #expect(estimate(text("one\n\ntwo\n\nthree")) > estimate(text("one")))
     }

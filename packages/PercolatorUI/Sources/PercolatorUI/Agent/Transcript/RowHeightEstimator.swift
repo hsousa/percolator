@@ -151,14 +151,14 @@ enum RowHeightEstimator {
         return Double(pictures.count) * ToolBodyMetrics.maxContentHeight + text
     }
 
-    /// Markdown text: prose wraps by character count, table rows and fenced code count by line. A paragraph's source
+    /// Markdown text: prose wraps by character count, table rows and fenced code count by line (code at
+    /// `CodeBlockMetrics`, never wrapped). A paragraph's source
     /// lines join (soft breaks); a hard break, list item or heading starts a line. A gap goes between blocks (text after
     /// a blank line, a fence or a table), never between a block's lines or list items, as the renderer spaces its rows
     /// (`AgentMarkdown.rowGap`, `rowSpacing`). Indented rows wrap narrower: they only render taller. Erring tall pulls
     /// Jump to latest back up.
     static func markdown(_ text: String, width: Double) -> Double {
         let usable = max(width, minimumWidth)
-        let codeCharsPerLine = max((usable / codeCharWidth).rounded(.down), 1)
         var prose = ProseLines(charsPerLine: max((usable / averageCharWidth).rounded(.down), 1))
         var height = 0.0
         var inFence = false
@@ -187,10 +187,11 @@ enum RowHeightEstimator {
             afterHeading = false
             if !trimmed.isEmpty { inList = false }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                if !inFence { height += codeBlockPadding }
+                if !inFence { height += 2 * CodeBlockMetrics.padding }
                 inFence.toggle()
             } else if inFence {
-                height += max((Double(line.count) / codeCharsPerLine).rounded(.up), 1) * codeLineHeight
+                // `HighlightedCodeBlock` scrolls long lines sideways: one line each.
+                height += CodeBlockMetrics.lineHeight
             } else if trimmed.hasPrefix("|") {
                 height += tableRowHeight
             } else if case let images = TranscriptFileLinks.fileImages(inLine: trimmed), images > 0 {

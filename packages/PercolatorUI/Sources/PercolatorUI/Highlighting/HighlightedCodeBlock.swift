@@ -81,6 +81,14 @@ enum HighlightedText {
     }
 }
 
+/// What `HighlightedCodeBlock` draws, shared with `RowHeightEstimator.markdown`.
+enum CodeBlockMetrics {
+    /// Inset around the code, each side.
+    static let padding = Spacing.m
+    /// One line of `.callout.monospaced()` on macOS (taller on iOS: the estimate only errs short there).
+    static let lineHeight = 15.0
+}
+
 /// Shows its cached highlight at once; on a miss plain monospaced text, then the highlighted text when the background
 /// pass finishes (which fills the cache).
 /// Always `HighlightedText.highlighter`: the cache is keyed by code and language only.
@@ -96,7 +104,7 @@ struct HighlightedCodeBlock: View {
         ScrollView(.horizontal) {
             Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
                 .font(.callout.monospaced()).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(CodeBlockMetrics.padding)
         }
         .background(.quinary, in: .rect(cornerRadius: 10))
         .accessibilityIdentifier("code-block")

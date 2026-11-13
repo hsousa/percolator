@@ -13,11 +13,14 @@ enum SlotSessionMapper {
     }
 
     /// Longest canonical-path prefix (whole components) over the non-archived sessions' workspace roots; case ignored
-    /// where the root's volume ignores it. Pools in store order, each running jobs then waiting ones; `position` 1-based
-    /// among the pool's waiting jobs; `revision` 0 (the monitor numbers pushes).
+    /// where the root's volume ignores it. A job whose worktree is a checkout of its own (`isCheckoutRoot`: another
+    /// clone or linked worktree, e.g. an outside tool's worktree under the project) matches only a session rooted exactly
+    /// there, never one around it. Pools in store order, each running jobs then waiting ones; `position` 1-based among
+    /// the pool's waiting jobs; `revision` 0 (the monitor numbers pushes).
     static func map(
         _ snapshot: StoreSnapshot, sessions: [Session], projects: [Project],
-        caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume }
+        caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
+        isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> SlotSnapshot {
         let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let roots: [Root] = sessions.compactMap { session in
@@ -34,10 +37,12 @@ enum SlotSessionMapper {
         for pool in snapshot.pools {
             pools.append(SlotPool(name: pool.name, budget: pool.budget, used: pool.used))
             for ticket in pool.running {
-                jobs.append(job(ticket, state: .running, position: nil, session: match(ticket.worktree, in: roots)))
+                let session = match(ticket.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
+                jobs.append(job(ticket, state: .running, position: nil, session: session))
             }
             for (index, ticket) in pool.waiting.enumerated() {
-                jobs.append(job(ticket, state: .waiting, position: index + 1, session: match(ticket.worktree, in: roots)))
+                let session = match(ticket.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
+                jobs.append(job(ticket, state: .waiting, position: index + 1, session: session))
             }
         }
         return SlotSnapshot(revision: 0, pools: pools, jobs: jobs)
@@ -45,24 +50,29 @@ enum SlotSessionMapper {
 
     static func jobID(pool: String, seq: UInt64) -> String { "\(pool):\(seq)" }
 
-    /// The canonical workspace roots of the non-archived sessions strictly inside `root` (whole components, case per
-    /// `root`'s volume): a root session's priority leaves them out, since their jobs map to those sessions.
+    /// What a root session's priority leaves out, strictly inside `root` (whole components, case per `root`'s volume):
+    /// the canonical workspace roots of the non-archived sessions (their jobs map to those sessions) and the `queued`
+    /// ticket worktrees that are checkouts of their own (`map` gives them to no enclosing session).
     static func nestedRoots(
-        under root: String, sessions: [Session], projects: [Project],
-        caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume }
+        under root: String, sessions: [Session], projects: [Project], queued: [String] = [],
+        caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
+        isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> [String] {
         let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let outer = components(root)
         let ignoresCase = caseInsensitive(root)
-        var nested: [String] = []
+        var nested: Set<String> = []
+        func strictlyInside(_ path: String) -> Bool {
+            let inner = components(path)
+            return inner.count > outer.count && zip(outer, inner).allSatisfy { URL.pathsMatch($0, $1, caseInsensitive: ignoresCase) }
+        }
         for session in sessions where session.status != .archived {
             guard let project = projectsByID[session.projectID] else { continue }
             let path = session.workspace(in: project).canonicalized.path
-            let inner = components(path)
-            guard inner.count > outer.count,
-                  zip(outer, inner).allSatisfy({ URL.pathsMatch($0, $1, caseInsensitive: ignoresCase) }),
-                  !nested.contains(path) else { continue }
-            nested.append(path)
+            if strictlyInside(path) { nested.insert(path) }
+        }
+        for path in Set(queued) where path.hasPrefix("/") && !nested.contains(path) && strictlyInside(path) && isCheckoutRoot(path) {
+            nested.insert(path)
         }
         return nested.sorted()
     }
@@ -79,11 +89,13 @@ enum SlotSessionMapper {
         path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
     }
 
-    private static func match(_ worktree: String, in roots: [Root]) -> SessionID? {
+    private static func match(_ worktree: String, in roots: [Root], isCheckoutRoot: (String) -> Bool) -> SessionID? {
         guard worktree.hasPrefix("/") else { return nil }
         let path = components(worktree)
+        lazy var ownCheckout = isCheckoutRoot(worktree)
         var best: Root?
         for root in roots where root.components.count <= path.count {
+            if root.components.count < path.count, ownCheckout { continue }
             let prefix = zip(root.components, path).allSatisfy { URL.pathsMatch($0, $1, caseInsensitive: root.caseInsensitive) }
             guard prefix else { continue }
             if let current = best {

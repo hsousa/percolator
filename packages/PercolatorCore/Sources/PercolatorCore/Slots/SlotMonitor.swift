@@ -225,10 +225,14 @@ actor SlotMonitor: SlotSubscribing {
         let state = await sessions.snapshot
         do {
             // realpath on `io` too: the filesystem may be slow. Sessions nested inside this one's root (a project root's
-            // worktrees) own their jobs (`SlotSessionMapper`), so their jobs don't ride on this priority.
+            // worktrees) own their jobs (`SlotSessionMapper`), so their jobs don't ride on this priority; nor do queued jobs
+            // of other checkouts inside it (an outside tool's worktrees), which map to no enclosing session.
             try await onIO {
                 let root = workspace.canonicalized.path
-                let nested = SlotSessionMapper.nestedRoots(under: root, sessions: state.sessions, projects: state.projects)
+                let queued = ((try? store.snapshot())?.pools ?? []).flatMap { $0.running + $0.waiting }.map(\.worktree)
+                let nested = SlotSessionMapper.nestedRoots(
+                    under: root, sessions: state.sessions, projects: state.projects, queued: queued
+                )
                 try store.setPriority(worktree: root, until: until, exclude: nested)
             }
         } catch {

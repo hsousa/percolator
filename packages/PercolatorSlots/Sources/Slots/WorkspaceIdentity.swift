@@ -35,6 +35,19 @@ public struct WorkspaceIdentity: Sendable, Equatable {
         return WorkspaceIdentity(project: name(of: start), worktree: start)
     }
 
+    /// Whether `dir` is the top of a checkout of its own: a `.git` directory, or a `.git` file whose gitdir has a
+    /// `commondir` (linked worktree). A submodule's `.git` file has none: it belongs to the checkout around it.
+    public static func isCheckoutRoot(_ dir: String) -> Bool {
+        let dotGit = join(dir, ".git")
+        var info = stat()
+        guard stat(dotGit, &info) == 0 else { return false }
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR: return true
+        case S_IFREG: return mainCheckoutName(gitFile: dotGit, worktree: dir) != nil
+        default: return false
+        }
+    }
+
     static func mainCheckoutName(gitFile: String, worktree: String) -> String? {
         guard let data = StoreFiles.read(URL(fileURLWithPath: gitFile), limit: 4096) else { return nil }
         let line = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).first { $0.hasPrefix("gitdir:") }

@@ -99,6 +99,29 @@ import Testing
         #expect(WorkspaceIdentity.detect(from: checkout) == WorkspaceIdentity(project: "odd", worktree: checkout.path))
     }
 
+    @Test func aMainCheckoutAndALinkedWorktreeAreCheckoutRootsTheirSubdirectoriesAreNot() async throws {
+        let repo = try await makeRepo("myproj")
+        let worktree = repo.appending(path: ".claude/worktrees/x")
+        try await git(["worktree", "add", "-q", "-b", "x", worktree.path], in: repo)
+        #expect(WorkspaceIdentity.isCheckoutRoot(repo.path))
+        #expect(WorkspaceIdentity.isCheckoutRoot(worktree.path))
+        #expect(!WorkspaceIdentity.isCheckoutRoot(repo.appending(path: ".claude").path))
+        #expect(!WorkspaceIdentity.isCheckoutRoot(base.appending(path: "nonexistent").path))
+    }
+
+    @Test func aSubmoduleOrUnreadableGitFileIsNoCheckoutRoot() throws {
+        let gitdir = base.appending(path: "modules/sub")
+        try FileManager.default.createDirectory(at: gitdir, withIntermediateDirectories: true)
+        let submodule = base.appending(path: "checkout/sub")
+        try FileManager.default.createDirectory(at: submodule, withIntermediateDirectories: true)
+        try Data("gitdir: ../../modules/sub\n".utf8).write(to: submodule.appending(path: ".git"))
+        let odd = base.appending(path: "odd")
+        try FileManager.default.createDirectory(at: odd, withIntermediateDirectories: true)
+        try Data("not a gitdir line\n".utf8).write(to: odd.appending(path: ".git"))
+        #expect(!WorkspaceIdentity.isCheckoutRoot(submodule.path))
+        #expect(!WorkspaceIdentity.isCheckoutRoot(odd.path))
+    }
+
     @Test func missingCwdStillYieldsIdentity() {
         let identity = WorkspaceIdentity.detect(from: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)/x"))
         #expect(identity.project == "x")

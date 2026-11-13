@@ -57,6 +57,35 @@ import Testing
         #expect(snapshot.jobs.map(\.sessionID) == [nil, nil])
     }
 
+    @Test func aCheckoutOfItsOwnInsideTheProjectMatchesOnlyASessionRootedExactlyThere() {
+        let home = Self.session("home", .root)
+        let wt = Self.session("wt", Self.worktree("\(Self.root)/.worktrees/a"))
+        let outside = "\(Self.root)/.claude/worktrees/x"
+        let checkouts: Set<String> = [Self.root, "\(Self.root)/.worktrees/a", outside]
+        let snapshot = SlotSessionMapper.map(
+            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 2, running: [], waiting: [
+                Self.ticket(1, worktree: outside), Self.ticket(2, worktree: "\(Self.root)/.worktrees/a"),
+                Self.ticket(3, worktree: Self.root), Self.ticket(4, worktree: "\(Self.root)/Sources")
+            ])]),
+            sessions: [home, wt], projects: [Self.project], caseInsensitive: { _ in false },
+            isCheckoutRoot: { checkouts.contains($0) }
+        )
+        #expect(snapshot.jobs.map(\.sessionID) == [nil, wt.id, home.id, home.id])
+    }
+
+    @Test func aRootPriorityLeavesOutNestedSessionsAndQueuedOwnCheckoutsButNotPlainSubdirectories() {
+        let home = Self.session("home", .root)
+        let wt = Self.session("wt", Self.worktree("\(Self.root)/.worktrees/a"))
+        let outside = "\(Self.root)/.claude/worktrees/x"
+        let checkouts: Set<String> = [Self.root, "\(Self.root)/.worktrees/a", outside, "/elsewhere/clone"]
+        let nested = SlotSessionMapper.nestedRoots(
+            under: Self.root, sessions: [home, wt], projects: [Self.project],
+            queued: [outside, outside, "\(Self.root)/Sources", Self.root, "/elsewhere/clone"],
+            caseInsensitive: { _ in false }, isCheckoutRoot: { checkouts.contains($0) }
+        )
+        #expect(nested == [outside, "\(Self.root)/.worktrees/a"])
+    }
+
     @Test func anArchivedSessionIsIgnored() {
         let home = Self.session("home", .root)
         let archived = Self.session("old", Self.worktree("\(Self.root)/.worktrees/old"), status: .archived)

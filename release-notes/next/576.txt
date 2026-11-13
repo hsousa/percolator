@@ -1,0 +1,1 @@
+FIXED mac: The build queue icon and the build line under the composer no longer show on a project when the build runs in another checkout inside its folder (for example a worktree made by another tool); they show only on the item whose folder is building. (#576)

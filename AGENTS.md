@@ -17,7 +17,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 - Index (read the one for the dir you touch):
   - `apps/mac/` Mac app, menu bar helper, hosts/remote/settings/sidebar UI; `apps/mac/UITests/` UI-test run policy + harness
   - `apps/ios/` iOS app (ADR 0002): flavors, App Group/keychain, adaptive layout, iOS UI-test lane
-  - `scripts/` test.sh lanes/caps, xcslot shim, diff-coverage
+  - `scripts/` test.sh lanes/caps, xcslot shim, diff-coverage, run.sh
   - `packages/PercolatorUI/` transcript, message actions, composer/slash, status bar, capability-driven UI, motion
   - `packages/PercolatorClient/` DaemonStore, Hosts, per-session models + topics
   - `packages/PercolatorProtocol/` wire, Noise

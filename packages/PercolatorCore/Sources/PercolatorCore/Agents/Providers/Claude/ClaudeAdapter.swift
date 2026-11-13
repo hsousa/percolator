@@ -23,6 +23,9 @@ struct ClaudeAdapter {
     /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).
     static let ignoredTypes: Set<String> = ["keep_alive"]
 
+    /// Longest elapsed time a `tool_progress` line may report (about 31 years); a larger one is clamped to it.
+    static let maxElapsedSeconds = 1_000_000_000
+
     private let mode: Mode
     /// Messages whose final-block counts are kept. Claude sends a message's final blocks before moving far on, so only
     /// the latest few (parallel subagents included) can still receive one.
@@ -169,6 +172,7 @@ struct ClaudeAdapter {
             if let output = Self.taskOutput(subtype: subtype, json) { return [output] }
             if subtype == "informational", let notice = Self.informationalNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
             if subtype == "compact_boundary" { return compactBoundary(json, parent: parent, sentAt: sentAt()) }
+            if subtype == "permission_check_status" { return Self.permissionCheck(json).map { [.event(.toolActivity($0))] } ?? [] }
             return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
@@ -223,7 +227,29 @@ struct ClaudeAdapter {
                 if let limit = LimitDetector.limit(fromInfo: info) { outputs.append(.event(.limitReached(limit))) }
                 return outputs
             }
+            if type == "tool_progress" { return Self.toolProgress(json).map { [.event(.toolActivity($0))] } ?? [] }
             return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(Self.capped(json)))]
+        }
+    }
+
+    /// A `tool_progress` line (#586) as the running tool's elapsed time. A heartbeat's own `tool_use_id` is synthetic
+    /// (`<tool>-heartbeat-<n>`): the running tool is `parent_tool_use_id`, else a non-heartbeat id. Nil (dropped, never a
+    /// row) without a tool or a usable elapsed time.
+    static func toolProgress(_ json: JSONValue) -> ToolActivity? {
+        let own = json["tool_use_id"]?.stringValue.flatMap { $0.contains("-heartbeat-") ? nil : $0 }
+        guard let tool = json["parent_tool_use_id"]?.stringValue ?? own, !tool.isEmpty,
+              let seconds = json["elapsed_time_seconds"]?.doubleValue, seconds.isFinite, seconds >= 0 else { return nil }
+        return ToolActivity(toolUseID: tool, elapsedSeconds: Int(min(seconds, Double(maxElapsedSeconds))))
+    }
+
+    /// A `system`/`permission_check_status` line (#586): auto mode checking whether a tool call may run (`checking`) or
+    /// done checking (`done`). Nil (dropped) without a tool or for another status.
+    static func permissionCheck(_ json: JSONValue) -> ToolActivity? {
+        guard let tool = json["tool_use_id"]?.stringValue, !tool.isEmpty else { return nil }
+        switch json["status"]?.stringValue {
+        case "checking": return ToolActivity(toolUseID: tool, checkingPermission: true)
+        case "done": return ToolActivity(toolUseID: tool, checkingPermission: false)
+        default: return nil
         }
     }
 

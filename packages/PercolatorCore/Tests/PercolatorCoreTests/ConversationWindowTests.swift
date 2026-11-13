@@ -42,6 +42,15 @@ import PercolatorProtocol
         #expect(window.conversation.queue == full.queue)
     }
 
+    /// #586: a client subscribing while a tool runs sees its elapsed time and permission check at once.
+    @Test func runningToolActivityIsCarriedWholeWhateverTheBudgetCutsOff() {
+        var full = Self.conversation(10)
+        full.toolActivity = ["t": ToolActivity(toolUseID: "t", elapsedSeconds: 90, checkingPermission: true)]
+        let window = ConversationWindow.latest(of: full, budget: 1)
+        #expect(window.hasMore)
+        #expect(window.conversation.toolActivity == full.toolActivity)
+    }
+
     @Test func theWindowKeepsTheNewestItemsThatFitWithTheirResults() throws {
         let full = Self.conversation(10)
         // Room for the last three items (an assistant message, a prompt, an assistant message) and not a fourth.

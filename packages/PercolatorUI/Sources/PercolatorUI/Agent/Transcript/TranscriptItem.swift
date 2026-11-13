@@ -62,6 +62,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(tool.name)
             hasher.combine(tool.input)
             hasher.combine(tool.result)
+            hasher.combine(tool.activity)
             hasher.combine(tool.children.count)
             for child in tool.children { combine(child, into: &hasher) }
         case .turn(let id, let result, let limit):

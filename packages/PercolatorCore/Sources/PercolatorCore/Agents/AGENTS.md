@@ -24,6 +24,7 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 
 ## Notices (#246, #361)
 - Claude `system`/`informational` -> notice; blank -> stream `.unrecognized`, transcript `[]`. Transcript user text that is a task notification (`origin.kind == "task-notification"`) or exactly one whole `<task-notification>`/`<system-reminder>` element -> info notice (`ClaudeAdapter.injectedNotice`); local-command output checked first (dropped).
+- Tool activity (#586): Claude `tool_progress` (key `parent_tool_use_id`, else a non-`-heartbeat-` `tool_use_id`; needs `elapsed_time_seconds`) and `system`/`permission_check_status` (`checking`/`done`, key `tool_use_id`) -> `.toolActivity`, live only (transcript `[]`); anything unusable -> `[]`, never `.unrecognized`. Folded into `Conversation.toolActivity` (snapshot carries it), never an item.
 - Compaction (#232): main-thread `system`/`compact_boundary` -> info notice (`TokenCountText` counts when pre+post present; post = context usage); subagent's -> nothing. Summary prompt dropped: transcript `isCompactSummary` (fork `isRealPrompt` agrees), stream `isSynthetic` user line right after the boundary.
 
 ## Idle compaction (#449)

@@ -41,12 +41,15 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     public let input: JSONValue
     public let result: ToolResult?
     public let children: [TranscriptRow]
+    /// What the agent last reported about the call while it runs (#586); nil once it has a result.
+    public let activity: ToolActivity?
 
-    public init(id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow]) {
+    public init(id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil) {
         self.id = id
         self.name = name
         self.input = input
         self.result = result
         self.children = children
+        self.activity = activity
     }
 }

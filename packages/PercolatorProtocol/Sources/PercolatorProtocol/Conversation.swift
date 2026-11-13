@@ -17,10 +17,16 @@ public struct Conversation: Codable, Hashable, Sendable {
     public static let maxTasks = 200
     /// Prompts waiting for the agent's next turn; nil when none. Added in 33.
     public var queue: PromptQueue?
+    /// What each running tool call is doing (`AgentEvent.toolActivity`), by tool-use ID; live state, never an item. An entry
+    /// goes when its tool's result arrives or the turn ends. Added in 97 (#586).
+    public var toolActivity: [String: ToolActivity]
+    /// Tool calls tracked at once; reports for more are dropped (a turn runs a handful in parallel).
+    public static let maxToolActivity = 64
 
     public init(
         info: AgentSessionInfo? = nil, items: [ConversationItem] = [], toolResults: [String: ToolResult] = [:],
-        pendingRequests: [PermissionRequest] = [], tasks: [AgentTask] = [], queue: PromptQueue? = nil, baseIndex: Int = 0
+        pendingRequests: [PermissionRequest] = [], tasks: [AgentTask] = [], queue: PromptQueue? = nil,
+        toolActivity: [String: ToolActivity] = [:], baseIndex: Int = 0
     ) {
         self.info = info
         self.items = items
@@ -28,11 +34,12 @@ public struct Conversation: Codable, Hashable, Sendable {
         self.pendingRequests = pendingRequests
         self.tasks = tasks
         self.queue = queue
+        self.toolActivity = toolActivity
         self.baseIndex = baseIndex
     }
 
     private enum CodingKeys: String, CodingKey {
-        case info, items, toolResults, pendingRequests, tasks, queue
+        case info, items, toolResults, pendingRequests, tasks, queue, toolActivity
     }
 
     /// Tolerant: an older peer's snapshot may lack the maps and lists added since.
@@ -44,7 +51,20 @@ public struct Conversation: Codable, Hashable, Sendable {
         pendingRequests = try container.decodeIfPresent([PermissionRequest].self, forKey: .pendingRequests) ?? []
         tasks = (try? container.decodeIfPresent([LossyTask].self, forKey: .tasks))?.compactMap(\.task) ?? []
         queue = (try? container.decodeIfPresent(PromptQueue.self, forKey: .queue)).flatMap { $0.isEmpty ? nil : $0 }
+        toolActivity = (try? container.decodeIfPresent([String: ToolActivity].self, forKey: .toolActivity)) ?? [:]
         baseIndex = 0
+    }
+
+    /// `toolActivity` is omitted while empty, so an idle conversation encodes as it did before 97.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(info, forKey: .info)
+        try container.encode(items, forKey: .items)
+        try container.encode(toolResults, forKey: .toolResults)
+        try container.encode(pendingRequests, forKey: .pendingRequests)
+        try container.encode(tasks, forKey: .tasks)
+        try container.encodeIfPresent(queue, forKey: .queue)
+        if !toolActivity.isEmpty { try container.encode(toolActivity, forKey: .toolActivity) }
     }
 
     /// Puts an older page in front of the items. `toolResults` only fills in results this conversation doesn't have.
@@ -84,6 +104,7 @@ public struct Conversation: Codable, Hashable, Sendable {
             }
         case .toolResult(let result):
             toolResults[result.toolUseID] = result
+            toolActivity[result.toolUseID] = nil
         case .permissionRequested(let request):
             pendingRequests.removeAll { $0.id == request.id }
             pendingRequests.append(request)
@@ -92,13 +113,17 @@ public struct Conversation: Codable, Hashable, Sendable {
         case .turnCompleted(let result):
             items.append(.turnResult(result))
             pendingRequests.removeAll()
+            toolActivity.removeAll()
         case .processExited(let exit):
             items.append(.processExit(exit))
             pendingRequests.removeAll()
+            toolActivity.removeAll()
         case .unrecognized(let value):
             items.append(.unrecognized(value))
         case .notice(let notice):
             items.append(.notice(notice))
+        case .toolActivity(let activity):
+            noteActivity(activity)
         case .truncated(let notice):
             // The daemon couldn't send this event; keep a visible marker where it would have gone. A resubscribe
             // (fresh snapshot) shows the real content.
@@ -120,6 +145,20 @@ public struct Conversation: Codable, Hashable, Sendable {
             // want the command list keep their own copy, see `AgentSession.slashCommands`).
             self = Conversation()
         }
+    }
+
+    /// Merges a report into the tool's entry: a nil field keeps what is known, a check that ended is forgotten, an entry
+    /// with nothing left goes. A tool that already has its result (a late heartbeat) and a new tool past
+    /// `maxToolActivity` are ignored.
+    private mutating func noteActivity(_ report: ToolActivity) {
+        let id = report.toolUseID
+        guard toolResults[id] == nil else { return }
+        let known = toolActivity[id]
+        guard known != nil || toolActivity.count < Self.maxToolActivity else { return }
+        var merged = known ?? ToolActivity(toolUseID: id)
+        if let elapsed = report.elapsedSeconds { merged.elapsedSeconds = elapsed }
+        if let checking = report.checkingPermission { merged.checkingPermission = checking ? true : nil }
+        toolActivity[id] = merged.elapsedSeconds == nil && merged.checkingPermission == nil ? nil : merged
     }
 
     private mutating func upsert(_ task: AgentTask) {

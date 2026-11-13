@@ -40,6 +40,9 @@ struct SubagentBlock: View {
                     Text(verbatim: SubagentSummary.text(for: tool)).font(.callout).monospacedDigit().lineLimit(1)
                     Spacer(minLength: Spacing.m)
                     if tool.result == nil {
+                        if let label = ToolActivityText.label(tool.activity) {
+                            Text(verbatim: label).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        }
                         ProgressView().controlSize(.small)
                     } else if tool.result?.isError == true {
                         Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)

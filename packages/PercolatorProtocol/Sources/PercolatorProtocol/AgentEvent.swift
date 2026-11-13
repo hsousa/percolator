@@ -49,6 +49,35 @@ public enum AgentEvent: Hashable, Sendable {
     case queueChanged(PromptQueue)
     /// An informational, warning, or error line from the agent CLI; appended to the transcript as `ConversationItem.notice`. Added in 47.
     case notice(AgentNotice)
+    /// What a running tool call is doing: an update folded into `Conversation.toolActivity`, never a transcript item. Added in 97.
+    case toolActivity(ToolActivity)
+}
+
+/// What a running tool call is doing, by the agent's own reports (Claude's `tool_progress` heartbeats and
+/// `permission_check_status`). An update: a nil field leaves what is known; `checkingPermission` false ends the check.
+/// Added in 97 (#586).
+public struct ToolActivity: Codable, Hashable, Sendable {
+    public var toolUseID: String
+    /// How long the tool has run, by the agent's last heartbeat (Claude sends one every 30 s).
+    public var elapsedSeconds: Int?
+    /// True while the agent checks whether the call is allowed (auto mode), before it runs.
+    public var checkingPermission: Bool?
+
+    public init(toolUseID: String, elapsedSeconds: Int? = nil, checkingPermission: Bool? = nil) {
+        self.toolUseID = toolUseID
+        self.elapsedSeconds = elapsedSeconds
+        self.checkingPermission = checkingPermission
+    }
+
+    private enum CodingKeys: String, CodingKey { case toolUseID, elapsedSeconds, checkingPermission }
+
+    /// Tolerant: a malformed or negative `elapsedSeconds` and a malformed `checkingPermission` decode as nil.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        toolUseID = try container.decode(String.self, forKey: .toolUseID)
+        elapsedSeconds = (try? container.decodeIfPresent(Int.self, forKey: .elapsedSeconds)).flatMap { $0 >= 0 ? $0 : nil }
+        checkingPermission = try? container.decodeIfPresent(Bool.self, forKey: .checkingPermission)
+    }
 }
 
 /// A usage limit an agent's account has reached. Added in 23. The daemon clears it at `resetsAt`; one without a reset
@@ -476,6 +505,7 @@ extension AgentEvent {
         case .conversationCleared: "conversationCleared"
         case .queueChanged: "queueChanged"
         case .notice: "notice"
+        case .toolActivity: "toolActivity"
         }
     }
 }
@@ -529,6 +559,7 @@ extension AgentEvent: Codable {
         case "conversationCleared": .conversationCleared
         case "queueChanged": .queueChanged(try container.decode(PromptQueue.self, forKey: .value))
         case "notice": .notice(try container.decode(AgentNotice.self, forKey: .value))
+        case "toolActivity": .toolActivity(try container.decode(ToolActivity.self, forKey: .value))
         case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
         }
@@ -557,6 +588,7 @@ extension AgentEvent: Codable {
         case .conversationCleared: break
         case .queueChanged(let value): try container.encode(value, forKey: .value)
         case .notice(let value): try container.encode(value, forKey: .value)
+        case .toolActivity(let value): try container.encode(value, forKey: .value)
         }
     }
 }

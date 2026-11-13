@@ -13,8 +13,8 @@ enum ConversationWindow {
     static let defaultPageLimit = 200
     static let maxPageLimit = 1000
 
-    /// The newest items of `conversation` within `budget`, with their tool results, the session info and the pending
-    /// requests. `hasMore` says older items were left out.
+    /// The newest items of `conversation` within `budget`, with their tool results, the session info, the pending
+    /// requests and the running tools' activity. `hasMore` says older items were left out.
     static func latest(
         of conversation: Conversation, budget: Int = byteBudget, taskBudget: Int = taskByteBudget
     ) -> (conversation: Conversation, hasMore: Bool) {
@@ -26,6 +26,7 @@ enum ConversationWindow {
             pendingRequests: conversation.pendingRequests,
             tasks: newestTasks(conversation.tasks, budget: taskBudget),
             queue: conversation.queue,
+            toolActivity: conversation.toolActivity,
             baseIndex: conversation.baseIndex + cut.start
         )
         return (window, cut.start > 0)

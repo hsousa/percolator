@@ -1,0 +1,1 @@
+FIXED: Long-running Claude tools no longer leave "Unrecognized output" cards in the transcript; the tool's row now shows how long it has been running ("Running… 3m") or "Checking permission…" while auto mode checks it. (#586)

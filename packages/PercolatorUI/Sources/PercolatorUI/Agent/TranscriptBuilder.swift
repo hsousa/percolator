@@ -33,8 +33,8 @@ public enum TranscriptBuilder {
         if activity.isTurnActive, let last, case .assistant = last.item { streamingOffset = last.offset }
         let limitTurn = Self.limitTurn(in: top, activity: activity, now: now)
         let context = Context(
-            results: conversation.toolResults, children: children, streamingOffset: streamingOffset, base: conversation.baseIndex,
-            limitTurn: limitTurn
+            results: conversation.toolResults, activity: conversation.toolActivity, children: children, streamingOffset: streamingOffset,
+            base: conversation.baseIndex, limitTurn: limitTurn
         )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
@@ -87,6 +87,7 @@ public enum TranscriptBuilder {
 
     private struct Context {
         let results: [String: ToolResult]
+        let activity: [String: ToolActivity]
         let children: [String: [(offset: Int, item: ConversationItem)]]
         let streamingOffset: Int?
         let base: Int
@@ -136,7 +137,11 @@ public enum TranscriptBuilder {
                         let nested = visited.insert(use.id).inserted
                             ? build(context.children[use.id] ?? [], context, visited: &visited)
                             : []
-                        rows.append(.tool(ToolRow(id: use.id, name: use.name, input: use.input, result: context.results[use.id], children: nested)))
+                        let result = context.results[use.id]
+                        rows.append(.tool(ToolRow(
+                            id: use.id, name: use.name, input: use.input, result: result, children: nested,
+                            activity: result == nil ? context.activity[use.id] : nil
+                        )))
                     case .other(let name): rows.append(.notice(id: id, .string(String(localized: "Unsupported content: \(name)", bundle: #bundle))))
                     }
                 }

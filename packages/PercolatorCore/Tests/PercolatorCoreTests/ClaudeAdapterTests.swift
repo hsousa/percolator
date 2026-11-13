@@ -406,6 +406,43 @@ import PercolatorProtocol
         #expect(texts(adapter.decode(userLine(mixed))) == ["real words"])
     }
 
+    /// Claude's `tool_progress` heartbeat (#586), as Claude Code 2.1 streams it every 30 s while a tool runs.
+    static let heartbeat = #"{"type":"tool_progress","heartbeat":true,"elapsed_time_seconds":120,"tool_name":"Bash","tool_use_id":"toolu_01ABC-heartbeat-3","parent_tool_use_id":"toolu_01ABC","session_id":"s","uuid":"u1"}"#
+    static let checking = #"{"type":"system","subtype":"permission_check_status","status":"checking","tool_use_id":"toolu_01ABC","session_id":"s","uuid":"u2"}"#
+    static let checked = #"{"type":"system","subtype":"permission_check_status","status":"done","tool_use_id":"toolu_01ABC","session_id":"s","uuid":"u3"}"#
+
+    @Test func heartbeatsAndPermissionChecksBecomeToolActivityKeyedByTheRunningTool() {
+        var adapter = ClaudeAdapter()
+        #expect(adapter.decode(Data(Self.checking.utf8)) == [.event(.toolActivity(ToolActivity(toolUseID: "toolu_01ABC", checkingPermission: true)))])
+        #expect(adapter.decode(Data(Self.checked.utf8)) == [.event(.toolActivity(ToolActivity(toolUseID: "toolu_01ABC", checkingPermission: false)))])
+        #expect(adapter.decode(Data(Self.heartbeat.utf8)) == [.event(.toolActivity(ToolActivity(toolUseID: "toolu_01ABC", elapsedSeconds: 120)))])
+    }
+
+    @Test func otherToolProgressShapesAreNeverUnrecognized() {
+        var adapter = ClaudeAdapter()
+        // Not a heartbeat, keyed by its own id, fractional seconds floored.
+        #expect(adapter.decode(Data(#"{"type":"tool_progress","elapsed_time_seconds":45.7,"tool_use_id":"toolu_2"}"#.utf8))
+            == [.event(.toolActivity(ToolActivity(toolUseID: "toolu_2", elapsedSeconds: 45)))])
+        let dropped = [
+            #"{"type":"tool_progress","heartbeat":true,"elapsed_time_seconds":30}"#,
+            #"{"type":"tool_progress","heartbeat":true,"tool_use_id":"toolu_3-heartbeat-1"}"#,
+            #"{"type":"tool_progress","parent_tool_use_id":"toolu_4"}"#,
+            #"{"type":"tool_progress","parent_tool_use_id":"toolu_4","elapsed_time_seconds":-5}"#,
+            #"{"type":"tool_progress","parent_tool_use_id":"toolu_4","elapsed_time_seconds":"soon"}"#,
+            #"{"type":"system","subtype":"permission_check_status","status":"checking"}"#,
+            #"{"type":"system","subtype":"permission_check_status","status":"pondering","tool_use_id":"toolu_5"}"#,
+        ]
+        for line in dropped { #expect(adapter.decode(Data(line.utf8)).isEmpty, "\(line)") }
+        // An absurd elapsed time is clamped, never a trap.
+        #expect(adapter.decode(Data(#"{"type":"tool_progress","parent_tool_use_id":"t","elapsed_time_seconds":1e300}"#.utf8))
+            == [.event(.toolActivity(ToolActivity(toolUseID: "t", elapsedSeconds: ClaudeAdapter.maxElapsedSeconds)))])
+    }
+
+    @Test func aTranscriptDropsHeartbeatsAndPermissionChecks() {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        for line in [Self.heartbeat, Self.checking, Self.checked] { #expect(adapter.decode(Data(line.utf8)).isEmpty) }
+    }
+
     @Test func unknownOutputIsKeptAsUnrecognized() {
         var adapter = ClaudeAdapter()
         #expect(adapter.decode(Data("not json".utf8)) == [.event(.unrecognized(.string("not json")))])

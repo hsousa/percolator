@@ -50,7 +50,12 @@ public struct ToolLine: View {
     private func trailing(_ summary: ToolSummary) -> some View {
         switch summary.status {
         case .running:
-            ProgressView().controlSize(.small)
+            HStack(spacing: Spacing.s) {
+                if let label = ToolActivityText.label(tool.activity) {
+                    Text(verbatim: label).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                }
+                ProgressView().controlSize(.small)
+            }
         case .failure:
             Label(summary.trailing ?? String(localized: "failed", bundle: #bundle), systemImage: "exclamationmark.triangle.fill")
                 .font(.caption).foregroundStyle(.statusError)

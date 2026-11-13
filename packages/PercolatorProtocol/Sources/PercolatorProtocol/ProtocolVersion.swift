@@ -98,6 +98,8 @@
 ///     (#561)
 /// 96: PairingInfo.quiet (optional: show without a notification), error code `pairingPaused` (a source cooling down
 ///     after a denied, expired or dropped pairing) (#524, ADR 0007)
+/// 97: agent event `toolActivity` (`ToolActivity`: a running tool's elapsed time and permission check),
+///     `Conversation.toolActivity` (optional, omitted while empty) (#586)
 public enum ProtocolVersion {
-    public static let current = 96
+    public static let current = 97
 }

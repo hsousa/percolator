@@ -146,6 +146,8 @@ import Testing
         "- item\n\n      ```\n      code\n\n      more\n      ```\n\nEnd",
         "> quoted\n> more\n\n> again\n\nAfter **x**\n\n- a\n  - b\n\n  later\n\n  > in item\n\nEnd",
         "1. one\n2. two\n\n   under two\n\nPara\n\n> - quoted item\n\nLast",
+        "See ![shot](https://example.com/a.png) here\n\n![](https://img.test/b.png)\n\n"
+            + "[![build](https://img.shields.io/b.svg)](https://ci.test)\n\n<details>\n<summary>More</summary>\n\nBody\n</details>\n\nEnd",
     ]
 
     @Test(arguments: corpus)

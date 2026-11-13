@@ -1,0 +1,1 @@
+FIXED mac,ios: Images from the web in agent replies and previewed Markdown files are no longer loaded automatically; they show their description and site as a link you can click to open. (#519)

@@ -152,15 +152,36 @@ enum AgentMarkdown {
         default:
             var intent = intent
             var link = link
+            var remoteHost: String?
             switch markup {
             case is Emphasis: intent.insert(.emphasized)
             case is Strong: intent.insert(.stronglyEmphasized)
             case is Strikethrough: intent.insert(.strikethrough)
             case let anchor as Markdown.Link: link = anchor.destination.flatMap(URL.init(string:)) ?? link
-            default: break  // an image within text shows its alt text (its children)
+            case let image as Markdown.Image where link == nil:
+                // ADR 0007: never fetched. A bare http(s) image is its alt text and host, linked to its source.
+                if let source = remoteImageSource(image.source) {
+                    link = source.url
+                    remoteHost = source.host
+                }
+            default: break  // any other image shows its alt text (its children); one inside a link keeps that link
             }
             for child in markup.children { appendInline(child, intent: intent, link: link, codeSpans: codeSpans, to: &text) }
+            if let remoteHost, let image = markup as? Markdown.Image {
+                var label = AttributedString(image.plainText.allSatisfy(\.isWhitespace) ? remoteHost : " (\(remoteHost))")
+                if !intent.isEmpty { label.inlinePresentationIntent = intent }
+                label.link = link
+                text += label
+            }
         }
+    }
+
+    /// `source` as an http(s) URL with a host, the only images that would fetch from the network. The host stays
+    /// percent-encoded so an encoded control or bidi character can't spoof the label.
+    static func remoteImageSource(_ source: String?) -> (url: URL, host: String)? {
+        guard let source, let url = URL(string: source), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", let host = url.host(percentEncoded: true), !host.isEmpty else { return nil }
+        return (url, host)
     }
 
     /// Where a block's rows sit: their indent and quote bar.

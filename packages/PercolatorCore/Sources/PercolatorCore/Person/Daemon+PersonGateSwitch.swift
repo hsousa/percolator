@@ -1,15 +1,29 @@
 import Foundation
 
-#if DEBUG
+/// Whether a daemon with no person rendezvous (no `--person-service`) enforces the person-only gate (#490, #541).
+public enum PersonGateSwitch {
+    #if DEBUG
+    public static let isDebugBuild = true
+    #else
+    public static let isDebugBuild = false
+    #endif
+
+    /// Release: always (no rendezvous = no local client is the person; paired devices still are), so a same-uid process
+    /// running the signed `percolatord` by hand never gets an open gate. DEBUG (tests, `swift run`): only with
+    /// `PERCOLATOR_PERSON_GATE=1` (UI tests, #492).
+    public static func enforcedWithoutRendezvous(debug: Bool, environment: [String: String]) -> Bool {
+        !debug || environment["PERCOLATOR_PERSON_GATE"] == "1"
+    }
+}
+
 extension Daemon {
-    /// DEBUG daemons only (#492): `PERCOLATOR_PERSON_GATE=1` turns the person-only gate on without a rendezvous, so a
-    /// UI-test daemon raises `person.approval`: no local client is the person there, a paired device (the app as a remote
-    /// host) is. Release daemons never read it. Returns whether it turned the gate on.
+    /// For a daemon started without a person rendezvous: turns the gate on per `PersonGateSwitch`. Returns whether it did.
     @discardableResult
-    public func enforcePersonGateIfRequested(environment: [String: String] = ProcessInfo.processInfo.environment) async -> Bool {
-        guard environment["PERCOLATOR_PERSON_GATE"] == "1" else { return false }
+    public func enforcePersonGateWithoutRendezvous(
+        environment: [String: String] = ProcessInfo.processInfo.environment, debug: Bool = PersonGateSwitch.isDebugBuild
+    ) async -> Bool {
+        guard PersonGateSwitch.enforcedWithoutRendezvous(debug: debug, environment: environment) else { return false }
         await enforcePersonGate()
         return true
     }
 }
-#endif

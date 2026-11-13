@@ -129,12 +129,36 @@ import Testing
             paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
             ledger: ProcessGroupLedger(url: paths.processGroupsFile)
         )
-        #expect(await !daemon.enforcePersonGateIfRequested(environment: [:]))
-        #expect(await !daemon.enforcePersonGateIfRequested(environment: ["PERCOLATOR_PERSON_GATE": "0"]))
+        #expect(await !daemon.enforcePersonGateWithoutRendezvous(environment: [:], debug: true))
+        #expect(await !daemon.enforcePersonGateWithoutRendezvous(environment: ["PERCOLATOR_PERSON_GATE": "0"], debug: true))
         #expect(await !daemon.persons.isEnforcing)
-        #expect(await daemon.enforcePersonGateIfRequested(environment: ["PERCOLATOR_PERSON_GATE": "1"]))
+        #expect(await daemon.enforcePersonGateWithoutRendezvous(environment: ["PERCOLATOR_PERSON_GATE": "1"], debug: true))
         #expect(await daemon.persons.isEnforcing)
         await daemon.stop()
+    }
+
+    /// #541: a Release daemon started without `--person-service` still enforces the gate (no local person; paired
+    /// devices still are), whatever the environment says.
+    @Test func aReleaseDaemonEnforcesTheGateWithoutARendezvous() async throws {
+        #expect(PersonGateSwitch.enforcedWithoutRendezvous(debug: false, environment: [:]))
+        #expect(PersonGateSwitch.enforcedWithoutRendezvous(debug: false, environment: ["PERCOLATOR_PERSON_GATE": "0"]))
+        #expect(!PersonGateSwitch.enforcedWithoutRendezvous(debug: true, environment: [:]))
+        #expect(PersonGateSwitch.enforcedWithoutRendezvous(debug: true, environment: ["PERCOLATOR_PERSON_GATE": "1"]))
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        #expect(await daemon.enforcePersonGateWithoutRendezvous(environment: [:], debug: false))
+        #expect(await daemon.persons.isEnforcing)
+        await daemon.stop()
+    }
+
+    /// Tests run DEBUG: the default build switch leaves the gate open without the variable.
+    @Test func theDefaultBuildSwitchIsDebugUnderTest() {
+        #expect(PersonGateSwitch.isDebugBuild)
     }
 
     @Test func theRunningTestBinaryHasNoTeam() throws {

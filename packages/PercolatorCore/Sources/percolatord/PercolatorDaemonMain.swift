@@ -81,11 +81,10 @@ struct PercolatorDaemonMain {
                     Logger(subsystem: "dev.percolator.daemon", category: "person")
                         .error("no person rendezvous on \(service, privacy: .public): \(String(describing: error), privacy: .public)")
                 }
+            } else {
+                // Release always (#541); DEBUG only for UI tests (`TestDaemon(personGate:)`).
+                await daemon.enforcePersonGateWithoutRendezvous()
             }
-            #if DEBUG
-            // UI tests only (`TestDaemon(personGate:)`): the gate without a rendezvous.
-            await daemon.enforcePersonGateIfRequested()
-            #endif
             // After the socket listens, so the helper's first connect finds it.
             await menuBar?.start()
             FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))

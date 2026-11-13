@@ -1,0 +1,1 @@
+FIXED mac: Percolator's background service now asks you before sensitive changes even when another program starts it by hand, instead of letting every app on your Mac make them. (#541)

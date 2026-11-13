@@ -407,7 +407,7 @@ import PercolatorClient
             ledger: ProcessGroupLedger(url: paths.processGroupsFile)
         )
         try await daemon.start()
-        #expect(await daemon.enforcePersonGateIfRequested(environment: ["PERCOLATOR_PERSON_GATE": "1"]))
+        #expect(await daemon.enforcePersonGateWithoutRendezvous(environment: ["PERCOLATOR_PERSON_GATE": "1"]))
         let person = try await PersonTicketBindingTests.connectAsPerson(socket: paths.socket, tickets: daemon.personTickets)
         let (stranger, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         async let asked = stranger.request(.hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(true))))

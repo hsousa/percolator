@@ -97,10 +97,17 @@ case " $* " in
       keys=(${kept[@]+"${kept[@]}"})
     fi
     if [[ -n "${STUB_ADD_ENTITLEMENT:-}" ]] && matches "${STUB_ADD_ENTITLEMENT%%:*}"; then keys+=("${STUB_ADD_ENTITLEMENT#*:}"); fi
-    if matches "${STUB_TASK_ALLOW:-}"; then keys+=(com.apple.security.get-task-allow); fi
-    if ((${#keys[@]})); then
+    # The app and menu bar helper state get-task-allow false (Release.entitlements, #542) unless STUB_NO_TASK_DENY names it.
+    falses=()
+    if matches "${STUB_TASK_ALLOW:-}"; then
+      keys+=(com.apple.security.get-task-allow)
+    elif [[ "$target" == */Percolator.app || "$target" == *"/Percolator Menu.app" ]] && ! matches "${STUB_NO_TASK_DENY:-}"; then
+      falses=(com.apple.security.get-task-allow)
+    fi
+    if ((${#keys[@]} + ${#falses[@]})); then
       echo '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
-      for key in "${keys[@]}"; do echo "  <key>$key</key>"; echo '  <true/>'; done
+      for key in ${keys[@]+"${keys[@]}"}; do echo "  <key>$key</key>"; echo '  <true/>'; done
+      for key in ${falses[@]+"${falses[@]}"}; do echo "  <key>$key</key>"; echo '  <false/>'; done
       [[ -n "${STUB_NOISY:-}" ]] && for ((i = 0; i < 5000; i++)); do echo "  <key>com.example.padding.$i</key><false/>"; done
       echo '</dict></plist>'
     fi ;;
@@ -553,6 +560,9 @@ stops "a menu bar helper without the hardened runtime" "Percolator Menu.app is n
 stops "a menu bar helper with a bad signature" "verify failed for Percolator Menu.app" "STUB_VERIFY_FAIL=Percolator Menu.app"
 stops "a menu bar helper with get-task-allow" "Percolator Menu.app has the get-task-allow entitlement" "STUB_TASK_ALLOW=Percolator Menu.app"
 stops "a missing menu bar helper" "Percolator Menu.app is missing from the app" STUB_NO_MENUBAR=1
+stops "an app that doesn't state get-task-allow false" "Percolator.app doesn't state get-task-allow false" STUB_NO_TASK_DENY=Percolator.app
+stops "a menu bar helper that doesn't state get-task-allow false" "Percolator Menu.app doesn't state get-task-allow false" \
+  "STUB_NO_TASK_DENY=Percolator Menu.app"
 browser_host_checked() { # the host app, its framework and each helper app: verified, flags read, entitlements read
   local host="/Percolator.app/Contents/Helpers/Percolator Browser Host.app" target
   for target in "$host" "$host/Contents/Frameworks/Chromium Embedded Framework.framework" \

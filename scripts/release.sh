@@ -264,6 +264,15 @@ for helper in "${helpers[@]}"; do
     fi
   done
 done
+# #542: a hardened daemon gives a person ticket only to a peer stating get-task-allow false (apps/mac/Release.entitlements;
+# LWCR can't match an absent key): an export that dropped it would lock the person out of the shipped app.
+for bundle in "$app" "$app/Contents/Helpers/Percolator Menu.app"; do
+  name=$(basename "$bundle")
+  entitlements=$("$CODESIGN" -d --entitlements - --xml "$bundle" 2> /dev/null) || die "codesign can't read the entitlements of $name"
+  entitlements=$(tr -d ' \t\r\n' <<< "$entitlements")
+  [[ "$entitlements" == *'<key>com.apple.security.get-task-allow</key><false/>'* ]] ||
+    die "$name doesn't state get-task-allow false"
+done
 info="$app/Contents/Info.plist"
 plist_value() { "$PLISTBUDDY" -c "Print :$1" "$info" 2> /dev/null || true; }
 [[ $(plist_value SUFeedURL) == "$feed" ]] || die "SUFeedURL is '$(plist_value SUFeedURL)', expected $feed"

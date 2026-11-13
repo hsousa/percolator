@@ -181,8 +181,18 @@ import Testing
         #expect(plain.contains("com.example.menu"))
         #expect(plain.contains("validation-category"))
         #expect(!plain.contains("code-signing-flags"))
+        #expect(!plain.contains("get-task-allow"))
         let hardened = try Self.encoded(PersonRequirement(identity: .team(id: "TEAM123456", signingIdentifiers: ["com.example.app"], hardenedRuntime: true)))
         #expect(hardened.contains("code-signing-flags"), "\(hardened)")
+    }
+
+    /// #542: a hardened (Release) daemon refuses debuggable peers. LWCR can't match an absent entitlement, so Release
+    /// peers carry `get-task-allow` = false explicitly (`apps/mac/Release.entitlements`) and the requirement asks for it.
+    @Test func aHardenedDaemonRequiresPeersToDenyGetTaskAllow() throws {
+        let hardened = try Self.encoded(PersonRequirement(identity: .team(id: "TEAM123456", signingIdentifiers: ["com.example.app"], hardenedRuntime: true)))
+        // Key query on get-task-allow, then a boolean match of false (LWCR's `$query` path; key order varies).
+        #expect(hardened.contains(#"[[1,"com.apple.security.get-task-allow"],[5,false]]"#), "\(hardened)")
+        #expect(hardened.contains(#""key":"entitlements""#), "\(hardened)")
     }
 
     @Test func theAdHocRequirementNamesOnlyTheHashes() throws {

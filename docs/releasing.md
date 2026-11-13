@@ -80,7 +80,8 @@ notary service, as notarization needs): the archive (signed with Developer ID at
 time, helpers included), the export, `codesign --verify --deep --strict` on the app and every helper, the browser
 host's framework and helper apps included (every `*.app` in its `Contents/Frameworks`; hardened runtime on, no
 `get-task-allow`; each CEF helper keeps exactly the entitlements `scripts/browser-host/sign.sh` gave it, so an export
-that dropped one fails here instead of crashing the shipped browser), the Info.plist's feed, key and version,
+that dropped one fails here instead of crashing the shipped browser), `get-task-allow` stated false on the app and
+the menu bar helper (`apps/mac/Release.entitlements`: the daemon's person check requires it, #542), the Info.plist's feed, key and version,
 notarization and stapling of the app and the DMG,
 `spctl`, and the new `appcast.xml` (the live one fetched, the new item added and signed with the Keychain key). The
 output is in `build/release/<version>/`. The appcast item embeds the public notes (`Percolator-<version>.md`).

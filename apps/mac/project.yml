@@ -137,6 +137,9 @@ targets:
           PERCOLATOR_FEED_URL: "https://percolator.updates.butitworks.com/appcast.xml"
           # Notarization requires it; Debug (and the unit and UI tests it hosts) keep it off.
           ENABLE_HARDENED_RUNTIME: YES
+          # get-task-allow = false, stated: a hardened daemon's person check matches it (#542; LWCR can't match an
+          # absent key). Debug keeps Xcode's injected true (refused by a Release daemon).
+          CODE_SIGN_ENTITLEMENTS: Release.entitlements
 
   # The menu bar helper (#110): percolatord runs it (`--menu-bar`), embedded at Contents/Helpers/<name>.app.
   PercolatorMenuBar:
@@ -171,6 +174,7 @@ targets:
           INFOPLIST_KEY_CFBundleDisplayName: Percolator Menu
           # Notarization requires it, like the main app's.
           ENABLE_HARDENED_RUNTIME: YES
+          CODE_SIGN_ENTITLEMENTS: Release.entitlements # like the main app's (#542)
 
   PercolatorMacTests:
     type: bundle.unit-test

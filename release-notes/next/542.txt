@@ -1,0 +1,1 @@
+FIXED mac: A development build of Percolator that a debugger can attach to no longer counts as you to the installed Percolator's background service. (#542)

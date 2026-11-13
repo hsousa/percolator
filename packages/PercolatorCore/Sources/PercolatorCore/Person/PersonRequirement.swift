@@ -7,7 +7,9 @@ import Security
 struct PersonRequirement: Equatable, Sendable {
     enum Identity: Equatable, Sendable {
         /// A team-signed build: a certificate-chained signature (development, Developer ID or App Store) with the daemon's
-        /// own team and one of `signingIdentifiers`; `hardenedRuntime` when the daemon itself runs hardened (Release).
+        /// own team and one of `signingIdentifiers`; `hardenedRuntime` when the daemon itself runs hardened (Release):
+        /// the peer must then be hardened and state `get-task-allow` = false. Hardened, not the daemon's own
+        /// `get-task-allow`, is the signal: `embed-daemon.sh` never gives the daemon one, Debug included.
         case team(id: String, signingIdentifiers: [String], hardenedRuntime: Bool)
         /// An ad hoc build: exactly these executables, by code directory hash, pinned at launch. Weaker: anyone who can
         /// replace the bundle's executable before the daemon starts gets pinned instead.
@@ -15,6 +17,8 @@ struct PersonRequirement: Equatable, Sendable {
     }
 
     let identity: Identity
+
+    static let getTaskAllow = "com.apple.security.get-task-allow"
 
     /// The daemon's own signature: what decides between `.team` and `.cdhashes`.
     struct OwnSignature: Equatable, Sendable {
@@ -67,7 +71,12 @@ struct PersonRequirement: Equatable, Sendable {
                 ValidationCategory.in(.development, .developerID, .appStore)
                 TeamIdentifier(team)
                 SigningIdentifier.in(identifiers)
-                if hardened { ProcessCodeSigningFlags.isSuperset(of: [.isHardenedRuntimeEnforced]) }
+                if hardened {
+                    ProcessCodeSigningFlags.isSuperset(of: [.isHardenedRuntimeEnforced])
+                    // #542: no debuggable (development-signed) peer. LWCR can't match an absent key, so Release peers
+                    // state it (`apps/mac/Release.entitlements`; release.sh checks the export kept it).
+                    EntitlementsQuery.key(Self.getTaskAllow).match(false)
+                }
             }
         case .cdhashes(let hashes):
             try ProcessCodeRequirement.allOf {

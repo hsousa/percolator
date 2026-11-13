@@ -1,0 +1,1 @@
+FIX: Sessions started with just a command (like /ptr:issue 574) no longer get a vague name such as "Fix Unspecified Issue": they show the issue number at once ("Issue #574", branch 574-…), get a working title from the agent's first reply, and their final name and branch when that turn ends. (#582)

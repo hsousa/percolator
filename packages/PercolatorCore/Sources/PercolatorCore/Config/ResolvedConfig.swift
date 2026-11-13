@@ -32,6 +32,19 @@ public struct ResolvedAutoName: Sendable, Equatable {
     public var references: [ReferenceConfig]
     /// Agent turns after which the name is revisited with more context; 0 = never.
     public var retitleTurns: Int = ResolvedAutoName.defaultRetitleTurns
+    /// Whether any layer set `references` (an empty list included): unset, `matchReferences` is the built-in one.
+    public var referencesSet = false
+
+    /// What a prompt is matched against: the configured references, or the built-in issue reference (#582) while none
+    /// are set (`[]` turns it off). `references` stays the configured list (Settings shows only that).
+    public var matchReferences: [ReferenceConfig] { referencesSet ? references : Self.builtInReferences }
+
+    /// `/cmd 574`, `/cmd #574` or `#574` anywhere: issue 574, labelled `#574`. No resolver (nothing is run). The command
+    /// holds no `/` (a path's arguments aren't issues), `#` follows no word character, `.`, `/`, `&` or `#` (URL
+    /// fragments, `step#2`), and no issue number starts with 0 (hex colours like `#000000`).
+    public static let builtInReferences = [
+        ReferenceConfig(pattern: #"(?:^/[^\s/]+\s+#?|(?<![\w./&#])#)(?<id>[1-9]\d*)\b"#, label: "#{id}", resolve: nil),
+    ]
 }
 
 /// Config with every default applied. Produced by `ConfigLoader`.
@@ -76,7 +89,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         autoName = ResolvedAutoName(
             enabled: auto?.enabled ?? true, models: auto?.model?.resolved(default: ResolvedAutoName.defaultModels) ?? ResolvedAutoName.defaultModels,
             instructions: auto?.instructions, references: auto?.references ?? [],
-            retitleTurns: min(max(auto?.retitleTurns ?? ResolvedAutoName.defaultRetitleTurns, 0), ResolvedAutoName.maxRetitleTurns)
+            retitleTurns: min(max(auto?.retitleTurns ?? ResolvedAutoName.defaultRetitleTurns, 0), ResolvedAutoName.maxRetitleTurns),
+            referencesSet: auto?.references != nil
         )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? .worktree
         worktreeDirectoryTemplate = config.worktrees?.directory

@@ -14,9 +14,21 @@ extension SessionManager {
         await agents.setTurnSettledHandler { [weak self] agentID, sessionID, succeeded, housekeeping in
             await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
         }
+        await agents.setRepliedHandler { [weak self] agentID, sessionID in
+            await self?.agentReplied(agentID, session: sessionID)
+        }
         await agents.idleCompactor.setHandler { [weak self] agentID in
             await self?.idleCompact(agentID)
         }
+    }
+
+    /// The agent's first reply of a turn arrived (`AgentRunnerUpdate.replied`, #582): a session named from a thin prompt
+    /// gets a provisional title from it now, not only after the turn ends. Also while its name is still pending: the
+    /// create-time naming may arm the marker yet (the namer holds the attempt until that naming ends and re-checks).
+    func agentReplied(_ agentID: AgentID, session sessionID: SessionID) async {
+        guard !shuttingDown, let session = await store.session(sessionID), session.status != .archived,
+              session.retitle != nil || session.namePending == true else { return }
+        await namer?.retitle(session: sessionID, agent: agentID, final: false)
     }
 
     func setAfterTurnCheckForTesting(_ hook: (@Sendable () async -> Void)?) { afterTurnCheck = hook }
@@ -144,7 +156,7 @@ extension SessionManager {
         }
         // A session named from a thin prompt is named again from this turn's reply (#303); the namer runs it on its own.
         // A housekeeping turn (#449) has no reply to name from.
-        if succeeded, !housekeeping, session.retitle != nil { await namer?.retitle(session: sessionID, agent: agentID) }
+        if succeeded, !housekeeping, session.retitle != nil { await namer?.retitle(session: sessionID, agent: agentID, final: true) }
         let queued = await !agents.queue(of: agentID, in: session).isEmpty
         guard queued || sendNowArmed[agentID] != nil else { return }
         await waitForOperation(on: sessionID)

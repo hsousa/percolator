@@ -40,6 +40,9 @@ actor StubGenerator: NameGenerating {
         return Task.isCancelled ? nil : reply
     }
 
+    /// What the next ungated calls answer.
+    func answer(_ reply: GeneratedName?) { self.reply = reply }
+
     func release(with reply: GeneratedName? = nil) {
         if let reply { self.reply = reply }
         released = true

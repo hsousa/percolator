@@ -17,6 +17,25 @@ import Testing
         #expect(issues.isEmpty)
         #expect(config.autoName == ResolvedAutoName(enabled: true, models: ["apple", "cheapest"], instructions: nil, references: []))
         #expect(config.autoName.retitleTurns == ResolvedAutoName.defaultRetitleTurns)
+        // Unset references match the built-in issue reference (#582); what is configured (and shown in Settings) stays empty.
+        #expect(config.autoName.matchReferences == ResolvedAutoName.builtInReferences)
+    }
+
+    @Test func anEmptyReferencesListTurnsTheBuiltInOff() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": []}"#), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.isEmpty)
+        #expect(config.autoName.matchReferences.isEmpty)
+    }
+
+    @Test func configuredReferencesReplaceTheBuiltIn() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [\#(Self.ticket)]}"#), to: f.global)
+        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.autoName.matchReferences.map(\.pattern) == [#"(?<id>[A-Z]+-\d+)"#])
     }
 
     @Test(arguments: [(0, 0), (1, 1), (10, 10), (99, 10), (-2, 0)])

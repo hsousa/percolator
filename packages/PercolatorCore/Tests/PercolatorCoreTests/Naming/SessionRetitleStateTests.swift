@@ -382,6 +382,16 @@ import Testing
         #expect(try await reply(items) == "Looked at it.\nFixed.")
     }
 
+    /// Mid-turn (#582): the running turn's text is newer than the previous turn's result, so it is the reply.
+    @Test func aRunningTurnsTextIsNewerThanThePreviousResult() async throws {
+        let toolUse = ToolUse(id: "t1", name: "Bash", input: .object([:]))
+        let items = [
+            Self.result("previous turn"), Self.assistant("a1", [.text("Reading issue 574.")]),
+            Self.assistant("a2", [.text("sub")], parent: "toolu_1"), Self.assistant("a3", [.toolUse(toolUse)]),
+        ]
+        #expect(try await reply(items) == "Reading issue 574.")
+    }
+
     @Test func aSubagentsMessageIsNotTheReply() async throws {
         let items = [Self.assistant("a1", [.text("main")]), Self.assistant("a2", [.text("sub")], parent: "toolu_1"), Self.result(nil)]
         #expect(try await reply(items) == "main")

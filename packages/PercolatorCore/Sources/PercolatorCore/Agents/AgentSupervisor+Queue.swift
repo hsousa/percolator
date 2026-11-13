@@ -62,6 +62,17 @@ extension AgentSupervisor {
         }
     }
 
+    /// Installs who hears of each turn's first reply (`AgentRunnerUpdate.replied`), told from a task of its own like a
+    /// settle, so `record` never waits on it.
+    func setRepliedHandler(_ handler: (@Sendable (AgentID, SessionID) async -> Void)?) {
+        repliedHandler = handler
+    }
+
+    func announceReplied(_ agentID: AgentID, session sessionID: SessionID) {
+        guard let handler = repliedHandler else { return }
+        Task { await handler(agentID, sessionID) }
+    }
+
     func announceSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) {
         guard let handler = turnSettledHandler else { return }
         Task { await handler(agentID, sessionID, succeeded, housekeeping) }

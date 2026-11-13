@@ -28,6 +28,29 @@ import Testing
         #expect(ReferenceMatcher.match("convert to UTF-8", references: [linear]) == nil)
     }
 
+    /// The built-in reference (#582, used while `references` is unset): `/cmd <n>`, `/cmd #<n>` and `#<n>` are issues.
+    @Test(arguments: [
+        ("/ptr:issue 574", "574", "/ptr:issue"), ("/snt:issue #217", "217", "/snt:issue"), ("fix #42 please", "42", "fix please"),
+    ])
+    func theBuiltInReferenceMatchesIssueNumbers(prompt: String, id: String, remainder: String) {
+        let m = ReferenceMatcher.match(prompt, references: ResolvedAutoName.builtInReferences)
+        #expect(m?.id == id && m?.label == "#\(id)" && m?.remainder == remainder)
+    }
+
+    @Test(arguments: ["#7", "(#7) crash", "crash\n#7"])
+    func theBuiltInReferenceFindsAHashNumberAfterNoWordCharacter(prompt: String) {
+        #expect(ReferenceMatcher.match(prompt, references: ResolvedAutoName.builtInReferences)?.id == "7")
+    }
+
+    /// Not issues: a hex colour (no issue number starts with 0), a path's arguments, a URL fragment, a number glued to a word.
+    @Test(arguments: [
+        "/ptr:done", "/snt:issue ABC-123", "/ptr:issue fix the login crash", "217", "/ptr:issue 12abc", "use UTF-8",
+        "Make the header background #000000", "/Users/me/app.swift 42 crashes", "see docs.html#3", "step#2 fails",
+    ])
+    func theBuiltInReferenceIgnoresOtherPrompts(prompt: String) {
+        #expect(ReferenceMatcher.match(prompt, references: ResolvedAutoName.builtInReferences) == nil)
+    }
+
     @Test func noReferencesConfiguredMatchesNothing() {
         #expect(ReferenceMatcher.match("#1", references: []) == nil)
     }

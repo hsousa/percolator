@@ -53,6 +53,8 @@ actor AgentSupervisor {
     var holdsQueuesForRestart = false
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
     var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?
+    /// Told of a turn's first reply (`setRepliedHandler`): the session re-title (`SessionManager+Queue`, #582).
+    var repliedHandler: (@Sendable (AgentID, SessionID) async -> Void)?
     /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending
     /// (it settles, unsuccessfully) from an idle process going away or a launch failing (nothing settles).
     var agentsInTurn: Set<AgentID> = []
@@ -655,6 +657,11 @@ actor AgentSupervisor {
             if on { silentTurns.insert(agentID) } else { silentTurns.remove(agentID) }
             return
         }
+        // Nothing stored: only told on (`setRepliedHandler`). The runner reports none for a housekeeping turn.
+        if update == .replied {
+            announceReplied(agentID, session: sessionID)
+            return
+        }
         // Told to the handler once the store has it. A housekeeping turn's end, whatever its outcome, lets the prompts
         // queued behind it go (#449).
         let silent = silentTurns.contains(agentID)
@@ -716,7 +723,7 @@ actor AgentSupervisor {
                     guard session.agents[index].turn != nil || holdsTurn else { return }
                     session.agents[index].pendingRequest = summary
                 case .quietTurnStarted, .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
-                     .cacheTTL, .housekeeping:
+                     .cacheTTL, .housekeeping, .replied:
                     break
                 }
             }

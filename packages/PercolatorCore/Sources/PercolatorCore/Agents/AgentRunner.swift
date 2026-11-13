@@ -14,6 +14,9 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case resumed
     /// The turn finished; `succeeded` is false for an error result (an interrupt, a failure, a usage limit).
     case turnEnded(succeeded: Bool)
+    /// The turn's first main-thread assistant text arrived (once per turn, never for a housekeeping turn): a session's
+    /// re-title can name it from that before a long turn ends (#582).
+    case replied
     /// The idle agent started a turn on its own (Claude: for a background task's notification, #484) that shows nothing
     /// yet: the runner holds it (`isInTurn`, prompts queue), but the session's turn state and unread mark stay as they were.
     /// Followed by `.quietTurnEnded`, or by `.turnStarted` … `.turnEnded` when it turns out to be news.
@@ -63,7 +66,7 @@ enum AgentRunnerUpdate: Equatable, Sendable {
         switch self {
         case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective, .cacheTTL: true
         case .turnStarted, .waitingForUser, .resumed, .turnEnded, .quietTurnStarted, .quietTurnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks,
-             .pendingRequest, .housekeeping: false
+             .pendingRequest, .housekeeping, .replied: false
         }
     }
 }
@@ -283,6 +286,8 @@ actor AgentRunner {
     /// `pending`'s ids in the order the requests arrived (a dictionary has none), for the summary's first request.
     private var pendingOrder: [String] = []
     private var inTurn = false
+    /// `.replied` was reported for the turn in flight (once per turn, #582).
+    private var repliedThisTurn = false
     /// The turn in flight is one the agent started on its own while idle (`beginWokenTurn`, #484); nil otherwise.
     private var wokenTurn: WokenTurn?
     /// The person interrupted the quiet woken turn (an interrupt, Send now): its error result is theirs, not news.
@@ -442,6 +447,7 @@ actor AgentRunner {
         }
         // Claimed before any await so a concurrent call can't start a second turn.
         inTurn = true
+        repliedThisTurn = false
         starting = true
         promptPublished = false
         interruptWhileStarting = false
@@ -1042,6 +1048,8 @@ actor AgentRunner {
                 // Claude starts every turn with an `init`; one while nothing was sent is a turn a background task woke it for.
                 // A provider without background tasks (Codex) starts none on its own.
                 if !inTurn, !starting, connection.capabilities.backgroundTasks { beginWokenTurn() }
+            case .assistantBlocks(let blocks):
+                reportFirstReply(blocks)
             case .limitReached(let limit):
                 enqueue(.limitReached(limit))
             case .turnCompleted(let result):
@@ -1287,12 +1295,25 @@ extension AgentRunner {
     /// crash is a crash), shown from its start only when a task ended before it; else quiet until its end decides.
     private func beginWokenTurn() {
         inTurn = true
+        repliedThisTurn = false
         wokenTurn = taskEndedSinceTurn ? .shown : .quiet
         promptPublished = true
         interruptUnsent = false
         turnCacheTTL = nil
         cancelIdleTimer()
         enqueue(wokenTurn == .shown ? .turnStarted : .quietTurnStarted)
+    }
+
+    /// The turn's first main-thread text (not a subagent's, not tool calls alone): `.replied`, once per turn. Not for a
+    /// housekeeping turn or a quiet woken one (a task's progress, #484).
+    private func reportFirstReply(_ blocks: AssistantBlocks) {
+        guard inTurn, !repliedThisTurn, !silentTurn, wokenTurn != .quiet, blocks.parentToolUseID == nil else { return }
+        let hasText = blocks.blocks.contains { block in
+            if case let .text(text) = block { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { false }
+        }
+        guard hasText else { return }
+        repliedThisTurn = true
+        enqueue(.replied)
     }
 
     /// Forgets the woken turn (its end, or its process's) and lets the prompts that waited for it go.

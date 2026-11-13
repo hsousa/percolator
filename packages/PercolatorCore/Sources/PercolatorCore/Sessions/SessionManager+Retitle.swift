@@ -16,13 +16,15 @@ extension SessionManager {
 
     /// Namer, when the create-time naming had a thin prompt. No-op unless: session exists, namePending == true, not
     /// archived/missing, not the project's home, retitle == nil, config retitleTurns > 0. Not `autoName.enabled`: a pending
-    /// name already means auto-naming applied (the request's own `autoName` may have turned it on).
-    func armRetitle(_ id: SessionID, prompt: String, renameBranch: Bool) async {
+    /// name already means auto-naming applied (the request's own `autoName` may have turned it on). Answers whether the
+    /// session now carries a marker (#582: the namer then leaves the placeholder for the re-title to replace).
+    @discardableResult
+    func armRetitle(_ id: SessionID, prompt: String, renameBranch: Bool) async -> Bool {
         guard let session = await store.session(id), session.namePending == true, session.retitle == nil,
               session.status != .archived, session.status != .missing,
-              let project = await store.project(session.projectID), project.homeSessionID != id else { return }
+              let project = await store.project(session.projectID), project.homeSessionID != id else { return false }
         let auto = await configs.config(for: project).autoName
-        guard auto.retitleTurns > 0 else { return }
+        guard auto.retitleTurns > 0 else { return false }
         let marker = Retitle(
             turnsLeft: auto.retitleTurns, renameBranch: renameBranch, prompt: String(String.UnicodeScalarView(prompt.unicodeScalars.prefix(Self.retitlePromptCap)))
         )
@@ -31,12 +33,14 @@ extension SessionManager {
             // Re-checked in the store, since the config read above suspended: a manual rename that landed meanwhile
             // (pending cleared) stays the winner, and an archive (which leaves `namePending`) must not get a marker that
             // unarchive would revive.
-            _ = try await store.updateSession(id) {
+            let updated = try await store.updateSession(id) {
                 guard $0.namePending == true, $0.retitle == nil, $0.status != .archived, $0.status != .missing else { return }
                 $0.retitle = marker
             }
+            return updated.retitle == marker
         } catch {
             Self.retitleLogger.error("Couldn't arm \(id, privacy: .public)'s re-title: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
@@ -82,22 +86,19 @@ extension SessionManager {
         }
     }
 
-    /// Last assistant reply text of the agent's in-memory conversation: the newest `.turnResult` text if non-empty, else
-    /// the text blocks of the newest `.assistant` item that has text; trimmed, capped to 1500 unicode scalars; "" when none.
-    /// A subagent's message (`parentToolUseID` set) is not the agent's reply; a tool-use-only message is skipped.
+    /// Last assistant reply text of the agent's in-memory conversation: the newest of a non-empty `.turnResult` text and
+    /// the text blocks of an `.assistant` item (mid-turn, #582, the running turn's text is newer than the last result);
+    /// trimmed, capped to 1500 unicode scalars; "" when none. A subagent's message (`parentToolUseID` set) is not the
+    /// agent's reply; a tool-use-only message and a blank result are skipped.
     func latestReplyText(agent: AgentID) -> String {
-        let items = agents.hub.conversation(agent).items
-        var result: String?
-        for item in items.reversed() {
-            if case let .turnResult(turn) = item { result = turn.text; break }
-        }
-        var text = (result ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty {
-            for item in items.reversed() {
-                guard case let .assistant(message) = item, message.parentToolUseID == nil else { continue }
-                text = Self.textBlocks(of: message)
-                if !text.isEmpty { break }
+        var text = ""
+        for item in agents.hub.conversation(agent).items.reversed() {
+            switch item {
+            case let .turnResult(turn): text = (turn.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case let .assistant(message) where message.parentToolUseID == nil: text = Self.textBlocks(of: message)
+            default: continue
             }
+            if !text.isEmpty { break }
         }
         return String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.retitleReplyCap)))
     }

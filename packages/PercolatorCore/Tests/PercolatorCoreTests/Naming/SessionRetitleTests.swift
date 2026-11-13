@@ -26,12 +26,13 @@ import Testing
     // MARK: 1–2, 7, 16. Arming
 
     /// A bare `/command` + unresolved reference: nothing to name from at create, so the marker is armed; the real first
-    /// turn's end (through the supervisor's settle hook) then re-titles from the prompt and the reply.
+    /// turn's end (through the supervisor's settle hook) then re-titles from the prompt and the reply (after the reply's
+    /// provisional title, #582).
     @Test(.timeLimit(.minutes(1)))
     func aThinPromptIsArmedAtCreateAndRetitledAfterItsFirstTurn() async throws {
         let r = try await Rig(localConfig: Self.referenceConfig)
         defer { r.f.temp.remove() }
-        try r.f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text(Self.reply), "#waitfile go", FakeLine.result(Self.reply)])
+        try r.f.fake.enqueue(["#await", FakeLine.initialize(), "#waitfile go", FakeLine.text(Self.reply), FakeLine.result(Self.reply)])
         let created = try await r.f.manager.createSession(
             SessionCreateParams(projectID: r.project.id, name: "", workspace: .newWorktree(branch: nil, baseRef: nil), prompt: "/ptr:issue 217")
         ).session
@@ -43,10 +44,10 @@ import Testing
         #expect(armed.namePending == nil)
 
         try r.f.fake.touch("go")
-        await r.generator.waitForCalls()
+        #expect(try await waitFor { try await r.stored(created.id).retitle == nil })
         await r.namer.waitForIdle()
-        #expect(await r.generator.calls.count == 1)
-        let task = try #require(await r.generator.calls.first?.task)
+        #expect(await r.generator.calls.count == 2)
+        let task = try #require(await r.generator.calls.last?.task)
         #expect(task.contains(Self.reply))
         let stored = try await r.stored(created.id)
         #expect(stored.name == "Fix It (#217)")
@@ -278,7 +279,8 @@ import Testing
         #expect(try await r.stored(session.id).name == "Fix It")
     }
 
-    /// The create-time naming still running holds the session too: a turn end then starts no re-title.
+    /// The create-time naming still running holds the session too: a turn end starts no re-title meanwhile (it waits for
+    /// that naming to end: `SessionRetitleMidTurnTests`).
     @Test(.timeLimit(.minutes(1)))
     func aTurnEndWhileTheCreateTimeNamingRunsStartsNothing() async throws {
         let r = try await Rig(gated: true)
@@ -417,7 +419,8 @@ import Testing
 
     // MARK: Queue independence
 
-    /// A successful turn end with a prompt queued both re-titles (from that turn's reply) and dispatches the queue's head.
+    /// A successful turn end with a prompt queued both re-titles (from that turn's reply, after its provisional title) and
+    /// dispatches the queue's head.
     /// Real turns through the supervisor's settle hook; the dispatched turn is held so only the first turn's end can
     /// have re-titled.
     @Test(.timeLimit(.minutes(1)))
@@ -439,8 +442,10 @@ import Testing
         await r.generator.waitForCalls()
         await r.namer.waitForIdle()
         #expect(await r.f.agents.queue(of: agent, in: session).items.isEmpty)
-        #expect(await r.generator.calls.count == 1)
-        #expect(await r.generator.calls.first?.task.contains("began: one") == true)
+        #expect(try await waitFor { try await r.stored(session.id).retitle == nil })
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.count == 2)
+        #expect(await r.generator.calls.last?.task.contains("began: one") == true)
         let stored = try await r.stored(session.id)
         #expect(stored.name == "Fix It")
         #expect(stored.retitle == nil)
@@ -448,36 +453,51 @@ import Testing
         await r.f.agents.stop([agent])
     }
 
-    // MARK: Thin bare commands (no reference configured)
+    // MARK: Thin bare commands (no reference configured: only the built-in one, #582)
 
-    /// A bare `/command` whose arguments hold no word is named at create from its raw text, and armed before that name
-    /// applies; the first turn then names it from the reply.
+    /// A bare `/command` whose arguments hold no word keeps its placeholder at create (its raw text would only get a
+    /// generic name, #582) and is armed; the first turn then names it from the reply, with the built-in issue reference's
+    /// label and branch prefix when it holds an issue number (the one-shot is told the reference's label, not nothing).
     @Test(.timeLimit(.minutes(1)), arguments: [
-        ("/ptr:done", "(only a command or reference)"),
-        ("/ptr:issue 217", "217"),
-        ("/snt:issue ABC-123", "ABC-123"),
-        ("/snt:issue #217", "#217"),
+        ("/ptr:done", "(only a command or reference)", nil),
+        ("/ptr:issue 217", "#217", "217"),
+        ("/snt:issue ABC-123", "ABC-123", nil),
+        ("/snt:issue #217", "#217", "217"),
     ])
-    func aBareCommandIsNamedAtCreateThenRetitled(prompt: String, asked: String) async throws {
-        let r = try await Rig()
+    func aBareCommandKeepsItsPlaceholderThenIsRetitled(prompt: String, asked: String, issue: String?) async throws {
+        let r = try await Rig(reply: GeneratedName(title: "Fix Unspecified Issue", branch: "fix-unspecified-issue"))
         defer { r.f.temp.remove() }
         let session = try await r.pendingSession()
         await r.namer.start(session: session.id, prompt: prompt, match: nil, renameBranch: true)
         await r.namer.waitForIdle()
         let named = try await r.stored(session.id)
-        #expect(await r.generator.calls.map(\.task) == [prompt])
-        #expect(named.name == "Fix It")
-        #expect(Self.branchOf(named) == "fix-it")
+        #expect(await r.generator.calls.isEmpty)
+        #expect(named.name == "placeholder")
+        #expect(Self.branchOf(named) == "placeholder")
         #expect(named.namePending == nil)
         #expect(named.retitle == Retitle(turnsLeft: 3, renameBranch: true, prompt: prompt))
 
         await r.generator.release(with: GeneratedName(title: "Sync Retry", branch: "sync-retry"))
         try await r.turnEnds(named, reply: Self.reply)
-        #expect(await r.generator.calls.last?.task == SessionNamer.retitleTask(request: asked, reply: Self.reply))
         #expect(await r.generator.calls.last?.task.contains("first message: \(asked)\n") == true)
         let stored = try await r.stored(session.id)
-        #expect(stored.name == "Sync Retry")
-        #expect(Self.branchOf(stored) == "sync-retry")
+        #expect(stored.name == (issue.map { "Sync Retry (#\($0))" } ?? "Sync Retry"))
+        #expect(Self.branchOf(stored) == (issue.map { "\($0)-sync-retry" } ?? "sync-retry"))
+        #expect(stored.retitle == nil)
+    }
+
+    /// With the re-title off nothing would ever name it again: the create-time name is still asked for.
+    @Test(.timeLimit(.minutes(1)))
+    func aBareCommandIsNamedAtCreateWhenTheRetitleIsOff() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        try r.writeGlobalAutoName(#""retitleTurns": 0"#)
+        let session = try await r.pendingSession()
+        await r.namer.start(session: session.id, prompt: "/ptr:done", match: nil, renameBranch: true)
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.map(\.task) == ["/ptr:done"])
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "Fix It")
         #expect(stored.retitle == nil)
     }
 
@@ -518,17 +538,17 @@ import Testing
         let r = try await Rig(localConfig: Self.referenceConfig)
         defer { r.f.temp.remove() }
         try r.writeGlobalAutoName(#""enabled": false"#)
-        try r.f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text(Self.reply), "#waitfile go", FakeLine.result(Self.reply)])
+        try r.f.fake.enqueue(["#await", FakeLine.initialize(), "#waitfile go", FakeLine.text(Self.reply), FakeLine.result(Self.reply)])
         let created = try await r.f.manager.createSession(
             SessionCreateParams(projectID: r.project.id, name: "", workspace: .newWorktree(branch: nil, baseRef: nil), prompt: "/ptr:issue 217", autoName: true)
         ).session
         await r.namer.waitForIdle()
         #expect(try await r.stored(created.id).retitle?.turnsLeft == 3)
         try r.f.fake.touch("go")
-        await r.generator.waitForCalls()
+        #expect(try await waitFor { try await r.stored(created.id).retitle == nil })
         await r.namer.waitForIdle()
         #expect(try await r.stored(created.id).name == "Fix It (#217)")
-        #expect(try await r.stored(created.id).retitle == nil)
+        #expect(Self.branchOf(try await r.stored(created.id)) == "217-fix-it")
         await r.f.agents.stop(created.agents.map(\.id))
     }
 
@@ -590,7 +610,7 @@ import Testing
         #expect(try await r.stored(session.id).retitle?.prompt == "/ptr:issue 217")
         try await r.turnEnds(session, reply: Self.reply)
         #expect(await r.generator.calls.map(\.task) == [
-            "The person's first message: (only a command or reference)\nThe agent's latest reply began: \(Self.reply)\nName the session after what the work is about.",
+            "The person's first message: #217\nThe agent's latest reply began: \(Self.reply)\nName the session after what the work is about.",
         ])
         let stored = try await r.stored(session.id)
         #expect(stored.name == "Fix It (#217)")
@@ -601,7 +621,7 @@ import Testing
 
 extension SessionNamerTests.Rig {
     /// A pending worktree session armed directly with `prompt`, its create-time naming over (pending cleared).
-    func armedSession(prompt: String = "/ptr:issue 217", renameBranch: Bool = true) async throws -> Session {
+    func armedSession(prompt: String = "/ptr:done", renameBranch: Bool = true) async throws -> Session {
         let session = try await pendingSession()
         await f.manager.armRetitle(session.id, prompt: prompt, renameBranch: renameBranch)
         await f.manager.clearNamePending(session.id)

@@ -9,6 +9,7 @@ Consumers: `Project.settings`, `project.updateSetting`, migration (#248): `../Se
 - Missing file (ENOENT/ENOTDIR/dangling link) -> no layer, no issue; unreadable -> skipped + issue.
 - Unknown keys: `ConfigSchema` walks nested tables/lists via each struct's `CaseIterable` `CodingKeys` and an exhaustive switch in `ConfigTable.schema(of:)`. A new config field = add the case and classify it (`.value`/`.userKeyed`/table/`.list`); no separate list. User-keyed maps: `env`, `agent.env`, `claude.settings`. Drift guard `ConfigIssuesTests`.
 - Issue logging: `ConfigIssueLog` per source (`global config`, `project <id>`), re-logged only on change; no client channel. Global `sessions.autoName.references` issues are per project.
+- `sessions.autoName.references` unset in every layer -> `ResolvedAutoName.referencesSet` false -> `matchReferences` = `builtInReferences` (#582); any set value (`[]` included) replaces it. Match only via `matchReferences`; `references` (Settings) = configured list.
 - Global-only keys (`removingGlobalOnlyKeys`: `claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `sessions.autoName.instructions`) are dropped from repo layers with an issue. `xcslot.shims`: `../Slots/AGENTS.md`. `claude.settings` paths absolute or `~`.
 
 ## Trust gate

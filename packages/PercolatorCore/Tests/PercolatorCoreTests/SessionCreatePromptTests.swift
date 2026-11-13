@@ -215,10 +215,28 @@ actor RecordingNamer: SessionNaming {
         try await finishTurn(f, created.session, prompt: "crash on launch")
     }
 
+    /// No references configured: the built-in one (#582) makes `/cmd <n>` issue n.
+    @Test(.timeLimit(.minutes(1)))
+    func aSlashCommandWithAnIssueNumberUsesTheBuiltInReference() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let namer = RecordingNamer()
+        let project = try await project(f, namer: namer)
+        try f.fake.enqueue(FakeLine.textTurn(reply: "On it"))
+
+        let created = try await create(f, project, prompt: "/ptr:issue 209")
+        #expect(created.session.name == "Issue #209")
+        #expect(branchOf(created.session) == "209-issue")
+        #expect(await namer.calls.first?.match?.label == "#209")
+        try await finishTurn(f, created.session, prompt: "/ptr:issue 209")
+    }
+
+    /// `references: []` turns the built-in one off.
     @Test(.timeLimit(.minutes(1)))
     func aSlashCommandWithoutAReferenceIsNamedFromTheExcerpt() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
+        try writeLocalConfig(#"{"sessions": {"autoName": {"references": []}}}"#, in: f)
         let namer = RecordingNamer()
         let project = try await project(f, namer: namer)
         try f.fake.enqueue(FakeLine.textTurn(reply: "On it"))

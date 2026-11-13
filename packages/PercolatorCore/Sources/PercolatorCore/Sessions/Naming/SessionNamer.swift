@@ -34,6 +34,11 @@ actor SessionNamer: SessionNaming {
     /// Test seam: sees every rename the namer tries, before it is tried.
     private let onAttempt: (@Sendable (SessionRenameParams) async -> Void)?
     private var tasks: [SessionID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// A reply or turn end that found the session's slot taken (#582): its re-title runs once the slot frees. A final one
+    /// (turn end) is never replaced by a provisional one (reply).
+    private var retitlesWanted: [SessionID: (agent: AgentID, final: Bool)] = [:]
+    /// Sessions whose provisional title (a reply's, #582) was tried: one per session, later replies wait for the turn end.
+    private var provisioned: Set<SessionID> = []
     private var stopped = false
 
     init(
@@ -63,6 +68,8 @@ actor SessionNamer: SessionNaming {
     /// Cancels the session's naming (the person renamed or archived it; a one-shot in flight is killed); its task still
     /// clears `namePending` on the way out.
     func cancel(session: SessionID) {
+        retitlesWanted[session] = nil
+        provisioned.remove(session)
         tasks[session]?.task.cancel()
     }
 
@@ -86,7 +93,13 @@ actor SessionNamer: SessionNaming {
     private func finished(_ session: SessionID, token: UUID) async {
         guard tasks[session]?.token == token else { return }
         await manager.clearNamePending(session)
-        if tasks[session]?.token == token { tasks[session] = nil }
+        if tasks[session]?.token == token { freeSlot(session) }
+    }
+
+    /// The session's task is over: a re-title wanted meanwhile starts now (its own checks decide whether it still runs).
+    private func freeSlot(_ session: SessionID) {
+        tasks[session] = nil
+        if let wanted = retitlesWanted.removeValue(forKey: session) { retitle(session: session, agent: wanted.agent, final: wanted.final) }
     }
 
     private func name(_ session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async {
@@ -113,10 +126,15 @@ actor SessionNamer: SessionNaming {
         guard !Task.isCancelled else { return }
         // A thin prompt is named again once the agent's first replies say what the work is (#303): nothing left to name
         // from, or (unless a resolver supplied a title) a bare `/command` whose arguments are empty or one issue-like
-        // token (`/ptr:done`, `/ptr:issue 217`, `/snt:issue ABC-123`; `isBareReference`). Armed before the name below applies, since arming needs the name still pending.
+        // token (`/ptr:done`, `/ptr:issue 217`, `/snt:issue ABC-123`; `isBareReference`). Armed before any name applies,
+        // since arming needs the name still pending. Once armed the placeholder stays (#582): a name generated from the
+        // command alone is generic ("Fix Unspecified Issue") and worse than the excerpt; the re-title replaces it.
         let rest = NameNormalizer.withoutLeadingCommand(match?.remainder ?? prompt)
         if task == nil || (!resolved && prompt.hasPrefix("/") && NameNormalizer.isBareReference(rest)) {
-            await manager.armRetitle(session, prompt: prompt, renameBranch: renameBranch)
+            guard !(await manager.armRetitle(session, prompt: prompt, renameBranch: renameBranch)) else {
+                Self.logger.info("\(session, privacy: .public)'s prompt is thin; the placeholder stays until the re-title")
+                return
+            }
         }
         // A reference alone that couldn't be resolved leaves nothing to name: the placeholder ("Issue #209") stays.
         guard let task else {
@@ -134,14 +152,22 @@ actor SessionNamer: SessionNaming {
 
     // MARK: Re-title (#303)
 
-    /// A turn of `agent` ended successfully on a session with a re-title marker: one attempt in a task of its own. Nothing
-    /// starts while the session's create-time naming or an earlier attempt still runs (that one keeps the turn), nor after
-    /// `shutdown`; `cancel(session:)` and `shutdown` cancel an attempt like a naming.
-    func retitle(session: SessionID, agent: AgentID) {
-        guard !stopped, tasks[session] == nil else { return }
+    /// `agent`'s turn ended successfully (`final`) or it replied mid-turn (`SessionManager.agentReplied`, #582) on a
+    /// session with a re-title marker: one attempt in a task of its own. A reply's is provisional: the title only, no turn
+    /// spent, the marker kept, once per session (a branch renamed under the working agent could break its git work, and
+    /// the turn's result names the work better than its opening line). While the session's create-time naming or an
+    /// earlier attempt still runs, it is remembered and started once that one ends (one at most, a final one kept over a
+    /// provisional one; the attempt itself re-checks the marker). Nothing after `shutdown`; `cancel(session:)` drops a
+    /// remembered one, and it and `shutdown` cancel an attempt like a naming.
+    func retitle(session: SessionID, agent: AgentID, final: Bool) {
+        guard !stopped, final || !provisioned.contains(session) else { return }
+        guard tasks[session] == nil else {
+            if final || retitlesWanted[session]?.final != true { retitlesWanted[session] = (agent, final) }
+            return
+        }
         let token = UUID()
         tasks[session] = (token, Task {
-            await self.runRetitle(session, agent: agent)
+            await self.runRetitle(session, agent: agent, final: final)
             await self.finishedRetitle(session, token: token)
         })
     }
@@ -150,10 +176,10 @@ actor SessionNamer: SessionNaming {
     private func finishedRetitle(_ session: SessionID, token: UUID) async {
         guard tasks[session]?.token == token else { return }
         await manager.finishRetitleAttempt(session)
-        if tasks[session]?.token == token { tasks[session] = nil }
+        if tasks[session]?.token == token { freeSlot(session) }
     }
 
-    private func runRetitle(_ session: SessionID, agent: AgentID) async {
+    private func runRetitle(_ session: SessionID, agent: AgentID, final: Bool) async {
         guard let (context, marker) = await manager.retitleContext(for: session) else { return }
         let reply = await manager.latestReplyText(agent: agent)
         // Nothing to learn from yet: the attempt is not spent.
@@ -165,15 +191,25 @@ actor SessionNamer: SessionNaming {
             Self.logger.info("\(session, privacy: .public)'s agent is limited; no re-title one-shot")
             return
         }
-        guard await manager.beginRetitleAttempt(session) != nil, !Task.isCancelled else { return }
-        let match = ReferenceMatcher.match(marker.prompt, references: context.autoName.references)
+        if final {
+            guard await manager.beginRetitleAttempt(session) != nil, !Task.isCancelled else { return }
+        } else {
+            guard !provisioned.contains(session) else { return }
+            provisioned.insert(session)
+        }
+        let match = ReferenceMatcher.match(marker.prompt, references: context.autoName.matchReferences)
         let asked = NameNormalizer.withoutLeadingCommand(match?.remainder ?? marker.prompt)
-        let task = Self.retitleTask(request: asked, reply: reply)
+        // A bare reference leaves nothing asked: the one-shot is told the reference itself (`#217`).
+        let task = Self.retitleTask(request: asked.isEmpty ? match?.label ?? "" : asked, reply: reply)
         guard let generated = await generate(task: task, models: models, context: context), !Task.isCancelled else {
             Self.logger.info("no re-title for \(session, privacy: .public); the name stays")
             return
         }
         let title = NameNormalizer.finalTitle(generated.title, match: match)
+        guard final else {
+            await applyName(session, title: title, branch: nil) { [manager] in try await manager.applyProvisionalRetitle($0) }
+            return
+        }
         let branch = marker.renameBranch ? NameNormalizer.finalBranch(generated.branch, match: match) : nil
         await applyName(session, title: title, branch: branch) { [manager] in try await manager.applyRetitle($0) }
     }

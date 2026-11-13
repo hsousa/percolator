@@ -8,14 +8,15 @@ protocol SessionNaming: Sendable {
     func start(session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async
     /// The person renamed or archived the session: its naming (if any) is no longer wanted.
     func cancel(session: SessionID) async
-    /// A turn of `agent` ended successfully while the session carries a re-title marker (#303): try to name it again from
-    /// its prompt and the agent's reply. Returns at once; the attempt runs in a task of its own.
-    func retitle(session: SessionID, agent: AgentID) async
+    /// A turn of `agent` ended successfully (`final`) or it replied mid-turn (#582: a provisional title only) while the
+    /// session carries a re-title marker (#303): try to name it again from its prompt and the agent's reply. Returns at
+    /// once; the attempt runs in a task of its own.
+    func retitle(session: SessionID, agent: AgentID, final: Bool) async
 }
 
 extension SessionNaming {
     func cancel(session: SessionID) async {}
-    func retitle(session: SessionID, agent: AgentID) async {}
+    func retitle(session: SessionID, agent: AgentID, final: Bool) async {}
 }
 
 extension SessionManager {
@@ -68,7 +69,7 @@ extension SessionManager {
             return NamingPlan(name: typed, slug: Slug.make(typed), prompt: prompt, placeholder: nil, match: nil, autoNaming: false)
         }
         guard let prompt else { return nil }
-        let match = ReferenceMatcher.match(prompt, references: config.autoName.references)
+        let match = ReferenceMatcher.match(prompt, references: config.autoName.matchReferences)
         let name = NameNormalizer.placeholderName(prompt: prompt, match: match)
         return NamingPlan(
             name: name, slug: NameNormalizer.placeholderBranchSlug(prompt: prompt, match: match), prompt: prompt,

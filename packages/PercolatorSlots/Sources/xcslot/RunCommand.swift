@@ -62,11 +62,11 @@ struct RunCommand {
         } catch {
             return failOpen(error, lease: lease)
         }
-        let budget = store.budget(pool: options.pool, environment: environment)
         let relay = SignalRelay(waiting: held, signals: dispositions.active)
 
-        switch await waitForAdmission(held, budget: budget, deadline: deadline, lease: lease, devices: store.devices) {
-        case .admitted: break
+        let budget: Int
+        switch await waitForAdmission(held, store: store, deadline: deadline, lease: lease) {
+        case .admitted(let admittedUnder): budget = admittedUnder
         case .yielded:
             relay.uninstall()
             held.release()
@@ -132,7 +132,8 @@ struct RunCommand {
     }
 
     enum WaitOutcome {
-        case admitted
+        /// With the budget the admission was decided under (`XCSLOT_JOBS`).
+        case admitted(budget: Int)
         /// Our device lease is wanted by a waiter that holds a slot (`DeviceStore.slotHoldingWaiter`).
         case yielded
         case gaveUp
@@ -201,12 +202,14 @@ struct RunCommand {
 
     private var label: String { options.label ?? Self.defaultLabel(options.command) }
 
-    /// `tryAdmit` on every store change (vnode watch + 2 s tick) until admitted or `deadline` passes. Wait lines only
-    /// when holders, position or usage change. Holding `lease`: yields when a slot-holding run waits for one of its
+    /// `tryAdmit` on every store change (vnode watch + 2 s tick) until admitted or `deadline` passes, with the budget
+    /// read again each time (a raised `config.json` budget admits waiters at once). Wait lines only when holders,
+    /// position or usage change. Holding `lease`: yields when a slot-holding run waits for one of its
     /// devices (checked on each wake; a failed check never yields).
     private func waitForAdmission(
-        _ held: HeldTicket, budget: Int, deadline: ContinuousClock.Instant, lease: DeviceLease?, devices: DeviceStore
+        _ held: HeldTicket, store: SlotStore, deadline: ContinuousClock.Instant, lease: DeviceLease?
     ) async -> WaitOutcome {
+        let devices = store.devices
         let (wake, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let watcher = Task.detached {
             for await _ in held.changes { continuation.yield() }
@@ -224,12 +227,13 @@ struct RunCommand {
         var wakes = wake.makeAsyncIterator()
         while true {
             let result: AdmissionResult
+            let budget = store.budget(pool: options.pool, environment: environment)
             do {
                 result = try held.tryAdmit(budget: budget, now: Date(), grace: reapGrace)
             } catch {
                 return .failed(error)
             }
-            if result == .admitted { return .admitted }
+            if result == .admitted { return .admitted(budget: budget) }
             if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded }
             if let line = reporter.line(for: result, now: Date()) { Console.error(line) }
             if ContinuousClock.now >= deadline { return .gaveUp }

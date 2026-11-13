@@ -102,6 +102,13 @@ import Testing
         #expect(!unmatched.canRunNext)
     }
 
+    @Test func theHeadWaitingRowSaysItRunsNext() {
+        let head = SlotJobPresentation(job: Self.job("xcode:2", state: .waiting, position: 1, enqueuedAgo: 120), now: Self.now)
+        #expect(head.detail == "next · build · ×1 · waiting 2m")
+        let second = SlotJobPresentation(job: Self.job("xcode:3", state: .waiting, position: 2, enqueuedAgo: 120), now: Self.now)
+        #expect(second.detail == "2nd · build · ×1 · waiting 2m")
+    }
+
     @Test func aPoolMeterSaysHowMuchOfItsBudgetIsInUse() {
         let pool = SlotPoolPresentation(pool: SlotPool(name: "xcode", budget: 4, used: 3))
         #expect(pool.title == "xcode")

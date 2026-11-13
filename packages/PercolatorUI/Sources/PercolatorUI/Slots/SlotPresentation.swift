@@ -48,7 +48,7 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
     public let id: String
     /// `project/worktree`.
     public let title: String
-    /// Running: `test --ui · ×2 · running 6m`; waiting: `3rd · build · ×1 · waiting 2m`.
+    /// Running: `test --ui · ×2 · running 6m`; waiting: `3rd · build · ×1 · waiting 2m` (the head: `next · …`).
     public let detail: String
     public let isRunning: Bool
     /// The job's pool for people: "VMs", "Xcode".
@@ -70,7 +70,9 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
             detail = String(localized: "\(job.shortLabel) · \(weight) · running \(age)", bundle: #bundle)
         } else {
             let age = SlotStatus.age(now.timeIntervalSince(job.enqueuedAt))
-            let position = SlotStatus.ordinal(job.position ?? 1)
+            // The head reads "next" so Run Next shows at once that it worked (#592).
+            let place = job.position ?? 1
+            let position = place == 1 ? String(localized: "next", bundle: #bundle) : SlotStatus.ordinal(place)
             detail = String(localized: "\(position) · \(job.shortLabel) · \(weight) · waiting \(age)", bundle: #bundle)
         }
     }

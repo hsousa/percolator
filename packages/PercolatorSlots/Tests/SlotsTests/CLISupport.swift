@@ -57,15 +57,16 @@ final class CLIJob: Sendable {
     func signal(_ sig: Int32) { kill(pid, sig) }
 }
 
-/// A per-test sandbox: temp dir, its own `XCSLOT_HOME` and `XCSLOT_BUDGET`, blocker scripts released by `go-*` files.
+/// A per-test sandbox: temp dir, its own `XCSLOT_HOME` and `XCSLOT_BUDGET` (nil: unset, `config.json` decides), blocker
+/// scripts released by `go-*` files.
 /// Deinit releases every blocker and kills leftover `xcslot`s.
 final class CLISandbox: Sendable {
     let dir: URL
     let binary: String
-    let budget: Int
+    let budget: Int?
     private let jobs = Mutex<[CLIJob]>([])
 
-    init(budget: Int = 1) throws {
+    init(budget: Int? = 1) throws {
         guard let binary = XcslotBinary.path else { throw XcslotBinary.Missing() }
         self.binary = binary
         let raw = FileManager.default.temporaryDirectory.appending(path: "xcslot-cli-\(UUID().uuidString)")
@@ -86,6 +87,8 @@ final class CLISandbox: Sendable {
     }
 
     var home: URL { dir.appending(path: "home") }
+    /// The sandbox's store, as the daemon would open it.
+    var store: SlotStore { SlotStore(root: home.appending(path: "v1", directoryHint: .isDirectory)) }
     var order: URL { dir.appending(path: "order") }
     func ticketsDir(_ pool: String = "xcode") -> URL { home.appending(path: "v1/pools/\(pool)/tickets") }
 
@@ -100,7 +103,7 @@ final class CLISandbox: Sendable {
     func environment(_ extra: [String: String] = [:]) -> [String: String] {
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("XCSLOT_") }
         environment["XCSLOT_HOME"] = home.path
-        environment["XCSLOT_BUDGET"] = "\(budget)"
+        if let budget { environment["XCSLOT_BUDGET"] = "\(budget)" }
         environment.merge(extra) { $1 }
         return environment
     }

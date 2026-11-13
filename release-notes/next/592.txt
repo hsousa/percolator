@@ -1,0 +1,1 @@
+FIXED mac: Raising the Xcode or VM build budget in Slot settings now starts waiting builds right away instead of about a minute later, and Run Next marks the job that will start next as "next". (#592)

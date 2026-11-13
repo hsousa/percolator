@@ -116,8 +116,8 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
         #expect(cancelled.value == 0)
         task.cancel()
-        // Two directory watches + the timer.
-        #expect(await eventually { cancelled.value == 3 })
+        // Three directory watches (tickets, pool, store root) + the timer.
+        #expect(await eventually { cancelled.value == 4 })
     }
 
     @Test func droppingChangesRunsCancelHandlers() async throws {
@@ -127,7 +127,7 @@ import Testing
             let stream = held.changes(tick: .seconds(3600)) { cancelled.increment() }
             _ = stream
         }
-        #expect(await eventually { cancelled.value == 3 })
+        #expect(await eventually { cancelled.value == 4 })
     }
 
     @Test func releaseWhileChangesActive() async throws {
@@ -142,7 +142,7 @@ import Testing
         let other = try enqueue()
         #expect(await eventually { events.value > afterRelease })
         task.cancel()
-        #expect(await eventually { cancelled.value == 3 })
+        #expect(await eventually { cancelled.value == 4 })
         other.release()
     }
 

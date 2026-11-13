@@ -94,14 +94,15 @@ public final class HeldTicket: Sendable {
         }
     }
 
-    /// Fires when the pool's tickets or priority change, and every 2 s (a crashed holder changes no directory entry).
+    /// Fires when the pool's tickets or priority change, when a store-root entry changes (`config.json`'s atomic rename =
+    /// a budget write), and every 2 s (a crashed holder changes no directory entry).
     public var changes: AsyncStream<Void> { changes(tick: .seconds(2)) }
 
     /// `onCancel` runs once per source's cancel handler (after its fd closes) when the stream ends; tests use it to
     /// prove the watchers are torn down.
     func changes(tick: Duration, onCancel: (@Sendable () -> Void)? = nil) -> AsyncStream<Void> {
         let pool = ticket.pool
-        let watched = [store.ticketsDir(pool), store.poolDir(pool)]
+        let watched = [store.ticketsDir(pool), store.poolDir(pool), store.root]
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let queue = DispatchQueue(label: "xcslot.changes")
             var sources: [any DispatchSourceProtocol] = []

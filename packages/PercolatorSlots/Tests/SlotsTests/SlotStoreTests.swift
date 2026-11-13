@@ -401,6 +401,18 @@ import Testing
         _ = other
     }
 
+    @Test func changesStreamFiresOnBudgetWrite() async throws {
+        let held = try enqueue()
+        let counter = Counter()
+        let stream = held.changes(tick: .seconds(3600))
+        let task = Task { for await _ in stream { counter.increment() } }
+        defer { task.cancel() }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(counter.value == 0)
+        try store.setBudget(pool: "xcode", budget: 3)
+        #expect(await eventually { counter.value > 0 })
+    }
+
     @Test func changesStreamTicks() async throws {
         let held = try enqueue()
         let counter = Counter()

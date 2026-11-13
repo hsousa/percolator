@@ -97,6 +97,67 @@ struct CLITests {
         #expect(box.orderLines() == ["a-start", "a-end", "b", "c"])
     }
 
+    // MARK: - Budget changes while waiting (#592)
+
+    /// `sh -c` that appends `<name>-<XCSLOT_JOBS>` to the order file.
+    private func jobsMarker(_ box: CLISandbox, _ name: String) -> [String] {
+        ["sh", "-c", "echo \(name)-$XCSLOT_JOBS >> '\(box.order.path)'"]
+    }
+
+    @Test func raisedBudgetAdmitsWaiterWhileHoldersRun() async throws {
+        let box = try CLISandbox(budget: nil)
+        try box.store.setBudget(pool: "xcode", budget: 2)
+        let a = try box.launch(["run", "--"] + box.blocker("a"))
+        let b = try box.launch(["run", "--"] + box.blocker("b"))
+        #expect(await eventually { box.orderLines().count == 2 })
+        let c = try box.launch(["run", "--"] + jobsMarker(box, "c"))
+        #expect(await eventually { box.tickets().count == 3 })
+        try box.store.setBudget(pool: "xcode", budget: 3)
+        let expectedJobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: 1, budget: 3)
+        #expect(await eventually { box.orderLines().contains("c-\(expectedJobs)") }, "admitted with both holders still running")
+        #expect(await c.wait() == 0)
+        #expect(a.isRunning && b.isRunning)
+        box.go("all")
+        #expect(await a.wait() == 0)
+        #expect(await b.wait() == 0)
+    }
+
+    @Test func loweredBudgetKeepsHoldersAndGatesNewAdmissions() async throws {
+        let box = try CLISandbox(budget: nil)
+        try box.store.setBudget(pool: "xcode", budget: 2)
+        let a = try box.launch(["run", "--"] + box.blocker("a"))
+        let b = try box.launch(["run", "--"] + box.blocker("b"))
+        #expect(await eventually { box.orderLines().count == 2 })
+        try box.store.setBudget(pool: "xcode", budget: 1)
+        let c = try box.launch(["run", "--"] + box.marker("c"))
+        #expect(await eventually { box.tickets().count == 3 })
+        box.go("a")
+        #expect(await a.wait() == 0)
+        try await Task.sleep(for: .seconds(1))
+        #expect(!box.orderLines().contains("c"), "one holder left fills the lowered budget")
+        #expect(b.isRunning, "lowering never evicts a holder")
+        box.go("b")
+        #expect(await b.wait() == 0)
+        #expect(await c.wait() == 0)
+        #expect(box.orderLines().last == "c")
+    }
+
+    @Test func environmentBudgetWinsOverRaisedConfig() async throws {
+        let box = try CLISandbox(budget: 2)
+        let a = try box.launch(["run", "--"] + box.blocker("a"))
+        let b = try box.launch(["run", "--"] + box.blocker("b"))
+        #expect(await eventually { box.orderLines().count == 2 })
+        let c = try box.launch(["run", "--"] + box.marker("c"))
+        #expect(await eventually { box.tickets().count == 3 })
+        try box.store.setBudget(pool: "xcode", budget: 3)
+        try await Task.sleep(for: .seconds(1))
+        #expect(!box.orderLines().contains("c"), "XCSLOT_BUDGET=2 still decides")
+        box.go("all")
+        #expect(await a.wait() == 0)
+        #expect(await b.wait() == 0)
+        #expect(await c.wait() == 0)
+    }
+
     @Test func noWaitGivesUpImmediately() async throws {
         let box = try CLISandbox()
         let holder = try box.launch(["run", "--label", "holder-job", "--"] + box.blocker("h"))

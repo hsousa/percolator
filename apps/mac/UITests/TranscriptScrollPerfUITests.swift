@@ -54,6 +54,41 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         }
     }
 
+    /// A wheel turned over a code block (a horizontal scroller) or a table scrolls the transcript (#550).
+    func testWheelOverACodeBlockOrTableScrollsTheTranscript() async throws {
+        let last = try await loadLargeConversation()
+        let up = upwardSign(from: last)
+        _ = scrollToBottom(until: last, up: up, timeout: 30)
+
+        // The `bash` code blocks of the newest exchanges (`LargeTranscript.markdown`, exchange % 3 == 2); a lookup by text,
+        // not by the `code-block` id: an untyped id query over the transcript times out in the VM.
+        let codeLines = stride(from: LargeTranscript.exchangeCount, to: 30, by: -3).map { "swift test --filter Module\($0)Tests" }
+        let code = try XCTUnwrap(scrollUp(untilOneOf: codeLines, up: up), "no code block in view")
+        try await expectWheelScrollsTheTranscript(over: code, up: up, "a wheel over a code block didn't scroll the transcript")
+
+        _ = scrollToBottom(until: last, up: up, timeout: 30)
+        let names = ["Ski", "Mem", "Cus", "MCP", "Est"].flatMap { section in [5, 20, 35].map { "item-\($0)-\(section)" } }
+        let cell = try XCTUnwrap(scrollUp(untilOneOf: names, up: up), "no table cell in view")
+        try await expectWheelScrollsTheTranscript(over: cell, up: up, "a wheel over a table didn't scroll the transcript")
+    }
+
+    /// Scrolls up in steps until a static text containing one of `texts` is in view; nil after 20 steps.
+    private func scrollUp(untilOneOf texts: [String], up: CGFloat) -> XCUIElement? {
+        for _ in 0 ..< 20 {
+            if let shown = texts.map({ text(containing: $0) }).first(where: { isVisible($0) }) { return shown }
+            transcript.scroll(byDeltaX: 0, deltaY: up * 400)
+        }
+        return nil
+    }
+
+    /// Turns the wheel with the pointer over `element` and expects the element to move with the transcript.
+    private func expectWheelScrollsTheTranscript(over element: XCUIElement, up: CGFloat, _ message: String) async throws {
+        let before = element.frame.minY
+        element.scroll(byDeltaX: 0, deltaY: up * 150)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertGreaterThan(abs(element.frame.minY - before), 5, message)
+    }
+
     // MARK: Loading
 
     /// Writes the large transcript through a first prompt, restarts the daemon (it then rebuilds the conversation from

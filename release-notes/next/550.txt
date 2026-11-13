@@ -1,0 +1,1 @@
+FIXED mac: Scrolling up or down with the pointer over a code block now scrolls the conversation. (#550)

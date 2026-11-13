@@ -116,6 +116,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     private(set) weak var tableView: TranscriptTableView?
     private weak var scrollView: NSScrollView?
+    /// A vertical wheel over a code block scrolls the transcript (#550).
+    let wheelRouter = TranscriptWheelRouter()
 
     private var hasUpdated = false
     private var lastFollowRequest = 0
@@ -196,6 +198,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         center.addObserver(self, selector: #selector(frameDidChange), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
         center.addObserver(self, selector: #selector(willStartLiveScroll), name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
         center.addObserver(self, selector: #selector(didEndLiveScroll), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        wheelRouter.scrollView = scrollView
+        wheelRouter.start()
         return scrollView
     }
 
@@ -207,6 +211,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         ]
         for name in names { center.removeObserver(self, name: name, object: nil) }
         endScrollAnimation()
+        wheelRouter.stop()
         rowState.onChange = nil
     }
 

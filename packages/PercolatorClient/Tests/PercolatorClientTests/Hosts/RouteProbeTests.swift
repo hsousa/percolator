@@ -38,6 +38,35 @@ import Testing
         #expect(RouteKind(url: try #require(URL(string: "ws:"))) == .other)
     }
 
+    // MARK: Probing before consent (#532)
+
+    /// Only addresses no stranger on the internet can answer are probed before the person taps Pair: a `*.ts.net` name
+    /// may be a public Funnel host, any other name or public address may be the link's author.
+    @Test(arguments: [
+        ("ws://10.0.0.5:7420", true),
+        ("ws://192.168.1.4:7420", true),
+        ("ws://169.254.1.1:7420", true),
+        ("ws://100.64.0.2:7420", true),
+        ("ws://127.0.0.1:7420", true),
+        ("ws://127.9.9.9:7420", true),
+        ("ws://[::1]:7420", true),
+        ("ws://[fe80::1]:7420", true),
+        ("ws://[fd7a:115c:a1e0::1]:7420", true),
+        ("ws://studio.local:7420", true),
+        ("ws://STUDIO.LOCAL:7420", true),
+        ("ws://localhost:7420", true),
+        ("ws://studio.tail1234.ts.net:7420", false),
+        ("wss://example.com", false),
+        ("ws://8.8.8.8:7420", false),
+        ("ws://[2001:db8::1]:7420", false),
+        ("ws://local:7420", false),
+        ("ws://studio.local.example.com:7420", false),
+        ("ws:", false),
+    ])
+    func probesUnaskedOnlyPrivateAddresses(_ text: String, _ expected: Bool) throws {
+        #expect(RouteKind.probesUnasked(try #require(URL(string: text))) == expected)
+    }
+
     // MARK: Endpoint
 
     @Test func theEndpointDefaultsThePortByScheme() throws {

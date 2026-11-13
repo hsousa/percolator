@@ -29,6 +29,20 @@ public enum RouteKind: Equatable, Sendable {
         }
     }
 
+    /// Whether the URL may be probed before the person confirms (#532): only addresses no stranger on the internet can
+    /// answer (private/Tailscale IP literals, loopback, `.local`/`localhost`), so a hostile link's connect never tells
+    /// its author this device's IP. By address, not `kind`: a `*.ts.net` name may be a public Funnel host.
+    public static func probesUnasked(_ url: URL) -> Bool {
+        guard let raw = url.host(), !raw.isEmpty else { return false }
+        let host = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        if let v4 = IPv4Address(host) {
+            let bytes = Array(v4.rawValue)
+            return bytes[0] == 127 || kind(v4: bytes) != .other
+        }
+        if let v6 = IPv6Address(host) { return v6.isLoopback || kind(v6: Array(v6.rawValue)) != .other }
+        return host == "localhost" || host.hasSuffix(".local")
+    }
+
     private static func kind(v4 b: [UInt8]) -> RouteKind {
         if b[0] == 100, (64...127).contains(b[1]) { return .tailscale }
         if b[0] == 10 || (b[0] == 172 && (16...31).contains(b[1])) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254) {

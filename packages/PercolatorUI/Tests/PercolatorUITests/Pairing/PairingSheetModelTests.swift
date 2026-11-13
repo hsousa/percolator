@@ -152,6 +152,56 @@ import Testing
         #expect(clock.sleeperCount == 0, "all answered: no more checks")
     }
 
+    /// Every endpoint a probe was asked to connect to (routes are probed together: order not kept).
+    final class Probed: Sendable {
+        private let hosts = Mutex<[String]>([])
+        var value: [String] { hosts.withLock { $0 } }
+        func record(_ host: String) { hosts.withLock { $0.append(host) } }
+    }
+
+    static func recordingProbe(_ probed: Probed, up: Set<String> = []) -> RouteProbe {
+        RouteProbe(clock: ManualClock()) { endpoint in
+            probed.record(endpoint.host)
+            return up.contains(endpoint.host)
+        }
+    }
+
+    /// A hostile link's own address is never connected to before the person taps Pair (#532): the connect would tell
+    /// its author this device's IP and that it runs Percolator.
+    @Test func aPublicRouteIsNeverProbedBeforePair() async throws {
+        let probed = Probed()
+        let clock = ManualClock()
+        let model = Self.model(P.hosts(P.FakeHost()), probe: Self.recordingProbe(probed), clock: clock)
+        model.scanned(try Self.text(P.link(urls: ["ws://attacker.example.com:9", "ws://studio.tail1.ts.net:7420"])))
+        await model.watchRoutes(every: .seconds(5))
+        #expect(probed.value.isEmpty)
+        #expect(model.routes.map(\.reachability) == [.notChecked, .notChecked])
+        #expect(clock.sleeperCount == 0, "nothing to check: no retries")
+    }
+
+    @Test func onlyPrivateRoutesOfAMixedLinkAreProbed() async throws {
+        let probed = Probed()
+        let probe = Self.recordingProbe(probed, up: ["127.0.0.1"])
+        let model = Self.model(P.hosts(P.FakeHost()), probe: probe)
+        model.scanned(try Self.text(P.link(urls: ["ws://8.8.8.8:7420", "ws://127.0.0.1:7420", "ws://192.168.1.4:7420"])))
+        await model.checkRoutes()
+        #expect(Set(probed.value) == ["127.0.0.1", "192.168.1.4"])
+        #expect(model.routes.map(\.reachability) == [.notChecked, .reachable, .unreachable])
+    }
+
+    /// Unchecked routes never keep the watch going: it ends once every probed route answered.
+    @Test func theWatchEndsOnceEveryProbedRouteAnswers() async throws {
+        let probed = Probed()
+        let clock = ManualClock()
+        let probe = Self.recordingProbe(probed, up: ["100.64.0.2"])
+        let model = Self.model(P.hosts(P.FakeHost()), probe: probe, clock: clock)
+        model.scanned(try Self.text(P.link(urls: ["wss://example.com", "ws://100.64.0.2:7420"])))
+        await model.watchRoutes(every: .seconds(5))
+        #expect(model.routes.map(\.reachability) == [.notChecked, .reachable])
+        #expect(probed.value == ["100.64.0.2"])
+        #expect(clock.sleeperCount == 0)
+    }
+
     // MARK: Going back
 
     /// The camera still sees the code it just read: going back must not confirm it again at once.

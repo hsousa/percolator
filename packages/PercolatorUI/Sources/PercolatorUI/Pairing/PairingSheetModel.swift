@@ -19,7 +19,8 @@ public final class PairingSheetModel: Identifiable {
     }
 
     public enum Reachability: Equatable, Sendable {
-        case checking, reachable, unreachable
+        /// `notChecked`: an address anyone could answer, never probed before Pair (`RouteKind.probesUnasked`, #532).
+        case checking, reachable, unreachable, notChecked
     }
 
     public struct Route: Equatable, Identifiable, Sendable {
@@ -166,23 +167,26 @@ public final class PairingSheetModel: Identifiable {
         scanMessage = nil
     }
 
-    /// Probes the confirmed link's routes; an answer for a link no longer shown is dropped.
+    /// Probes the confirmed link's private routes (never a `notChecked` one); an answer for a link no longer shown is
+    /// dropped.
     public func checkRoutes() async {
         guard case .confirm(let preview) = step else { return }
         let urls = routes.map(\.url)
-        let answers = await probe.reachable(urls)
+        let probed = routes.indices.filter { routes[$0].reachability != .notChecked }
+        guard !probed.isEmpty else { return }
+        let answers = await probe.reachable(probed.map { urls[$0] })
         guard case .confirm(let current) = step, current == preview, routes.map(\.url) == urls else { return }
-        for index in routes.indices {
-            routes[index].reachability = answers[index] ? .reachable : .unreachable
+        for (index, answer) in zip(probed, answers) {
+            routes[index].reachability = answer ? .reachable : .unreachable
         }
     }
 
-    /// `checkRoutes` now and then every `interval` until every route answered (the first try may race the Local Network
-    /// prompt, or the person joins the network meanwhile). Ends when cancelled (the confirm screen goes).
+    /// `checkRoutes` now and then every `interval` until every probed route answered (the first try may race the Local
+    /// Network prompt, or the person joins the network meanwhile). Ends when cancelled (the confirm screen goes).
     public func watchRoutes(every interval: Duration) async {
         while !Task.isCancelled {
             await checkRoutes()
-            guard routes.contains(where: { $0.reachability != .reachable }) else { return }
+            guard routes.contains(where: { $0.reachability == .unreachable || $0.reachability == .checking }) else { return }
             do { try await clock.sleep(for: interval) } catch { return }
         }
     }
@@ -237,7 +241,10 @@ public final class PairingSheetModel: Identifiable {
         confirmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         step = .confirm(preview)
         routes = preview.routes.map {
-            Route(url: $0, kind: RouteKind(url: $0), address: InvitationPreview.routeLabel($0), reachability: .checking)
+            Route(
+                url: $0, kind: RouteKind(url: $0), address: InvitationPreview.routeLabel($0),
+                reachability: RouteKind.probesUnasked($0) ? .checking : .notChecked
+            )
         }
     }
 }

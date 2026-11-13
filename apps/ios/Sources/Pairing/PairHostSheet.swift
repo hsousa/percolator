@@ -300,7 +300,7 @@ private struct ConfirmStep: View {
             } header: {
                 Text("Routes")
             } footer: {
-                Text("Tried in this order. Checked again until each answers.")
+                Text("Tried in this order. Local and Tailscale addresses are checked again until each answers; others only once you tap Pair.")
             }
             Section {
                 LabeledContent("Name") {
@@ -364,6 +364,9 @@ private struct RouteRow: View {
             Label("Reachable", systemImage: "checkmark.circle.fill").foregroundStyle(.statusSuccess)
         case .unreachable:
             Label("Not reachable", systemImage: "minus.circle").foregroundStyle(.secondary)
+        case .notChecked:
+            // A public address may be the link's author: tried only after Pair (#532).
+            Label("Tried on Pair", systemImage: "questionmark.circle").foregroundStyle(.secondary)
         }
     }
 }

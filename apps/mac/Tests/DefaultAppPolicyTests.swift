@@ -82,5 +82,40 @@ import Testing
         let pdf = try files.file("cv.pdf")
         #expect(await DefaultAppPolicy.check(pdf).map(TempFolder.real) == TempFolder.real(pdf))
         #expect(await DefaultAppPolicy.check(try files.file("run.py")) == nil)
+        #expect(await DefaultAppPolicy.check(pdf) { _ in "com.apple.installer" } == nil)
+    }
+
+    /// #569: a plain document whose default app runs, installs or imports it is refused.
+    @Test(arguments: DefaultAppPolicy.deniedHandlers.sorted())
+    func aDocumentWhoseDefaultAppRunsItIsRefused(_ handler: String) throws {
+        for name in ["notes.txt", "build.log", "cv.pdf"] {
+            #expect(DefaultAppPolicy.target(for: try files.file(name)) { _ in handler } == nil)
+        }
+    }
+
+    @Test func theHandlerIsAskedForTheResolvedFile() throws {
+        let pdf = try files.file("cv.pdf")
+        let link = try files.symlink("cv-link.pdf", to: pdf)
+        var asked: [String] = []
+        _ = DefaultAppPolicy.target(for: link) { asked.append(TempFolder.real($0)); return nil }
+        #expect(asked == [TempFolder.real(pdf)])
+    }
+
+    @Test(arguments: ["com.apple.Preview", "com.apple.TextEdit", nil] as [String?])
+    func anOrdinaryOrMissingDefaultAppKeepsTheDocument(_ handler: String?) throws {
+        let txt = try files.file("notes.txt")
+        #expect(DefaultAppPolicy.target(for: txt) { _ in handler }.map(TempFolder.real) == TempFolder.real(txt))
+    }
+
+    /// #569: control characters (NUL, newline, DEL…) refuse the path before anything resolves it.
+    @Test(arguments: ["a\nb.txt", "a\u{1}b.txt", "a\u{7F}b.txt", "a\tb.txt"])
+    func aPathWithAControlCharacterIsRefused(_ name: String) throws {
+        #expect(DefaultAppPolicy.target(for: try files.file(name)) { _ in nil } == nil)
+    }
+
+    /// A NUL ends the C string `realpath` reads: without the check this path would open `notes.txt`.
+    @Test func aPathWithANulIsRefused() throws {
+        let txt = try files.file("notes.txt")
+        #expect(DefaultAppPolicy.target(for: URL(filePath: TempFolder.path(txt) + "\0.command")) { _ in nil } == nil)
     }
 }

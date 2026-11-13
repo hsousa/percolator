@@ -228,7 +228,8 @@ extension PercolatorUITestCase {
         try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.hostToolsOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
-    /// A fake `claude` that records every launch's arguments, one line each, in `<home>/launches.log` and answers its prompt
+    /// A fake `claude` that records every launch's arguments, each ending in U+001E (the system prompt holds newlines), in
+    /// `<home>/launches.log` and answers its prompt
     /// with `First turn.` when started with `--session-id` and with `Resumed turn.` when started with `--resume`. Its
     /// transcript goes under `claudeConfigDirectory`. The reply line carries a `timestamp` like the real CLI's (a reply
     /// without one never got its final line, so the transcript offers no Fork on it).
@@ -244,7 +245,7 @@ extension PercolatorUITestCase {
         let script = daemon.home.appending(path: "fake-claude-resume")
         try """
         #!/bin/zsh -f
-        print -r -- "$*" >> \(daemon.home.appending(path: "launches.log").path)
+        printf '%s\\036' "$*" >> \(daemon.home.appending(path: "launches.log").path)
         IFS= read -r input || exit 0
         args=("$@")
         for i in {1..$#args}; do
@@ -299,7 +300,7 @@ extension PercolatorUITestCase {
     /// The arguments of each launch of the resume fake `claude`, oldest first.
     func resumeFakeClaudeLaunches() -> [String] {
         ((try? String(contentsOf: daemon.home.appending(path: "launches.log"), encoding: .utf8)) ?? "")
-            .split(separator: "\n").map(String.init)
+            .split(separator: "\u{1E}").map(String.init)
     }
 
     /// A fake `claude` whose first turn writes a todo list and a long answer ending in `THE-END-MARKER`, so the transcript

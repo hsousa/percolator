@@ -149,7 +149,8 @@ import PercolatorProtocol
     }
 
     /// The answer to the first send is lost on its way back (the page did get the read): the read is sent again once, on a
-    /// second connection, and that answer is the result. So the page saw it twice at most, never a third time.
+    /// second connection, and that answer is the result. So the page saw it twice at most, never a third time. The daemon
+    /// reads the original on the first connection's own task, possibly after the resend was answered (#571): wait for it.
     @Test func aLostReadIsResentOnce() async throws {
         try await Self.withSetup { s in
             let faults = BrowserToolsTests.Faults(failures: 1, forwardsFirst: true)
@@ -158,7 +159,25 @@ import PercolatorProtocol
             #expect(answer.result != nil)
             #expect(faults.connectionCount == 2)
             #expect(faults.forwardedCount == 1, "the lost send reached the daemon")
+            #expect(await Self.eventually { s.fake.requests(op: BrowserHostOp.cdp).count >= 2 }, "the original reaches the page")
             #expect(s.fake.requests(op: BrowserHostOp.cdp).count == 2, "the original and one resend, no more")
+        }
+    }
+
+    /// #571: the daemon reads the lost send only after the resend has been answered (a loaded run): the answer comes with
+    /// the page having seen the read once, the late original makes it twice, and nothing makes it a third time.
+    @Test func aLostReadReachingTheDaemonLateIsStillSeenTwiceAtMost() async throws {
+        try await Self.withSetup { s in
+            let faults = BrowserToolsTests.Faults(failures: 1, forwardsFirst: true, holdsLost: true)
+            let session = Self.faulty(s, faults: faults)
+            let answer = try await session.browserCDP(tab: s.tab, method: "Runtime.evaluate", params: Self.evaluate, resend: true)
+            #expect(answer.result != nil)
+            #expect(faults.connectionCount == 2)
+            #expect(s.fake.requests(op: BrowserHostOp.cdp).count == 1, "the resend answered before the original was read")
+            try await faults.releaseHeld()
+            #expect(await Self.eventually { s.fake.requests(op: BrowserHostOp.cdp).count >= 2 }, "the late original reaches the page")
+            #expect(s.fake.requests(op: BrowserHostOp.cdp).count == 2, "no third send")
+            #expect(faults.connectionCount == 2)
         }
     }
 

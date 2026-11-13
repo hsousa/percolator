@@ -173,16 +173,20 @@ import PercolatorProtocol
     // MARK: the resend after a lost request
 
     /// A transport that fails the next `failures` requests after the hello (first send of each connection); with
-    /// `forwardsFirst` the frame still reaches the daemon (an answer lost on the way back).
+    /// `forwardsFirst` the frame still reaches the daemon (an answer lost on the way back). `holdsLost` (with `forwardsFirst`)
+    /// keeps that frame and its connection open until `releaseHeld()`: the daemon reads it only after the resend (#571).
     final class Faults: @unchecked Sendable {
         private let lock = NSLock()
         private var remaining: Int
         let forwardsFirst: Bool
+        let holdsLost: Bool
         private var forwarded = 0
         private var connections = 0
-        init(failures: Int, forwardsFirst: Bool = false) {
+        private var held: (frame: Frame, base: FramedConnection)?
+        init(failures: Int, forwardsFirst: Bool = false, holdsLost: Bool = false) {
             remaining = failures
             self.forwardsFirst = forwardsFirst
+            self.holdsLost = holdsLost
         }
         var forwardedCount: Int { lock.withLock { forwarded } }
         var connectionCount: Int { lock.withLock { connections } }
@@ -194,6 +198,18 @@ import PercolatorProtocol
                 if forwardsFirst { forwarded += 1 }
                 return true
             }
+        }
+        func hold(_ frame: Frame, on base: FramedConnection) { lock.withLock { held = (frame, base) } }
+        /// The client's cancel of a connection whose lost frame is held waits for `releaseHeld()`.
+        func isHolding(_ base: FramedConnection) -> Bool { lock.withLock { held?.base === base } }
+        /// Sends the held frame to the daemon, then ends its connection.
+        func releaseHeld() async throws {
+            guard let (frame, base) = lock.withLock({ () -> (Frame, FramedConnection)? in
+                defer { held = nil }
+                return held
+            }) else { return }
+            try await base.send(frame)
+            base.cancel()
         }
     }
 
@@ -209,10 +225,12 @@ import PercolatorProtocol
         struct Lost: Error {}
         var frames: AsyncThrowingStream<Frame, any Error> { base.frames }
         func start() async throws { try await base.start() }
-        func cancel() { base.cancel() }
+        func cancel() { if !faults.isHolding(base) { base.cancel() } }
         func send(_ frame: Frame) async throws {
             if sends.next() > 1, faults.shouldFail() {
-                if faults.forwardsFirst { try await base.send(frame) }
+                if faults.forwardsFirst {
+                    if faults.holdsLost { faults.hold(frame, on: base) } else { try await base.send(frame) }
+                }
                 throw Lost()
             }
             try await base.send(frame)

@@ -2,11 +2,13 @@
 
 Thin shell (ADR 0002): platform-free logic lives in Client/UI with package tests (`HostScope`, notifications, `ErrorMessage` & co: `packages/PercolatorUI/AGENTS.md`; `PendingRoutes`, `AppURLRoute`: Client); here only AppKit, `UNUserNotificationCenter`, `AppModel` wiring.
 
-XcodeGen: edit `project.yml`, never generated `Percolator.xcodeproj`/`Info.plist`. New source/test file → `xcodegen generate` (missing file = its tests silently not run). Dirs: `Sources` (`App`,`Browser`,`Daemon`,`Settings`,`Shell`,`Simulator`), `MenuBar` (target `PercolatorMenuBar`), `Shared` (in both app and helper), `UITests` (`UITests/AGENTS.md`). Daemon counterparts: `packages/PercolatorCore/Sources/PercolatorCore/{Remote,MenuBar,Notifications,Simulators}/AGENTS.md`; PercolatorUI components: `packages/PercolatorUI/AGENTS.md`; `helpers/browser-host/AGENTS.md`.
+Dirs: `Sources` (`App`,`Browser`,`Daemon`,`Settings`,`Shell`,`Simulator`), `MenuBar` (target `PercolatorMenuBar`), `Shared` (in both app and helper), `UITests` (`UITests/AGENTS.md`). Daemon counterparts: `packages/PercolatorCore/Sources/PercolatorCore/{Remote,MenuBar,Notifications,Simulators}/AGENTS.md`; PercolatorUI components: `packages/PercolatorUI/AGENTS.md`; `helpers/browser-host/AGENTS.md`.
+
+`Percolator.xcodeproj` (ADR 0011): synced folders (new files need no edit), settings in commented `Config/*.xcconfig`. Read `docs/internals/mac-app.md` Project before editing project, xcconfigs or phases.
 
 ## Configurations (never share state)
 - Debug: "Percolator Dev", `com.butitworks.percolator.debug`, LaunchAgent `...daemon.debug`, URL scheme `percolator-dev`, menu bar helper `Percolator Dev Menu.app` (`...debug.menubar`). Release: "Percolator", `com.butitworks.percolator`, scheme `percolator`, `Percolator Menu.app` (`...menubar`). Homes: root AGENTS.md. Scheme = `PERCOLATOR_URL_SCHEME`.
-- `Contents/Helpers`: daemon + helpers built by `Scripts/embed-daemon.sh` (matching SwiftPM mode), menu bar app by `embed-menu-bar.sh`, `Percolator Browser Host.app` (#322) by `embed-browser-host.sh` (Debug: ad hoc, absent with warning if CEF can't be fetched; Release: signed, missing CEF fails). That phase declares the host executable as `outputFiles` (else incremental builds skip the app's CodeSign).
+- `Contents/Helpers`: daemon + helpers built by `Scripts/embed-daemon.sh` (matching SwiftPM mode), menu bar app by `embed-menu-bar.sh`, `Percolator Browser Host.app` (#322) by `embed-browser-host.sh` (Debug: ad hoc, absent with warning if CEF can't be fetched; Release: signed, missing CEF fails).
 - Debug runs from DerivedData (never installed); app registers its own LaunchAgent. Release install: copy to /Applications. Protocol mismatch → app replaces old daemon itself only when nothing runs in it (`DaemonReplacePolicy`), else banner `replace-daemon-button`. Hosted unit-test run (`LaunchOptions.isUnitTesting`) never registers/connects.
 
 ## Launch / state

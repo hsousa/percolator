@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorClient
 import Testing
-@testable import PercolatorIOS
+@testable import PercolatorCompanion
 
 /// UI-test launch arguments (#431): only under `-UITesting`, and the throwaway storage they select.
 @Suite(.timeLimit(.minutes(1))) struct LaunchOptionsTests {

@@ -4,7 +4,7 @@ import PercolatorProtocol
 import UniformTypeIdentifiers
 
 extension UTType {
-    /// A dragged tab (#265); exported by the app (`project.yml` `UTExportedTypeDeclarations`), conforms to `public.data`.
+    /// A dragged tab (#265); exported by the app (`Info.plist` `UTExportedTypeDeclarations`), conforms to `public.data`.
     static let percolatorSurface = UTType(exportedAs: "com.butitworks.percolator.surface", conformingTo: .data)
 }
 

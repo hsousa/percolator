@@ -2,7 +2,7 @@ import XCTest
 
 /// Pairing from a scanned code (#433), against a Mac-side fixture daemon: the Debug stand-in scanner (the simulator has
 /// no camera) feeds the same path as the camera, then Confirm → Pair over the real WebSocket + Noise invited handshake.
-final class PairingUITests: PercolatorIOSUITestCase {
+final class PairingUITests: PercolatorCompanionUITestCase {
     private func launch(scanning link: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-UITesting", "-PercolatorScanLink", link]

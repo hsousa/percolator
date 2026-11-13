@@ -45,7 +45,7 @@ import Testing
     /// menu bar helper (#110). iOS: the app in both configurations (`PRODUCT_MODULE_NAME`, #430).
     static let appModuleNames: [String: Set<String>] = [
         "mac": ["Percolator", "Percolator_Dev", "Percolator_Menu", "Percolator_Dev_Menu"],
-        "ios": ["PercolatorIOS"],
+        "ios": ["PercolatorCompanion"],
     ]
     static let apps = ["ios", "mac"]
 
@@ -330,15 +330,16 @@ import Testing
         }
     }
 
-    /// Every Swift file under `apps/<app>` (sources, tests, UI tests, extensions). An app with a `project.yml` must have
-    /// Swift files (else the walk passes silently); one without (iOS before #430) must have none.
+    /// Every Swift file under `apps/<app>` (sources, tests, UI tests, extensions). An app with an Xcode project must have
+    /// Swift files (else the walk passes silently); one without must have none. The project's package references are
+    /// checked by `tools/ProjectFormatCheck` (ADR 0011).
     @Test(arguments: LayeringGuardTests.apps)
     func appSourcesAndTestsNeverImportCore(app: String) throws {
         let dir = Self.repo.appending(path: "apps/\(app)")
         #expect(FileManager.default.fileExists(atPath: dir.path), "apps/\(app) is missing")
-        let hasProject = FileManager.default.fileExists(atPath: dir.appending(path: "project.yml").path)
+        let hasProject = Self.hasXcodeProject(in: dir)
         let files = Self.swiftFiles(under: dir)
-        #expect(hasProject ? !files.isEmpty : files.isEmpty, "apps/\(app): project.yml \(hasProject), \(files.count) Swift files")
+        #expect(hasProject ? !files.isEmpty : files.isEmpty, "apps/\(app): Xcode project \(hasProject), \(files.count) Swift files")
         for file in files {
             let extra = Self.disallowedAppImports(in: try String(contentsOf: file, encoding: .utf8), app: app)
             #expect(extra.isEmpty, "\(file.lastPathComponent) imports \(extra.sorted())")
@@ -367,37 +368,17 @@ import Testing
         #expect(Self.disallowedAppImports(in: source, app: "mac") == ["PercolatorCore"])
     }
 
-    static func projectPackages(in manifest: String) -> Set<String> {
-        var found: Set<String> = []
-        for line in manifest.split(separator: "\n") where line.contains("path: ../../packages/") {
-            if let range = line.range(of: "packages/") {
-                found.insert(String(line[range.upperBound...].prefix { $0.isLetter || $0.isNumber }))
-            }
+    /// A checked-in `<Name>.xcodeproj/project.xcproj` (ADR 0011) directly in `dir`.
+    static func hasXcodeProject(in dir: URL) -> Bool {
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return entries.contains { name in
+            name.hasSuffix(".xcodeproj")
+                && FileManager.default.fileExists(atPath: dir.appending(path: "\(name)/project.xcproj").path)
         }
-        return found
     }
 
-    /// The Mac project must exist; iOS's is checked once its scaffold (#430) adds it (the walk above ties its Swift
-    /// files to it).
-    @Test(arguments: LayeringGuardTests.apps)
-    func appProjectDependsOnlyOnAllowedPackages(app: String) throws {
-        let manifest = Self.repo.appending(path: "apps/\(app)/project.yml")
-        let exists = FileManager.default.fileExists(atPath: manifest.path)
-        #expect(exists || app != "mac", "apps/\(app)/project.yml is missing")
-        guard exists else { return }
-        let found = Self.projectPackages(in: try String(contentsOf: manifest, encoding: .utf8))
-        #expect(found.subtracting(Self.allowedAppImports).isEmpty, "apps/\(app)/project.yml references \(found.sorted())")
-    }
-
-    @Test func projectParserCatchesCoreAndSlots() {
-        let manifest = """
-            PercolatorUI:
-              path: ../../packages/PercolatorUI
-            PercolatorCore:
-              path: ../../packages/PercolatorCore
-            PercolatorSlots:
-              path: ../../packages/PercolatorSlots
-        """
-        #expect(Self.projectPackages(in: manifest).subtracting(Self.allowedAppImports) == ["PercolatorCore", "PercolatorSlots"])
+    /// The Mac app always has a project, so the import walk above can never pass vacuously for it.
+    @Test func macAppHasACheckedInProject() {
+        #expect(Self.hasXcodeProject(in: Self.repo.appending(path: "apps/mac")))
     }
 }

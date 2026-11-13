@@ -2,7 +2,7 @@ import XCTest
 
 /// The harness end to end (#431): the app launches, pairs with a Mac-side fixture daemon from its invitation, and the
 /// sessions list shows that host's sessions under its name and status.
-final class LaunchPairUITests: PercolatorIOSUITestCase {
+final class LaunchPairUITests: PercolatorCompanionUITestCase {
     func testUnpairedLaunchOffersPairing() throws {
         let app = launchApp(pairedWith: nil)
         XCTAssertTrue(app.descendants(matching: .any)["sessions.empty"].waitForExistence(timeout: 10))

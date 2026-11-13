@@ -53,7 +53,6 @@ echo "xcodebuild-cwd $PWD" >> "$STUB_LOG"
 [[ -n "${STUB_XCODEBUILD_FAIL_SCHEME:-}" && " $* " == *" -scheme $STUB_XCODEBUILD_FAIL_SCHEME "* ]] && exit 65
 exit "${STUB_XCODEBUILD_RC:-0}"
 STUB
-printf '#!/usr/bin/env bash\necho "xcodegen $*" >> "$STUB_LOG"\n' > "$work/bin/xcodegen"
 # Stands in for scripts/browser-host/test.sh (PERCOLATOR_BROWSER_HOST_TEST); exits STUB_HOST_RC.
 printf '#!/usr/bin/env bash\necho "browser-host-test $*" >> "$STUB_LOG"\nexit "${STUB_HOST_RC:-0}"\n' > "$work/bin/browser-host-test"
 # tart for the VM --ui lane (scripts/test-vm.sh): image present, boots at once, the guest run passes one test.
@@ -132,6 +131,11 @@ for pkg in PercolatorSlots PercolatorCore; do
   check "package lane queues $pkg (weight $weight, label 'test $pkg', no iOS build)" $?
   ! logged "-scheme $pkg "; check "$pkg: no iOS build" $?
 done
+# ADR 0011: the app projects' guard is a tooling package under tools/, queued like the others and before BrowserHost.
+logged "^xcslot run --weight 1 --label test ProjectFormatCheck -- $lane $root/tools/ProjectFormatCheck\$" &&
+  logged "^swift test --package-path $root/tools/ProjectFormatCheck\$"
+check "package lane queues tools/ProjectFormatCheck (weight 1, label 'test ProjectFormatCheck', no iOS build)" $?
+! logged "-scheme ProjectFormatCheck "; check "ProjectFormatCheck: no iOS build" $?
 # #462: each package run gets its own /tmp/pt-XXXXXX temp root, reaped (removed) once the run ends.
 roots=$(grep '^swift-root ' "$work/log" | cut -d' ' -f2 | sort -u)
 [[ $(echo "$roots" | grep -c '^/tmp/pt-[A-Za-z0-9]\{6\}$') -eq $(grep -c '^swift test ' "$work/log") ]]
@@ -156,12 +160,12 @@ done
 logged "^xcslot run --weight 1 --label test BrowserHost -- $work/bin/browser-host-test\$" && logged '^browser-host-test $'
 check "all packages: the browser host tests queue too (weight 1, label 'test BrowserHost')" $?
 in_order() { [[ $(grep -n -m1 -e "$1" "$work/log" | cut -d: -f1) -lt $(grep -n -m1 -e "$2" "$work/log" | cut -d: -f1) ]]; }
-in_order 'label test PercolatorUI' 'label test BrowserHost'; check "all packages: the browser host tests run last" $?
+in_order 'label test ProjectFormatCheck' 'label test BrowserHost'; check "all packages: the browser host tests run last" $?
 
 run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorClient "$test_sh"
 check "a failing iOS build makes the run exit 1" $((status == 1 ? 0 : 1))
 grep -q 'PercolatorClient does not build for iOS (xcodebuild exit 65)' "$work/out"; check "a failing iOS build names the package" $?
-[[ $(grep -c '^swift ' "$work/log") == 5 ]] && logged "$(ios_build PercolatorUI)"; check "a failing iOS build does not stop the others" $?
+[[ $(grep -c '^swift ' "$work/log") == 6 ]] && logged "$(ios_build PercolatorUI)"; check "a failing iOS build does not stop the others" $?
 run env STUB_FAIL_PKG=PercolatorUI "$test_sh" PercolatorUI
 check "failing tests with a passing iOS build exit 1" $((status == 1 ? 0 : 1))
 logged "$(ios_build PercolatorUI)"; check "failing tests still run the iOS build" $?
@@ -189,7 +193,7 @@ run env "$test_sh" PercolatorUI --filter Composer
 
 run env STUB_HOST_RC=1 "$test_sh"
 check "failing browser host tests make the run exit 1" $((status == 1 ? 0 : 1))
-[[ $(grep -c '^swift ' "$work/log") == 5 ]]; check "failing browser host tests still run every package" $?
+[[ $(grep -c '^swift ' "$work/log") == 6 ]]; check "failing browser host tests still run every package" $?
 
 run env "$test_sh" BrowserHost
 check "BrowserHost: exits 0" $((status == 0 ? 0 : 1))
@@ -222,7 +226,7 @@ check "--enable-code-coverage is refused for all packages too" $((status == 2 ? 
 
 run env STUB_FAIL_PKG=PercolatorCore "$test_sh"
 check "a failing package makes the run exit 1" $((status == 1 ? 0 : 1))
-[[ $(grep -c '^swift ' "$work/log") == 5 ]]; check "a failing package does not stop the others" $?
+[[ $(grep -c '^swift ' "$work/log") == 6 ]]; check "a failing package does not stop the others" $?
 
 run env FAKE_RC75_LABEL="test PercolatorSlots" "$test_sh"
 check "queue full (75) exits 75" $((status == 75 ? 0 : 1))
@@ -240,11 +244,11 @@ logged '^xcslot run --weight 2 --label test --ui -- xcodebuild test'; check "loc
 
 # Run cap per lane: PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN > lane default > unset (xcslot's own).
 run env "$test_sh"
-[[ $(grep -c '^limit .* unset$' "$work/log") == 6 ]]; check "caps unset: no XCSLOT_MAX_RUN for any lane" $?
+[[ $(grep -c '^limit .* unset$' "$work/log") == 7 ]]; check "caps unset: no XCSLOT_MAX_RUN for any lane" $?
 run env XCSLOT_MAX_RUN=7m "$test_sh" PercolatorCore
 logged '^limit test PercolatorCore 7m$'; check "caps unset: an inherited XCSLOT_MAX_RUN passes through" $?
 run env PERCOLATOR_TEST_MAX_RUN=20m "$test_sh"
-[[ $(grep -c '^limit .* 20m$' "$work/log") == 6 ]]; check "global cap applies to every package and the browser host" $?
+[[ $(grep -c '^limit .* 20m$' "$work/log") == 7 ]]; check "global cap applies to every package and the browser host" $?
 run env PERCOLATOR_TEST_MAX_RUN=20m PERCOLATOR_TEST_MAX_RUN_PERCOLATORCORE=90m PERCOLATOR_TEST_MAX_RUN_BROWSERHOST=2h "$test_sh"
 logged '^limit test PercolatorCore 90m$' && logged '^limit test PercolatorSlots 20m$' && logged '^limit test BrowserHost 2h$'
 check "per-package cap wins over the global one, others keep the global" $?
@@ -347,10 +351,10 @@ grep -qx 'test.sh: tests started, not finished: (stuck)' "$work/out"; check "124
 # --ios: hosted unit tests on this worktree's simulator, by UDID (ios-simulator.sh; PERCOLATOR_IOS_SIMULATOR skips it).
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
 check "--ios: exits 0" $((status == 0 ? 0 : 1))
-logged "^xcslot run --weight 1 --label test --ios -- xcodebuild test -project $root/apps/ios/PercolatorIOS.xcodeproj -scheme PercolatorIOS -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorIOSTests\$"
-check "--ios: weight 1, label 'test --ios', the simulator by UDID, PercolatorIOSTests only" $?
-run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios -only-testing:PercolatorIOSTests/AppFlavorTests -quiet
-logged ' -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorIOSTests/AppFlavorTests -quiet$'
+logged "^xcslot run --weight 1 --label test --ios -- xcodebuild test -project $root/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorCompanionTests\$"
+check "--ios: weight 1, label 'test --ios', the simulator by UDID, PercolatorCompanionTests only" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios -only-testing:PercolatorCompanionTests/AppFlavorTests -quiet
+logged ' -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorCompanionTests/AppFlavorTests -quiet$'
 check "--ios: a caller's -only-testing replaces the default scope; extra args reach xcodebuild" $?
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios -configuration Release
 check "--ios: Release refused (exit 2)" $((status == 2 ? 0 : 1))
@@ -397,8 +401,8 @@ run env "${sim[@]}" PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
 ui_ios=(PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_UI_HARNESS_BIN="$work/hbin")
 run env "${ui_ios[@]}" "$test_sh" --ui-ios
 check "--ui-ios: exits 0" $((status == 0 ? 0 : 1))
-logged "^xcslot run --weight 2 --label test --ui-ios -- xcodebuild test -project $root/apps/ios/PercolatorIOS.xcodeproj -scheme PercolatorIOS -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorIOSUITests\$"
-check "--ui-ios: weight 2, label 'test --ui-ios', the simulator by UDID, PercolatorIOSUITests only" $?
+logged "^xcslot run --weight 2 --label test --ui-ios -- xcodebuild test -project $root/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorCompanionUITests\$"
+check "--ui-ios: weight 2, label 'test --ui-ios', the simulator by UDID, PercolatorCompanionUITests only" $?
 harness_root=$(sed -n 's|^harness --daemon [^ ]* --port-file [^ ]* --home-root \(/tmp/pt-[A-Za-z0-9]\{6\}\)$|\1|p' "$work/log")
 logged "^harness --daemon $work/hbin/percolatord --port-file $harness_root/harness.port --home-root $harness_root\$"
 check "--ui-ios: the harness runs the built percolatord under a run temp root" $?
@@ -440,10 +444,10 @@ grep -q -- '--mac runs only in Debug' "$work/out"; check "--mac: Release refusal
 run env "$build_sh"
 logged '^xcslot run --weight 1 --label build -- xcodebuild build'; check "build.sh: weight 1, label 'build'" $?
 run env "$build_sh" --ios
-logged "^xcslot run --weight 1 --label build --ios -- xcodebuild build -project $root/apps/ios/PercolatorIOS.xcodeproj -scheme PercolatorIOS -configuration Debug -destination generic/platform=iOS Simulator -skipPackagePluginValidation\$"
+logged "^xcslot run --weight 1 --label build --ios -- xcodebuild build -project $root/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -configuration Debug -destination generic/platform=iOS Simulator -skipPackagePluginValidation\$"
 check "build.sh --ios: the iOS app for the generic simulator (label 'build --ios')" $?
 run env "$build_sh" --ios --release -quiet
-logged ' -scheme PercolatorIOS -configuration Release -destination generic/platform=iOS Simulator -skipPackagePluginValidation -quiet$'
+logged ' -scheme PercolatorCompanion -configuration Release -destination generic/platform=iOS Simulator -skipPackagePluginValidation -quiet$'
 check "build.sh --ios --release: Release, extra args pass through" $?
 
 run env STUB_XCODEBUILD_RC=9 "$build_sh"

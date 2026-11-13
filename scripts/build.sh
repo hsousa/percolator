@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generate the Xcode project and build the Mac app (or, with --ios, the iOS app for the simulator).
+# Build the Mac app (or, with --ios, the iOS app for the simulator).
 #
 # Usage:
 #   scripts/build.sh              Debug ("Percolator Dev")
@@ -22,16 +22,14 @@ for arg in "$@"; do
   esac
 done
 if ((ios)); then
-  (cd "$root/apps/ios" && xcodegen generate --spec project.yml --quiet)
   exec "$root/scripts/xcslot" run --weight 1 --label "build --ios" -- xcodebuild build \
-    -project "$root/apps/ios/PercolatorIOS.xcodeproj" \
-    -scheme PercolatorIOS \
+    -project "$root/apps/ios/PercolatorCompanion.xcodeproj" \
+    -scheme PercolatorCompanion \
     -configuration "$configuration" \
     -destination 'generic/platform=iOS Simulator' \
     -skipPackagePluginValidation \
     ${args[@]+"${args[@]}"}
 fi
-(cd "$root/apps/mac" && xcodegen generate --spec project.yml --quiet)
 exec "$root/scripts/xcslot" run --weight 1 --label "build" -- xcodebuild build \
   -project "$root/apps/mac/Percolator.xcodeproj" \
   -scheme Percolator \

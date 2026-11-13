@@ -3,7 +3,7 @@
 #
 # Usage:
 #   scripts/test.sh                              all packages, then the browser host's C++ tests (not with extra args)
-#   scripts/test.sh PercolatorCore                   one package
+#   scripts/test.sh PercolatorCore                   one package (packages/<name>, else tools/<name>: ProjectFormatCheck)
 #   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test` (and skip the iOS build below)
 # Each package queues with weight 1, except a whole PercolatorCore run (no --filter/--skip): weight 2.
 #
@@ -12,9 +12,9 @@
 #   scripts/test.sh BrowserHost                  only the browser host's C++ tests (scripts/browser-host/test.sh);
 #                                                `--host` is the same. Queued like a package (weight 1).
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
-#   scripts/test.sh --ios                        iOS app unit tests (PercolatorIOSTests) on this worktree's own simulator
+#   scripts/test.sh --ios                        iOS app unit tests (PercolatorCompanionTests) on this worktree's own simulator
 #                                                (scripts/ios-simulator.sh); extra args go to xcodebuild; Debug only
-#   scripts/test.sh --ui-ios                     iOS app UI tests (PercolatorIOSUITests) on that simulator, weight 2: builds
+#   scripts/test.sh --ui-ios                     iOS app UI tests (PercolatorCompanionUITests) on that simulator, weight 2: builds
 #                                                percolatord + percolator-ui-harness, runs the harness under a temp root
 #                                                (TEST_RUNNER_PERCOLATOR_UI_HARNESS = its port, ..._TOKEN = its
 #                                                bearer token), stops it after. Takes no
@@ -122,12 +122,11 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
   refuse_release "$@"
   if [[ "$lane_flag" == --ios ]]; then
     limit_for IOS
-    only=PercolatorIOSTests weight=1
+    only=PercolatorCompanionTests weight=1
   else
     limit_for UI_IOS
-    only=PercolatorIOSUITests weight=2
+    only=PercolatorCompanionUITests weight=2
   fi
-  (cd "$root/apps/ios" && xcodegen generate --spec project.yml --quiet)
   # This worktree's own simulator (scripts/ios-simulator.sh), by UDID: a name can resolve to another runtime's device.
   udid=$("$root/scripts/ios-simulator.sh") || { echo "test.sh: no iOS simulator for this worktree" >&2; exit 1; }
   xcrun=${PERCOLATOR_XCRUN:-xcrun}
@@ -184,8 +183,8 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
   done
   rc=0
   env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $lane_flag" -- xcodebuild test \
-    -project "$root/apps/ios/PercolatorIOS.xcodeproj" \
-    -scheme PercolatorIOS \
+    -project "$root/apps/ios/PercolatorCompanion.xcodeproj" \
+    -scheme PercolatorCompanion \
     -destination "platform=iOS Simulator,id=$udid" \
     -skipPackagePluginValidation \
     ${scope[@]+"${scope[@]}"} \
@@ -234,7 +233,6 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     lane_flag=--mac
     refuse_release "$@"
   fi
-  (cd "$root/apps/mac" && xcodegen generate --spec project.yml --quiet)
   only=PercolatorMacTests
   [[ "$mode" == "--ui" ]] && only=PercolatorMacUITests
   # xcodebuild unions every -only-testing, so the default target only applies when the caller scoped nothing.
@@ -279,7 +277,7 @@ if [[ $# -gt 0 && ( "$1" == "BrowserHost" || "$1" == "--host" ) ]]; then
   run_browser_host
   exit $?
 fi
-packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI)
+packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI ProjectFormatCheck)
 # Shared with the iOS app (ADR 0002): each lane also builds the package for iOS.
 ios_packages=(PercolatorProtocol PercolatorClient PercolatorUI)
 host_tests=1
@@ -304,7 +302,9 @@ for package in "${packages[@]}"; do limit_for "$package"; done
 # 124 (a lane hung and was killed) wins over 1 (failures) in the final status.
 status=0
 for package in "${packages[@]}"; do
+  # Tooling packages (ADR 0011: ProjectFormatCheck, the app projects' guard) live under tools/.
   dir="$root/packages/$package"
+  [[ -d "$dir" ]] || dir="$root/tools/$package"
   [[ -d "$dir" ]] || continue
   echo "== $package"
   # One slot per package, so other jobs can interleave between packages.

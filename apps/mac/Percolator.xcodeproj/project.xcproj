@@ -1,0 +1,264 @@
+{
+  "default-configuration": "Debug",
+  "configurations": [
+    { "name": "Debug", "file": "Config/Project.xcconfig" },
+    { "name": "Release", "file": "Config/Project.xcconfig" },
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+    ],
+  },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/sparkle-project/Sparkle",
+      "version": {
+        "up-to-next-major-version": "2.10.0",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/SimplyDanny/SwiftLintPlugins",
+      "version": {
+        "up-to-next-major-version": "0.63.2",
+      },
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorClient",
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorProtocol",
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorUI",
+    },
+  ],
+  "files": [
+    {
+      "kind": "group",
+      "path": "Config",
+      "children": [
+        { "path": "Percolator.xcconfig" },
+        { "path": "PercolatorMacTests.xcconfig" },
+        { "path": "PercolatorMacUITests.xcconfig" },
+        { "path": "PercolatorMenuBar.xcconfig" },
+        { "path": "Project.xcconfig" },
+      ],
+    },
+    { "kind": "folder", "path": "MenuBar", "target-membership": [ "PercolatorMenuBar" ] },
+    {
+      "kind": "group",
+      "name": "Packages",
+      "children": [
+        { "path": "<PROJECT>/../../packages/PercolatorClient" },
+        { "path": "<PROJECT>/../../packages/PercolatorProtocol" },
+        { "path": "<PROJECT>/../../packages/PercolatorUI" },
+      ],
+    }, {
+      "kind": "group",
+      "path": "../../resources",
+      "children": [
+        { "path": "Percolator-dev.icon", "target-membership": [ "Percolator/resources" ] },
+        { "path": "Percolator.icon", "target-membership": [ "Percolator/resources" ] },
+      ],
+    },
+    { "kind": "folder", "path": "Shared", "target-membership": [ "Percolator", "PercolatorMenuBar" ] },
+    { "kind": "folder", "path": "Sources", "target-membership": [ "Percolator" ] },
+    {
+      "kind": "folder",
+      "path": "Tests",
+      "target-membership": [
+        "PercolatorMacTests",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PercolatorMacTests",
+          "exclusions": [
+            ".swiftlint.yml",
+          ],
+        },
+      ],
+    }, {
+      "kind": "folder",
+      "path": "UITests",
+      "target-membership": [
+        "PercolatorMacUITests",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PercolatorMacUITests",
+          "exclusions": [
+            ".swiftlint.yml",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "PercolatorMacUITests.entitlements",
+          ],
+        },
+      ],
+    }, {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        { "path": "<PRODUCTS>/Percolator Dev.app", "id": "C01E8EC2F7C1C9102241ABF5", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/PercolatorMacTests.xctest", "id": "8CE5A31F8B7F1D5412E93C78", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/PercolatorMacUITests.xctest", "id": "39DBAFD4D7AC2022E470EC75", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/Percolator Dev Menu.app", "id": "16F86B51A859869E33E87F8B", "type": "wrapper.application", "index": false },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "Percolator",
+      "id": "1B0D00B623B7182027E8F515",
+      "product": "Products/Percolator Dev.app",
+      "product-type": "application",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/Percolator.xcconfig" },
+        { "name": "Release", "file": "Config/Percolator.xcconfig" },
+      ],
+      "dependencies": [
+        "PercolatorMenuBar",
+        { "kind": "package", "package": "SwiftLintPlugins", "product-name": "SwiftLintBuildToolPlugin", "product-type": "build-tool-plugin" },
+      ],
+      "build-phases": [
+        {
+          "kind": "script",
+          "name": "Build and embed percolatord, percolator-pty-helper, percolator-mcp and percolator-sim-worker",
+          "log-environment-variables": true,
+          "run-on-every-build": true,
+          "shell": "/bin/sh",
+          "script": "\"$SRCROOT/Scripts/embed-daemon.sh\"",
+        },
+        "compile-sources",
+        "resources",
+        "frameworks",
+        {
+          "kind": "script",
+          "name": "Embed the menu bar helper",
+          "log-environment-variables": true,
+          "run-on-every-build": true,
+          "shell": "/bin/sh",
+          "script": "\"$SRCROOT/Scripts/embed-menu-bar.sh\"",
+        }, {
+          "kind": "script",
+          "name": "Build and embed the browser host",
+          "log-environment-variables": true,
+          "output-paths": [
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/Percolator Browser Host.app/Contents/MacOS/Percolator Browser Host",
+          ],
+          "run-on-every-build": true,
+          "shell": "/bin/sh",
+          "script": "\"$SRCROOT/Scripts/embed-browser-host.sh\"",
+        },
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorUI",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "Sparkle",
+          "product-name": "Sparkle",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+    }, {
+      "name": "PercolatorMenuBar",
+      "id": "825C6184BBF7699D445A6F28",
+      "product": "Products/Percolator Dev Menu.app",
+      "product-type": "application",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorMenuBar.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorMenuBar.xcconfig" },
+      ],
+      "dependencies": [
+        { "kind": "package", "package": "SwiftLintPlugins", "product-name": "SwiftLintBuildToolPlugin", "product-type": "build-tool-plugin" },
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorUI",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+    }, {
+      "name": "PercolatorMacTests",
+      "id": "C5617AD79B9561441EF0D635",
+      "product": "Products/PercolatorMacTests.xctest",
+      "product-type": "bundle.unit-test",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorMacTests.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorMacTests.xcconfig" },
+      ],
+      "dependencies": [
+        "Percolator",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+    }, {
+      "name": "PercolatorMacUITests",
+      "id": "7CCC904A0E131D4004816524",
+      "product": "Products/PercolatorMacUITests.xctest",
+      "product-type": "bundle.ui-testing",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "test-host-target": "Percolator",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorMacUITests.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorMacUITests.xcconfig" },
+      ],
+      "dependencies": [
+        "Percolator",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+    },
+  ],
+  "last-upgrade": "27.0",
+}

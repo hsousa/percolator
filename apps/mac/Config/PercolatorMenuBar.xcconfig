@@ -1,0 +1,24 @@
+// Target PercolatorMenuBar: the menu bar helper (#110). percolatord runs it (`--menu-bar`), embedded at
+// Contents/Helpers/<name>.app by the app's embed-menu-bar.sh phase.
+
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_LSUIElement = YES
+INFOPLIST_KEY_NSHumanReadableCopyright =
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
+COMBINE_HIDPI_IMAGES = YES
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+LM_SKIP_METADATA_EXTRACTION = YES
+SKIP_INSTALL = YES
+ENABLE_HARDENED_RUNTIME = NO
+// Notarization requires it, like the main app's.
+ENABLE_HARDENED_RUNTIME[config=Release] = YES
+// Like the main app's (#542).
+CODE_SIGN_ENTITLEMENTS[config=Release] = Release.entitlements
+
+// Must match PERCOLATOR_MENU_BAR_NAME in Percolator.xcconfig.
+PRODUCT_NAME[config=Debug] = Percolator Dev Menu
+PRODUCT_NAME[config=Release] = Percolator Menu
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.butitworks.percolator.debug.menubar
+PRODUCT_BUNDLE_IDENTIFIER[config=Release] = com.butitworks.percolator.menubar
+INFOPLIST_KEY_CFBundleDisplayName[config=Debug] = Percolator Dev Menu
+INFOPLIST_KEY_CFBundleDisplayName[config=Release] = Percolator Menu

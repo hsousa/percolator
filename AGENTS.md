@@ -10,7 +10,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 
 - Audience = agents only. Max density: facts, ids, invariants, numbers, rationale only when it prevents a wrong change. No prose padding, decoration, intros, recaps, tutorials, history narration.
 - Root holds only cross-cutting rules + the index (loaded every turn). Area notes go in the AGENTS.md of the dir that owns the code; create one if absent.
-- Nested AGENTS.md load only via a sibling `CLAUDE.md` containing exactly `@AGENTS.md` (no content in CLAUDE.md). Create the stub with each new AGENTS.md; inside a SwiftPM target's sources also list both in its `exclude:`, inside an XcodeGen source path in its `excludes`.
+- Nested AGENTS.md load only via a sibling `CLAUDE.md` containing exactly `@AGENTS.md` (no content in CLAUDE.md). Create the stub with each new AGENTS.md; inside a SwiftPM target's sources also list both in its `exclude:`, in an app folder's `membership-exceptions`.
 - Two tiers (#498): AGENTS.md (auto-loaded) = invariants, ids, limits, "a new X needs: …" checklists: what prevents a wrong change on EVERY visit to the dir. How-it-works (sequences, state machines, private-API paths, exact numbers) = `docs/internals/<area>.md`, never auto-loaded, linked from the area AGENTS.md by a "Read … before changing <triggers>" line; read it when your change hits a trigger. Delete what code, types or tests already say.
 - Budget (`AgentsDocSizeGuardTests`): root ≤ 12 KB, each AGENTS.md ≤ 20 KB, root + ancestors + file ≤ 32 KB (what loads together). No total cap: areas load independently. Over budget = move how-it-works to internals or cut, never raise a limit. Internals unbudgeted.
 - Update the owning file (AGENTS.md or internals) in the same change that alters the documented behavior. Delete notes made false; don't append contradictions.
@@ -55,6 +55,7 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release, d
 - `PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession` (+`TasksModel`, shared per agent via `AgentSessionRegistry`). Deps: Protocol only. Core and Client never depend on each other (Core tests may use Client).
 - `PercolatorUI`: tokens + components both apps use; each AppKit host has a UIKit twin or is macOS-only. Deps: Client. Third-party (swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) only here (Sparkle: Mac app only).
 - `apps/mac` (app, menu bar helper, `Shared`), `apps/ios`: Deps Protocol, Client, UI; never Core/Slots. Platform-free app logic lives in Client/UI; apps are thin shells.
+- `tools/ProjectFormatCheck` (ADR 0011): app project guard; sole third-party dep outside UI.
 
 ## Rules
 

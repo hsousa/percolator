@@ -1,9 +1,9 @@
 import Foundation
 import PercolatorClient
 import Testing
-@testable import PercolatorIOS
+@testable import PercolatorCompanion
 
-/// The flavor comes from the bundle's Info.plist (`project.yml`), never from Swift: a Debug app must never open the
+/// The flavor comes from the bundle's Info.plist (build settings in `Config/PercolatorCompanion.xcconfig`), never from Swift: a Debug app must never open the
 /// Release App Group or keychain group.
 @Suite(.timeLimit(.minutes(1))) struct AppFlavorTests {
     static var debugInfo: [String: Any] {
@@ -65,7 +65,7 @@ import Testing
     }
 }
 
-/// The real Debug app hosting these tests: its Info.plist and entitlements agree with `project.yml`'s Debug flavor.
+/// The real Debug app hosting these tests: its Info.plist and entitlements agree with `Config/PercolatorCompanion.xcconfig`'s Debug flavor.
 @Suite(.timeLimit(.minutes(1))) struct HostedFlavorTests {
     @Test func theHostIsTheDebugFlavor() throws {
         let flavor = try AppFlavor.current()

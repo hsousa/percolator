@@ -18,7 +18,7 @@ case "$CONFIGURATION" in
   Release) swift_configuration=release ;;
   *) echo "error: unsupported configuration $CONFIGURATION" >&2; exit 1 ;;
 esac
-# The menu bar helper's product name (project.yml, per configuration): a missing setting fails the build.
+# The menu bar helper's product name (`PERCOLATOR_MENU_BAR_NAME` in Config/Percolator.xcconfig, per configuration): a missing setting fails the build.
 : "${PERCOLATOR_MENU_BAR_NAME:?}"
 
 package="$SRCROOT/../../packages/PercolatorCore"

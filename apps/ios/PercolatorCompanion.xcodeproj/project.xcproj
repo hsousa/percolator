@@ -1,0 +1,179 @@
+{
+  "default-configuration": "Debug",
+  "configurations": [
+    { "name": "Debug", "file": "Config/Project.xcconfig" },
+    { "name": "Release", "file": "Config/Project.xcconfig" },
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+    ],
+  },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/SimplyDanny/SwiftLintPlugins",
+      "version": {
+        "up-to-next-major-version": "0.63.2",
+      },
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorClient",
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorProtocol",
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorUI",
+    },
+  ],
+  "files": [
+    {
+      "kind": "group",
+      "path": "Config",
+      "children": [
+        { "path": "PercolatorCompanion.xcconfig" },
+        { "path": "PercolatorCompanionTests.xcconfig" },
+        { "path": "PercolatorCompanionUITests.xcconfig" },
+        { "path": "Project.xcconfig" },
+      ],
+    }, {
+      "kind": "group",
+      "name": "Packages",
+      "children": [
+        { "path": "<PROJECT>/../../packages/PercolatorClient" },
+        { "path": "<PROJECT>/../../packages/PercolatorProtocol" },
+        { "path": "<PROJECT>/../../packages/PercolatorUI" },
+      ],
+    }, {
+      "kind": "group",
+      "path": "../../resources",
+      "children": [
+        { "path": "Percolator-dev.icon", "target-membership": [ "PercolatorCompanion/resources" ] },
+        { "path": "Percolator.icon", "target-membership": [ "PercolatorCompanion/resources" ] },
+      ],
+    },
+    { "kind": "folder", "path": "Sources", "target-membership": [ "PercolatorCompanion" ] },
+    {
+      "kind": "folder",
+      "path": "Tests",
+      "target-membership": [
+        "PercolatorCompanionTests",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PercolatorCompanionTests",
+          "exclusions": [
+            ".swiftlint.yml",
+          ],
+        },
+      ],
+    }, {
+      "kind": "folder",
+      "path": "UITests",
+      "target-membership": [
+        "PercolatorCompanionUITests",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PercolatorCompanionUITests",
+          "exclusions": [
+            ".swiftlint.yml",
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        { "path": "<PRODUCTS>/Percolator Dev.app", "id": "AF1588DCD1088AAA049A5E9C", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/PercolatorCompanionTests.xctest", "id": "41E17DDDB34930D2B42AC95D", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/PercolatorCompanionUITests.xctest", "id": "2E88719675E836EA649FA1E3", "type": "wrapper.cfbundle", "index": false },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "PercolatorCompanion",
+      "id": "684D91D008FE754918C88A41",
+      "product": "Products/Percolator Dev.app",
+      "product-type": "application",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorCompanion.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorCompanion.xcconfig" },
+      ],
+      "dependencies": [
+        { "kind": "package", "package": "SwiftLintPlugins", "product-name": "SwiftLintBuildToolPlugin", "product-type": "build-tool-plugin" },
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorUI",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+    }, {
+      "name": "PercolatorCompanionTests",
+      "id": "96E372B55ECC27B90BC20663",
+      "product": "Products/PercolatorCompanionTests.xctest",
+      "product-type": "bundle.unit-test",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorCompanionTests.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorCompanionTests.xcconfig" },
+      ],
+      "dependencies": [
+        "PercolatorCompanion",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+    }, {
+      "name": "PercolatorCompanionUITests",
+      "id": "5953926804358428922EB977",
+      "product": "Products/PercolatorCompanionUITests.xctest",
+      "product-type": "bundle.ui-testing",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "test-host-target": "PercolatorCompanion",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorCompanionUITests.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorCompanionUITests.xcconfig" },
+      ],
+      "dependencies": [
+        "PercolatorCompanion",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+      ],
+    },
+  ],
+  "last-upgrade": "27.0",
+}

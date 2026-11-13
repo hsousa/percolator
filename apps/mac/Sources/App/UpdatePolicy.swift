@@ -2,7 +2,7 @@ import Foundation
 
 /// Whether Sparkle may run: only with an `https` feed (`SUFeedURL`) and a public key (`SUPublicEDKey`) in the
 /// Info.plist, and never under UI tests or while hosting unit tests. Debug has no feed, and a Release build made before
-/// the key exists has no key (`project.yml`), so neither starts the updater.
+/// the key exists has no key (`Config/Percolator.xcconfig`), so neither starts the updater.
 enum UpdatePolicy {
     static func allowsUpdates(info: [String: Any]?, options: LaunchOptions) -> Bool {
         guard !options.isUITesting, !options.isUnitTesting, let info else { return false }

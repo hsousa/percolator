@@ -68,7 +68,7 @@ mkdir -p "$helpers" "$DERIVED_FILE_DIR"
 rm -rf "$destination" "$copied"
 ditto "$source_app" "$destination"
 codesign --verify --strict "$destination"
-# ditto keeps mtimes; a fresh one on the phase's declared output (project.yml) makes Xcode re-seal the app.
+# ditto keeps mtimes; a fresh one on the phase's declared output (`project.xcproj`) makes Xcode re-seal the app.
 touch "$destination/Contents/MacOS/$name"
 echo "$stamp" > "$copied"
 echo "embedded $destination ($SIGN_MODE${identity:+, identity $identity})" >&2

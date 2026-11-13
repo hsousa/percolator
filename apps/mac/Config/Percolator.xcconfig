@@ -1,0 +1,43 @@
+// Target Percolator: the app. Build phases and the menu bar dependency: docs/internals/mac-app.md (Project).
+
+// Info.plist holds the keys with no INFOPLIST_KEY_ setting (URL types, Sparkle, ATS, UTIs); merged with the generated keys.
+INFOPLIST_FILE = Info.plist
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.developer-tools
+INFOPLIST_KEY_NSHumanReadableCopyright =
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
+COMBINE_HIDPI_IMAGES = YES
+ENABLE_HARDENED_RUNTIME = NO
+// Notarization requires it; Debug (and the unit and UI tests it hosts) keep it off.
+ENABLE_HARDENED_RUNTIME[config=Release] = YES
+// get-task-allow = false, stated: a hardened daemon's person check matches it (#542; LWCR can't match an absent key).
+// Debug keeps Xcode's injected true (refused by a Release daemon).
+CODE_SIGN_ENTITLEMENTS[config=Release] = Release.entitlements
+// The app has no App Intents; skipping extraction silences "Metadata extraction skipped" (tool warning).
+// Only this target and the menu bar helper: remove it when App Intents are added.
+LM_SKIP_METADATA_EXTRACTION = YES
+
+// EdDSA public key from Sparkle's `generate_keys` (see docs/releasing.md). Public, so committed; empty = no updater (a
+// Release build made before the key exists ships without one). scripts/release.sh reads this line.
+PERCOLATOR_SU_PUBLIC_KEY = GqVDT8yjBns0c1yjX+ya/nMPUhPp0p4lfse5k/MhhAo=
+
+// Flavors (apps/mac/AGENTS.md Configurations): never share bundle id, LaunchAgent label, URL scheme or helper name.
+PRODUCT_NAME[config=Debug] = Percolator Dev
+PRODUCT_NAME[config=Release] = Percolator
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.butitworks.percolator.debug
+PRODUCT_BUNDLE_IDENTIFIER[config=Release] = com.butitworks.percolator
+INFOPLIST_KEY_CFBundleDisplayName[config=Debug] = Percolator Dev
+INFOPLIST_KEY_CFBundleDisplayName[config=Release] = Percolator
+ASSETCATALOG_COMPILER_APPICON_NAME[config=Debug] = Percolator-dev
+ASSETCATALOG_COMPILER_APPICON_NAME[config=Release] = Percolator
+PERCOLATOR_DAEMON_LABEL[config=Debug] = com.butitworks.percolator.daemon.debug
+PERCOLATOR_DAEMON_LABEL[config=Release] = com.butitworks.percolator.daemon
+// Invitation links (Info.plist CFBundleURLTypes): Debug's own scheme, so it never claims Release links.
+PERCOLATOR_URL_SCHEME[config=Debug] = percolator-dev
+PERCOLATOR_URL_SCHEME[config=Release] = percolator
+// The menu bar helper's PRODUCT_NAME (PercolatorMenuBar.xcconfig), for embed-daemon.sh's ProgramArguments.
+PERCOLATOR_MENU_BAR_NAME[config=Debug] = Percolator Dev Menu
+PERCOLATOR_MENU_BAR_NAME[config=Release] = Percolator Menu
+// Sparkle (`UpdatePolicy`): no updater without an https feed and a key, so Debug never runs one.
+PERCOLATOR_FEED_URL[config=Debug] =
+PERCOLATOR_FEED_URL[config=Release] = https:/$()/percolator.updates.butitworks.com/appcast.xml

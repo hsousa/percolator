@@ -1,0 +1,23 @@
+{
+  "default-configuration": "Debug",
+  "configurations": [
+    "Debug",
+    "Release",
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+    ],
+  },
+  "packages": [
+    {
+      "kind": "local",
+      "path": "../../packages/PercolatorUI",
+    },
+  ],
+  "files": [
+    { "path": "README.md" },
+  ],
+  "last-upgrade": "27.0",
+}

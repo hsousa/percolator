@@ -10,7 +10,7 @@
 # The version needs committed notes (scripts/release-notes/compile.sh mac <version>) and no pending mac fragments;
 # the public part is embedded in the appcast. The version must be greater than every one in the live appcast.
 #
-# Every tool is overridable by env (XCODEGEN, XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY,
+# Every tool is overridable by env (XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY,
 # CURL, WRANGLER, GIT, SPARKLE_BIN), as are PERCOLATOR_RELEASE_ROOT, PERCOLATOR_RELEASE_YEAR and PERCOLATOR_NOTARY_PROFILE
 # (scripts/tests/test-release.sh runs it against stubs).
 set -euo pipefail
@@ -25,7 +25,6 @@ download_prefix=${PERCOLATOR_DOWNLOAD_PREFIX:-https://percolator.updates.butitwo
 feed=${PERCOLATOR_FEED_URL:-${download_prefix}appcast.xml}
 release_root="$root/build/release"
 
-XCODEGEN=${XCODEGEN:-xcodegen}
 XCODEBUILD=${XCODEBUILD:-xcodebuild}
 CODESIGN=${CODESIGN:-codesign}
 XCRUN=${XCRUN:-xcrun}
@@ -65,7 +64,7 @@ source "$here/release-notes/lib.sh"
 if [[ -z "$version" ]]; then version=$("$here/release-version.sh" mac) || die "can't work out the next version"; fi
 [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]] || die "version must be YY.N, got '$version'"
 echo "Releasing Percolator $version"
-tools=("$XCODEGEN" "$XCODEBUILD" "$XCRUN" "$CODESIGN" "$DITTO" "$HDIUTIL" "$SPCTL" "$SECURITY" "$PLISTBUDDY" "$CURL" "$GIT")
+tools=("$XCODEBUILD" "$XCRUN" "$CODESIGN" "$DITTO" "$HDIUTIL" "$SPCTL" "$SECURITY" "$PLISTBUDDY" "$CURL" "$GIT")
 ((publish)) && tools+=("$WRANGLER")
 for tool in "${tools[@]}"; do
   command -v "$tool" > /dev/null || die "$tool not found"
@@ -96,10 +95,19 @@ shopt -u nullglob
 [[ -z "$pending" ]] ||
   die "pending release notes for mac; run scripts/release-notes/compile.sh mac $version and commit:"$'\n'"$pending"
 public_notes=$("$here/release-notes/read.sh" mac "$version") || die "can't read the release notes for mac $version"
-public_key=$(sed -n 's/^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY:[[:space:]]*//p' "$root/apps/mac/project.yml" | head -1)
-public_key=${public_key%%[[:space:]]#*}
+# The app target's xcconfig (ADR 0011). Exactly one unconditional `PERCOLATOR_SU_PUBLIC_KEY = <key>` line: Xcode lets a
+# [config=] line or a later assignment win, so another one would make this check a key Release doesn't embed. As Xcode
+# reads it: `//` starts a comment, `$()` is empty (base64 `//` is written `/$()/`).
+key_config="$root/apps/mac/Config/Percolator.xcconfig"
+key_lines=$(grep -c '^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY[^A-Za-z0-9_]' "$key_config" || true)
+key_line=$(grep '^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY[[:space:]]*=' "$key_config" || true)
+[[ "$key_lines" == 1 && -n "$key_line" ]] ||
+  die "apps/mac/Config/Percolator.xcconfig needs exactly one PERCOLATOR_SU_PUBLIC_KEY line, unconditional (found $key_lines)"
+public_key=${key_line#*=}
+public_key=${public_key%%//*}
+public_key=${public_key//\$()/}
 public_key=$(echo "$public_key" | tr -d "\"' \t\r")
-[[ -n "$public_key" ]] || die "PERCOLATOR_SU_PUBLIC_KEY is empty in apps/mac/project.yml (run Sparkle's generate_keys)"
+[[ -n "$public_key" ]] || die "PERCOLATOR_SU_PUBLIC_KEY is empty in apps/mac/Config/Percolator.xcconfig (run Sparkle's generate_keys)"
 # The DMG is signed by the identity's SHA-1 hash: a renewed certificate keeps the same name.
 identities=$("$SECURITY" find-identity -v -p codesigning)
 identity_line=$(grep -m1 -e "\"Developer ID Application: .* ($team)\"" <<< "$identities" || true)
@@ -160,7 +168,6 @@ echo "Percolator $version ($build), signed as $identity ($identity_hash)"
 
 # 3. Archive and export
 step "Archiving"
-(cd "$root/apps/mac" && "$XCODEGEN" generate --spec project.yml --quiet)
 "$XCODEBUILD" archive \
   -project "$root/apps/mac/Percolator.xcodeproj" \
   -scheme Percolator \
@@ -176,7 +183,7 @@ step "Archiving"
   MARKETING_VERSION="$version" \
   CURRENT_PROJECT_VERSION="$build"
 
-# Sparkle's tools come with the package the archive resolved; the Keychain's EdDSA key must be project.yml's, or
+# Sparkle's tools come with the package the archive resolved; the Keychain's EdDSA key must be the xcconfig's, or
 # generate_appcast would sign an update no installed copy accepts.
 for tool in generate_appcast generate_keys; do
   [[ -x "$SPARKLE_BIN/$tool" ]] || die "no $tool in $SPARKLE_BIN"
@@ -184,7 +191,7 @@ done
 keychain_key=$("$SPARKLE_BIN/generate_keys" -p) || die "generate_keys -p can't read the EdDSA key from the login Keychain"
 keychain_key=$(tr -d " \t\r\n" <<< "$keychain_key")
 [[ "$keychain_key" == "$public_key" ]] ||
-  die "the Keychain's EdDSA public key is '$keychain_key', but project.yml's PERCOLATOR_SU_PUBLIC_KEY is $public_key"
+  die "the Keychain's EdDSA public key is '$keychain_key', but Percolator.xcconfig's PERCOLATOR_SU_PUBLIC_KEY is $public_key"
 cat > "$work/ExportOptions.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -277,7 +284,7 @@ info="$app/Contents/Info.plist"
 plist_value() { "$PLISTBUDDY" -c "Print :$1" "$info" 2> /dev/null || true; }
 [[ $(plist_value SUFeedURL) == "$feed" ]] || die "SUFeedURL is '$(plist_value SUFeedURL)', expected $feed"
 [[ $(plist_value SUPublicEDKey) == "$public_key" ]] ||
-  die "SUPublicEDKey is '$(plist_value SUPublicEDKey)', expected project.yml's $public_key"
+  die "SUPublicEDKey is '$(plist_value SUPublicEDKey)', expected Percolator.xcconfig's $public_key"
 [[ $(plist_value CFBundleShortVersionString) == "$version" ]] ||
   die "CFBundleShortVersionString is '$(plist_value CFBundleShortVersionString)', expected $version"
 [[ $(plist_value CFBundleVersion) == "$build" ]] || die "CFBundleVersion is '$(plist_value CFBundleVersion)', expected $build"

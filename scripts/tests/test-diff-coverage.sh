@@ -61,6 +61,16 @@ check "exit 0 when every changed executable line is covered" $?
 (cd "$repo" && "$script" --lcov "$work/cov.lcov" Missing) > "$work/out" 2>&1
 check "exit 2 for an unknown package" $([[ $? -eq 2 ]]; echo $?)
 
+# A tooling package under tools/ (ADR 0011: ProjectFormatCheck), resolved like scripts/test.sh does.
+mkdir -p "$repo/tools/Tool/Sources/Tool"
+printf 'func tool() {\n  check()\n}\n' > "$repo/tools/Tool/Sources/Tool/T.swift"
+printf 'SF:%s/tools/Tool/Sources/Tool/T.swift\nDA:1,1\nDA:2,0\nend_of_record\n' "$repo" > "$work/tool.lcov"
+(cd "$repo" && "$script" --base "$base" --lcov "$work/tool.lcov" Tool) > "$work/out" 2>&1
+rc=$?
+check "a tools/ package: exit 1 for its uncovered line" $([[ $rc -eq 1 ]]; echo $?)
+check "a tools/ package: reports its line" $(grep -qx 'tools/Tool/Sources/Tool/T.swift:2: check()' "$work/out"; echo $?)
+rm -rf "$repo/tools"
+
 # The coverage run itself (#411), with stubs: the repo's scripts/test.sh and scripts/xcslot, `swift` and `xcrun` on PATH.
 # Every stub logs to $work/log. test.sh writes one profraw next to LLVM_PROFILE_FILE (none with STUB_NO_PROFRAW) and
 # with STUB_STRAY also default.profraw in the package dir (a child spawned without LLVM_PROFILE_FILE), and

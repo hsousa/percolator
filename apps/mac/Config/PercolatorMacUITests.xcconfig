@@ -1,0 +1,15 @@
+// Target PercolatorMacUITests: XCUITest runner (apps/mac/UITests/AGENTS.md).
+
+GENERATE_INFOPLIST_FILE = YES
+PRODUCT_BUNDLE_IDENTIFIER = com.butitworks.percolator.uitests
+TEST_TARGET_NAME = Percolator
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @loader_path/Frameworks
+COMBINE_HIDPI_IMAGES = YES
+// XCTest's XCTestCase lifecycle is nonisolated in this SDK, so this target cannot adopt Swift 6 complete checking.
+// Production and unit-test targets keep Swift 6 + complete.
+SWIFT_VERSION = 5
+SWIFT_STRICT_CONCURRENCY = minimal
+// The harness runs a real daemon in /tmp/pct-* (short path: unix sockets cap at 103 bytes) and git, so the runner must
+// not be sandboxed.
+ENABLE_APP_SANDBOX = NO
+CODE_SIGN_ENTITLEMENTS = UITests/PercolatorMacUITests.entitlements

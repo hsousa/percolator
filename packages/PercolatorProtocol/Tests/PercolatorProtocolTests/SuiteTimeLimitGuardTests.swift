@@ -10,6 +10,7 @@ import Testing
     static let testDirectories = [
         "packages/PercolatorClient/Tests", "packages/PercolatorCore/Tests", "packages/PercolatorProtocol/Tests",
         "packages/PercolatorSlots/Tests", "packages/PercolatorUI/Tests", "apps/mac/Tests", "apps/mac/UITests",
+        "tools/ProjectFormatCheck/Tests",
     ]
 
     struct Finding: Hashable, CustomStringConvertible {

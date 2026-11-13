@@ -1,6 +1,6 @@
 import Foundation
 
-/// Which flavor this build is (`project.yml` configs): Debug and Release are separate apps that never share state and
+/// Which flavor this build is (`Config/PercolatorCompanion.xcconfig` per configuration): Debug and Release are separate apps that never share state and
 /// pair only with daemons of their own flavor (ADR 0002). Read from Info.plist keys the build settings fill in, so Swift
 /// never names an App Group or keychain group.
 struct AppFlavor: Equatable, Sendable {

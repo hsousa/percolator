@@ -30,8 +30,11 @@ done
 [[ $# -eq 1 ]] || { echo "usage: diff-coverage.sh [--base <ref>] [--no-run | --lcov <file>] <Package>" >&2; exit 2; }
 package="$1"
 root=$(git rev-parse --show-toplevel)
-dir="$root/packages/$package"
-[[ -d "$dir/Sources" ]] || { echo "diff-coverage: no package at packages/$package" >&2; exit 2; }
+# packages/<name>, else tools/<name> (ADR 0011: ProjectFormatCheck), as scripts/test.sh.
+rel="packages/$package"
+[[ -d "$root/$rel/Sources" ]] || rel="tools/$package"
+dir="$root/$rel"
+[[ -d "$dir/Sources" ]] || { echo "diff-coverage: no package at packages/$package or tools/$package" >&2; exit 2; }
 [[ -n "$base" ]] || base=$(git -C "$root" merge-base HEAD origin/main)
 
 work=$(mktemp -d)
@@ -101,7 +104,7 @@ if [[ -z "$lcov" ]]; then
 fi
 
 # Added lines per file, as `<absolute path>:<line>`.
-git -C "$root" diff -U0 --no-color --no-ext-diff "$base" -- "packages/$package/Sources" ':(exclude)*.md' \
+git -C "$root" diff -U0 --no-color --no-ext-diff "$base" -- "$rel/Sources" ':(exclude)*.md' \
   | awk -v root="$root" '
       /^\+\+\+ / { file = ($2 == "/dev/null") ? "" : root "/" substr($2, 3); next }
       /^@@ / && file != "" {
@@ -109,7 +112,7 @@ git -C "$root" diff -U0 --no-color --no-ext-diff "$base" -- "packages/$package/S
         for (i = 0; i < count; i++) print file ":" (start + i)
       }' > "$work/changed"
 # Untracked new files: every line counts as added.
-git -C "$root" ls-files --others --exclude-standard -- "packages/$package/Sources" ':(exclude)*.md' \
+git -C "$root" ls-files --others --exclude-standard -- "$rel/Sources" ':(exclude)*.md' \
   | while read -r path; do awk -v f="$root/$path" '{ print f ":" FNR }' "$root/$path"; done >> "$work/changed"
 
 # Executable lines with their hit counts, as `<absolute path>:<line> <count>`.

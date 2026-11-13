@@ -2,7 +2,7 @@ import XCTest
 
 /// The sessions list (#434) against a fixture daemon: the shown host's projects and sessions, search, the host button
 /// and its list, and a selection kept across a live compact <-> regular switch.
-final class SessionsListUITests: PercolatorIOSUITestCase {
+final class SessionsListUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
     }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests for the lane choice in `scripts/test.sh --ui` (VM when there is one, local otherwise) with stub tart, xcodegen
-# and xcodebuild. Run: scripts/tests/test-ui-routing.sh
+# Tests for the lane choice in `scripts/test.sh --ui` (VM when there is one, local otherwise) with stub tart and
+# xcodebuild (the PATH holds no project generator: the projects are checked in, ADR 0011).
+# Run: scripts/tests/test-ui-routing.sh
 set -uo pipefail
 # XCSLOT_DISABLE=1 (set in run): this test checks routing, not queueing, and its PATH has no swift for the shim to
 # build xcslot with. Queueing is covered by test-vm.sh and test-xcslot-shim.sh.
@@ -22,9 +23,7 @@ case "$1" in
 esac
 exit 0
 STUB
-for tool in xcodegen xcodebuild; do
-  printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_LOG"\n' "$tool" > "$work/bin/$tool"
-done
+printf '#!/usr/bin/env bash\necho "xcodebuild $*" >> "$STUB_LOG"\n' > "$work/bin/xcodebuild"
 chmod +x "$work/tart" "$work/bin/"*
 
 run() { # run [env assignments...]; sets $status, leaves the stub calls in $work/log and the output in $work/out

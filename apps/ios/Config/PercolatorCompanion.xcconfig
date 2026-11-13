@@ -1,0 +1,44 @@
+// Target PercolatorCompanion: the app. Universal, iPhone-first (ADR 0002). Module name fixed in both flavors
+// (`@testable import PercolatorCompanion`; listed in LayeringGuardTests.appModuleNames["ios"]).
+
+// Info.plist holds the keys with no INFOPLIST_KEY_ setting (URL types, export compliance, flavor keys); merged with the
+// generated keys. Its Percolator* keys are the flavor as the app reads it (`AppFlavor`), from the settings below.
+INFOPLIST_FILE = Info.plist
+GENERATE_INFOPLIST_FILE = YES
+PRODUCT_MODULE_NAME = PercolatorCompanion
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO
+CODE_SIGN_IDENTITY = iPhone Developer
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.developer-tools
+// Usage strings: docs/releasing.md iOS (no photo library: PHPicker needs none; no Bonjour: nothing browses).
+INFOPLIST_KEY_NSCameraUsageDescription = Percolator uses the camera to scan the pairing code shown on your Mac.
+INFOPLIST_KEY_NSFaceIDUsageDescription = Percolator uses Face ID to unlock your paired hosts.
+INFOPLIST_KEY_NSLocalNetworkUsageDescription = Percolator connects to Percolator on Macs on your local network.
+// No App Intents yet (#447): skipping extraction silences "Metadata extraction skipped". Remove with the first intent.
+LM_SKIP_METADATA_EXTRACTION = YES
+
+// Flavors (apps/ios/AGENTS.md). The app group and keychain group must match the entitlements.
+PRODUCT_NAME[config=Debug] = Percolator Dev
+PRODUCT_NAME[config=Release] = Percolator
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.butitworks.percolator.ios.debug
+PRODUCT_BUNDLE_IDENTIFIER[config=Release] = com.butitworks.percolator.ios
+INFOPLIST_KEY_CFBundleDisplayName[config=Debug] = Percolator Dev
+INFOPLIST_KEY_CFBundleDisplayName[config=Release] = Percolator
+ASSETCATALOG_COMPILER_APPICON_NAME[config=Debug] = Percolator-dev
+ASSETCATALOG_COMPILER_APPICON_NAME[config=Release] = Percolator
+CODE_SIGN_ENTITLEMENTS[config=Debug] = Config/Debug.entitlements
+CODE_SIGN_ENTITLEMENTS[config=Release] = Config/Release.entitlements
+PERCOLATOR_APP_GROUP[config=Debug] = group.com.butitworks.percolator.ios.debug
+PERCOLATOR_APP_GROUP[config=Release] = group.com.butitworks.percolator.ios
+// Invitation links (Info.plist CFBundleURLTypes): Debug's own scheme, so it never claims Release links.
+PERCOLATOR_URL_SCHEME[config=Debug] = percolator-dev
+PERCOLATOR_URL_SCHEME[config=Release] = percolator
+PERCOLATOR_MAC_APP_NAME[config=Debug] = Percolator Dev
+PERCOLATOR_MAC_APP_NAME[config=Release] = Percolator

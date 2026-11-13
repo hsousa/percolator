@@ -6,7 +6,7 @@ import PercolatorProtocol
 import UniformTypeIdentifiers
 
 extension UTType {
-    /// A dragged sidebar item (#304); exported by the app (`project.yml` `UTExportedTypeDeclarations`), conforms to `public.data`.
+    /// A dragged sidebar item (#304); exported by the app (`Info.plist` `UTExportedTypeDeclarations`), conforms to `public.data`.
     static let percolatorSidebarItem = UTType(exportedAs: "com.butitworks.percolator.sidebar-item", conformingTo: .data)
 }
 

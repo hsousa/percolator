@@ -3,7 +3,7 @@ import XCTest
 /// The session workspace (#435) against a fixture daemon: the tab button's popover lists the daemon layout by area,
 /// New Tab… opens a tab where asked (Side by default), every surface shows its placeholder, and a tab closes through
 /// the daemon. Regular width shows the secondary column.
-final class SessionWorkspaceUITests: PercolatorIOSUITestCase {
+final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
     }

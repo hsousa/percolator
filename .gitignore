@@ -2,10 +2,13 @@
 .DS_Store
 .build/
 .swiftpm/
-*.xcodeproj/
+# Checked-in Xcode projects (ADR 0011); their resolved package pins stay local, as with packages/.
+**/*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+apps/Percolator.xcworkspace/xcshareddata/swiftpm/
 xcuserdata/
 packages/*/Package.resolved
 /build/
 helpers/browser-host/out/
 helpers/browser-host/tests/manual/logs/
 *.profraw
+tools/*/Package.resolved

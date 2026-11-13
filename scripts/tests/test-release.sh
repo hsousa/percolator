@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/release.sh against stub xcodegen, xcodebuild, codesign, xcrun, hdiutil, spctl, security, curl,
+# Tests for scripts/release.sh against stub xcodebuild, codesign, xcrun, hdiutil, spctl, security, curl,
 # wrangler, generate_appcast and generate_keys, in a throwaway git repo (no signing, no notarization, no upload).
 # Run: scripts/tests/test-release.sh
 set -uo pipefail
@@ -182,7 +182,7 @@ echo "generate_keys $*" >> "$STUB_LOG"
 echo "${STUB_KEYCHAIN_KEY-testPublicKey=}"
 STUB
 
-for tool in xcodegen spctl wrangler; do
+for tool in spctl wrangler; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_LOG"\n' "$tool" > "$bin/$tool"
 done
 chmod +x "$bin/"* "$sparkle/"*
@@ -210,7 +210,7 @@ fragment() { # fragment <name> <line>: a pending note, committed so the tree sta
 }
 untag() { git_ tag -d "mac/$1" > /dev/null 2>&1 || true; git -C "$origin" tag -d "mac/$1" > /dev/null 2>&1 || true; }
 
-make_repo() { # make_repo [public key line value]
+make_repo() { # make_repo [value after `PERCOLATOR_SU_PUBLIC_KEY = `] [extra xcconfig line before it]
   rm -rf "$repo" "$origin"; mkdir -p "$repo/apps/mac"
   git init -q "$repo"; git init -q --bare "$origin"
   git_ remote add origin "$origin"
@@ -218,13 +218,12 @@ make_repo() { # make_repo [public key line value]
   git_ add .gitignore; git_ commit -q -m one
   echo "# readme" > "$repo/README.md"
   git_ add README.md; git_ commit -q -m two
-  cat > "$repo/apps/mac/project.yml" << YML
-targets:
-  Percolator:
-    settings:
-      base:
-        PERCOLATOR_SU_PUBLIC_KEY: ${1-testPublicKey=}
-YML
+  mkdir -p "$repo/apps/mac/Config"
+  cat > "$repo/apps/mac/Config/Percolator.xcconfig" << XCCONFIG
+// The app target's settings.
+${2-}
+PERCOLATOR_SU_PUBLIC_KEY = ${1-testPublicKey=}
+XCCONFIG
   git_ add apps; git_ commit -q -m three
   mkdir -p "$repo/release-notes"; printf 'mac\nios\n' > "$repo/release-notes/platforms"
   for v in 26.1 26.2 26.3 27.1; do notes_file "$v"; done
@@ -238,7 +237,7 @@ run() { # run [env assignments...] -- <release.sh args>; sets $status, the calls
   shift
   : > "$work/log"
   env STUB_LOG="$work/log" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \
-    XCODEGEN="$bin/xcodegen" XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" \
+    XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" \
     HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" SECURITY="$bin/security" CURL="$bin/curl" WRANGLER="$bin/wrangler" \
     ${assignments[@]+"${assignments[@]}"} "$script" "$@" > "$work/out" 2>&1 < /dev/null
   status=$?
@@ -279,7 +278,6 @@ check "a dry run exits 0" $((status == 0 ? 0 : 1))
 in_order '^xcodebuild archive' '^xcodebuild -exportArchive' '^codesign --verify' '^xcrun notarytool submit' \
   '^xcrun stapler staple' '^hdiutil create' '^generate_appcast'
 check "archive, export, verify, notarize, staple, dmg, appcast run in order" $?
-in_order '^xcodegen generate' '^xcodebuild archive'; check "xcodegen runs before the archive" $?
 no_upload; check "a dry run uploads nothing" $?
 grep -q 'Percolator-26.2.zip' "$work/out"; check "a dry run names what it would upload" $?
 grep -q "^xcodebuild archive.* CURRENT_PROJECT_VERSION=$build\( \|$\)" "$work/log"
@@ -360,7 +358,7 @@ run -- --version 26.2
 # Tag push with a terminal (script gives release.sh a pty); skipped where script isn't available
 cat > "$work/tty-run" << SH
 #!/usr/bin/env bash
-export STUB_LOG="$work/log" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" XCODEGEN="$bin/xcodegen" \\
+export STUB_LOG="$work/log" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \\
   XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" \\
   SECURITY="$bin/security" CURL="$bin/curl" WRANGLER="$bin/wrangler"
 exec "$script" --version 26.2 --publish
@@ -528,7 +526,6 @@ check "a dry run doesn't need wrangler" $((status == 0 ? 0 : 1))
 refuses "no Developer ID identity" STUB_IDENTITY=none -- --version 26.2
 refuses "a Developer ID identity of another team" STUB_IDENTITY=other -- --version 26.2
 refuses "an unusable notary profile" STUB_PROFILE_EXIT=1 -- --version 26.2
-refuses "a missing xcodegen" XCODEGEN="$work/nowhere" -- --version 26.2
 echo dirty > "$repo/untracked.txt"
 refuses "a dirty tree" -- --version 26.2
 grep -q -i 'clean' "$work/out" && grep -q 'untracked.txt' "$work/out"; check "the dirty-tree refusal says why" $?
@@ -536,13 +533,25 @@ rm "$repo/untracked.txt"
 echo more >> "$repo/release-notes/mac/26.2.md"
 refuses "uncommitted edits to the compiled notes" -- --version 26.2
 git_ checkout -q -- release-notes
-make_repo '""'
-refuses "an empty public key" -- --version 26.2
 make_repo ''
-refuses "a missing public key value" -- --version 26.2
-make_repo '"quotedKey="'
-run STUB_KEY=quotedKey= STUB_KEYCHAIN_KEY=quotedKey= -- --version 26.2
-check "accepts a quoted public key" $((status == 0 ? 0 : 1))
+refuses "an empty public key" -- --version 26.2
+grep -q 'PERCOLATOR_SU_PUBLIC_KEY is empty in apps/mac/Config/Percolator.xcconfig' "$work/out"
+check "the empty-key refusal names the xcconfig" $?
+make_repo '// generate_keys output goes here'
+refuses "a public key value that is only a comment" -- --version 26.2
+make_repo 'commentedKey= // from generate_keys'
+run STUB_KEY=commentedKey= STUB_KEYCHAIN_KEY=commentedKey= -- --version 26.2
+check "accepts a public key followed by a comment" $((status == 0 ? 0 : 1))
+# Base64 may hold `//`, which starts an xcconfig comment: written `/$()/` (apps/mac/AGENTS.md), read back as `//`.
+make_repo 'slash/$()/key='
+run STUB_KEY=slash//key= STUB_KEYCHAIN_KEY=slash//key= -- --version 26.2
+check "reads a key whose // is written /\$()/" $((status == 0 ? 0 : 1))
+# Xcode lets a [config=] line or a later assignment win; the script would check another key than Release embeds.
+make_repo 'releaseKey=' 'PERCOLATOR_SU_PUBLIC_KEY[config=Release] = otherKey='
+refuses "a [config=] public key line" -- --version 26.2
+grep -q 'exactly one PERCOLATOR_SU_PUBLIC_KEY line' "$work/out"; check "the [config=] refusal says why" $?
+make_repo 'releaseKey=' 'PERCOLATOR_SU_PUBLIC_KEY = earlierKey='
+refuses "two public key lines" -- --version 26.2
 make_repo
 
 stops "a codesign --verify failure on the app" "verify failed for Percolator.app" STUB_VERIFY_FAIL=Percolator.app
@@ -625,7 +634,7 @@ stops "an extra browser host helper app without the hardened runtime" \
   STUB_EXTRA_BROWSER_HELPER=1 "STUB_NO_RUNTIME=Percolator Browser Host Helper (Alerts).app"
 stops "a wrong SUFeedURL" "SUFeedURL is" STUB_FEED=https://example.com/appcast.xml
 stops "an empty SUPublicEDKey" "SUPublicEDKey is ''" STUB_KEY=
-stops "a SUPublicEDKey other than project.yml's" "SUPublicEDKey is 'otherKey='" STUB_KEY=otherKey=
+stops "a SUPublicEDKey other than the xcconfig's" "SUPublicEDKey is 'otherKey='" STUB_KEY=otherKey=
 stops "a wrong CFBundleVersion" "CFBundleVersion is '1'" STUB_BUILD=1
 stops "a wrong CFBundleShortVersionString" "CFBundleShortVersionString is" STUB_VERSION=9.9
 ! grep -q '^xcrun notarytool submit' "$work/log"; check "a failed verification never notarizes" $?
@@ -648,7 +657,7 @@ no_export; check "a missing generate_appcast stops before the export and notariz
 rm -rf "$sparkle.nokeys"; mkdir -p "$sparkle.nokeys"; cp "$sparkle/generate_appcast" "$sparkle.nokeys/"
 stops "a missing generate_keys" "no generate_keys" SPARKLE_BIN="$sparkle.nokeys"
 no_export; check "a missing generate_keys stops before the export and notarization" $?
-stops "a Keychain EdDSA key other than project.yml's" "Keychain's EdDSA public key is 'otherKey='" STUB_KEYCHAIN_KEY=otherKey=
+stops "a Keychain EdDSA key other than the xcconfig's" "Keychain's EdDSA public key is 'otherKey='" STUB_KEYCHAIN_KEY=otherKey=
 no_export; check "a mismatched Keychain key stops before the export and notarization" $?
 stops "a failing generate_keys" "can't read the EdDSA key" STUB_KEYS_FAIL=1
 no_export; check "a failing generate_keys stops before the export and notarization" $?

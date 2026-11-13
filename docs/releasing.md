@@ -35,7 +35,6 @@ live in Cloudflare R2 behind `percolator.updates.butitworks.com`. Releases are m
    the key exists, so do it by hand), then generate the EdDSA key pair with Sparkle's tool:
 
    ```bash
-   (cd apps/mac && xcodegen generate --spec project.yml)
    xcodebuild -resolvePackageDependencies -project apps/mac/Percolator.xcodeproj -scheme Percolator \
      -clonedSourcePackagesDirPath build/release/SourcePackages
    build/release/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys
@@ -47,14 +46,15 @@ live in Cloudflare R2 behind `percolator.updates.butitworks.com`. Releases are m
    The private key stays in the login Keychain and is **never committed**. Back it up somewhere safe:
    `generate_keys -x sparkle-private-key.txt` (store the file in your password manager, then delete it). Losing it means
    no installed copy can verify a new update until a key rotation is shipped by hand. Put the printed public key in
-   `apps/mac/project.yml` as `PERCOLATOR_SU_PUBLIC_KEY` and commit it (it is public). Until it is set, Release builds
+   `apps/mac/Config/Percolator.xcconfig` as `PERCOLATOR_SU_PUBLIC_KEY = <key>` (the unconditional line `scripts/release.sh`
+   reads) and commit it (it is public). Until it is set, Release builds
    have no updater and `scripts/release.sh` refuses to run.
 
 ## Versions and release notes
 
 - **Version** = `YY.N` per platform (`26.1`, `26.2`, …; the first release of a new year restarts at `.1`). The source of truth is
   the annotated git tags `mac/26.1` (later `ios/26.1`): `scripts/release-version.sh mac` prints the next one, and
-  `scripts/release.sh` uses it unless `--version` is given. Nothing is bumped after a release; `project.yml`'s
+  `scripts/release.sh` uses it unless `--version` is given. Nothing is bumped after a release; `Config/Project.xcconfig`'s
   `MARKETING_VERSION` is a dev placeholder that the script overrides. The build number stays the commit count.
 - **Notes** are fragments, one file per change: `release-notes/next/<issue>.txt`, each line
   `TYPE platforms: Sentence. (#N)` (`NEW` / `FIXED` / `INTERNAL`; platforms `mac`, `ios` or `mac,ios`; none = every
@@ -94,7 +94,7 @@ output is in `build/release/<version>/`. The appcast item embeds the public note
   release from `main`, after the commits of the previous release.
 - **The Keychain key must match.** Right after the archive (which fetches Sparkle), the script reads the public key of
   the Keychain's EdDSA key (`generate_keys -p`) and stops before the export and notarization unless it is
-  `project.yml`'s `PERCOLATOR_SU_PUBLIC_KEY`.
+  `Config/Percolator.xcconfig`'s `PERCOLATOR_SU_PUBLIC_KEY`.
 - **Clean tree.** The git tree must be completely clean (the compiled notes are committed first), and the tag
   `mac/<version>` must not exist yet.
 - **Browser host (CEF).** The archive builds `Contents/Helpers/Percolator Browser Host.app` (#322) from the CEF

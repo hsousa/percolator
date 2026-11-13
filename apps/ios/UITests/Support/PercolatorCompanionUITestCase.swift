@@ -4,7 +4,7 @@ import XCTest
 /// pass or fail) and launches the app under `-UITesting`, so the app starts unpaired in throwaway storage and pairs
 /// from the fixture's invitation without UI.
 @MainActor
-class PercolatorIOSUITestCase: XCTestCase {
+class PercolatorCompanionUITestCase: XCTestCase {
     private(set) var harness: HarnessClient!
 
     override func setUp() async throws {

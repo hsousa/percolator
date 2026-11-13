@@ -1,0 +1,11 @@
+// Target PercolatorCompanionTests: hosted by the Debug app. App-only glue (flavor, App Group, keychain group); platform-free
+// logic is tested in its package, never here.
+
+GENERATE_INFOPLIST_FILE = YES
+PRODUCT_BUNDLE_IDENTIFIER = com.butitworks.percolator.ios.tests
+TARGETED_DEVICE_FAMILY = 1,2
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @loader_path/Frameworks
+// The host is the flavor's product, not the target name: Debug is "Percolator Dev".
+TEST_HOST[config=Debug] = $(BUILT_PRODUCTS_DIR)/Percolator Dev.app/Percolator Dev
+TEST_HOST[config=Release] = $(BUILT_PRODUCTS_DIR)/Percolator.app/Percolator
+BUNDLE_LOADER = $(TEST_HOST)

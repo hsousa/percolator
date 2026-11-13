@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Embed the menu bar helper (#110), built by the PercolatorMenuBar target for this configuration, at
 # Contents/Helpers/<PERCOLATOR_MENU_BAR_NAME>.app next to percolatord, which runs it (`--menu-bar`, embed-daemon.sh).
-# A script rather than an XcodeGen `embed: true` copy phase: that phase names the product by its Debug PRODUCT_NAME in
+# A script rather than an Embed App copy phase: that phase names the product by its Debug PRODUCT_NAME in
 # every configuration. The helper's own build signed it; the copy keeps that signature and the app's seal covers it.
 set -euo pipefail
 

@@ -1,0 +1,32 @@
+{
+  "default-configuration": "Debug",
+  "configurations": [
+    "Debug",
+    "Release",
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+    ],
+  },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/apple/swift-collections.git",
+      "version": {
+        "up-to-next-major-version": "1.1.0",
+      },
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorCore",
+    }, {
+      "kind": "local",
+      "path": "../../packages/PercolatorUI",
+    },
+  ],
+  "files": [
+    { "path": "README.md" },
+  ],
+  "last-upgrade": "27.0",
+}

@@ -95,6 +95,7 @@ exec "$@"
 STUB
 cat > "$work/bin/swift" << 'STUB'
 #!/usr/bin/env bash
+echo "swift $*" >> "$STUB_LOG"
 echo "$STUB_BIN"
 STUB
 cat > "$work/bin/xcrun" << 'STUB'
@@ -120,8 +121,12 @@ covdir="$repo/packages/Pkg/.build/diff-coverage"
 
 covrun --
 check "run: exit 0 when the export covers every changed line" $([[ $rc -eq 0 ]]; echo $?)
-logged "^test.sh Pkg -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping PROFILE=$covdir/raw/%p-%m.profraw\$"
-check "run: tests instrument through compiler flags, profiles into .build/diff-coverage/raw" $?
+scratch="$repo/packages/Pkg/.build/coverage"
+logged "^test.sh Pkg --scratch-path $scratch -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping PROFILE=$covdir/raw/%p-%m.profraw\$"
+check "run: tests instrument through compiler flags in .build/coverage, profiles into .build/diff-coverage/raw" $?
+# #604: the instrumented build never touches the package's normal .build, so the next plain run doesn't rebuild.
+logged "^swift build --package-path $repo/packages/Pkg --scratch-path $scratch --show-bin-path\$"
+check "run: test bundles come from the coverage scratch path" $?
 ! logged 'enable-code-coverage'; check "run: never --enable-code-coverage (SwiftPM's unbounded JSON export)" $?
 logged "^xcslot run --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$"
 check "run: merge + export queue through xcslot (weight 1, label 'coverage Pkg', 10m cap)" $?
@@ -134,6 +139,8 @@ covrun -- --no-run
 check "--no-run: exit 0 from the last run's profile" $([[ $rc -eq 0 ]]; echo $?)
 ! logged '^test.sh'; check "--no-run: runs no tests" $?
 ! logged 'llvm-profdata'; check "--no-run: merges nothing" $?
+logged "^swift build --package-path $repo/packages/Pkg --scratch-path $scratch --show-bin-path\$"
+check "--no-run: test bundles from the coverage scratch path" $?
 logged "^xcslot run --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$" \
   && logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata "
 check "--no-run: the export of the kept profile still queues" $?

@@ -24,7 +24,11 @@ In a **worktree**, `main` is checked out elsewhere: never `git switch main`, nev
 
 ## 3. Verify
 
-Skip when this session already ran `/ptr:issue`'s Verify step green with no code edits since (a release-note or commit-only change doesn't count): say "verified at <sha>, skipping". Otherwise: `scripts/test.sh 2>&1 | xcsift -f toon -E` and `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); add `scripts/test.sh --mac` if `apps/mac` changed. A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
+`scripts/verified-tree.sh check` exit 0 (`/ptr:issue` recorded this exact tree green, any session; commits, squashes and release notes keep the match): say "verified tree <hash>, skipping". Otherwise verify the lanes `scripts/affected-packages.sh` prints (one plain call each), with plain runs, no coverage:
+- `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`. `--host`/`--mac`/`--ios` → `scripts/test.sh <lane>`. `scripts/tests/<t>.sh` → run it.
+- Always `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings).
+
+A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
 
 ## 4. Squash, then rebase
 
@@ -42,7 +46,11 @@ One commit per issue: group commits by `(#N)` (fold obviously related untagged o
 git rebase origin/main
 ```
 
-Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Then re-run step 3's verify in full (resolution counts as a code edit), and only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort` and report the files and why.
+Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort` and report the files and why.
+
+After the rebase, verify (step 3's lane commands) only what it can have broken:
+- **Conflicts:** the lanes of `scripts/affected-packages.sh -- <every conflicted file>`, plus the shared lanes below (main's other changes can still break the branch).
+- **Semantic conflicts (every rebase):** lanes of `scripts/affected-packages.sh --range <vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from above) that also appear in this branch's `scripts/affected-packages.sh` (`all` on either side = every lane of the other). Run the shared lanes (usually at least `guards`: two AGENTS.md additions can pass the budget only apart), then `scripts/build.sh`; none shared → `scripts/build.sh` only.
 
 ## 5. Integrate and push
 

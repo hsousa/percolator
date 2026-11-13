@@ -53,16 +53,22 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 ## 5. Verify
 
 - Iterating: the touched package, filtered (`scripts/test.sh <Package> --filter <X> 2>&1 | xcsift -f toon -E`).
-- Once at the end: every touched package, `scripts/build.sh` (zero warnings), `scripts/test.sh --mac` if `apps/mac` changed, `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
+- Once at the end: one full run per affected package, no more. `scripts/affected-packages.sh` prints the lanes; run each (one plain call each):
+  - `<Package>` → `scripts/diff-coverage.sh <Package>`: the instrumented run IS the verify run and the coverage (exit 2 = tests failed, read the log it names; 1 = uncovered lines, handled in Review). Never also a plain `test.sh <Package>`.
+  - `all` → `diff-coverage.sh` for each of the six packages (`affected-packages.sh` header), then `scripts/test.sh --host`.
+  - `guards` (only when PercolatorProtocol isn't already a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`.
+  - `--host`, `--mac`, `--ios` → `scripts/test.sh <lane>`; `scripts/tests/<t>.sh` → run it.
+  - Always `scripts/build.sh` (zero warnings); `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
+- All green → `scripts/verified-tree.sh record`: `/ptr:done` (any session) skips its verify while the tree matches; any edit invalidates it.
 - No claim of passing without output from a run after the last edit. Failing target: fix the root cause; a failure that reproduces before your change → bisect, own bug issue, no retry loop.
 
 ## 6. Review
 
 - One pass at the end. `small`: self-review `git diff origin/main...HEAD` against the checklist below. `large`: `/code-review high`.
-- **Coverage** first: `scripts/diff-coverage.sh <Package>` per touched package (prints changed lines no test executes; exit 1 = some). Each uncovered line → write the test, or name it `manual: <why>` in the summary. Then the **coverage map**: one line per behaviour added/changed → covering test (`Suite/test`) or `manual: <why>`; executed is not asserted, so check the test actually checks it. "No test yet" is not a reason: write it, then re-run that package. Mac app code (`apps/mac`) has no script: map only.
+- **Coverage** first: Verify's `diff-coverage.sh` output (uncovered changed lines; `diff-coverage.sh --no-run <Package>` reprints it from the kept profile, no tests). Each uncovered line → write the test, or name it `manual: <why>` in the summary. Then the **coverage map**: one line per behaviour added/changed → covering test (`Suite/test`) or `manual: <why>`; executed is not asserted, so check the test actually checks it. "No test yet" is not a reason: write it. Mac app code (`apps/mac`) has no script: map only.
 - Checklist: test posture per class (missing mandated test = blocker), AGENTS.md rules, cleanup on remove/delete, dangling refs, leaked processes/files, blank/broken UI states.
 - Every finding: verify against the code, then **fix now** (anything this issue introduced, AGENTS.md/ADR contradictions, cheap polish in touched code; "minor" is no reason to defer) or **dismiss** with a one-line reason. **Follow-up issue** only when pre-existing or needing something unavailable now (real `claude`, a device, a decision) and harmless left open. Missing tests are never a follow-up.
-- Re-run only the affected verifiers.
+- After review fixes: the lanes of `scripts/affected-packages.sh -- <files the fixes touched>` (dependents included), never a full package run again: each package lane filtered to the affected suites (`scripts/test.sh <Package> --filter <Suite>`; it still builds the whole package, so dependents' compile breaks show), `guards`, `--host`/`--mac`/`--ios` and script tests as in Verify, `build.sh` if code changed. Then `scripts/verified-tree.sh record`.
 
 ## 7. Present
 

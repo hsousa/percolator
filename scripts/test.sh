@@ -4,7 +4,7 @@
 # Usage:
 #   scripts/test.sh                              all packages, then the browser host's C++ tests (not with extra args)
 #   scripts/test.sh PercolatorCore                   one package (packages/<name>, else tools/<name>: ProjectFormatCheck)
-#   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test` (and skip the iOS build below)
+#   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test` (--filter/--skip also skip the iOS build below)
 # Each package queues with weight 1, except a whole PercolatorCore run (no --filter/--skip): weight 2.
 #
 # PercolatorProtocol, PercolatorClient and PercolatorUI also build for generic/platform=iOS after their tests, in the same
@@ -294,8 +294,14 @@ for argument in "$@"; do
     exit 2
   fi
 done
-# Extra args scope the swift test run (e.g. --filter), so they skip the browser host tests too.
+# Extra args (e.g. --filter) skip the browser host tests too.
 [[ $# -gt 0 ]] && host_tests=0
+# A run scoped by --filter/--skip is partial: one slot even for PercolatorCore, no iOS build. Other args (diff-coverage's
+# build flags and scratch path, the verify step, #604) keep it whole.
+scoped=0
+for argument in "$@"; do
+  case "$argument" in --filter|--filter=*|--skip|--skip=*) scoped=1 ;; esac
+done
 # An invalid cap refuses the whole run before anything is queued.
 for package in "${packages[@]}"; do limit_for "$package"; done
 [[ $host_tests -eq 1 ]] && limit_for BrowserHost
@@ -311,17 +317,11 @@ for package in "${packages[@]}"; do
   rc=0
   limit_for "$package"
   ios=()
-  [[ $# -eq 0 && " ${ios_packages[*]} " == *" $package "* ]] && ios=(--ios)
+  [[ $scoped -eq 0 && " ${ios_packages[*]} " == *" $package "* ]] && ios=(--ios)
   # A whole PercolatorCore run takes two slots (#465): its ~6000 tests start at once, so a test's time is about the run's,
-  # and with several whole runs on one Mac the run (not the test) outlasts the 60 s time limits. Scoped (--filter/--skip):
-  # one slot.
+  # and with several whole runs on one Mac the run (not the test) outlasts the 60 s time limits.
   weight=1
-  if [[ "$package" == PercolatorCore ]]; then
-    weight=2
-    for argument in "$@"; do
-      case "$argument" in --filter|--filter=*|--skip|--skip=*) weight=1 ;; esac
-    done
-  fi
+  [[ "$package" == PercolatorCore && $scoped -eq 0 ]] && weight=2
   # One temp root per package run (tests' TempDir, fake executables): whatever the run leaves there, processes
   # included, is reaped once it ends however it ended (#462). Short: Unix socket paths under it stay < 104 bytes.
   test_root=$(mktemp -d /tmp/pt-XXXXXX)

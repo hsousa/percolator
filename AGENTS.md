@@ -17,7 +17,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 - Index (read the one for the dir you touch):
   - `apps/mac/` Mac app, menu bar helper, hosts/remote/settings/sidebar UI; `apps/mac/UITests/` UI-test run policy + harness
   - `apps/ios/` iOS app (ADR 0002): flavors, App Group/keychain, adaptive layout, iOS UI-test lane
-  - `scripts/` test.sh lanes/caps, xcslot shim, diff-coverage, run.sh
+  - `scripts/` test.sh lanes/caps, xcslot shim, verify scope, run.sh
   - `packages/PercolatorUI/` transcript, message actions, composer/slash, status bar, capability-driven UI, motion
   - `packages/PercolatorClient/` DaemonStore, Hosts, per-session models + topics
   - `packages/PercolatorProtocol/` wire, Noise
@@ -30,10 +30,10 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 ## Build & Test
 
 ```bash
-scripts/test.sh 2>&1 | xcsift -f toon -E                      # all packages + browser host C++ tests (no extra args); check the exit code (xcsift can't parse the C++ suites)
+scripts/test.sh 2>&1 | xcsift -f toon -E                      # all packages + browser host (done.md lane `all`); check the exit code (xcsift can't parse C++)
 scripts/test.sh PercolatorCore --filter Config 2>&1 | xcsift -f toon -E   # one package, optionally filtered
 scripts/test.sh --host            # browser host C++ tests only; plain text, not xcsift: read `<suite>: N checks, M failures` + exit code
-scripts/diff-coverage.sh PercolatorCore   # changed lines no test executes, exit 1 = some
+scripts/affected-packages.sh   # verify lanes; a package lane = diff-coverage.sh <Pkg> (exit 1 uncovered, 2 failed)
 swift build --package-path packages/PercolatorCore && swift run --package-path packages/PercolatorCore percolatord   # also builds percolator-pty-helper (terminals need it next to percolatord)
 scripts/build.sh [--release] [--ios]   # Mac app; --ios: iOS app (simulator)
 scripts/test.sh --mac|--ios       # unit tests hosted by the Debug app (iOS: apps/ios/AGENTS.md)

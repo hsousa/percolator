@@ -44,6 +44,7 @@ trap 'rm -rf "$work"' EXIT
 # of the whole binary (dependencies included), which passed 5 GB in 3 s for PercolatorUI (#411). The lcov export here
 # streams, queued with a run cap. Measured peak RSS 2026-11-10: merge 49 MB (Core) / 22 MB (UI), export ≤ 68 MB both.
 covdir="$dir/.build/diff-coverage"
+scratch="$dir/.build/coverage"
 profdata="$covdir/coverage.profdata"
 raw=""
 if [[ $run -eq 1 ]]; then
@@ -53,7 +54,7 @@ if [[ $run -eq 1 ]]; then
   touch "$covdir/started"
   echo "diff-coverage: running $package tests with coverage (log: ${log#"$root"/})" >&2
   rc=0
-  LLVM_PROFILE_FILE="$covdir/raw/%p-%m.profraw" "$root/scripts/test.sh" "$package" \
+  LLVM_PROFILE_FILE="$covdir/raw/%p-%m.profraw" "$root/scripts/test.sh" "$package" --scratch-path "$scratch" \
     -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping > "$log" 2>&1 || rc=$?
   # A child spawned without LLVM_PROFILE_FILE writes default.profraw into its cwd (the package dir, or wherever the test
   # pointed it): its counts are missing from this run, and the file is gitignored, so nothing else shows it (#468). Tests
@@ -78,7 +79,7 @@ fi
 
 if [[ -z "$lcov" ]]; then
   [[ -n "$raw" || -f "$profdata" ]] || { echo "diff-coverage: no ${profdata#"$root"/} (run without --no-run)" >&2; exit 2; }
-  bin=$(swift build --package-path "$dir" --show-bin-path)
+  bin=$(swift build --package-path "$dir" --scratch-path "$scratch" --show-bin-path)
   objects=()
   for bundle in "$bin"/*.xctest; do
     [[ -d "$bundle" ]] || continue

@@ -1,0 +1,1 @@
+INTERNAL: Issue verification runs one full test run per affected package (coverage doubles as the verify run, in its own build directory), and finishing a branch skips re-verifying a tree already verified green. (#604)

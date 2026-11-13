@@ -198,6 +198,13 @@ logged "^xcslot run --weight 1 --label test PercolatorCore -- $lane $root/packag
 check "a PercolatorCore run scoped by --filter=… takes weight 1" $?
 run env "$test_sh" PercolatorUI --filter Composer
 ! logged '^xcodebuild'; check "extra args (a filtered run) skip the iOS build" $?
+run env "$test_sh" PercolatorUI --skip=Composer
+! logged '^xcodebuild'; check "a run scoped by --skip=… skips the iOS build" $?
+# diff-coverage.sh is the verify step (#604): its unscoped run (build flags, own scratch path) keeps the iOS build.
+run env "$test_sh" PercolatorUI --scratch-path /tmp/cov -Xswiftc -profile-generate
+logged "^xcslot run --weight 1 --label test PercolatorUI -- $lane --ios $root/packages/PercolatorUI --scratch-path /tmp/cov -Xswiftc -profile-generate\$" \
+  && logged "$(ios_build PercolatorUI)"
+check "build flags without --filter/--skip keep the iOS build" $?
 
 run env STUB_HOST_RC=1 "$test_sh"
 check "failing browser host tests make the run exit 1" $((status == 1 ? 0 : 1))

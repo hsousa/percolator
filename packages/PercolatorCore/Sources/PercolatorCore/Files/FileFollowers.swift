@@ -52,6 +52,8 @@ actor FileFollowers {
             // Another follower may have started it meanwhile.
             if entries[key] == nil, !shuttingDown { start(url, key: key, stamp: baseline) }
         }
+        // The stream starts off this actor (#563): a caller reading the file after this returns misses no change.
+        await entries[key]?.handle?.started()
         guard !shuttingDown, let entry = entries[key] else {
             continuation.finish()
             return stream

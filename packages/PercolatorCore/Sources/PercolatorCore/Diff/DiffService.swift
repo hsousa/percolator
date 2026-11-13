@@ -85,6 +85,7 @@ actor DiffService: DiffSubscribing {
                 }
             }
         }
+        await sessionWatches.ready(sessionID)
         guard let watch = watches[sessionID] else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
         // Nothing suspends from reading `latest` to registering, so the stream continues exactly where the summary ends.
         let id = UUID()

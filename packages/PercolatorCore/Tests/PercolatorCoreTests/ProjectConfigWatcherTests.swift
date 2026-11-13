@@ -148,10 +148,12 @@ import Testing
 
     // MARK: Real FSEvents
 
-    /// The real stream reaches the callback for both config files, never for another file, and stops on unwatch. How a
-    /// burst coalesces is `aBurstOfEventsBecomesOneCallbackAfterTheDebounce`'s (fake stream, manual clock): here five
-    /// saves under load can straddle the 200 ms window, or an earlier save's event can land after `settled`'s quiet
-    /// second, so an exact count flaked (#496).
+    /// The real stream reaches the callback for both config files, never for another file, and stops on unwatch. The only
+    /// test on real FSEvents: the settings pipeline above it runs on `FakeWatching`. How a burst coalesces is
+    /// `aBurstOfEventsBecomesOneCallbackAfterTheDebounce`'s (fake stream, manual clock; an exact count here flaked, #496).
+    /// Every positive check rewrites until a callback lands: the stream starts asynchronously, and under a loaded full
+    /// Core run fseventsd can drop a change outright (no event to any client, no drop flag; seen for in-place writes and
+    /// a checkout, #563), so one write is never enough.
     @Test(.timeLimit(.minutes(3)))
     func realStreamReportsBothConfigFilesIgnoresOtherFilesAndStopsOnUnwatch() async throws {
         let temp = try TempDir()
@@ -161,23 +163,18 @@ import Testing
         let watcher = ProjectConfigWatcher(watching: FSEventsWatching(latency: 0.05)) { _ in calls.record() }
         let project = Self.project(at: repo.path)
         await watcher.watch(project)
-        // The stream starts asynchronously: rewrite until it reports.
-        #expect(try await calls.rewrite(repo.appending(path: ".percolator.local.json"), untilPast: 0))
-
+        let local = repo.appending(path: ".percolator.local.json")
         // Atomic saves (temp file + rename) of the local file report.
-        let baseline = try await calls.settled()
-        for index in 0 ..< 5 {
-            try GitFixture.write("{\"n\": \(index)}\n", to: ".percolator.local.json", in: repo)
-        }
-        #expect(await calls.wait(past: baseline))
+        #expect(try await calls.rewrite(local, untilPast: 0))
+
+        // In-place writes report too.
+        #expect(try await calls.rewrite(local, untilPast: calls.settled(), atomically: false))
 
         // Another file under the root: nothing.
         #expect(try await calls.staysQuiet { try GitFixture.write("x\n", to: "README.md", in: repo) })
 
         // The shared file counts too.
-        let before = try await calls.settled()
-        try GitFixture.write("{}\n", to: ".percolator.json", in: repo)
-        #expect(await calls.wait(past: before))
+        #expect(try await calls.rewrite(repo.appending(path: ".percolator.json"), untilPast: calls.settled()))
 
         await watcher.unwatch(project.id)
         #expect(try await calls.staysQuiet { try GitFixture.write("{\"n\": 9}\n", to: ".percolator.local.json", in: repo) })
@@ -185,27 +182,51 @@ import Testing
 
     // MARK: Through SessionManager
 
-    /// Starts the manager's watcher, adds the fixture's repo and primes the stream by writing `tint` to the local file
-    /// until the project's settings show it.
-    static func watchedProject(_ f: ManagerFixture, tint: String = "#000001") async throws -> Project {
-        await f.manager.startConfigWatcher(watching: FSEventsWatching(latency: 0.05))
+    /// Starts the manager's watcher on `FakeWatching`, adds the fixture's repo and writes `tint` to its local file,
+    /// reported like FSEvents would. The pipeline tests fire the event themselves: real FSEvents can drop a change
+    /// outright under a loaded full run (#563); its delivery is `realStreamReportsBothConfigFiles…`'s.
+    static func watchedProject(_ f: ManagerFixture, tint: String = "#000001") async throws -> (Project, FakeWatching) {
+        let fake = FakeWatching()
+        await f.manager.startConfigWatcher(watching: fake)
         let project = try await f.manager.addProject(path: f.repo.path)
-        // FSEvents can miss the first write while the stream starts, so the file is rewritten, but with a doubling gap:
-        // each rewrite restarts the debounce window, and under full-suite load an event takes over a second to reach the
-        // refresh (task scheduling plus a `git ls-files` per refresh), so a fixed cadence could keep it from ever firing.
-        let write = { try GitFixture.write(#"{"appearance": {"tint": "\#(tint)"}}"#, to: ".percolator.local.json", in: f.repo) }
-        let primed = try await rewriting(write) { await f.store.project(project.id)?.settings?[.tint].user == .string(tint) }
-        #expect(primed)
-        return try #require(await f.store.project(project.id))
+        try GitFixture.write(#"{"appearance": {"tint": "\#(tint)"}}"#, to: localFile, in: f.repo)
+        #expect(await report(localFile, f, fake))
+        #expect(await waitFor { await f.store.project(project.id)?.settings?[.tint].user == .string(tint) })
+        return (try #require(await f.store.project(project.id)), fake)
     }
 
-    @Test(.timeLimit(.minutes(3)))
+    static let localFile = ".percolator.local.json"
+
+    /// Reports `name` (relative to the repo) changing, as FSEvents does (canonical path), through the watcher's own
+    /// filter, and waits until the refresh it causes has started reading the files. False when the filter dropped it.
+    static func report(_ name: String, _ f: ManagerFixture, _ fake: FakeWatching) async -> Bool {
+        let before = await f.manager.projectSettings.resolveCount
+        guard fake.fire(path: f.repo.canonicalized.appending(path: name).path) > 0 else { return false }
+        return await waitFor { await f.manager.projectSettings.resolveCount > before }
+    }
+
+    /// Counts `project`'s `project.upserted` events until a marker rename queued behind every refresh started so far.
+    static func upsertsBeforeMarker(
+        _ events: inout AsyncStream<SequencedEvent>.Iterator, _ f: ManagerFixture, _ project: Project
+    ) async throws -> Int {
+        try await f.manager.projectSettings.update(project.id) { $0.name = "marker" }
+        var upserts = 0
+        while let event = await events.next() {
+            guard case .projectUpserted(let upserted) = event.event, upserted.id == project.id else { continue }
+            if upserted.name == "marker" { break }
+            upserts += 1
+        }
+        return upserts
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func anExternalEditPublishesExactlyOneUpsertWithTheNewSettings() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await Self.watchedProject(f)
+        let (project, fake) = try await Self.watchedProject(f)
         var events = f.hub.subscribe().makeAsyncIterator()
-        try GitFixture.write(##"{"appearance": {"tint": "#000002"}}"##, to: ".percolator.local.json", in: f.repo)
+        try GitFixture.write(##"{"appearance": {"tint": "#000002"}}"##, to: Self.localFile, in: f.repo)
+        #expect(await Self.report(Self.localFile, f, fake))
         var upserts = 0
         while let event = await events.next() {
             guard case .projectUpserted(let upserted) = event.event, upserted.id == project.id else { continue }
@@ -213,51 +234,44 @@ import Testing
             if upserted.settings?[.tint].user == .string("#000002") { break }
         }
         #expect(upserts == 1)
-        // Late duplicate events (the rename's) refresh again but change nothing: no second upsert.
-        try await Task.sleep(for: .milliseconds(800))
-        try await f.store.updateProject(project.id) { $0.name = "marker" }
-        while let event = await events.next() {
-            guard case .projectUpserted(let upserted) = event.event, upserted.id == project.id else { continue }
-            if upserted.name == "marker" { break }
-            upserts += 1
-        }
-        #expect(upserts == 1)
+        // A late duplicate event (an atomic save's rename) refreshes again but changes nothing: no second upsert.
+        #expect(await Self.report(Self.localFile, f, fake))
+        #expect(try await Self.upsertsBeforeMarker(&events, f, project) == 0)
         await f.manager.stopConfigWatcher()
     }
 
     /// Editing the resolved icon image (no config file touched) refreshes the project: a new token, live (#133).
-    @Test(.timeLimit(.minutes(3)))
+    @Test(.timeLimit(.minutes(1)))
     func editingTheResolvedIconImageRefreshesTheToken() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await Self.watchedProject(f)
+        let (project, fake) = try await Self.watchedProject(f)
         let logo = f.repo.appending(path: "logo.png")
         try Data(repeating: 0x41, count: 9).write(to: logo)
         _ = try await f.update(project, .icon, user: .set(.icon(.image("logo.png"))))
-        var size = 10
-        let write = {
-            try Data(repeating: 0x42, count: size).write(to: logo)
-            size += 1
-        }
-        let refreshed = try await Self.rewriting(write) {
+        try Data(repeating: 0x42, count: 10).write(to: logo)
+        // Another image under the root isn't watched.
+        #expect(fake.fire(path: f.repo.canonicalized.appending(path: "other.png").path) == 0)
+        #expect(await Self.report("logo.png", f, fake))
+        #expect(await waitFor {
             guard case .image(_, let token)? = await f.store.project(project.id)?.settings?.resolvedIcon else { return false }
             return !token.hasSuffix(":9")
-        }
-        #expect(refreshed)
+        })
         await f.manager.stopConfigWatcher()
     }
 
-    @Test(.timeLimit(.minutes(3)))
+    @Test(.timeLimit(.minutes(1)))
     func deletingTheLocalFileDropsItsValues() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await Self.watchedProject(f)
-        try FileManager.default.removeItem(at: f.repo.appending(path: ".percolator.local.json"))
-        #expect(try await Self.eventually { await f.store.project(project.id)?.settings?[.tint].user == nil })
+        let (project, fake) = try await Self.watchedProject(f)
+        try FileManager.default.removeItem(at: f.repo.appending(path: Self.localFile))
+        #expect(await Self.report(Self.localFile, f, fake))
+        #expect(await waitFor { await f.store.project(project.id)?.settings?[.tint].user == nil })
         await f.manager.stopConfigWatcher()
     }
 
-    @Test(.timeLimit(.minutes(3)))
+    @Test(.timeLimit(.minutes(1)))
     func aBranchSwitchThatChangesTheSharedFileUpdatesTheSettings() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -267,10 +281,11 @@ import Testing
         try GitFixture.write(##"{"appearance": {"tint": "#00000b"}}"##, to: ".percolator.json", in: f.repo)
         try await GitFixture.commitAll("shared b", in: f.repo)
         try await GitFixture.git(["checkout", "main"], in: f.repo)
-        let project = try await Self.watchedProject(f)
+        let (project, fake) = try await Self.watchedProject(f)
         #expect(project.settings?[.tint].shared == .string("#00000A"))
         try await GitFixture.git(["checkout", "other"], in: f.repo)
-        #expect(try await Self.eventually { await f.store.project(project.id)?.settings?[.tint].shared == .string("#00000B") })
+        #expect(await Self.report(".percolator.json", f, fake))
+        #expect(await waitFor { await f.store.project(project.id)?.settings?[.tint].shared == .string("#00000B") })
         await f.manager.stopConfigWatcher()
     }
 
@@ -349,23 +364,16 @@ import Testing
         await f.manager.stopConfigWatcher()
     }
 
-    @Test(.timeLimit(.minutes(3)))
-    func updateSettingWithARealWatcherPublishesExactlyOneUpsert() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func updateSettingWithAWatcherPublishesExactlyOneUpsert() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await Self.watchedProject(f)
+        let (project, fake) = try await Self.watchedProject(f)
         var events = f.hub.subscribe().makeAsyncIterator()
         _ = try await f.update(project, .tint, user: .set(.string("#000003")))
-        // Past the debounce plus FSEvents latency, so the daemon's own write has been seen and refreshed to no change.
-        try await Task.sleep(for: .milliseconds(1500))
-        try await f.store.updateProject(project.id) { $0.name = "marker" }
-        var upserts = 0
-        while let event = await events.next() {
-            guard case .projectUpserted(let upserted) = event.event, upserted.id == project.id else { continue }
-            if upserted.name == "marker" { break }
-            upserts += 1
-        }
-        #expect(upserts == 1)
+        // The watcher sees the daemon's own write and refreshes to no change.
+        #expect(await Self.report(Self.localFile, f, fake))
+        #expect(try await Self.upsertsBeforeMarker(&events, f, project) == 1)
         await f.manager.stopConfigWatcher()
     }
 
@@ -422,17 +430,13 @@ private final class CallCounter: Sendable {
 
     func record() { calls.add(1, ordering: .relaxed) }
 
-    /// Bounded by the test's time limit only (`waitFor`), not a wall-clock deadline a loaded machine could miss.
-    func wait(past previous: Int) async -> Bool {
-        await waitFor { count > previous }
-    }
-
-    /// Rewrites `url` until a callback arrives, with a doubling gap: each rewrite restarts the debounce window, so a fixed
-    /// cadence shorter than an event's way to the callback under load would keep it from ever firing.
-    func rewrite(_ url: URL, untilPast previous: Int, limit: Duration = .seconds(60)) async throws -> Bool {
+    /// Rewrites `url` (an atomic save, or in place) until a callback arrives, with a doubling gap: each rewrite restarts
+    /// the debounce window, so a fixed cadence shorter than an event's way to the callback under load would keep it from
+    /// ever firing.
+    func rewrite(_ url: URL, untilPast previous: Int, atomically: Bool = true, limit: Duration = .seconds(60)) async throws -> Bool {
         var attempt = 0
         let write = {
-            try "{\"w\": \(attempt)}".write(to: url, atomically: true, encoding: .utf8)
+            try "{\"w\": \(attempt)}".write(to: url, atomically: atomically, encoding: .utf8)
             attempt += 1
         }
         return try await ProjectConfigWatcherTests.rewriting(write, limit: limit) { self.count > previous }

@@ -476,6 +476,8 @@ actor FileService: FilesServing {
                 followArchives()
             }
         }
+        // `.accepted` (and so the client's listing) only once the stream runs.
+        await sessionWatches.ready(sessionID)
         guard let watch = subscriptions[sessionID] else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
         let id = UUID()
         let (stream, continuation) = AsyncStream.makeStream(of: FilesChanged.self, bufferingPolicy: .bufferingNewest(16))

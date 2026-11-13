@@ -1,0 +1,1 @@
+FIXED: The daemon no longer stalls under heavy file-system load while starting file and config watches. (#563)

@@ -250,6 +250,93 @@ extension SessionWatchesTests {
         watches.release(Self.a, token: next)
         #expect(await pollUntil { watches.activePolls == 0 })
     }
+
+    /// `ready` returns only once the session's stream runs (its start is off the caller's thread, #563), and at once for a
+    /// session with no entry.
+    @Test(.timeLimit(.minutes(1)))
+    func readyWaitsUntilTheStreamRuns() async {
+        let watching = GatedStartWatching()
+        defer { watching.open() }
+        let watches = SessionWatches(watching: watching)
+        await watches.ready(Self.a)
+        let token = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in }
+        defer { watches.release(Self.a, token: token) }
+        let ready = Atomic<Bool>(false)
+        let waiting = Task {
+            await watches.ready(Self.a)
+            ready.store(true, ordering: .relaxed)
+        }
+        defer { waiting.cancel() }
+        #expect(await pollUntil { watching.waiters == 1 })
+        let early = ready.load(ordering: .relaxed)
+        #expect(!early)
+        watching.open()
+        #expect(await pollUntil { ready.load(ordering: .relaxed) })
+    }
+
+    /// A `ready` arriving while the first `acquire` is still creating the stream (entry made, handle not yet installed)
+    /// waits for the install instead of returning early.
+    @Test(.timeLimit(.minutes(1)))
+    func readyDuringTheFirstAcquireWaitsForItsHandle() async {
+        let watching = ScriptedWatching()
+        let watches = SessionWatches(watching: watching)
+        let ready = Atomic<Bool>(false)
+        let waiting = Mutex<Task<Void, Never>?>(nil)
+        watching.onFirstWatch {
+            waiting.withLock {
+                $0 = Task {
+                    await watches.ready(Self.a)
+                    ready.store(true, ordering: .relaxed)
+                }
+            }
+            // Bounded: give `ready` time to find the entry without a handle and keep yielding.
+            usleep(300_000)
+        }
+        let token = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in }
+        defer { watches.release(Self.a, token: token) }
+        defer { waiting.withLock { $0?.cancel() } }
+        #expect(await pollUntil { ready.load(ordering: .relaxed) })
+    }
+}
+
+/// A `FileWatching` whose handles' `started()` waits until `open()` (a slow fseventsd).
+private final class GatedStartWatching: FileWatching, Sendable {
+    private struct State {
+        var opened = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    /// `started()` calls still waiting.
+    var waiters: Int { state.withLock { $0.waiting.count } }
+
+    func open() {
+        let waiting = state.withLock { state in
+            state.opened = true
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
+        Handle(owner: self)
+    }
+
+    private struct Handle: FileWatchHandle {
+        let owner: GatedStartWatching
+        func stop() {}
+        func started() async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resume = owner.state.withLock { state in
+                    if !state.opened { state.waiting.append(continuation) }
+                    return state.opened
+                }
+                if resume { continuation.resume() }
+            }
+        }
+    }
 }
 
 /// A `FileWatching` that runs a hook inside its first `watch` (before it returns) and keeps every stream's callback,

@@ -158,7 +158,11 @@ actor GitStatusService {
                 }
             }
         }
-        watch.initial = Task { [weak self] in await self?.refreshWatched(id, viaDebounce: false) }
+        // After the stream runs (it starts off this actor, #563), so no change falls between the first refresh and it.
+        watch.initial = Task { [weak self] in
+            await handle.started()
+            await self?.refreshWatched(id, viaDebounce: false)
+        }
     }
 
     // MARK: Refresh

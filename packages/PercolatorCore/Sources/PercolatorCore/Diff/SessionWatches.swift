@@ -86,6 +86,20 @@ final class SessionWatches: Sendable {
         }
     }
 
+    /// Returns once the session's stream runs (it starts off the caller's thread, #563), so a read after this misses no
+    /// change; at once without an entry. A concurrent first `acquire` installs its handle right after `watch` returns.
+    func ready(_ session: SessionID) async {
+        while true {
+            let (exists, handle) = entries.withLock { ($0[session] != nil, $0[session]?.handle) }
+            if let handle {
+                await handle.started()
+                return
+            }
+            // Rare (two services subscribing the same session at once) and short (`watch` doesn't wait for fseventsd).
+            guard exists, (try? await Task.sleep(for: .milliseconds(1))) != nil else { return }
+        }
+    }
+
     /// Removes the listener `token`; the last one stops the session's stream. Unknown tokens are ignored.
     func release(_ session: SessionID, token: UUID) {
         let stopping = entries.withLock { entries -> Entry? in

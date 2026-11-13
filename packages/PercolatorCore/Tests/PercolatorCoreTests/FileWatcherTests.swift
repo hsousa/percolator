@@ -89,6 +89,50 @@ import Testing
         #expect(changes.count == settled)
     }
 
+    /// `FSEventStreamStart` is a synchronous round trip to fseventsd that took up to 8 s under a loaded full Core run, and
+    /// every caller is an actor on the cooperative pool (#563): the stream starts on the watcher's own queue, after the
+    /// caller got its handle, and a stop waits for that start.
+    @Test func startingTheStreamNeverBlocksTheCaller() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let release = DispatchSemaphore(value: 0)
+        let returned = Atomic<Bool>(false), startedAfterReturn = Atomic<Bool>(false), started = Atomic<Bool>(false)
+        let watcher = FSEventsWatcher(root: temp.url, latency: 0.05, start: { stream in
+            // Bounded: with a start on the caller's thread this times out (no `signal` yet) and records false.
+            _ = release.wait(timeout: .now() + 5)
+            startedAfterReturn.store(returned.load(ordering: .relaxed), ordering: .relaxed)
+            started.store(true, ordering: .relaxed)
+            return FSEventStreamStart(stream)
+        }, onChange: { _ in })
+        returned.store(true, ordering: .relaxed)
+        #expect(watcher.isWatching)
+        release.signal()
+        watcher.stop()
+        let ran = started.load(ordering: .relaxed), afterReturn = startedAfterReturn.load(ordering: .relaxed)
+        #expect(ran)
+        #expect(afterReturn)
+        #expect(!watcher.isWatching)
+    }
+
+    /// The caller has its handle before fseventsd registers the stream (`SinceNow`): `started()` returns only once the
+    /// start has run, so a caller reading after it misses no change (#563).
+    @Test func startedReturnsOnceTheStreamHasStarted() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let ran = Atomic<Bool>(false)
+        let watcher = FSEventsWatcher(root: temp.url, latency: 0.05, start: { stream in
+            usleep(200_000) // a slow fseventsd, on the watcher's queue
+            ran.store(true, ordering: .relaxed)
+            return FSEventStreamStart(stream)
+        }, onChange: { _ in })
+        await watcher.started()
+        let started = ran.load(ordering: .relaxed)
+        #expect(started)
+        watcher.stop()
+        // A stopped (or refused) watch has nothing to wait for.
+        await watcher.started()
+    }
+
     @Test func dropsRootChangesAndRelevantMustScansAskForARescan() {
         let plain = FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)
         let mustScan = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)

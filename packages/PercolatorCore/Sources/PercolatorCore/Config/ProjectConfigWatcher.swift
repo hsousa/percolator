@@ -32,8 +32,9 @@ actor ProjectConfigWatcher {
     /// The projects with a live stream (for tests).
     var watchedProjects: Set<ProjectID> { Set(watches.keys) }
 
-    /// Starts watching `project`'s root; nothing for a non-git project or one already watched.
-    func watch(_ project: Project) {
+    /// Starts watching `project`'s root and returns once the stream runs; nothing for a non-git project or one already
+    /// watched.
+    func watch(_ project: Project) async {
         guard project.isGitRepository, watches[project.id] == nil else { return }
         let id = project.id, onChange = onChange
         let debouncer = Debouncer(delay: debounce, clock: clock) { await onChange(id) }
@@ -49,6 +50,8 @@ actor ProjectConfigWatcher {
             return
         }
         watches[id] = (handle, debouncer)
+        // The stream starts off this actor (#563): a refresh after this returns misses no edit.
+        await handle.started()
     }
 
     /// Stops watching the project; a change waiting out its debounce is dropped.

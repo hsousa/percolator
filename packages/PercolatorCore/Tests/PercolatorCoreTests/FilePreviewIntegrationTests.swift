@@ -35,8 +35,19 @@ import PercolatorClient
         #expect(changed)
         if case .text(let text, _, _)? = preview.content { #expect(text.contains("Second draft")) }
 
+        // Under a loaded full run FSEvents can drop a change outright (#563): recreate and remove again until it lands.
         try FileManager.default.removeItem(at: file)
-        #expect(await waitFor { @MainActor in preview.isDeleted })
+        var waits = 0
+        let deleted = await waitFor { @MainActor in
+            if preview.isDeleted { return true }
+            waits += 1
+            if waits % 300 == 0 {
+                try? "# Spec\n".write(to: file, atomically: true, encoding: .utf8)
+                try? FileManager.default.removeItem(at: file)
+            }
+            return false
+        }
+        #expect(deleted)
         #expect(preview.content != nil)
 
         await preview.stop()

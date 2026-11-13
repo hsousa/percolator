@@ -7,10 +7,15 @@ protocol FileWatchHandle: Sendable {
     func stop()
     /// False when the watch never started (FSEvents refused the folder): the caller polls instead.
     var isWatching: Bool { get }
+    /// Returns once the watch reports changes (the stream's start, which `watch` doesn't wait for, has run). Callers await
+    /// it before reading the state it guards, so no change falls between the read and the stream; it never blocks a
+    /// thread.
+    func started() async
 }
 
 extension FileWatchHandle {
     var isWatching: Bool { true }
+    func started() async {}
 }
 
 /// One FSEvents callback's worth of changes.
@@ -27,7 +32,8 @@ struct FileEvents: Sendable, Equatable {
 /// their HEAD, index and refs count. `sharedGitDirs` is the common directory of a linked worktree, which other worktrees
 /// write to as well: only its refs and `packed-refs` count (a base branch moving), never its own HEAD or index.
 /// `onChange` gets the batch's relevant paths (absolute, as FSEvents reports them: canonical) and whether FSEvents asked
-/// for a rescan (`FileEvents.rescan`); a batch with neither is never delivered.
+/// for a rescan (`FileEvents.rescan`); a batch with neither is never delivered. A stream reports changes made once it
+/// runs: `FileWatchHandle.started()`.
 protocol FileWatching: Sendable {
     func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle
     /// Watches `root` alone, reporting only events whose path passes `isRelevant` (replacing the default git-aware filter).
@@ -76,10 +82,12 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "percolator.file-watcher")
 
-    /// `isRelevant`, when given, replaces the default filter (`isRelevant(_:gitDirs:sharedGitDirs:)`).
+    /// `isRelevant`, when given, replaces the default filter (`isRelevant(_:gitDirs:sharedGitDirs:)`). `start` is a test
+    /// seam standing in for `FSEventStreamStart`.
     init(
         root: URL, gitDirs: [URL] = [], sharedGitDirs: [URL] = [], latency: TimeInterval,
-        isRelevant: (@Sendable (String) -> Bool)? = nil, onChange: @escaping @Sendable (FileEvents) -> Void
+        isRelevant: (@Sendable (String) -> Bool)? = nil, start: @escaping @Sendable (FSEventStreamRef) -> Bool = { FSEventStreamStart($0) },
+        onChange: @escaping @Sendable (FileEvents) -> Void
     ) {
         let gitPaths = gitDirs.map { $0.canonicalized.path }
         let sharedPaths = sharedGitDirs.map { $0.canonicalized.path }
@@ -117,11 +125,22 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             return
         }
         FSEventStreamSetDispatchQueue(created, queue)
-        FSEventStreamStart(created)
+        // `FSEventStreamStart` is a synchronous round trip to fseventsd that took up to 8 s under a loaded full Core run
+        // (#563), and every caller is an actor on the cooperative pool: start on the stream's own queue. The stream
+        // reports changes from its registration on (`SinceNow`): callers `await started()` before reading what it
+        // guards. `stop()` runs after this on the same queue.
+        nonisolated(unsafe) let starting = created
+        queue.async { _ = start(starting) }
         stream = created
     }
 
     var isWatching: Bool { lock.withLock { stream != nil } }
+
+    /// The start was queued on `queue` before this could be called, so a block queued now runs after it.
+    func started() async {
+        guard isWatching else { return }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in queue.async { done.resume() } }
+    }
 
     func stop() {
         let stopping = lock.withLock { () -> FSEventStreamRef? in
@@ -129,10 +148,14 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             return stream
         }
         guard let stopping else { return }
-        FSEventStreamStop(stopping)
-        FSEventStreamInvalidate(stopping)
-        // Release (which frees the callback's context) only after any callback still running on `queue` has returned.
+        // On `queue`: after the start queued there (a stop never precedes it) and after any callback still running.
         // `stop()` is never called from the callback, so this can't deadlock.
+        nonisolated(unsafe) let stream = stopping
+        queue.sync {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+        }
+        // Release (which frees the callback's context) only after any callback queued before the invalidate has run.
         queue.sync {}
         FSEventStreamRelease(stopping)
     }

@@ -477,12 +477,13 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
         await settle()
         #expect(await rig.approvals.pendingCount == 1 && rig.recorder.resolved.isEmpty)
         await gate.open()
+        try await creatorSettled(rig, creatorEnded)
         await settle()
         #expect(!creatorEnded.finished)
         #expect(await rig.approvals.waiterCount == 1)
         try await rig.approvals.answer(requestID: id, .allow)
-        await settle()
-        #expect(creatorEnded.finished && creatorEnded.code == nil && !creatorEnded.wasCancelled)
+        try await rig.eventually { creatorEnded.finished }
+        #expect(creatorEnded.code == nil && !creatorEnded.wasCancelled)
         #expect(rig.recorder.requested.count == 1 && rig.recorder.resolved == [id])
         creator.cancel()
     }
@@ -604,14 +605,13 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
         let task = rig.start(url: "https://example.com")
         let ended = Ended(task)
         while await gate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
-        await settle()
+        await rig.clock.waitForSleepers(1)
         #expect(rig.clock.sleeperCount == 1)
         rig.clock.advance(by: BrowserApprovals.defaultTimeout)
-        await settle()
-        #expect(await rig.approvals.pendingCount == 0)
+        while await rig.approvals.pendingCount > 0 { try Task.checkCancellation(); await Task.yield() }
         await gate.open()
-        await settle()
-        #expect(ended.finished && ended.code == .approvalRequired)
+        try await rig.eventually { ended.finished && !rig.recorder.resolved.isEmpty }
+        #expect(ended.code == .approvalRequired)
         let id = try #require(rig.recorder.requested.first).id
         #expect(rig.recorder.resolved == [id])
         task.cancel()
@@ -624,15 +624,15 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
         let task = rig.start(url: "https://example.com")
         let ended = Ended(task)
         while await notifyGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
-        await settle()
+        await rig.clock.waitForSleepers(1)
         #expect(rig.clock.sleeperCount == 1)
         rig.clock.advance(by: BrowserApprovals.defaultTimeout)
-        await settle()
+        try await rig.eventually { !rig.recorder.resolved.isEmpty }
         let id = try #require(rig.recorder.requested.first).id
         #expect(rig.recorder.resolved == [id])
         await notifyGate.open()
-        await settle()
-        #expect(ended.finished && ended.code == .approvalRequired)
+        try await rig.eventually { ended.finished }
+        #expect(ended.code == .approvalRequired)
         #expect(rig.recorder.resolved == [id])
         task.cancel()
     }
@@ -671,7 +671,7 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
         try await rig.approvals.authorize(session: s1, tab: nil, project: "/q", url: "https://other.com")
         #expect(rig.recorder.requested.count == 2)
         let again = rig.start(url: "https://example.com")
-        await settle()
+        try await rig.eventually { rig.recorder.requested.count >= 3 }
         #expect(rig.recorder.requested.count == 3)
         again.cancel()
         _ = await again.result
@@ -688,8 +688,8 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
         let id = try #require(rig.recorder.requested.first).id
         let answering = Task { try await rig.approvals.answer(requestID: id, .allow) }
         while await resolvedGate.arrived < 1 { try Task.checkCancellation(); await Task.yield() }
-        await settle()
-        #expect(ended.finished && ended.code == nil)
+        try await rig.eventually { ended.finished }
+        #expect(ended.code == nil)
         await resolvedGate.open()
         try await finish(answering)
         task.cancel()

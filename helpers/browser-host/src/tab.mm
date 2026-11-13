@@ -1667,6 +1667,15 @@ class TabManagerImpl final : public TabManager {
   void Cdp(Tab* t, const StringMap& a, ReplyFn reply) {
     const std::string* raw = Arg(a, "m");
     if (!raw || raw->size() > kMaxCDPCall) return reply(OpReply::Error(kCodeInvalidRequest, "cdp needs m (JSON)"));
+    // #537 `site`: the URL the daemon authorized (absent = its gate is off), checked against the committed main frame.
+    const std::string* site = Arg(a, "site");
+    if (site && site->size() > kMaxNavUrl) return reply(OpReply::Error(kCodeInvalidRequest, "cdp site too long"));
+    // No page yet: the whole call (site, gate, audit) runs at dispatch, once the browser exists.
+    if (!t->browser) {
+      if (!t->CanQueue()) return reply(OpReply::Error(kCodeBusy, "too many ops before the page exists"));
+      t->WhenReady(reply, [this, t, a, reply] { Cdp(t, a, reply); });
+      return;
+    }
     NSData* d = [NSData dataWithBytes:raw->data() length:raw->size()];
     id parsed = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
     NSDictionary* m = [parsed isKindOfClass:NSDictionary.class] ? parsed : nil;
@@ -1680,13 +1689,20 @@ class TabManagerImpl final : public TabManager {
     // Policy, then the per-tab evaluate rate limit (CdpGate), once per call: a queued call is not checked again.
     std::string script;
     CdpCall call = CdpCallFor(method, params, m[@"sessionId"] != nil, &script);
-    std::optional<CdpError> err = CdpGate(call, t->client->origin(), t->evalLimiter, gNowSeconds());
+    // Site first (a call on a page that changed sites spends no rate token), then the policy and rate limit.
+    std::optional<CdpError> err;
+    if (site) {
+      CefRefPtr<CefFrame> main = t->browser->GetMainFrame();
+      err = CdpSiteRefusal(*site, main ? Str(main->GetURL()) : "");
+    }
+    const bool site_refused = err.has_value();
+    if (!err) err = CdpGate(call, t->client->origin(), t->evalLimiter, gNowSeconds());
     if (IsAuditedCdpMethod(call.method)) {
       cdp_audited_++;
       Log("%s", AuditLine(t->id, call.method, script, err).c_str());  // hash only, never the script
     }
     if (err) {
-      if (err->code == -32000) cdp_rate_limited_++;  // the only -32000 CdpGate returns
+      if (!site_refused && err->code == -32000) cdp_rate_limited_++;  // the only -32000 CdpGate returns
       Log("tab %s: cdp %s refused (%s)", t->id.c_str(), call.method.c_str(), err->message.c_str());
       return CdpReplyJson(reply, @{@"code" : @(err->code), @"message" : NS(err->message)});
     }

@@ -47,6 +47,7 @@ import PercolatorProtocol
             let sent = try #require(rig.fake.requests(op: BrowserHostOp.cdp).first)
             #expect(sent.tab == rig.tab.local)
             #expect(sent.args["m"] == #"{"method":"Runtime.evaluate","params":{"expression":"1+1","returnByValue":true}}"#)
+            #expect(sent.args["site"] == nil, "no approvals wired: no site for the host to check (#537)")
             #expect(await rig.tabNow()?.agentActive == true)
         }
     }

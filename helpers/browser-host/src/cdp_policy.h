@@ -50,6 +50,15 @@ struct CdpError {
 // (-32601); Runtime.evaluate / callFunctionOn script > kMaxCdpScript (-32602).
 std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin);
 
+// `scheme://host:port` of an http/https URL (scheme and host lowercased, userinfo dropped, default port 80/443 filled
+// in, IPv6 literal kept in brackets); nullopt for any other scheme, no authority, an empty host or a bad port.
+std::optional<std::string> UrlOrigin(std::string_view url);
+
+// #537: the `cdp` op's `site` (the URL the daemon authorized) against the main frame's committed URL at dispatch.
+// Blank site ("" / about:blank): only a blank committed page passes. Else both must have a UrlOrigin and they must be
+// equal (a blank or unparsable committed page is refused). Refusal: -32000 "page not on the authorized site".
+std::optional<CdpError> CdpSiteRefusal(std::string_view site, std::string_view committed);
+
 // Runtime.evaluate / Runtime.callFunctionOn: audited (AuditLine) and rate limited per tab.
 bool IsAuditedCdpMethod(std::string_view method);
 

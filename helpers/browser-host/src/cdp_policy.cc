@@ -111,6 +111,53 @@ std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin) {
   return std::nullopt;
 }
 
+std::optional<std::string> UrlOrigin(std::string_view url) {
+  size_t colon = url.find(':');
+  if (colon == std::string_view::npos) return std::nullopt;
+  std::string scheme(url.substr(0, colon));
+  for (char& c : scheme) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (scheme != "http" && scheme != "https") return std::nullopt;
+  std::string_view rest = url.substr(colon + 1);
+  if (rest.substr(0, 2) != "//") return std::nullopt;
+  rest.remove_prefix(2);
+  std::string_view authority = rest.substr(0, rest.find_first_of("/?#"));
+  if (size_t at = authority.rfind('@'); at != std::string_view::npos) authority.remove_prefix(at + 1);
+  std::string_view host = authority;
+  std::string_view port;
+  if (!authority.empty() && authority.front() == '[') {
+    size_t close = authority.find(']');
+    if (close == std::string_view::npos) return std::nullopt;
+    host = authority.substr(0, close + 1);
+    std::string_view after = authority.substr(close + 1);
+    if (!after.empty() && after.front() != ':') return std::nullopt;
+    if (!after.empty()) port = after.substr(1);
+  } else if (size_t c = authority.rfind(':'); c != std::string_view::npos) {
+    host = authority.substr(0, c);
+    port = authority.substr(c + 1);
+  }
+  if (host.empty() || port.size() > 5) return std::nullopt;
+  unsigned value = 0;
+  for (char c : port) {
+    if (c < '0' || c > '9') return std::nullopt;
+    value = value * 10 + static_cast<unsigned>(c - '0');
+  }
+  if (value > 65535) return std::nullopt;
+  if (port.empty()) value = scheme == "https" ? 443 : 80;
+  std::string out = scheme + "://";
+  for (char c : host) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return out + ":" + std::to_string(value);
+}
+
+std::optional<CdpError> CdpSiteRefusal(std::string_view site, std::string_view committed) {
+  auto blank = [](std::string_view u) { return u.empty() || u == "about:blank"; };
+  if (blank(site)) {
+    if (blank(committed)) return std::nullopt;
+  } else if (std::optional<std::string> want = UrlOrigin(site)) {
+    if (want == UrlOrigin(committed)) return std::nullopt;
+  }
+  return CdpError{-32000, "page not on the authorized site"};
+}
+
 uint64_t Fnv1a(std::string_view bytes) {
   uint64_t h = 0xcbf29ce484222325ull;
   for (char c : bytes) {

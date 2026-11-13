@@ -6,7 +6,7 @@
 # Needs Pillow (PIL) in this interpreter's site-packages: python3 -I ignores the user site (exit 2 without it).
 # pbhtool: swiftc -O helpers/browser-host/tests/pbhtool.swift -o <dir>/pbhtool (counts windows by pid, prints `input`
 # description args for click/key/scroll). Covers: ready, ctx/title/loading/url, one window per tab, policy (agent/person, file:, link-local,
-# page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, agent Network.enable refused + no Network.* cdp events,
+# page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, #537 site vs committed origin, agent Network.enable refused + no Network.* cdp events,
 # agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
 # rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, Fn key code, modifier down without its bit, NaN, unknown arg -> invalidRequest + stats input_refused;
 # #373 modifier keys alone -> keydown/keyup with left/right code and Caps Lock state, no key.unhandled), two-finger history
@@ -767,6 +767,31 @@ try:
           "JS confirm answered by the host (false) + dialog event %s" % (e and e["data"]))
     r = req("cdp", "t1", m="not json")
     check(r and not r["ok"] and r["code"] == "invalidRequest", "malformed cdp -> invalidRequest")
+    # #537: `site` = the URL the daemon authorized; the committed main frame must still be on its origin.
+    def cdp_site(site):
+        r = req("cdp", "t1", m=json.dumps({"method": "Runtime.evaluate", "params": {"expression": "1"}}), site=site)
+        return json.loads(r["result"]["m"]) if r and r.get("ok") else r
+    st_s = req("stats")["result"]
+    m = cdp_site(ORIGIN + "/other/path?q")
+    check(m and "result" in m, "cdp with the page's own origin as site runs %s" % m)
+    for bad in ("http://localhost:%d/" % PORT, "https://127.0.0.1:%d/" % PORT, "http://127.0.0.1:%d/" % (PORT + 1), "", "about:blank", "nope"):
+        m = cdp_site(bad)
+        check(m and m.get("error") == {"code": -32000, "message": "page not on the authorized site"}, "cdp with site %r refused %s" % (bad, m))
+    st_s2 = req("stats")["result"]
+    check(st_s2.get("cdp_rate_limited") == st_s.get("cdp_rate_limited"), "site refusals are not counted as rate limited")
+    r = req("cdp", "t1", m=json.dumps({"method": "Runtime.evaluate", "params": {"expression": "1"}}), site="h" * 8193)
+    check(r and not r["ok"] and r["code"] == "invalidRequest", "cdp site over 8192 bytes -> invalidRequest")
+    # A cdp pipelined behind tab.create (no page yet) queues and is checked at dispatch: answered, never dropped.
+    nid[0] += 1; cid = nid[0]; nid[0] += 1; qid = nid[0]
+    s.sendall((json.dumps({"id": cid, "op": "tab.create", "args": {"id": "tS", "url": ORIGIN + "/index.html", "w": "400", "h": "300"}}) + "\n" +
+               json.dumps({"id": qid, "op": "cdp", "tab": "tS", "args": {"m": json.dumps({"method": "Runtime.evaluate", "params": {"expression": "location.href"}}), "site": ORIGIN + "/index.html"}}) + "\n").encode())
+    with cv: cv.wait_for(lambda: qid in replies, 15)
+    r = replies.get(qid)
+    m = json.loads(r["result"]["m"]) if r and r.get("ok") else None
+    check(m is not None and ("result" in m or m.get("error", {}).get("message") == "page not on the authorized site"),
+          "cdp queued behind tab.create answered %s" % (m or r))
+    print("MEASURED cdp right after tab.create (no page yet):", m)
+    req("tab.destroy", "tS")
     # A refused line that carries an id is answered (not left to time out).
     nid[0] += 1; bad = nid[0]
     s.sendall(('{"id":%d,"op":"nav","tab":"t1","args":{"url":1}}\n' % bad).encode())

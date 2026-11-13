@@ -192,6 +192,29 @@ final class Outcome: @unchecked Sendable {
             try await rig.service.answerApproval(BrowserSitesAnswerParams(requestID: try #require(gate.requested.first).id, answer: .allow))
             #expect(await rig.until { first.finished })
             #expect(first.failure == nil && rig.fake.requests(op: BrowserHostOp.cdp).count == 2)
+            #expect(rig.fake.requests(op: BrowserHostOp.cdp).last?.args["site"] == "https://other.test/", "the site the person approved")
+        }
+    }
+
+    /// #537: the host re-checks the committed page against the URL the gate authorized, at dispatch.
+    @Test func anAgentCdpTellsTheHostTheSiteItAuthorized() async throws {
+        try await withGate(url: "https://a.test/page?q=1") { gate in
+            let rig = gate.rig
+            await gate.grants.set(project: gate.project, site: "a.test", .allow)
+            rig.fake.reply(for: BrowserHostOp.cdp, ok: true, result: ["m": #"{"error":{"code":-32000,"message":"page not on the authorized site"}}"#])
+            let result = try await rig.service.cdp(BrowserCdpParams(tabID: rig.tab, method: "Page.getLayoutMetrics"))
+            #expect(rig.fake.requests(op: BrowserHostOp.cdp).first?.args["site"] == "https://a.test/page?q=1")
+            #expect(result.error == BrowserCdpError(code: -32000, message: "page not on the authorized site"), "the host's refusal is the answer")
+        }
+    }
+
+    @Test func anAgentCdpOnABlankTabAsksTheHostForABlankPage() async throws {
+        try await withGate(url: "") { gate in
+            let rig = gate.rig
+            rig.fake.reply(for: BrowserHostOp.cdp, ok: true, result: ["m": #"{"result":{}}"#])
+            _ = try await rig.service.cdp(BrowserCdpParams(tabID: rig.tab, method: "Page.getLayoutMetrics"))
+            #expect(gate.requested.isEmpty)
+            #expect(rig.fake.requests(op: BrowserHostOp.cdp).first?.args["site"] == "")
         }
     }
 

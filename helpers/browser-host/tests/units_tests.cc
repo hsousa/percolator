@@ -670,6 +670,82 @@ void TestCdpGate() {
   CHECK(!pbh::CdpGate(eval, Origin::Agent, l, 0.1));  // refill
 }
 
+// #537: the daemon's authorized site against the committed main-frame URL.
+void TestCdpSite() {
+  struct OriginRow {
+    const char* url;
+    const char* origin;  // nullptr = none
+  };
+  for (OriginRow r : std::initializer_list<OriginRow>{
+           {"https://example.com/a?b#c", "https://example.com:443"},
+           {"HTTPS://EXAMPLE.com", "https://example.com:443"},
+           {"http://example.com", "http://example.com:80"},
+           {"http://example.com:8080/x", "http://example.com:8080"},
+           {"https://example.com:443/", "https://example.com:443"},
+           {"https://user:pw@example.com/", "https://example.com:443"},
+           {"https://a@b@example.com/", "https://example.com:443"},
+           {"http://[::1]:8080/x", "http://[::1]:8080"},
+           {"http://[::1]/", "http://[::1]:80"},
+           {"http://127.0.0.1:3000", "http://127.0.0.1:3000"},
+           {"https://xn--bcher-kva.example/", "https://xn--bcher-kva.example:443"},
+           {"https://example.com?q", "https://example.com:443"},
+           {"https://example.com#f", "https://example.com:443"},
+           {"https://example.com:", "https://example.com:443"},
+           {"about:blank", nullptr},
+           {"", nullptr},
+           {"data:text/html,hi", nullptr},
+           {"file:///tmp/x", nullptr},
+           {"chrome-error://chromewebdata/", nullptr},
+           {"ws://example.com", nullptr},
+           {"https:example.com", nullptr},
+           {"https://", nullptr},
+           {"https:///path", nullptr},
+           {"https://user@/", nullptr},
+           {"https://example.com:abc/", nullptr},
+           {"https://example.com:-1/", nullptr},
+           {"https://example.com:99999/", nullptr},
+           {"http://[::1/", nullptr},
+           {"http://[::1]x/", nullptr},
+       }) {
+    std::optional<std::string> o = pbh::UrlOrigin(r.url);
+    if (r.origin) {
+      CHECK_CTX(o && *o == r.origin, r.url);
+    } else {
+      CHECK_CTX(!o, r.url);
+    }
+  }
+  struct SiteRow {
+    const char* site;
+    const char* committed;
+    bool allowed;
+  };
+  for (SiteRow r : std::initializer_list<SiteRow>{
+           {"https://example.com/a", "https://example.com/b?c", true},
+           {"https://example.com/", "https://EXAMPLE.com:443/", true},
+           {"http://localhost:3000/", "http://localhost:3000/next", true},
+           {"", "", true},
+           {"", "about:blank", true},
+           {"about:blank", "about:blank", true},
+           {"https://example.com/", "https://evil.example/", false},    // redirected cross-site
+           {"https://example.com/", "https://sub.example.com/", false},  // origin, not site
+           {"https://example.com/", "http://example.com/", false},       // scheme
+           {"http://localhost:3000/", "http://localhost:3001/", false},  // port
+           {"https://example.com/", "about:blank", false},
+           {"https://example.com/", "", false},
+           {"https://example.com/", "chrome-error://chromewebdata/", false},
+           {"https://example.com/", "data:text/html,x", false},
+           {"", "https://example.com/", false},
+           {"about:blank", "https://example.com/", false},
+           {"not a url", "not a url", false},  // unparsable never matches, even itself
+           {"file:///a", "file:///a", false},
+       }) {
+    std::optional<pbh::CdpError> err = pbh::CdpSiteRefusal(r.site, r.committed);
+    std::string ctx = std::string(r.site) + " vs " + r.committed;
+    CHECK_CTX(r.allowed == !err, ctx.c_str());
+    if (err) CHECK_CTX(err->code == -32000 && err->message == "page not on the authorized site", ctx.c_str());
+  }
+}
+
 void TestOpRanges() {
   auto size = [](pbh::ArgMap m) { return pbh::CreateSizeArgs(m); };
   std::optional<pbh::TabSize> s = size({});
@@ -2301,6 +2377,7 @@ int main() {
   TestCheckNavigation();
   TestRateLimiter();
   TestCdpGate();
+  TestCdpSite();
   TestOpRanges();
   TestSiteClear();
   TestClearLifecycle();

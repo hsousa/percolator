@@ -18,8 +18,8 @@ extension BrowserService {
     /// Gate for an agent op on `tab`: returns when the site of `targetURL` (else the tab's current URL) may be acted on,
     /// else throws `siteDenied` / `approvalRequired` / `CancellationError`. Waits for the person without holding the CDP
     /// lane (callers gate before `enterCdpLane`/`perform`). An empty or `about:blank` URL with no target skips the gate.
-    /// Returns the origin (`Self.origin(of:)`) that was authorized, nil when nothing was gated. `caller`: the agent, or an
-    /// unverified local client acting as one (#547: its own prompt and answers).
+    /// Returns the URL that was authorized, nil when nothing was gated. `caller`: the agent, or an unverified local client
+    /// acting as one (#547: its own prompt and answers).
     @discardableResult
     func authorizeAgent(tab: BrowserTabID, targetURL: String?, caller: BrowserCaller = .agent) async throws -> String? {
         guard let approvals else { return nil }
@@ -28,11 +28,11 @@ extension BrowserService {
         guard !Self.isBlank(url) else { return nil }
         let project = try await projectPath(of: session)
         try await approvals.authorize(session: session.id, tab: tab, project: project, url: url, caller: caller)
-        return Self.origin(of: url)
+        return url
     }
 
-    /// The origin of the tab's stored URL now (nil: gate off or blank). Compared with what `authorizeAgent` returned by
-    /// a call that holds the CDP lane.
+    /// The origin of the tab's stored URL now (nil: gate off or blank). Compared with the origin of what `authorizeAgent`
+    /// returned by a call that holds the CDP lane.
     func currentAgentOrigin(tab: BrowserTabID) async throws -> String? {
         guard approvals != nil else { return nil }
         let (_, stored) = try await liveTab(tab)

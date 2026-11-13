@@ -1,0 +1,1 @@
+FIXED mac: An agent can no longer run page commands on a site you didn't approve when the page redirects itself just before the command runs. (#537)

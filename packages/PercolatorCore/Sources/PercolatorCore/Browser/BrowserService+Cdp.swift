@@ -61,7 +61,7 @@ extension BrowserService {
         guard !stopped, client != nil else { throw Self.unavailable }
         _ = try await liveTab(params.tabID)
         await cdpAfterLiveTab?()
-        let request = BrowserHostRequest(op: BrowserHostOp.cdp, tab: params.tabID.local, args: ["m": try params.hostMessage()])
+        var args = ["m": try params.hostMessage()]
         // Authorize the tab's current site (the wait for the person holds no lane), take the lane, then re-derive the
         // site: a call that queued behind another may find the page redirected to a site nobody approved. Then the lane
         // is released at once (no pacing gap) and the gate runs again, never waiting for a prompt while holding it.
@@ -79,9 +79,15 @@ extension BrowserService {
                 leaveCdpLane(params.tabID, lane: lane, cooldown: false)
                 throw error
             }
-            if current == authorized { break }
+            if current == authorized.map(Self.origin(of:)) {
+                // #537: the stored URL lags the host's commits; the host refuses at dispatch unless its main frame is
+                // still on this URL's origin ("" = a blank page). No approvals wired = no gate = no site.
+                if approvals != nil { args["site"] = authorized ?? "" }
+                break
+            }
             leaveCdpLane(params.tabID, lane: lane, cooldown: false)
         }
+        let request = BrowserHostRequest(op: BrowserHostOp.cdp, tab: params.tabID.local, args: args)
         do {
             let reply = try await perform(params.tabID, origin: .agent) { client, _ in try await client.send(request) }
             leaveCdpLane(params.tabID, lane: lane)

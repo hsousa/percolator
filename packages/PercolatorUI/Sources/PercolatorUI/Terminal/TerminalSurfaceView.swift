@@ -12,6 +12,8 @@ public struct TerminalSurfaceView: View {
     let onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
     let fontFamily: String?
     let fontSize: Double
+    @State private var linkHover = TerminalLinkHover()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `fontFamily`/`fontSize`: the terminal font setting (`TerminalFontSetting`; nil family = system monospaced),
     /// re-applied on every update but assigned only when it changes. Nerd Font icons the font lacks come from the
@@ -35,13 +37,25 @@ public struct TerminalSurfaceView: View {
         ZStack {
             SwiftTermHost(
                 session: session, wantsFocus: wantsFocus, onFocusGained: onFocusGained, onOpenLink: onOpenLink,
-                fontFamily: fontFamily, fontSize: fontSize
+                fontFamily: fontFamily, fontSize: fontSize, linkHover: linkHover
             )
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let point): linkHover.moved(to: point)
+                case .ended: linkHover.ended()
+                }
+            }
             switch session.phase {
             case .connecting, .reconnecting: DelayedProgressView().controlSize(.small)
             default: EmptyView()
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if let destination = linkHover.destination {
+                LinkDestinationBubble(destination: destination).transition(.opacity)
+            }
+        }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: linkHover.destination)
         .background(.background)
     }
 }
@@ -53,6 +67,7 @@ private struct SwiftTermHost: NSViewRepresentable {
     let onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
     let fontFamily: String?
     let fontSize: Double
+    let linkHover: TerminalLinkHover
 
     /// The session the view is bound to, so a different one (the same view reused for another terminal) rebinds it.
     final class Coordinator {
@@ -68,6 +83,8 @@ private struct SwiftTermHost: NSViewRepresentable {
         view.onFocusGained = onFocusGained
         view.onOpenLink = onOpenLink
         view.apply(fontFamily: fontFamily, size: fontSize)
+        linkHover.lookup = { [weak view] in view?.linkDestination(at: $0) }
+        view.onScreenChange = { [linkHover] in linkHover.contentChanged() }
         connect(view, to: session)
         return view
     }

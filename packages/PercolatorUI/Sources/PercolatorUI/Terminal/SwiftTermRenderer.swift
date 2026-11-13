@@ -10,6 +10,8 @@ import Synchronization
 final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRenderer {
     var onInput: ((Data) -> Void)?
     var onResize: ((_ cols: Int, _ rows: Int) -> Void)?
+    /// What's on screen changed: output drawn, scrolled or resized (the link bubble looks again, `TerminalLinkHover`).
+    var onScreenChange: (() -> Void)?
     /// Takes first responder when the view is added to a window (set before it is: read once there).
     var wantsFocus = false
     /// Called when the view becomes first responder, however that came about (restore, click, ⌘T).
@@ -25,6 +27,13 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
     /// SwiftTerm's nonisolated `send(source: Terminal, …)`, which the parse calls synchronously.
     private let replaying = Mutex(false)
+    /// SwiftTerm's `Terminal` behind this view, for link lookups (`linkDestination(at:)`): the view doesn't expose it, so
+    /// `configure` primes it from the one callback that passes it (`send(source: Terminal, …)`, see `capture`).
+    private let parser = Mutex(ParserRef())
+
+    private struct ParserRef: @unchecked Sendable {
+        weak var terminal: Terminal?
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -47,6 +56,14 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         setAccessibilityLabel(String(localized: "Terminal", bundle: .module))
         // On the element whose value is the screen text, so a query by identifier reads it (UI tests).
         setAccessibilityIdentifier("terminal-surface")
+        notifyUpdateChanges = true
+        capture()
+    }
+
+    /// A status query (DSR 5) parsed as replay: SwiftTerm answers it through `send(source: Terminal, …)`, synchronously
+    /// within the parse, which records the `Terminal`; the answer itself is dropped like any replayed one.
+    private func capture() {
+        feedReplay(Data("\u{1B}[5n".utf8))
     }
 
     // MARK: Font
@@ -148,6 +165,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     /// Every byte SwiftTerm's terminal sends to the program (query answers, mouse and focus reports) passes here before it
     /// is posted to the main queue; nothing passes while replaying.
     nonisolated override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        parser.withLock { if $0.terminal !== source { $0.terminal = source } }
         guard !replaying.withLock({ $0 }) else { return }
         super.send(source: source, data: data)
     }
@@ -163,6 +181,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         if sizeFilter.shouldSend(cols: newCols, rows: newRows) { onResize?(newCols, newRows) }
+        onScreenChange?()
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {}
@@ -173,11 +192,36 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         onInput?(Data(data))
     }
 
-    func scrolled(source: TerminalView, position: Double) {}
+    func scrolled(source: TerminalView, position: Double) {
+        onScreenChange?()
+    }
+
+    /// Visible rows changed (`notifyUpdateChanges`, set in `configure`).
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
+        onScreenChange?()
+    }
 
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
         guard let url = TerminalLinks.url(from: link) else { return }
         if let onOpenLink { onOpenLink(url, false) } else { openExternally(url) }
+    }
+
+    /// The destination of the web link at `point` (top-left origin in `bounds`, SwiftUI's hover space), OSC 8 or found in
+    /// the text, as `LinkDestination` shows it; nil off a link, outside the grid or for a link `TerminalLinks` refuses.
+    func linkDestination(at point: CGPoint) -> String? {
+        guard let terminal = parser.withLock({ $0.terminal }), bounds.contains(point) else { return nil }
+        // SwiftTerm's own point-to-cell mapping (window coordinates, bottom-left origin) gives `row * cols + col` with the
+        // column unclamped: the row's start (x = 0) tells a column past the last one, which would wrap onto the next row.
+        let flippedY = bounds.height - point.y
+        let index = characterIndex(for: convert(CGPoint(x: point.x, y: flippedY), to: nil))
+        let rowStart = characterIndex(for: convert(CGPoint(x: 0, y: flippedY), to: nil))
+        let link = terminal.terminalLock.withLock { () -> String? in
+            let cols = terminal.cols
+            let position = Position(col: index - rowStart, row: cols > 0 ? rowStart / cols : 0)
+            guard cols > 0, rowStart >= 0, (0 ..< cols).contains(position.col), position.row < terminal.rows else { return nil }
+            return terminal.link(at: .screen(position), mode: .explicitAndImplicit)
+        }
+        return link.flatMap(TerminalLinks.url(from:)).map(LinkDestination.text(for:))
     }
 
     func bell(source: TerminalView) {
@@ -212,7 +256,5 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     }
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
-
-    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 }
 #endif

@@ -5,21 +5,23 @@ import SwiftUI
 /// Marks an inline code run inside a prose `Text` (`Text` custom attributes can't ride an `AttributedString`).
 struct InlineCodeChip: TextAttribute {}
 
-/// Marks a link run inside a prose `Text`.
-struct LinkRun: TextAttribute {}
+/// Marks a link run inside a prose `Text`, with its destination (the hover tooltip, #535).
+struct LinkRun: TextAttribute {
+    let url: URL
+}
 
 extension AgentMarkdown {
     /// A stretch of a prose run with one styling: the `Text` is built from these.
     struct Part {
         var text: AttributedString
         var code: Bool
-        var link: Bool
+        var link: URL?
         var heading: Int?
     }
 
     static func parts(of prose: AttributedString) -> [Part] {
         prose.runs[InlineCodeKey.self, HeadingKey.self, AttributeScopes.FoundationAttributes.LinkAttribute.self].map { code, heading, link, range in
-            Part(text: AttributedString(prose[range]), code: code == true, link: link != nil, heading: heading)
+            Part(text: AttributedString(prose[range]), code: code == true, link: link, heading: heading)
         }
     }
 
@@ -29,7 +31,7 @@ extension AgentMarkdown {
         joined(parts(of: prose).map { part in
             var text = SwiftUI.Text(part.text)
             if part.code { text = text.monospaced().foregroundStyle(.primary).customAttribute(InlineCodeChip()) }
-            if part.link { text = text.customAttribute(LinkRun()) }
+            if let link = part.link { text = text.customAttribute(LinkRun(url: link)) }
             if let heading = part.heading {
                 text = text.font(heading <= 1 ? .title2 : heading == 2 ? .title3 : .headline).fontWeight(.semibold)
             }
@@ -80,11 +82,17 @@ enum ChipRects {
     }
 }
 
-/// Where the last draw put a prose `Text`'s link runs (its own coordinates). Written while drawing, read on hover: a
-/// plain box, never observed, so a draw invalidates nothing.
+/// A link run as drawn: its bounds in the `Text`'s coordinates and its destination.
+struct DrawnLink: Equatable, Sendable {
+    var rect: CGRect
+    var url: URL
+}
+
+/// Where the last draw put a prose `Text`'s link runs. Written while drawing, read on hover: a plain box, never
+/// observed, so a draw invalidates nothing.
 final class LinkRectBox: Sendable {
-    private let stored = Mutex<[CGRect]>([])
-    var rects: [CGRect] {
+    private let stored = Mutex<[DrawnLink]>([])
+    var links: [DrawnLink] {
         get { stored.withLock { $0 } }
         set { stored.withLock { $0 = newValue } }
     }
@@ -96,7 +104,7 @@ struct ProseRenderer: TextRenderer {
     let links: LinkRectBox?
 
     func draw(layout: SwiftUI.Text.Layout, in context: inout GraphicsContext) {
-        var linkRects: [CGRect] = []
+        var drawn: [DrawnLink] = []
         for line in layout {
             let runs = line.map { ($0.typographicBounds.rect, $0[InlineCodeChip.self] != nil) }
             for chip in ChipRects.merge(runs) {
@@ -106,31 +114,32 @@ struct ProseRenderer: TextRenderer {
                 )
             }
             for run in line {
-                if run[LinkRun.self] != nil { linkRects.append(run.typographicBounds.rect) }
+                if let link = run[LinkRun.self] { drawn.append(DrawnLink(rect: run.typographicBounds.rect, url: link.url)) }
                 context.draw(run)
             }
         }
-        if let links { links.rects = linkRects }
+        if let links { links.links = drawn }
     }
 }
 
-/// The cursor over a prose `Text` with links (a selectable `Text` keeps the I-beam over links otherwise).
-struct LinkHover {
+/// The cursor over a prose `Text` with links (a selectable `Text` keeps the I-beam over links otherwise), and the link
+/// under the pointer (its destination is the tooltip, #535).
+struct LinkHover: Equatable {
     enum Cursor: Equatable { case pointingHand, iBeam, arrow }
 
-    private var overLink = false
+    private(set) var hovered: URL?
 
     /// The cursor to set as the pointer moves to `point`; nil leaves the current one.
-    mutating func moved(to point: CGPoint, links: [CGRect]) -> Cursor? {
-        let was = overLink
-        overLink = links.contains { $0.contains(point) }
-        return overLink ? .pointingHand : was ? .iBeam : nil
+    mutating func moved(to point: CGPoint, links: [DrawnLink]) -> Cursor? {
+        let was = hovered != nil
+        hovered = links.first { $0.rect.contains(point) }?.url
+        return hovered != nil ? .pointingHand : was ? .iBeam : nil
     }
 
     /// The cursor to set as the pointer leaves the text.
     mutating func ended() -> Cursor? {
-        defer { overLink = false }
-        return overLink ? .arrow : nil
+        defer { hovered = nil }
+        return hovered != nil ? .arrow : nil
     }
 }
 
@@ -204,30 +213,46 @@ private struct ProseRowView: View {
     }
 }
 
-/// A prose run's `Text` with its chips and, on macOS, the pointing hand over its links.
+/// A prose run's `Text` with its chips and, on macOS, the pointing hand and destination tooltip over its links.
 struct ProseText: View {
     let prose: AttributedString
-    private let hasLinks: Bool
-    @State private var links = LinkRectBox()
-    @State private var hover = LinkHover()
-
-    init(prose: AttributedString) {
-        self.prose = prose
-        hasLinks = prose.runs[AttributeScopes.FoundationAttributes.LinkAttribute.self].contains { $0.0 != nil }
-    }
 
     var body: some View {
         AgentMarkdown.text(prose)
             .lineSpacing(AgentMarkdown.lineSpacing)
-            .textRenderer(ProseRenderer(links: hasLinks ? links : nil))
+            .linkHover(prose)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension View {
+    /// Draws this `AgentMarkdown.text(prose)` with `ProseRenderer` (chips, link bounds); on macOS, over a link, the
+    /// pointing hand, and the link reported to the surface's destination bubble (`LinkHoverDestination`, #535).
+    func linkHover(_ prose: AttributedString) -> some View {
+        modifier(LinkHoverModifier(hasLinks: prose.runs[AttributeScopes.FoundationAttributes.LinkAttribute.self].contains { $0.0 != nil }))
+    }
+}
+
+/// One modifier chain whatever `hasLinks` is, so a streamed paragraph gaining its first link keeps its `Text` (and the
+/// selection in it).
+private struct LinkHoverModifier: ViewModifier {
+    let hasLinks: Bool
+    @State private var links = LinkRectBox()
+    @State private var hover = LinkHover()
+    @Environment(\.linkHoverDestination) private var bubble
+
+    func body(content: Content) -> some View {
+        content
+            .textRenderer(ProseRenderer(links: hasLinks ? links : nil))
             #if os(macOS)
             .onContinuousHover { phase in
-                guard hasLinks else { return }
+                // No `hasLinks` guard: a link that streamed away while hovered still clears on leaving.
+                let before = hover.hovered
                 let cursor = switch phase {
-                case .active(let point): hover.moved(to: point, links: links.rects)
+                case .active(let point): hover.moved(to: point, links: links.links)
                 case .ended: hover.ended()
                 }
+                if hover.hovered != before { bubble?.hover(hover.hovered, by: links) }
                 switch cursor {
                 case .pointingHand?: NSCursor.pointingHand.set()
                 case .iBeam?: NSCursor.iBeam.set()
@@ -235,6 +260,7 @@ struct ProseText: View {
                 case nil: break
                 }
             }
+            .onDisappear { bubble?.hover(nil, by: links) }
             #endif
     }
 }

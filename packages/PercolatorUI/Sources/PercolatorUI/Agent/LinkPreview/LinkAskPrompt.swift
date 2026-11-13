@@ -39,9 +39,5 @@ public struct LinkAskPrompt: Equatable, Sendable {
 
     /// Printable ASCII stays (existing `%` escapes too); everything else (bidi overrides, zero-width marks, controls,
     /// spaces, non-ASCII) is percent-encoded UTF-8.
-    static func shown(_ text: String) -> String {
-        text.addingPercentEncoding(withAllowedCharacters: printableASCII) ?? text
-    }
-
-    private static let printableASCII = CharacterSet(charactersIn: Unicode.Scalar(0x21)! ... Unicode.Scalar(0x7E)!)
+    static func shown(_ text: String) -> String { LinkDestination.escaped(text) }
 }

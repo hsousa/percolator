@@ -228,5 +228,35 @@ import Testing
         #expect(log.files.isEmpty)
         #expect(log.asked.isEmpty)
     }
+
+    @MainActor final class Seen {
+        var bubble: LinkHoverDestination?
+        var appeared = false
+    }
+
+    private struct BubbleProbe: View {
+        let seen: Seen
+        @Environment(\.linkHoverDestination) private var bubble
+        var body: some View {
+            Color.clear.frame(width: 10, height: 10).onAppear {
+                seen.bubble = bubble
+                seen.appeared = true
+            }
+        }
+    }
+
+    /// Prose `Text`s in the cell report their hovered link to the cell's previewer's bubble (#535); no previewer, none.
+    @Test(arguments: [true, false])
+    func linksBelowReportToThePreviewersBubble(hasPreviewer: Bool) async throws {
+        let previewer = LinkPreviewer(hostName: nil, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _, _ in })
+        let seen = Seen()
+        let host = NSHostingView(rootView: BubbleProbe(seen: seen).linkPreviews(hasPreviewer ? previewer : nil, files: nil, item: "r"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        #expect(await HostFixtures.eventually { seen.appeared })
+        #expect(seen.bubble === (hasPreviewer ? previewer.hover : nil))
+    }
 }
 #endif

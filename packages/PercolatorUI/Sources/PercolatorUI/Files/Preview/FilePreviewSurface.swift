@@ -87,6 +87,7 @@ public struct FilePreviewSurface: View {
             } else {
                 MarkdownPreviewView(text: text, truncated: truncated, revision: preview.revision)
                     .linkPreviews(linkPreviewer, files: files, item: path)
+                    .overlay { LinkHoverBubbleLayer(hover: linkPreviewer?.hover) }
             }
         case let .text(text, truncated):
             FileTextView(text: text, truncated: truncated, path: path, idPrefix: "preview")

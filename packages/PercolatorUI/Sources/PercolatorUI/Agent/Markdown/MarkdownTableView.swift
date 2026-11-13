@@ -28,11 +28,13 @@ struct MarkdownTableView: View {
     }
 
     private func cell(_ cell: MarkdownTableModel.Cell, column: Int) -> some View {
-        Text(Self.styled(cell.text)).multilineTextAlignment(table.alignments[column].text)
+        let text = Self.styled(cell.text)
+        return AgentMarkdown.text(text).multilineTextAlignment(table.alignments[column].text).linkHover(text)
     }
 
-    /// `Text` doesn't draw the code intent itself: inline code is monospaced and neutral like prose chips (a cell has
-    /// no `ProseRenderer`, so a plain background stands in for the chip).
+    /// `Text` doesn't draw the code intent itself: inline code is monospaced and neutral like prose chips. A cell's code
+    /// carries no `InlineCodeKey`, so its `ProseRenderer` (link bounds, `linkHover`) draws no chip: a plain background
+    /// stands in for it.
     static func styled(_ text: AttributedString) -> AttributedString {
         var text = text
         for (intent, range) in text.runs[\.inlinePresentationIntent] where intent?.contains(.code) == true {

@@ -163,6 +163,7 @@ public struct AgentSurfaceView: View {
                     context.queue = queue
                     context.fork = fork
                 }
+                .overlay { LinkHoverBubbleLayer(hover: linkPreviewer?.hover) }
             }
             TodoStrip(
                 items: TodoState.current(in: conversation), chip: TasksGating.gated(TasksChipModel(tasks: conversation.tasks), provider: provider),

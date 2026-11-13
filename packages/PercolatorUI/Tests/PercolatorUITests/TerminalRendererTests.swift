@@ -2,6 +2,7 @@ import Foundation
 import Testing
 #if os(macOS)
 import AppKit
+import SwiftUI
 #endif
 @testable import PercolatorUI
 
@@ -87,6 +88,17 @@ import AppKit
         #expect(answers.contains("2026;"))
     }
 
+    /// The renderer reaches SwiftTerm's `Terminal` through a status query parsed as replay (`capture`): its answer never
+    /// reaches the program, and the screen stays blank.
+    @Test func reachingTheTerminalSendsAndShowsNothing() async throws {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        var input: [String] = []
+        renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(input.isEmpty)
+        #expect(screen(renderer).allSatisfy { $0.isEmpty })
+    }
+
     /// A replay that turns mouse reporting on and asks for status, cursor and window-size reports sends nothing.
     @Test func replayedBytesSendNothingEvenWithMouseReportingOn() async throws {
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
@@ -134,6 +146,72 @@ import AppKit
         renderer.requestOpenLink(source: renderer, link: "https://example.com/a", params: [:])
         renderer.requestOpenLink(source: renderer, link: "file:///etc/passwd", params: [:])
         #expect(opened == [URL(string: "https://example.com/a")!])
+    }
+
+    /// The point (top-left origin, like SwiftUI's hover) at the centre of a cell.
+    private func point(col: Int, row: Int, in renderer: SwiftTermRenderer) -> CGPoint {
+        let dimensions = renderer.terminalDimensions
+        let optimal = renderer.getOptimalFrameSize()
+        let cell = CGSize(width: renderer.bounds.width / CGFloat(dimensions.cols), height: optimal.height / CGFloat(dimensions.rows))
+        return CGPoint(x: (CGFloat(col) + 0.5) * cell.width, y: (CGFloat(row) + 0.5) * cell.height)
+    }
+
+    /// The pointer over a link shows where it goes (#535): an OSC 8 link's target, not its text, in ASCII; a link found in
+    /// plain text too; nothing over plain text or a link the terminal never opens. SwiftTerm makes no link of a raw
+    /// non-ASCII OSC 8 target (the spec allows only printable ASCII): nothing shows, and nothing opens on a click either.
+    @Test func overAWebLinkTheDestinationShowsEncoded() {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        renderer.feed(Data((
+            "\u{1B}]8;;https://xn--pple-43d.com/%E2%80%AEx\u{1B}\\apple.com\u{1B}]8;;\u{1B}\\ plain\r\n"
+                + "see https://example.com/y\r\n"
+                + "\u{1B}]8;;file:///etc/passwd\u{1B}\\notes\u{1B}]8;;\u{1B}\\\r\n"
+                + "\u{1B}]8;;https://аpple.com/\u{202E}x\u{1B}\\raw\u{1B}]8;;\u{1B}\\"
+        ).utf8))
+        #expect(renderer.linkDestination(at: point(col: 1, row: 3, in: renderer)) == nil)
+        #expect(renderer.linkDestination(at: point(col: 2, row: 0, in: renderer)) == "https://xn--pple-43d.com/%E2%80%AEx")
+        #expect(renderer.linkDestination(at: point(col: 12, row: 0, in: renderer)) == nil)
+        #expect(renderer.linkDestination(at: point(col: 8, row: 1, in: renderer)) == "https://example.com/y")
+        #expect(renderer.linkDestination(at: point(col: 1, row: 1, in: renderer)) == nil)
+        #expect(renderer.linkDestination(at: point(col: 1, row: 2, in: renderer)) == nil)
+        #expect(renderer.linkDestination(at: CGPoint(x: -5, y: -5)) == nil)
+        #expect(renderer.linkDestination(at: CGPoint(x: 5_000, y: 5_000)) == nil)
+    }
+
+    /// The bubble shows the whole destination: a long one wraps within the pane instead of being truncated.
+    @Test func theLinkBubbleWrapsALongDestination() {
+        func size(_ destination: String) -> CGSize {
+            let host = NSHostingView(rootView: LinkDestinationBubble(destination: destination).frame(width: 240, alignment: .leading))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize
+        }
+        let short = size("https://example.com/")
+        let long = size("https://example.com/" + String(repeating: "segment/", count: 30))
+        #expect(long.width <= 240)
+        #expect(long.height > short.height * 3, "short \(short), long \(long)")
+    }
+
+    /// Moves within one cell answer from the last lookup; another cell asks the terminal again.
+    /// A point past the last column (the strip a pane width leaves beyond whole cells) is no cell: it must not wrap onto
+    /// the next row's link.
+    @Test(arguments: [640.0, 643.0, 647.0])
+    func pastTheLastColumnIsNoLink(width: Double) {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: width, height: 400))
+        renderer.feed(Data("plain\r\nhttps://example.com/next".utf8))
+        let row0 = point(col: 0, row: 0, in: renderer)
+        #expect(renderer.linkDestination(at: CGPoint(x: width - 0.5, y: row0.y)) == nil)
+        #expect(renderer.linkDestination(at: point(col: 3, row: 1, in: renderer)) == "https://example.com/next")
+    }
+
+    /// New output, a scroll or a resize tells the link bubble to look again.
+    @Test func screenChangesAreReported() {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        var changes = 0
+        renderer.onScreenChange = { changes += 1 }
+        renderer.rangeChanged(source: renderer, startY: 0, endY: 1)
+        renderer.scrolled(source: renderer, position: 0.5)
+        renderer.sizeChanged(source: renderer, newCols: 90, newRows: 30)
+        #expect(changes == 3)
+        #expect(renderer.notifyUpdateChanges)
     }
 
     @Test func aHandlerReplacesTheSystemOpener() {

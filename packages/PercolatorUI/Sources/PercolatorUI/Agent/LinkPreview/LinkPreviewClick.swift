@@ -127,6 +127,7 @@ struct LinkPreviewsModifier: ViewModifier {
                 }
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { state.size = $0 }
                 .environment(\.openURL, OpenURLAction { url in handle(url, previewer: previewer) })
+                .environment(\.linkHoverDestination, previewer.hover)
                 .popover(
                     isPresented: isPresented,
                     attachmentAnchor: .rect(.rect(CGRect(origin: state.anchor, size: CGSize(width: 1, height: 1)))),

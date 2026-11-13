@@ -429,7 +429,8 @@ import Testing
         let parts = AgentMarkdown.parts(of: text)
         #expect(parts.map { plain($0.text) }.joined() == plain(text))
         #expect(parts.filter(\.code).map { plain($0.text) } == ["\u{2009}x\u{2009}"])
-        #expect(parts.filter(\.link).map { plain($0.text) } == ["l"])
+        #expect(parts.filter { $0.link != nil }.map { plain($0.text) } == ["l"])
+        #expect(parts.compactMap(\.link) == [URL(string: "https://a.b")!])
         #expect(parts.compactMap(\.heading) == [1])
     }
 
@@ -448,15 +449,20 @@ import Testing
 }
 
 @Suite(.timeLimit(.minutes(1))) struct LinkHoverTests {
-    private let links = [CGRect(x: 10, y: 0, width: 40, height: 16)]
+    private let first = URL(string: "https://example.com/a")!
+    private let second = URL(string: "https://example.com/b")!
+    private var links: [DrawnLink] {
+        [DrawnLink(rect: CGRect(x: 10, y: 0, width: 40, height: 16), url: first),
+         DrawnLink(rect: CGRect(x: 50, y: 0, width: 20, height: 16), url: second)]
+    }
 
     @Test func overALinkThePointingHandOffItTheIBeamOnce() {
         var hover = LinkHover()
         #expect(hover.moved(to: CGPoint(x: 2, y: 5), links: links) == nil)
         #expect(hover.moved(to: CGPoint(x: 20, y: 5), links: links) == .pointingHand)
         #expect(hover.moved(to: CGPoint(x: 30, y: 5), links: links) == .pointingHand)
-        #expect(hover.moved(to: CGPoint(x: 60, y: 5), links: links) == .iBeam)
-        #expect(hover.moved(to: CGPoint(x: 70, y: 5), links: links) == nil)
+        #expect(hover.moved(to: CGPoint(x: 80, y: 5), links: links) == .iBeam)
+        #expect(hover.moved(to: CGPoint(x: 90, y: 5), links: links) == nil)
     }
 
     @Test func leavingRestoresTheArrowOnlyFromALink() {
@@ -465,6 +471,62 @@ import Testing
         _ = hover.moved(to: CGPoint(x: 20, y: 5), links: links)
         #expect(hover.ended() == .arrow)
         #expect(hover.ended() == nil)
+    }
+
+    /// The tooltip names the link under the pointer (#535): it follows the pointer from link to link and clears off them.
+    @Test func theHoveredLinkFollowsThePointer() {
+        var hover = LinkHover()
+        #expect(hover.hovered == nil)
+        _ = hover.moved(to: CGPoint(x: 20, y: 5), links: links)
+        #expect(hover.hovered == first)
+        _ = hover.moved(to: CGPoint(x: 55, y: 5), links: links)
+        #expect(hover.hovered == second)
+        _ = hover.moved(to: CGPoint(x: 90, y: 5), links: links)
+        #expect(hover.hovered == nil)
+        _ = hover.moved(to: CGPoint(x: 20, y: 5), links: links)
+        _ = hover.ended()
+        #expect(hover.hovered == nil)
+    }
+
+    /// The surface's bubble shows the link hovered last; a `Text` the pointer left (or that went away) clears only its own.
+    @MainActor @Test func theSurfaceBubbleNamesTheLastHoveredLink() {
+        let bubble = LinkHoverDestination()
+        let one = LinkRectBox()
+        let two = LinkRectBox()
+        bubble.hover(first, by: one)
+        #expect(bubble.destination == "https://example.com/a")
+        bubble.hover(second, by: two)
+        bubble.hover(nil, by: one)
+        #expect(bubble.destination == "https://example.com/b")
+        bubble.hover(nil, by: two)
+        #expect(bubble.destination == nil)
+        bubble.hover(URL(string: "https://аpple.com/")!, by: one)
+        #expect(bubble.destination == "https://xn--pple-43d.com/")
+    }
+
+    /// The layer draws the bubble only while a link is hovered.
+    @MainActor @Test func theBubbleLayerDrawsOnlyWhileALinkIsHovered() throws {
+        let bubble = LinkHoverDestination()
+        let reporter = LinkRectBox()
+        func pixels() throws -> Int {
+            let host = NSHostingView(rootView: LinkHoverBubbleLayer(hover: bubble).frame(width: 300, height: 80))
+            host.frame = CGRect(x: 0, y: 0, width: 300, height: 80)
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            var count = 0
+            for x in 0 ..< rep.pixelsWide { for y in 0 ..< rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { count += 1 } }
+            return count
+        }
+        #expect(try pixels() == 0)
+        bubble.hover(first, by: reporter)
+        #expect(try pixels() > 100)
+    }
+
+    @Test func theTooltipShowsTheDestinationAFileLinkItsPath() {
+        #expect(LinkDestination.text(forTranscriptLink: URL(string: "https://аpple.com/x")!) == "https://xn--pple-43d.com/x")
+        #expect(LinkDestination.text(forTranscriptLink: URL(string: "percolator-file:docs/a%20b.md")!) == "docs/a%20b.md")
+        #expect(LinkDestination.text(forTranscriptLink: URL(string: "mailto:a@b.c")!) == "mailto:a@b.c")
     }
 }
 
@@ -543,14 +605,15 @@ import Testing
         let box = LinkRectBox()
         let prose = try prose("before [a link](https://example.com) after")
         _ = try coveredPixels(AgentMarkdown.text(prose).textRenderer(ProseRenderer(links: box)).fixedSize())
-        let rect = try #require(box.rects.first)
-        #expect(box.rects.count == 1)
-        #expect(rect.minX > 20 && rect.width > 20 && rect.height > 10, "\(rect)")
+        let link = try #require(box.links.first)
+        #expect(box.links.count == 1)
+        #expect(link.url == URL(string: "https://example.com"))
+        #expect(link.rect.minX > 20 && link.rect.width > 20 && link.rect.height > 10, "\(link.rect)")
 
         let none = LinkRectBox()
-        none.rects = [.zero]
+        none.links = [DrawnLink(rect: .zero, url: URL(string: "https://a.b")!)]
         _ = try coveredPixels(AgentMarkdown.text(try self.prose("no links")).textRenderer(ProseRenderer(links: none)).fixedSize())
-        #expect(none.rects.isEmpty)
+        #expect(none.links.isEmpty)
     }
 
     /// Past `maxInterpolatedTexts` parts the `Text` nests interpolations: the chip tags still reach the renderer.

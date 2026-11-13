@@ -11,3 +11,9 @@ How `PercolatorUI/Simulator/` draws a foldable. Read on demand; rules for every 
   - Lane: `LaneDecoder.mirrorLayer`, on from the first `SimulatorVideoMirrorView` for the decoder's life (no keyframe request: re-enabling would blank it up to 10 s), starts at a keyframe, a failed main frame stops it until the next.
 - Both halves tilt toward the viewer, half the bend each, unshaded (`bends`, Device Hub); closing, the stationary share flattens while the moving half swings to 180 (black back past 90). Moving half = the one DRAWN left (or top) from the group's turn (`Geometry(_:degrees:)`), like a book.
 - Area drag/pinch never take a gesture starting over the screen (`SimulatorZoom.areaGestureApplies`). Focus ring at the zoomed `screenRect` (clipped by the area), touch layer at the visible part. A lit-screen swap's turn snaps (`SimulatorPoseChange.turnDuration`).
+
+## RingRenderer (`Simulator/RingRenderer`)
+
+- Copies each frame into 4 reused IOSurfaces (the surface picks its own stride, copy row by row).
+- Adaptive timer, not a free-running 60 Hz one (it beats against the writer).
+- Throughput run (alone): `PERCOLATOR_PERF=1 scripts/test.sh PercolatorUI --filter RingRendererThroughput 2>&1 | grep 'fps ring'`.

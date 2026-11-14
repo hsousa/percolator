@@ -1,0 +1,1 @@
+INTERNAL: A test cancelled by its time limit now fails instead of trapping and killing the whole test process: tests check a count with `try #require` before indexing (new `IndexAfterExpectGuardTests` lint), and two tests that could outlive a cancellation (a `yes` child spinning its reader, a gated request blocking `DaemonServer.stop`) clean up on every exit. (#618)

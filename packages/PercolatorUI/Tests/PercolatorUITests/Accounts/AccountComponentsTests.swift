@@ -11,9 +11,9 @@ import Testing
             id: id, label: label, email: email, needsReauth: needsReauth, createdAt: Date(timeIntervalSince1970: 0))
     }
 
-    @Test func defaultComesFirstWithNilID() {
+    @Test func defaultComesFirstWithNilID() throws {
         let entries = AccountPickerModel.entries(accounts: [Self.account("work", label: "Work")])
-        #expect(entries.count == 2)
+        try #require(entries.count == 2)
         #expect(entries[0].accountID == nil)
         #expect(entries[0].needsReauth == false)
         #expect(entries[1].accountID == "work")

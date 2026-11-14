@@ -303,7 +303,7 @@ private func isUnlinked(_ name: String) -> Bool {
         let oldProbe = try RingProbe(name: old)
         mapped.set()
         #expect(try await eventually { source.parked })
-        #expect(names.names.count == 2)
+        try #require(names.names.count == 2)
         let new = names.names[1]
         // The old name is unlinked immediately; its mapped reader sees the new epoch stamped into it.
         #expect(isUnlinked(old))
@@ -337,7 +337,7 @@ private func isUnlinked(_ name: String) -> Bool {
         _ = await start(ops)
         #expect(try await eventually { source.parked })
         let made = names.names
-        #expect(made.count == 3)
+        try #require(made.count == 3)
         #expect(made[1] == taken)
         #expect(names.clock.sleeps.contains(.seconds(1)))
         #expect(isUnlinked(made[0]))
@@ -645,6 +645,7 @@ extension RingOpsTests {
         let starts = source.starts
         let all = gaps(starts)
         #expect(all.count > 60)
+        try #require(all.count > 20)
         // The slow sample (pump sample 20) is followed by a pause of a whole interval, never a catch-up burst.
         #expect(all.allSatisfy { $0 * 2 >= RingOp.minInterval })
         #expect(all[20] >= RingOp.minInterval)
@@ -829,7 +830,7 @@ extension RingOpsTests {
         _ = await start(ops)
         #expect(try await eventually { source.inner.parked })
         let starts = source.inner.starts.filter { $0 < .milliseconds(500) }
-        #expect(starts.count == 2)
+        try #require(starts.count == 2)
         #expect(near(starts[0], ms(100)))
         // The extra capture waits out RingOp.damageSpacing after the first started.
         #expect(near(starts[1] - starts[0], RingOp.damageSpacing))
@@ -935,7 +936,7 @@ extension RingOpsTests {
         #expect(try await fallback(ops) == "0")
         // The pending damage still wakes one more capture right after (the redraw may postdate the capture).
         let starts = source.starts
-        #expect(starts.count >= 2)
+        try #require(starts.count >= 2)
         #expect(near(starts[1] - starts[0], RingOp.damageSpacing))
         _ = await stop(ops)
     }
@@ -986,7 +987,7 @@ extension RingOpsTests {
         _ = await start(ops)
         #expect(try await eventually { source.parked })
         let starts = source.starts
-        #expect(starts.count >= 2)
+        try #require(starts.count >= 2)
         #expect(near(starts[0], ms(100)))
         let backoff: Duration = switch failure {
         case .busy: RingOp.busyBackoff

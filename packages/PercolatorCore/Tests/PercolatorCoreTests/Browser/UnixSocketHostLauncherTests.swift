@@ -948,7 +948,8 @@ struct UnixSocketHostLauncherTests {
                 for _ in 0 ..< 40 {
                     let line = try #require(await host.peer.readLine())
                     let parts = line.split(separator: ":", maxSplits: 1)
-                    #expect(parts.count == 2 && parts[1] == payload[...])
+                    try #require(parts.count == 2)
+                    #expect(parts[1] == payload[...])
                     if let index = Int(parts[0]) { received.insert(index) }
                 }
                 try await group.waitForAll()

@@ -70,7 +70,7 @@ import Testing
         try registry.applyAdvertised(tight, urls: [d], carrying: nil)
         try registry.applyAdvertised(tight, urls: [e, URL(string: "ws://10.0.0.9:7777")!, URL(string: "ws://10.0.0.10:7777")!], carrying: d)
         let urls = try #require(registry.host(tight)?.urls)
-        #expect(urls.count == 4)
+        try #require(urls.count == 4)
         #expect(urls[2] == d)
         #expect(urls[3] == e)
     }

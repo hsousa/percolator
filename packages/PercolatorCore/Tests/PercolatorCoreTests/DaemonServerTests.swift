@@ -24,10 +24,13 @@ actor GatedHandler: RequestHandling {
         }
     }
 
+    private var isOpen = false
+
     private func hold() async {
         isInside = true
         entered?.resume()
         entered = nil
+        if isOpen { return }
         await withCheckedContinuation { release = $0 }
     }
 
@@ -46,7 +49,10 @@ actor GatedHandler: RequestHandling {
         entered = nil
     }
 
+    /// Releases the held request and lets any later one through. Tests open it in a `defer` too: `DaemonServer.stop`
+    /// waits for in-flight requests, so a test cancelled before its own `open()` would wait in `stop` forever (#618).
     func open() {
+        isOpen = true
         release?.resume()
         release = nil
     }
@@ -145,6 +151,7 @@ actor ConnectionRecorder: RequestHandling {
         let server = DaemonServer(socketPath: socket, handler: handler, hub: EventHub())
         try await server.start()
         defer { await server.stop() }
+        defer { await handler.open() }
 
         let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
         defer { Task { await client.close() } }
@@ -156,7 +163,7 @@ actor ConnectionRecorder: RequestHandling {
             Issue.record("expected project"); return
         }
         await handler.open()
-        guard case .failure(let error) = try await slow.value else {
+        guard case .failure(let error)? = try await untilCancelled(slow) else {
             Issue.record("expected failure"); return
         }
         #expect(error.message == "released")
@@ -170,6 +177,7 @@ actor ConnectionRecorder: RequestHandling {
         let handler = GatedHandler()
         let server = DaemonServer(socketPath: socket, handler: handler, hub: EventHub())
         try await server.start()
+        defer { await handler.open() }
 
         let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
         defer { Task { await client.close() } }
@@ -185,9 +193,9 @@ actor ConnectionRecorder: RequestHandling {
         try await Task.sleep(for: .milliseconds(200))
         #expect(!stopped.withLock { $0 })
         await handler.open()
-        await stopping.value
+        _ = await untilCancelled(stopping)
         #expect(stopped.withLock { $0 })
-        _ = await slow.value
+        _ = await untilCancelled(slow)
     }
 
     /// Another daemon may own the path by the time a never-started or already-stopped server stops.

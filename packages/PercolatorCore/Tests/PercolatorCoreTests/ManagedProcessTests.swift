@@ -257,6 +257,9 @@ import Testing
             ProcessConfiguration(executable: URL(fileURLWithPath: "/usr/bin/yes"), arguments: ["0123456789abcdef"], environment: [:], currentDirectory: URL(fileURLWithPath: "/")),
             outputHighWater: highWater
         )
+        // On every exit: a test cancelled by its time limit that left `yes` running would have its reader thread spin
+        // draining it for the rest of the run (#618).
+        defer { await process.terminate(grace: .seconds(2)) }
         // Nothing reads; `yes` would produce gigabytes in this time if nothing pushed back.
         try await Task.sleep(for: .milliseconds(500))
         // The mark, plus the line that crossed it and the chunk being split when it was reached.
@@ -271,7 +274,6 @@ import Testing
             if count == 20_000 { break }
         }
         #expect(count == 20_000)
-        await process.terminate(grace: .seconds(2))
     }
 
     @Test(.timeLimit(.minutes(1)))

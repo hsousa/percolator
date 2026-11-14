@@ -598,7 +598,7 @@ enum CodexRecorded {
         #expect(results.first?.text == "earlier")
         // A turn still running: the row stays open and no result is made up.
         let running = CodexHistory.records([command], turns: ["t1": try Recorded.turn("t1", status: "inProgress")])
-        #expect(running.count == 1)
+        try #require(running.count == 1)
         #expect(!running[0].events.contains { if case .toolResult = $0 { true } else { false } })
     }
 

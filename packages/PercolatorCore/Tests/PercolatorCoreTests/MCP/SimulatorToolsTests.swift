@@ -336,7 +336,7 @@ import PercolatorProtocol
         let result = try #require(await harness.callToolResult(id: 1, "simulator_screenshot"))
         #expect(result["isError"] == .bool(false))
         let content = try #require(result["content"]?.arrayValue)
-        #expect(content.count == 2)
+        try #require(content.count == 2)
         #expect(content[0] == .object(["type": .string("text"), "text": .string("Screenshot of AAAA-1 1206x2622 pixels.")]))
         #expect(content[1] == .object(["type": .string("image"), "data": .string(png.base64EncodedString()), "mimeType": .string("image/png")]))
         await context.setPNG(Data([1, 2, 3]))
@@ -567,10 +567,10 @@ import PercolatorProtocol
         #expect(SimulatorFormat.sanitized("  \n ", max: 5).isEmpty)
     }
 
-    @Test func aHugeTreeIsCappedWithACount() {
+    @Test func aHugeTreeIsCappedWithACount() throws {
         let elements = (0..<1000).map { SimulatorUIElement(role: "cell", label: "Row \($0)", x: 0, y: 0, w: 1, h: 0.01, enabled: true) }
         let lines = SimulatorFormat.uiTree(SimulatorUITree(width: 1, height: 1, elements: elements)).split(separator: "\n")
-        #expect(lines.count == 3 + SimulatorFormat.maxTreeLines + 1)
+        try #require(lines.count == 3 + SimulatorFormat.maxTreeLines + 1)
         #expect(lines.first == "Screen 1x1 points, 1000 elements.")
         #expect(lines.last == "… 600 more elements not shown.")
         #expect(lines[3].hasPrefix(#"cell "Row 0""#))

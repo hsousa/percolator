@@ -43,7 +43,7 @@ import PercolatorProtocol
         #expect(DiffPresentation.emphasis(old: "", new: "added").new == 0 ..< 5)
     }
 
-    @Test func rowsInterleaveHunkHeadersAndLinesAndPairEmphasis() {
+    @Test func rowsInterleaveHunkHeadersAndLinesAndPairEmphasis() throws {
         let file = DiffFile(
             sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), path: "A.swift", hash: "h", isBinary: false, tooLarge: false,
             hunks: [DiffHunk(
@@ -56,7 +56,7 @@ import PercolatorProtocol
             )]
         )
         let rows = DiffPresentation.rows(for: file)
-        #expect(rows.count == 4)
+        try #require(rows.count == 4)
         #expect(rows[0].kind == .hunkHeader("@@ -1,2 +1,2 @@"))
         guard case let .line(removed, removedEmphasis) = rows[2].kind, case let .line(added, addedEmphasis) = rows[3].kind else {
             Issue.record("expected two lines"); return

@@ -56,7 +56,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 - Once at the end: one full run per affected package, no more. `scripts/affected-packages.sh` prints the lanes; run each (one plain call each):
   - `<Package>` → `scripts/diff-coverage.sh <Package>`: the instrumented run IS the verify run and the coverage (exit 2 = tests failed, read the log it names; 1 = uncovered lines, handled in Review). Never also a plain `test.sh <Package>`.
   - `all` → `diff-coverage.sh` for each of the six packages (`affected-packages.sh` header), then `scripts/test.sh --host`.
-  - `guards` (only when PercolatorProtocol isn't already a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`.
+  - `guards` (only when PercolatorProtocol isn't already a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|IndexAfterExpectGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`.
   - `--host`, `--mac`, `--ios` → `scripts/test.sh <lane>`; `scripts/tests/<t>.sh` → run it.
   - Always `scripts/build.sh` (zero warnings); `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
 - All green → `scripts/verified-tree.sh record`: `/ptr:done` (any session) skips its verify while the tree matches; any edit invalidates it.

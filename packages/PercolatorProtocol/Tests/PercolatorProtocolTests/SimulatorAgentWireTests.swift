@@ -63,7 +63,7 @@ import Testing
         let raw = #"{"type":"res","id":1,"ok":true,"result":{"kind":"simulatorUITree","value":{"width":10,"height":20,"future":1,"elements":[{"role":"Button","x":0,"y":0,"w":1,"h":1,"enabled":true,"extra":"z"}]}}}"#
         let envelope = try decode(raw)
         guard case .response(_, .simulatorUITree(let tree)) = envelope else { Issue.record("\(envelope)"); return }
-        #expect(tree.elements.count == 1)
+        try #require(tree.elements.count == 1)
         #expect(tree.elements[0].label == nil)
         #expect(tree.elements[0].value == nil)
     }

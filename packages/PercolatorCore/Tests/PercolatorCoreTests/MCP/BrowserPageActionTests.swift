@@ -145,7 +145,7 @@ import PercolatorProtocol
         let harness = MCPHarness(context: context)
         #expect(await harness.callTool(id: 1, "browser_scroll", arguments: #"{\#(T.tabArgument), "ref": "e4"}"#).text == "Scrolled e4 into view.")
         let calls = await context.cdpCalls
-        #expect(calls.count == 1)
+        try #require(calls.count == 1)
         #expect(calls[0].resend == false)
         #expect(calls[0].params?["expression"]?.stringValue?.hasSuffix(#"})("e4")"#) == true)
         await harness.finish()
@@ -174,7 +174,7 @@ import PercolatorProtocol
         #expect(answer.isError == false)
         #expect(answer.text == "Found the text.")
         let calls = await context.cdpCalls
-        #expect(calls.count == 3)
+        try #require(calls.count == 3)
         #expect(calls.allSatisfy { $0.resend })
         #expect(calls[0].params?["expression"]?.stringValue?.hasSuffix(#"("Done")"#) == true)
         await harness.finish()

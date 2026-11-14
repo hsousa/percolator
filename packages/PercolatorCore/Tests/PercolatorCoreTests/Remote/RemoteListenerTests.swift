@@ -389,7 +389,7 @@ import Testing
         #expect(made.count(for: "10.0.0.2") == 1)
         #expect(made.count(for: "10.0.0.3") == 1)
         let ports = await listener.boundPorts
-        #expect(ports.count == 2)
+        try #require(ports.count == 2)
         #expect(ports.first == second)
         #expect(await listener.status.listening == ["10.0.0.2:\(second)", "10.0.0.3:\(ports[1])"])
         await listener.stop()

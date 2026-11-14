@@ -35,11 +35,11 @@ import Testing
         #expect(strings(FilePreviewLines.lines("a\r\n\rb", spans: [])) == ["a", "", "b"])
     }
 
-    @Test func aVeryLongSingleLineIsCutWithAnEllipsis() {
+    @Test func aVeryLongSingleLineIsCutWithAnEllipsis() throws {
         let max = FilePreviewLines.maxLineLength
         let long = String(repeating: "x", count: 1 << 20)
         let lines = FilePreviewLines.lines(long, spans: [])
-        #expect(lines.count == 1)
+        try #require(lines.count == 1)
         #expect(String(lines[0].characters) == String(repeating: "x", count: max) + "…")
         #expect(FilePreviewLines.widestLine(long) == max + 1)
         #expect(FilePreviewLines.isShortened(long))
@@ -55,11 +55,11 @@ import Testing
         #expect(!FilePreviewLines.render(text, path: "a", spans: []).shortened)
     }
 
-    @Test func onlyTheLongLineIsCut() {
+    @Test func onlyTheLongLineIsCut() throws {
         let max = FilePreviewLines.maxLineLength
         let text = "a\n" + String(repeating: "y", count: max + 5) + "\nb"
         let lines = strings(FilePreviewLines.lines(text, spans: []))
-        #expect(lines.count == 3)
+        try #require(lines.count == 3)
         #expect(lines[0] == "a" && lines[2] == "b")
         #expect(lines[1] == String(repeating: "y", count: max) + "…")
     }

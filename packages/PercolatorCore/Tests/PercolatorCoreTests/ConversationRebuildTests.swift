@@ -83,10 +83,11 @@ import PercolatorProtocol
         #expect(Self.turnResults(AgentSupervisor.rebuildConversation(history, turns: turns)) == [2: Self.result("own")])
     }
 
-    @Test func recordsWithoutTimestampsMergeSafely() {
+    @Test func recordsWithoutTimestampsMergeSafely() throws {
         let user = ClaudeTranscripts.history(from: Self.transcript([Self.user("hi", at: nil)])).records
         let reply = ClaudeTranscripts.history(from: Self.transcript([Self.assistant("Hi", id: "msg_1", at: nil)])).records
-        #expect(user.count == 1 && user[0].timestamp == nil && reply.count == 1)
+        try #require(user.count == 1 && reply.count == 1)
+        #expect(user[0].timestamp == nil)
         let turns = [TurnLog.Entry(at: Self.t0 + 3, result: Self.result("logged"))]
 
         // No timed record at all: nothing to place a result after, so none is merged.
@@ -727,7 +728,7 @@ import PercolatorProtocol
         try await Self.install(Self.transcript([known, unknown]), for: rig.session, in: rig.f)
         let (snapshot, _) = try await rig.f.agents.subscribe(rig.agent)
         let users = snapshot.conversation.items.compactMap { if case .user(let message) = $0 { message } else { nil } }
-        #expect(users.count == 2)
+        try #require(users.count == 2)
         #expect(users[0].text == "a [Image #2] b [File #3]")
         #expect(users[0].attachments == [PromptAttachment(number: 2, id: imageInfo.id, info: imageInfo), PromptAttachment(number: 3, id: fileInfo.id, info: fileInfo)])
         #expect(users[1].attachments == nil)

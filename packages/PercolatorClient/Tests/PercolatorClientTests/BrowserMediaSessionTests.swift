@@ -288,7 +288,7 @@ import Testing
         #expect(rig.source.detaches.count == 1)          // stop's only
         rig.source.holdAttaches = false
         rig.source.releaseAttach()
-        #expect(await pollUntil { await rig.source.opened.count == 1 })
+        try #require(await pollUntil { await rig.source.opened.count == 1 })
         let stuck = rig.source.opened[0]
         await stuck.sent.waitFor(count: 1)               // started; the daemon ignores it: no config
         await rig.clock.waitForSleepers(1)               // the start watchdog
@@ -305,14 +305,14 @@ import Testing
     @Test func aLaneThatNeverGetsItsConfigTwiceInARowEndsStartTimedOut() async throws {
         let rig = rig()
         rig.session.start()
-        #expect(await pollUntil { await rig.source.opened.count == 1 })
+        try #require(await pollUntil { await rig.source.opened.count == 1 })
         await rig.source.opened[0].sent.waitFor(count: 1)
         await rig.clock.waitForSleepers(1)
         rig.clock.advance(by: BrowserMediaSession.defaultStartTimeout - .milliseconds(1))
         #expect(rig.source.attaches.count == 1)
         rig.clock.advance(by: .milliseconds(1))
         // Re-attached at once (no backoff).
-        #expect(await pollUntil { await rig.source.opened.count == 2 })
+        try #require(await pollUntil { await rig.source.opened.count == 2 })
         await rig.source.opened[1].sent.waitFor(count: 1)
         await rig.clock.waitForSleepers(1)
         rig.clock.advance(by: BrowserMediaSession.defaultStartTimeout)
@@ -331,7 +331,7 @@ import Testing
     @Test func aStreamedLaneResetsTheStartRetry() async throws {
         let rig = rig()
         rig.session.start()
-        #expect(await pollUntil { await rig.source.opened.count == 1 })
+        try #require(await pollUntil { await rig.source.opened.count == 1 })
         await rig.source.opened[0].sent.waitFor(count: 1)
         await rig.clock.waitForSleepers(1)
         rig.clock.advance(by: BrowserMediaSession.defaultStartTimeout)
@@ -339,7 +339,7 @@ import Testing
         second.lane.end(.stalled)
         await rig.clock.waitForSleepers(1)
         rig.clock.advance(by: .milliseconds(500))
-        #expect(await pollUntil { await rig.source.opened.count == 3 })
+        try #require(await pollUntil { await rig.source.opened.count == 3 })
         await rig.source.opened[2].sent.waitFor(count: 1)
         await rig.clock.waitForSleepers(1)
         rig.clock.advance(by: BrowserMediaSession.defaultStartTimeout)
@@ -613,7 +613,7 @@ import Testing
         #expect(rig.session.queuedInputCount == 2)
         rig.source.holdInputs = false
         rig.source.releaseInput()
-        #expect(await pollUntil { await rig.source.inputs.count == 3 })
+        try #require(await pollUntil { await rig.source.inputs.count == 3 })
         #expect(rig.source.inputs[1] == wheel(BrowserRemoteInput.maxWheel))
         await rig.session.stop()
     }

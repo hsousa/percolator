@@ -137,7 +137,7 @@ private struct Rig {
         _ = try await rig.service.subscribe(worktree.id)
 
         let watched = rig.watching.gitDirs
-        #expect(watched.count == 2)
+        try #require(watched.count == 2)
         #expect(watched[0].isEmpty) // a root session's .git is inside its root
         #expect(rig.watching.sharedGitDirs[0].isEmpty)
         let common = rig.f.repo.appending(path: ".git").canonicalized.path

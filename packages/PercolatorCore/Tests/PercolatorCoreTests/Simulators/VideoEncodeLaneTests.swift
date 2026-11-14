@@ -72,7 +72,7 @@ import Testing
         await rig.lane.receive(connection: connection, .ack(epoch: 1, seq: 0, receiptUs: 0))
         try #require(await pollUntil { inbox.frames.count == 3 })
         await settle()
-        #expect(inbox.frames.count == 3)
+        try #require(inbox.frames.count == 3)
         #expect(inbox.frames.map(\.seq) == [0, 1, 2])
         #expect(inbox.frames[2].payload == Data([11]))
         #expect(!inbox.frames[2].keyframe)
@@ -154,7 +154,7 @@ import Testing
         try #require(await pollUntil { inbox.frames.count == 2 })
         await rig.start(connection, epoch: 2, inbox: inbox, autoAck: true)
         try #require(await pollUntil { inbox.frames.count == 3 })
-        #expect(inbox.configs.count == 2)
+        try #require(inbox.configs.count == 2)
         guard case let .config(_, _, _, _, _, epoch, _) = inbox.configs[1] else { Issue.record("no config"); return }
         #expect(epoch == 2)
         #expect(inbox.frames[2].seq == 0 && inbox.frames[2].keyframe)
@@ -265,7 +265,7 @@ import Testing
         #expect(!inbox.frames[1].keyframe)
         rig.ring.rotate(to: 90, marker: 3)
         try #require(await pollUntil { inbox.frames.count == 3 })
-        #expect(inbox.configs.count == 2)
+        try #require(inbox.configs.count == 2)
         guard case let .config(_, width, height, _, orientation, _, _) = inbox.configs[1] else { Issue.record("no config"); return }
         #expect(orientation == 90 && width == 4 && height == 2)
         guard case .config = inbox.messages[inbox.messages.count - 2] else { Issue.record("config not before frame"); return }
@@ -349,7 +349,7 @@ import Testing
         try #require(await pollUntil { inbox.frames.count == 1 })
         rig.ring.replace(width: 8, height: 4, marker: 9)
         try #require(await pollUntil { inbox.frames.count == 2 })
-        #expect(inbox.configs.count == 2)
+        try #require(inbox.configs.count == 2)
         guard case let .config(_, width, height, _, _, _, _) = inbox.configs[1] else { Issue.record("no config"); return }
         #expect(width == 8 && height == 4)
         #expect(inbox.frames[1].keyframe && inbox.frames[1].payload == Data([9]))

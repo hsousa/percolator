@@ -11,7 +11,7 @@ import Testing
         func stop() async { stopped += 1 }
     }
 
-    @Test func releaseGoesToTheRegistryTheSessionCameFrom() async {
+    @Test func releaseGoesToTheRegistryTheSessionCameFrom() async throws {
         var made: [Probe] = []
         func registry() -> RefCountedSessions<Int, Probe> {
             RefCountedSessions { _ in
@@ -28,7 +28,7 @@ import Testing
         lease.release()
         // Releasing the old lease stopped the old session; a fresh acquire on the old registry starts a new one.
         _ = old.acquire(1)
-        #expect(made.count == 2)
+        try #require(made.count == 2)
         #expect(made[0].started == 1)
         // The new registry never saw the key: its first acquire makes its own session.
         _ = new.acquire(1)

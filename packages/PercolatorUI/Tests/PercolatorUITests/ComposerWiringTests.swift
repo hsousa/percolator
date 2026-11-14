@@ -101,7 +101,7 @@ import Testing
         #expect(attached.selection == nil)
     }
 
-    @Test func restoreBringsTextChipsAndTheCaretAtTheEnd() {
+    @Test func restoreBringsTextChipsAndTheCaretAtTheEnd() throws {
         let draft = Self.draft()
         let info = AttachmentInfo(id: AttachmentID(hashing: Data([7])), name: "a.png", kind: .image, mimeType: "image/png", size: 1)
         let insertion = ComposerInsertion(
@@ -110,7 +110,7 @@ import Testing
         #expect(restored.text == "see [Image #1]")
         #expect(ComposerSelection.end(of: restored.text).range == 14..<14)
         let numbers = ComposerTokenText(model: restored.text).tokens.map(\.number)
-        #expect(numbers.count == 1)
+        try #require(numbers.count == 1)
         #expect(Self.styles(draft.attachments, restored.text) == [numbers[0]: .normal])
     }
 

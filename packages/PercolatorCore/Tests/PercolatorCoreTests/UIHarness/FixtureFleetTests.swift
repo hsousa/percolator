@@ -157,7 +157,7 @@ import Testing
         let contents = try String(contentsOf: portFile, encoding: .utf8)
         #expect(contents.hasSuffix("\n"))
         let fields = contents.split(separator: " ").map { $0.trimmingCharacters(in: .newlines) }
-        #expect(fields.count == 2)
+        try #require(fields.count == 2)
         let port = try #require(UInt16(fields[0]))
         let token = try #require(fields.last)
         #expect(token.count == 64)

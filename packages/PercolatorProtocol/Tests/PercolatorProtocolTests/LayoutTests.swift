@@ -72,7 +72,7 @@ import Testing
     @Test func aLayoutKeepsAMalformedNeighbourFromErasingKnownTabsAndStaysDecodable() throws {
         let json = #"{"main":[{"kind":"diff"},{"kind":"simulator","id":"s","extra":true},{}]}"#
         let layout = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data(json.utf8))
-        #expect(layout.main.count == 3)
+        try #require(layout.main.count == 3)
         #expect(layout.main[0] == .diff)
     }
 

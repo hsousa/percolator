@@ -25,7 +25,7 @@ In a **worktree**, `main` is checked out elsewhere: never `git switch main`, nev
 ## 3. Verify
 
 `scripts/verified-tree.sh check` exit 0 (`/ptr:issue` recorded this exact tree green, any session; commits, squashes and release notes keep the match): say "verified tree <hash>, skipping". Otherwise verify the lanes `scripts/affected-packages.sh` prints (one plain call each), with plain runs, no coverage:
-- `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`. `--host`/`--mac`/`--ios` → `scripts/test.sh <lane>`. `scripts/tests/<t>.sh` → run it.
+- `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|IndexAfterExpectGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`. `--host`/`--mac`/`--ios` → `scripts/test.sh <lane>`. `scripts/tests/<t>.sh` → run it.
 - Always `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings).
 
 A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.

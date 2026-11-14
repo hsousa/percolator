@@ -54,10 +54,10 @@ import PercolatorProtocol
         #expect(notify([Self.session(status: .waiting)], [Self.session(status: .waiting)]).isEmpty)
     }
 
-    @Test func aWaitOnAnApprovalCarriesTheApproval() {
+    @Test func aWaitOnAnApprovalCarriesTheApproval() throws {
         let pending = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "touch x")
         let result = notify([Self.session(status: .running)], [Self.waiting([pending])])
-        #expect(result.count == 1)
+        try #require(result.count == 1)
         #expect(result[0].kind == .waiting)
         #expect(result[0].approval == HostNotificationApproval(agent: AgentID(host: Self.host, local: "w-0"), request: "r1"))
     }
@@ -76,11 +76,11 @@ import PercolatorProtocol
     }
 
     /// The first pending request decides (the one the client's row shows): a question first means no approval.
-    @Test func aQuestionFirstMeansNoApprovalEvenWithOneBehindIt() {
+    @Test func aQuestionFirstMeansNoApprovalEvenWithOneBehindIt() throws {
         let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
         let approval = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Edit", detail: "a.swift")
         let result = notify([Self.session(status: .running)], [Self.waiting([question, approval])])
-        #expect(result.count == 1)
+        try #require(result.count == 1)
         #expect(result[0].approval == nil)
     }
 
@@ -91,11 +91,11 @@ import PercolatorProtocol
         #expect(result[0].approval == HostNotificationApproval(agent: AgentID(host: Self.host, local: "w-0"), request: "r1"))
     }
 
-    @Test func aDifferentApprovalWhileStillWaitingNotifiesAgain() {
+    @Test func aDifferentApprovalWhileStillWaitingNotifiesAgain() throws {
         let first = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")
         let second = PendingRequestSummary(requestID: "r2", kind: .approval, tool: "Edit")
         let result = notify([Self.waiting([first])], [Self.waiting([second])])
-        #expect(result.count == 1)
+        try #require(result.count == 1)
         #expect(result[0].approval?.request == "r2")
         #expect(notify([Self.waiting([first])], [Self.waiting([first])]).isEmpty)
         // A wait that turns into a question posts nothing new.

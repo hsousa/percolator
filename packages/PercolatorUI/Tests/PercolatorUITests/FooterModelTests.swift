@@ -96,9 +96,9 @@ import Testing
         #expect(row.modelWeekly.count == AccountUsage.maxModelWindows)
     }
 
-    @Test func systemOnlyProviderHasOneRowWithoutLabel() {
+    @Test func systemOnlyProviderHasOneRowWithoutLabel() throws {
         let rows = Self.rows()
-        #expect(rows.count == 1)
+        try #require(rows.count == 1)
         #expect(rows[0].id == "default")
         #expect(rows[0].accountLabel == nil)
         #expect(rows[0].providerName == "Claude")
@@ -131,10 +131,10 @@ import Testing
         #expect(rows.map(\.id) == ["default", "r", "q", "p", "default:codex"])
     }
 
-    @Test func providerWithOnlySystemAccountStaysUnlabelledNextToLabelledOne() {
+    @Test func providerWithOnlySystemAccountStaysUnlabelledNextToLabelledOne() throws {
         let accounts = [Self.account("a", label: "Home"), Self.account("b", label: "Work")]
         let rows = Self.rows(accounts, providers: [Self.claude, Self.codex])
-        #expect(rows.count == 4)
+        try #require(rows.count == 4)
         #expect(rows.prefix(3).allSatisfy { $0.accountLabel != nil })
         #expect(rows[3].id == "default:codex" && rows[3].accountLabel == nil)
     }
@@ -179,9 +179,9 @@ import Testing
         #expect(rows[0].updatedText == "Updated 2 min ago")
     }
 
-    @Test func staleUsageKeyIsIgnored() {
+    @Test func staleUsageKeyIsIgnored() throws {
         let rows = Self.rows(usage: ["gone": Self.usage(five: 0.5), "default:codex": Self.usage(five: 0.5)])
-        #expect(rows.count == 1)
+        try #require(rows.count == 1)
         #expect(rows[0].fiveHour == nil)
     }
 

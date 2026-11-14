@@ -125,13 +125,13 @@ import PercolatorProtocol
         let files = try await computer.summary(workspace: repo, base: base).files
 
         let readme = try await computer.file(try #require(files.first { $0.path == "README.md" }), workspace: repo, base: base)
-        #expect(readme.hunks.count == 1)
+        try #require(readme.hunks.count == 1)
         #expect(readme.hunks[0].lines.map(\.kind) == [.context, .added])
         #expect(readme.hunks[0].lines.last?.text == "there")
         #expect(readme.hunks[0].lines.last?.newNumber == 2)
 
         let new = try await computer.file(try #require(files.first { $0.path == "New.txt" }), workspace: repo, base: base)
-        #expect(new.hunks.count == 1)
+        try #require(new.hunks.count == 1)
         #expect(new.hunks[0].header == "@@ -0,0 +1,2 @@")
         #expect(new.hunks[0].lines.map(\.text) == ["n1", "n2"])
         #expect(new.hunks[0].lines.allSatisfy { $0.kind == .added && $0.oldNumber == nil })

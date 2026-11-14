@@ -330,7 +330,7 @@ import PercolatorProtocol
         try FileManager.default.createDirectory(at: log.directory, withIntermediateDirectories: true)
         try Data(#"{"version":1,"entries":[\#(good),{"task":3},"junk"]}"#.utf8).write(to: try #require(log.url(for: Self.agent)))
         let entries = log.read(Self.agent)
-        #expect(entries.count == 1)
+        try #require(entries.count == 1)
         #expect(entries[0].task.title.count <= AgentTask.maxTitleLength + 1)
         #expect((entries[0].task.prompt?.count ?? 0) <= AgentTask.maxPromptLength + 1)
     }
@@ -352,16 +352,16 @@ import PercolatorProtocol
 
     // MARK: Extra edge paths
 
-    @Test func idsAreCappedBeforeTheKeyAndMatchingSoAHugeIDStaysOneTask() {
+    @Test func idsAreCappedBeforeTheKeyAndMatchingSoAHugeIDStaysOneTask() throws {
         let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
         let huge = String(repeating: "i", count: 100_000)
         _ = book.apply(TaskSignal(kind: .started, taskID: huge, runID: huge, toolUseID: huge, title: "x"), at: Self.t0)
-        #expect(book.tasks.count == 1)
+        try #require(book.tasks.count == 1)
         #expect(book.tasks[0].id.count <= AgentTask.maxNameLength + 1)
         #expect(book.tasks[0].key.count <= 2 * AgentTask.maxNameLength + 3)
         // The same huge ids again land on the same task rather than a new one.
         #expect(book.apply(TaskSignal(kind: .updated, taskID: huge, runID: huge, status: "completed"), at: later(1)).count == 1)
-        #expect(book.tasks.count == 1)
+        try #require(book.tasks.count == 1)
         #expect(book.tasks[0].status == .completed)
         #expect(book.entry(taskID: huge) != nil)
     }

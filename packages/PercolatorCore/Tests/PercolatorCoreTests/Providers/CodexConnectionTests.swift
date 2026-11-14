@@ -687,7 +687,7 @@ enum CodexReplay {
             counter += 1
             return "percolator-ctl-\(counter)"
         }
-        #expect(steps.count == 3)
+        try #require(steps.count == 3)
         guard case let .request(initialize, awaited: true, timeout: nil) = steps[0] else { Issue.record("\(steps[0])"); return }
         #expect(initialize.kind == .initialize)
         let initializeJSON = try Replay.json(initialize.message)
@@ -718,7 +718,7 @@ enum CodexReplay {
             counter += 1
             return "percolator-ctl-\(counter)"
         }
-        #expect(steps.count == 3)
+        try #require(steps.count == 3)
         guard case let .fallback(resume, otherwise, timeout) = steps[2] else { Issue.record("\(steps[2])"); return }
         #expect(timeout == CodexConnection.defaultThreadTimeout)
         #expect(resume.kind == .threadResume)

@@ -38,13 +38,13 @@ import Testing
         PersonApprovalNotificationContent.identifier(host: host, id: id)
     }
 
-    @Test func aHiddenRequestIsPostedOnceWithTheHostName() async {
+    @Test func aHiddenRequestIsPostedOnceWithTheHostName() async throws {
         let center = FakeCenter()
         let notifier = PersonApprovalNotifier(center: center)
         let pending: [HostRef: [PersonApprovalRequest]] = [Self.studio: [A.request("a")]]
         await notifier.update(pending: pending, hostNames: [Self.studio: "Studio"], visible: [])
         await notifier.update(pending: pending, hostNames: [Self.studio: "Studio"], visible: [])
-        #expect(center.personApprovals.count == 1)
+        try #require(center.personApprovals.count == 1)
         let content = center.personApprovals[0]
         #expect(content.identifier == "remote:studio|person|a")
         #expect(content.subtitle == "Studio")

@@ -22,10 +22,10 @@ import PercolatorProtocol
 
     """
 
-    @Test func parsesHunksWithLineNumbers() {
+    @Test func parsesHunksWithLineNumbers() throws {
         let parsed = DiffParser.parse(Self.modified)
         #expect(!parsed.isBinary)
-        #expect(parsed.hunks.count == 2)
+        try #require(parsed.hunks.count == 2)
         let first = parsed.hunks[0]
         #expect(first.header == "@@ -1,4 +1,4 @@ func a()")
         #expect((first.oldStart, first.oldCount, first.newStart, first.newCount) == (1, 4, 1, 4))

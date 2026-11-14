@@ -249,10 +249,10 @@ import Testing
         #expect(ComposerChipStyle(.normal, thumbnail: thumbnail) != .normal)
     }
 
-    @Test func twoTokensWithOneNumberBothRender() {
+    @Test func twoTokensWithOneNumberBothRender() throws {
         let stand = ComposerFieldStand("[Image #1] and [Image #1]", styles: [1: .detached])
         defer { stand.close() }
-        #expect(stand.chips.count == 2)
+        try #require(stand.chips.count == 2)
         #expect(stand.chips[0] !== stand.chips[1])
         #expect(stand.chips.map(\.style) == [.detached, .detached])
         #expect(stand.field.modelText == "[Image #1] and [Image #1]")

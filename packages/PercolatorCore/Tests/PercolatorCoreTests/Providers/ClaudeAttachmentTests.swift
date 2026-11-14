@@ -38,7 +38,7 @@ import PercolatorProtocol
         let image = Self.image(1, .inline(mediaType: "image/png", data: Data([1, 2, 3])))
         let turn = TurnRequest(text: "see [Image #1] and [File #2]", settings: nil, requestID: "r", attachments: [image, Self.file(2)])
         let blocks = try Self.blocks(turn)
-        #expect(blocks.count == 3)
+        try #require(blocks.count == 3)
         #expect(blocks[0]["text"] as? String == "see [Image #1]")
         let source = try #require(blocks[1]["source"] as? [String: Any])
         #expect(blocks[1]["type"] as? String == "image")

@@ -502,7 +502,7 @@ import PercolatorProtocol
         let outputs = try ClaudeFixtures.decode("monitor-wakes")
         let marks = outputs.indices.filter { outputs[$0] == .taskNotificationTurn }
         let results = outputs.indices.filter { if case .event(.turnCompleted) = outputs[$0] { true } else { false } }
-        #expect(results.count == 5)
+        try #require(results.count == 5)
         // The person's own turn (the first) carries no mark; every woken one does, just before its result.
         #expect(marks == results.dropFirst().map { $0 - 1 })
         // The last woke after the monitor's terminal notification.
@@ -635,11 +635,11 @@ import PercolatorProtocol
         #expect(adapter.decode(Data(#"{"type":"control_cancel_request","request_id":"r1"}"#.utf8)) == [.controlCancelled(requestID: "r1")])
     }
 
-    @Test func controlRequestWithoutAnIDIsUnrecognizedNotAnEmptyIDRequest() {
+    @Test func controlRequestWithoutAnIDIsUnrecognizedNotAnEmptyIDRequest() throws {
         var adapter = ClaudeAdapter()
         let line = #"{"type":"control_request","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#
         let output = adapter.decode(Data(line.utf8))
-        #expect(output.count == 1)
+        try #require(output.count == 1)
         guard case .event(.unrecognized) = output[0] else {
             Issue.record("expected an unrecognized event, got \(output)")
             return

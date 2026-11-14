@@ -70,10 +70,10 @@ import Testing
         ("[fcc0::1]:1", "private"), ("[fd00::1]:1", "private"), ("[fe80::1]:1", "private"), ("[febf::1]:1", "private"),
         ("[::ffff:10.0.0.1]:1", "private"),
     ])
-    func ipv6ClassificationUsesBytes(entry: String, kind: String) {
+    func ipv6ClassificationUsesBytes(entry: String, kind: String) throws {
         // Private entries tie with the reference and keep listener order (first); others rank after it.
         let urls = InvitationURLs.build(listening: [entry, "10.0.0.1:1"])
-        #expect(urls.count == 2)
+        try #require(urls.count == 2)
         #expect((urls[0] == "ws://10.0.0.1:1") == (kind == "other"))
     }
 

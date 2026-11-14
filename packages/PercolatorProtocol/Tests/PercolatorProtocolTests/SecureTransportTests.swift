@@ -1054,7 +1054,7 @@ private final class InvitationLookupRecorder: Sendable {
         try await recorded.start()
         let messages = recorded.clientBase.sent
         let originalReply = try #require(recorded.serverBase.sent.first)
-        #expect(messages.count == 2)
+        try #require(messages.count == 2)
 
         let (_, serverBase) = MemoryTransport.pair()
         let server = SecureTransport(

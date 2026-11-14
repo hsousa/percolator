@@ -40,7 +40,7 @@ import Testing
         let store = DeviceStore(file: file)
         await store.load()
         let all = await store.all()
-        #expect(all.count == 1)
+        try #require(all.count == 1)
         #expect(all[0].lastSeen == nil)
         #expect(all[0].kind == nil)
     }

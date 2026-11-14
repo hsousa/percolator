@@ -49,7 +49,8 @@ import Testing
     @Test func theSharedFolderFlagReachesTheContentAndAHomeCarriesItsAccount() throws {
         let shared = [Self.session("a"), Self.session("b")]
         let rows = Self.rows(shared)
-        #expect(rows.count == 2 && rows.allSatisfy(\.sharedWorkspace))
+        try #require(rows.count == 2)
+        #expect(rows.allSatisfy { $0.sharedWorkspace })
         #expect(SidebarRowInputs.content(for: rows[0], session: shared[0]).sharedWorkspace)
         let alone = try #require(Self.rows([Self.session("solo")]).first)
         #expect(!SidebarRowInputs.content(for: alone, session: nil).sharedWorkspace)

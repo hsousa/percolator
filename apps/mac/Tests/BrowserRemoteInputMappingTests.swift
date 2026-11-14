@@ -369,7 +369,7 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         #expect(state.endKey(keyCode: 124, key: M.key(down: true, keyCode: 124, characters: "", charactersIgnoringModifiers: "", flags: [])) == [])
     }
 
-    @Test func focusLossReleasesHeldKeysAndCancelsTheComposition() {
+    @Test func focusLossReleasesHeldKeysAndCancelsTheComposition() throws {
         var state = BrowserRemoteTextState()
         state.beginKey()
         _ = state.insert("a")
@@ -377,7 +377,7 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         state.sentDown(M.key(down: true, keyCode: 123, characters: "", charactersIgnoringModifiers: "", flags: [])!, keyCode: 123)
         _ = state.setMarked("ni", selected: NSRange(location: 2, length: 0))
         let out = state.focusLost()
-        #expect(out.count == 3)
+        try #require(out.count == 3)
         #expect(key(out[0])?.type == .up && key(out[0])?.code == "KeyA")
         #expect(key(out[1])?.type == .up && key(out[1])?.code == "ArrowLeft")
         #expect(out[2] == BrowserRemoteTextState.cancelCompose)
@@ -504,7 +504,7 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         // Dragged out of the video: pinned to its edge; released there.
         surface.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 250, y: 10), in: window))
         surface.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 250, y: 10), in: window, clicks: 2))
-        #expect(recorder.sent.count == 3)
+        try #require(recorder.sent.count == 3)
         guard case .mouse(let down) = recorder.sent[0], case .mouse(let drag) = recorder.sent[1], case .mouse(let up) = recorder.sent[2] else {
             Issue.record("not mouse inputs: \(recorder.sent)")
             return

@@ -64,12 +64,12 @@ import Testing
 
     // MARK: Events (#177)
 
-    @Test func anEventForAnUnviewedSessionPostsOnce() async {
+    @Test func anEventForAnUnviewedSessionPostsOnce() async throws {
         let rig = Rig()
         let (events, continuation) = AsyncStream.makeStream(of: SessionNotification.self)
         rig.follow(events)
         continuation.yield(Self.notification(.waiting))
-        #expect(await HostFixtures.eventually { rig.center.posted.count == 1 })
+        try #require(await HostFixtures.eventually { rig.center.posted.count == 1 })
         #expect(rig.center.posted[0].sessionID == Self.id)
         #expect(rig.center.posted[0].title == "demo · main")
         #expect(rig.center.posted[0].body == "Waiting for you.")
@@ -1020,7 +1020,7 @@ import Testing
         #expect(rig.center.scanned == [gone])
     }
 
-    @Test func readingASessionRemovesExactlyItsTrackedTerminalIdentifiersWithoutScanning() async {
+    @Test func readingASessionRemovesExactlyItsTrackedTerminalIdentifiersWithoutScanning() async throws {
         let rig = Rig()
         let other = TerminalID(host: Self.host, local: "t2")
         await rig.controller.receive(Self.terminal(title: nil, body: "a"))
@@ -1029,7 +1029,7 @@ import Testing
         rig.viewing = [Self.id]
         await rig.controller.viewingChanged(Self.session())
         #expect(rig.center.removed == [Self.sessionKey])
-        #expect(rig.center.removedIdentifiers.count == 1)
+        try #require(rig.center.removedIdentifiers.count == 1)
         #expect(Set(rig.center.removedIdentifiers[0]) == [
             "local|h:s|terminal|h:t1", "local|h:s|terminal|h:t2", "local|h:s|terminal|none",
         ])

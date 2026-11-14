@@ -79,9 +79,9 @@ struct OutputLogTests {
         #expect(log.summary().lines == ["err-a", "out-aout-b"])
     }
 
-    @Test func overlongLineIsTruncated() {
+    @Test func overlongLineIsTruncated() throws {
         let summary = Self.log(String(repeating: "z", count: OutputLog.maxLineBytes + 500) + "\nnext\n").summary()
-        #expect(summary.lines.count == 2)
+        try #require(summary.lines.count == 2)
         #expect(summary.lines[0] == String(repeating: "z", count: OutputLog.maxLineBytes) + " …")
         #expect(summary.lines[1] == "next")
     }

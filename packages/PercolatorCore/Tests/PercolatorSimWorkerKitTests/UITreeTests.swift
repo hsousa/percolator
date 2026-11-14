@@ -29,7 +29,7 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
     @Test func portraitIsPointsOverScreen() throws {
         let tree = try UITreeBuilder.build(root: FakeNode.app(400, 800, [.button("OK", 40, 80, 100, 40)]), orientation: .portrait)
         #expect(tree.width == 400 && tree.height == 800)
-        #expect(tree.elements.count == 1)
+        try #require(tree.elements.count == 1)
         #expect(close(tree.elements[0], 0.1, 0.1, 0.25, 0.05))
         #expect(tree.elements[0].role == "Button" && tree.elements[0].label == "OK" && tree.elements[0].value == nil)
     }

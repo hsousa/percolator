@@ -48,7 +48,7 @@ import Testing
         expectInvalid(RemoteConfigureParams(bind: [address]))
         expectInvalid(RemoteConfigureParams(bind: [address], allInterfaces: false))
         let result = try resolve(RemoteConfigureParams(bind: [address], allInterfaces: true))
-        #expect(result.bind.count == 1)
+        try #require(result.bind.count == 1)
         #expect(RemoteConfigValidator.isWildcard(result.bind[0]))
     }
 

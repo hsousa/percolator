@@ -375,12 +375,12 @@ import Testing
         let model = SceneModel()
         model.setDraft("unsent", for: agent)
         let restored = SceneModel()
-        restored.restore(from: model.encoded, knownHosts: [.local]) { _ in [session] }
+        restored.restore(from: model.state.encoded(), knownHosts: [.local]) { _ in [session] }
         #expect(restored.state.draft(for: agent) == "unsent")
         model.setDraft("", for: agent)
         #expect(model.state.drafts.isEmpty)
         let pruned = SceneModel()
-        pruned.restore(from: restored.encoded, knownHosts: [.local]) { _ in [Self.session] }
+        pruned.restore(from: restored.state.encoded(), knownHosts: [.local]) { _ in [Self.session] }
         #expect(pruned.state.draft(for: agent) == "")
     }
 
@@ -399,7 +399,7 @@ import Testing
         model.setDraftAttachments(draft, for: agent)
         #expect(model.state.draftAttachments(for: agent) == draft) // in memory: as given, uploads included
         let restored = SceneModel()
-        restored.restore(from: model.encoded, knownHosts: [.local]) { _ in [session] }
+        restored.restore(from: model.state.encoded(), knownHosts: [.local]) { _ in [session] }
         let back = restored.state.draftAttachments(for: agent)
         #expect(back.items.map(\.number) == [1])
         #expect(back.items.first?.info == info && back.items.first?.state == .ready && back.items.first?.token == nil)
@@ -407,7 +407,7 @@ import Testing
         model.setDraftAttachments(ComposerAttachments(), for: agent)
         #expect(model.state.draftAttachments.isEmpty)
         let pruned = SceneModel()
-        pruned.restore(from: restored.encoded, knownHosts: [.local]) { _ in [Self.session] }
+        pruned.restore(from: restored.state.encoded(), knownHosts: [.local]) { _ in [Self.session] }
         #expect(pruned.state.draftAttachments(for: agent).isEmpty)
     }
 
@@ -416,7 +416,7 @@ import Testing
         model.state.selectedSession = Self.session.id
         model.state.setGroup(Self.group, collapsed: true)
         let restored = SceneModel()
-        restored.restore(from: model.encoded, knownHosts: [.local]) { _ in nil }
+        restored.restore(from: model.state.encoded(), knownHosts: [.local]) { _ in nil }
         #expect(restored.state == model.state)
     }
 

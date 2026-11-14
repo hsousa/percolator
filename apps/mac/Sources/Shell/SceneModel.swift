@@ -352,9 +352,6 @@ final class SceneModel {
         if items != quickSwitch { quickSwitch = items }
     }
 
-    /// The string `@SceneStorage` keeps.
-    var encoded: String { state.encoded() }
-
     /// Restores the stored state, drops a host that is no longer known (back to This Mac, nothing selected), then
     /// reconciles the selection against the selected host's sessions only: `sessions` answers nil for a host whose
     /// sessions aren't known yet (not connected), which leaves the selection for the connect-time reconcile.

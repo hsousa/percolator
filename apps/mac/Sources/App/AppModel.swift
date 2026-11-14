@@ -122,6 +122,7 @@ final class AppModel {
     /// The app is quitting: a window disappearing then was not closed by the person, so its state copy stays.
     private(set) var isTerminating = false
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
     var launchState: DaemonLauncher.State? { launcher?.state }
 
     /// `service`, `connector`, `hosts`, `replacer` and `launchctl` default to the real LaunchAgent, the daemon's socket,
@@ -196,13 +197,22 @@ final class AppModel {
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.willTerminate() } }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.willResignActive() } }
     }
 
-    /// The app is quitting: windows that disappear now keep their state copies, and reading aloud goes silent at once
-    /// rather than when the process happens to exit.
+    /// The app is quitting: windows that disappear now keep their state copies (the copy is written before this
+    /// returns), and reading aloud goes silent at once rather than when the process happens to exit.
     func willTerminate() {
         isTerminating = true
+        windows.flushNow()
         messageReader.stop()
+    }
+
+    /// Another app comes forward: the debounced window-state copy is written now, in the background (#631).
+    func willResignActive() {
+        windows.flush()
     }
 
     /// Which synthesizer reads aloud.

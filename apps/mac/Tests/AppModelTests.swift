@@ -13,6 +13,19 @@ import Testing
     static let here = HostSession(host: .local, session: id)
     static let otherID = SessionID(host: HostID(rawValue: "h"), local: "s2")
 
+    /// The flush points of the debounced window-state copy (#631): resigning active and quitting write it at once.
+    @Test func resigningActiveAndTerminatingFlushTheWindowStateCopy() {
+        let model = AppModel()
+        model.windows.save(ClientSceneState(drafts: ["a": "1"]), for: UUID())
+        #expect(model.windows.hasPendingWrite)
+        model.willResignActive()
+        #expect(!model.windows.hasPendingWrite)
+
+        model.windows.save(ClientSceneState(drafts: ["a": "2"]), for: UUID())
+        model.willTerminate()
+        #expect(!model.windows.hasPendingWrite)
+    }
+
     @Test func aRequestedSelectionIsTakenExactlyOnce() {
         let model = AppModel()
         model.requestSelection(host: .local, session: Self.id)

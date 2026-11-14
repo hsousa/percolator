@@ -1,0 +1,1 @@
+IMPROVED mac: Switching sessions, tabs or focus no longer waits on a disk write: window state is saved in the background shortly after a change, and right away when you switch apps or quit. (#631)

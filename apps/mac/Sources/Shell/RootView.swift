@@ -56,7 +56,10 @@ struct RootView: View {
             // A restored host that was removed meanwhile falls back to This Mac; then the sessions of the host shown
             // (only once that host is connected: until then its sessions are unknown).
             // A window with no `@SceneStorage` (the app was force-killed) restores from `WindowStateStore`'s copy.
-            let resolved = scene.windowID.map { WindowStateStore.Resolved(id: $0, state: storedState) }
+            // A re-run keeps its id and takes the copy: `@SceneStorage` gets each string only after its write.
+            let resolved = scene.windowID.map {
+                WindowStateStore.Resolved(id: $0, state: app.windows.state(for: $0) ?? storedState)
+            }
                 ?? app.windows.resolve(storedID: storedWindowID, storedState: storedState)
             scene.windowID = resolved.id
             storedWindowID = resolved.id.uuidString
@@ -315,9 +318,11 @@ private struct SceneSideEffects: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: scene.encoded) { _, encoded in
-                storedState = encoded
-                if let id = scene.windowID { app.windows.save(encoded, for: id) }
+            // Compared by value; encoding and the file write happen off the main thread, debounced (#631), and the
+            // encoded string comes back for `@SceneStorage`.
+            .onChange(of: scene.state) { _, state in
+                guard let id = scene.windowID else { return }
+                app.windows.save(state, for: id) { [$storedState] encoded in $storedState.wrappedValue = encoded }
             }
             // Reads the sidebar's rows, so it lives here: the Session menu follows `scene.quickSwitch` only.
             .onChange(of: quickSwitch, initial: true) { _, items in scene.setQuickSwitch(items) }

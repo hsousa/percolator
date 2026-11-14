@@ -448,6 +448,7 @@ import PercolatorProtocol
         _ = try await f.manager.renameSession(SessionRenameParams(sessionID: session.id, branch: "renamed"))
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
         #expect(archived.status == .archived)
+        await f.manager.waitForWorktreeCleanups(archived.projectID)
         #expect(try await exists(f, "renamed") == false)
         #expect(try await exists(f, "temp") == false)
     }

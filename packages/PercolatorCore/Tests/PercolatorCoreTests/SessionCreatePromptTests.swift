@@ -531,6 +531,7 @@ actor RecordingNamer: SessionNaming {
         let project = try await project(f)
         let created = try await create(f, project, name: "Temp")
         _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: created.session.id, removeWorktree: true, force: false))
+        await f.manager.waitForWorktreeCleanups(project.id)
         #expect(try await branchExists(f, "temp") == false)
     }
 

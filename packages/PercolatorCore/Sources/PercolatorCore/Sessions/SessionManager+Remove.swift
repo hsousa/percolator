@@ -59,6 +59,10 @@ extension SessionManager {
         let ids = await store.sessions(in: id).map(\.id).sorted { $0.description < $1.description }
         for sessionID in ids { await waitForOperation(on: sessionID) }
         defer { for sessionID in ids { endOperation(on: sessionID) } }
+        // With the guards held no archive queues a new cleanup; one still pruning or deleting a branch finishes first,
+        // so it never races this removal's git work (#606).
+        if let hook = beforeWorktreeCleanupWait { await hook() }
+        await waitForWorktreeCleanups(id)
         // Re-read under the guards.
         let sessions = await store.sessions(in: id)
         if !force, await hasLiveWork(sessions) {
@@ -103,8 +107,9 @@ extension SessionManager {
 
     /// The owned worktrees still on disk (live or archived sessions, each path once): one whose branch Percolator made
     /// (`baseRef` set) with commits not merged is kept `.unmerged`; one with uncommitted changes is kept `.dirty`; the
-    /// rest are removed (then pruned) with Percolator's branch. Never forced; a git failure keeps the worktree as `.dirty`
-    /// (a worktree already removed when the failure came, a failed branch delete say, isn't reported). Worktrees not
+    /// rest are trashed, then pruned with Percolator's branch deleted in the background (#606; removed in place when the
+    /// rename fails). Never forced; a git failure keeps the worktree as `.dirty` (a worktree already gone when the
+    /// failure came, a failed branch delete say, isn't reported). Worktrees not
     /// owned and the project folder are never touched. Shares `ownedBranch`/`worktreeState`/`deleteWorktree` (`SessionManager+Worktree`) with `archive`.
     func removeOwnedWorktrees(of sessions: [Session], in project: Project) async -> [KeptWorktree] {
         let repository = URL(fileURLWithPath: project.path, isDirectory: true)
@@ -114,20 +119,31 @@ extension SessionManager {
             guard case let .worktree(path, storedBranch, baseRef, owned) = session.workspace, owned,
                   FileManager.default.fileExists(atPath: path) else { continue }
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
-            guard seen.insert(worktree.canonicalized.path).inserted else { continue }
+            let canonical = worktree.canonicalized.path
+            guard seen.insert(canonical).inserted else { continue }
             do {
                 let branch = try await ownedBranch(repository: repository, branch: storedBranch, baseRef: baseRef)
                 switch try await worktreeState(repository: repository, worktree: worktree, branch: branch) {
                 case .unmerged: kept.append(KeptWorktree(path: path, reason: .unmerged))
                 case .dirty: kept.append(KeptWorktree(path: path, reason: .dirty))
-                case .clean: try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, force: false)
+                case .clean:
+                    if let trashed = await trashWorktree(worktree, of: session.id, repository: repository) {
+                        // Prune, branch delete, deletion and artifacts after the answer (#606); nobody is left to warn.
+                        let cleanup = WorktreeCleanup(
+                            repository: repository, trashed: trashed, originalPath: canonical, branch: branch, force: false,
+                            subject: "Removed \(project.name)'s worktree \(path)", agentID: nil
+                        )
+                        scheduleWorktreeCleanup(cleanup, in: project.id)
+                        continue
+                    }
+                    try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, force: false)
                 }
             } catch {
                 Self.logger.error("Kept \(path, privacy: .public) of \(project.name, privacy: .public): \(String(describing: error), privacy: .public)")
                 if FileManager.default.fileExists(atPath: path) { kept.append(KeptWorktree(path: path, reason: .dirty)) }
             }
             // Gone (removed above, even when a later prune or branch delete threw): its DerivedData and simulators go too.
-            if !FileManager.default.fileExists(atPath: path) { cleanArtifacts(ofRemovedWorktree: worktree.canonicalized.path) }
+            if !FileManager.default.fileExists(atPath: path) { cleanArtifacts(ofRemovedWorktree: canonical) }
         }
         return kept
     }

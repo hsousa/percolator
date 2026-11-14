@@ -302,6 +302,7 @@ import PercolatorProtocol
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
         #expect(archived.status == .archived)
         #expect(FileManager.default.fileExists(atPath: path) == false)
+        await f.manager.waitForWorktreeCleanups(project.id)
         let branches = try await Git().run(["branch", "--list", "temp"], in: f.repo)
         #expect(branches.isEmpty)
     }

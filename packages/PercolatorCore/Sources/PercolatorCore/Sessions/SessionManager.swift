@@ -88,6 +88,13 @@ public actor SessionManager {
     var afterRestoreAccountCheck: (@Sendable () async -> Void)?
     /// Deletes a removed worktree's DerivedData and simulators, off the archive's answer path.
     private let cleaner: (any WorktreeArtifactCleaning)?
+    /// Where archive and project removal move a worktree before deleting it in the background (#606).
+    var worktreeTrash: WorktreeTrash
+    /// Per project, the newest background cleanup (prune, branch delete, trash deletion); each waits for the one before.
+    var worktreeCleanups: [ProjectID: (token: UInt64, task: Task<Void, Never>)] = [:]
+    var nextCleanupToken: UInt64 = 0
+    /// Test seam: runs in `removeProject` right before it waits for the project's pending cleanups.
+    var beforeWorktreeCleanupWait: (@Sendable () async -> Void)?
 
     init(
         store: StateStore,
@@ -111,6 +118,7 @@ public actor SessionManager {
         self.terminals = terminals
         self.accounts = accounts
         self.paths = paths
+        self.worktreeTrash = WorktreeTrash(root: paths.worktreeTrashRoot)
         self.rememberedProjects = RememberedProjects(url: paths.rememberedProjectsFile)
         self.hostID = hostID
         self.now = now
@@ -443,12 +451,10 @@ public actor SessionManager {
         if !params.force, await agents.isBusy(agentIDs) {
             throw ProtocolError(code: .sessionBusy, message: "\(session.name)'s agent is working; interrupt it first or force-archive.")
         }
-        // Once git removed the worktree it is gone whatever a later step (prune, branch delete) or the status write does.
-        // Best-effort and unawaited: deleting DerivedData and simulators must never delay (or fail) the archive.
-        var removedWorktree: String?
-        defer {
-            if let removedWorktree { cleanArtifacts(ofRemovedWorktree: removedWorktree) }
-        }
+        // Trashed (#606): prune, branch delete and the deletion run after the reply, also when the commit below throws
+        // (the folder is gone either way).
+        var pendingCleanup: WorktreeCleanup?
+        defer { if let pendingCleanup { scheduleWorktreeCleanup(pendingCleanup, in: session.projectID) } }
         if params.removeWorktree, case let .worktree(path, storedBranch, baseRef, owned) = session.workspace, owned {
             // Owned with a nil baseRef is a worktree whose branch isn't ours (an existing branch's, or one the worktree
             // switched to): the worktree goes, the branch is the person's. With no branch (detached HEAD) only the
@@ -495,13 +501,9 @@ public actor SessionManager {
                 if !params.force, try await worktreeState(repository: repository, worktree: worktree, branch: nil) == .dirty {
                     throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                 }
-                // Removed here (not in `deleteWorktree`, which then finds it gone) so the cleanup is armed the moment
-                // the worktree is gone, before prune or the branch delete can throw.
-                if FileManager.default.fileExists(atPath: path) {
-                    try await worktrees.remove(repository: repository, path: worktree, force: params.force)
-                    removedWorktree = target
-                }
-                try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, force: params.force)
+                pendingCleanup = try await takeArchivedWorktree(
+                    of: session, repository: repository, worktree: worktree, branch: branch, force: params.force
+                )
             }
         } else {
             await agents.stop(agentIDs)

@@ -24,6 +24,9 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var browserGrantsFile: URL { root.appending(path: "browser-grants.json") }
     public var projectsRoot: URL { root.appending(path: "projects", directoryHint: .isDirectory) }
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
+    /// Removed worktrees waiting for deletion (#606): beside `worktreesRoot` (same volume, so the move is a rename), never
+    /// inside it, where a project's worktree folder could carry the same name.
+    public var worktreeTrashRoot: URL { root.appending(path: "worktree-trash", directoryHint: .isDirectory) }
     public var accountsRoot: URL { root.appending(path: "accounts", directoryHint: .isDirectory) }
     public var accountsFile: URL { accountsRoot.appending(path: "accounts.json") }
     public var claudeCacheFile: URL { root.appending(path: "claude-cache.json") }

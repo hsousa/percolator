@@ -744,6 +744,8 @@ public final class Daemon: Sendable {
         }
         do {
             try await manager.reconcile()
+            // Before serving, so only a previous daemon's trash is swept; the deletion itself runs in the background (#606).
+            await manager.startWorktreeTrashSweep()
             // Every project has a home session; this backfills older state and a lost home.
             await manager.ensureHomes()
             // Before the refresh: an edit of a project's config file from here on reaches its settings.

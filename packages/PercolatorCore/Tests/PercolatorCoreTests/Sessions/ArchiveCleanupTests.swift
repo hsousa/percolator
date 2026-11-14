@@ -142,19 +142,50 @@ final class HangingCleaner: WorktreeArtifactCleaning {
         #expect(await eventually { cleaner.cleaned == [path] })
     }
 
-    @Test func aLaterStepFailingStillCleansTheRemovedWorktree() async throws {
+    /// A held ref lock makes the branch delete (after the worktree is gone) fail.
+    private func lockBranchAfterStop(_ f: ManagerFixture, _ project: Project, _ session: Session) async throws {
+        guard case let .worktree(_, branch?, _, _) = session.workspace else { throw ProtocolError(code: .internalError, message: "no branch") }
+        let lock = URL(fileURLWithPath: project.path).appending(path: ".git/refs/heads/\(branch).lock")
+        await f.manager.setAfterStopForTesting {
+            try? FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: lock.path, contents: Data())
+        }
+    }
+
+    @Test func aLaterStepFailingInPlaceStillCleansTheRemovedWorktree() async throws {
+        let cleaner = RecordingCleaner()
+        let f = try await ManagerFixture.make(cleaner: cleaner)
+        defer { f.temp.remove() }
+        // No trash: removed in place, the old synchronous way, where a failed branch delete fails the archive.
+        await f.manager.setWorktreeTrashForTesting(WorktreeTrash(root: f.paths.worktreeTrashRoot, move: { _, _ in throw POSIXError(.EXDEV) }))
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let (session, path) = try await worktreeSession(f)
+        try await lockBranchAfterStop(f, project, session)
+        await #expect(throws: ProtocolError.self) { try await archive(f, session.id) }
+        #expect(await f.store.session(session.id)?.status != .archived)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(await eventually { cleaner.cleaned == [path] })
+    }
+
+    @Test func aFailedBackgroundBranchDeleteKeepsTheArchiveCleansAndWarns() async throws {
         let cleaner = RecordingCleaner()
         let f = try await ManagerFixture.make(cleaner: cleaner)
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let (session, path) = try await worktreeSession(f)
         guard case let .worktree(_, branch?, _, _) = session.workspace else { throw ProtocolError(code: .internalError, message: "no branch") }
-        // A held ref lock makes the branch delete (after the worktree is gone) fail.
-        let lock = URL(fileURLWithPath: project.path).appending(path: ".git/refs/heads/\(branch).lock")
-        await f.manager.setAfterStopForTesting { try? FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true); FileManager.default.createFile(atPath: lock.path, contents: Data()) }
-        await #expect(throws: ProtocolError.self) { try await archive(f, session.id) }
-        #expect(await f.store.session(session.id)?.status != .archived)
+        try await lockBranchAfterStop(f, project, session)
+        #expect(try await archive(f, session.id).status == .archived)
+        await f.manager.waitForWorktreeCleanups(project.id)
+        #expect(await f.store.session(session.id)?.status == .archived)
         #expect(!FileManager.default.fileExists(atPath: path))
-        #expect(await eventually { cleaner.cleaned == [path] })
+        #expect(cleaner.cleaned == [path])
+        #expect(try await f.manager.worktrees.branchExists(repository: f.repo, branch: branch))
+        let agentID = try #require(session.agents.first?.id)
+        let warning = f.agents.hub.conversation(agentID).items.compactMap { item -> AgentNotice? in
+            if case let .notice(notice) = item, notice.level == .warning { return notice }
+            return nil
+        }.first
+        #expect(warning?.text.contains("branch \(branch) was kept") == true)
     }
 }

@@ -35,6 +35,7 @@ import PercolatorProtocol
         let removal = try await f.manager.removeProject(project.id, removeWorktrees: true, force: false)
         #expect(removal.keptWorktrees.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: path))
+        await f.manager.waitForWorktreeCleanups(project.id)
         #expect(try await branches(f, "temp").isEmpty)
         #expect(try await Git().run(["worktree", "list", "--porcelain"], in: f.repo).contains("temp") == false)
     }

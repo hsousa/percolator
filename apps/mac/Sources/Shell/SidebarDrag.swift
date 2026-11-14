@@ -239,6 +239,15 @@ enum SidebarDrop {
         return Hit(row: hit.id, fraction: min(max(Double((y - hit.frame.minY) / hit.frame.height), 0), 1))
     }
 
+    /// A drag released over its own row is a click that slipped: `.draggable` starts a drag after a pixel or two of
+    /// motion, which swallows the click's selection. The session (or project header) to select, nil for a real drop.
+    /// Group headers never: their click collapses, an abandoned drag must not.
+    static func slippedClick(dragging dragged: SidebarRowID, releasedOver hit: Hit) -> SidebarRowID? {
+        guard hit.row == dragged else { return nil }
+        if case .group = dragged { return nil }
+        return dragged
+    }
+
     /// The row under the pointer and the pointer's height in it (0 = top edge, 1 = bottom edge).
     struct Hit: Equatable, Sendable {
         let row: SidebarRowID

@@ -514,9 +514,23 @@ struct SidebarView: View {
     /// before this runs, so the dragged row comes from the payload, not `dragging`.
     private func listDrop(_ items: [SidebarDragPayload], at location: CGPoint, rows: [SidebarDrop.Slot], layout: SidebarLayout) {
         endDrag()
-        guard let item = items.first, let hit = tracking.hit(location, rows: rows),
-              let hover = SidebarDrop.hover(dragging: item.id, over: hit.row, fraction: hit.fraction, rows: rows) else { return }
+        guard let item = items.first, let hit = tracking.hit(location, rows: rows) else { return }
+        if let clicked = SidebarDrop.slippedClick(dragging: item.id, releasedOver: hit) { return select(clicked) }
+        guard let hover = SidebarDrop.hover(dragging: item.id, over: hit.row, fraction: hit.fraction, rows: rows) else { return }
         apply(SidebarDrop.ops(dragging: item.id, at: hover, rows: rows, layout: layout))
+    }
+
+    /// Selects what a click on `row` would: a session, or a project header's home (none: nothing).
+    private func select(_ row: SidebarRowID) {
+        switch row {
+        case .session(let id): scene.selectedSessionID = id
+        case .project(let id):
+            if let home = host.store.projects.first(where: { $0.id == id })?.homeSessionID,
+               host.store.session(home) != nil {
+                scene.selectedSessionID = home
+            }
+        case .group: break
+        }
     }
 
     /// Sends `ops` (nothing for none); a refusal shows in the window's alert.

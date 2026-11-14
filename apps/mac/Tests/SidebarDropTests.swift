@@ -65,6 +65,17 @@ import Testing
         #expect(SidebarDrop.hit(100, frames: [:], rows: Self.rows) == nil)
     }
 
+    @Test func aDragReleasedOverItsOwnRowIsAClickExceptOnAGroupHeader() {
+        let own = SidebarDrop.Hit(row: .session(Self.s1), fraction: 0.9)
+        #expect(SidebarDrop.slippedClick(dragging: .session(Self.s1), releasedOver: own) == .session(Self.s1))
+        let header = SidebarDrop.Hit(row: .project(Self.p), fraction: 0.1)
+        #expect(SidebarDrop.slippedClick(dragging: .project(Self.p), releasedOver: header) == .project(Self.p))
+        let next = SidebarDrop.Hit(row: .session(Self.s2), fraction: 0.1)
+        #expect(SidebarDrop.slippedClick(dragging: .session(Self.s1), releasedOver: next) == nil, "another row: a real drop")
+        let group = SidebarDrop.Hit(row: .group(Self.work), fraction: 0.5)
+        #expect(SidebarDrop.slippedClick(dragging: .group(Self.work), releasedOver: group) == nil, "never collapses")
+    }
+
     // MARK: Hover (where a hit lands)
 
     /// A List row moving to a new cell (same view identity, same state) can report its frame there and appear before or

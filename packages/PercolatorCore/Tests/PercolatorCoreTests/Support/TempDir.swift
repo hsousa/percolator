@@ -2,16 +2,14 @@ import Foundation
 import Synchronization
 @testable import PercolatorCore
 
-/// A short, symlink-resolved scratch directory: `<run root>/xxxxxxxx` under `scripts/test.sh` (`TestRoot`), else
-/// `/private/tmp/percolator-xxxxxxxx`. Short on purpose: Unix socket paths must stay under 104 bytes.
+/// A short, symlink-resolved scratch directory: `<TestRoot>/xxxxxxxx`, so one a test never removes still goes with the
+/// run's root (#607). Short on purpose: Unix socket paths must stay under 104 bytes.
 struct TempDir {
     let url: URL
 
     init() throws {
         let name = UUID().uuidString.prefix(8).lowercased()
-        let raw = TestRoot.isRunScoped
-            ? TestRoot.url.appending(path: name, directoryHint: .isDirectory)
-            : URL(fileURLWithPath: "/tmp/percolator-\(name)", isDirectory: true)
+        let raw = TestRoot.url.appending(path: name, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
         url = raw.canonicalized
     }
@@ -24,7 +22,7 @@ struct TempDir {
 }
 
 /// Deletes discarded scratch directories on one dedicated thread, never the cooperative pool or a global queue. A
-/// directory still queued when the process ends goes with the run root (`scripts/test.sh` reaps it).
+/// directory still queued when the process ends goes with the run root (`scripts/test.sh` reaps it, else `atexit`).
 enum TempDirTrash {
     private static let pending = Mutex<[URL]>([])
     private static let wake = DispatchSemaphore(value: 0)

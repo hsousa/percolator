@@ -1,0 +1,1 @@
+INTERNAL: Core test runs outside scripts/test.sh (plain swift test, Xcode) no longer leave /tmp/percolator-* directories: everything goes under one /tmp/pct-<pid> root removed at exit, and roots of crashed runs are swept by the next run. (#607)

@@ -111,20 +111,40 @@ enum FakeExecutable {
 }
 
 /// Where test temp files go: `$PERCOLATOR_TEST_ROOT` (set by `scripts/test.sh`, one per package run, whose leftover
-/// processes and files it removes after the run however it ended, #462), else `/tmp`. Symlink-resolved.
+/// processes and files it removes after the run however it ended, #462), else this process's `fallback` root (else `/tmp`
+/// if even that can't be made). Symlink-resolved.
 enum TestRoot {
-    static var url: URL { resolved.url }
-
-    /// True when this run uses its own root (`scripts/test.sh` set a usable one).
-    static var isRunScoped: Bool { resolved.scoped }
-
-    private static let resolved: (url: URL, scoped: Bool) = {
+    static let url: URL = {
         if let root = ProcessInfo.processInfo.environment["PERCOLATOR_TEST_ROOT"], root.hasPrefix("/") {
             let url = URL(fileURLWithPath: root, isDirectory: true)
             if (try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)) != nil {
-                return (url.resolvingSymlinksInPath(), true)
+                return url.resolvingSymlinksInPath()
             }
         }
-        return (URL(fileURLWithPath: "/tmp", isDirectory: true).resolvingSymlinksInPath(), false)
+        let tmp = URL(fileURLWithPath: "/tmp", isDirectory: true).resolvingSymlinksInPath()
+        guard let root = try? fallback(in: tmp, pid: getpid(), isAlive: isAlive) else { return tmp }
+        atexit { try? FileManager.default.removeItem(at: TestRoot.url) }
+        return root.resolvingSymlinksInPath()
     }()
+
+    /// The root of a run outside `scripts/test.sh` (plain `swift test`, Xcode): `<parent>/pct-<pid>`, removed at exit, so
+    /// nothing a test leaves outlives the process (#607). Short: Unix socket paths under it must stay under 104 bytes.
+    /// Roots of dead processes (a crash or kill skips `atexit`) are moved into this one (one rename each) and deleted on
+    /// `TempDirTrash`'s thread, never the caller's (often a cooperative-pool thread); live ones and other names stay.
+    static func fallback(in parent: URL, pid: Int32, isAlive: (Int32) -> Bool) throws -> URL {
+        let root = parent.appending(path: "pct-\(pid)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        for name in names where name.hasPrefix("pct-") {
+            guard let other = Int32(name.dropFirst(4)), other != pid, !isAlive(other) else { continue }
+            let swept = root.appending(path: "swept-\(name)", directoryHint: .isDirectory)
+            guard rename(parent.appending(path: name).path, swept.path) == 0 else { continue }
+            TempDirTrash.discard(swept)
+        }
+        return root
+    }
+
+    private static func isAlive(_ pid: Int32) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
+    }
 }

@@ -68,7 +68,12 @@ SHA=$(git rev-parse HEAD)
 git push origin "$SHA":main
 ```
 
-Push failure (hook, network, non-fast-forward): stop and report; no retry loops, no `--no-verify`, and do NOT delete the branch or close issues.
+Non-fast-forward (`main` moved during verify): catch up and retry, at most 3 pushes in total. Each retry:
+1. `PREV=$(git rev-parse origin/main)` (the tip you last rebased onto), `git fetch origin main`, `git rebase origin/main` (conflicts as in step 4).
+2. Verify step 4's way, but only the new commits: lanes of `scripts/affected-packages.sh --range $PREV..origin/main` shared with the branch's lanes, plus conflict lanes, then `scripts/build.sh`.
+3. Push the new tip again.
+
+After the 3rd rejection, or on any other push failure (hook, network, auth): stop and report. Never `--no-verify` or `--force`. Until a push succeeds, do NOT delete the branch or close issues.
 
 ## 6. Close issues
 

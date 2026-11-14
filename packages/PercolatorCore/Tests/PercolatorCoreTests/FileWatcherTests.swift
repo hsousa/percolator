@@ -133,6 +133,32 @@ import Testing
         await watcher.started()
     }
 
+    /// A start stuck in fseventsd (pegged under a loaded run) doesn't hold a cancelled `started()` (#599: a test's time
+    /// limit fired, the test never ended, and the whole run stayed open).
+    @Test func aCancelledStartedStopsWaitingOnAStuckStart() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let release = DispatchSemaphore(value: 0)
+        let startRan = Atomic<Bool>(false)
+        let watcher = FSEventsWatcher(root: temp.url, latency: 0.05, start: { stream in
+            // Bounded: a `started()` that ignores cancellation returns after this and fails below, not on the limit.
+            _ = release.wait(timeout: .now() + 5)
+            startRan.store(true, ordering: .relaxed)
+            return FSEventStreamStart(stream)
+        }, onChange: { _ in })
+        // A refused stream has no start to wait for: the cancellation path would go untested.
+        try #require(watcher.isWatching)
+        let waiting = Task {
+            await watcher.started()
+            return startRan.load(ordering: .relaxed)
+        }
+        waiting.cancel()
+        let waitedForTheStart = await untilCancelled(waiting)
+        #expect(waitedForTheStart == false)
+        release.signal()
+        watcher.stop()
+    }
+
     @Test func dropsRootChangesAndRelevantMustScansAskForARescan() {
         let plain = FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)
         let mustScan = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
@@ -163,9 +189,11 @@ import Testing
         let handle = FSEventsWatching(latency: 0.05).watch(root, gitDirs: []) { batch in paths.withLock { $0 += batch.paths } }
         defer { handle.stop() }
         let target = root.appending(path: "seen.txt").path
-        // The stream starts asynchronously: keep writing until the path shows up (never a fixed pause, #188).
+        // The stream starts asynchronously: keep writing until the path shows up (never a fixed pause, #188). Up to 60 s like
+        // `ChangeCounter.rewrite`: a pegged fseventsd delivered nothing for 10 s (#599).
         var attempts = 0
-        while !paths.withLock({ $0.contains(target) }), attempts < 200 {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !paths.withLock({ $0.contains(target) }), ContinuousClock.now < deadline {
             try "x\(attempts)".write(toFile: target, atomically: false, encoding: .utf8)
             try "o".write(to: root.appending(path: ".git/objects/ab"), atomically: false, encoding: .utf8)
             try await Task.sleep(for: .milliseconds(50))

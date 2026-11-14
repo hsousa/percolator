@@ -136,10 +136,45 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
 
     var isWatching: Bool { lock.withLock { stream != nil } }
 
-    /// The start was queued on `queue` before this could be called, so a block queued now runs after it.
+    /// The start was queued on `queue` before this could be called, so a block queued now runs after it. A cancelled caller
+    /// returns at once: a start stuck in a pegged fseventsd must not hold it (#599).
     func started() async {
         guard isWatching else { return }
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in queue.async { done.resume() } }
+        let waiter = StartWaiter()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                waiter.set(done)
+                queue.async { waiter.resume() }
+            }
+        } onCancel: {
+            waiter.resume()
+        }
+    }
+
+    /// Resumes `started()`'s continuation once: the queued block or the cancellation, whichever comes first (a
+    /// cancellation before the continuation exists resumes it as soon as it is set).
+    private final class StartWaiter: Sendable {
+        private let state = OSAllocatedUnfairLock<(continuation: CheckedContinuation<Void, Never>?, done: Bool)>(
+            initialState: (nil, false)
+        )
+
+        func set(_ continuation: CheckedContinuation<Void, Never>) {
+            let done = state.withLock { state -> Bool in
+                if !state.done { state.continuation = continuation }
+                return state.done
+            }
+            if done { continuation.resume() }
+        }
+
+        func resume() {
+            let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+                guard !state.done else { return nil }
+                state.done = true
+                defer { state.continuation = nil }
+                return state.continuation
+            }
+            continuation?.resume()
+        }
     }
 
     func stop() {

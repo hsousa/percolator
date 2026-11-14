@@ -121,9 +121,11 @@ import Testing
     @Test func endingASessionLeavesOtherSessionsFollowers() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        _ = await rig.followers.follow(rig.file, session: Self.session)
+        // Held: a dropped stream's release races the second follow and, winning under load, stops the shared watch (#599).
+        let ended = await rig.followers.follow(rig.file, session: Self.session)
         var kept = await rig.followers.follow(rig.file, session: Self.other).makeAsyncIterator()
         await rig.followers.end(session: Self.session)
+        withExtendedLifetime(ended) {}
         #expect(rig.watching.stopped == 0)
         try Data("ab".utf8).write(to: rig.file)
         await rig.settle()

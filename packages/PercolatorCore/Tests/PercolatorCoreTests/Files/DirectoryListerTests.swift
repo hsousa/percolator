@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -136,5 +137,25 @@ import PercolatorProtocol
         } catch {
             Issue.record("unexpected \(error)")
         }
+    }
+
+    /// A cancelled caller (a test's time limit, a dropped request) stops waiting at once, even when the work is stuck and
+    /// the deadline's clock never moves (#599: a hung read kept a whole mass-failed Core run open).
+    @Test func aCancelledCallerStopsWaitingOnStalledWork() async {
+        let gate = DispatchSemaphore(value: 0)
+        let freed = Atomic<Bool>(false)
+        let free: @Sendable () -> Void = { if !freed.exchange(true, ordering: .relaxed) { gate.signal() } }
+        defer { free() }
+        let waiting = Task {
+            try await Deadline.run(seconds: 5, timeoutMessage: "slow", clock: ManualClock()) { gate.wait(); return 1 }
+        }
+        waiting.cancel()
+        // Backstop, not logic: frees the work after 5 s so a caller that ignores cancellation fails below, not on the limit.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { free() }
+        var thrown: (any Error)?
+        do { _ = try await untilCancelled(waiting) } catch { thrown = error }
+        let freedFirst = freed.load(ordering: .relaxed)
+        #expect(!freedFirst, "the caller waited for the stuck work")
+        #expect(thrown is CancellationError)
     }
 }

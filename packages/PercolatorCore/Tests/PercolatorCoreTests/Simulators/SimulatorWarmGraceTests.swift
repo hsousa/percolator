@@ -144,7 +144,8 @@ import Testing
         clock.advance(by: .seconds(44))
         #expect(await service.isWarm(udid: Self.udid))
         clock.advance(by: .seconds(1))
-        await grace.value
+        // Not a bare `.value`: past the time limit it never ends and holds the whole run open (#599).
+        await untilCancelled(grace)
         #expect(await factory.worker.stopped)
         #expect(await service.isWarm(udid: Self.udid) == false)
         #expect(await service.isAttached(Self.udid) == false)

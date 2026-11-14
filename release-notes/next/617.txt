@@ -1,0 +1,1 @@
+INTERNAL: Stopping a file watch no longer blocks while fseventsd is slow to start the stream: the daemon and test teardowns return at once, and the stream is torn down in the background once its start finishes, with no change delivered after the stop. (#617)

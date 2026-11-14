@@ -82,7 +82,7 @@ import Testing
         let handle = FSEventsWatching(latency: 0.05).watch(temp.url, gitDirs: []) { _ in changes.record() }
         #expect(try await changes.rewrite(temp.url.appending(path: "a.txt"), untilPast: 0))
 
-        handle.stop() // waits out a callback still running on the watcher's queue, so the count is final
+        handle.stop() // waits out a callback already delivering and delivers none after, so the count is final
         let settled = changes.count
         try "y".write(to: temp.url.appending(path: "b.txt"), atomically: true, encoding: .utf8)
         try await Task.sleep(for: .milliseconds(600))
@@ -91,8 +91,8 @@ import Testing
 
     /// `FSEventStreamStart` is a synchronous round trip to fseventsd that took up to 8 s under a loaded full Core run, and
     /// every caller is an actor on the cooperative pool (#563): the stream starts on the watcher's own queue, after the
-    /// caller got its handle, and a stop waits for that start.
-    @Test func startingTheStreamNeverBlocksTheCaller() throws {
+    /// caller got its handle; the stop's teardown is queued after it.
+    @Test func startingTheStreamNeverBlocksTheCaller() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let release = DispatchSemaphore(value: 0)
@@ -107,11 +107,69 @@ import Testing
         returned.store(true, ordering: .relaxed)
         #expect(watcher.isWatching)
         release.signal()
+        await watcher.started()
         watcher.stop()
         let ran = started.load(ordering: .relaxed), afterReturn = startedAfterReturn.load(ordering: .relaxed)
         #expect(ran)
         #expect(afterReturn)
         #expect(!watcher.isWatching)
+    }
+
+    /// A stop issued while the start is stuck in fseventsd returns at once (callers are actors, test `defer`s and
+    /// `deinit`s on the cooperative pool, #617); the stream is still invalidated and released once the start ends, which
+    /// frees the callback's context (and `onChange` with it).
+    @Test func aStopDuringAStuckStartReturnsAtOnceAndReleasesTheStreamAfterIt() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let release = DispatchSemaphore(value: 0)
+        let startEnded = Atomic<Bool>(false), freed = Atomic<Bool>(false)
+        let watcher: FSEventsWatcher = {
+            let sentinel = Sentinel { freed.store(true, ordering: .relaxed) }
+            return FSEventsWatcher(root: temp.url, latency: 0.05, start: { stream in
+                // Bounded: a stop that waits for the start returns after this and fails below, not on the limit.
+                _ = release.wait(timeout: .now() + 5)
+                startEnded.store(true, ordering: .relaxed)
+                return FSEventStreamStart(stream)
+            }, onChange: { _ in withExtendedLifetime(sentinel) {} })
+        }()
+        try #require(watcher.isWatching)
+        watcher.stop()
+        let waitedForTheStart = startEnded.load(ordering: .relaxed)
+        #expect(!waitedForTheStart)
+        #expect(!watcher.isWatching)
+        let freedEarly = freed.load(ordering: .relaxed)
+        #expect(!freedEarly) // the stuck start still uses the stream
+        release.signal()
+        #expect(await waitFor { freed.load(ordering: .relaxed) })
+        watcher.stop() // a second stop is a no-op
+    }
+
+    /// The gate between FSEvents callbacks and `onChange`: nothing is delivered once it is closed, and closing waits out
+    /// a callback already delivering, so no `onChange` runs after `stop()` returns.
+    @Test func aClosedGateDeliversNothingAndClosingWaitsForADeliveryInFlight() async {
+        let gate = FileWatchGate()
+        let delivered = Atomic<Int>(0)
+        gate.deliver { delivered.add(1, ordering: .relaxed) }
+        let entered = Atomic<Bool>(false), finished = Atomic<Bool>(false)
+        DispatchQueue.global().async {
+            gate.deliver {
+                entered.store(true, ordering: .relaxed)
+                // Never signalled: the delivery ends after 1 s, before which a close that doesn't wait would return.
+                _ = DispatchSemaphore(value: 0).wait(timeout: .now() + 1)
+                finished.store(true, ordering: .relaxed)
+            }
+        }
+        #expect(await waitFor { entered.load(ordering: .relaxed) })
+        gate.close()
+        let waited = finished.load(ordering: .relaxed)
+        #expect(waited)
+        gate.deliver { delivered.add(1, ordering: .relaxed) }
+        let count = delivered.load(ordering: .relaxed)
+        #expect(count == 1)
+        // Closing from inside a delivery (a callback that stops its own watch) doesn't deadlock.
+        let reentrant = FileWatchGate()
+        reentrant.deliver { reentrant.close() }
+        reentrant.close()
     }
 
     /// The caller has its handle before fseventsd registers the stream (`SinceNow`): `started()` returns only once the
@@ -254,4 +312,11 @@ private final class ChangeCounter: Sendable {
         } while ContinuousClock.now < deadline
         return last
     }
+}
+
+/// Runs `onDeinit` when freed: shows that whatever held it (a stream's callback context) let go.
+private final class Sentinel: Sendable {
+    let onDeinit: @Sendable () -> Void
+    init(_ onDeinit: @escaping @Sendable () -> Void) { self.onDeinit = onDeinit }
+    deinit { onDeinit() }
 }

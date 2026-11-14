@@ -63,6 +63,23 @@ struct FSEventsWatching: FileWatching {
     }
 }
 
+/// Lets FSEvents callbacks through to `onChange` until closed. `close()` waits only for a delivery already running
+/// (never for the stream's queue, where a start may be stuck in fseventsd, #617), so no `onChange` runs after it
+/// returns. Recursive: a callback that stops its own watch doesn't deadlock. Callers stop a watch outside any lock their
+/// `onChange` takes.
+final class FileWatchGate: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var open = true
+
+    func deliver(_ body: () -> Void) {
+        lock.withLock { if open { body() } }
+    }
+
+    func close() {
+        lock.withLock { open = false }
+    }
+}
+
 /// An FSEvents stream over a folder, delivering on its own serial queue.
 final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private final class Box {
@@ -70,7 +87,12 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
         let gitDirs: [String]
         let sharedGitDirs: [String]
         let isRelevant: (@Sendable (String) -> Bool)?
-        init(gitDirs: [String], sharedGitDirs: [String], isRelevant: (@Sendable (String) -> Bool)?, _ onChange: @escaping @Sendable (FileEvents) -> Void) {
+        let gate: FileWatchGate
+        init(
+            gitDirs: [String], sharedGitDirs: [String], isRelevant: (@Sendable (String) -> Bool)?, gate: FileWatchGate,
+            _ onChange: @escaping @Sendable (FileEvents) -> Void
+        ) {
+            self.gate = gate
             self.gitDirs = gitDirs
             self.sharedGitDirs = sharedGitDirs
             self.isRelevant = isRelevant
@@ -81,6 +103,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private let lock = NSLock()
     private var stream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "percolator.file-watcher")
+    private let gate = FileWatchGate()
 
     /// `isRelevant`, when given, replaces the default filter (`isRelevant(_:gitDirs:sharedGitDirs:)`). `start` is a test
     /// seam standing in for `FSEventStreamStart`.
@@ -91,7 +114,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     ) {
         let gitPaths = gitDirs.map { $0.canonicalized.path }
         let sharedPaths = sharedGitDirs.map { $0.canonicalized.path }
-        let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, isRelevant: isRelevant, onChange)
+        let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, isRelevant: isRelevant, gate: gate, onChange)
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passRetained(box).toOpaque(), retain: nil,
             release: { info in
@@ -107,7 +130,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
                 Array(changed.prefix(count)), flags: Array(UnsafeBufferPointer(start: flags, count: count)),
                 gitDirs: box.gitDirs, sharedGitDirs: box.sharedGitDirs, isRelevant: box.isRelevant
             )
-            if let events { box.onChange(events) }
+            if let events { box.gate.deliver { box.onChange(events) } }
         }
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
@@ -128,7 +151,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
         // `FSEventStreamStart` is a synchronous round trip to fseventsd that took up to 8 s under a loaded full Core run
         // (#563), and every caller is an actor on the cooperative pool: start on the stream's own queue. The stream
         // reports changes from its registration on (`SinceNow`): callers `await started()` before reading what it
-        // guards. `stop()` runs after this on the same queue.
+        // guards. `stop()`'s teardown is queued after this on the same queue.
         nonisolated(unsafe) let starting = created
         queue.async { _ = start(starting) }
         stream = created
@@ -183,16 +206,19 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             return stream
         }
         guard let stopping else { return }
-        // On `queue`: after the start queued there (a stop never precedes it) and after any callback still running.
-        // `stop()` is never called from the callback, so this can't deadlock.
+        // No `onChange` once this returns: the gate waits only for a delivery already running, never for `queue`, where a
+        // start may be stuck in fseventsd (#617). Callers are actors, `defer`s and `deinit`s on the cooperative pool.
+        gate.close()
+        // The teardown is queued, not awaited: after the start queued there (a stop never precedes it). Release (which
+        // frees the callback's context) is queued again from the invalidate, so it runs after any callback queued before
+        // the invalidate.
         nonisolated(unsafe) let stream = stopping
-        queue.sync {
+        let queue = queue
+        queue.async {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
+            queue.async { FSEventStreamRelease(stream) }
         }
-        // Release (which frees the callback's context) only after any callback queued before the invalidate has run.
-        queue.sync {}
-        FSEventStreamRelease(stopping)
     }
 
     deinit { stop() }

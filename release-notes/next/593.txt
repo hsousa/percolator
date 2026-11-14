@@ -1,0 +1,1 @@
+INTERNAL: Decoded project icons live in a count-bounded LRU instead of an `NSCache`, so `ProjectIconImagesTests` no longer flakes under coverage and an icon picker preview re-rendered without bytes keeps its image. (#593)

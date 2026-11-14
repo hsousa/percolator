@@ -86,10 +86,12 @@ public struct ProjectTileImage: Equatable, Sendable {
 /// Decoded project images, one per (host-qualified project, thumbnail pixels, token): a token names the source within a
 /// project and the pixel size the daemon-rendered thumbnail, so a redraw never decodes again; two projects or hosts may
 /// share a token (`logo.png:<mtime>:<size>`). Bytes that don't
-/// decode are remembered too (bounded), so a bad image isn't decoded on every redraw.
+/// decode are remembered too (bounded), so a bad image isn't decoded on every redraw. Images are kept up to `capacity`
+/// (LRU, never `NSCache`: it may evict right after an insert, #593): room for every tile plus a full picker grid.
 @MainActor
 enum ProjectIconImages {
-    private static let cache = NSCache<NSString, PlatformImage>()
+    static let capacity = 256
+    private static var cache = DecodedImageLRU<PlatformImage>(capacity: capacity)
     private static var undecodable: Set<String> = []
     private static let maxUndecodable = 256
 
@@ -101,21 +103,21 @@ enum ProjectIconImages {
 
     /// The image already decoded for `token` of `project` at `pixels`, if any.
     static func cached(project: ProjectID, token: String, pixels: Int = ProjectIconCache.tilePixels) -> PlatformImage? {
-        cache.object(forKey: key(project: project, token: token, pixels: pixels) as NSString)
+        cache.value(for: key(project: project, token: token, pixels: pixels))
     }
 
     /// The image for `token` of `project`, decoded from `data` on first use; nil when the bytes don't decode (PDF and
     /// SVG included).
     static func image(project: ProjectID, token: String, pixels: Int = ProjectIconCache.tilePixels, data: Data) -> PlatformImage? {
         let key = key(project: project, token: token, pixels: pixels)
-        if let cached = cache.object(forKey: key as NSString) { return cached }
+        if let cached = cache.value(for: key) { return cached }
         guard !undecodable.contains(key) else { return nil }
         guard let image = Self.decode(data) else {
             if undecodable.count >= maxUndecodable { undecodable.removeAll() }
             undecodable.insert(key)
             return nil
         }
-        cache.setObject(image, forKey: key as NSString)
+        cache.insert(image, for: key)
         return image
     }
 

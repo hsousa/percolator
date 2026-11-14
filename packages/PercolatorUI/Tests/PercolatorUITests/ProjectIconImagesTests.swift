@@ -1,4 +1,5 @@
 import AppKit
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -64,6 +65,18 @@ import Testing
         #expect(ProjectIconImages.isUndecodable(project: owner, token: "bad"))
         #expect(ProjectIconImages.image(project: owner, token: "bad", data: Self.png) == nil)
         #expect(ProjectIconImages.image(project: owner, token: "good", data: Self.png) != nil)
+    }
+
+    /// Entries stay until the bound is passed (an `NSCache` could drop one right after the insert, #593): a preview
+    /// re-rendered without bytes (`.loading`/`.failed`) keeps its image.
+    @Test func keepsDecodedImagesUpToTheBound() throws {
+        let owner = project()
+        #expect(ProjectIconImages.capacity >= 2 * ProjectIconCache.maxPreviews)
+        let first = try #require(ProjectIconImages.image(project: owner, token: "keep", data: Self.png))
+        for index in 0 ..< ProjectIconImages.capacity - 1 {
+            _ = ProjectIconImages.image(project: owner, token: "fill-\(index)", data: Self.png)
+        }
+        #expect(ProjectIconImages.cached(project: owner, token: "keep") === first)
     }
 
     @Test func previewSpinsOnlyWhileLoading() {

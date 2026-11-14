@@ -247,15 +247,15 @@ import Testing
 
     @Test func ensureLockFreeNeverWaits() throws {
         let root = TempRoot()
+        // Another name's lock never blocks this one. One acquire of a never-opened `n` only: re-acquiring a just-released
+        // lock can fail while a child forked by a parallel CLI test still holds our fd until its exec.
+        let other = try holdEnsureLock(root.url, "other")
+        defer { FileLock.close(other) }
         var waited = false
         let value = try SimRegistry(root: root.url).withEnsureLock(
             name: "n", timeout: .seconds(1), poll: .milliseconds(100), onWait: { waited = true }, sleep: { _ in waited = true }, { "ran" }
         )
         #expect(value == "ran" && !waited)
-        // Another name's lock never blocks this one.
-        let other = try holdEnsureLock(root.url, "other")
-        defer { FileLock.close(other) }
-        #expect(try SimRegistry(root: root.url).withEnsureLock(name: "n", timeout: .zero, poll: .milliseconds(1), onWait: {}, sleep: { _ in }, { 1 }) == 1)
     }
 
     // MARK: - Lock name

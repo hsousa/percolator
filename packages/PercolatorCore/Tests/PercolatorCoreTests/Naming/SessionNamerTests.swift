@@ -518,8 +518,8 @@ actor AttemptLog {
         try FakeExecutable.install("""
         #!/bin/sh
         echo $$ > "${0%/*}/oneshot.pid"
-        sleep 60 & echo $! > "${0%/*}/oneshot.child"; wait
-        """, at: script)
+        sleep 60 & echo $! > "${0%/*}/oneshot.child.tmp" && mv "${0%/*}/oneshot.child.tmp" "${0%/*}/oneshot.child"; wait
+        """, at: script) // rename: `oneshot.child` exists only once the pid is complete (#624)
         let config = ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(#"{"claude": {"binaryPath": "\#(script.path)"}}"#.utf8)))
         let home = f.temp.url.path
         let oneShot = ProviderNameGenerator(

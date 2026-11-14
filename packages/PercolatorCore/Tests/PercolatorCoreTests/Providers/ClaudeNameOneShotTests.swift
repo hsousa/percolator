@@ -37,6 +37,13 @@ import Testing
             try FakeExecutable.install(script, at: claude)
         }
 
+        /// A fake that never answers: it backgrounds a `sleep 60` child and publishes its pid as `child` by rename, so
+        /// `child` exists only once the pid is complete (`echo > child` creates the file before writing it, #624).
+        func installSlowClaude() throws {
+            let child = file("child").path
+            try install(#"sleep 60 & echo $! > "\#(child).tmp" && mv "\#(child).tmp" "\#(child)"; wait"#)
+        }
+
         func request(binary: URL? = nil, model: String = "haiku", environment: [String: String] = [:]) -> NameRequest {
             var env = ["PATH": "/usr/bin:/bin", "HOME": temp.url.path]
             env.merge(environment) { _, new in new }
@@ -156,7 +163,7 @@ import Testing
     func aSlowClaudeTimesOutAndItsWholeGroupIsKilled() async throws {
         let r = try Rig()
         defer { r.temp.remove() }
-        try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
+        try r.installSlowClaude()
         let clock = ManualClock()
         async let name = r.generate(timeout: .seconds(1), clock: clock)
         #expect(await waitFor { FileManager.default.fileExists(atPath: r.file("child").path) })
@@ -172,7 +179,7 @@ import Testing
     func cancellingKillsTheOneShot() async throws {
         let r = try Rig()
         defer { r.temp.remove() }
-        try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
+        try r.installSlowClaude()
         let task = Task { await r.generate() }
         #expect(await waitFor { FileManager.default.fileExists(atPath: r.file("child").path) })
         task.cancel()

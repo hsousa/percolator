@@ -1,0 +1,1 @@
+INTERNAL: The naming one-shot kill tests no longer intermittently read an empty child pid under load: the fake publishes the pid file by rename, so it exists only once the pid is written. (#624)

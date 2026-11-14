@@ -111,6 +111,31 @@ import Testing
         }
     }
 
+    /// The footer card folds 3+ waiting jobs into one summary row: its height stays the same however long the queue
+    /// gets, and is no taller than with two listed. Without summarizing (the menu bar) every job adds a row.
+    @Test func aSummarizingListKeepsItsHeightBoundedHoweverLongTheQueue() {
+        let pools = [SlotPool(name: "xcode", budget: 4, used: 1)]
+        func height(waiting: Int, summarizes: Bool) -> CGFloat {
+            let jobs = [SlotPresentationTests.job("xcode:r", state: .running, admittedAgo: 60)]
+                + (0..<waiting).map { SlotPresentationTests.job("xcode:w\($0)", state: .waiting, position: $0 + 1) }
+            let list = SlotQueueList(snapshot: SlotSnapshot(revision: 1, pools: pools, jobs: jobs), sessionName: { _ in "snt-1" },
+                                     onRunNext: { _ in }, onCancel: { _ in }, summarizesWaiting: summarizes)
+            return NSHostingController(rootView: list).sizeThatFits(in: CGSize(width: 260, height: 2000)).height
+        }
+        let two = height(waiting: 2, summarizes: true)
+        let six = height(waiting: 6, summarizes: true)
+        #expect(six == height(waiting: 30, summarizes: true))
+        #expect(six < two, "summary \(six) vs two listed \(two)")
+        #expect(six > height(waiting: 0, summarizes: true), "no summary row drawn")
+        #expect(height(waiting: 6, summarizes: false) > two + 60, "the menu bar's list stopped listing every job")
+    }
+
+    @Test func theWaitingPopoverFitsItsRowsUpToACap() {
+        #expect(SlotQueueListMetrics.popoverHeight(content: 0) == 44)
+        #expect(SlotQueueListMetrics.popoverHeight(content: 180) == 180)
+        #expect(SlotQueueListMetrics.popoverHeight(content: 5000) == SlotQueueListMetrics.popoverMaxHeight)
+    }
+
     @Test func poolMetersShareBarXAndWidthAcrossPools() throws {
         let pools = [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "xcode", budget: 12, used: 10)]
         let f = try frames(SlotQueueList(snapshot: SlotSnapshot(revision: 1, pools: pools, jobs: []), sessionName: { _ in nil }, onRunNext: nil, onCancel: nil),

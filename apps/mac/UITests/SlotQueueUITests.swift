@@ -105,6 +105,66 @@ final class SlotQueueUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [nothingAhead], timeout: 10), .completed, "row label is \"\(row.label)\"")
     }
 
+    /// A full queue (1 running, 6 waiting) keeps the footer bounded (#597): the expanded card lists the running job and
+    /// one summary row; the summary's popover lists every waiting job with the rows' hover actions; the session list is
+    /// inset by the footer, so its last row scrolls clear above it.
+    func testAFullQueueFoldsWaitingJobsIntoASummaryPopoverAndTheListClearsTheFooter() async throws {
+        let names = ["main"] + (1...14).map { "s\($0)" }
+        let seed = try await daemon.seed(projectName: "demo", sessions: names)
+        let running = try daemon.enqueueSlot(worktree: try worktreePath(seed.sessions[1]), label: "test --ui", admitted: true)
+        var waiting: [TestDaemon.SlotTicket] = []
+        for index in 2...7 {
+            waiting.append(try daemon.enqueueSlot(worktree: try worktreePath(seed.sessions[index]), label: "build", admitted: false))
+        }
+
+        launchApp()
+        let queue = element("footer-queue")
+        XCTAssertTrue(queue.waitForExistence(timeout: 20))
+        expandQueue(queue)
+        XCTAssertTrue(element("slots-row-\(running.id)").waitForExistence(timeout: 5))
+        let summary = element("slots-waiting-summary")
+        XCTAssertTrue(summary.waitForExistence(timeout: 5), "6 waiting jobs didn't fold into a summary row")
+        XCTAssertTrue(summary.label.hasPrefix("6 waiting, next: s2"), "summary label: \(summary.label)")
+        for job in waiting { XCTAssertFalse(element("slots-row-\(job.id)").exists, "\(job.id) is listed in the card") }
+
+        clickInFooter("slots-waiting-summary")
+        let popover = element("slots-waiting-popover")
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), "the summary didn't open the waiting popover")
+        for job in waiting {
+            XCTAssertTrue(popover.descendants(matching: .any)["slots-row-\(job.id)"].waitForExistence(timeout: 5), "\(job.id) not in the popover")
+        }
+        XCTAssertFalse(popover.descendants(matching: .any)["slots-row-\(running.id)"].exists, "the running job is in the waiting popover")
+        // Same rows, same actions: hovering a waiting job reveals Run Next and Cancel.
+        // A freshly opened popover may miss the first hover (its tracking areas settle as it appears): move off and back.
+        let last = waiting[5]
+        let lastJobRow = popover.descendants(matching: .any)["slots-row-\(last.id)"]
+        let otherRow = popover.descendants(matching: .any)["slots-row-\(waiting[2].id)"]
+        for _ in 0..<3 where !element("slots-run-next-\(last.id)").exists {
+            otherRow.hover()
+            lastJobRow.hover()
+            _ = element("slots-run-next-\(last.id)").waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(element("slots-run-next-\(last.id)").exists, "hover didn't reveal Run Next in the popover")
+        XCTAssertTrue(element("slots-cancel-\(last.id)").exists)
+        // Cancel on a waiting job drops it at once; the popover follows the queue.
+        element("slots-cancel-\(last.id)").click()
+        waitUntilGone("slots-row-\(last.id)", timeout: 10)
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("slots-waiting-popover", timeout: 5)
+        XCTAssertTrue(summary.label.hasPrefix("5 waiting"), "summary label after a cancel: \(summary.label)")
+
+        // The list's last row scrolls clear of the footer.
+        let sidebar = element("sidebar")
+        for _ in 0..<4 { sidebar.scroll(byDeltaX: 0, deltaY: -2000) }
+        let footer = element("sidebar-footer")
+        // Seed order: s14 is the list's last row. (Rows scrolled off the top keep stale AX frames: never pick by frame.)
+        let lastRow = element("session-row-s14")
+        XCTAssertTrue(lastRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(lastRow.isHittable, "\(lastRow.identifier) isn't hittable")
+        XCTAssertLessThanOrEqual(lastRow.frame.maxY, footer.frame.minY + 0.5,
+                                 "\(lastRow.identifier) \(lastRow.frame) sits under the footer \(footer.frame)")
+    }
+
     /// The expanded card's "Slot settings…" link opens Settings on Build queue for the footer's host (#285).
     func testSlotSettingsLinkOpensTheBuildQueuePane() async throws {
         // `sessions[0]` is the project's home (its root, not a worktree).

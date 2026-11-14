@@ -25,6 +25,8 @@ public enum ContentWidth {
     public static let simulatorControlsDocked: CGFloat = 300
     /// The simulator device picker popover.
     public static let simulatorPicker: CGFloat = 300
+    /// The footer build queue's waiting-jobs popover (`SlotQueueList`).
+    public static let slotWaitingPopover: CGFloat = 300
 }
 
 extension View {

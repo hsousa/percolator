@@ -3,7 +3,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The sidebar footer's build queue card: a summary line ("Build queue" … "1 running · 2 waiting") that expands in
-/// place to the `SlotQueueList`. Draws nothing while the daemon reports no pools.
+/// place to the `SlotQueueList`, its waiting jobs folded past two (`SlotQueueSections`) so the card's height stays
+/// bounded. Draws nothing while the daemon reports no pools.
 public struct BuildQueueCard: View {
     private let snapshot: SlotSnapshot
     private let sessionName: (SessionID) -> String?
@@ -58,7 +59,8 @@ public struct BuildQueueCard: View {
                 .accessibilityValue(Text(expanded ? "Expanded" : "Collapsed", bundle: #bundle))
                 .accessibilityIdentifier("footer-queue")
                 if expanded {
-                    SlotQueueList(snapshot: snapshot, sessionName: sessionName, onRunNext: onRunNext, onCancel: onCancel)
+                    SlotQueueList(
+                        snapshot: snapshot, sessionName: sessionName, onRunNext: onRunNext, onCancel: onCancel, summarizesWaiting: true)
                         .transition(.opacity)
                     if let onOpenSettings {
                         Button(action: onOpenSettings) {

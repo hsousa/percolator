@@ -118,3 +118,67 @@ extension SlotPoolPresentation {
         }
     }
 }
+
+/// How a queue list lays out its jobs. The footer card (`summarizesWaiting`) draws running jobs first, then waiting
+/// ones (each in the daemon's order); past `listedWaitingLimit` waiting jobs it draws one summary row instead
+/// (`SlotWaitingSummary`) that opens a popover with every waiting job, so its height stays bounded. The menu bar helper
+/// lists every job in the daemon's order (per pool, running before waiting). Pure.
+public struct SlotQueueSections: Equatable, Sendable {
+    public enum Waiting: Equatable, Sendable {
+        /// Drawn as rows in place.
+        case listed([SlotJob])
+        /// Drawn as one summary row; the popover lists these.
+        case summarized([SlotJob])
+    }
+
+    /// Waiting jobs up to this many are listed; more fold into the summary row.
+    public static let listedWaitingLimit = 2
+
+    public let running: [SlotJob]
+    public let waiting: Waiting
+    /// The rows drawn in place.
+    public let listedJobs: [SlotJob]
+
+    public init(jobs: [SlotJob], summarizesWaiting: Bool) {
+        running = jobs.filter { $0.state == .running }
+        let waitingJobs = jobs.filter { $0.state != .running }
+        guard summarizesWaiting else {
+            waiting = .listed(waitingJobs)
+            listedJobs = jobs
+            return
+        }
+        if waitingJobs.count > Self.listedWaitingLimit {
+            waiting = .summarized(waitingJobs)
+            listedJobs = running
+        } else {
+            waiting = .listed(waitingJobs)
+            listedJobs = running + waitingJobs
+        }
+    }
+
+    /// The summary row (and the popover hanging off it) shows.
+    public var isSummarized: Bool {
+        if case .summarized = waiting { true } else { false }
+    }
+}
+
+/// The footer card's summary row for folded waiting jobs: `6 waiting · next: <session>`. Pure.
+public struct SlotWaitingSummary: Equatable, Sendable {
+    public let text: String
+    public let accessibilityLabel: String
+
+    /// `waiting` in the daemon's order (per pool, the first runs first); `sessionName` as `SlotJobPresentation`'s.
+    public init(waiting: [SlotJob], sessionName: (SessionID) -> String?) {
+        let next = Self.next(in: waiting).map { SlotJobPresentation.title($0, sessionName: $0.sessionID.flatMap(sessionName)) } ?? ""
+        text = String(localized: "\(waiting.count) waiting · next: \(next)", bundle: #bundle)
+        accessibilityLabel = String(localized: "\(waiting.count) waiting, next: \(next)", bundle: #bundle)
+    }
+
+    /// Pools admit independently: each pool's first waiting job is a candidate, the one queued earliest wins (ties: the
+    /// daemon's order).
+    static func next(in waiting: [SlotJob]) -> SlotJob? {
+        var seen = Set<String>()
+        let heads = waiting.filter { seen.insert($0.pool).inserted }
+        return heads.min { $0.enqueuedAt < $1.enqueuedAt }
+    }
+}

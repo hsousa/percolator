@@ -2,28 +2,33 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The machine-wide build/test queue: a budget meter per pool (`slots-pool-<name>`), then every job, running before
-/// waiting per pool (the daemon's order), each a row `slots-row-<id>` (`SlotQueueRow`) with Run next
+/// The machine-wide build/test queue: a budget meter per pool (`slots-pool-<name>`), then every job in the daemon's
+/// order (per pool, running before waiting), each a row `slots-row-<id>` (`SlotQueueRow`) with Run next
 /// (`slots-run-next-<id>`, waiting jobs only, enabled for a known session) and Cancel (`slots-cancel-<id>`), present in
 /// the accessibility tree only while revealed (hover/focus). A nil action hides its buttons (the menu bar helper has no
 /// Cancel). Asking before stopping a running job is the host's (`onCancel` gets every job). Re-reads the clock
-/// every 30 s for the ages.
+/// every 30 s for the ages. With `summarizesWaiting` (the footer card, `SlotQueueSections`) running jobs come first and
+/// three or more waiting jobs fold into one row `slots-waiting-summary` whose popover (`slots-waiting-popover`) lists
+/// them all with the same rows and actions.
 public struct SlotQueueList: View {
     private let snapshot: SlotSnapshot
     private let onRunNext: ((SlotJob) -> Void)?
     private let onCancel: ((SlotJob) -> Void)?
     private let sessionName: (SessionID) -> String?
+    private let summarizesWaiting: Bool
+    @State private var showsWaiting = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `sessionName` titles each row by its session (nil: unknown, the row falls back to the folder name).
     public init(
         snapshot: SlotSnapshot, sessionName: @escaping (SessionID) -> String?, onRunNext: ((SlotJob) -> Void)?,
-        onCancel: ((SlotJob) -> Void)?
+        onCancel: ((SlotJob) -> Void)?, summarizesWaiting: Bool = false
     ) {
         self.snapshot = snapshot
         self.sessionName = sessionName
         self.onRunNext = onRunNext
         self.onCancel = onCancel
+        self.summarizesWaiting = summarizesWaiting
     }
 
     public var body: some View {
@@ -33,22 +38,56 @@ public struct SlotQueueList: View {
     }
 
     private func content(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.m) {
+        let sections = SlotQueueSections(jobs: snapshot.jobs, summarizesWaiting: summarizesWaiting)
+        return VStack(alignment: .leading, spacing: Spacing.m) {
             Grid(alignment: .leading, horizontalSpacing: Spacing.m, verticalSpacing: Spacing.m) {
                 ForEach(snapshot.pools, id: \.name) { pool in
                     meter(SlotPoolPresentation(pool: pool))
                 }
             }
             if !snapshot.pools.isEmpty, !snapshot.jobs.isEmpty { Divider() }
-            ForEach(snapshot.jobs) { job in
-                SlotQueueRow(
-                    job: job, presentation: SlotJobPresentation(job: job, sessionName: job.sessionID.flatMap(sessionName), now: now),
-                    onRunNext: onRunNext, onCancel: onCancel)
-                    .transition(.opacity)
+            ForEach(sections.listedJobs) { job in
+                row(job, now: now).transition(.opacity)
             }
+            if case .summarized(let waiting) = sections.waiting {
+                waitingSummary(waiting, now: now).transition(.opacity)
+            }
+        }
+        // The popover hangs off the summary row: once it is gone, so is the presentation (never reopened by itself).
+        .onChange(of: sections.isSummarized) { _, summarized in
+            if !summarized { showsWaiting = false }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: snapshot.jobs.map(\.id))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: snapshot.pools.map(\.name))
+    }
+
+    private func row(_ job: SlotJob, now: Date) -> some View {
+        SlotQueueRow(
+            job: job, presentation: SlotJobPresentation(job: job, sessionName: job.sessionID.flatMap(sessionName), now: now),
+            onRunNext: onRunNext, onCancel: onCancel)
+    }
+
+    /// The folded waiting jobs: one row (`n waiting · next: <session>`) opening a popover with every waiting job.
+    private func waitingSummary(_ waiting: [SlotJob], now: Date) -> some View {
+        let summary = SlotWaitingSummary(waiting: waiting, sessionName: sessionName)
+        return Button {
+            showsWaiting = true
+        } label: {
+            HStack(spacing: Spacing.m) {
+                Image(systemName: "hourglass").foregroundStyle(.secondary).frame(width: 16)
+                Text(verbatim: summary.text).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: Spacing.s)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Text("Show every waiting job", bundle: #bundle))
+        .accessibilityLabel(Text(verbatim: summary.accessibilityLabel))
+        .accessibilityIdentifier("slots-waiting-summary")
+        .popover(isPresented: $showsWaiting, arrowEdge: .trailing) {
+            SlotWaitingPopover(waiting: waiting) { row($0, now: now) }
+        }
     }
 
     /// One `GridRow` per pool: name | bar | "used of budget", so every pool's bar has the same x and width.
@@ -69,6 +108,40 @@ public struct SlotQueueList: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: pool.accessibilityLabel))
         .accessibilityIdentifier("slots-pool-\(pool.title)")
+    }
+}
+
+/// Every waiting job in queue order, with the rows' own hover and accessibility actions; fits its rows up to
+/// `SlotQueueListMetrics.popoverMaxHeight`, then scrolls. Its own view so the measured height starts fresh with each presentation.
+private struct SlotWaitingPopover<Row: View>: View {
+    let waiting: [SlotJob]
+    @ViewBuilder let row: (SlotJob) -> Row
+    @State private var contentHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                ForEach(waiting) { row($0).transition(.opacity) }
+            }
+            .padding(Spacing.m)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: waiting.map(\.id))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: ContentWidth.slotWaitingPopover, height: SlotQueueListMetrics.popoverHeight(content: contentHeight))
+        .presentationCompactAdaptation(.popover)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("slots-waiting-popover")
+    }
+}
+
+/// The waiting popover's height. Pure.
+enum SlotQueueListMetrics {
+    static let popoverMaxHeight: CGFloat = 420
+    /// Fits the rows up to `popoverMaxHeight`, then scrolls; before the first measurement a minimal height.
+    static func popoverHeight(content: CGFloat) -> CGFloat {
+        min(max(content, 44), popoverMaxHeight)
     }
 }
 

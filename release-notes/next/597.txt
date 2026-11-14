@@ -1,0 +1,1 @@
+IMPROVED mac: The sidebar footer has its own backing and no longer covers the session list; with three or more waiting jobs the build queue shows one "n waiting · next" row that opens a popover listing them all. (#597)

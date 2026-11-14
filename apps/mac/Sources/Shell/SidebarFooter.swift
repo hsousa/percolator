@@ -27,7 +27,7 @@ enum SidebarFooterModel {
 }
 
 /// The sidebar's pinned footer (`sidebar-footer`): the host row, then the providers and build queue cards in a scroll
-/// area capped at `SidebarFooterMetrics.maxFraction` of the sidebar.
+/// area capped at `SidebarFooterMetrics.maxFraction` of the sidebar, over a material backing.
 struct SidebarFooter: View {
     let scene: SceneModel
     let host: HostScope
@@ -75,6 +75,9 @@ struct SidebarFooter: View {
                 .frame(height: height)
             }
         }
+        // Material backing (the top `Divider` is its hairline): the list is inset by the footer's height
+        // (`safeAreaInset`), so rows scrolling under it are blurred instead of showing through (#597).
+        .background(.bar)
         .onChange(of: height) { onHeightChange(height) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-footer")

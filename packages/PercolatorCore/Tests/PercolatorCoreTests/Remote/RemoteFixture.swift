@@ -358,23 +358,38 @@ final class FakeListener: RemoteListening {
 }
 
 /// Every listener `RemoteListener` made, in order (the injected `makeListener`). `mode` picks each one's behaviour
-/// from its address and how many that address had before; `realHost` is the address it really binds.
+/// from its address and how many that address had before; `realHost` is the address it really binds; `ports` the port it
+/// really binds per address (else the configured one), so addresses sharing loopback can each hold a `freePort()`.
 final class MadeListeners: Sendable {
     private let made = Mutex<[(address: String, listener: FakeListener)]>([])
     private let mode: @Sendable (String, Int) -> StartMode
     private let realHost: @Sendable (String) -> String
+    private let ports: [String: UInt16]
 
     init(
         mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real },
-        realHost: @escaping @Sendable (String) -> String = { $0 }
+        realHost: @escaping @Sendable (String) -> String = { $0 },
+        ports: [String: UInt16] = [:]
     ) {
         self.mode = mode
         self.realHost = realHost
+        self.ports = ports
     }
 
     /// Binds every address on loopback, whatever it is configured as (so tests can configure any address).
-    static func onLoopback(mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }) -> MadeListeners {
-        MadeListeners(mode: mode, realHost: { _ in "127.0.0.1" })
+    static func onLoopback(
+        ports: [String: UInt16] = [:], mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }
+    ) -> MadeListeners {
+        MadeListeners(mode: mode, realHost: { _ in "127.0.0.1" }, ports: ports)
+    }
+
+    /// `MadeListeners.onLoopback` with each of `addresses` on its own `freePort()`.
+    static func onLoopback(
+        freePortsFor addresses: [String], mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }
+    ) async throws -> MadeListeners {
+        var ports: [String: UInt16] = [:]
+        for address in addresses { ports[address] = try await freePort() }
+        return onLoopback(ports: ports, mode: mode)
     }
 
     var all: [FakeListener] { made.withLock { $0.map(\.listener) } }
@@ -385,7 +400,7 @@ final class MadeListeners: Sendable {
 
     func make(_ host: String, _ port: UInt16) -> any RemoteListening {
         made.withLock { made in
-            let listener = FakeListener(host: realHost(host), port: port, mode: mode(host, made.filter { $0.address == host }.count))
+            let listener = FakeListener(host: realHost(host), port: ports[host] ?? port, mode: mode(host, made.filter { $0.address == host }.count))
             made.append((host, listener))
             return listener
         }
@@ -400,8 +415,13 @@ func dialRemote(port: UInt16, key: Curve25519.KeyAgreement.PrivateKey = .init())
     return (Peer(secure), secure)
 }
 
-/// Whether a plain listener can bind `port` on loopback now (the port is free).
+/// Whether a plain listener can bind `port` on loopback now (the port is free). Only for a `freePort()` port: a freed
+/// ephemeral one (a `bind(0)`) may already be a parallel test's `bind(0)` or outgoing connect, so probing it is an issue
+/// (#622). Bind the listener under test on `freePort()`, or map its addresses with `MadeListeners(ports:)`.
 func portIsFree(_ port: UInt16) async -> Bool {
+    if port >= 49152 {
+        Issue.record("probing ephemeral port \(port): bind the listener under test on freePort() (#622)")
+    }
     let probe = WebSocketListener(host: "127.0.0.1", port: port)
     defer { probe.stop() }
     return (try? await probe.start()) != nil

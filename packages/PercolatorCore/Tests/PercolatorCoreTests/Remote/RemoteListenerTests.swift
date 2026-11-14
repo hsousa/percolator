@@ -14,6 +14,14 @@ import Testing
         #expect(await portIsFree(port))
     }
 
+    /// A freed ephemeral port may already be another test's `bind(0)` or outgoing connect, so "is it free" can't show
+    /// that a listener released it (#622): the probe refuses one, whatever the answer would be.
+    @Test func probingAnEphemeralPortIsAnIssue() async {
+        await withKnownIssue {
+            _ = await portIsFree(50000)
+        }
+    }
+
     private func listener(
         _ f: RemoteFixture, bind: [String] = ["127.0.0.1"], port: UInt16 = 0, made: MadeListeners = MadeListeners(),
         backoff: [Duration] = [.milliseconds(20)]
@@ -227,7 +235,7 @@ import Testing
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
-        let listener = listener(f)
+        let listener = listener(f, port: try await freePort())
         await listener.start()
         let port = try #require(await listener.boundPorts.first)
         let (peer, _) = try await dialRemote(port: port, key: key)
@@ -280,7 +288,7 @@ import Testing
         let f = try await RemoteFixture()
         let gate = Gate()
         let made = MadeListeners { _, _ in .gated(gate) }
-        let listener = listener(f, made: made)
+        let listener = listener(f, port: try await freePort(), made: made)
         let starting = Task { await listener.start() }
         // The listener bound its port and its start() is held.
         #expect(await pollUntil { gate.entered == 1 })
@@ -362,7 +370,7 @@ import Testing
 
     @Test func reconfigureAddsAndRemovesAddresses() async throws {
         let f = try await RemoteFixture(listening: nil)
-        let made = MadeListeners.onLoopback()
+        let made = try await MadeListeners.onLoopback(freePortsFor: ["10.0.0.1", "10.0.0.2", "10.0.0.3"])
         let listener = listener(f, bind: ["10.0.0.1"], made: made)
         await listener.start()
         let first = try #require(await listener.boundPorts.first)
@@ -407,7 +415,7 @@ import Testing
     @Test func portChangeRebindsEveryAddress() async throws {
         let f = try await RemoteFixture(listening: nil)
         let made = MadeListeners()
-        let listener = listener(f, made: made)
+        let listener = listener(f, port: try await freePort(), made: made)
         await listener.start()
         let old = try #require(await listener.boundPorts.first)
         let new = try await freePort()
@@ -424,7 +432,7 @@ import Testing
 
     @Test func reconfigureToDisabledReleasesPortsAndCanBeReenabled() async throws {
         let f = try await RemoteFixture(listening: nil)
-        let made = MadeListeners.onLoopback()
+        let made = try await MadeListeners.onLoopback(freePortsFor: ["10.0.0.1", "10.0.0.2"])
         let listener = listener(f, bind: ["10.0.0.1", "10.0.0.2"], made: made)
         await listener.start()
         let ports = await listener.boundPorts
@@ -477,7 +485,9 @@ import Testing
     @Test func reconfigureDuringAnInFlightBindStopsItAndFreesThePort() async throws {
         let f = try await RemoteFixture(listening: nil)
         let gate = Gate()
-        let made = MadeListeners.onLoopback { address, _ in address == "10.0.0.1" ? .gated(gate) : .real }
+        let made = try await MadeListeners.onLoopback(freePortsFor: ["10.0.0.1", "10.0.0.2"]) { address, _ in
+            address == "10.0.0.1" ? .gated(gate) : .real
+        }
         let listener = listener(f, bind: ["10.0.0.1"], made: made)
         let starting = Task { await listener.start() }
         #expect(await pollUntil { gate.entered == 1 })

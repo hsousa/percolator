@@ -51,7 +51,7 @@ private struct NoKey: Error {}
     }
 
     @Test func disableClosesRemoteConnectionsCancelsTheInvitationAndKeepsDevices() async throws {
-        let f = try await RemoteFixture(listening: nil, port: 0)
+        let f = try await RemoteFixture(listening: nil, port: try await freePort())
         let listener = f.attachListener()
         await listener.start()
         let port = try #require(await listener.boundPorts.first)
@@ -122,7 +122,7 @@ private struct NoKey: Error {}
 
     @Test func changingTheBindWhileEnabledRebindsAndClosesConnections() async throws {
         let f = try await RemoteFixture(listening: nil, bind: ["10.1.1.1"], port: 0)
-        let made = MadeListeners.onLoopback()
+        let made = try await MadeListeners.onLoopback(freePortsFor: ["10.1.1.1", "10.2.2.2"])
         let listener = f.attachListener(made: made)
         await listener.start()
         let old = try #require(await listener.boundPorts.first)
@@ -192,7 +192,7 @@ private struct NoKey: Error {}
     }
 
     @Test func changingThePortWhileEnabledRebinds() async throws {
-        let f = try await RemoteFixture(listening: nil, port: 0)
+        let f = try await RemoteFixture(listening: nil, port: try await freePort())
         let listener = f.attachListener()
         await listener.start()
         let old = try #require(await listener.boundPorts.first)

@@ -66,7 +66,8 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
 
     /// A daemon started with remote access off turns it on and off over a local connection, without a restart.
     @Test func configureOverALocalConnectionAppliesLive() async throws {
-        let home = try DaemonHome(config: #"{"remote": {"enabled": false, "bind": ["127.0.0.1"], "port": 0}}"#)
+        let configured = try await freePort()
+        let home = try DaemonHome(config: #"{"remote": {"enabled": false, "bind": ["127.0.0.1"], "port": \#(configured)}}"#)
         defer { home.temp.remove() }
         let daemon = try await home.daemon()
         try await daemon.start()
@@ -78,6 +79,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         }
         #expect(on.enabled)
         let port = try #require(await daemon.remoteBoundPorts.first)
+        #expect(port == configured)
         #expect(on.listening == ["127.0.0.1:\(port)"])
         #expect(FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
         let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: home.paths.configFile)) as? [String: Any]

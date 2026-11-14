@@ -150,6 +150,24 @@ import Testing
         #expect(kill(pid, 0) == -1, "the run returns only once its child is gone")
     }
 
+    /// The cancel's SIGTERM ends the output (its only holder, a background `sleep`, dies; the drain finishes at once) but the
+    /// child ignores it and lives on until the SIGKILL after the grace: the run returns only once it is reaped, not when its
+    /// pipes close. Holds under any load, unlike the test above, whose drain and exit arrive together. A cancelled exit wait
+    /// that ended at once failed that one only under load (#619, #610).
+    @Test func runnerCancelledReturnsOnlyOnceTheChildOutlivingItsOutputIsReaped() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let pidFile = temp.url.appending(path: "pid").path
+        let script = "sleep 300 & trap '' TERM; exec >/dev/null 2>&1; echo $$ > '\(pidFile)'; while :; do sleep 1; done"
+        let run = Task { try await shell(deadline: TestTiming.beyondTheTimeLimit).run([script]) }
+        #expect(await waitFor { (try? String(contentsOfFile: pidFile, encoding: .utf8))?.hasSuffix("\n") == true })
+        let pid = try #require(pid_t(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        run.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await untilCancelled(run) }
+        #expect(kill(pid, 0) == -1, "the run returns only once its child is gone")
+        if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+    }
+
     /// The child's pipes are closed (drained) before the cancel and it ignores SIGTERM: the run still kills it (SIGKILL
     /// after the grace) and returns only once it is reaped. A cancelled exit wait used to end at once, leaving it
     /// running or a zombie (#610).

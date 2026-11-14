@@ -1,0 +1,1 @@
+INTERNAL: The simctl runner's cancellation test flake under load is explained (the failing run predated the fix that waits for a cancelled command's reap) and a new test pins that wait deterministically: a cancelled command whose output closes before it exits is waited for until it is reaped. (#619)

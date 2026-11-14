@@ -12,6 +12,18 @@ import Testing
         })
     }
 
+    /// The kind whose colour `text`'s first occurrence is drawn in: `HighlightedText.attributed` applies coloured spans in
+    /// order, so the last one covering it wins.
+    func shownKind(_ code: String, _ language: String, in text: String) -> HighlightKind? {
+        let utf16 = Array(code.utf16), target = Array(text.utf16)
+        guard let start = (0...(utf16.count - target.count)).first(where: { Array(utf16[$0..<($0 + target.count)]) == target })
+        else { return nil }
+        let range = start..<(start + target.count)
+        return highlighter.spans(for: code, language: language)
+            .last { $0.range.contains(range.lowerBound) && $0.range.upperBound >= range.upperBound
+                && HighlightedText.color(for: $0.kind) != nil }?.kind
+    }
+
     @Test func aliasesResolveToCanonicalLanguages() {
         #expect(Languages.canonical("ts") == "typescript")
         #expect(Languages.canonical("SH") == "bash")
@@ -57,9 +69,91 @@ import Testing
         #expect(!highlighter.spans(for: "# Title\n\n- item", language: "md").isEmpty)
     }
 
-    @Test func everyShippedLanguageParsesWithoutCrashing() {
-        for language in ["swift", "typescript", "javascript", "json", "bash", "markdown", "diff"] {
+    @Test func everyShippedLanguageHasAGrammarAndCompiledQuery() {
+        #expect(Languages.all.count == 18)
+        for language in Languages.all {
+            #expect(Languages.grammar(for: language) != nil, "\(language)")
             _ = highlighter.spans(for: "x", language: language)
         }
+    }
+
+    @Test func newAliasesResolve() {
+        #expect(Languages.canonical("py") == "python")
+        #expect(Languages.canonical("golang") == "go")
+        #expect(Languages.canonical("rs") == "rust")
+        #expect(Languages.canonical("rb") == "ruby")
+        #expect(Languages.canonical("yml") == "yaml")
+        #expect(Languages.canonical("htm") == "html")
+        #expect(Languages.canonical("h") == "c")
+        #expect(Languages.canonical("C++") == "cpp")
+    }
+
+    @Test(arguments: [
+        ("python", "def f():\n    return \"s\"  # c", "def", HighlightKind.keyword),
+        ("python", "def f():\n    return \"s\"  # c", "# c", .comment),
+        ("go", "func main() { x := \"s\" }", "func", .keyword),
+        ("go", "func main() { x := \"s\" }", "\"s\"", .string),
+        ("rust", "fn main() { let x = 42; }", "fn", .keyword),
+        // Upstream captures Rust number literals as `@constant.builtin`; our query copy makes them numbers.
+        ("rust", "fn main() { let x = 42; }", "42", .number),
+        ("ruby", "def hi\n  puts 'yo'\nend", "def", .keyword),
+        ("ruby", "def hi\n  puts 'yo'\nend", "'yo'", .string),
+        ("yaml", "name: 3 # c", "name", .property),
+        ("yaml", "name: 3 # c", "# c", .comment),
+        ("toml", "[a]\nb = \"s\"", "b", .property),
+        ("toml", "[a]\nb = \"s\"", "\"s\"", .string),
+        ("toml", "[a]\nb = \"s\"", "a", .type),
+        ("html", "<div class=\"a\">x</div>", "div", .keyword),
+        ("html", "<div class=\"a\">x</div>", "class", .property),
+        ("css", "a { color: red; }", "color", .property),
+        ("css", "a { color: red; }", "a", .keyword),
+        ("c", "int main(void) { return 0; } // c", "return", .keyword),
+        ("c", "int main(void) { return 0; } // c", "// c", .comment),
+        ("cpp", "class A { public: int x; };", "class", .keyword),
+        ("cpp", "int main() { return 0; }", "return", .keyword),
+        ("java", "class A { String s = \"x\"; }", "class", .keyword),
+        ("java", "class A { String s = \"x\"; }", "\"x\"", .string),
+    ])
+    func newLanguagesHighlight(language: String, code: String, text: String, kind: HighlightKind) {
+        #expect(shownKind(code, language, in: text) == kind)
+    }
+
+    @Test func tagCapturesColourAsKeywords() {
+        #expect(TreeSitterHighlighter.kind(forCapture: "tag") == .keyword)
+        #expect(TreeSitterHighlighter.kind(forCapture: "tag.error") == .keyword)
+    }
+
+    @Test func markIsTheLogoOfAKnownLanguageElseTheGenericCodeSymbol() {
+        #expect(Languages.mark(for: "swift") == .asset("language-swift"))
+        #expect(Languages.mark(for: "py") == .asset("language-python"))
+        #expect(Languages.mark(for: "C++") == .asset("language-cpp"))
+        #expect(Languages.mark(for: "patch") == .symbol("plus.forwardslash.minus"))
+        #expect(Languages.mark(for: "cobol") == .symbol(Languages.genericSymbol))
+        #expect(Languages.mark(for: "  ") == nil)
+        #expect(Languages.mark(for: nil) == nil)
+    }
+
+    /// Every language's logo is in `Languages.xcassets`; only diff (no logo) draws a symbol.
+    @Test func everyLanguageLogoIsBundled() throws {
+        for language in Languages.all {
+            switch try #require(Languages.mark(for: language)) {
+            case .asset(let name):
+                #expect(CodeLanguageMark.bundledImage(name) != nil, "\(name) missing from Languages.xcassets")
+            case .symbol(let symbol):
+                #expect(language == "diff", "\(language) draws \(symbol), not its logo")
+            }
+        }
+    }
+
+    @Test func labelNamesKnownLanguagesAndKeepsUnknownTags() {
+        #expect(Languages.label(for: "py") == "Python")
+        #expect(Languages.label(for: "c++") == "C++")
+        #expect(Languages.label(for: "zsh") == "Shell")
+        #expect(Languages.label(for: "TS") == "TypeScript")
+        #expect(Languages.label(for: "cobol") == "cobol")
+        #expect(Languages.label(for: " elixir ") == "elixir")
+        #expect(Languages.label(for: "") == nil)
+        #expect(Languages.label(for: "  ") == nil)
+        #expect(Languages.label(for: nil) == nil)
     }
 }

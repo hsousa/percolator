@@ -68,6 +68,18 @@ extension PercolatorUITestCase {
         return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: copyButton(in: strip))], timeout: timeout) == .completed
     }
 
+    /// Pastes the clipboard into the (cleared) composer and waits for it to contain `expected`.
+    func assertClipboardPastes(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {
+        let field = element("composer-field")
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeKey(.delete, modifierFlags: [])
+        field.typeKey("v", modifierFlags: .command)
+        let predicate = NSPredicate(format: "value CONTAINS %@", expected)
+        let pasted = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: field)], timeout: 5) == .completed
+        XCTAssertTrue(pasted, "the clipboard didn't paste \(expected); composer: \(field.value as? String ?? "")", file: file, line: line)
+    }
+
     func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 5) -> Bool {
         let predicate = NSPredicate(format: "value == %@", value)
         return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed

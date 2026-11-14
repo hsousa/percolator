@@ -1,0 +1,1 @@
+NEW: Code blocks highlighted 11 more languages and showed a language logo and copy button. (#92)

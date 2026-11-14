@@ -85,11 +85,13 @@ import Testing
         #expect(estimate(text(code(30))) > estimate(text(code(3))))
     }
 
-    /// `HighlightedCodeBlock` scrolls long lines sideways (#558): each source line is one line at its metrics.
+    /// `HighlightedCodeBlock` scrolls long lines sideways (#558): each source line is one line at its metrics, under the
+    /// language + copy header (#92).
     @Test func fencedCodeLinesNeverWrap() {
+        let chrome = CodeBlockMetrics.headerHeight + 2 * CodeBlockMetrics.padding
         let wide = "```\n" + String(repeating: "wide ", count: 200) + "\n```"
-        #expect(RowHeightEstimator.markdown(wide, width: 300) == CodeBlockMetrics.lineHeight + 2 * CodeBlockMetrics.padding)
-        #expect(RowHeightEstimator.markdown("```\na\nb\n```", width: 300) == 2 * CodeBlockMetrics.lineHeight + 2 * CodeBlockMetrics.padding)
+        #expect(RowHeightEstimator.markdown(wide, width: 300) == CodeBlockMetrics.lineHeight + chrome)
+        #expect(RowHeightEstimator.markdown("```py\na\nb\n```", width: 300) == 2 * CodeBlockMetrics.lineHeight + chrome)
     }
 
     @Test func paragraphsAddUp() {

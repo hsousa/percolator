@@ -87,6 +87,8 @@ enum CodeBlockMetrics {
     static let padding = Spacing.m
     /// One line of `.callout.monospaced()` on macOS (taller on iOS: the estimate only errs short there).
     static let lineHeight = 15.0
+    /// The language + copy strip above the code (`CodeBlockHeader`, #92), fixed so the estimate stays exact.
+    static let headerHeight = 22.0
 }
 
 /// Shows its cached highlight at once; on a miss plain monospaced text, then the highlighted text when the background
@@ -101,13 +103,16 @@ struct HighlightedCodeBlock: View {
     private struct Input: Hashable { let code: String; let language: String? }
 
     var body: some View {
-        ScrollView(.horizontal) {
-            Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
-                .font(.callout.monospaced()).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(CodeBlockMetrics.padding)
+        VStack(alignment: .leading, spacing: 0) {
+            CodeBlockHeader(code: code, language: language)
+            ScrollView(.horizontal) {
+                Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
+                    .font(.callout.monospaced()).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(CodeBlockMetrics.padding)
+            }
+            .accessibilityIdentifier("code-block")
         }
         .background(.quinary, in: .rect(cornerRadius: 10))
-        .accessibilityIdentifier("code-block")
         .task(id: Input(code: code, language: language)) {
             guard let text = await HighlightedText.highlight(
                 code, language: language, cache: cache, highlighter: HighlightedText.highlighter), !Task.isCancelled

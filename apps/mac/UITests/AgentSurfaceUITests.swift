@@ -207,18 +207,6 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
 
     // MARK: Message toolbar (#145)
 
-    /// Pastes the clipboard into the (cleared) composer and waits for it to contain `expected`.
-    private func assertClipboardPastes(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {
-        let field = element("composer-field")
-        field.click()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeKey(.delete, modifierFlags: [])
-        field.typeKey("v", modifierFlags: .command)
-        let predicate = NSPredicate(format: "value CONTAINS %@", expected)
-        let pasted = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: field)], timeout: 5) == .completed
-        XCTAssertTrue(pasted, "the clipboard didn't paste \(expected); composer: \(field.value as? String ?? "")", file: file, line: line)
-    }
-
     func testHoveringAReplyShowsItsToolbarAndCopyCopiesIt() async throws {
         // A 4 s flash (1.5 s in the app): XCUITest's idle wait after a click can outlast 1.5 s and miss it.
         let (transcript, _, reply) = try await sendHelloAndWait(extraArguments: ["-PercolatorMessageConfirmationSeconds", "4"])

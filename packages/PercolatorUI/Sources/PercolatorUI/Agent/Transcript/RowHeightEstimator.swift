@@ -189,7 +189,7 @@ enum RowHeightEstimator {
             afterHeading = false
             if !trimmed.isEmpty { inList = false }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                if !inFence { height += 2 * CodeBlockMetrics.padding }
+                if !inFence { height += CodeBlockMetrics.headerHeight + 2 * CodeBlockMetrics.padding }
                 inFence.toggle()
             } else if inFence {
                 // `HighlightedCodeBlock` scrolls long lines sideways: one line each.

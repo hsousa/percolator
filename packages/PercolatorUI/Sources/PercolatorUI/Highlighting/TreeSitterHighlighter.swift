@@ -17,25 +17,25 @@ public struct TreeSitterHighlighter: CodeHighlighter {
         let length = code.utf16.count
         let cursor = grammar.query.execute(node: root, in: tree)
         let context = Predicate.Context(textProvider: code.predicateTextProvider)
-        var spans: [HighlightSpan] = []
+        var spans: [(span: HighlightSpan, pattern: Int)] = []
         for match in cursor.resolve(with: context) {
             for capture in match.captures {
                 guard let name = capture.name, let kind = Self.kind(forCapture: name) else { continue }
                 let range = capture.range
                 guard range.length > 0, range.location >= 0, range.location + range.length <= length else { continue }
-                spans.append(HighlightSpan(range: range.location..<(range.location + range.length), kind: kind))
+                spans.append((HighlightSpan(range: range.location..<(range.location + range.length), kind: kind), capture.patternIndex))
             }
         }
-        // Outer ranges first, so inner (more specific) captures are emitted after and win on overlap.
+        // Outer ranges first, so inner (more specific) captures are emitted after and win on overlap. On one range the
+        // later query pattern wins (queries list general rules before specific ones: YAML/TOML keys after strings/types);
+        // the cursor's own order there isn't by pattern.
         return spans.enumerated().sorted { lhs, rhs in
-            if lhs.element.range.lowerBound != rhs.element.range.lowerBound {
-                return lhs.element.range.lowerBound < rhs.element.range.lowerBound
-            }
-            if lhs.element.range.count != rhs.element.range.count {
-                return lhs.element.range.count > rhs.element.range.count
-            }
+            let left = lhs.element.span, right = rhs.element.span
+            if left.range.lowerBound != right.range.lowerBound { return left.range.lowerBound < right.range.lowerBound }
+            if left.range.count != right.range.count { return left.range.count > right.range.count }
+            if lhs.element.pattern != rhs.element.pattern { return lhs.element.pattern < rhs.element.pattern }
             return lhs.offset < rhs.offset
-        }.map(\.element)
+        }.map(\.element.span)
     }
 
     static func kind(forCapture name: String) -> HighlightKind? {
@@ -53,7 +53,7 @@ public struct TreeSitterHighlighter: CodeHighlighter {
         }
         let head = name.split(separator: ".").first.map(String.init) ?? name
         switch head {
-        case "keyword": return .keyword
+        case "keyword", "tag": return .keyword
         case "string": return .string
         case "comment": return .comment
         case "number": return .number

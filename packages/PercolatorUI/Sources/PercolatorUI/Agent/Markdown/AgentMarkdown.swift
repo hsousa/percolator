@@ -251,7 +251,10 @@ enum AgentMarkdown {
                 for child in blockQuote.children { block(child, depth: depth, at: place.quoted) }
             case let code as CodeBlock:
                 flush()
-                out.append(.code(code.code.hasSuffix("\n") ? String(code.code.dropLast()) : code.code, language: code.language))
+                // swift-markdown's `language` is the whole info string (`python filename=app.py`): CommonMark's language is its
+                // first word, which the highlighter, its cache key and the code block header all key on.
+                let language = code.language?.split(whereSeparator: \.isWhitespace).first.map(String.init)
+                out.append(.code(code.code.hasSuffix("\n") ? String(code.code.dropLast()) : code.code, language: language))
             case let table as Markdown.Table:
                 flush()
                 out.append(.table(MarkdownTableModel(table)))

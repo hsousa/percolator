@@ -195,6 +195,12 @@ import Testing
         #expect(blocks("```\nplain\n```") == [.code("plain", language: nil)])
     }
 
+    /// The language is the info string's first word (CommonMark); swift-markdown hands over the whole info string.
+    @Test func aFenceLanguageIsTheInfoStringsFirstWord() {
+        #expect(blocks("```python filename=app.py\nx\n```") == [.code("x", language: "python")])
+        #expect(blocks("```ts {1,3}\nx\n```") == [.code("x", language: "ts")])
+    }
+
     @Test func aCodeBlockAtTheEndLeavesNoEmptyProse() {
         #expect(blocks("```\nx\n") == [.code("x", language: nil)])
     }

@@ -29,6 +29,46 @@ public struct MessagePasteboard: Sendable {
     #endif
 }
 
+/// A button's brief confirmation (message toolbar, code block header): `show(id)` sets `shown` for `duration`, a new
+/// show restarts the timer, `reset()` (the view disappearing: transcript cells are reused) clears it at once. A view owns
+/// one as `@State`.
+@MainActor @Observable final class ConfirmationFlash {
+    private(set) var shown: String?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let duration: Duration
+
+    init(clock: any Clock<Duration> = ContinuousClock(), duration: Duration = ConfirmationFlash.duration) {
+        self.clock = clock
+        self.duration = duration
+    }
+
+    func show(_ id: String, animation: Animation?) {
+        withAnimation(animation) { shown = id }
+        timer?.cancel()
+        timer = Task { [clock, duration] in
+            try? await clock.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            withAnimation(animation) { self.shown = nil }
+        }
+    }
+
+    func reset() {
+        timer?.cancel()
+        timer = nil
+        shown = nil
+    }
+
+    /// 1.5 s, or the `PercolatorMessageConfirmationSeconds` default when positive (UI tests pass it as a launch argument:
+    /// XCUITest's post-click idle wait can outlast 1.5 s and miss the flash).
+    nonisolated static var duration: Duration { duration(in: .standard) }
+
+    nonisolated static func duration(in defaults: UserDefaults) -> Duration {
+        let seconds = defaults.double(forKey: "PercolatorMessageConfirmationSeconds")
+        return seconds > 0 ? .seconds(seconds) : .milliseconds(1500)
+    }
+}
+
 /// What the host supplies to message actions. Later actions add optional closures (nil hides the action); a cell is a
 /// hosting root of its own, so a field without a usable default must then be passed on in `TranscriptCellContent`.
 public struct MessageActionContext: Sendable {

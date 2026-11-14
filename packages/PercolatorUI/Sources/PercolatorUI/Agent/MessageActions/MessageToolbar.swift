@@ -9,22 +9,15 @@ struct MessageToolbar<Accessory: View>: View {
     let focusedAction: FocusState<String?>.Binding
     @ViewBuilder let accessory: Accessory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmed: String?
-    @State private var confirmationTask: Task<Void, Never>?
-
-    /// How long a confirmation symbol shows: 1.5 s, or the `PercolatorMessageConfirmationSeconds` default when positive
-    /// (UI tests pass it as a launch argument: XCUITest's post-click idle wait can outlast 1.5 s and miss the flash).
-    static var confirmationDuration: Duration {
-        let seconds = UserDefaults.standard.double(forKey: "PercolatorMessageConfirmationSeconds")
-        return seconds > 0 ? .seconds(seconds) : .milliseconds(1500)
-    }
+    @State private var flash = ConfirmationFlash()
+    private var confirmed: String? { flash.shown }
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
             ForEach(actions) { action in button(action) }
             accessory
         }
-        .onDisappear { confirmationTask?.cancel() }
+        .onDisappear { flash.reset() }
     }
 
     private func button(_ action: MessageAction) -> some View {
@@ -52,13 +45,7 @@ struct MessageToolbar<Accessory: View>: View {
         action.perform()
         guard action.confirmationSymbol != nil || action.confirmation != nil else { return }
         if let confirmation = action.confirmation { AccessibilityNotification.Announcement(confirmation).post() }
-        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { confirmed = action.id }
-        confirmationTask?.cancel()
-        confirmationTask = Task {
-            try? await Task.sleep(for: Self.confirmationDuration)
-            guard !Task.isCancelled else { return }
-            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { confirmed = nil }
-        }
+        flash.show(action.id, animation: Motion.toggle(reduceMotion: reduceMotion))
     }
 }
 

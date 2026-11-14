@@ -15,6 +15,8 @@ public enum TranscriptBuilder {
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
         markingForkPoints: Bool = false
     ) -> [TranscriptRow] {
+        let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
+        defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
         var toolIDs = Set<String>()
         for case let .assistant(message) in conversation.items {
             for case let .toolUse(use) in message.blocks { toolIDs.insert(use.id) }

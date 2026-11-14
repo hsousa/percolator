@@ -146,7 +146,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Measurements that came back unusable, by id; tried again when the row's cell is made again.
     private var unmeasurable = Set<String>()
 
-    override init() {
+    /// Ends the session switch this transcript was made for once it has drawn rows (#626).
+    private var switchWatch: SessionSwitchWatch
+
+    init(switchProbe: SessionSwitchProbe = .shared) {
+        switchWatch = SessionSwitchWatch(probe: switchProbe)
         super.init()
         rowState.onChange = { [weak self] id in self?.rowStateChanged(id) }
     }
@@ -217,6 +221,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     // MARK: Updates
 
     func update(_ input: Input) {
+        let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptUpdate, id: Perf.transcript.makeSignpostID())
+        defer { Perf.transcript.endInterval(Perf.Name.transcriptUpdate, signpost) }
         counters.updates += 1
         let promptID = input.rows.last { if case .prompt = $0 { true } else { false } }?.id
         var follow = false
@@ -267,6 +273,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if contextChanged { refreshCells() }
         if jump { jumpToLatest() } else if follow && diff.isEmpty { scrollToBottom(animated: false) }
         publishPin()
+        if switchWatch.firstRows(!rows.isEmpty) { switchWatch.endAfterCommit() }
     }
 
     private func apply(_ diff: TranscriptItemDiff, _ newItems: [TranscriptItem]) {
@@ -435,7 +442,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             cell = preparedCell(for: index)
         }
         counters.measurements += 1
-        guard let height = cell.fittingHeight(width: width) else {
+        let fitting = Perf.transcript.withIntervalSignpost(Perf.Name.transcriptMeasure) { cell.fittingHeight(width: width) }
+        guard let height = fitting else {
             unmeasurable.insert(item.id)
             return nil
         }
@@ -983,16 +991,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             context.duration = 0
             context.allowsImplicitAnimation = false
             change()
-        }
-    }
-}
-
-extension TranscriptRow {
-    /// Text still arriving: its view fills in only once shown, so it is measured from its cell, never off screen.
-    var isStreaming: Bool {
-        switch self {
-        case .text(_, _, let streaming, _, _), .thinking(_, _, let streaming): streaming
-        default: false
         }
     }
 }

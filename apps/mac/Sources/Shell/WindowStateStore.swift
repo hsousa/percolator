@@ -122,6 +122,8 @@ final class WindowStateStore {
 
     private func persist() {
         guard writable else { return }
+        let signpost = Perf.client.beginInterval(Perf.Name.sceneStatePersist, id: Perf.client.makeSignpostID())
+        defer { Perf.client.endInterval(Perf.Name.sceneStatePersist, signpost) }
         if entries.count > Self.maxEntries { entries = Array(entries.suffix(Self.maxEntries)) }
         guard let data = try? PercolatorJSON.encoder().encode(File(windows: entries)) else { return }
         let folder = file.deletingLastPathComponent()

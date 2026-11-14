@@ -18,6 +18,9 @@ case "$CONFIGURATION" in
   Release) swift_configuration=release ;;
   *) echo "error: unsupported configuration $CONFIGURATION" >&2; exit 1 ;;
 esac
+# scripts/perf.sh (#626): Debug (its DEBUG test knobs and home) compiled optimized, like the app around it.
+optimize=()
+[[ "${PERCOLATOR_PERF_BUILD:-}" == YES && "$swift_configuration" == debug ]] && optimize=(-Xswiftc -O)
 # The menu bar helper's product name (`PERCOLATOR_MENU_BAR_NAME` in Config/Percolator.xcconfig, per configuration): a missing setting fails the build.
 : "${PERCOLATOR_MENU_BAR_NAME:?}"
 
@@ -25,8 +28,8 @@ package="$SRCROOT/../../packages/PercolatorCore"
 scratch="$DERIVED_FILE_DIR/percolatord-build"
 executables=(percolatord percolator-pty-helper percolator-mcp percolator-sim-worker)
 # One build: `--product` takes only one value (the last wins), and the package holds just these executables.
-swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch"
-bin="$(swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
+swift build -c "$swift_configuration" ${optimize[@]+"${optimize[@]}"} --package-path "$package" --scratch-path "$scratch"
+bin="$(swift build -c "$swift_configuration" ${optimize[@]+"${optimize[@]}"} --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
 
 # xcslot lives in its own leaf package (Core only depends on its library), so it is a separate build.
 slots_package="$SRCROOT/../../packages/PercolatorSlots"

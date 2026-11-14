@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PercolatorProtocol
 import Synchronization
 
@@ -145,6 +146,7 @@ final class ConversationHub: Sendable {
     }
 
     func publish(_ event: AgentEvent, for agent: AgentID) {
+        Perf.daemon.emitEvent(Perf.Name.agentFrame)
         // Mutated in place through the dictionary so the conversation isn't copied per event.
         let overflowed = channels.withLock { $0[agent, default: Channel()].append(event, agent: agent) }
         // Outside the lock: nothing needs it, and finishing runs onTermination.

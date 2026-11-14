@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import PercolatorProtocol
 import Synchronization
 
@@ -955,6 +956,10 @@ public final class DaemonServer: @unchecked Sendable {
                     default:
                         break
                     }
+                    // From here: a wait at the in-flight cap is part of what the client sees (#626).
+                    let signpost = Perf.daemon.beginInterval(
+                        Perf.Name.request, id: Perf.daemon.makeSignpostID(), "\(request.method, privacy: .public)"
+                    )
                     // Responses are id-correlated, so requests may finish in any order.
                     if inFlight >= Self.maxInFlightRequests {
                         _ = await group.next()
@@ -963,6 +968,7 @@ public final class DaemonServer: @unchecked Sendable {
                     inFlight += 1
                     let scope = toolScope
                     group.addTask { [attachmentWork] in
+                        defer { Perf.daemon.endInterval(Perf.Name.request, signpost) }
                         var response: Response
                         // #520, #514: once per request (verification happened at hello).
                         let unverified = await Self.isUnverifiedLocal(

@@ -1,0 +1,1 @@
+INTERNAL: Perf signposts (`dev.percolator.perf`) on the client and daemon hot paths, and `scripts/perf.sh [--load]` measuring sidebar row-switch latency and transcript scroll hitches in an optimized build, idle or under a CPU burner plus a real build. (#626)

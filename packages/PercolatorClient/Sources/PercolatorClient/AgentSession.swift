@@ -337,6 +337,8 @@ public final class AgentSession {
     }
 
     private func publish() {
+        let signpost = Perf.client.beginInterval(Perf.Name.agentPublish, id: Perf.client.makeSignpostID())
+        defer { Perf.client.endInterval(Perf.Name.agentPublish, signpost) }
         flushTask?.cancel()
         flushTask = nil
         conversation = working

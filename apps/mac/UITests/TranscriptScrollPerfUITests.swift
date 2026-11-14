@@ -2,8 +2,7 @@ import XCTest
 
 /// A long, table-heavy conversation (`LargeTranscript`, ~5.8 MB) loaded the way a daemon restart loads it, from Claude's
 /// transcript, then scrolled with real scroll-wheel events (#106). The functional test always runs; the hitch
-/// measurement runs only with `PERCOLATOR_PERF=1` in the test runner's environment
-/// (`TEST_RUNNER_PERCOLATOR_PERF=1 PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 scripts/test.sh --ui -only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests`).
+/// measurement runs only with `PERCOLATOR_PERF=1` in the test runner's environment (`scripts/perf.sh`).
 final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     /// Points per scroll-wheel call when travelling the whole transcript.
     private static let travelStep: CGFloat = 8000
@@ -17,6 +16,13 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     private var transcript: XCUIElement { app.scrollViews["transcript"].firstMatch }
 
     private var isMeasuring: Bool { ProcessInfo.processInfo.environment["PERCOLATOR_PERF"] == "1" }
+    /// The seeded sessions: the home, then (under `PerfLoad`) the worktree the load builds in.
+    private var seed: TestDaemon.Seed?
+
+    /// Measuring: git status on, as in a real daemon (`PerfLoad`'s build churn costs what it costs there).
+    override func makeDaemon() throws -> TestDaemon {
+        try TestDaemon(gitStatus: ProcessInfo.processInfo.environment["PERCOLATOR_PERF"] == "1")
+    }
 
     /// Scrolls to the top with the wheel (loading every earlier page on the way) until the first prompt is in view, then
     /// back to the bottom until the last answer is.
@@ -37,10 +43,16 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         XCTAssertTrue(isVisible(last), "the last answer never came back into view after \(descent) scrolls (scroll bar at \(scrollPosition())); static texts: \(staticTexts())")
     }
 
-    /// Hitches while scrolling up and back down over the `/context` answers near the bottom. Opt-in, no baseline.
+    /// Hitches while scrolling up and back down over the `/context` answers near the bottom, under `PerfLoad` when
+    /// `PERCOLATOR_PERF_LOAD=1`. Opt-in, no baseline (`scripts/perf.sh`).
     func testScrollingOverTableHeavyAnswersHitchMeasurement() async throws {
-        try XCTSkipUnless(isMeasuring, "set TEST_RUNNER_PERCOLATOR_PERF=1 to measure scroll hitches")
-        let last = try await loadLargeConversation()
+        try XCTSkipUnless(isMeasuring, "set TEST_RUNNER_PERCOLATOR_PERF=1 (scripts/perf.sh) to measure scroll hitches")
+        let last = try await loadLargeConversation(loadSession: PerfLoad.isRequested)
+        if PerfLoad.isRequested, let session = seed?.sessions.last {
+            let load = PerfLoad()
+            addTeardownBlock { load.stop() }
+            try await load.start(daemon: daemon, in: session)
+        }
         let up = upwardSign(from: last)
         _ = scrollToBottom(until: last, up: up, timeout: 30)
         XCTAssertTrue(isVisible(last), "the last answer is not in view before measuring")
@@ -93,11 +105,12 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
 
     /// Writes the large transcript through a first prompt, restarts the daemon (it then rebuilds the conversation from
     /// the transcript, newest 4 MiB first) and waits until the app shows its last answer at the bottom. Returns that answer.
-    private func loadLargeConversation() async throws -> XCUIElement {
+    /// `loadSession` adds a worktree session for `PerfLoad` to build in.
+    private func loadLargeConversation(loadSession: Bool = false) async throws -> XCUIElement {
         let template = try installLargeTranscriptFakeClaude()
         let size = (try FileManager.default.attributesOfItem(atPath: template.path)[.size] as? Int) ?? 0
         XCTAssertGreaterThan(size, 5_000_000, "the transcript must exceed the daemon's 4 MiB snapshot budget, so earlier items page in")
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        seed = try await daemon.seed(projectName: "demo", sessions: loadSession ? ["main", "load"] : ["main"])
         launchApp()
         selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))

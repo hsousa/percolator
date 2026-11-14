@@ -63,4 +63,17 @@ public struct Git: Sendable {
         }
         return result.stdout
     }
+
+    /// Global options whose value is the next argument (`--git-dir=x` forms are one argument).
+    private static let optionsWithValue: Set<String> = ["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"]
+
+    /// The git subcommand in `arguments`, past global options and their values: what a perf trace counts spawns by
+    /// (#626, `ProcessRunner`).
+    static func subcommand(_ arguments: [String]) -> String {
+        var index = arguments.startIndex
+        while index < arguments.endIndex, arguments[index].hasPrefix("-") {
+            index += optionsWithValue.contains(arguments[index]) ? 2 : 1
+        }
+        return index < arguments.endIndex ? arguments[index] : "git"
+    }
 }

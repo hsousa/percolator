@@ -337,7 +337,11 @@ final class SceneModel {
 
     var selectedSessionID: SessionID? {
         get { state.selectedSession }
-        set { state.selectedSession = newValue }
+        set {
+            // Every switch to another session is timed (#626); the transcript it shows ends it.
+            if newValue != nil, newValue != state.selectedSession { SessionSwitchProbe.shared.begin() }
+            state.selectedSession = newValue
+        }
     }
 
     /// The sessions ⌘1–9 reach, in the order the sidebar shows them (collapsed groups' projects left out). Kept here, set only

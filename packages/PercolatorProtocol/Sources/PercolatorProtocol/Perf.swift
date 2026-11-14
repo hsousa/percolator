@@ -1,0 +1,45 @@
+import os
+
+/// Performance signposts shared by the apps, the daemon and the perf tooling (#626). One subsystem, one signposter per
+/// category; the names below are what `scripts/perf.sh`, the perf UI tests and `docs/internals/perf.md` match on, so a
+/// rename is a tooling change. While nothing records (no Instruments, no `xctrace`) a call costs one enabled check.
+public enum Perf {
+    public static let subsystem = "dev.percolator.perf"
+
+    /// `DaemonStore`, `AgentSession`, scene state, session switching.
+    public static let client = OSSignposter(subsystem: subsystem, category: Category.client)
+    /// Transcript rows, table updates, row measuring.
+    public static let transcript = OSSignposter(subsystem: subsystem, category: Category.transcript)
+    /// The daemon: requests, upserts, state writes, git, agent streams.
+    public static let daemon = OSSignposter(subsystem: subsystem, category: Category.daemon)
+
+    public enum Category {
+        public static let client = "client"
+        public static let transcript = "transcript"
+        public static let daemon = "daemon"
+    }
+
+    /// Interval and event names. Intervals pair `beginInterval`/`endInterval`; events are single points (rates come from
+    /// counting them in a trace).
+    public enum Name {
+        // Client intervals.
+        public static let eventApply: StaticString = "store.apply"
+        public static let agentPublish: StaticString = "agent.publish"
+        public static let sceneStatePersist: StaticString = "scene.persist"
+        /// Sidebar click to the first frame drawn after the transcript shows the selected session.
+        public static let sessionSwitch: StaticString = "session.switch"
+        // Transcript intervals.
+        public static let transcriptRows: StaticString = "transcript.rows"
+        public static let transcriptUpdate: StaticString = "transcript.update"
+        public static let transcriptMeasure: StaticString = "transcript.measure"
+        // Daemon intervals.
+        public static let request: StaticString = "request"
+        public static let stateWrite: StaticString = "state.write"
+        // Daemon events.
+        /// Message: the upsert's cause (the `StateStore` caller).
+        public static let sessionUpserted: StaticString = "session.upserted"
+        /// Message: the git subcommand.
+        public static let gitSpawn: StaticString = "git.spawn"
+        public static let agentFrame: StaticString = "agent.frame"
+    }
+}

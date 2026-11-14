@@ -1,4 +1,6 @@
 import Foundation
+import os
+import PercolatorProtocol
 import Synchronization
 
 public struct CommandResult: Sendable, Equatable {
@@ -242,10 +244,18 @@ public struct ProcessRunner: CommandRunning {
                     process.standardOutput = outPipe
                     process.standardError = errPipe
                     try process.run()
+                    Self.signpostSpawn(process)
                     return (inPipe, outPipe, errPipe)
                 })
             }
         }
+    }
+
+    /// A started git process, for the perf trace (#626): counted at the spawn, past `GitGate` and cancellations.
+    private static func signpostSpawn(_ process: Process) {
+        guard Perf.daemon.isEnabled, process.executableURL?.lastPathComponent == "git" else { return }
+        let subcommand = Git.subcommand(process.arguments ?? [])
+        Perf.daemon.emitEvent(Perf.Name.gitSpawn, "\(subcommand, privacy: .public)")
     }
 
     /// How long a timed-out command has between SIGTERM and SIGKILL.

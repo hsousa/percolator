@@ -1,0 +1,32 @@
+import Testing
+@testable import PercolatorProtocol
+
+/// The signpost names `scripts/perf.sh`, the perf UI tests and `docs/internals/perf.md` match on (#626): a rename here is
+/// a change to all of them.
+@Suite(.timeLimit(.minutes(1))) struct PerfNamesTests {
+    @Test func subsystemAndCategoriesArePinned() {
+        #expect(Perf.subsystem == "dev.percolator.perf")
+        #expect([Perf.Category.client, Perf.Category.transcript, Perf.Category.daemon] == ["client", "transcript", "daemon"])
+    }
+
+    @Test func namesArePinned() {
+        let names: [StaticString] = [
+            Perf.Name.eventApply, Perf.Name.agentPublish, Perf.Name.sceneStatePersist, Perf.Name.sessionSwitch,
+            Perf.Name.transcriptRows, Perf.Name.transcriptUpdate, Perf.Name.transcriptMeasure,
+            Perf.Name.request, Perf.Name.stateWrite, Perf.Name.sessionUpserted, Perf.Name.gitSpawn, Perf.Name.agentFrame,
+        ]
+        #expect(names.map { "\($0)" } == [
+            "store.apply", "agent.publish", "scene.persist", "session.switch",
+            "transcript.rows", "transcript.update", "transcript.measure",
+            "request", "state.write", "session.upserted", "git.spawn", "agent.frame",
+        ])
+    }
+
+    @Test func signpostersAreUsableWhileNothingRecords() {
+        for signposter in [Perf.client, Perf.transcript, Perf.daemon] {
+            let state = signposter.beginInterval(Perf.Name.request, id: signposter.makeSignpostID())
+            signposter.endInterval(Perf.Name.request, state)
+            signposter.emitEvent(Perf.Name.agentFrame)
+        }
+    }
+}

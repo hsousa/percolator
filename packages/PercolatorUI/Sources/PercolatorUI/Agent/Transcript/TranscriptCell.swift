@@ -108,4 +108,14 @@ struct TranscriptCellContent: View {
         }
     }
 }
+
+extension TranscriptRow {
+    /// Text still arriving: its view fills in only once shown, so it is measured from its cell, never off screen.
+    var isStreaming: Bool {
+        switch self {
+        case .text(_, _, let streaming, _, _), .thinking(_, _, let streaming): streaming
+        default: false
+        }
+    }
+}
 #endif

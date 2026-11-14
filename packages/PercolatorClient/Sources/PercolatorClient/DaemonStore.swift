@@ -559,6 +559,8 @@ public final class DaemonStore {
     }
 
     private func apply(_ sequenced: SequencedEvent) {
+        let signpost = Perf.client.beginInterval(Perf.Name.eventApply, id: Perf.client.makeSignpostID(), "\(sequenced.event.name, privacy: .public)")
+        defer { Perf.client.endInterval(Perf.Name.eventApply, signpost) }
         // Before the seq guard: the daemon's hello replay of pending approvals carries the Welcome's own seq.
         switch sequenced.event {
         case .browserApprovalRequested(let request): noteBrowserApproval(request)

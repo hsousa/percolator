@@ -1,0 +1,38 @@
+# Perf signposts and the perf run (#626)
+
+## Command
+
+`scripts/perf.sh [--load] [--yes]` (person only: takes the screen ~15 min, local UI lane; quit Percolator Dev first).
+
+- Runs `RowSwitchPerfUITests/testRowSwitchLatencyMeasurement` + `TranscriptScrollPerfUITests/testScrollingOverTableHeavyAnswersHitchMeasurement` with `TEST_RUNNER_PERCOLATOR_PERF=1` (`--load`: `TEST_RUNNER_PERCOLATOR_PERF_LOAD=1`).
+- Build = Debug configuration compiled like Release: `SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule GCC_OPTIMIZATION_LEVEL=s`, and `PERCOLATOR_PERF_BUILD=YES` makes `embed-daemon.sh` build the daemon `-c debug -Xswiftc -O` (optimized, but incremental and testable, not whole-module: daemon timings run somewhat above Release). Why not Release: the harness needs the DEBUG-only daemon knobs (scripted shell, catalog probe off, …), the Debug identity/home and no hardened runtime; a Release app also names `Percolator.app`, which the scheme's `PERCOLATORD_BINARY` doesn't. What #466 found Debug inflating is unoptimized code, which this removes. Own DerivedData `.build/perf/DerivedData` (first run builds everything).
+- Output `.build/perf/<stamp>-<idle|load>.{xcresult,txt}`; `.txt` = `scripts/perf-summary.sh` (one line per test/metric: median, min, max, n). Tests: `scripts/tests/test-perf.sh`.
+- Numbers: row switch = `Duration (session.switch)` median/max over 10 switches (one per iteration); scroll = `Hitch Time Ratio` (ms per s) over 5 iterations. Baselines live on epic #625 (idle and load, Mac model, date, commit).
+
+## Load (`PerfLoad`, UI test Support)
+
+- One zsh busy loop per active core (default priority) that ends when the test runner's pid is gone (a runner killed by a failed assertion skips teardown), started after the build below produces its first `.o`; also stopped by a teardown block.
+- A real build in a terminal (`terminal.open` from the test's client, no UI) of a worktree session the measurement doesn't show (`load`): `TestDaemon.scriptTerminalShell` makes the shell the build: 160 generated generic-heavy Swift files under `<worktree>/.perf-load/src`, `xcrun swiftc -O -c` `nproc` at a time into `.perf-load/build`, rm + repeat forever, one output line per file. Untracked churn wakes the git watcher: perf daemons run `TestDaemon(gitStatus: true)` (the scroll suite only while measuring).
+
+## Signposts
+
+Subsystem `dev.percolator.perf`, `Perf` in PercolatorProtocol (names pinned by `PerfNamesTests`; scripts and UI tests match on them). Off cost: one enabled check per call; message strings built only when recording (`isEnabled` guards where an argument costs).
+
+| category | name | kind | where | message |
+|---|---|---|---|---|
+| client | `store.apply` | interval | `DaemonStore.apply` (per event) | event name |
+| client | `agent.publish` | interval | `AgentSession.publish` | |
+| client | `scene.persist` | interval | `WindowStateStore.persist` (main-thread file write, #631) | |
+| client | `session.switch` | interval | `SessionSwitchProbe`: begun by `SceneModel.selectedSessionID` set to another session; ended when the CA transaction of the first update with rows of a `TranscriptTableCoordinator` made since that begin (generation token) commits (`SessionSwitchWatch.endAfterCommit`). Dropped unended (never measured) past `maxDuration` 5 s (terminal tab, empty state: the transcript only comes with a later click/prompt) or on a newer begin. App-wide: another window's new transcript can end it. Mac only. | |
+| transcript | `transcript.rows` | interval | `TranscriptBuilder.rows` | |
+| transcript | `transcript.update` | interval | `TranscriptTableCoordinator.update` | |
+| transcript | `transcript.measure` | interval | one row's `fittingHeight` in `measure` | |
+| daemon | `request` | interval | `DaemonServer` per general request: read → response sent, incl. the in-flight cap wait and the person-only gate (an approval wait shows as minutes); not hello/sub/terminal/stream requests | method |
+| daemon | `state.write` | interval | `StateStore.write` | |
+| daemon | `session.upserted` | event | `StateStore.publishUpsert` | cause: `StateStore` method, or `updateSession`'s caller `<fileID> <function>` |
+| daemon | `git.spawn` | event | `ProcessRunner.spawn` after `Process.run` of a `git` executable (past `GitGate`; cancelled commands never count) | subcommand (`Git.subcommand`, past global options and their values) |
+| daemon | `agent.frame` | event | `ConversationHub.publish` (each agent stream event) | |
+
+Rates (upserts/s by cause, git spawns/min, frames/s): count events in a trace, e.g. `xcrun xctrace record --template 'Logging' --attach percolatord --time-limit 60s --output x.trace` then `xcrun xctrace export --input x.trace --xpath '/trace-toc/run/data/table[@schema="os-signpost"]'`, or Instruments' os_signpost instrument filtered on the subsystem. Session switch / scroll in Instruments: the same subsystem on the app process.
+
+A new hot path: add the name to `Perf.Name` + `PerfNamesTests` + this table.

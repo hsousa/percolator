@@ -30,6 +30,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - Sidebar: `SidebarEntry` hand-coded with explicit `kind`; `SidebarLayout` decodes lossy, unknown sorts read `manual`; `SidebarOp` synthesized enum coding pinned by golden JSON (case/label rename = wire break).
 - Host settings: `HostSettingValue` is an object with exactly one of `bool/int/string/strings/unset` (`unset` must be `true`). Key allowlist enforced by the daemon (Core `Config/AGENTS.md`). `Snapshot.hostSettings` malformed -> nil, never fails welcome. Pool budgets are not in it.
 
+- `Perf` (#626): signpost subsystem/categories/names for apps, daemon and `scripts/perf.sh`; not wire. Read `docs/internals/perf.md` before adding, renaming or moving a signpost.
 - `Device.kind` (91, #433): `ClientKind?`, unknown/malformed -> nil. `DeviceKindWireTests`.
 - Pairing throttle (96, #524, ADR 0007): `PairingInfo.quiet` (true = no notification; omitted unless set, malformed nil), error `pairingPaused` (client: retryable `RemoteConnectError.pairingPaused`). `PairingThrottleWireTests`.
 - Drain (89, #494, ADR 0006): `Hello.restartWhenIdle`/`VersionMismatch.drain` frozen (wrong type = nil). `DaemonDrainWireTests`.

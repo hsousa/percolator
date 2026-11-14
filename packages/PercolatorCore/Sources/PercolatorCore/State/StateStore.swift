@@ -327,7 +327,7 @@ public actor StateStore {
         guard session.git != git else { return nil }
         session.git = git
         sessionsByID[id] = session
-        hub.publish(.sessionUpserted(session))
+        publishUpsert(session, cause: "setGit")
         return session
     }
 
@@ -446,20 +446,23 @@ public actor StateStore {
         var session = session
         session.createdAt = PercolatorJSON.wirePrecision(session.createdAt)
         try save(session)
-        hub.publish(.sessionUpserted(session))
+        publishUpsert(session, cause: "insert")
         publishSidebarIfChanged()
     }
 
     /// Applies `mutate` to the current stored session, then persists and publishes it unless nothing changed.
     @discardableResult
-    public func updateSession(_ id: SessionID, _ mutate: @Sendable (inout Session) -> Void) throws -> Session {
+    public func updateSession(
+        _ id: SessionID, fileID: StaticString = #fileID, function: StaticString = #function,
+        _ mutate: @Sendable (inout Session) -> Void
+    ) throws -> Session {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
         mutate(&updated)
         if let layout = updated.layout { updated.layout = layout.reconciled(from: current, to: updated) }
         guard updated != current else { return current }
         try save(updated)
-        hub.publish(.sessionUpserted(updated))
+        publishUpsert(updated, cause: "\(fileID) \(function)")
         return updated
     }
 
@@ -481,7 +484,7 @@ public actor StateStore {
         updated.previewTabs = PreviewTabs.removingClosed(by: ops, from: current, layout: layout)
         guard updated != current else { return current }
         try save(updated)
-        hub.publish(.sessionUpserted(updated))
+        publishUpsert(updated, cause: "applyLayout")
         return updated
     }
 
@@ -516,7 +519,7 @@ public actor StateStore {
         let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID, isHome: isHome)
         if updated != current {
             try save(updated)
-            hub.publish(.sessionUpserted(updated))
+            publishUpsert(updated, cause: "openBrowserTab")
         }
         return tab
     }
@@ -532,7 +535,7 @@ public actor StateStore {
         let updated = try BrowserTabs.update(params, in: current)
         guard updated != current else { return current }
         try save(updated)
-        hub.publish(.sessionUpserted(updated))
+        publishUpsert(updated, cause: "updateBrowserTab")
         return updated
     }
 
@@ -547,7 +550,7 @@ public actor StateStore {
         let updated = try BrowserTabs.setAppearance(params.appearance, of: params.tabID, in: current)
         guard updated != current else { return current }
         try save(updated)
-        hub.publish(.sessionUpserted(updated))
+        publishUpsert(updated, cause: "setBrowserAppearance")
         return updated
     }
 
@@ -562,7 +565,7 @@ public actor StateStore {
         let updated = try BrowserTabs.setFavicon(favicon, pageURL: pageURL, of: tabID, in: current)
         guard updated != current else { return current }
         try save(updated)
-        hub.publish(.sessionUpserted(updated))
+        publishUpsert(updated, cause: "setBrowserFavicon")
         return updated
     }
 
@@ -601,7 +604,7 @@ public actor StateStore {
         let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID, isHome: isHome)
         if updated != current {
             try save(updated)
-            hub.publish(.sessionUpserted(updated))
+            publishUpsert(updated, cause: "openSimulatorTab")
         }
         return tab
     }
@@ -616,7 +619,7 @@ public actor StateStore {
         let (updated, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID, isHome: isHome)
         if updated != current {
             try save(updated)
-            hub.publish(.sessionUpserted(updated))
+            publishUpsert(updated, cause: "openPreviewTab")
         }
         return tab
     }
@@ -632,7 +635,7 @@ public actor StateStore {
         let updated = try SimulatorTabs.setDevice(params, in: current)
         guard updated != current else { return current }
         try save(updated)
-        hub.publish(.sessionUpserted(updated))
+        publishUpsert(updated, cause: "setSimulatorTabDevice")
         return updated
     }
 
@@ -805,7 +808,19 @@ public actor StateStore {
         paths.projectDirectory(id).appending(path: "sessions.json")
     }
 
+    /// Publishes `session.upserted`, marked with its cause in the perf trace (#626): the `StateStore` method, or for
+    /// `updateSession` its caller.
+    private func publishUpsert(_ session: Session, cause: @autoclosure () -> String) {
+        if Perf.daemon.isEnabled {
+            let cause = cause()
+            Perf.daemon.emitEvent(Perf.Name.sessionUpserted, "\(cause, privacy: .public)")
+        }
+        hub.publish(.sessionUpserted(session))
+    }
+
     private func write(_ value: some Encodable, to url: URL, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws {
+        let signpost = Perf.daemon.beginInterval(Perf.Name.stateWrite, id: Perf.daemon.makeSignpostID())
+        defer { Perf.daemon.endInterval(Perf.Name.stateWrite, signpost) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = PercolatorJSON.encoder()
         encoder.userInfo.merge(userInfo) { _, new in new }

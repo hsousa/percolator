@@ -119,19 +119,23 @@ public final class TasksModel {
             let answer = try await fetch(taskID, offset)
             // Selecting anything (even A -> B -> A) starts a new output, so an older answer is dropped.
             guard selectedKey == key, generation == outputGeneration, !Task.isCancelled else { return false }
+            var next = output
             if offset == nil {
-                output.text = answer.text
-                output.headOmitted = answer.truncated
-            } else {
-                output.text += answer.text
+                next.text = answer.text
+                next.headOmitted = answer.truncated
+            } else if !answer.text.isEmpty {
+                next.text += answer.text
             }
-            if output.text.count > Output.maxCharacters {
-                output.text = String(output.text.suffix(Output.maxCharacters))
-                output.headOmitted = true
+            // Characters never outnumber UTF-8 bytes: the O(n) character count runs only when the O(1) byte count is over.
+            if next.text.utf8.count > Output.maxCharacters, next.text.count > Output.maxCharacters {
+                next.text = String(next.text.suffix(Output.maxCharacters))
+                next.headOmitted = true
             }
-            output.nextOffset = answer.nextOffset
-            output.error = nil
-            output.isLoaded = true
+            next.nextOffset = answer.nextOffset
+            next.error = nil
+            next.isLoaded = true
+            // An empty poll changes nothing: writing it anyway would redraw the whole text every interval (#651).
+            if next != output { output = next }
             return offset != nil && answer.truncated
         } catch is CancellationError {
             return false

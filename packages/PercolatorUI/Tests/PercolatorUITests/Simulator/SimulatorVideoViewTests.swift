@@ -60,6 +60,67 @@ import Testing
         #expect(!coordinator.take(ringName: "/s", generation: 2))
     }
 
+    // MARK: Paused while hidden (#651)
+
+    @Test func shownMeansInAWindowThatIsAtLeastPartlyVisible() {
+        #expect(RotatedLayerHostView.isShown(inWindow: true, occlusion: .visible))
+        #expect(!RotatedLayerHostView.isShown(inWindow: true, occlusion: []))
+        #expect(!RotatedLayerHostView.isShown(inWindow: false, occlusion: .visible))
+    }
+
+    @Test func theRingTimerStopsWhileHiddenAndResumesWhenShown() throws {
+        let content = CALayer()
+        let view = RotatedLayerHostView(content: content)
+        let renderer = RingRenderer(ringName: "/percolator-test-none", layer: content)
+        defer { renderer.stop() }
+        renderer.start()
+        SimulatorRingView.pauseWhileHidden(renderer, in: view)
+        #expect(renderer.isRunning, "nothing reported yet: runs")
+
+        // A window never ordered front is not visible.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(view)
+        #expect(view.reportedShown == false)
+        #expect(!renderer.isRunning)
+
+        view.onShownChange?(true)
+        #expect(renderer.isRunning, "shown again: resumes")
+        view.onShownChange?(false)
+        #expect(!renderer.isRunning)
+        view.removeFromSuperview()
+        #expect(view.reportedShown == false, "out of the window: hidden")
+    }
+
+    @Test func dismantlingStopsTheRendererAndDropsTheShownHook() {
+        let content = CALayer()
+        let view = RotatedLayerHostView(content: content)
+        let renderer = RingRenderer(ringName: "/percolator-test-none", layer: content)
+        defer { renderer.stop() }
+        renderer.start()
+        SimulatorRingView.pauseWhileHidden(renderer, in: view)
+        let coordinator = SimulatorRingView.Coordinator()
+        coordinator.renderer = renderer
+        SimulatorRingView.dismantleNSView(view, coordinator: coordinator)
+        #expect(!renderer.isRunning)
+        #expect(view.onShownChange == nil)
+        #expect(coordinator.renderer == nil)
+    }
+
+    @Test func onlyChangesAreReported() {
+        let view = RotatedLayerHostView(content: CALayer())
+        var reports: [Bool] = []
+        view.onShownChange = { reports.append($0) }
+        view.reportShown()
+        view.reportShown()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(view)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        view.removeFromSuperview()
+        #expect(reports == [false], "the first report always, then only changes")
+    }
+
     // MARK: Instant turns (#349: the device group animates, never this layer)
 
     @Test func everyTurnAndResizeIsInstant() {

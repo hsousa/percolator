@@ -37,6 +37,29 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aMissingFileFailsBeforeAnyRequest() async throws {
+        let project = Fixtures.project()
+        let (store, link) = await connected(project) { _ in .accepted }
+        let url = FileManager.default.temporaryDirectory.appending(path: "missing-\(UUID().uuidString).png")
+        await #expect(throws: (any Error).self) {
+            try await store.importIconImage(fileURL: url, project: project.id, scope: .useUser)
+        }
+        #expect(link.intents.isEmpty)
+        await store.stop()
+    }
+
+    /// #651: the stat and the read run off the main actor (`@concurrent`), with the same checks.
+    @Test(.timeLimit(.minutes(1)))
+    func theIconFileIsReadWithTheSameChecks() async throws {
+        let url = try tempFile("ok.PNG", bytes: 10)
+        #expect(try await DaemonStore.readIconFile(url) == ("png", Data(count: 10)))
+        let big = try tempFile("big.png", bytes: SettingsModel.maxIconImageBytes + 1)
+        await #expect(throws: SettingsModel.IconImportError.tooLarge) { _ = try await DaemonStore.readIconFile(big) }
+        let gif = try tempFile("anim.gif", bytes: 10)
+        await #expect(throws: SettingsModel.IconImportError.unsupportedType) { _ = try await DaemonStore.readIconFile(gif) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func anUnsupportedTypeFailsBeforeAnyRequest() async throws {
         let project = Fixtures.project()
         let (store, link) = await connected(project) { _ in .accepted }

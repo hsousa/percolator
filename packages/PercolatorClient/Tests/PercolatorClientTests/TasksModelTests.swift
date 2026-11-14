@@ -1,5 +1,7 @@
 import Foundation
+import Observation
 import PercolatorProtocol
+import Synchronization
 import Testing
 @testable import PercolatorClient
 
@@ -234,6 +236,47 @@ import Testing
         await poll(model, key: "a#r", script)
         #expect(model.output.headOmitted)
         #expect(model.output.text.count == TasksModel.Output.maxCharacters)
+    }
+
+    /// The cap counts characters, not bytes: multi-byte text over the cap in bytes but under it in characters stays whole.
+    @Test(.timeLimit(.minutes(1)))
+    func theCapCountsCharactersNotBytes() async {
+        let under = String(repeating: "🙂", count: TasksModel.Output.maxCharacters - 10)
+        let over = String(repeating: "é", count: TasksModel.Output.maxCharacters + 10)
+        for (text, trimmed) in [(under, false), (over, true)] {
+            let script = Script(tasks: [Self.task("a", start: 1, status: .completed, end: 2)], answers: [Self.answer(text, next: 99, running: false)])
+            let model = TasksModel(sleep: { try await script.sleep($0) })
+            model.select("a#r")
+            await poll(model, key: "a#r", script)
+            #expect(model.output.headOmitted == trimmed)
+            #expect(model.output.text.count == (trimmed ? TasksModel.Output.maxCharacters : text.count))
+        }
+    }
+
+    /// #651: a poll that brings nothing new leaves `output` untouched (no redraw of the whole text every interval).
+    @Test(.timeLimit(.minutes(1)))
+    func aPollWithNothingNewLeavesTheOutputUntouched() async {
+        let script = Script(
+            tasks: [Self.task("a", start: 1)],
+            answers: [Self.answer("one\n", next: 4), Self.answer("", next: 4), Self.answer("", next: 4, running: false)]
+        )
+        let model = TasksModel(sleep: { try await script.sleep($0) })
+        let changed = ChangeFlag()
+        script.onSleep = { count in
+            if count == 1 { withObservationTracking({ _ = model.output }, onChange: { changed.set() }) }
+            if count == 2 { script.tasks[0].status = .completed; script.tasks[0].endedAt = Date(timeIntervalSince1970: 9) }
+        }
+        model.select("a#r")
+        await poll(model, key: "a#r", script)
+        #expect(script.offsets == [nil, 4, 4])
+        #expect(model.output.text == "one\n")
+        #expect(!changed.isSet)
+    }
+
+    final class ChangeFlag: Sendable {
+        private let flag = Mutex(false)
+        var isSet: Bool { flag.withLock { $0 } }
+        func set() { flag.withLock { $0 = true } }
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -122,6 +122,54 @@ import PercolatorProtocol
         try await moved.connect().close()
     }
 
+    /// A secret store recording, per account read, whether the read ran on the main thread.
+    private final class ThreadRecordingSecrets: SecretStore {
+        let inner = InMemorySecretStore()
+        private let reads = Mutex<[(account: String, onMain: Bool)]>([])
+        func readsOnMain(_ account: String) -> [Bool] { reads.withLock { $0.filter { $0.account == account }.map(\.onMain) } }
+        func get(_ account: String) throws -> Data? {
+            reads.withLock { $0.append((account, Thread.isMainThread)) }
+            return try inner.get(account)
+        }
+        func set(_ data: Data, for account: String) throws { try inner.set(data, for: account) }
+        func setIfAbsent(_ data: Data, for account: String) throws -> Bool { try inner.setIfAbsent(data, for: account) }
+        func delete(_ account: String) throws { try inner.delete(account) }
+    }
+
+    /// #651: every (re)connect reads the header secrets; the keychain read never runs on the main thread.
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func headerSecretsAreReadOffTheMainThread() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-connector-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = ThreadRecordingSecrets()
+        let registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
+        let host = try registry.add(name: "Studio", url: Self.url, headers: ["CF-Access-Client-Id": "abc"])
+        let daemon = FakeRemoteDaemon.welcoming()
+        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, dialer: daemon.dialer)
+        try await connector.connect().close()
+        try await connector.connect().close()
+        #expect(daemon.dials.map(\.headers) == [["CF-Access-Client-Id": "abc"], ["CF-Access-Client-Id": "abc"]])
+        #expect(secrets.readsOnMain("headers.\(host.id)") == [false, false])
+        #expect(!secrets.readsOnMain("device-key").contains(true))
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func readHeadersMatchesTheSynchronousRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-connector-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
+        let withHeaders = try registry.add(name: "A", url: Self.url, headers: ["k": "v"])
+        let without = try registry.add(name: "B", url: URL(string: "wss://b.example.com")!)
+        #expect(try await registry.readHeaders(for: withHeaders.id) == ["k": "v"])
+        #expect(try await registry.readHeaders(for: without.id).isEmpty)
+        await #expect(throws: HostRegistryError.unknownHost) { _ = try await registry.readHeaders(for: "h-ffffffff") }
+        try secrets.delete("headers.\(withHeaders.id)")
+        await #expect(throws: HostRegistryError.missingSecret) { _ = try await registry.readHeaders(for: withHeaders.id) }
+        try secrets.set(Data("nope".utf8), for: "headers.\(withHeaders.id)")
+        await #expect(throws: DecodingError.self) { _ = try await registry.readHeaders(for: withHeaders.id) }
+    }
+
     @MainActor @Test(.timeLimit(.minutes(1)))
     func aRemovedHostFailsWithoutDialling() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-connector-\(UUID().uuidString)")

@@ -67,6 +67,18 @@ public final class HostRegistry {
         return try JSONDecoder().decode([String: String].self, from: data)
     }
 
+    /// `headers(for:)` with the keychain read off the main actor (#651): the connector reads them on every (re)connect.
+    public func readHeaders(for id: String) async throws -> [String: String] {
+        guard let host = host(id) else { throw HostRegistryError.unknownHost }
+        guard host.hasHeaderSecrets else { return [:] }
+        return try await Self.readHeaders(secrets, account: Self.headersAccount(id))
+    }
+
+    @concurrent private nonisolated static func readHeaders(_ secrets: any SecretStore, account: String) async throws -> [String: String] {
+        guard let data = try secrets.get(account) else { throw HostRegistryError.missingSecret }
+        return try JSONDecoder().decode([String: String].self, from: data)
+    }
+
     // MARK: Changes
 
     @discardableResult

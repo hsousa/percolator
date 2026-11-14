@@ -76,6 +76,7 @@
 - `SlotNotificationPolicy.finished`: caller MUST reset its baseline to nil when `SlotQueue.isLive` goes false (disconnect is not "finished"). `SlotQueue.snapshot` is `.empty` whenever not live.
 
 ## Hosts
+- Keychain off main (#651): per-connect reads go through `HostRegistry.readHeaders` (`@concurrent`), never `headers(for:)` (sheet init only); `DeviceIdentity` is an actor. Writes stay on main (rolled back with the `hosts.json` save).
 - `hosts.json` + `SecretStore`; one `DaemonStore` per host (This Mac first; `local == nil` on iOS: remotes only, `.local` resolves to nil, `clientKind: .ios`). `DeviceIdentity` Noise key (`KeychainSecretStore`) NEVER replaced (unpairs every host).
 - iOS storage (#428): `HostStorage.appGroup` = App Group container + keychain access group (data-protection keychain, `ThisDeviceOnly`); missing container throws, never a fallback location. `DeviceIdentity(record:)` writes the key's public half there after storing it; record present (or unreadable) + key missing/different -> `keyMissing`/`keyMismatch`, never mints. `DeviceIdentityError` is permanent (host status `.deviceKeyUnusable`); only the person's `reset()` mints anew. Mac: no record, default keychain.
 - Connector pins host key on first use; changed key / denied pairing -> `.blocked` until `retrust`/`reconnect`. 1-4 routes (`urls`, `url` first for older readers); `lastGoodURL` first; a route with another key is skipped, `hostKeyMismatch` only if all failed and a typed route showed it.

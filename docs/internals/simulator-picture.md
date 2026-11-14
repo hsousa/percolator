@@ -16,4 +16,5 @@ How `PercolatorUI/Simulator/` draws a foldable. Read on demand; rules for every 
 
 - Copies each frame into 4 reused IOSurfaces (the surface picks its own stride, copy row by row).
 - Adaptive timer, not a free-running 60 Hz one (it beats against the writer).
+- Paused while hidden (#651): `SimulatorRingView.pauseWhileHidden` stops the renderer when its `RotatedLayerHostView` leaves its window or the window's `occlusionState` loses `.visible` (minimised, other Space, fully covered), `start()` on shown again (reopens the ring, last frame kept). Only changes are reported (`reportedShown`).
 - Throughput run (alone): `PERCOLATOR_PERF=1 scripts/test.sh PercolatorUI --filter RingRendererThroughput 2>&1 | grep 'fps ring'`.

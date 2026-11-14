@@ -231,7 +231,7 @@ public struct RemoteConnector: DaemonConnecting {
             },
             headers: { @MainActor [weak registry] in
                 guard let registry else { throw HostRegistryError.unknownHost }
-                return try registry.headers(for: id)
+                return try await registry.readHeaders(for: id)
             },
             deviceName: deviceName, clientKind: clientKind,
             handshakeTimeout: handshakeTimeout, responseTimeout: responseTimeout, pairingGrace: pairingGrace, pairingTimeout: pairingTimeout, routeStagger: routeStagger, clock: clock,

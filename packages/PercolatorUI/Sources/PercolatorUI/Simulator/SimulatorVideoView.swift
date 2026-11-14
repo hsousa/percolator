@@ -24,6 +24,40 @@ final class RotatedLayerHostView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// Called when the view becomes shown or hidden (`isShown`): only changes, the first report always (#651).
+    var onShownChange: ((Bool) -> Void)?
+    /// Last reported; nil before the first report.
+    private(set) var reportedShown: Bool?
+    private var occlusionObserver: (any NSObjectProtocol)?
+
+    /// In a window that is at least partly visible (not minimised, on another Space or fully covered).
+    static func isShown(inWindow: Bool, occlusion: NSWindow.OcclusionState) -> Bool {
+        inWindow && occlusion.contains(.visible)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        occlusionObserver = nil
+        if let window {
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.reportShown() } }
+        }
+        reportShown()
+    }
+
+    func reportShown() {
+        let shown = Self.isShown(inWindow: window != nil, occlusion: window?.occlusionState ?? [])
+        guard shown != reportedShown else { return }
+        reportedShown = shown
+        onShownChange?(shown)
+    }
+
+    isolated deinit {
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+    }
+
     override func layout() {
         super.layout()
         let turns = Self.quarterTurns(degrees)
@@ -149,7 +183,16 @@ public struct SimulatorRingView: NSViewRepresentable {
         context.coordinator.renderer = renderer
         _ = context.coordinator.take(ringName: ringName, generation: generation)
         renderer.start()
+        Self.pauseWhileHidden(renderer, in: view)
         return view
+    }
+
+    /// Hidden (no window, minimised, other Space, fully covered): the renderer's timer stops; shown again it resumes,
+    /// the last frame kept (#651).
+    static func pauseWhileHidden(_ renderer: RingRenderer, in view: RotatedLayerHostView) {
+        view.onShownChange = { [weak renderer] shown in
+            if shown { renderer?.start() } else { renderer?.stop() }
+        }
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
@@ -164,6 +207,7 @@ public struct SimulatorRingView: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        (nsView as? RotatedLayerHostView)?.onShownChange = nil  // a late "shown" must never restart a dismantled renderer
         coordinator.renderer?.stop()
         coordinator.renderer = nil
     }

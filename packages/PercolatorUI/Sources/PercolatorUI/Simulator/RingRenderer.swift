@@ -128,6 +128,9 @@ public final class RingRenderer: @unchecked Sendable {
         }
     }
 
+    /// Whether the timer runs (between `start` and `stop`; test seam).
+    var isRunning: Bool { lock.withLock { timer != nil } }
+
     /// Whether the timer is in the oversampling mode right now (test seam).
     var isOversampling: Bool { lock.withLock { activeUntil != nil } }
 

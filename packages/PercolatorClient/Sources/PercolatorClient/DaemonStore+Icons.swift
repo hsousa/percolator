@@ -76,6 +76,13 @@ extension DaemonStore {
     /// (`SettingsModel.IconImportError`, no request sent). If the import succeeds and the setting update fails, the error
     /// surfaces and the imported file stays in the repo (the daemon overwrites it on the next import).
     public func importIconImage(fileURL: URL, project: ProjectID, scope: SettingScopeAction) async throws {
+        let (ext, data) = try await Self.readIconFile(fileURL)
+        let path = try await importProjectIcon(project, data: data, ext: ext)
+        try await setIcon(.image(path), project: project, scope: scope)
+    }
+
+    /// The checked extension (lowercased) and bytes of an icon file; the stat and the read run off the main actor (#651).
+    @concurrent nonisolated static func readIconFile(_ fileURL: URL) async throws -> (ext: String, data: Data) {
         let ext = fileURL.pathExtension.lowercased()
         guard SettingsModel.iconImageExtensions.contains(ext) else { throw SettingsModel.IconImportError.unsupportedType }
         if let size = try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > SettingsModel.maxIconImageBytes {
@@ -83,7 +90,6 @@ extension DaemonStore {
         }
         let data = try Data(contentsOf: fileURL)
         guard data.count <= SettingsModel.maxIconImageBytes else { throw SettingsModel.IconImportError.tooLarge }
-        let path = try await importProjectIcon(project, data: data, ext: ext)
-        try await setIcon(.image(path), project: project, scope: scope)
+        return (ext, data)
     }
 }

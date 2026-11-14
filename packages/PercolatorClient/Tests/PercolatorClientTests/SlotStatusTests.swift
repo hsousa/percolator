@@ -93,6 +93,13 @@ import PercolatorProtocol
         #expect(Self.job("a:1", state: .running, worktree: "/").displayName == "snout")
     }
 
+    @Test func folderNameIsTheWorktreesLastComponentElseTheProject() {
+        #expect(Self.job("a:1", state: .running, worktree: "/w/snt-2").folderName == "snt-2")
+        #expect(Self.job("a:1", state: .running, worktree: "/w/snt-2/").folderName == "snt-2")
+        #expect(Self.job("a:1", state: .running, worktree: "/").folderName == "snout")
+        #expect(Self.job("a:1", state: .running, worktree: "").folderName == "snout")
+    }
+
     @Test func chipTextWithHourAges() throws {
         let running = SlotStatus.of(Self.mine, in: Self.snapshot([Self.job("xcode:1", state: .running, admittedAgo: 3900)]))
         #expect(running?.chipText(now: Self.now) == "Running build · 1h05m")

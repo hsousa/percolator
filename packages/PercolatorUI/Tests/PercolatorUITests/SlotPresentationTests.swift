@@ -86,27 +86,48 @@ import Testing
 
     // MARK: Rows
 
-    @Test func aRunningRowNamesItsWorktreeLabelWeightAndRunTime() {
-        let row = SlotJobPresentation(job: Self.job("xcode:1", state: .running, label: "test --ui", weight: 2, admittedAgo: 360), now: Self.now)
-        #expect(row.title == "snout/snt-1")
-        #expect(row.detail == "test --ui · ×2 · running 6m")
+    @Test func aRunningRowIsTitledBySessionWithTheProjectInItsDetail() {
+        let job = Self.job("xcode:1", state: .running, label: "test --ui", weight: 2, admittedAgo: 360)
+        let row = SlotJobPresentation(job: job, sessionName: "Fix the queue", now: Self.now)
+        #expect(row.title == "Fix the queue")
+        #expect(row.detail == "snout · test --ui · running 6m")
+        #expect(row.multiplier == "×2")
         #expect(row.isRunning)
         #expect(!row.canRunNext)
+        #expect(row.accessibilityLabel == "Fix the queue, snout · test --ui · running 6m, Xcode, ×2")
     }
 
-    @Test func aWaitingRowSaysItsPositionAndWaitTimeAndCanRunNextOnlyWithASession() {
-        let waiting = SlotJobPresentation(job: Self.job("xcode:2", state: .waiting, position: 3, enqueuedAgo: 120), now: Self.now)
-        #expect(waiting.detail == "3rd · build · ×1 · waiting 2m")
-        #expect(waiting.canRunNext)
-        let unmatched = SlotJobPresentation(job: Self.job("xcode:3", state: .waiting, position: 1, session: nil), now: Self.now)
+    @Test func aWaitingRowHasNoPositionAndCanRunNextOnlyWithASession() {
+        for position in [1, 2, 3] {
+            let job = Self.job("xcode:2", state: .waiting, position: position, enqueuedAgo: 120)
+            let waiting = SlotJobPresentation(job: job, sessionName: "snt-1", now: Self.now)
+            #expect(waiting.detail == "snout · build · waiting 2m")
+            #expect(waiting.canRunNext)
+        }
+        let unmatched = SlotJobPresentation(job: Self.job("xcode:3", state: .waiting, position: 1, session: nil), sessionName: nil, now: Self.now)
         #expect(!unmatched.canRunNext)
     }
 
-    @Test func theHeadWaitingRowSaysItRunsNext() {
-        let head = SlotJobPresentation(job: Self.job("xcode:2", state: .waiting, position: 1, enqueuedAgo: 120), now: Self.now)
-        #expect(head.detail == "next · build · ×1 · waiting 2m")
-        let second = SlotJobPresentation(job: Self.job("xcode:3", state: .waiting, position: 2, enqueuedAgo: 120), now: Self.now)
-        #expect(second.detail == "2nd · build · ×1 · waiting 2m")
+    @Test func aWeightOfOneHasNoMultiplier() {
+        let row = SlotJobPresentation(job: Self.job("xcode:1", state: .running, admittedAgo: 5), sessionName: "s", now: Self.now)
+        #expect(row.multiplier == nil)
+        #expect(!row.detail.contains("×"))
+        #expect(row.accessibilityLabel == "s, snout · build · running <1m, Xcode")
+    }
+
+    @Test func withoutASessionNameTheTitleIsTheFolderElseTheProject() {
+        let cli = SlotJobPresentation(job: Self.job("xcode:1", state: .running, session: nil), sessionName: nil, now: Self.now)
+        #expect(cli.title == "snt-1")
+        // A session the store doesn't know (removed, another host's) and a blank name fall back the same way.
+        let unknown = SlotJobPresentation(job: Self.job("xcode:2", state: .waiting), sessionName: nil, now: Self.now)
+        #expect(unknown.title == "snt-1")
+        let blank = SlotJobPresentation(job: Self.job("xcode:2", state: .waiting), sessionName: "  ", now: Self.now)
+        #expect(blank.title == "snt-1")
+        let root = SlotJobPresentation(job: Self.job("xcode:3", state: .running, worktree: "/", session: nil), sessionName: nil, now: Self.now)
+        #expect(root.title == "snout")
+        // The stop confirmation names the job the same way.
+        #expect(SlotJobPresentation.title(Self.job("xcode:1", state: .running), sessionName: "Fix it") == "Fix it")
+        #expect(SlotJobPresentation.title(Self.job("xcode:1", state: .running), sessionName: nil) == "snt-1")
     }
 
     @Test func aPoolMeterSaysHowMuchOfItsBudgetIsInUse() {
@@ -148,10 +169,10 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct SlotPoolTagTests {
     @Test func jobsAreTaggedWithTheirPoolsDisplayName() {
         let now = SlotPresentationTests.now
-        let row = SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), now: now)
+        let row = SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), sessionName: nil, now: now)
         #expect(row.accessibilityLabel == "\(row.title), \(row.detail), VMs")
-        #expect(SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), now: now).poolTag == "VMs")
-        #expect(SlotJobPresentation(job: SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 5), now: now).poolTag == "Xcode")
+        #expect(SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), sessionName: nil, now: now).poolTag == "VMs")
+        #expect(SlotJobPresentation(job: SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 5), sessionName: nil, now: now).poolTag == "Xcode")
     }
 
     @Test func aPoolMeterShowsTheDisplayNameButKeepsTheRawTitle() {

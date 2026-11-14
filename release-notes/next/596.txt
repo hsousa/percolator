@@ -1,0 +1,1 @@
+IMPROVED mac: Build queue rows are titled by their session, show Cancel and Run Next on hover, mark multi-slot jobs with a ×N chip and no longer number waiting jobs. (#596)

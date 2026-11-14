@@ -55,10 +55,13 @@ struct FooterBuildQueue: View {
     private let topSpacing: CGFloat
     /// Opens Settings > Build queue (the card's "Slot settings…" link).
     private let onOpenSettings: (() -> Void)?
+    /// Names each job's session (the row title).
+    private let store: DaemonStore
 
-    init(slots: SlotQueue, scene: SceneModel, topSpacing: CGFloat = 0, onOpenSettings: (() -> Void)? = nil) {
+    init(slots: SlotQueue, store: DaemonStore, scene: SceneModel, topSpacing: CGFloat = 0, onOpenSettings: (() -> Void)? = nil) {
         self.topSpacing = topSpacing
         self.onOpenSettings = onOpenSettings
+        self.store = store
         _model = State(initialValue: FooterQueueModel(slots: slots, scene: scene))
     }
 
@@ -67,6 +70,7 @@ struct FooterBuildQueue: View {
         VStack(spacing: 0) {
             BuildQueueCard(
                 snapshot: model.slots.snapshot,
+                sessionName: { [store] in store.session($0)?.name },
                 onRunNext: { job in Task { await model.runNext(job) } },
                 onCancel: { job in Task { await model.requestCancel(job) } },
                 onOpenSettings: onOpenSettings
@@ -79,7 +83,9 @@ struct FooterBuildQueue: View {
             Button("Cancel", role: .cancel) {}
                 .accessibilityIdentifier("slots-stop-cancel")
         } message: { job in
-            Text("\(job.displayName) · \(job.shortLabel). Its build or test run is stopped.")
+            // Named as its row is (#596).
+            let name = SlotJobPresentation.title(job, sessionName: job.sessionID.flatMap { store.session($0)?.name })
+            Text("\(name) · \(job.shortLabel). Its build or test run is stopped.")
         }
         .onChange(of: model.slots.snapshot.revision) { reconcile() }
         .onChange(of: model.slots.isLive) { reconcile() }

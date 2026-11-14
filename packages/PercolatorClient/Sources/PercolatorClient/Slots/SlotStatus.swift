@@ -4,8 +4,15 @@ import PercolatorProtocol
 extension SlotJob {
     /// `project/<last path component of the worktree>`; the project alone when the worktree path has no component.
     public var displayName: String {
+        hasFolder ? "\(project)/\(folderName)" : project
+    }
+
+    /// The worktree's last path component; the project when the path has none (`/`, empty).
+    public var folderName: String { hasFolder ? (worktree as NSString).lastPathComponent : project }
+
+    private var hasFolder: Bool {
         let name = (worktree as NSString).lastPathComponent
-        return name.isEmpty || name == "/" ? project : "\(project)/\(name)"
+        return !name.isEmpty && name != "/"
     }
 
     /// The label, else the command, shortened for a chip.

@@ -48,16 +48,30 @@ final class SlotQueueUITests: PercolatorUITestCase {
         let queue = element("footer-queue")
         XCTAssertTrue(queue.waitForExistence(timeout: 10))
         expandQueue(queue)
-        XCTAssertTrue(element("slots-row-\(running.id)").waitForExistence(timeout: 5))
-        XCTAssertTrue(element("slots-row-\(waiting.id)").exists)
+        let runningRow = element("slots-row-\(running.id)")
+        let waitingRow = element("slots-row-\(waiting.id)")
+        XCTAssertTrue(runningRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitingRow.exists)
+        // Rows are titled by their session; the project moves to the detail, the position is gone (#596).
+        XCTAssertTrue(runningRow.label.hasPrefix("other, demo · test --ui · running"), "running row label: \(runningRow.label)")
+        XCTAssertTrue(waitingRow.label.hasPrefix("feature, demo · build · waiting"), "waiting row label: \(waitingRow.label)")
         let pool = element("slots-pool-xcode")
         XCTAssertTrue(pool.exists)
         XCTAssertTrue(pool.label.contains("Xcode") && pool.label.contains(" of "), "pool meter label: \(pool.label)")
-        // A running job has no Run next.
+        // Row actions show only on hover (hidden ones leave the accessibility tree; the row's named actions cover
+        // VoiceOver). The pointer is on the card header now.
+        XCTAssertFalse(element("slots-run-next-\(waiting.id)").exists, "Run Next shows without hover")
+        XCTAssertFalse(element("slots-cancel-\(waiting.id)").exists, "Cancel shows without hover")
+        // A hovered running job shows Cancel but no Run next.
+        runningRow.hover()
+        XCTAssertTrue(element("slots-cancel-\(running.id)").waitForExistence(timeout: 5), "hover didn't reveal Cancel")
         XCTAssertFalse(element("slots-run-next-\(running.id)").exists)
 
         // Run next: the daemon writes the pool's priority for the session's worktree.
-        element("slots-run-next-\(waiting.id)").click()
+        waitingRow.hover()
+        let runNext = element("slots-run-next-\(waiting.id)")
+        XCTAssertTrue(runNext.waitForExistence(timeout: 5), "hover didn't reveal Run Next")
+        runNext.click()
         let worktreeName = (featurePath as NSString).lastPathComponent
         _ = try await daemon.poll("the priority file", timeout: .seconds(10)) {
             self.daemon.slotPriority().flatMap { $0.contains(worktreeName) ? $0 : nil }
@@ -65,11 +79,17 @@ final class SlotQueueUITests: PercolatorUITestCase {
 
         // Cancelling a running job asks first; cancelling the question keeps it, confirming stops its owner, and the
         // job leaves the queue.
+        runningRow.hover()
+        XCTAssertTrue(element("slots-cancel-\(running.id)").waitForExistence(timeout: 5))
         element("slots-cancel-\(running.id)").click()
         XCTAssertTrue(element("slots-stop-confirm").waitForExistence(timeout: 5), "stopping a running job didn't ask first")
         element("slots-stop-cancel").click()
         waitUntilGone("slots-stop-confirm", timeout: 5)
         XCTAssertTrue(element("slots-row-\(running.id)").exists, "declining the stop removed the job")
+        // A clicked action drops the hover: move off the row and back to reveal it again.
+        queue.hover()
+        runningRow.hover()
+        XCTAssertTrue(element("slots-cancel-\(running.id)").waitForExistence(timeout: 5))
         element("slots-cancel-\(running.id)").click()
         let confirm = element("slots-stop-confirm")
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "stopping a running job didn't ask first")

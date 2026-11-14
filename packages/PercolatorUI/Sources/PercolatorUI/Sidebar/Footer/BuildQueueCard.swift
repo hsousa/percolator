@@ -6,18 +6,20 @@ import SwiftUI
 /// place to the `SlotQueueList`. Draws nothing while the daemon reports no pools.
 public struct BuildQueueCard: View {
     private let snapshot: SlotSnapshot
+    private let sessionName: (SessionID) -> String?
     private let onRunNext: (SlotJob) -> Void
     private let onCancel: (SlotJob) -> Void
     private let onOpenSettings: (() -> Void)?
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// `onOpenSettings` adds a "Slot settings…" link under the expanded list.
+    /// `onOpenSettings` adds a "Slot settings…" link under the expanded list; `sessionName` titles the rows.
     public init(
-        snapshot: SlotSnapshot, onRunNext: @escaping (SlotJob) -> Void, onCancel: @escaping (SlotJob) -> Void,
+        snapshot: SlotSnapshot, sessionName: @escaping (SessionID) -> String?, onRunNext: @escaping (SlotJob) -> Void, onCancel: @escaping (SlotJob) -> Void,
         onOpenSettings: (() -> Void)? = nil
     ) {
         self.snapshot = snapshot
+        self.sessionName = sessionName
         self.onRunNext = onRunNext
         self.onCancel = onCancel
         self.onOpenSettings = onOpenSettings
@@ -56,7 +58,7 @@ public struct BuildQueueCard: View {
                 .accessibilityValue(Text(expanded ? "Expanded" : "Collapsed", bundle: #bundle))
                 .accessibilityIdentifier("footer-queue")
                 if expanded {
-                    SlotQueueList(snapshot: snapshot, onRunNext: onRunNext, onCancel: onCancel)
+                    SlotQueueList(snapshot: snapshot, sessionName: sessionName, onRunNext: onRunNext, onCancel: onCancel)
                         .transition(.opacity)
                     if let onOpenSettings {
                         Button(action: onOpenSettings) {

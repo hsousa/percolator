@@ -46,35 +46,44 @@ public struct SlotQueueSummary: Equatable, Sendable {
 /// One job's row in the queue list. Pure.
 public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
     public let id: String
-    /// `project/worktree`.
+    /// The session's name; without one (a CLI run in a checkout, a session this client doesn't know) the worktree's
+    /// folder name, else the project.
     public let title: String
-    /// Running: `test --ui · ×2 · running 6m`; waiting: `3rd · build · ×1 · waiting 2m` (the head: `next · …`).
+    /// `project · label · running 6m` / `project · label · waiting 2m`. No position: the list's order shows it.
     public let detail: String
+    /// `×N` beside the pool chip, only when the job takes more than one slot.
+    public let multiplier: String?
     public let isRunning: Bool
     /// The job's pool for people: "VMs", "Xcode".
     public let poolTag: String
     /// Run next applies to a waiting job whose worktree maps to a session.
     public let canRunNext: Bool
-    /// `<title>, <detail>, <pool>`.
-    public var accessibilityLabel: String { "\(title), \(detail), \(poolTag)" }
+    /// `<title>, <detail>, <pool>[, ×N]`.
+    public var accessibilityLabel: String {
+        [title, detail, poolTag, multiplier].compactMap(\.self).joined(separator: ", ")
+    }
 
-    public init(job: SlotJob, now: Date) {
+    /// `sessionName`: the name of `job.sessionID`'s session, nil when there is none or it is unknown.
+    public init(job: SlotJob, sessionName: String?, now: Date) {
         id = job.id
-        title = job.displayName
+        title = Self.title(job, sessionName: sessionName)
         isRunning = job.state == .running
         poolTag = SlotPoolPresentation.displayName(forPool: job.pool)
         canRunNext = job.state == .waiting && job.sessionID != nil
-        let weight = "×\(job.weight)"
+        multiplier = job.weight > 1 ? "×\(job.weight)" : nil
         if isRunning {
             let age = SlotStatus.age(now.timeIntervalSince(job.admittedAt ?? job.enqueuedAt))
-            detail = String(localized: "\(job.shortLabel) · \(weight) · running \(age)", bundle: #bundle)
+            detail = String(localized: "\(job.project) · \(job.shortLabel) · running \(age)", bundle: #bundle)
         } else {
             let age = SlotStatus.age(now.timeIntervalSince(job.enqueuedAt))
-            // The head reads "next" so Run Next shows at once that it worked (#592).
-            let place = job.position ?? 1
-            let position = place == 1 ? String(localized: "next", bundle: #bundle) : SlotStatus.ordinal(place)
-            detail = String(localized: "\(position) · \(job.shortLabel) · \(weight) · waiting \(age)", bundle: #bundle)
+            detail = String(localized: "\(job.project) · \(job.shortLabel) · waiting \(age)", bundle: #bundle)
         }
+    }
+
+    /// What names a job to people (its row, the stop confirmation): the session's name, else the folder's.
+    public static func title(_ job: SlotJob, sessionName: String?) -> String {
+        let name = sessionName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? job.folderName : name
     }
 }
 

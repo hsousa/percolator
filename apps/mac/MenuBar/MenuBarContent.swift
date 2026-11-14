@@ -92,6 +92,7 @@ struct MenuBarContent: View {
                 ScrollView {
                     SlotQueueList(
                         snapshot: model.slots.snapshot,
+                        sessionName: { model.store.session($0)?.name },
                         onRunNext: { job in Task { await model.runNext(job) } },
                         onCancel: nil
                     )

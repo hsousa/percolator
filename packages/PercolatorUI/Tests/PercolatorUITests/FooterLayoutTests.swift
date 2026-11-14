@@ -76,17 +76,44 @@ import Testing
     @Test func buildQueueCardWithoutPoolsDrawsNothing() {
         let empty = SlotSnapshot(revision: 1, pools: [], jobs: [])
         #expect(!BuildQueueCard.isVisible(empty))
-        let view = BuildQueueCard(snapshot: empty, onRunNext: { _ in }, onCancel: { _ in })
+        let view = BuildQueueCard(snapshot: empty, sessionName: { _ in nil }, onRunNext: { _ in }, onCancel: { _ in })
         let size = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 260, height: 400))
         #expect(size.height == 0, "empty card is \(size)")
         let full = BuildQueueCard(snapshot: SlotSnapshot(revision: 1, pools: [SlotPool(name: "xcode", budget: 4, used: 1)], jobs: []),
-                                  onRunNext: { _ in }, onCancel: { _ in })
+                                  sessionName: { _ in nil }, onRunNext: { _ in }, onCancel: { _ in })
         #expect(NSHostingController(rootView: full).sizeThatFits(in: CGSize(width: 260, height: 400)).height > 0)
+    }
+
+    /// Queue rows draw for running and waiting jobs, with and without Cancel (the menu bar has none), and name only the
+    /// jobs that have a session.
+    @Test func queueRowsAskForSessionNamesAndDrawWithOrWithoutCancel() {
+        let pools = [SlotPool(name: "xcode", budget: 4, used: 2)]
+        let mine = SlotPresentationTests.mine
+        let jobs = [
+            SlotPresentationTests.job("xcode:1", state: .running, weight: 2, admittedAgo: 60),
+            SlotPresentationTests.job("xcode:2", state: .waiting, position: 1),
+            SlotPresentationTests.job("xcode:3", state: .waiting, position: 2, session: nil),
+        ]
+        func height(_ jobs: [SlotJob], cancel: Bool) -> (CGFloat, [SessionID]) {
+            var asked: [SessionID] = []
+            let list = SlotQueueList(
+                snapshot: SlotSnapshot(revision: 1, pools: pools, jobs: jobs),
+                sessionName: { asked.append($0); return "snt-1" }, onRunNext: { _ in }, onCancel: cancel ? { _ in } : nil)
+            let size = NSHostingController(rootView: list).sizeThatFits(in: CGSize(width: 260, height: 800))
+            return (size.height, asked)
+        }
+        let (empty, none) = height([], cancel: true)
+        #expect(none.isEmpty)
+        for cancel in [true, false] {
+            let (full, asked) = height(jobs, cancel: cancel)
+            #expect(full > empty + 60, "three rows add \(full - empty) pt (cancel \(cancel))")
+            #expect(Set(asked) == [mine])
+        }
     }
 
     @Test func poolMetersShareBarXAndWidthAcrossPools() throws {
         let pools = [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "xcode", budget: 12, used: 10)]
-        let f = try frames(SlotQueueList(snapshot: SlotSnapshot(revision: 1, pools: pools, jobs: []), onRunNext: nil, onCancel: nil),
+        let f = try frames(SlotQueueList(snapshot: SlotSnapshot(revision: 1, pools: pools, jobs: []), sessionName: { _ in nil }, onRunNext: nil, onCancel: nil),
                            width: 300)
         func slot(_ pool: String, _ part: FooterLayoutPart) throws -> CGRect {
             try #require(f[FooterLayoutSlot(row: "slots-pool-\(pool)", part: part)], "\(pool) \(part)")

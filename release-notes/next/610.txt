@@ -1,0 +1,1 @@
+INTERNAL: A coverage-instrumented PercolatorCore run no longer fails seven tests on time or races, and runs in about half the time: turn-log appends stop re-decoding the whole log, cancelled commands return only once their child is reaped, and heavy image fixtures shrank. (#610)

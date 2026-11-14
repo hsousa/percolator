@@ -454,13 +454,19 @@ final class FactoryCalls: @unchecked Sendable {
         #expect(await service.isAttached("A1") == false)
     }
 
-    /// An opaque 2000x2000 PNG of incompressible noise: ~12 MB, over the 8 MiB inline cap, under simctl's 16 MiB output cap.
-    static func noisyPNG(side: Int = 2000) throws -> Data {
+    /// An opaque 1700x1700 PNG of incompressible noise: ~8.7 MB, just over the 8 MiB inline cap (as small as that allows:
+    /// building it and the daemon's re-encode are the ImageIO work that timed out a coverage run, #610), under simctl's
+    /// 16 MiB output cap.
+    static func noisyPNG(side: Int = 1700) throws -> Data {
+        // Two opaque pixels per step through a raw buffer, not one checked, instrumented step per byte (#610).
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        for i in pixels.indices {
-            state ^= state << 13; state ^= state >> 7; state ^= state << 17
-            pixels[i] = i % 4 == 3 ? 255 : UInt8(truncatingIfNeeded: state)
+        pixels.withUnsafeMutableBytes { raw in
+            let words = raw.bindMemory(to: UInt64.self)
+            for i in 0 ..< words.count {
+                state ^= state << 13; state ^= state >> 7; state ^= state << 17
+                words[i] = state | 0xFF00_0000_FF00_0000
+            }
         }
         let image = try #require(pixels.withUnsafeMutableBytes { raw in
             CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
@@ -484,7 +490,7 @@ final class FactoryCalls: @unchecked Sendable {
         }
     }()
 
-    /// The 2000x2000 noise PNG. Callers suspend while it is built; a caller's cancellation (its time limit) ends only its
+    /// The noise PNG. Callers suspend while it is built; a caller's cancellation (its time limit) ends only its
     /// own wait, never the shared build.
     static func noisy() async throws -> Data {
         guard let result = await untilCancelled({ await noisyFixture.result }) else { throw CancellationError() }

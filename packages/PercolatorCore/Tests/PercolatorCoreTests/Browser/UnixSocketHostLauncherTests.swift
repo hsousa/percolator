@@ -989,7 +989,9 @@ struct UnixSocketHostLauncherTests {
         try await Self.withHost(try Rig()) { host in
             let connection = host.connection
             let holder = Task { try await connection.write(Self.stuckLine) }
-            try await Task.sleep(for: .milliseconds(100))
+            // The holder must have the line before the second writer starts: a fixed sleep let that writer win the
+            // gate under load, so it wrote instead of queueing (#610).
+            #expect(await Self.eventually { connection.isWriting })
             let queued = Task { try await connection.write(Data("queued\n".utf8)) }
             #expect(await Self.eventually { connection.queuedWriters == 1 })
             queued.cancel()

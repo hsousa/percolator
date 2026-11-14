@@ -146,8 +146,10 @@ struct TurnLog: Sendable {
     }
 
     /// Rewrites the file with the newest `maxEntries` valid lines once it holds more than `trimThreshold` (atomic: a crash leaves the old file). Call under `lock`.
+    /// Decodes only once the file has more newlines than `trimThreshold` (valid lines ≤ newlines): decoding on every
+    /// append made filling a log quadratic (#610).
     private func trimIfNeeded(_ url: URL) throws {
-        guard let data = Self.readTail(url) else { return }
+        guard let data = Self.readTail(url), Self.newlineCount(data) > Self.trimThreshold else { return }
         let lines = Self.decode(data).map(\.line)
         guard lines.count > Self.trimThreshold else { return }
         var kept = Data()
@@ -156,6 +158,20 @@ struct TurnLog: Sendable {
             kept.append(0x0A)
         }
         try kept.write(to: url, options: .atomic)
+    }
+
+    /// `memchr` per line, not a Swift loop per byte (runs on every append, debug and coverage builds included).
+    static func newlineCount(_ data: Data) -> Int {
+        data.withUnsafeBytes { bytes in
+            guard var cursor = bytes.baseAddress else { return 0 }
+            let end = cursor + bytes.count
+            var count = 0
+            while cursor < end, let hit = memchr(cursor, 0x0A, end - cursor) {
+                count += 1
+                cursor = UnsafeRawPointer(hit) + 1
+            }
+            return count
+        }
     }
 
     /// The whole file, or its last `maxReadBytes` without the (possibly cut) first line. nil when it can't be read.

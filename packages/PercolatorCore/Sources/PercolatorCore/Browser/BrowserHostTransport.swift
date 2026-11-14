@@ -682,9 +682,11 @@ final class UnixSocketHostConnection: BrowserHostConnection {
         buffer.cancel()
     }
 
-    /// Test seams: bytes read and not yet taken from `incoming`; writers waiting behind the current one.
+    /// Test seams: bytes read and not yet taken from `incoming`; writers waiting behind the current one; whether a writer
+    /// holds the line.
     var bufferedBytes: Int { buffer.bufferedBytes }
     var queuedWriters: Int { gate.waiterCount }
+    var isWriting: Bool { gate.isHeld }
     /// Test seam: callers parked on the host's exit (the watcher; media connections add none).
     var waiterCountForTesting: Int { process.group.waiterCount }
 
@@ -905,6 +907,7 @@ final class LineGate: Sendable {
     private let state = Mutex(State())
 
     var waiterCount: Int { state.withLock { $0.waiters.count } }
+    var isHeld: Bool { state.withLock { $0.held } }
 
     func acquire() async throws {
         let ticket = state.withLock { state -> UInt64 in

@@ -166,8 +166,14 @@ import PercolatorProtocol
         let temp = try TempDir()
         defer { temp.remove() }
         let url = temp.url.appending(path: "n.png")
-        try ImageNormalizerTests.write(ImageNormalizerTests.image(width: 1000, height: 1000, alpha: false, noise: true), as: .png, to: url)
-        let prepared = await ClaudeProvider().prepareAttachments((1...20).map { Self.image($0, nil, path: url.path) })
+        // 10 × 850 px noise, not 20 × 1000 px: the ImageIO work (5.6 s alone, instrumented) ran out the time limit in a
+        // whole coverage run; now ~1 s (#610). Still over the turn's total if nothing were scaled down:
+        try ImageNormalizerTests.write(ImageNormalizerTests.image(width: 850, height: 850, alpha: false, noise: true), as: .png, to: url)
+        let count = 10
+        let fileSize = try #require(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        #expect((fileSize + 2) / 3 * 4 * count > 24_000_000)
+        let prepared = await ClaudeProvider().prepareAttachments((1...count).map { Self.image($0, nil, path: url.path) })
+        #expect(prepared.count == count)
         var total = 0
         for attachment in prepared {
             guard case .inline(_, let data)? = attachment.image else { Issue.record("not inlined"); return }

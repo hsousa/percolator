@@ -163,6 +163,34 @@ import Testing
         #expect(entries.last?.result.text == "t600")
     }
 
+    /// The trim's newline gate (#610) counts corrupt lines too: past `trimThreshold` newlines the decode still decides.
+    @Test func corruptLinesPastTheThresholdDoNotTrimValidOnes() throws {
+        let (log, root) = makeLog()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try #require(log.url(for: agent()))
+        for index in 0 ..< 550 {
+            try log.append(result("t\(index)"), at: Date(timeIntervalSince1970: 1_800_000_000 + Double(index)), for: agent())
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(String(repeating: "garbage\n", count: 100).utf8))
+        try handle.close()
+        try log.append(result("t550"), at: Date(timeIntervalSince1970: 1_800_000_550), for: agent())
+        // 651 newlines, 551 valid lines: no trim, every valid line and the garbage stay.
+        #expect(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").count == 651)
+        let entries = log.read(agent())
+        #expect(entries.count == 500)
+        #expect(entries.last?.result.text == "t550")
+    }
+
+    @Test func newlineCountCountsEveryNewline() {
+        #expect(TurnLog.newlineCount(Data()) == 0)
+        #expect(TurnLog.newlineCount(Data("no newline".utf8)) == 0)
+        #expect(TurnLog.newlineCount(Data("\n".utf8)) == 1)
+        #expect(TurnLog.newlineCount(Data("a\n\nb\nc".utf8)) == 3)
+        #expect(TurnLog.newlineCount(Data(repeating: 0x0A, count: 4096)) == 4096)
+    }
+
     @Test func aFileOverEightMiBStillReadsTheNewestRecords() throws {
         let (log, root) = makeLog()
         defer { try? FileManager.default.removeItem(at: root) }

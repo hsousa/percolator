@@ -184,16 +184,23 @@ public struct ProcessRunner: CommandRunning {
 
         // Cancelling the caller kills the command rather than waiting it out; the kill runs in a task of its own because
         // the cancelled one can no longer sleep through the grace period. It ends by itself once the command is gone.
-        let (out, err) = try await withTaskCancellationHandler {
+        // The exit wait is inside the handler (a cancel after the pipes closed still kills) and runs in an uncancelled
+        // task: iterating `exits` in the cancelled caller ends at once, returning before the child is reaped (#610).
+        // Bounded: a cancel or the deadline SIGKILLs the group after `killGrace`.
+        let (out, err, status) = try await withTaskCancellationHandler {
             async let stdout = Self.drain(outPipe.fileHandleForReading, limit: outputLimit)
             async let stderr = Self.drain(errPipe.fileHandleForReading, limit: errorLimit)
-            return try await (stdout, stderr)
+            let (out, err) = try await (stdout, stderr)
+            flags.state.withLock { $0.drained = true }
+            let status = await Task {
+                var status: Int32 = -1
+                for await code in exits { status = code }
+                return status
+            }.value
+            return (out, err, status)
         } onCancel: {
             Task { await terminate(timedOut: false) }
         }
-        flags.state.withLock { $0.drained = true }
-        var status: Int32 = -1
-        for await code in exits { status = code }
         if let timeout, flags.state.withLock({ $0.timedOut }) { throw CommandTimedOut(timeout: timeout) }
         if flags.state.withLock({ $0.cancelled }) { throw CancellationError() }
         return Captured(

@@ -612,8 +612,9 @@ final class ReportGate: Sendable {
         let log = OrderedLog()
         let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), now: { Self.stamp }, report: log.reporter)
         let pidFile = temp.url.appending(path: "pid")
-        // Ignores SIGTERM, so a retirement lasts until its SIGKILL (`ManagedProcess.terminate`'s grace).
-        let script = #"trap '' TERM; echo $$ > "$PID_FILE"; echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; while :; do sleep 0.1; done"#
+        // Ignores SIGTERM, so a retirement lasts until its SIGKILL (`ManagedProcess.terminate`'s grace). Answers only once
+        // prompted: a result printed at spawn could be reported before `.turnStarted` under load (#610).
+        let script = #"trap '' TERM; echo $$ > "$PID_FILE"; while read -r line; do case "$line" in *'"type":"user"'*) break ;; esac; done; echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; while :; do sleep 0.1; done"#
         let launch: AgentRunner.Launcher = {
             ProcessConfiguration(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin", "PID_FILE": pidFile.path], currentDirectory: temp.url)
         }

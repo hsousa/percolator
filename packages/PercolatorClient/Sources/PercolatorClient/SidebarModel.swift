@@ -240,6 +240,41 @@ public struct SidebarModel: Equatable, Sendable {
 }
 
 extension SidebarModel {
+    /// One card of the iOS sessions list (#621): a group's header with its shown members (none while collapsed), or a
+    /// top-level project on its own.
+    public enum Card: Identifiable, Equatable, Sendable {
+        case group(GroupHeader, members: [ProjectSection])
+        case project(ProjectSection)
+
+        public var id: Item.ItemID {
+            switch self {
+            case .group(let header, _): .group(header.id)
+            case .project(let section): .project(section.id)
+            }
+        }
+    }
+
+    /// `items` (or a search's narrowing of them) folded into cards: each group header takes the projects that follow it
+    /// in its group.
+    public static func cards(_ items: [Item]) -> [Card] {
+        var cards: [Card] = []
+        for item in items {
+            switch item {
+            case .group(let header):
+                cards.append(.group(header, members: []))
+            case .project(let section):
+                if let groupID = section.group?.id, case .group(let header, let members)? = cards.last, header.id == groupID {
+                    cards[cards.count - 1] = .group(header, members: members + [section])
+                } else {
+                    cards.append(.project(section))
+                }
+            }
+        }
+        return cards
+    }
+}
+
+extension SidebarModel {
     /// `items` narrowed to `query` (the iOS sessions list's search, #434), case- and diacritic-insensitive; a blank query
     /// keeps everything. A project whose name matches keeps all its rows; otherwise it keeps the rows whose name or
     /// `branch` matches, and stays (with its home) while one does or its home does. A group stays while a member does, or

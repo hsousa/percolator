@@ -50,6 +50,14 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.started == [FixtureSpec(project: "app", sessions: ["main", "feature"])])
     }
 
+    @Test func aGroupIsDecoded() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"project":"loose","group":{"name":"Work","projects":["alpha","beta"]}}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        #expect(await fixtures.started == [FixtureSpec(project: "loose", group: .init(name: "Work", projects: ["alpha", "beta"]))])
+    }
+
     @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)
@@ -62,6 +70,9 @@ private struct Boom: Error, CustomStringConvertible {
         #"{"project":"../etc"}"#, #"{"project":""}"#, #"{"sessions":[]}"#, #"{"sessions":["a","a"]}"#,
         #"{"sessions":["a b"]}"#, #"{"sessions":["-x"]}"#, #"{"project":7}"#, "not json",
         #"{"sessions":["a","b","c","d","e","f","g","h","i"]}"#,
+        #"{"group":{"name":"W","projects":[]}}"#, #"{"group":{"name":"","projects":["a"]}}"#,
+        #"{"group":{"name":"W","projects":["a","a"]}}"#, #"{"group":{"name":"W","projects":["demo"]}}"#,
+        #"{"group":{"name":"W","projects":["../x"]}}"#, #"{"group":{"name":"W","projects":["a","b","c","d","e"]}}"#,
     ])
     func badSpecsAreRefusedWithoutStarting(body: String) async {
         let fixtures = FakeFixtures()

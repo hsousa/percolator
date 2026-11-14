@@ -2,26 +2,42 @@ import Foundation
 
 /// What a test asks the harness for (`POST /daemons` body): a project of that name with these sessions. `sessions[0]`
 /// is the project's home session (`project.add` makes it, named after the project); every later name is a new worktree
-/// session. Missing keys take the defaults.
+/// session. `group` (#621): more projects (each with only its home) in one sidebar group, listed before `project`, which
+/// stays top-level. Missing keys take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {
     public static let maxSessions = 8
+    public static let maxGroupProjects = 4
+
+    public struct Group: Codable, Equatable, Sendable {
+        public var name: String
+        public var projects: [String]
+
+        public init(name: String, projects: [String]) {
+            self.name = name
+            self.projects = projects
+        }
+    }
 
     public var project: String
     public var sessions: [String]
+    public var group: Group?
 
-    public init(project: String = "demo", sessions: [String] = ["main"]) {
+    public init(project: String = "demo", sessions: [String] = ["main"], group: Group? = nil) {
         self.project = project
         self.sessions = sessions
+        self.group = group
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         project = try container.decodeIfPresent(String.self, forKey: .project) ?? "demo"
         sessions = try container.decodeIfPresent([String].self, forKey: .sessions) ?? ["main"]
+        group = try container.decodeIfPresent(Group.self, forKey: .group)
     }
 
     /// Why the spec can't be built, nil when it can: names become directory and branch names, so only `[A-Za-z0-9._-]`,
-    /// 1-64 characters, not starting with `.` or `-`; 1...`maxSessions` sessions, no duplicates.
+    /// 1-64 characters, not starting with `.` or `-`; 1...`maxSessions` sessions, no duplicates; a group's
+    /// 1...`maxGroupProjects` projects likewise, none named as `project`.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -29,6 +45,19 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             if let reason = Self.nameProblem(name) { return "session \"\(name)\": \(reason)" }
         }
         guard Set(sessions).count == sessions.count else { return "sessions: duplicate names" }
+        if let group { return groupProblem(group) }
+        return nil
+    }
+
+    private func groupProblem(_ group: Group) -> String? {
+        if let reason = Self.nameProblem(group.name) { return "group: \(reason)" }
+        guard (1...Self.maxGroupProjects).contains(group.projects.count) else {
+            return "group projects: 1...\(Self.maxGroupProjects) names"
+        }
+        for name in group.projects {
+            if let reason = Self.nameProblem(name) { return "group project \"\(name)\": \(reason)" }
+        }
+        guard Set(group.projects + [project]).count == group.projects.count + 1 else { return "group projects: duplicate names" }
         return nil
     }
 

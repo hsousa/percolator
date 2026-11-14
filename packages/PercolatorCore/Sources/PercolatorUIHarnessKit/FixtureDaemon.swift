@@ -137,17 +137,43 @@ actor FixtureDaemon {
         }
     }
 
-    /// A committed git repo registered as a project, plus one worktree session per name after the first, then an
-    /// invitation.
+    /// The spec's group projects (homes only, grouped first), then a committed git repo registered as a project, plus one
+    /// worktree session per name after the first, then an invitation.
     func seed(_ spec: FixtureSpec) async throws -> FixtureInfo {
-        let repo = home.appending(path: "repos/\(spec.project)", directoryHint: .isDirectory)
+        var groupRepos: [URL] = []
+        for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
+        let repo = try await makeRepo(spec.project)
+        return try await withClient { client in
+            if let group = spec.group { try await self.addGroup(client, name: group.name, repos: groupRepos) }
+            return try await self.populate(client, spec: spec, repo: repo)
+        }
+    }
+
+    /// A git repo named `name` with one commit.
+    private func makeRepo(_ name: String) async throws -> URL {
+        let repo = home.appending(path: "repos/\(name)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        try Data("# \(spec.project)\n".utf8).write(to: repo.appending(path: "README.md"))
+        try Data("# \(name)\n".utf8).write(to: repo.appending(path: "README.md"))
         try await git(["init", "-b", "main"], in: repo)
         try await git(["add", "README.md"], in: repo)
         try await git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
+        return repo
+    }
 
-        return try await withClient { client in try await self.populate(client, spec: spec, repo: repo) }
+    /// Each repo added as a project, all in one sidebar group at the top.
+    private func addGroup(_ client: DaemonClient, name: String, repos: [URL]) async throws {
+        var projectIDs: [ProjectID] = []
+        for repo in repos {
+            guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
+                throw FixtureError.unexpectedResponse("project.add \(repo.lastPathComponent)")
+            }
+            projectIDs.append(project.id)
+        }
+        guard let host = projectIDs.first?.host else { return }
+        let op = SidebarOp.createGroup(GroupID(host: host), name: name, index: 0, projectIDs: projectIDs)
+        guard case .sidebarLayout = try await client.request(.sidebarApply(SidebarApplyParams(ops: [op]))) else {
+            throw FixtureError.unexpectedResponse("sidebar.apply")
+        }
     }
 
     /// Runs `body` on a fresh local connection, closed however `body` ends.

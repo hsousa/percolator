@@ -3,8 +3,15 @@ import Foundation
 /// What a test asks the Mac-side harness for (`FixtureSpec` in PercolatorUIHarnessKit): a project and its sessions,
 /// `sessions[0]` being the project's home session (named after the project).
 struct FixtureSpec: Encodable {
+    /// More projects (homes only) in one sidebar group, listed before `project` (#621).
+    struct Group: Encodable {
+        var name: String
+        var projects: [String]
+    }
+
     var project = "demo"
     var sessions = ["main"]
+    var group: Group?
 }
 
 /// The harness's answer (`FixtureInfo`): one fresh `percolatord` on the Mac with the fixture and an open invitation.

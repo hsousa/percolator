@@ -27,6 +27,30 @@ final class SessionsListUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(element(app, "session-row-demo").exists, "the home is the project's header, not a row")
     }
 
+    /// A group's projects share one card under its header; a top-level project gets a card of its own (#621).
+    func testAGroupsProjectsShareOneCard() async throws {
+        let fixture = try await startFixture(FixtureSpec(
+            project: "loose", sessions: ["main", "fix"], group: .init(name: "Work", projects: ["alpha", "beta"])))
+        let app = launchApp(pairedWith: fixture)
+        let header = element(app, "group-header-Work")
+        XCTAssertTrue(header.waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "session-row-fix").waitForExistence(timeout: 10))
+
+        func cell(_ id: String) -> XCUIElement { app.cells.containing(.any, identifier: id).firstMatch }
+        let alpha = cell("project-header-alpha"), beta = cell("project-header-beta"), loose = cell("project-header-loose")
+        XCTAssertTrue(alpha.exists && beta.exists && loose.exists)
+        XCTAssertLessThan(abs(beta.frame.minY - alpha.frame.maxY), 1.5, "the group's projects are in separate cards")
+        XCTAssertGreaterThan(loose.frame.minY - beta.frame.maxY, 10, "the top-level project shares the group's card")
+
+        header.tap()
+        XCTAssertTrue(element(app, "project-header-alpha").waitForNonExistence(timeout: 5), "a collapsed group's card shows")
+        XCTAssertFalse(element(app, "project-header-beta").exists)
+        XCTAssertTrue(element(app, "project-header-loose").exists)
+        XCTAssertEqual(header.value as? String, "collapsed")
+        header.tap()
+        XCTAssertTrue(element(app, "project-header-alpha").waitForExistence(timeout: 5))
+    }
+
     func testSearchNarrowsTheList() async throws {
         let app = try await launchListing()
         let search = app.searchFields.firstMatch

@@ -38,6 +38,32 @@ import Testing
         #expect(await fleet.stop(info.id))
     }
 
+    /// A spec's group (#621): its projects (homes only) added and grouped first, the spec's project left top-level after it.
+    @Test @MainActor func aGroupSpecAddsItsProjectsInOneGroupBeforeTheProject() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "loose", group: .init(name: "Work", projects: ["alpha", "beta"])))
+        #expect(info.sessions.map(\.name) == ["loose"])
+
+        let secrets = InMemorySecretStore()
+        let registry = HostRegistry(file: temp.url.appending(path: "hosts-group.json"), secrets: secrets)
+        let hosts = HostsStore(registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "UI test", clientKind: .test)
+        let connection = try hosts.addHost(link: try PairingLink.parse(info.link))
+        await waitUntil { connection.store.projects.count == 3 && !connection.store.sidebar.entries.isEmpty }
+        let store = connection.store
+        let model = SidebarModel(projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar)
+        let shown = model.items.map { item in
+            switch item {
+            case .group(let header): "[\(header.name)]"
+            case .project(let section): section.name
+            }
+        }
+        #expect(shown == ["[Work]", "alpha", "beta", "loose"])
+        await hosts.stopAll()
+        #expect(await fleet.stop(info.id))
+    }
+
     @Test func fixturesRunSideBySideAndStopAlone() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

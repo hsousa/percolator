@@ -39,11 +39,15 @@ struct SessionsList: View {
         let items = model.items(matching: query) { row in
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))
         }
+        // One card per group (its members together under its header) or per top-level project (#621).
         return List(selection: $scene.selectedSession) {
-            ForEach(items) { item in
-                switch item {
-                case .group(let group):
+            ForEach(SidebarModel.cards(items)) { card in
+                switch card {
+                case .group(let group, let members):
                     Section {
+                        ForEach(members) { section in
+                            ProjectRows(section: section, store: store, endsBeforeAnotherProject: section.id != members.last?.id)
+                        }
                     } header: {
                         // Search ignores collapse: a toggle then would change nothing visible.
                         GroupHeaderButton(header: group) { toggle(group) }
@@ -51,10 +55,7 @@ struct SessionsList: View {
                     }
                 case .project(let section):
                     Section {
-                        ProjectHeaderRow(section: section, store: store)
-                        ForEach(section.rows) { row in
-                            SessionRow(row: row, store: store).tag(row.id)
-                        }
+                        ProjectRows(section: section, store: store, endsBeforeAnotherProject: false)
                     }
                 }
             }
@@ -141,6 +142,38 @@ private struct GroupHeaderButton: View {
         guard header.isCollapsed, header.attentionCount > 0 else { return header.name }
         return header.attentionCount == 1
             ? String(localized: "\(header.name), 1 waiting") : String(localized: "\(header.name), \(header.attentionCount) waiting")
+    }
+}
+
+/// A project's header row and its session rows. `endsBeforeAnotherProject`: another project follows in the same card, so
+/// the separator under its last row runs from the row's leading edge instead of the title (#621).
+private struct ProjectRows: View {
+    let section: SidebarModel.ProjectSection
+    let store: DaemonStore
+    let endsBeforeAnotherProject: Bool
+
+    var body: some View {
+        ProjectHeaderRow(section: section, store: store)
+            .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && section.rows.isEmpty))
+        ForEach(section.rows) { row in
+            SessionRow(row: row, store: store).tag(row.id)
+                .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && row.id == section.rows.last?.id))
+        }
+    }
+}
+
+/// The separator under a project's last row in a group's card starts at the row's leading edge, marking where the next
+/// project begins; other separators start at the title.
+private struct ProjectEndSeparator: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        // Only the active row gets the guide: an explicit one on any other row would override its title's implicit guide.
+        if active {
+            content.alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        } else {
+            content
+        }
     }
 }
 

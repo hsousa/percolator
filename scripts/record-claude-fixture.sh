@@ -57,15 +57,21 @@ args=(-p --input-format stream-json --output-format stream-json --verbose --incl
 [[ -n $mode ]] && args+=(--permission-mode "$mode")
 args+=("${extra[@]}")
 
+# As the daemon launches it (`ClaudeLaunch.strippedVariables`): a recording made from inside a Claude session isn't a nested one.
+unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT
 coproc command claude "${args[@]}" 2>"$work/stderr"
+claude_pid=$!
 jq -cn --arg p "$prompt" '{type:"user",message:{role:"user",content:$p}}' >&p
 interrupted=0 results=0 deadline=0
 while true; do
   if (( deadline )); then
     (( SECONDS < deadline )) || break
-    # A timeout (status > 128) keeps waiting; end of output (claude gone) stops.
-    IFS= read -r -t 2 line <&p
-    case $? in 0) ;; 1) break ;; *) continue ;; esac
+    # A failed read under `set -e` must not end the script. zsh's `read -t` fails the same way on a timeout and at the end
+    # of output: a timeout while claude lives keeps waiting, claude gone stops.
+    if IFS= read -r -t 2 line <&p; then :
+    elif kill -0 $claude_pid 2>/dev/null; then continue
+    else break
+    fi
   else
     IFS= read -r line <&p || break
   fi

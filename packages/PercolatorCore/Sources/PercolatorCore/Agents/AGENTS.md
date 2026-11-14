@@ -2,7 +2,7 @@
 
 Fixtures: agent tests use `FakeClaude` (`Tests/PercolatorCoreTests/Support`), no tokens; sign-in tests use its `#partial`, `#waitfile`/`touch`, `#signal`, `#browser` steps (`LoginFixture`). Refresh recordings with `scripts/record-claude-fixture.sh`; never hand-edit fixtures. Codex: `Providers/Codex/AGENTS.md`.
 
-Read `docs/internals/agents.md` before changing environment capture/retries, woken (task-notification) turns, the Claude project-files trust flag, or the transcript fork cut.
+Read `docs/internals/agents.md` before changing environment capture/retries, woken (task-notification) turns, task `isBackground`, the Claude project-files trust flag, or the transcript fork cut.
 
 ## Provider boundary
 - Only `Agents/Providers/<id>/` knows its agent's format; everything else goes through `AgentProvider`/`ProviderConnection`. Enforced by `ProviderBoundaryTests`. `AgentProviders.default` = registry (Claude, Codex). `accountsProvider` (Claude) owns the account registry; accounts of another provider (`Account.provider`) go to that provider (identity reader, prober, sign-in), never Claude.
@@ -40,7 +40,7 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 
 ## Limits, tasks, queue, clear
 - `Agent.limit` daemon-owned; only `ClaudeAdapter`(+`LimitDetector`) knows Claude's format. Cleared by next turn start, reset timer, startup past reset, re-pin; no reset -> next prompt, 5 h (`noResetLifetime`) or restart. Idle, not failed.
-- Tasks: Claude `task_*` events (+ background Bash result, the only place the output path appears) -> `TaskBook` (key `task_id`+`runID`); a Bash result naming `backgroundTaskId` marks its task background (also a foreground one moved there on timeout, #616); output path daemon-side only, never on wire; `TaskLog` persists (running loads as stopped). `task.output` (`…/tasks/<id>.output`, regular file, `O_NOFOLLOW`, 64 KiB) and `task.stop` are not topic-gated; a task becomes `stopped` only when Claude says so.
+- Tasks: Claude `task_*` events (+ background Bash result, the only place the output path appears) -> `TaskBook` (key `task_id`+`runID`); a Bash result naming `backgroundTaskId`, a `task_updated` `patch.is_backgrounded` or a live list naming it marks its task background (also a foreground one moved there on timeout, #616); output path daemon-side only, never on wire; `TaskLog` persists (running loads as stopped). `task.output` (`…/tasks/<id>.output`, regular file, `O_NOFOLLOW`, 64 KiB) and `task.stop` are not topic-gated; a task becomes `stopped` only when Claude says so.
 - Woken turns (#484, fixture `monitor-wakes`): Claude wakes an idle agent per task notification; quiet vs news turns per `TaskBook` background tasks.
 - Queue: per-agent `PromptQueue` persisted by `PromptQueueLog` (`<project dir>/queue/<agent>.json`, loads paused); dispatch, hand-off, prompt-first create: `../Sessions/AGENTS.md`.
 - `agent.clear` (`clearAgent`, operation guard): refused archived (`invalidRequest`), terminal-mode (`inTerminal`), busy/pending approval (`turnActive`, never interrupts). Id -> `previousConversationIDs`; clears `conversationID/context/turn/lastExit` (keeps `limit`, `unread`); `finishClear` bumps the clear epoch (an in-flight load can't seed the old transcript), drops `TurnLog`, `TaskBook`, publishes `conversationCleared`.

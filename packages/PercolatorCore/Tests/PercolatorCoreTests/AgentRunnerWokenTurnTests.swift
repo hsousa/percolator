@@ -16,12 +16,12 @@ import PercolatorProtocol
         let fake: FakeClaude
         let hub = ConversationHub()
         let log = UpdateLog()
+        let book = TaskBook(agent: AgentRunnerWokenTurnTests.agent, log: nil, now: Date(timeIntervalSince1970: 1_792_000_000))
         let runner: AgentRunner
 
         init() throws {
             temp = try TempDir()
             fake = try FakeClaude.make(in: temp.url)
-            let book = TaskBook(agent: AgentRunnerWokenTurnTests.agent, log: nil, now: Date(timeIntervalSince1970: 1_792_000_000))
             runner = AgentRunner(agentID: AgentRunnerWokenTurnTests.agent, hub: hub, tasks: book, report: log.reporter)
         }
 
@@ -65,6 +65,36 @@ import PercolatorProtocol
             .quietTurnStarted, .quietTurnEnded, .quietTurnStarted, .quietTurnEnded, .quietTurnStarted, .quietTurnEnded,
             .turnStarted, .turnEnded(succeeded: true),
         ])
+        await f.runner.stop()
+    }
+
+    /// #616: a foreground command Claude moved to the background on its timeout still runs after the turn ends (so the idle
+    /// process isn't retired under it), and its completion wakes the agent with news.
+    @Test(.timeLimit(.minutes(1)))
+    func aRecordedCommandMovedToTheBackgroundOnItsTimeoutOutlivesTheTurnAndWakesTheAgent() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        var recorded = try ClaudeFixtures.lines("background-timeout").map { String(decoding: $0, as: UTF8.self) }
+        let firstResult = try #require(recorded.firstIndex { $0.contains(#""type":"result""#) })
+        recorded.insert("#waitfile go", at: firstResult + 1)
+        try f.fake.enqueue(["#await"] + recorded)
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start()
+        var turns: [AgentRunnerUpdate] = []
+        while turns.isEmpty || turns.last != .turnEnded(succeeded: true), let update = await updates.next() {
+            if Self.isTurnState(update) { turns.append(update) }
+        }
+        // The person's turn ended with the command still going: what keeps the idle process from retiring.
+        #expect(f.book.hasRunning)
+        #expect(f.book.tasks.map(\.status) == [.running])
+        #expect(await !f.runner.isInTurn)
+        try f.fake.touch("go")
+        // A woken turn that ends quiet counts too, so the bug fails on the comparison below instead of the time limit.
+        while turns.count(where: { $0 == .turnEnded(succeeded: true) || $0 == .quietTurnEnded }) < 2, let update = await updates.next() {
+            if Self.isTurnState(update) { turns.append(update) }
+        }
+        #expect(turns == [.turnStarted, .turnEnded(succeeded: true), .turnStarted, .turnEnded(succeeded: true)])
+        #expect(f.book.tasks.map(\.status) == [.completed])
         await f.runner.stop()
     }
 

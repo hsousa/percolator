@@ -574,7 +574,8 @@ struct ClaudeAdapter {
         return .task(TaskSignal(
             kind: kind, taskID: taskID, runID: json["run_id"]?.stringValue, toolUseID: json["tool_use_id"]?.stringValue,
             title: json["description"]?.stringValue, taskType: json["task_type"]?.stringValue,
-            isBackgrounded: json["is_backgrounded"]?.boolValue, subagentType: json["subagent_type"]?.stringValue,
+            // A foreground Bash call past its timeout moves to the background: `task_updated` patch `is_backgrounded:true` (#616).
+            isBackgrounded: json["patch"]?["is_backgrounded"]?.boolValue ?? json["is_backgrounded"]?.boolValue, subagentType: json["subagent_type"]?.stringValue,
             prompt: json["prompt"]?.stringValue,
             status: json["patch"]?["status"]?.stringValue ?? json["status"]?.stringValue,
             endedAt: json["patch"]?["end_time"]?.doubleValue.map { Date(timeIntervalSince1970: $0 / 1000) },

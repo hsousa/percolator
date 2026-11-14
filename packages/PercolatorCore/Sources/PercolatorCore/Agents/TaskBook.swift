@@ -84,8 +84,13 @@ final class TaskBook: Sendable {
             var changed: [AgentTask] = []
             for index in state.entries.indices {
                 let entry = state.entries[index]
-                guard entry.task.isRunning, entry.isBackground, !live.contains(where: { Self.matches(entry, taskID: $0.taskID, runID: $0.runID) })
-                else { continue }
+                guard entry.task.isRunning else { continue }
+                if live.contains(where: { Self.matches(entry, taskID: $0.taskID, runID: $0.runID) }) {
+                    // Listed: Claude runs it in the background, also a foreground command moved there on its timeout (#616).
+                    state.entries[index].isBackground = true
+                    continue
+                }
+                guard entry.isBackground else { continue }
                 state.entries[index].task.status = .stopped
                 state.entries[index].task.endedAt = now
                 state.entries[index].endedByList = true
@@ -152,11 +157,11 @@ final class TaskBook: Sendable {
                 id: signal.taskID, runID: signal.runID, kind: kind, toolUseID: signal.toolUseID,
                 title: signal.title ?? signal.summary ?? "Background task", startedAt: now
             )
-            var entry = Entry(
-                task: task, outputFile: state.pendingOutputs.removeValue(forKey: signal.taskID),
-                isBackground: signal.isBackgrounded ?? (kind == .command)
-            )
+            let pendingOutput = state.pendingOutputs.removeValue(forKey: signal.taskID)
+            var entry = Entry(task: task, outputFile: pendingOutput, isBackground: signal.isBackgrounded ?? (kind == .command))
             merge(signal, into: &entry, now: now)
+            // A background result came first: the task runs in the background whatever its start says (#616).
+            if pendingOutput != nil { entry.isBackground = true }
             state.entries.append(entry)
             while state.entries.count > maxEntries { state.entries.remove(at: state.entries.firstIndex { !$0.task.isRunning } ?? 0) }
             return [entry.task]
@@ -193,8 +198,9 @@ final class TaskBook: Sendable {
         if signal.kind == .started {
             if let title = signal.title { entry.task.title = title }
             if let type = signal.taskType { entry.task.kind = type == "local_agent" ? .subagent : .command }
-            if let background = signal.isBackgrounded { entry.isBackground = background }
         }
+        // The start says either way; a later patch only ever moves a running foreground command to the background (#616).
+        if let background = signal.isBackgrounded, signal.kind == .started || background { entry.isBackground = background }
         if let type = signal.subagentType { entry.task.subagentType = type }
         if let prompt = signal.prompt { entry.task.prompt = prompt }
         if signal.tokens != nil || signal.toolUses != nil || signal.durationMs != nil {

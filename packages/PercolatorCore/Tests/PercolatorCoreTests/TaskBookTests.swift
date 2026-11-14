@@ -125,6 +125,68 @@ import PercolatorProtocol
         #expect(book.reconcile(live: [LiveTask(taskID: "again", runID: "r2"), other], at: later(13)).map(\.id) == ["again"])
     }
 
+    /// #616: a foreground Bash call past its timeout moves to the background (recorded: `task_started` with
+    /// `is_backgrounded:false`, then the live list naming it, `task_updated` patch `is_backgrounded:true`, the tool result's
+    /// `backgroundTaskId`). It outlives the turn's end and ends with its own event, not `stopped` by the turn.
+    @Test func aCommandMovedToTheBackgroundOnItsTimeoutOutlivesTheTurn() throws {
+        let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
+        var clock = Self.t0
+        var runningAtFirstResult: Bool?
+        for output in try ClaudeFixtures.decode("background-timeout") {
+            clock = clock.addingTimeInterval(1)
+            switch output {
+            case .task(let signal): _ = book.apply(signal, at: clock)
+            case .liveTasks(let live): _ = book.reconcile(live: live, at: clock)
+            case .event(.turnCompleted):
+                _ = book.endTurn(at: clock)
+                if runningAtFirstResult == nil { runningAtFirstResult = book.hasRunning }
+            default: break
+            }
+        }
+        #expect(runningAtFirstResult == true)
+        #expect(book.tasks.map(\.status) == [.completed])
+        let entry = try #require(book.entry(taskID: book.tasks[0].id))
+        #expect(entry.isBackground)
+        #expect(entry.outputFile?.hasSuffix("/tasks/\(book.tasks[0].id).output") == true)
+    }
+
+    @Test func aLaterSignalSayingTheTaskIsBackgroundedMakesItABackgroundOne() {
+        let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
+        _ = book.apply(TaskSignal(kind: .started, taskID: "b1", runID: "r1", taskType: "local_bash", isBackgrounded: false), at: Self.t0)
+        #expect(book.entry(taskID: "b1")?.isBackground == false)
+        _ = book.apply(TaskSignal(kind: .updated, taskID: "b1", runID: "r1", isBackgrounded: true), at: later(1))
+        #expect(book.entry(taskID: "b1")?.isBackground == true)
+        #expect(book.endTurn(at: later(2)).isEmpty)
+        #expect(book.tasks[0].status == .running)
+    }
+
+    @Test func aLiveListNamingARunningForegroundTaskMakesItABackgroundOne() {
+        let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
+        _ = book.apply(TaskSignal(kind: .started, taskID: "b1", runID: "r1", taskType: "local_bash", isBackgrounded: false), at: Self.t0)
+        _ = book.apply(TaskSignal(kind: .started, taskID: "s1", runID: "r2", taskType: "local_agent", isBackgrounded: false), at: Self.t0)
+        #expect(book.reconcile(live: [LiveTask(taskID: "b1", runID: "r1")], at: later(1)).isEmpty)
+        #expect(book.entry(taskID: "b1")?.isBackground == true)
+        // The unlisted foreground subagent stays a foreground one, and the turn's end stops it alone.
+        #expect(book.entry(taskID: "s1")?.isBackground == false)
+        #expect(book.endTurn(at: later(2)).map(\.id) == ["s1"])
+        // A list for another run of the id doesn't touch it.
+        _ = book.apply(TaskSignal(kind: .started, taskID: "c1", runID: "r3", taskType: "local_bash", isBackgrounded: false), at: later(3))
+        _ = book.reconcile(live: [LiveTask(taskID: "b1", runID: "r1"), LiveTask(taskID: "c1", runID: "other")], at: later(4))
+        #expect(book.entry(taskID: "c1")?.isBackground == false)
+    }
+
+    @Test func aBackgroundCommandsOutputPathMakesItABackgroundOneAlsoWhenItCameFirst() {
+        let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
+        _ = book.apply(TaskSignal(kind: .started, taskID: "b1", runID: "r1", taskType: "local_bash", isBackgrounded: false), at: Self.t0)
+        _ = book.apply(TaskSignal(kind: .output, taskID: "b1", isBackgrounded: true, outputFile: "/tmp/x/tasks/b1.output"), at: later(1))
+        #expect(book.entry(taskID: "b1")?.isBackground == true)
+        // The path before the task's start: the start's `is_backgrounded:false` doesn't undo what the result said.
+        _ = book.apply(TaskSignal(kind: .output, taskID: "b2", isBackgrounded: true, outputFile: "/tmp/x/tasks/b2.output"), at: later(2))
+        _ = book.apply(TaskSignal(kind: .started, taskID: "b2", runID: "r2", taskType: "local_bash", isBackgrounded: false), at: later(3))
+        #expect(book.entry(taskID: "b2")?.isBackground == true)
+        #expect(book.entry(taskID: "b2")?.outputFile == "/tmp/x/tasks/b2.output")
+    }
+
     @Test func aTasksOwnTerminalEventOverridesAListBasedStop() {
         let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
         _ = book.apply(started(), at: Self.t0)
@@ -192,7 +254,7 @@ import PercolatorProtocol
 
     @Test func anOutputPathBeforeTheStartIsRemembered() {
         let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
-        _ = book.apply(TaskSignal(kind: .output, taskID: "b1", outputFile: "/tmp/x/tasks/b1.output"), at: Self.t0)
+        _ = book.apply(TaskSignal(kind: .output, taskID: "b1", isBackgrounded: true, outputFile: "/tmp/x/tasks/b1.output"), at: Self.t0)
         #expect(book.tasks.isEmpty)
         _ = book.apply(started(), at: Self.t0)
         #expect(book.entry(taskID: "b1")?.outputFile == "/tmp/x/tasks/b1.output")
@@ -231,7 +293,7 @@ import PercolatorProtocol
         let log = log(temp)
         let first = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = first.apply(started(), at: Self.t0)
-        _ = first.apply(TaskSignal(kind: .output, taskID: "b1", outputFile: "/tmp/x/tasks/b1.output"), at: Self.t0)
+        _ = first.apply(TaskSignal(kind: .output, taskID: "b1", isBackgrounded: true, outputFile: "/tmp/x/tasks/b1.output"), at: Self.t0)
         _ = first.apply(started("b2"), at: Self.t0)
         _ = first.apply(ended("completed", id: "b2"), at: later(5))
 

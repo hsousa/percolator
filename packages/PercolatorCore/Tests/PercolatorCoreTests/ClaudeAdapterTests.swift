@@ -20,7 +20,7 @@ import PercolatorProtocol
         return conversation
     }
 
-    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool", "background-tasks", "background-tasks-stop", "ask-question-preview", "monitor-wakes"])
+    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool", "background-tasks", "background-tasks-stop", "ask-question-preview", "monitor-wakes", "background-timeout"])
     func recordedOutputIsFullyUnderstood(_ fixture: String) throws {
         let outputs = try ClaudeFixtures.decode(fixture)
         let unrecognized = events(outputs).filter { if case .unrecognized = $0 { true } else { false } }
@@ -522,6 +522,20 @@ import PercolatorProtocol
         #expect(outputs[0].toolUseID == "toolu_01W92NEq2n76Uq4Emwsk1qCW")
         #expect(outputs[0].outputFile?.hasSuffix("/tasks/by3trpjd1.output") == true)
         #expect(outputs[1].outputFile?.hasSuffix("/tasks/bdntr7z3a.output") == true)
+    }
+
+    /// #616: a foreground command past its Bash timeout: started `is_backgrounded:false`, then a `task_updated` patch
+    /// saying it is backgrounded, then the result naming its output file.
+    @Test func aCommandMovedToTheBackgroundOnItsTimeoutSaysSoInItsPatchAndResult() throws {
+        let all = signals(try ClaudeFixtures.decode("background-timeout"))
+        let id = try #require(all.first { $0.kind == .started }?.taskID)
+        #expect(all.first { $0.kind == .started }?.isBackgrounded == false)
+        #expect(all.contains { $0.kind == .updated && $0.taskID == id && $0.isBackgrounded == true })
+        let output = try #require(all.first { $0.kind == .output })
+        #expect(output.taskID == id)
+        #expect(output.outputFile?.hasSuffix("/tasks/\(id).output") == true)
+        // A patch without the field says nothing about it.
+        #expect(all.filter { $0.kind == .updated && $0.status != nil }.allSatisfy { $0.isBackgrounded == nil })
     }
 
     @Test func taskLinesMissingFieldsStillDecodeAndTheRestIsNil() {

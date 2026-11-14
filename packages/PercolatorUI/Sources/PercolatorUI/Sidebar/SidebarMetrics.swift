@@ -43,7 +43,7 @@ public enum SidebarMetrics {
 
 /// The parts of a sidebar row whose frames the layout tests read (anchors only: nothing is measured at run time).
 enum SidebarLayoutPart: Hashable, Sendable {
-    case title, subtitle, tile, glyph, slot, tasks, workspace, approvalTool, approvalButtons
+    case title, subtitle, tile, glyph, slot, tasks, approvalTool, approvalButtons
 }
 
 struct SidebarLayoutAnchors: PreferenceKey {
@@ -55,7 +55,7 @@ struct SidebarLayoutAnchors: PreferenceKey {
 
 extension View {
     func sidebarAnchor(_ part: SidebarLayoutPart) -> some View {
-        // Merges, so a part inside another part (the workspace icon in the subtitle) keeps its own anchor.
+        // Merges, so a part inside another part keeps its own anchor.
         transformAnchorPreference(key: SidebarLayoutAnchors.self, value: .bounds) { $0[part] = $1 }
     }
 }

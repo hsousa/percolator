@@ -72,20 +72,31 @@ import Testing
         #expect(abs(glyph.maxX - (300 - SidebarMetrics.headerHorizontalPadding)) < 0.5, "glyph \(glyph)")
     }
 
-    /// #589: a session row trails with its slot then its tasks icon at the edge; the workspace icon leads its subtitle.
-    @Test func aSessionRowTrailsSlotThenTasksAndLeadsItsSubtitleWithTheWorkspaceIcon() throws {
+    /// #589: a session row trails with its slot then its tasks icon at the edge.
+    @Test func aSessionRowTrailsSlotThenTasks() throws {
         var row = content(tasks: 2)
         row.slot = try SidebarRowStyleTests.runningSlot()
         row.kind = .worktree
         let parts = try frames(SidebarSessionRowView(content: row), width: 300)
         let title = try #require(parts[.title]), slot = try #require(parts[.slot]), tasks = try #require(parts[.tasks])
-        let workspace = try #require(parts[.workspace]), subtitle = try #require(parts[.subtitle])
         #expect(title.maxX <= slot.minX && slot.maxX <= tasks.minX, "title \(title) slot \(slot) tasks \(tasks)")
         #expect(abs(tasks.maxX - (300 - SidebarMetrics.headerHorizontalPadding)) < 0.5, "tasks \(tasks)")
-        #expect(abs(workspace.minX - subtitle.minX) < 0.5, "workspace \(workspace) leads subtitle \(subtitle)")
     }
 
-    /// A project header trails slot → tasks → glyph; its subtitle has no workspace icon.
+    /// An idle session (its kind in the gutter, or no kind and nothing drawn) keeps its glyph's square: the title never
+    /// moves left.
+    @Test(arguments: [SidebarModel.Kind.root, .worktree, nil])
+    func anIdleSessionKeepsTheGutter(kind: SidebarModel.Kind?) throws {
+        var row = content(glyph: .idle)
+        row.kind = kind
+        let parts = try frames(SidebarSessionRowView(content: row), width: 300)
+        let glyph = try #require(parts[.glyph]), title = try #require(parts[.title])
+        #expect(abs(title.minX - SidebarMetrics.sessionTextInset) < 0.5, "title \(title)")
+        #expect(abs(glyph.midX - SidebarMetrics.gutterCentre(textInset: SidebarMetrics.sessionTextInset)) < 0.5, "glyph \(glyph)")
+        #expect(glyph.width == SidebarMetrics.glyph, "glyph \(glyph)")
+    }
+
+    /// A project header trails slot → tasks → glyph.
     @Test func aProjectHeaderTrailsSlotTasksThenGlyph() throws {
         var home = content("home", tasks: 1)
         home.slot = try SidebarRowStyleTests.runningSlot()
@@ -93,7 +104,6 @@ import Testing
         let parts = try frames(header(home: home), width: 300)
         let slot = try #require(parts[.slot]), tasks = try #require(parts[.tasks]), glyph = try #require(parts[.glyph])
         #expect(slot.maxX <= tasks.minX && tasks.maxX <= glyph.minX, "slot \(slot) tasks \(tasks) glyph \(glyph)")
-        #expect(parts[.workspace] == nil)
     }
 
     /// The tile is centred against the two text lines of a full header.

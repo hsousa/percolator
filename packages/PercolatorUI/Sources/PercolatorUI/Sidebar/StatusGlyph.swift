@@ -3,7 +3,9 @@ import PercolatorClient
 import SwiftUI
 
 /// How a row's state glyph looks: shape, colour role and label. Shape and colour both differ between states (never
-/// colour alone). Pure, so the status language is tested without drawing.
+/// colour alone). An idle session shows where it runs instead (`kind`: house = project root, branch = worktree), gray;
+/// any other state replaces it. Idle without a kind (a project header's home) draws nothing. Pure, so the status
+/// language is tested without drawing.
 struct StatusGlyphStyle: Equatable, Sendable {
     enum Shape: Equatable, Sendable { case none, spinner, dot, symbol(String) }
     enum Tone: Equatable, Sendable { case green, gray, orange, blue, purple, red }
@@ -12,10 +14,17 @@ struct StatusGlyphStyle: Equatable, Sendable {
     let tone: Tone
     let label: LocalizedStringResource
 
-    init(state: SidebarModel.GlyphState) {
+    init(state: SidebarModel.GlyphState, kind: SidebarModel.Kind? = nil) {
         switch state {
         case .idle:
-            (shape, tone, label) = (.none, .gray, LocalizedStringResource("Idle", bundle: #bundle))
+            switch kind {
+            case .root?:
+                (shape, tone, label) = (.symbol(Self.rootSymbol), .gray, LocalizedStringResource("Project root", bundle: #bundle))
+            case .worktree?:
+                (shape, tone, label) = (.symbol(Self.worktreeSymbol), .gray, LocalizedStringResource("Worktree", bundle: #bundle))
+            case nil:
+                (shape, tone, label) = (.none, .gray, LocalizedStringResource("Idle", bundle: #bundle))
+            }
         case .working:
             (shape, tone, label) = (.spinner, .green, LocalizedStringResource("Working", bundle: #bundle))
         case .creating:
@@ -41,6 +50,9 @@ struct StatusGlyphStyle: Equatable, Sendable {
         }
     }
 
+    static let rootSymbol = "house"
+    static let worktreeSymbol = "arrow.triangle.branch"
+
     /// The glyph's colour.
     var color: Color {
         switch tone {
@@ -55,21 +67,25 @@ struct StatusGlyphStyle: Equatable, Sendable {
 }
 
 /// A row's state (a session's in its leading gutter, a project header's at its trailing edge, #589): spinner (working
-/// green, creating gray), waiting `!`/`?`, unread dot, limit, stopped square, missing warning; nothing when idle. Fixed
-/// size, so it never truncates. Decorative: the row's label says the state; the tooltip is the row's (the session row
-/// puts it on the glyph too, outside its leaf).
+/// green, creating gray), waiting `!`/`?`, unread dot, limit, stopped square, missing warning; when idle, the session's
+/// root/worktree icon (`kind`), else nothing. Fixed size, so it never truncates; `reservesSpace` keeps its square even
+/// when it draws nothing (the gutter, so the text never shifts). Decorative: the row's label says the state; the tooltip
+/// is the row's (the session row puts it on the glyph too, outside its leaf).
 public struct StatusGlyph: View {
     private let style: StatusGlyphStyle
+    private let reservesSpace: Bool
 
-    public init(_ state: SidebarModel.GlyphState) {
-        style = StatusGlyphStyle(state: state)
+    public init(_ state: SidebarModel.GlyphState, kind: SidebarModel.Kind? = nil, reservesSpace: Bool = false) {
+        style = StatusGlyphStyle(state: state, kind: kind)
+        self.reservesSpace = reservesSpace
     }
 
     public var body: some View {
         Group {
             switch style.shape {
             case .none:
-                EmptyView()
+                // A modified EmptyView takes no room: only a clear square keeps the gutter's width.
+                if reservesSpace { Color.clear } else { EmptyView() }
             case .spinner:
                 GlyphSpinner(color: style.color)
             case .dot:

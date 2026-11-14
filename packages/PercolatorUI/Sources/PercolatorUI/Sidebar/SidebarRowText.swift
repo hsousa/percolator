@@ -81,13 +81,9 @@ enum SidebarRowText {
         git?.branch ?? fallbackBranch
     }
 
-    /// Where the session runs, in words (tooltip of the subtitle's icon and part of the row's label); nil without a kind.
+    /// Where the session runs, in words (the tooltip's last line and part of the row's label); nil without a kind.
     static func workspaceWords(_ kind: SidebarModel.Kind?) -> String? {
-        switch kind {
-        case .root: String(localized: "Project root", bundle: #bundle)
-        case .worktree: String(localized: "Worktree", bundle: #bundle)
-        case nil: nil
-        }
+        kind.map { String(localized: StatusGlyphStyle(state: .idle, kind: $0).label) }
     }
 
     /// Compact elapsed time: "28s", "4m", "1h", "1h 5m". Never negative (a clock behind the daemon's shows 0s).
@@ -120,7 +116,8 @@ enum SidebarRowText {
     }
 
     /// The tooltip: the state, with a working turn's elapsed time ("Working 28s"), then the queue slot's full text and the
-    /// running tasks ("2 running tasks"), each on its own line (the row shows their icons only); nil when there is none.
+    /// running tasks ("2 running tasks"), then where the session runs ("Worktree": the gutter shows it only while idle),
+    /// each on its own line (the row shows their icons only); nil when there is none.
     static func help(_ content: SidebarRowContent, now: Date) -> String? {
         var lines: [String] = []
         if let state = stateWords(content.glyph) {
@@ -132,6 +129,7 @@ enum SidebarRowText {
         }
         if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
+        if let words = workspaceWords(content.kind) { lines.append(words) }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
@@ -152,10 +150,10 @@ enum SidebarRowText {
     /// The tooltip and accessibility phrase of the shared-folder marker.
     static var sharedFolderText: String { String(localized: "Another session uses this folder", bundle: #bundle) }
 
-    /// Whether the row has a subtitle line: branch, root/worktree icon, provider mark, account or shared-folder marker.
+    /// Whether the row has a subtitle line: branch, provider mark, account or shared-folder marker.
     static func showsSubtitle(_ content: SidebarRowContent, provider: ProviderBadge.Label?, showsDetails: Bool) -> Bool {
         guard showsDetails else { return false }
-        return content.branch != nil || content.kind != nil || provider != nil
+        return content.branch != nil || provider != nil
             || content.account != nil || content.sharedWorkspace
     }
 

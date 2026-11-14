@@ -3,9 +3,9 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A sidebar session row: the state glyph in the gutter under the project's tile (centred on the row's two lines), then
-/// title (tail-truncated, bold when unread) with the build/test queue icon and running-tasks icon; subtitle of provider
-/// mark, account, root/worktree icon, branch and shared-folder marker; and, while an approval waits, the tool with
+/// A sidebar session row: the state glyph in the gutter under the project's tile (centred on the row's two lines; when
+/// idle, the root/worktree icon), then title (tail-truncated, bold when unread) with the build/test queue icon and
+/// running-tasks icon; subtitle of provider mark, account, branch and shared-folder marker; and, while an approval waits, the tool with
 /// Allow / Deny. No state wording or git changes in the row (#589): state, elapsed time, slot and tasks are in the
 /// tooltip and the accessibility label.
 ///
@@ -53,7 +53,7 @@ public struct SidebarSessionRowView: View {
         let style = SidebarRowStyle(content: content)
         let glyphLeading = max(0, SidebarMetrics.gutterCentre(textInset: leadingInset) - SidebarMetrics.glyph / 2)
         HStack(alignment: .sidebarTwoLines, spacing: 0) {
-            StatusGlyph(content.glyph)
+            StatusGlyph(content.glyph, kind: content.kind, reservesSpace: true)
                 .modifier(GlyphHelp(content: content))
                 .sidebarAnchor(.glyph)
                 .padding(.leading, glyphLeading)
@@ -74,7 +74,7 @@ public struct SidebarSessionRowView: View {
 
 /// A project's header. Full (its home is alive): the tile centred against two lines, the project name with the home's
 /// slot and tasks icons and glyph at the trailing edge (the tile owns the gutter), then the home's subtitle and approval
-/// part, as a session row (without the root/worktree icon: a home is always the root). Minimal (no home, or a home never used): tile
+/// part, as a session row (no root/worktree icon: a home is always the root). Minimal (no home, or a home never used): tile
 /// and name. The tile is the same size in both, so the name never moves; `+` (new session) shows while hovered or
 /// selected. Selected = the home is selected. The text block is the leaf element `project-header-<name>` (value = tint
 /// or `default`); `+` (`new-session-<name>`) and Allow / Deny are separate elements beside it.
@@ -228,7 +228,7 @@ private struct SidebarRowLines<Accessory: View>: View {
                 titleLine
                 if SidebarRowText.showsSubtitle(content, provider: providerBadge, showsDetails: showsDetails) {
                     SidebarSubtitle(
-                        branch: branch, kind: content.kind, provider: subtitleProvider, account: subtitleAccount,
+                        branch: branch, provider: subtitleProvider, account: subtitleAccount,
                         shared: content.sharedWorkspace
                     )
                         .sidebarAnchor(.subtitle)
@@ -307,11 +307,10 @@ extension SidebarRowLines where Accessory == EmptyView {
     }
 }
 
-/// Provider mark, account (when worth naming), root/worktree icon, branch (middle-truncated first when narrow), and the
-/// shared-folder marker at the trailing edge. Nothing about changes (#589).
+/// Provider mark, account (when worth naming), branch (middle-truncated first when narrow), and the shared-folder marker
+/// at the trailing edge. Nothing about changes (#589); the root/worktree icon is the idle gutter glyph.
 private struct SidebarSubtitle: View {
     let branch: String?
-    let kind: SidebarModel.Kind?
     let provider: ProviderBadge.Label?
     let account: SidebarAccountBadge?
     let shared: Bool
@@ -332,11 +331,6 @@ private struct SidebarSubtitle: View {
                 }
                 .layoutPriority(-1)
                 .help(Text(verbatim: SidebarRowText.accountHelp(account)))
-            }
-            if let kind, let words = SidebarRowText.workspaceWords(kind) {
-                Image(systemName: kind == .root ? "house" : "arrow.triangle.branch")
-                    .help(Text(verbatim: words))
-                    .sidebarAnchor(.workspace)
             }
             if let branch {
                 Text(verbatim: branch)

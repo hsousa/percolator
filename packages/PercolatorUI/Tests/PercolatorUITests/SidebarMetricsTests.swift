@@ -93,6 +93,12 @@ import Testing
         #expect(SidebarRowText.help(content(glyph: .idle, started: nil, tasks: 0), now: now) == nil)
     }
 
+    /// The gutter shows the kind only while idle, so the tooltip always names it, last.
+    @Test func helpEndsWithWhereTheSessionRuns() {
+        #expect(SidebarRowText.help(content(glyph: .idle, started: nil, kind: .worktree), now: now) == "Worktree")
+        #expect(SidebarRowText.help(content(tasks: 1, kind: .root), now: now) == "Working 28s\n1 running task\nProject root")
+    }
+
     @Test func aPendingApprovalNamesTheToolAndTheOthersWaiting() {
         let pending = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash", count: 3)
         let label = SidebarRowText.accessibilityLabel(

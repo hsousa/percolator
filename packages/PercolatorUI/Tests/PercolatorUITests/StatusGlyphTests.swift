@@ -36,4 +36,19 @@ import Testing
         #expect(style(.stopped).tone == .red)
         #expect(style(.missing).tone == .gray)
     }
+
+    /// An idle session shows where it runs in the gutter; any other state replaces it, and no kind draws nothing.
+    @Test func anIdleSessionShowsItsKindAndAnyStateReplacesIt() {
+        let root = StatusGlyphStyle(state: .idle, kind: .root), worktree = StatusGlyphStyle(state: .idle, kind: .worktree)
+        #expect(root.shape == .symbol(StatusGlyphStyle.rootSymbol) && root.tone == .gray)
+        #expect(worktree.shape == .symbol(StatusGlyphStyle.worktreeSymbol) && worktree.tone == .gray)
+        #expect(String(localized: root.label) == "Project root" && String(localized: worktree.label) == "Worktree")
+        let stateShapes = State.allCases.map { StatusGlyphStyle(state: $0).shape }
+        #expect(!stateShapes.contains(root.shape) && !stateShapes.contains(worktree.shape), "kinds never look like a state")
+        for state in State.allCases where state != .idle {
+            for kind in [SidebarModel.Kind.root, .worktree] {
+                #expect(StatusGlyphStyle(state: state, kind: kind) == StatusGlyphStyle(state: state), "\(state) \(kind)")
+            }
+        }
+    }
 }

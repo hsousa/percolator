@@ -689,12 +689,13 @@ import Testing
         secure.cancel()
         _ = first
         #expect(await pollUntil { await f.remote.pairing.pending == nil })
-        // Another source, another key: over the global cap, closed before any answer.
+        // Another source, another key: over the global cap, closed right after the handshake, before any frame is read.
+        // Wait for that close so the hello always loses the race (#623): its send may fail, the close is what's under test.
         let (second, _, _) = try await f.remoteClient(source: "2001:db8:9::1")
-        try await second.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, transport: "remote", deviceName: "x")))
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        _ = try? await second.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, transport: "remote", deviceName: "x")))
         #expect(await second.closes())
         #expect(await f.remote.pairing.pending == nil)
-        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
         // A paired device is never counted.
         let known = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(known)

@@ -1,0 +1,1 @@
+INTERNAL: The remote unknown-key cap test no longer intermittently throws `.closed` under load: it waits for the gate to close the over-cap connection before its hello, whose send may now fail. (#623)

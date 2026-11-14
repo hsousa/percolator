@@ -38,8 +38,8 @@ actor HostNotifier: NotificationSubscribing {
     private var baseline: [SessionID: (session: Session, at: Date)] = [:]
     private var subscribers: [UUID: Subscriber] = [:]
     private var task: Task<Void, Never>?
-    /// Highest hub seq the baseline reflects (seed watermark or last applied event).
-    private var appliedSeq: UInt64 = 0
+    /// Highest hub seq the baseline reflects (seed watermark or last applied event); nil until the first seed.
+    private var appliedSeq: UInt64?
     private var settledWaiters: [(seq: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
 
     init(
@@ -91,9 +91,15 @@ actor HostNotifier: NotificationSubscribing {
     /// Internal for tests.
     var subscriberCount: Int { subscribers.count }
 
-    /// Returns once the baseline reflects hub seq `seq` (or the notifier stopped). Test hook.
+    /// Internal for tests: callers parked in `settled(through:)`.
+    var settledWaiterCount: Int { settledWaiters.count }
+
+    /// Returns once the notifier has seeded and its baseline reflects hub seq `seq` (or the notifier stopped). Waits for
+    /// the seed even when `seq` is 0: an event published before the seed reads the hub is otherwise dropped as already
+    /// reflected (#620). Test hook.
     func settled(through seq: UInt64) async {
-        guard appliedSeq < seq, task != nil else { return }
+        guard task != nil else { return }
+        if let appliedSeq, appliedSeq >= seq { return }
         await withCheckedContinuation { settledWaiters.append((seq, $0)) }
     }
 
@@ -158,9 +164,10 @@ actor HostNotifier: NotificationSubscribing {
     }
 
     private func markApplied(_ seq: UInt64) {
-        appliedSeq = max(appliedSeq, seq)
-        let ready = settledWaiters.filter { $0.seq <= appliedSeq }
-        settledWaiters.removeAll { $0.seq <= appliedSeq }
+        let applied = max(appliedSeq ?? 0, seq)
+        appliedSeq = applied
+        let ready = settledWaiters.filter { $0.seq <= applied }
+        settledWaiters.removeAll { $0.seq <= applied }
         for waiter in ready { waiter.continuation.resume() }
     }
 }

@@ -142,6 +142,24 @@ actor Collected {
         await rig.notifier.stop()
     }
 
+    /// #620: settling waits for the seed, even through seq 0 (a fresh hub). Returning early let a test's first upsert land
+    /// before the seed read the hub, so the seed (without that change) swallowed it as already reflected.
+    @Test func settlingWaitsForTheSeed() async {
+        let rig = await Rig([Self.session("a")], held: true)
+        _ = await pollUntil { await rig.source.calls == 1 }
+        let returned = Mutex(false)
+        Task {
+            await rig.notifier.settled(through: 0)
+            returned.withLock { $0 = true }
+        }
+        _ = await pollUntil { await rig.notifier.settledWaiterCount == 1 || returned.withLock { $0 } }
+        #expect(!returned.withLock { $0 })
+        #expect(await rig.notifier.settledWaiterCount == 1)
+        await rig.source.release()
+        #expect(await pollUntil { returned.withLock { $0 } })
+        await rig.notifier.stop()
+    }
+
     @Test func aSessionFirstSeenAfterTheSeedIsBaseline() async {
         let rig = await Rig([Self.session("b", status: .running)])
         let collected = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))

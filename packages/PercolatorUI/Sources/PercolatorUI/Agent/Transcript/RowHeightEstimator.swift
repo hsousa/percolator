@@ -26,7 +26,8 @@ enum RowHeightEstimator {
     static let turnFooterHeight = 28.0
     static let loadEarlierHeight = 44.0
     static let bottomHeight = 1.0
-    static let thinkingLineHeight = 30.0
+    /// A collapsed `ThinkingLine` (one callout line, insets included), as a transcript cell measures it.
+    static let thinkingLineHeight = 27.0
     /// The glyph and its gap before an agent notice's text (`AgentNoticeRow`).
     static let agentNoticeGlyphWidth = 22.0
     /// Horizontal padding a row's content loses inside its column: `Spacing.xxl` each side (`TranscriptCellContent`).

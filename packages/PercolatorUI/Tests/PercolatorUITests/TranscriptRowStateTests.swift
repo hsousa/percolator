@@ -204,16 +204,38 @@ import AppKit
         #expect(fired == ["r9", "e9"])
     }
 
-    @Test func bindingSetterWritesTheStoreAndFiresOnChange() {
+    /// An empty thought (signature only, #577) has nothing to show: a stored expanded flag leaves it one line, the
+    /// height a thought with text has collapsed.
+    @Test func anEmptyThoughtStaysOneLineWhenFlaggedExpanded() async {
         let state = TranscriptRowState()
-        var fired: [String] = []
-        state.onChange = { fired.append($0) }
-        let binding = state.binding("th9", default: false)
-        #expect(binding.wrappedValue == false)
-        binding.wrappedValue = true
-        #expect(state.isExpanded("th9", default: false))
-        #expect(binding.wrappedValue)
-        #expect(fired == ["th9"])
+        let withText = await Self.height(of: ThinkingLine(text: "a thought", isStreaming: false, id: "th"), state: state)
+        state.setExpanded("empty", true)
+        let empty = await Self.height(of: ThinkingLine(text: "", isStreaming: false, id: "empty"), state: state)
+        #expect(abs(empty - withText) < 0.5, "an expanded empty thought is \(empty) high, a collapsed one \(withText)")
+        #expect(!ThinkingLine(text: "", isStreaming: false).expandable)
+        #expect(ThinkingLine(text: "x", isStreaming: false).expandable)
+    }
+
+    @Test func thinkingLineTogglesTheStoreWithAnIdElseItsLocalFlag() {
+        let state = TranscriptRowState()
+        var local = false
+        ThinkingLine.toggle("th", in: state, local: &local)
+        #expect(state.isExpanded("th", default: false) && !local)
+        ThinkingLine.toggle("", in: state, local: &local)
+        #expect(local)
+        ThinkingLine.toggle("th", in: nil, local: &local)
+        #expect(!local && state.isExpanded("th", default: false))
+    }
+
+    /// A Thought row in a transcript cell (insets included) is what the estimator gives it, so it never clips or leaves
+    /// a gap before it is measured.
+    @Test(arguments: ["", "a thought"])
+    func aCollapsedThoughtRowMatchesItsEstimate(text: String) async throws {
+        let coordinator = TranscriptTableCoordinator()
+        let row = TranscriptRow.thinking(id: "th", text: text, isStreaming: false)
+        let measured = try #require(coordinator.measuredHeight(of: row, width: 764))
+        let estimate = RowHeightEstimator.height(for: .row(row), width: 764)
+        #expect(abs(measured - estimate) < 0.5, "measured \(measured), estimated \(estimate)")
     }
 
     @Test func aToolLineToggledThroughTheStoreGrowsAndFiresOnChange() async {

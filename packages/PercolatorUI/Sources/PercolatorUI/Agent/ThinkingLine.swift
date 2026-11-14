@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// `▸ Thinking…` / `▸ Thought`, expandable to the thought itself.
+/// `Thinking…` / `Thought ›`, expandable to the thought itself. A thought without text (its display omitted, signature
+/// only) is a plain line: nothing to expand, so its height never changes.
 public struct ThinkingLine: View {
     let text: String
     let isStreaming: Bool
@@ -16,23 +17,52 @@ public struct ThinkingLine: View {
         self.id = id
     }
 
-    private var expanded: Binding<Bool> {
-        guard let rowState, !id.isEmpty else { return $localExpanded }
-        let shared = rowState.binding(id, default: false)
-        return Binding(get: { shared.wrappedValue }, set: { value in
-            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { shared.wrappedValue = value }
-        })
+    var expandable: Bool { !text.isEmpty }
+
+    private var expanded: Bool {
+        guard expandable else { return false }
+        guard let rowState, !id.isEmpty else { return localExpanded }
+        return rowState.isExpanded(id, default: false)
+    }
+
+    private func toggle() {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { Self.toggle(id, in: rowState, local: &localExpanded) }
+    }
+
+    /// Flips the shared flag when the row has an id and a store, else the local one.
+    static func toggle(_ id: String, in rowState: TranscriptRowState?, local: inout Bool) {
+        if let rowState, !id.isEmpty { rowState.toggle(id, default: false) } else { local.toggle() }
     }
 
     public var body: some View {
-        DisclosureGroup(isExpanded: expanded) {
-            Text(verbatim: text).font(.callout).italic().foregroundStyle(.secondary).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            Group {
-                if isStreaming { Text("Thinking…", bundle: .module) } else { Text("Thought", bundle: .module) }
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            if expandable {
+                Button { toggle() } label: {
+                    HStack(spacing: Spacing.s) {
+                        label
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? Text("Expanded", bundle: .module) : Text("Collapsed", bundle: .module))
+            } else {
+                label
             }
-            .font(.callout).italic().foregroundStyle(.secondary)
+            if expanded {
+                Text(verbatim: text).font(.callout).italic().foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var label: some View {
+        Group {
+            if isStreaming { Text("Thinking…", bundle: .module) } else { Text("Thought", bundle: .module) }
+        }
+        .font(.callout).italic().foregroundStyle(.secondary)
     }
 }

@@ -154,6 +154,80 @@ import Testing
         #expect(heights == heights.sorted() && heights.first ?? 0 < heights.last ?? 0, "the streaming row did not grow: \(heights)")
     }
 
+    /// A reply after an empty thought (signature only), streamed in word by word to a few lines with code spans and then
+    /// finished, gets the row height its content lays out at: never shorter (its first line clipped at the top, #577).
+    @Test(arguments: [(false, 764.0), (true, 764.0), (true, 560.0)])
+    func aStreamedReplyAfterAnEmptyThoughtGetsItsFullHeight(fast: Bool, width: CGFloat) async throws {
+        let reply = "The format has synchronized `Folder` references with exception sets, plus comment support. Next I'm "
+            + "reading how `xcprojformatter` prints the canonical form, so a check could keep the file stable. Next I'm "
+            + "testing whether `PBXFileSystemSynchronizedRootGroup` survives a round trip through the formatter."
+        var rows = Self.appShapedRows(from: 150)
+        rows.append(.prompt(UserMessage(id: "prompt", text: "Go on", parentToolUseID: nil)))
+        rows.append(.thinking(id: "thought", text: "", isStreaming: true))
+        let model = Model(rows, hasMore: false)
+        model.width = width
+        let probe = await Probe(model)
+        rows[rows.count - 1] = .thinking(id: "thought", text: "", isStreaming: false)
+        let words = reply.split(separator: " ", omittingEmptySubsequences: false)
+        for count in stride(from: 1, through: words.count, by: fast ? 1 : 3) {
+            let streamed = rows + [.text(id: "reply", text: words.prefix(count).joined(separator: " "), isStreaming: true)]
+            probe.model.replace(streamed, hasMore: false)
+            if fast {
+                await runMainLoop(for: 0.005)
+            } else {
+                await probe.settle()
+                try expectRowsFit(probe, ids: ["thought", "reply"], when: "streamed \(count) words")
+            }
+        }
+        // The next block (a tool call) arrives in the update that finishes the reply.
+        let tool = TranscriptRow.tool(ToolRow(id: "tool", name: "Bash", input: .object(["command": .string("ls")]), result: nil, children: []))
+        probe.model.replace(rows + [.text(id: "reply", text: reply, isStreaming: false), tool], hasMore: false)
+        await probe.settle()
+        try expectRowsFit(probe, ids: ["thought", "reply", "tool"], when: "finished")
+    }
+
+    /// A reopened conversation of empty thoughts, wrapped replies with code spans and tool calls: scrolled up from the
+    /// bottom, every row in view has its full height (#577).
+    @Test(arguments: [NSScroller.Style.overlay, .legacy])
+    func scrollingUpAReopenedConversationOfThoughtsAndRepliesShowsFullRows(scrollers: NSScroller.Style) async throws {
+        var rows: [TranscriptRow] = []
+        for turn in 0 ..< 20 {
+            rows.append(.thinking(id: "m\(turn)#0", text: "", isStreaming: false))
+            rows.append(.text(id: "m\(turn)#1", text: "Step \(turn): the format has synchronized `Folder` references with exception "
+                + "sets, plus comment support. Next I'm reading how `xcprojformatter` prints the canonical form.", isStreaming: false))
+            let result = ToolResult(toolUseID: "m\(turn)#2", content: "ok", isError: false, truncated: false)
+            rows.append(.tool(ToolRow(id: "m\(turn)#2", name: "Bash", input: .object(["command": .string("ls")]), result: result, children: [])))
+        }
+        let probe = await Probe(Model(rows, hasMore: false))
+        try #require(probe.scrollView).scrollerStyle = scrollers
+        await probe.settle()
+        let table = try #require(probe.table)
+        var offset = table.bounds.height
+        while offset > 0 {
+            offset -= 151
+            await probe.scroll(to: offset)
+            let visible = table.rows(in: table.visibleRect)
+            let ids = (visible.lowerBound ..< visible.upperBound).compactMap { row in
+                row > 0 && row <= rows.count ? rows[row - 1].id : nil
+            }
+            try expectRowsFit(probe, ids: ids, when: "at \(offset)")
+        }
+    }
+
+    /// Each row's height in the table is what its hosted cell lays out at the width it draws at.
+    private func expectRowsFit(_ probe: Probe, ids: [String], when: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let coordinator = try #require(probe.coordinator, sourceLocation: sourceLocation)
+        let table = try #require(probe.table, sourceLocation: sourceLocation)
+        for id in ids {
+            let row = try #require(coordinator.tableRow(forID: id), sourceLocation: sourceLocation)
+            let cell = try #require(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell, sourceLocation: sourceLocation)
+            // At the width the cell draws at: what shows is its layout there.
+            let natural = try #require(cell.fittingHeight(width: Double(cell.bounds.width)), sourceLocation: sourceLocation)
+            let height = Double(table.rect(ofRow: row).height)
+            #expect(abs(height - natural) < 1, "\(when): \(id) is \(height) high, its content \(natural) at \(cell.bounds.width) (table \(table.bounds.width))", sourceLocation: sourceLocation)
+        }
+    }
+
     /// While reading back (not pinned), a width change keeps the first visible row where it was.
     @Test func aWidthChangeKeepsTheAnchorRow() async throws {
         let model = Model(Self.appShapedRows(), hasMore: false)

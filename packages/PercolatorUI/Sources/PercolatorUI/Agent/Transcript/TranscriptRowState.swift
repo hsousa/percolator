@@ -45,11 +45,6 @@ public final class TranscriptRowState {
         setExpanded(id, !isExpanded(id, default: defaultValue))
     }
 
-    /// A binding to the row's flag for a `DisclosureGroup`; its setter writes through `setExpanded`.
-    public func binding(_ id: String, default defaultValue: Bool) -> Binding<Bool> {
-        Binding(get: { self.isExpanded(id, default: defaultValue) }, set: { self.setExpanded(id, $0) })
-    }
-
     /// Whether the row already played its entrance (a recreated or reused cell then shows it at once).
     public func hasEntered(_ id: String) -> Bool { entered.contains(id) }
 

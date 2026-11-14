@@ -42,9 +42,9 @@ scripts/test.sh --ui              # UI tests: apps/mac/UITests/AGENTS.md
 scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release, docs/releasing.md
 ```
 
-- Queue: `test.sh`, `build.sh`, `test-vm.sh` run through `scripts/xcslot` = machine-wide slots shared by all worktrees (`scripts/xcslot status`). A queued command may wait: long Bash timeout or background + wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command (default 60 min run / 10 min idle): test.sh prints the newest hang report: report the hung test, never retry blindly. Caps/env: `scripts/AGENTS.md`, `docs/internals/xcslot.md`.
+- Queue: `test.sh`, `build.sh`, `test-vm.sh` run through `scripts/xcslot` = machine-wide slots shared by all worktrees (`scripts/xcslot status`). A queued command may wait: background it with a fallback `until` loop/Monitor; never end a turn on its notification alone. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command (default 60 min run / 10 min idle): test.sh prints the newest hang report: report the hung test, never retry blindly. Caps/env: `scripts/AGENTS.md`, `docs/internals/xcslot.md`.
 - UI tests: never `xcodebuild` directly, never set `PERCOLATOR_UI`/`PERCOLATOR_ALLOW_LOCAL`, never start the local (screen-taking) lane on your own where the VM lane exists. Read `apps/mac/UITests/AGENTS.md` before any `--ui` run.
-- Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome`); `PERCOLATOR_HOME` overrides; never shared. Pipe app/ui scripts through `xcsift -f toon -E`.
+- Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome`); `PERCOLATOR_HOME` overrides; never shared.
 - Lint: SwiftLintBuildToolPlugin on every package target incl. tests and the Mac and iOS app targets. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh`. Config layout, app test targets, plain `swiftlint` runs: `scripts/AGENTS.md` Lint.
 
 ## Layout (one-way deps, `LayeringGuardTests` enforces)

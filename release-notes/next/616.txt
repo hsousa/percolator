@@ -1,0 +1,1 @@
+FIXED: A Claude command that runs past its Bash timeout and moves to the background now keeps running after the turn ends. Before, Percolator closed the idle agent 15 minutes later, which killed the command and lost its completion notice, so the agent sat waiting until the next prompt. (#616)

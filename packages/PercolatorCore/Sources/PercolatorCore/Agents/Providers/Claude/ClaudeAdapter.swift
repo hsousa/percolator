@@ -586,15 +586,20 @@ struct ClaudeAdapter {
 
     /// A Bash call started in the background answers with where its output goes ("Output is being written to: <path>. You will
     /// be notified…") and names its task in `tool_use_result.backgroundTaskId`; the command's `task_started` has no path.
+    /// So does a foreground one Claude Code moved to the background on its timeout (#616): its `task_started` said
+    /// `is_backgrounded: false` and nothing else says otherwise, so the signal marks the task background.
     private static func backgroundOutput(_ json: JSONValue) -> [ProviderOutput] {
-        guard let taskID = json["tool_use_result"]?["backgroundTaskId"]?.stringValue else { return [] }
+        guard let taskID = json["tool_use_result"]?["backgroundTaskId"]?.stringValue, !taskID.isEmpty else { return [] }
+        var signal = TaskSignal(kind: .output, taskID: taskID, isBackgrounded: true)
         for block in json["message"]?["content"]?.arrayValue ?? [] where block["type"]?.stringValue == "tool_result" {
             let text = Self.text(of: block["content"] ?? .null)
             if let match = text.firstMatch(of: /Output is being written to: (\S+?)\.(?:\s|$)/) {
-                return [.task(TaskSignal(kind: .output, taskID: taskID, toolUseID: block["tool_use_id"]?.stringValue, outputFile: String(match.1)))]
+                signal.toolUseID = block["tool_use_id"]?.stringValue
+                signal.outputFile = String(match.1)
+                break
             }
         }
-        return []
+        return [.task(signal)]
     }
 
     /// A transcript `system` line: notices, compactions and unavailable slash commands; the rest is bookkeeping.

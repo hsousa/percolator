@@ -226,9 +226,9 @@ enum FakeLine {
     /// `task_started` as Claude prints it; a background command by default (`type: "local_agent"` for a subagent).
     static func taskStarted(
         id: String, runID: String = "run-1", toolUseID: String, title: String, type: String = "local_bash",
-        subagentType: String? = nil, prompt: String? = nil
+        subagentType: String? = nil, prompt: String? = nil, background isBackgrounded: Bool? = nil
     ) -> String {
-        let background = type == "local_bash" ? "true" : "false"
+        let background = (isBackgrounded ?? (type == "local_bash")) ? "true" : "false"
         let subagent = subagentType.map { #","subagent_type":"\#($0)""# } ?? ""
         let promptField = prompt.map { #","prompt":"\#($0)""# } ?? ""
         return #"{"type":"system","subtype":"task_started","task_id":"\#(id)","run_id":"\#(runID)","tool_use_id":"\#(toolUseID)","description":"\#(title)","is_backgrounded":\#(background),"task_type":"\#(type)"\#(subagent)\#(promptField),"session_id":"@SESSION@"}"#
@@ -256,6 +256,11 @@ enum FakeLine {
     /// The Bash tool result of a command started in the background: where its output goes, and its task id.
     static func backgroundBash(toolUseID: String, taskID: String, outputFile: String) -> String {
         #"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"\#(toolUseID)","type":"tool_result","content":"Command running in background with ID: \#(taskID). Output is being written to: \#(outputFile). You will be notified when it completes.","is_error":false}]},"parent_tool_use_id":null,"tool_use_result":{"backgroundTaskId":"\#(taskID)"}}"#
+    }
+
+    /// The Bash tool result of a foreground command Claude Code moved to the background on its timeout (#616).
+    static func movedToBackground(toolUseID: String, taskID: String, outputFile: String) -> String {
+        #"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"\#(toolUseID)","type":"tool_result","content":"Command did not complete within its 600s timeout and was moved to the background (ID: \#(taskID)). Output is being written to: \#(outputFile). You will be notified when it completes. If it is still running after 30m in the background, it will be stopped and you will be notified.","is_error":false}]},"parent_tool_use_id":null,"tool_use_result":{"stdout":"","stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false,"backgroundTaskId":"\#(taskID)","timedOutAfterMs":600000}}"#
     }
 
     /// The sign-in link `claude auth login` prints.

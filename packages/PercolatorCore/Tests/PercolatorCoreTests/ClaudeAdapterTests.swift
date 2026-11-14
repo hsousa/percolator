@@ -584,16 +584,29 @@ import PercolatorProtocol
         #expect(all.map(\.title) == ["A", "B", nil, nil])
     }
 
-    @Test func aBashResultWithoutAPathOrInTranscriptModeMakesNoSignal() {
+    @Test func aBashResultNamingABackgroundTaskMarksItBackgroundInStreamModeOnly() {
         let line = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Command running in background with ID: b1. Output is being written to: /tmp/x/tasks/b1.output. You will be notified.","is_error":false}]},"tool_use_result":{"backgroundTaskId":"b1"}}"#
         var stream = ClaudeAdapter()
-        #expect(signals(stream.decode(Data(line.utf8))).map(\.outputFile) == ["/tmp/x/tasks/b1.output"])
+        let started = signals(stream.decode(Data(line.utf8)))
+        #expect(started.map(\.outputFile) == ["/tmp/x/tasks/b1.output"])
+        #expect(started.map(\.isBackgrounded) == [true])
+        #expect(started.map(\.toolUseID) == ["toolu_1"])
         var transcript = ClaudeAdapter(mode: .transcript)
         #expect(signals(transcript.decode(Data(line.utf8))).isEmpty)
         let noPath = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"started","is_error":false}]},"tool_use_result":{"backgroundTaskId":"b1"}}"#
-        #expect(signals(stream.decode(Data(noPath.utf8))).isEmpty)
+        #expect(signals(stream.decode(Data(noPath.utf8))) == [TaskSignal(kind: .output, taskID: "b1", isBackgrounded: true)])
         let noTask = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Output is being written to: /tmp/x/tasks/b1.output. ok","is_error":false}]}}"#
         #expect(signals(stream.decode(Data(noTask.utf8))).isEmpty)
+        let emptyID = #"{"type":"user","message":{"role":"user","content":[]},"tool_use_result":{"backgroundTaskId":""}}"#
+        #expect(signals(stream.decode(Data(emptyID.utf8))).isEmpty)
+    }
+
+    /// #616: the tool result of a foreground Bash that Claude Code moved to the background on its timeout (shape from a real
+    /// 2.1.316 transcript; its `task_started` said `is_backgrounded: false`).
+    @Test func aForegroundBashMovedToTheBackgroundOnItsTimeoutIsMarkedBackground() {
+        var adapter = ClaudeAdapter()
+        let output = signals(adapter.decode(Data(FakeLine.movedToBackground(toolUseID: "toolu_1", taskID: "b1", outputFile: "/tmp/x/tasks/b1.output").utf8)))
+        #expect(output == [TaskSignal(kind: .output, taskID: "b1", toolUseID: "toolu_1", isBackgrounded: true, outputFile: "/tmp/x/tasks/b1.output")])
     }
 
     @Test func theStopRequestIsAControlRequestForTheTask() {

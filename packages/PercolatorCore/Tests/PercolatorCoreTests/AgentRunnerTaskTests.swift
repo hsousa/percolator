@@ -145,6 +145,33 @@ import PercolatorProtocol
         #expect(f.tasks[0].endedAt == Date(timeIntervalSince1970: 1_792_000_005))
     }
 
+    /// #616: a foreground command Claude moved to the background on its timeout outlives the turn, and the process stays
+    /// for it (retiring the process killed the command and its notification).
+    @Test(.timeLimit(.minutes(1)))
+    func aCommandMovedToTheBackgroundKeepsTheProcessPastTheTurnUntilItEnds() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: Self.session),
+            FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Run tests", background: false),
+            FakeLine.movedToBackground(toolUseID: "toolu_1", taskID: "b1", outputFile: "/tmp/x/tasks/b1.output"),
+            FakeLine.result("waiting"),
+            "#waitfile finish",
+            FakeLine.taskUpdated(id: "b1", status: "killed", endMs: 1_792_000_005_000),
+        ])
+        try await f.start(idleTimeout: .milliseconds(100))
+        #expect(await TerminalProbe.eventually { await !f.runner.isInTurn })
+        #expect(f.book.entry(taskID: "b1")?.isBackground == true)
+        try await Task.sleep(for: .milliseconds(300))
+        // Several idle timeouts have passed since the turn ended: the command still runs and so does the process.
+        #expect(f.tasks.first?.status == .running)
+        #expect(await f.runner.isProcessRunning)
+        try f.fake.touch("finish")
+        #expect(await TerminalProbe.eventually(timeout: .seconds(15)) { await !f.runner.isProcessRunning })
+        #expect(f.tasks.first?.status == .stopped)
+        #expect(f.tasks[0].endedAt == Date(timeIntervalSince1970: 1_792_000_005))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func stopTaskWritesTheControlRequestAndLeavesTheTaskRunningUntilClaudeSaysOtherwise() async throws {
         let f = try Fixture()

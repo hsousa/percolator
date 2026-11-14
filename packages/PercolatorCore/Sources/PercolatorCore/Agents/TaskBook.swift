@@ -169,11 +169,14 @@ final class TaskBook: Sendable {
         return [entry.task]
     }
 
+    /// A background Bash result: where the output goes and, for a command moved to the background on its timeout (#616),
+    /// that it now outlives its turn. Neither is on the wire, so nothing is reported (the change still persists).
     private static func recordOutput(_ signal: TaskSignal, in state: inout State) -> [AgentTask] {
-        guard let path = signal.outputFile, path.utf8.count <= maxPathLength else { return [] }
+        let path = signal.outputFile.flatMap { $0.utf8.count <= maxPathLength ? $0 : nil }
         if let index = state.entries.lastIndex(where: { $0.task.id == signal.taskID }) {
-            state.entries[index].outputFile = path
-        } else if state.pendingOutputs.count < maxPendingOutputs || state.pendingOutputs[signal.taskID] != nil {
+            if let path { state.entries[index].outputFile = path }
+            if signal.isBackgrounded == true { state.entries[index].isBackground = true }
+        } else if let path, state.pendingOutputs.count < maxPendingOutputs || state.pendingOutputs[signal.taskID] != nil {
             state.pendingOutputs[signal.taskID] = path
         }
         return []

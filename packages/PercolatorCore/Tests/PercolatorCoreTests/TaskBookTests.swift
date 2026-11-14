@@ -158,6 +158,38 @@ import PercolatorProtocol
         #expect(book.tasks.last?.kind == .command)
     }
 
+    /// #616: a foreground Bash that runs past its timeout is moved to the background; only its tool result says so.
+    @Test func aForegroundCommandMovedToTheBackgroundOutlivesItsTurnAndThatIsPersisted() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let log = log(temp)
+        let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
+        _ = book.apply(TaskSignal(kind: .started, taskID: "b1", runID: "r1", toolUseID: "toolu_1", title: "Test", taskType: "local_bash", isBackgrounded: false), at: Self.t0)
+        #expect(book.runningBackgroundKeys.isEmpty)
+        let moved = TaskSignal(kind: .output, taskID: "b1", toolUseID: "toolu_1", isBackgrounded: true, outputFile: "/tmp/x/tasks/b1.output")
+        #expect(book.apply(moved, at: later(600)).isEmpty)
+        #expect(book.runningBackgroundKeys == [book.tasks[0].key])
+        #expect(book.endTurn(at: later(601)).isEmpty)
+        #expect(book.tasks[0].status == .running)
+        #expect(book.entry(taskID: "b1")?.outputFile == "/tmp/x/tasks/b1.output")
+        #expect(TaskBook(agent: Self.agent, log: log, now: later(700)).entry(taskID: "b1")?.isBackground == true)
+    }
+
+    @Test func aMoveWithoutAUsablePathStillMarksTheTaskBackgroundAndAnUnseenTaskWaitsForItsStart() {
+        let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
+        _ = book.apply(TaskSignal(kind: .started, taskID: "b1", runID: "r1", title: "Test", taskType: "local_bash", isBackgrounded: false), at: Self.t0)
+        _ = book.apply(TaskSignal(kind: .output, taskID: "b1", isBackgrounded: true), at: later(1))
+        #expect(book.entry(taskID: "b1")?.isBackground == true)
+        _ = book.apply(TaskSignal(kind: .started, taskID: "b2", runID: "r2", title: "Test", taskType: "local_bash", isBackgrounded: false), at: Self.t0)
+        _ = book.apply(TaskSignal(kind: .output, taskID: "b2", isBackgrounded: true, outputFile: String(repeating: "/", count: 5_000)), at: later(1))
+        #expect(book.entry(taskID: "b2")?.isBackground == true)
+        #expect(book.entry(taskID: "b2")?.outputFile == nil)
+        // A result for a task Claude never started creates nothing.
+        _ = book.apply(TaskSignal(kind: .output, taskID: "b3", isBackgrounded: true), at: later(1))
+        #expect(book.entry(taskID: "b3") == nil)
+        #expect(book.endTurn(at: later(2)).isEmpty)
+    }
+
     @Test func anOutputPathBeforeTheStartIsRemembered() {
         let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
         _ = book.apply(TaskSignal(kind: .output, taskID: "b1", outputFile: "/tmp/x/tasks/b1.output"), at: Self.t0)

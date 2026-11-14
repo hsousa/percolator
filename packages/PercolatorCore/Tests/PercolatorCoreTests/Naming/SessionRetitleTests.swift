@@ -26,8 +26,8 @@ import Testing
     // MARK: 1–2, 7, 16. Arming
 
     /// A bare `/command` + unresolved reference: nothing to name from at create, so the marker is armed; the real first
-    /// turn's end (through the supervisor's settle hook) then re-titles from the prompt and the reply (after the reply's
-    /// provisional title, #582).
+    /// turn's end (through the supervisor's settle hook) then re-titles from the prompt and the reply. The reply itself
+    /// renames nothing (#612: a turn's first reply names the workflow step, not the subject).
     @Test(.timeLimit(.minutes(1)))
     func aThinPromptIsArmedAtCreateAndRetitledAfterItsFirstTurn() async throws {
         let r = try await Rig(localConfig: Self.referenceConfig)
@@ -46,7 +46,7 @@ import Testing
         try r.f.fake.touch("go")
         #expect(try await waitFor { try await r.stored(created.id).retitle == nil })
         await r.namer.waitForIdle()
-        #expect(await r.generator.calls.count == 2)
+        #expect(await r.generator.calls.count == 1)
         let task = try #require(await r.generator.calls.last?.task)
         #expect(task.contains(Self.reply))
         let stored = try await r.stored(created.id)
@@ -105,9 +105,8 @@ import Testing
         let session = try await r.armedSession(prompt: "/ptr:issue look at the sync")
         var events = r.f.hub.subscribe().makeAsyncIterator()
         try await r.turnEnds(session, reply: Self.reply)
-        #expect(await r.generator.calls.map(\.task) == [
-            "The person's first message: look at the sync\nThe agent's latest reply began: \(Self.reply)\nName the session after what the work is about.",
-        ])
+        let context = RetitleContext.make(items: [RetitleContextTests.result(Self.reply)], prompt: "/ptr:issue look at the sync")
+        #expect(await r.generator.calls.map(\.task) == [SessionNamer.retitleTask(previousTitle: "placeholder", context: context)])
         let stored = try await r.stored(session.id)
         #expect(stored.name == "Fix It")
         #expect(Self.branchOf(stored) == "fix-it")
@@ -280,7 +279,7 @@ import Testing
     }
 
     /// The create-time naming still running holds the session too: a turn end starts no re-title meanwhile (it waits for
-    /// that naming to end: `SessionRetitleMidTurnTests`).
+    /// that naming to end).
     @Test(.timeLimit(.minutes(1)))
     func aTurnEndWhileTheCreateTimeNamingRunsStartsNothing() async throws {
         let r = try await Rig(gated: true)
@@ -296,6 +295,38 @@ import Testing
         #expect(try await r.stored(session.id).retitle?.turnsLeft == 3)
         await r.generator.release()
         await r.namer.waitForIdle()
+    }
+
+    /// A turn that ends while the create-time naming is still deciding (an unresolved issue lookup takes up to 5 s, #612)
+    /// and before the marker is armed is not lost: it is remembered and re-titles once the naming armed the marker.
+    @Test(.timeLimit(.minutes(1)))
+    func aTurnEndBeforeTheMarkerIsArmedStillRetitles() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        let manager = r.f.manager
+        let agent = session.agents[0].id
+        r.seed(session, reply: Self.reply)
+        await manager.setBeforeRetitleArmForTesting {
+            await manager.turnSettled(agent, session: session.id, succeeded: true)
+        }
+        await r.namer.start(session: session.id, prompt: "/ptr:done", match: nil, renameBranch: false)
+        #expect(try await waitFor { try await r.stored(session.id).name == "Fix It" })
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.count == 1)
+        #expect(try await r.stored(session.id).retitle == nil)
+    }
+
+    /// A re-title that keeps the placeholder (or repeats the reference) says nothing new: refused, never `Issue #217 (#217)`.
+    @Test(.timeLimit(.minutes(1)), arguments: ["Issue #217", "placeholder", "Fix Issue 217"])
+    func aRetitleRepeatingThePlaceholderOrReferenceIsNotApplied(title: String) async throws {
+        let r = try await Rig(reply: GeneratedName(title: title, branch: "x"), localConfig: Self.oneModel)
+        defer { r.f.temp.remove() }
+        let session = try await r.armedSession(prompt: "/ptr:issue 217")
+        try await r.turnEnds(session, reply: Self.reply)
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "placeholder")
+        #expect(stored.retitle?.turnsLeft == 2)
     }
 
     // MARK: 11–12. Branch and contention
@@ -419,8 +450,7 @@ import Testing
 
     // MARK: Queue independence
 
-    /// A successful turn end with a prompt queued both re-titles (from that turn's reply, after its provisional title) and
-    /// dispatches the queue's head.
+    /// A successful turn end with a prompt queued both re-titles (from that turn's reply) and dispatches the queue's head.
     /// Real turns through the supervisor's settle hook; the dispatched turn is held so only the first turn's end can
     /// have re-titled.
     @Test(.timeLimit(.minutes(1)))
@@ -444,8 +474,8 @@ import Testing
         #expect(await r.f.agents.queue(of: agent, in: session).items.isEmpty)
         #expect(try await waitFor { try await r.stored(session.id).retitle == nil })
         await r.namer.waitForIdle()
-        #expect(await r.generator.calls.count == 2)
-        #expect(await r.generator.calls.last?.task.contains("began: one") == true)
+        #expect(await r.generator.calls.count == 1)
+        #expect(await r.generator.calls.last?.task.contains("one") == true)
         let stored = try await r.stored(session.id)
         #expect(stored.name == "Fix It")
         #expect(stored.retitle == nil)
@@ -459,12 +489,12 @@ import Testing
     /// generic name, #582) and is armed; the first turn then names it from the reply, with the built-in issue reference's
     /// label and branch prefix when it holds an issue number (the one-shot is told the reference's label, not nothing).
     @Test(.timeLimit(.minutes(1)), arguments: [
-        ("/ptr:done", "(only a command or reference)", nil),
-        ("/ptr:issue 217", "#217", "217"),
-        ("/snt:issue ABC-123", "ABC-123", nil),
-        ("/snt:issue #217", "#217", "217"),
+        ("/ptr:done", nil),
+        ("/ptr:issue 217", "217"),
+        ("/snt:issue ABC-123", nil),
+        ("/snt:issue #217", "217"),
     ])
-    func aBareCommandKeepsItsPlaceholderThenIsRetitled(prompt: String, asked: String, issue: String?) async throws {
+    func aBareCommandKeepsItsPlaceholderThenIsRetitled(prompt: String, issue: String?) async throws {
         let r = try await Rig(reply: GeneratedName(title: "Fix Unspecified Issue", branch: "fix-unspecified-issue"))
         defer { r.f.temp.remove() }
         let session = try await r.pendingSession()
@@ -479,7 +509,7 @@ import Testing
 
         await r.generator.release(with: GeneratedName(title: "Sync Retry", branch: "sync-retry"))
         try await r.turnEnds(named, reply: Self.reply)
-        #expect(await r.generator.calls.last?.task.contains("first message: \(asked)\n") == true)
+        #expect(await r.generator.calls.last?.task.contains("<<<\n\(prompt)\n>>>") == true)
         let stored = try await r.stored(session.id)
         #expect(stored.name == (issue.map { "Sync Retry (#\($0))" } ?? "Sync Retry"))
         #expect(Self.branchOf(stored) == (issue.map { "\($0)-sync-retry" } ?? "sync-retry"))
@@ -600,6 +630,55 @@ import Testing
         #expect(stored.retitle == nil)
     }
 
+    // MARK: #612. What a re-title may answer
+
+    /// The agent's first steps are workflow ("Update Board Status"): such an answer is refused, the attempt is spent, the
+    /// placeholder stays.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        GeneratedName(title: "Update Board Status", branch: "update-board-status"),
+        GeneratedName(title: "Name Session After Work", branch: "name-session-after-work"),
+    ])
+    func aWorkflowOrEchoedRetitleIsNotApplied(answer: GeneratedName) async throws {
+        let r = try await Rig(reply: answer, localConfig: Self.oneModel)
+        defer { r.f.temp.remove() }
+        let session = try await r.armedSession(prompt: "/ptr:issue 596")
+        try await r.turnEnds(session, reply: "Moving issue 596 to In Progress on the board.")
+        #expect(await r.generator.calls.count == 1)
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "placeholder")
+        #expect(Self.branchOf(stored) == "placeholder")
+        #expect(stored.retitle?.turnsLeft == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLongRetitleIsCappedAtFortyCharacters() async throws {
+        let r = try await Rig(reply: GeneratedName(title: "Rework Naming From Referenced Issues And Branches", branch: "rework-naming"))
+        defer { r.f.temp.remove() }
+        let session = try await r.armedSession(prompt: "/ptr:issue 596")
+        try await r.turnEnds(session, reply: Self.reply)
+        #expect(try await r.stored(session.id).name == "Rework Naming From Referenced Issues And (#596)")
+    }
+
+    /// A reply mid-turn renames nothing and starts no one-shot (#612): only the turn's end re-titles.
+    @Test(.timeLimit(.minutes(1)))
+    func aReplyMidTurnRenamesNothing() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        let session = try await r.armedSession()
+        let agent = session.agents[0].id
+        try r.f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text("Updating the board."), "#waitfile go", FakeLine.result("Done.")])
+        try await r.f.manager.prompt(AgentPromptParams(agentID: agent, text: "go on"))
+        #expect(await waitFor { r.f.agents.hub.conversation(agent).items.contains { if case .assistant = $0 { true } else { false } } })
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.isEmpty)
+        #expect(try await r.stored(session.id).name == "placeholder")
+        try r.f.fake.touch("go")
+        #expect(try await waitFor { try await r.stored(session.id).retitle == nil })
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.count == 1)
+        await r.f.agents.stop([agent])
+    }
+
     // MARK: 15. References
 
     @Test(.timeLimit(.minutes(1)))
@@ -609,9 +688,8 @@ import Testing
         let session = try await r.thinSession()
         #expect(try await r.stored(session.id).retitle?.prompt == "/ptr:issue 217")
         try await r.turnEnds(session, reply: Self.reply)
-        #expect(await r.generator.calls.map(\.task) == [
-            "The person's first message: #217\nThe agent's latest reply began: \(Self.reply)\nName the session after what the work is about.",
-        ])
+        let context = RetitleContext.make(items: [RetitleContextTests.result(Self.reply)], prompt: "/ptr:issue 217")
+        #expect(await r.generator.calls.map(\.task) == [SessionNamer.retitleTask(previousTitle: "placeholder", context: context)])
         let stored = try await r.stored(session.id)
         #expect(stored.name == "Fix It (#217)")
         #expect(Self.branchOf(stored) == "217-fix-it")

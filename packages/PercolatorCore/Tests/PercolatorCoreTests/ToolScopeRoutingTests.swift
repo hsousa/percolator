@@ -305,7 +305,7 @@ import PercolatorProtocol
             .sessionPreviewWorkspace(SessionPreviewParams(projectID: project, name: "n", workspace: nil)),
             .sessionArchive(SessionArchiveParams(sessionID: session, removeWorktree: false, force: true)),
             .sessionUnarchive(SessionTarget(sessionID: session)),
-            .sessionRename(SessionRenameParams(sessionID: session, name: "renamed", branch: nil)),
+            .sessionRename(SessionRenameParams(sessionID: rig.other.id, name: "renamed", branch: nil)),
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),

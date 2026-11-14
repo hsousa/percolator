@@ -105,6 +105,13 @@ public actor DaemonSession: ToolContext {
         if case .browser(let tab) = surface { tabs.removeAll { $0.id == tab } }
     }
 
+    /// `session.rename` of this session, the title only (#612). Resent after a lost connection: the same title twice is
+    /// the same rename.
+    public func renameSession(title: String) async throws {
+        let response = try await send(.sessionRename(SessionRenameParams(sessionID: sessionID, name: title)))
+        guard case .session = response else { throw Self.unexpected(response) }
+    }
+
     public func reveal(_ surface: Surface) async throws {
         let response = try await send(.layoutReveal(LayoutRevealParams(sessionID: sessionID, surface: surface)))
         if case .session(let session) = response { await settle(on: session) }

@@ -128,6 +128,76 @@ import Testing
         }
     }
 
+    // MARK: Built-in `#N` through `gh` (#612)
+
+    /// A fake `gh` that prints its arguments and working directory as the issue's title, and a fixed body.
+    private static let echoingGH = #"printf '{"title":"%s @ %s","body":"Rows get hover actions.\\nAnd a chip."}' "$*" "$(pwd)""#
+
+    @Test func theIssueTitleAndBodyComeFromGhIssueViewInTheWorkspace() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.script(named: "gh", Self.echoingGH)
+        let issue = try #require(await r.resolver().resolveIssue("596", in: r.workspace))
+        #expect(issue.title == "issue view 596 --json title,body @ \(r.workspace.path)")
+        #expect(issue.body == "Rows get hover actions.\nAnd a chip.")
+    }
+
+    @Test func theBodyIsCappedAndControlCharactersDropped() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let long = String(repeating: "word ", count: 600)
+        try r.script(named: "gh", #"printf '{"title":"Queue\\u001b[1m rows\\u0007","body":"a\\u0000b\\r\\n\#(long)"}'"#)
+        let issue = try #require(await r.resolver().resolveIssue("596", in: r.workspace))
+        #expect(issue.title == "Queue[1m rows")
+        #expect(issue.body.hasPrefix("ab\nword word"))
+        #expect(issue.body.count == ReferenceResolver.maxIssueBodyLength)
+    }
+
+    @Test func aFailingMissingOrOddGhIsNil() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        // No `gh` on the path at all.
+        #expect(await r.resolver().resolveIssue("596", in: r.workspace) == nil)
+        for body in [
+            #"printf '{"title":"Fine","body":""}'; exit 1"#, // a non-GitHub remote, a missing issue, not logged in
+            "echo not json",
+            #"printf '{"title":"   ","body":"x"}'"#,
+            #"printf '{"body":"x"}'"#,
+        ] {
+            try r.script(named: "gh", body)
+            #expect(await r.resolver().resolveIssue("596", in: r.workspace) == nil, "\(body)")
+        }
+    }
+
+    @Test func aMissingBodyIsEmpty() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.script(named: "gh", #"printf '{"title":"Queue rows","body":null}'"#)
+        #expect(await r.resolver().resolveIssue("596", in: r.workspace) == ResolvedIssue(title: "Queue rows", body: ""))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSlowGhTimesOutToNil() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.script(named: "gh", "sleep 600")
+        let clock = ManualClock()
+        async let issue = r.resolver(timeout: .milliseconds(500), clock: clock).resolveIssue("596", in: r.workspace)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(500))
+        #expect(await issue == nil)
+    }
+
+    @Test func onlyAnIssueNumberEverRuns() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.script(named: "gh", #"touch "\#(r.marker.path)"; printf '{"title":"x"}'"#)
+        for number in ["-1", "ENG-42", "1 2", "", "0", "05", "--help", String(repeating: "9", count: 20)] {
+            #expect(await r.resolver().resolveIssue(number, in: r.workspace) == nil, "\(number)")
+        }
+        #expect(!FileManager.default.fileExists(atPath: r.marker.path))
+    }
+
     @Test func idCharsetIsLettersDigitsDotDashUnderscoreStartingWithALetterOrDigit() {
         #expect(ReferenceResolver.isSafeID("209"))
         #expect(ReferenceResolver.isSafeID("ENG-42"))

@@ -39,12 +39,13 @@ public struct ResolvedAutoName: Sendable, Equatable {
     /// are set (`[]` turns it off). `references` stays the configured list (Settings shows only that).
     public var matchReferences: [ReferenceConfig] { referencesSet ? references : Self.builtInReferences }
 
-    /// `/cmd 574`, `/cmd #574` or `#574` anywhere: issue 574, labelled `#574`. No resolver (nothing is run). The command
-    /// holds no `/` (a path's arguments aren't issues), `#` follows no word character, `.`, `/`, `&` or `#` (URL
-    /// fragments, `step#2`), and no issue number starts with 0 (hex colours like `#000000`).
-    public static let builtInReferences = [
-        ReferenceConfig(pattern: #"(?:^/[^\s/]+\s+#?|(?<![\w./&#])#)(?<id>[1-9]\d*)\b"#, label: "#{id}", resolve: nil),
-    ]
+    /// `/cmd 574`, `/cmd #574` or `#574` anywhere: issue 574, labelled `#574`. No configured resolver: the namer looks the
+    /// issue up through `gh` itself (`ReferenceResolving.resolveIssue`, #612). The command holds no `/` (a path's arguments
+    /// aren't issues), `#` follows no word character, `.`, `/`, `&` or `#` (URL fragments, `step#2`), and no issue number
+    /// starts with 0 (hex colours like `#000000`).
+    public static let builtInReference =
+        ReferenceConfig(pattern: #"(?:^/[^\s/]+\s+#?|(?<![\w./&#])#)(?<id>[1-9]\d*)\b"#, label: "#{id}", resolve: nil)
+    public static let builtInReferences = [builtInReference]
 }
 
 /// Config with every default applied. Produced by `ConfigLoader`.

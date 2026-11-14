@@ -4,13 +4,12 @@ import PercolatorProtocol
 import Synchronization
 
 /// The re-title marker (#303): a session whose create-time name had nothing to go on (a bare `/command`, an unresolved
-/// reference) is named again from its prompt and the agent's first replies, at most `retitleTurns` times. The marker is
+/// reference) is named again from its conversation after a successful turn (#612), at most `retitleTurns` times. The marker is
 /// cleared by a successful re-title, the last attempt ending, a manual rename and archive; `applyRetitle` (in
 /// `SessionManager+Rename`) applies under the operation guard only while it is still set.
 extension SessionManager {
     private static let retitleLogger = Logger(subsystem: "dev.percolator.daemon", category: "naming")
     static let retitlePromptCap = 2048
-    static let retitleReplyCap = 1500
 
     func setBeforeRetitleArmForTesting(_ hook: (@Sendable () async -> Void)?) { beforeRetitleArm = hook }
 
@@ -86,27 +85,31 @@ extension SessionManager {
         }
     }
 
-    /// Last assistant reply text of the agent's in-memory conversation: the newest of a non-empty `.turnResult` text and
-    /// the text blocks of an `.assistant` item (mid-turn, #582, the running turn's text is newer than the last result);
-    /// trimmed, capped to 1500 unicode scalars; "" when none. A subagent's message (`parentToolUseID` set) is not the
-    /// agent's reply; a tool-use-only message and a blank result are skipped.
-    func latestReplyText(agent: AgentID) -> String {
-        var text = ""
-        for item in agents.hub.conversation(agent).items.reversed() {
-            switch item {
-            case let .turnResult(turn): text = (turn.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            case let .assistant(message) where message.parentToolUseID == nil: text = Self.textBlocks(of: message)
-            default: continue
-            }
-            if !text.isEmpty { break }
-        }
-        return String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.retitleReplyCap)))
+    /// The agent's in-memory conversation, what the re-title reads (`RetitleContext`, #612).
+    func conversationItems(agent: AgentID) -> [ConversationItem] {
+        agents.hub.conversation(agent).items
     }
 
-    private static func textBlocks(of message: AssistantMessage) -> String {
-        message.blocks.compactMap { block -> String? in
-            if case let .text(value) = block { return value }
-            return nil
-        }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    /// The session's current name (the re-title's "previous title").
+    func sessionName(_ id: SessionID) async -> String? {
+        await store.session(id)?.name
+    }
+
+    /// The branch fallback's title (#612): from the branch the session's worktree HEAD is on (the stored one when HEAD
+    /// can't be read). Nil for a root session, a default branch, the daemon's own placeholder branch made from `prompt`
+    /// (`branchPrefix` + slug: it only repeats the prompt), or a title the session already has (any case).
+    func branchFallbackTitle(for id: SessionID, prompt: String?) async -> String? {
+        guard let session = await store.session(id), case let .worktree(path, stored, _, _) = session.workspace,
+              let project = await store.project(session.projectID) else { return nil }
+        let head = try? await worktrees.currentBranch(worktree: URL(fileURLWithPath: path, isDirectory: true))
+        guard let branch = (head ?? nil) ?? stored else { return nil }
+        if let prompt {
+            let config = await configs.config(for: project)
+            if NameNormalizer.isPlaceholderBranch(branch, prompt: prompt, references: config.autoName.matchReferences, prefix: config.branchPrefix) {
+                return nil
+            }
+        }
+        guard let title = NameNormalizer.branchTitle(branch), title.lowercased() != session.name.lowercased() else { return nil }
+        return title
     }
 }

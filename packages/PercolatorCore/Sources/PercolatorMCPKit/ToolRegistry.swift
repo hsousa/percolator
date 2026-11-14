@@ -26,6 +26,7 @@ public protocol ToolContext: Sendable {
     /// `preview.open` (#478, ADR 0004): the session's preview tab on `path` (the daemon checks its read scope; this call
     /// touches the path), new in `region` (nil: side) or the file's existing tab where it is.
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab
+    func renameSession(title: String) async throws
 
     // Browser page tools (#318): one CDP call on a tab this session holds (the daemon checks the method allowlist,
     // takeover and pacing; a page-side CDP error is the answer's `error`), and the tab's navigation. `resend` false:

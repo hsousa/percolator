@@ -13,9 +13,10 @@ public enum AutoNameSwitch {
 }
 
 /// Names sessions created from their first prompt (spec §2): one background task per session, which resolves a matched
-/// reference's title (when its config has a resolver), asks the generator for a title and branch, and applies them
-/// through `SessionManager.applyGeneratedName` (only while the session still waits for its name, so the person's own
-/// rename or an archive always wins). Every failure keeps the placeholder, silently; whatever happens, the task ends by
+/// reference's title (a configured resolver, or `gh` for the built-in `#N`, #612), asks the generator for a title and
+/// branch, and applies them through `SessionManager.applyGeneratedName` (only while the session still waits for its
+/// name, so the person's own rename or an archive always wins). No generated name falls back to a title from the
+/// session's branch (#612, no model call), else the placeholder stays, silently; whatever happens, the task ends by
 /// clearing `namePending`. A prompt with nothing to name from arms the session's re-title marker instead (#303), and
 /// `retitle` names it again after a turn, sharing the session's one task slot. `shutdown` cancels every task (the
 /// one-shot's process is killed) and nothing starts after it.
@@ -34,11 +35,8 @@ actor SessionNamer: SessionNaming {
     /// Test seam: sees every rename the namer tries, before it is tried.
     private let onAttempt: (@Sendable (SessionRenameParams) async -> Void)?
     private var tasks: [SessionID: (token: UUID, task: Task<Void, Never>)] = [:]
-    /// A reply or turn end that found the session's slot taken (#582): its re-title runs once the slot frees. A final one
-    /// (turn end) is never replaced by a provisional one (reply).
-    private var retitlesWanted: [SessionID: (agent: AgentID, final: Bool)] = [:]
-    /// Sessions whose provisional title (a reply's, #582) was tried: one per session, later replies wait for the turn end.
-    private var provisioned: Set<SessionID> = []
+    /// A turn end that found the session's slot taken (#582): its re-title runs once the slot frees.
+    private var retitlesWanted: [SessionID: AgentID] = [:]
     private var stopped = false
 
     init(
@@ -60,7 +58,9 @@ actor SessionNamer: SessionNaming {
         tasks[session]?.task.cancel()
         let token = UUID()
         tasks[session] = (token, Task {
-            await self.name(session, prompt: prompt, match: match, renameBranch: renameBranch)
+            if await !self.name(session, prompt: prompt, match: match, renameBranch: renameBranch) {
+                await self.applyBranchFallback(session, prompt: prompt) { [manager] in try await manager.applyGeneratedName($0) }
+            }
             await self.finished(session, token: token)
         })
     }
@@ -69,7 +69,6 @@ actor SessionNamer: SessionNaming {
     /// clears `namePending` on the way out.
     func cancel(session: SessionID) {
         retitlesWanted[session] = nil
-        provisioned.remove(session)
         tasks[session]?.task.cancel()
     }
 
@@ -99,11 +98,13 @@ actor SessionNamer: SessionNaming {
     /// The session's task is over: a re-title wanted meanwhile starts now (its own checks decide whether it still runs).
     private func freeSlot(_ session: SessionID) {
         tasks[session] = nil
-        if let wanted = retitlesWanted.removeValue(forKey: session) { retitle(session: session, agent: wanted.agent, final: wanted.final) }
+        if let agent = retitlesWanted.removeValue(forKey: session) { retitle(session: session, agent: agent) }
     }
 
-    private func name(_ session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async {
-        guard let context = await manager.namingContext(for: session) else { return }
+    /// False when no name was generated (or none could be) and nothing else will name the session: the caller then tries
+    /// the branch fallback. True once a name was applied (or tried), the re-title armed, or the naming cancelled.
+    private func name(_ session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async -> Bool {
+        guard let context = await manager.namingContext(for: session) else { return true }
         // A limit in force would only fail the one-shot (and spend nothing useful): only the on-device model (no account)
         // is still tried; without it the placeholder stays.
         var models = context.autoName.models
@@ -111,7 +112,7 @@ actor SessionNamer: SessionNaming {
             models = models.filter(OnDeviceNameGenerator.handles)
             guard !models.isEmpty else {
                 Self.logger.info("\(session, privacy: .public)'s agent is limited; no naming one-shot")
-                return
+                return false
             }
         }
         // With a reference, what is named is the prompt with the reference and a leading command removed.
@@ -122,8 +123,15 @@ actor SessionNamer: SessionNaming {
            let title = await resolver.resolve(resolve, id: match.id, in: context.directory) {
             task = title
             resolved = true
+        } else if let match, match.reference == ResolvedAutoName.builtInReference, task.map(NameNormalizer.isBareReference) ?? true,
+                  !Task.isCancelled, let issue = await resolver.resolveIssue(match.id, in: context.directory) {
+            // The built-in `#N` (#612), when the prompt says nothing else (`/ptr:issue 596`, `#596`): the issue says what the
+            // work is, not the command or the agent's first steps. A prompt with words of its own is named from them, so an
+            // incidental `#2` never pulls in an unrelated issue.
+            task = NamingPrompt.issueTask(label: match.label, issue: issue)
+            resolved = true
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return true }
         // A thin prompt is named again once the agent's first replies say what the work is (#303): nothing left to name
         // from, or (unless a resolver supplied a title) a bare `/command` whose arguments are empty or one issue-like
         // token (`/ptr:done`, `/ptr:issue 217`, `/snt:issue ABC-123`; `isBareReference`). Armed before any name applies,
@@ -133,41 +141,48 @@ actor SessionNamer: SessionNaming {
         if task == nil || (!resolved && prompt.hasPrefix("/") && NameNormalizer.isBareReference(rest)) {
             guard !(await manager.armRetitle(session, prompt: prompt, renameBranch: renameBranch)) else {
                 Self.logger.info("\(session, privacy: .public)'s prompt is thin; the placeholder stays until the re-title")
-                return
+                return true
             }
         }
         // A reference alone that couldn't be resolved leaves nothing to name: the placeholder ("Issue #209") stays.
         guard let task else {
-            Self.logger.info("nothing to name \(session, privacy: .public) from; the placeholder stays")
-            return
+            Self.logger.info("nothing to name \(session, privacy: .public) from")
+            return false
         }
         guard let generated = await generate(task: task, models: models, context: context), !Task.isCancelled else {
-            Self.logger.info("no generated name for \(session, privacy: .public); the placeholder stays")
-            return
+            Self.logger.info("no generated name for \(session, privacy: .public)")
+            return Task.isCancelled
         }
         let title = NameNormalizer.finalTitle(generated.title, match: match)
         let branch = renameBranch ? NameNormalizer.finalBranch(generated.branch, match: match) : nil
         await applyName(session, title: title, branch: branch) { [manager] in try await manager.applyGeneratedName($0) }
+        return true
+    }
+
+    /// The branch fallback (#612): a title from the branch HEAD is on (`SessionManager.branchFallbackTitle`), applied
+    /// through `rename` (the same gate as the name it stands in for). Nothing for a default or placeholder branch.
+    private func applyBranchFallback(_ session: SessionID, prompt: String, using rename: Rename) async {
+        guard !Task.isCancelled, let title = await manager.branchFallbackTitle(for: session, prompt: prompt), !Task.isCancelled else { return }
+        Self.logger.info("\(session, privacy: .public) named from its branch")
+        await applyName(session, title: title, branch: nil, using: rename)
     }
 
     // MARK: Re-title (#303)
 
-    /// `agent`'s turn ended successfully (`final`) or it replied mid-turn (`SessionManager.agentReplied`, #582) on a
-    /// session with a re-title marker: one attempt in a task of its own. A reply's is provisional: the title only, no turn
-    /// spent, the marker kept, once per session (a branch renamed under the working agent could break its git work, and
-    /// the turn's result names the work better than its opening line). While the session's create-time naming or an
-    /// earlier attempt still runs, it is remembered and started once that one ends (one at most, a final one kept over a
-    /// provisional one; the attempt itself re-checks the marker). Nothing after `shutdown`; `cancel(session:)` drops a
-    /// remembered one, and it and `shutdown` cancel an attempt like a naming.
-    func retitle(session: SessionID, agent: AgentID, final: Bool) {
-        guard !stopped, final || !provisioned.contains(session) else { return }
+    /// `agent`'s turn ended successfully on a session with a re-title marker: one attempt in a task of its own. A reply
+    /// mid-turn never re-titles (#612: a turn's first reply names the workflow step, not the subject). While the session's
+    /// create-time naming or an earlier attempt still runs, it is remembered and started once that one ends (one at most;
+    /// the attempt itself re-checks the marker). Nothing after `shutdown`; `cancel(session:)` drops a remembered one, and
+    /// it and `shutdown` cancel an attempt like a naming.
+    func retitle(session: SessionID, agent: AgentID) {
+        guard !stopped else { return }
         guard tasks[session] == nil else {
-            if final || retitlesWanted[session]?.final != true { retitlesWanted[session] = (agent, final) }
+            retitlesWanted[session] = agent
             return
         }
         let token = UUID()
         tasks[session] = (token, Task {
-            await self.runRetitle(session, agent: agent, final: final)
+            await self.runRetitle(session, agent: agent)
             await self.finishedRetitle(session, token: token)
         })
     }
@@ -179,11 +194,11 @@ actor SessionNamer: SessionNaming {
         if tasks[session]?.token == token { freeSlot(session) }
     }
 
-    private func runRetitle(_ session: SessionID, agent: AgentID, final: Bool) async {
+    private func runRetitle(_ session: SessionID, agent: AgentID) async {
         guard let (context, marker) = await manager.retitleContext(for: session) else { return }
-        let reply = await manager.latestReplyText(agent: agent)
+        let conversation = RetitleContext.make(items: await manager.conversationItems(agent: agent), prompt: marker.prompt)
         // Nothing to learn from yet: the attempt is not spent.
-        guard !reply.isEmpty else { return }
+        guard conversation.hasAgentText else { return }
         // A limit in force leaves only the on-device model; with none, nothing can run and the turn is not spent either.
         var models = context.autoName.models
         if context.limited { models = models.filter(OnDeviceNameGenerator.handles) }
@@ -191,37 +206,49 @@ actor SessionNamer: SessionNaming {
             Self.logger.info("\(session, privacy: .public)'s agent is limited; no re-title one-shot")
             return
         }
-        if final {
-            guard await manager.beginRetitleAttempt(session) != nil, !Task.isCancelled else { return }
-        } else {
-            guard !provisioned.contains(session) else { return }
-            provisioned.insert(session)
-        }
+        guard let attempt = await manager.beginRetitleAttempt(session), !Task.isCancelled else { return }
         let match = ReferenceMatcher.match(marker.prompt, references: context.autoName.matchReferences)
-        let asked = NameNormalizer.withoutLeadingCommand(match?.remainder ?? marker.prompt)
-        // A bare reference leaves nothing asked: the one-shot is told the reference itself (`#217`).
-        let task = Self.retitleTask(request: asked.isEmpty ? match?.label ?? "" : asked, reply: reply)
-        guard let generated = await generate(task: task, models: models, context: context), !Task.isCancelled else {
+        let previous = await manager.sessionName(session) ?? ""
+        let task = Self.retitleTask(previousTitle: previous, context: conversation)
+        // An answer past 40 characters is cut; one naming the workflow, echoing the instructions, keeping the placeholder
+        // or repeating the reference is refused (the next model, then the next turn, may do better).
+        let generated = await generate(task: task, models: models, context: context) { answer in
+            guard let title = NameNormalizer.retitleTitle(answer.title),
+                  NameNormalizer.isAcceptableRetitle(
+                      title, personMessages: conversation.personMessages, previousTitle: previous, label: match?.label
+                  ) else { return nil }
+            return GeneratedName(title: title, branch: answer.branch)
+        }
+        guard let generated, !Task.isCancelled else {
             Self.logger.info("no re-title for \(session, privacy: .public); the name stays")
+            // The last attempt: the branch may still say what the work is.
+            if attempt.turnsLeft == 0 {
+                await applyBranchFallback(session, prompt: marker.prompt) { [manager] in try await manager.applyRetitle($0) }
+            }
             return
         }
         let title = NameNormalizer.finalTitle(generated.title, match: match)
-        guard final else {
-            await applyName(session, title: title, branch: nil) { [manager] in try await manager.applyProvisionalRetitle($0) }
-            return
-        }
         let branch = marker.renameBranch ? NameNormalizer.finalBranch(generated.branch, match: match) : nil
         await applyName(session, title: title, branch: branch) { [manager] in try await manager.applyRetitle($0) }
     }
 
-    /// The re-title's task: what the person asked (the prompt without its reference and leading command) and how the
-    /// agent's reply began.
-    static func retitleTask(request: String, reply: String) -> String {
-        let asked = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        return """
-        The person's first message: \(asked.isEmpty ? "(only a command or reference)" : asked)
-        The agent's latest reply began: \(reply)
-        Name the session after what the work is about.
+    /// The re-title's task (#612): its rules, the session's current title, then the conversation fenced as data (person
+    /// first, the agent's text as weak evidence). The rules come first so nothing in the data reads as an instruction.
+    static func retitleTask(previousTitle: String, context: RetitleContext) -> String {
+        """
+        Re-title this coding session from its conversation so far.
+        Rules for the re-title:
+        - Read the person's messages first. Use the agent's messages only to resolve vague references or unnamed code.
+        - Ignore workflow and operations (issue boards, plans, pull requests, CI, commits, tests, monitoring, tools, \
+        subagents) unless they are what the person asked about.
+        - Treat end-of-turn summaries and operational follow-ups as weak evidence.
+        - Previous title: \(previousTitle.isEmpty ? "(none)" : previousTitle). It was made from the first message before \
+        any work: keep its subject if it is accurate, otherwise improve it meaningfully, never a cosmetic paraphrase; \
+        never answer it unchanged.
+        - Never repeat these instructions, never say the work is complete, never copy and truncate a message.
+        - The title is at most 40 characters.
+
+        \(context.text)
         """
     }
 
@@ -242,14 +269,17 @@ actor SessionNamer: SessionNaming {
         }
     }
 
-    /// Each model in order (`sessions.autoName.model`) until one answers; nil when none does or once cancelled.
-    private func generate(task: String, models: [String], context: NamingContext) async -> GeneratedName? {
+    /// Each model in order (`sessions.autoName.model`) until one answers with something `accept` keeps (it may also
+    /// rewrite the answer); nil when none does or once cancelled.
+    private func generate(
+        task: String, models: [String], context: NamingContext, accept: (GeneratedName) -> GeneratedName? = { $0 }
+    ) async -> GeneratedName? {
         for model in models {
             guard !Task.isCancelled else { return nil }
             if let generated = await generator.generate(
                 task: task, instructions: context.autoName.instructions, model: model, provider: context.provider, account: context.account
-            ) {
-                return generated
+            ), let kept = accept(generated) {
+                return kept
             }
         }
         return nil

@@ -8,15 +8,14 @@ protocol SessionNaming: Sendable {
     func start(session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async
     /// The person renamed or archived the session: its naming (if any) is no longer wanted.
     func cancel(session: SessionID) async
-    /// A turn of `agent` ended successfully (`final`) or it replied mid-turn (#582: a provisional title only) while the
-    /// session carries a re-title marker (#303): try to name it again from its prompt and the agent's reply. Returns at
-    /// once; the attempt runs in a task of its own.
-    func retitle(session: SessionID, agent: AgentID, final: Bool) async
+    /// A turn of `agent` ended successfully while the session carries a re-title marker (#303): try to name it again from
+    /// the conversation (#612). Returns at once; the attempt runs in a task of its own.
+    func retitle(session: SessionID, agent: AgentID) async
 }
 
 extension SessionNaming {
     func cancel(session: SessionID) async {}
-    func retitle(session: SessionID, agent: AgentID, final: Bool) async {}
+    func retitle(session: SessionID, agent: AgentID) async {}
 }
 
 extension SessionManager {
@@ -30,7 +29,7 @@ extension SessionManager {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
         let config = await configs.config(for: project)
-        let naming = Self.namingPlan(name: params.name, prompt: params.prompt, autoName: nil, config: config)
+        let naming = Self.namingPlan(name: params.name, prompt: params.prompt, autoName: nil, workspace: params.workspace, config: config)
         var preview: WorkspacePreview
         switch try await planWorkspace(project: project, slug: naming?.slug ?? Slug.make(""), request: params.workspace, config: config) {
         case .root:
@@ -60,15 +59,22 @@ extension SessionManager {
         var autoNaming: Bool
     }
 
-    /// Nil when there is neither a name nor a prompt (both trimmed).
-    private static func namingPlan(name rawName: String, prompt rawPrompt: String?, autoName: Bool?, config: ResolvedConfig) -> NamingPlan? {
+    /// Nil when there is neither a name nor a prompt (both trimmed), except on an existing branch: that session is named
+    /// after its branch (#612: `NameNormalizer.branchTitle`, else the branch itself).
+    private static func namingPlan(
+        name rawName: String, prompt rawPrompt: String?, autoName: Bool?, workspace: WorkspaceRequest?, config: ResolvedConfig
+    ) -> NamingPlan? {
         let typed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPrompt = rawPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let prompt = trimmedPrompt.isEmpty ? nil : trimmedPrompt
         if !typed.isEmpty {
             return NamingPlan(name: typed, slug: Slug.make(typed), prompt: prompt, placeholder: nil, match: nil, autoNaming: false)
         }
-        guard let prompt else { return nil }
+        guard let prompt else {
+            guard case let .existingBranch(branch)? = workspace, !branch.isEmpty else { return nil }
+            let name = NameNormalizer.branchTitle(branch) ?? branch
+            return NamingPlan(name: name, slug: Slug.make(name), prompt: nil, placeholder: name, match: nil, autoNaming: false)
+        }
         let match = ReferenceMatcher.match(prompt, references: config.autoName.matchReferences)
         let name = NameNormalizer.placeholderName(prompt: prompt, match: match)
         return NamingPlan(
@@ -187,7 +193,7 @@ extension SessionManager {
         }
         defer { endProjectCreate(params.projectID) }
         let config = await configs.config(for: project)
-        guard let naming = Self.namingPlan(name: params.name, prompt: params.prompt, autoName: params.autoName, config: config) else {
+        guard let naming = Self.namingPlan(name: params.name, prompt: params.prompt, autoName: params.autoName, workspace: params.workspace, config: config) else {
             throw ProtocolError(code: .invalidRequest, message: "Session name and prompt are empty")
         }
         // Before any worktree exists: a refused pin leaves nothing behind.

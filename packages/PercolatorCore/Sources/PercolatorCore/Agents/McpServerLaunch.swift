@@ -46,7 +46,7 @@ struct McpServerLaunch: Sendable, Hashable {
         To arrange this session's tabs, use the percolator workspace tools: `workspace_layout` lists the regions and \
         tabs, `workspace_open` opens the diff, files, tasks, a terminal or a file's preview, `workspace_reveal` shows a tab to the person, \
         `workspace_move` and `workspace_close` move and close tabs, and `workspace_region` collapses or sizes the bottom \
-        and side regions.
+        and side regions. `session_rename` renames this session, only when the person asks for it.
         """
     /// What an agent launch is told: browser, simulator, then workspace.
     static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint

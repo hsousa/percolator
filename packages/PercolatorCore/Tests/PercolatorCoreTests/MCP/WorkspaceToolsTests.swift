@@ -12,7 +12,7 @@ import PercolatorProtocol
     static let terminal = TerminalID(host: host, local: "t9")
     static let browser = BrowserTabID(host: host, local: "b1")
 
-    static let workspaceToolNames = ["workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region"]
+    static let workspaceToolNames = ["workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region", "session_rename"]
 
     private func run(_ context: FakeToolContext, _ tool: String, _ arguments: String = "{}") async -> (text: String?, isError: Bool?) {
         let harness = MCPHarness(context: context)
@@ -23,7 +23,7 @@ import PercolatorProtocol
 
     @Test func theRegistryServesTheWorkspaceToolsLast() async throws {
         #expect(ToolRegistry.workspace().tools.map(\.name) == Self.workspaceToolNames)
-        #expect(Array(MCPLaunch.registry.tools.map(\.name).suffix(6)) == Self.workspaceToolNames)
+        #expect(Array(MCPLaunch.registry.tools.map(\.name).suffix(7)) == Self.workspaceToolNames)
         let harness = MCPHarness(registry: .workspace(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         for tool in tools {
@@ -490,6 +490,7 @@ import PercolatorProtocol
             ("workspace_layout", "{}"), ("workspace_open", #"{"kind": "terminal"}"#), ("workspace_open", #"{"kind": "diff"}"#),
             ("workspace_close", #"{"tab": "diff"}"#), ("workspace_move", #"{"tab": "diff", "region": "side"}"#),
             ("workspace_reveal", #"{"tab": "diff"}"#), ("workspace_region", #"{"region": "side", "collapsed": true}"#),
+            ("session_rename", #"{"title": "Queue Rows"}"#),
         ]
         for (id, (tool, arguments)) in calls.enumerated() {
             let result = await harness.callTool(id: id + 1, tool, arguments: arguments)

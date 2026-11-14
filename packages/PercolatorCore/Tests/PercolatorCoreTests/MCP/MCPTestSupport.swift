@@ -43,6 +43,7 @@ actor FakeToolContext: ToolContext {
     enum WorkspaceCall: Equatable {
         case apply([LayoutOp]), closeTab(Surface, [LayoutOp]), reveal(Surface), openTerminal(String?), closeTerminal(TerminalID)
         case openPreview(String, LayoutRegion?)
+        case rename(String)
     }
 
     static let sessionID = SessionID(host: host, local: "s")
@@ -136,6 +137,12 @@ actor FakeToolContext: ToolContext {
     }
 
     /// As the daemon (`PreviewTabs.open`): the tab already on `path` stays where it is, else a new one in `region` (side).
+    func renameSession(title: String) async throws {
+        workspaceCalls.append(.rename(title))
+        if let failure { throw failure }
+        current.name = title
+    }
+
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab {
         workspaceCalls.append(.openPreview(path, region))
         if let once = previewFailure {

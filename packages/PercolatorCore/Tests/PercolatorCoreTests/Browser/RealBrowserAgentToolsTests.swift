@@ -29,6 +29,7 @@ actor HostToolContext: ToolContext {
     func openTerminal(preset: String?) async throws -> TerminalInfo { throw Self.unused }
     func closeTerminal(_ id: TerminalID) async throws { throw Self.unused }
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw Self.unused }
+    func renameSession(title: String) async throws { throw Self.unused }
     func simulators() async throws -> [SimulatorDevice] { throw Self.unused }
     func openSimulator(udid: String) async throws -> SimulatorOpened { throw Self.unused }
     func closeSimulator(udid: String) async throws { throw Self.unused }

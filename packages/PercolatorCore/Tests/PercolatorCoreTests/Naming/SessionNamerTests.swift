@@ -71,13 +71,24 @@ actor StubResolver: ReferenceResolving {
     }
 
     private let title: String?
+    private let issue: ResolvedIssue?
     private(set) var calls: [Call] = []
+    /// Every built-in `#N` lookup (`resolveIssue`): the number and where it ran.
+    private(set) var issueCalls: [Call] = []
 
-    init(title: String?) { self.title = title }
+    init(title: String?, issue: ResolvedIssue? = nil) {
+        self.title = title
+        self.issue = issue
+    }
 
     func resolve(_ argv: [String], id: String, in directory: URL) async -> String? {
         calls.append(Call(argv: argv, id: id, directory: directory))
         return title
+    }
+
+    func resolveIssue(_ number: String, in directory: URL) async -> ResolvedIssue? {
+        issueCalls.append(Call(argv: [], id: number, directory: directory))
+        return issue
     }
 }
 
@@ -102,8 +113,8 @@ actor AttemptLog {
         let attempts = AttemptLog()
 
         init(
-            reply: GeneratedName? = SessionNamerTests.fixIt, gated: Bool = false, resolved: String? = nil, localConfig: String? = nil,
-            busyRetries: Int = SessionNamer.defaultBusyRetries, onDevice: (any NameGenerating)? = nil
+            reply: GeneratedName? = SessionNamerTests.fixIt, gated: Bool = false, resolved: String? = nil, issue: ResolvedIssue? = nil,
+            localConfig: String? = nil, busyRetries: Int = SessionNamer.defaultBusyRetries, onDevice: (any NameGenerating)? = nil
         ) async throws {
             f = try await ManagerFixture.make()
             if let localConfig {
@@ -118,7 +129,7 @@ actor AttemptLog {
                 added
             }
             generator = StubGenerator(reply: reply, gated: gated)
-            resolver = StubResolver(title: resolved)
+            resolver = StubResolver(title: resolved, issue: issue)
             let attempts = attempts
             // With `onDevice`, routed as the daemon does: `apple` there, every other model to `generator`.
             let stub = generator

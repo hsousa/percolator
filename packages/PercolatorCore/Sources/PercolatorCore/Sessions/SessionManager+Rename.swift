@@ -64,15 +64,9 @@ extension SessionManager {
         try await rename(params, origin: .namer, gate: .retitle)
     }
 
-    /// A mid-turn re-title's title (#582): eligible like `applyRetitle`, but the marker stays for the turn end's final one.
-    func applyProvisionalRetitle(_ params: SessionRenameParams) async throws -> Session? {
-        try await rename(params, origin: .namer, gate: .provisionalRetitle)
-    }
-
-    /// What a rename must still find under the guard: nothing (`none`: the person's), a pending name, or a re-title marker
-    /// (`provisionalRetitle` keeps it). A gated rename answers nil instead of throwing when the session is gone or no
-    /// longer eligible.
-    private enum RenameGate { case none, pending, retitle, provisionalRetitle }
+    /// What a rename must still find under the guard: nothing (`none`: the person's), a pending name, or a re-title
+    /// marker. A gated rename answers nil instead of throwing when the session is gone or no longer eligible.
+    private enum RenameGate { case none, pending, retitle }
 
     private func rename(_ params: SessionRenameParams, origin: RenameOrigin, gate: RenameGate) async throws -> Session? {
         guard params.name != nil || params.branch != nil else {
@@ -95,7 +89,7 @@ extension SessionManager {
         case .none: break
         case .pending: guard current.namePending == true, live else { return nil }
         // A home adopted since the marker was armed is named after its project: nil, not the refusal below.
-        case .retitle, .provisionalRetitle: guard current.retitle != nil, live, project.homeSessionID != current.id else { return nil }
+        case .retitle: guard current.retitle != nil, live, project.homeSessionID != current.id else { return nil }
         }
         switch current.status {
         case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")

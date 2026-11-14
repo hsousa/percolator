@@ -5,23 +5,20 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Collects a runner's updates so a test can wait for a particular one.
-/// Status updates (usage, context, catalog, effective settings) and `.replied` are left out unless `includeStatus` /
-/// `includeReplied`, so lifecycle tests see only the turn's lifecycle.
+/// Status updates (usage, context, catalog, effective settings) are left out unless `includeStatus`, so lifecycle tests
+/// see only the turn's lifecycle.
 final class UpdateLog: Sendable {
     let stream: AsyncStream<AgentRunnerUpdate>
     private let continuation: AsyncStream<AgentRunnerUpdate>.Continuation
     private let includeStatus: Bool
-    private let includeReplied: Bool
 
-    init(includeStatus: Bool = false, includeReplied: Bool = false) {
+    init(includeStatus: Bool = false) {
         self.includeStatus = includeStatus
-        self.includeReplied = includeReplied
         (stream, continuation) = AsyncStream.makeStream(of: AgentRunnerUpdate.self)
     }
 
     var reporter: AgentRunner.Reporter {
-        { [continuation, includeStatus, includeReplied] update in
-            if update == .replied, !includeReplied { return }
+        { [continuation, includeStatus] update in
             if includeStatus || !update.isStatus { continuation.yield(update) }
         }
     }
@@ -50,8 +47,8 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         let log: UpdateLog
         let runner: AgentRunner
 
-        init(turnLog: TurnLog? = nil, includeReplied: Bool = false) throws {
-            log = UpdateLog(includeReplied: includeReplied)
+        init(turnLog: TurnLog? = nil) throws {
+            log = UpdateLog()
             temp = try TempDir()
             fake = try FakeClaude.make(in: temp.url)
             let log = self.log
@@ -337,10 +334,10 @@ final class OrderedLog: Sendable {
 
     var updates: [AgentRunnerUpdate] { seen.withLock { $0 } }
 
-    /// Status updates and `.replied` are not recorded: these tests pin the lifecycle's order.
+    /// Status updates are not recorded: these tests pin the lifecycle's order.
     var reporter: AgentRunner.Reporter {
         { [self] update in
-            if update.isStatus || update == .replied { return }
+            if update.isStatus { return }
             if slowOn(update) { try? await Task.sleep(for: .milliseconds(150)) }
             seen.withLock { $0.append(update) }
         }

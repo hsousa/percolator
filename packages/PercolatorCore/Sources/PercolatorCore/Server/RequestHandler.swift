@@ -367,6 +367,9 @@ public struct RequestHandler: RequestHandling {
             return Self.toolMayApply(params.ops, in: session, agent: scope.agentID)
         case .layoutReveal(let params):
             return params.sessionID == scope.sessionID
+        case .sessionRename(let params):
+            // `session_rename` (#612): its own session's title only; a branch rename could break the agent's git work.
+            return params.sessionID == scope.sessionID && params.branch == nil
         case .previewOpen(let params):
             return params.sessionID == scope.sessionID
         case .terminalOpen(let params):

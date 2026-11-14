@@ -156,7 +156,8 @@ actor RecordingNamer: SessionNaming {
             let error = await expectCode(.invalidRequest) { try await create(f, project, name: name, prompt: prompt) }
             #expect(error?.message == "Session name and prompt are empty")
         }
-        for workspace in [WorkspaceRequest.root, .newWorktree(branch: "b", baseRef: nil), .existingBranch(name: "main")] {
+        // An existing branch is named after the branch instead (#612, `BranchFallbackNameTests`).
+        for workspace in [WorkspaceRequest.root, .newWorktree(branch: "b", baseRef: nil)] {
             _ = await expectCode(.invalidRequest) { try await create(f, project, prompt: "  ", workspace: workspace) }
         }
         try await expectNoWorktreeLeft(f)

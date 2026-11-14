@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`, `home`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -35,6 +35,8 @@ public enum WorkspaceTools {
     static let maxPresetLength = 200
     /// Longest `path` accepted, in bytes (`PATH_MAX`, as the daemon's touched paths).
     static let maxPathBytes = 4096
+    /// Longest `session_rename` title accepted, in characters.
+    static let maxSessionTitleLength = 200
 
     static let layout = ToolDefinition(
         name: "workspace_layout",
@@ -201,6 +203,27 @@ public enum WorkspaceTools {
         let surface = try WorkspaceTab.parse(try args.string("tab"), in: try await context.session())
         try await context.reveal(surface)
         return ToolResult(text: "Revealed \(WorkspaceTab.reference(surface)).")
+    }
+
+    /// `session_rename` (#612): this session's title, through the person's own rename (`session.rename`, which also stops
+    /// any automatic naming). Only for an explicit request from the person; no standing instruction mentions it.
+    static let rename = ToolDefinition(
+        name: "session_rename",
+        description: """
+            Rename this Percolator session (its title in the sidebar; the branch is left alone). Only when the person \
+            asks you to rename the session; never on your own.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "title": .object(["type": .string("string"), "description": .string("The new title, one line.")]),
+        ], required: ["title"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["title"])
+        let title = try args.string("title").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.count <= maxSessionTitleLength, !title.contains(where: { $0.isNewline || $0 == "\0" }) else {
+            throw ToolError("title must be one non-empty line of at most \(maxSessionTitleLength) characters")
+        }
+        try await context.renameSession(title: title)
+        return ToolResult(text: "Renamed this session to \"\(title)\".")
     }
 
     static let region = ToolDefinition(

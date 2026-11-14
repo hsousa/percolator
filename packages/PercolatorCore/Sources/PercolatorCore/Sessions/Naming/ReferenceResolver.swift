@@ -6,6 +6,15 @@ protocol ReferenceResolving: Sendable {
     /// `argv` is the reference's `resolve` (already trust-filtered by `ProjectConfigs`), run in `directory`. Nil for
     /// anything but a clean, non-empty answer.
     func resolve(_ argv: [String], id: String, in directory: URL) async -> String?
+    /// The built-in `#N` reference (#612): the GitHub issue's title and body through `gh`. Nil for anything but a clean
+    /// answer (no `gh`, a remote that isn't GitHub's, a missing issue, a timeout).
+    func resolveIssue(_ number: String, in directory: URL) async -> ResolvedIssue?
+}
+
+/// A GitHub issue as `gh issue view` gives it: a one-line title and a capped body (untrusted text: reference data).
+struct ResolvedIssue: Equatable, Sendable {
+    var title: String
+    var body: String
 }
 
 /// Runs `sessions.autoName.references[].resolve` through `ProcessRunner`: an explicit argv (no shell), `{id}` substituted
@@ -62,6 +71,59 @@ struct ReferenceResolver: ReferenceResolving {
             if !clean.isEmpty { return clean }
         }
         return nil
+    }
+
+    static let maxIssueBodyLength = 1200
+    static let maxIssueTitleLength = 256
+    /// A bigger answer is refused, not cut (cut JSON doesn't decode).
+    static let maxIssueOutputBytes = 1 << 20
+
+    private struct IssueJSON: Decodable {
+        var title: String?
+        var body: String?
+    }
+
+    /// `gh issue view <number> --json title,body` in `directory` (gh finds the repository from its remotes and refuses one
+    /// that isn't GitHub's), with the shell environment and `timeout`. `number` must be a plain issue number.
+    func resolveIssue(_ number: String, in directory: URL) async -> ResolvedIssue? {
+        guard Self.isIssueNumber(number) else { return nil }
+        let environment = await environment()
+        guard let gh = Self.executable("gh", environment: environment) else {
+            Self.logger.info("gh not found; #\(number, privacy: .public) stays unresolved")
+            return nil
+        }
+        let result: CommandResult
+        do {
+            result = try await runner.run(
+                gh, arguments: ["issue", "view", number, "--json", "title,body"], currentDirectory: directory, environment: environment, timeout: timeout
+            )
+        } catch {
+            Self.logger.info("gh issue view \(number, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+        guard result.status == 0 else {
+            Self.logger.info("gh issue view \(number, privacy: .public) exited \(result.status)")
+            return nil
+        }
+        return Self.issue(fromJSON: result.stdout)
+    }
+
+    /// The decoded answer: the title's first line (control characters dropped, capped), the body with control characters
+    /// other than line breaks dropped, trimmed and capped to `maxIssueBodyLength` characters. Nil without a title.
+    static func issue(fromJSON output: String) -> ResolvedIssue? {
+        guard output.utf8.count <= maxIssueOutputBytes,
+              let decoded = try? JSONDecoder().decode(IssueJSON.self, from: Data(output.utf8)),
+              let title = decoded.title.flatMap(firstLine(of:)) else { return nil }
+        let body = String(String.UnicodeScalarView((decoded.body ?? "").unicodeScalars.filter {
+            $0 == "\n" || !$0.properties.generalCategory.isControl
+        })).trimmingCharacters(in: .whitespacesAndNewlines)
+        return ResolvedIssue(title: String(title.prefix(maxIssueTitleLength)), body: String(body.prefix(maxIssueBodyLength)))
+    }
+
+    /// 1 to 9 digits, no leading zero: what the built-in reference matches, never an option.
+    static func isIssueNumber(_ text: String) -> Bool {
+        guard let first = text.unicodeScalars.first, first != "0", text.unicodeScalars.count <= 9 else { return false }
+        return text.unicodeScalars.allSatisfy { ("0" ... "9").contains($0) }
     }
 
     static func isSafeID(_ id: String) -> Bool {

@@ -494,17 +494,22 @@ import Testing
         var selection = ComposerSelection(range: 0..<0)
         var styles: [Int: ComposerChipStyle] = [:]
         var isDisabled = false
+        var typeAhead = false
+        var surfaceHasFocus = false
         init(text: String) { self.text = text }
     }
 
     struct Stand: View {
         @Bindable var model: Model
+        var link: ComposerTypeAheadLink?
         @State private var focused = false
         var body: some View {
             ComposerTextView(
                 text: $model.text, selection: $model.selection, placeholder: "Message", isDisabled: model.isDisabled,
-                chipStyles: model.styles, focus: $focused, onSubmit: {}, onKey: { _ in false })
+                chipStyles: model.styles, focus: $focused, onSubmit: {}, onKey: { _ in false }, typeAhead: model.typeAhead,
+                surfaceHasFocus: model.surfaceHasFocus)
                 .frame(width: 300, height: 120)
+                .environment(\.composerTypeAheadLink, link)
         }
     }
 
@@ -514,8 +519,8 @@ import Testing
         init(window: NSWindow, field: ComposerNSTextView) { self.window = window; self.field = field }
     }
 
-    static func host(_ model: Model) throws -> Hosted {
-        let host = NSHostingView(rootView: Stand(model: model))
+    static func host(_ model: Model, link: ComposerTypeAheadLink? = nil) throws -> Hosted {
+        let host = NSHostingView(rootView: Stand(model: model, link: link))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -535,6 +540,43 @@ import Testing
     /// deadline, #452; a condition that never holds still reaches the `#expect` after it).
     static func settle(until done: @MainActor () -> Bool) async throws {
         _ = await waitUntil(done)
+    }
+
+    /// Type-ahead (#600) wiring: the coordinator's monitor is on while `typeAhead` and enabled, follows `surfaceHasFocus`,
+    /// and takes the agent surface's transcript link from the environment.
+    @Test func typeAheadFollowsTheViewsInputs() async throws {
+        let model = Model(text: "ab")
+        let link = ComposerTypeAheadLink()
+        let hosted = try Self.host(model, link: link)
+        defer { hosted.window.close() }
+        let monitor = try #require((hosted.field.delegate as? ComposerTextView.Coordinator)?.typeAhead)
+        #expect(!monitor.isActive, "off by default")
+        #expect(monitor.link === link)
+
+        // The text changes in the same update pass, so its arrival shows the update ran.
+        model.typeAhead = true
+        model.surfaceHasFocus = true
+        model.text = "abc"
+        try await Self.settle { hosted.field.modelText == "abc" }
+        #expect(monitor.isActive)
+        #expect(monitor.surfaceHasFocus)
+        hosted.window.makeFirstResponder(nil)
+        hosted.field.setSelectedRange(NSRange(location: 3, length: 0))
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: hosted.window.windowNumber,
+            context: nil, characters: "h", charactersIgnoringModifiers: "h", isARepeat: false, keyCode: 4))
+        hosted.window.sendEvent(monitor.handle(event))
+        #expect(hosted.window.firstResponder === hosted.field)
+        #expect(hosted.field.modelText == "abch")
+
+        model.isDisabled = true
+        try await Self.settle { !monitor.isActive }
+        #expect(!monitor.isActive, "disabled")
+        model.isDisabled = false
+        model.typeAhead = false
+        model.text = "x"
+        try await Self.settle { hosted.field.modelText == "x" }
+        #expect(!monitor.isActive, "off")
     }
 
     @Test func theModelSetsTheFieldAndEditsComeBack() async throws {

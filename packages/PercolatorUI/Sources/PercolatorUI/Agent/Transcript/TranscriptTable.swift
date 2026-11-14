@@ -29,6 +29,7 @@ struct TranscriptTable: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
+        context.environment.composerTypeAheadLink?.transcript = scrollView
         coordinator.showsJumpToLatest = $showsJumpToLatest
         coordinator.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.update(TranscriptTableCoordinator.Input(
@@ -52,9 +53,7 @@ struct TranscriptTable: NSViewRepresentable {
 
     static let idealSize = CGSize(width: 480, height: 320)
 
-    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: TranscriptTableCoordinator) {
-        coordinator.dismantle()
-    }
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: TranscriptTableCoordinator) { coordinator.dismantle() }
 }
 
 /// The table's data source and delegate. Table row 0 is a fixed spacer (the transcript's top inset); item `i` is table

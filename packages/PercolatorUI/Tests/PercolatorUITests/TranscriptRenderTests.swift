@@ -57,6 +57,16 @@ import Testing
         await probe.expectPinnedAndDrawn()
     }
 
+    /// The agent surface's type-ahead link (#600) learns its transcript, so the composer redirects keys from this transcript only.
+    @Test func theTranscriptSetsItselfInTheTypeAheadLink() async throws {
+        let model = Model(Self.shortRows, hasMore: false)
+        let link = ComposerTypeAheadLink()
+        model.typeAheadLink = link
+        let probe = await Probe(model)
+        let scroll = try #require(probe.scrollView)
+        #expect(link.transcript === scroll)
+    }
+
     @Test func aLongWindowThatLosesItsOlderItemsStillDrawsItsRows() async {
         let probe = await Probe(Model(Self.longRows(), hasMore: true))
         probe.model.replace(Self.longRows(), hasMore: false)
@@ -210,6 +220,7 @@ import Testing
         var providerInfo: ProviderInfo?
         var linkPreviewer: LinkPreviewer?
         var showsTranscript = true
+        var typeAheadLink: ComposerTypeAheadLink?
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
             self.rows = rows
@@ -237,6 +248,7 @@ import Testing
                 .environment(\.messageActionContext, MessageActionContext(reader: model.reader, queue: model.queue, fork: model.fork))
                 .environment(\.providerInfo, model.providerInfo)
                 .environment(\.linkPreviewer, model.linkPreviewer)
+                .environment(\.composerTypeAheadLink, model.typeAheadLink)
                 .frame(width: model.width, height: model.height)
                 .frame(width: 764, height: 502, alignment: .top)
         }

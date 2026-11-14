@@ -119,6 +119,10 @@ struct Composer: View {
     /// The provider's descriptions and argument hints by command name (`DaemonStore.slashCommandDetails`); a missing
     /// entry has none. The composer's own commands describe themselves (`SlashNativeDetails`).
     var commandDetails: [String: SlashCommandDetail] = [:]
+    /// Printable keys typed while nothing that takes keys has focus go to the field (#600; `ComposerTextView.typeAhead`).
+    var typeAhead = false
+    /// The agent surface has its window's focus (empty-space keys come here only then).
+    var surfaceHasFocus = false
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?
     @State var text: String
@@ -158,9 +162,11 @@ struct Composer: View {
         insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in },
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
-        commandDetails: [String: SlashCommandDetail] = [:]
+        commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false
     ) {
         self.commandDetails = commandDetails
+        self.typeAhead = typeAhead
+        self.surfaceHasFocus = surfaceHasFocus
         self.session = session
         self.isTurnActive = isTurnActive
         self.focus = focus

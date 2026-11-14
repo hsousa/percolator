@@ -1,0 +1,122 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+/// Type-ahead into the composer (#600): while the agent surface has focus and nothing that takes keys does (a click on
+/// transcript text, empty space), a printable keystroke focuses the composer's field and is delivered to it (the event is
+/// let through after the first-responder change, so the field interprets it: IME and dead keys compose there, the text
+/// goes in at the field's kept caret).
+@MainActor enum ComposerTypeAhead {
+    /// A keystroke that types: no ⌘/⌃, every character printable (a dead key's `characters` is empty: its unmodified
+    /// character decides). Never control characters (Tab, Return, Esc, Delete), function keys (arrows, Page Up/Down,
+    /// Home/End, F-keys: U+F700…U+F7FF) or a plain Space (it scrolls the transcript).
+    static func redirects(characters: String?, charactersIgnoringModifiers: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard modifiers.isDisjoint(with: [.command, .control]) else { return false }
+        let typed = characters.flatMap { $0.isEmpty ? nil : $0 } ?? charactersIgnoringModifiers ?? ""
+        guard !typed.isEmpty, typed != " " else { return false }
+        return typed.unicodeScalars.allSatisfy { scalar in
+            !scalar.properties.generalCategory.isControlOrFunction && !(0xF700...0xF7FF).contains(scalar.value)
+        }
+    }
+
+    static func redirects(_ event: NSEvent) -> Bool {
+        event.type == .keyDown && redirects(
+            characters: event.characters, charactersIgnoringModifiers: event.charactersIgnoringModifiers, modifiers: event.modifierFlags)
+    }
+
+    /// Whether `field` may take a keystroke while `responder` is its window's first responder: the field can take focus, its
+    /// window shows no sheet, and the first responder takes no keys of its own and is this surface's:
+    /// - read-only content (not editable, not a control) inside `transcript`, this surface's own (whoever had surface focus:
+    ///   a click on transcript text records none);
+    /// - none, the window or a view holding the field (empty space): only on the focused surface (`surfaceHasFocus`).
+    /// Anything else keeps its keys: a terminal, a browser, the simulator, an editable field (rename, find), a focused button
+    /// (a message toolbar's, #200), another agent's transcript, the field itself.
+    static func takesKeys(firstResponder responder: NSResponder?, field: NSTextView, transcript: NSView?, surfaceHasFocus: Bool) -> Bool {
+        guard let window = field.window, window.attachedSheet == nil, field.isEditable, field.acceptsFirstResponder,
+              responder !== field else { return false }
+        guard let responder, responder !== window else { return surfaceHasFocus }
+        guard let view = responder as? NSView, view.window === window else { return false }
+        if field.isDescendant(of: view) { return surfaceHasFocus }
+        if view is NSControl { return false }
+        if let text = view as? NSTextView, text.isEditable || text.isFieldEditor { return false }
+        guard let transcript else { return false }
+        return view.isDescendant(of: transcript)
+    }
+}
+
+/// This surface's transcript, for its composer's type-ahead (`ComposerTypeAhead.takesKeys`): the agent surface owns one and
+/// hands it down (`\.composerTypeAheadLink`); its `TranscriptTable` sets itself here.
+@MainActor final class ComposerTypeAheadLink {
+    weak var transcript: NSView?
+}
+
+/// A plain key rather than `@Entry` (see `TaskEnvironment.swift`).
+private struct ComposerTypeAheadLinkKey: EnvironmentKey {
+    static var defaultValue: ComposerTypeAheadLink? { nil }
+}
+
+extension EnvironmentValues {
+    /// The agent surface's transcript link; nil outside one (no transcript text redirects).
+    var composerTypeAheadLink: ComposerTypeAheadLink? {
+        get { self[ComposerTypeAheadLinkKey.self] }
+        set { self[ComposerTypeAheadLinkKey.self] = newValue }
+    }
+}
+
+private extension Unicode.GeneralCategory {
+    var isControlOrFunction: Bool {
+        switch self {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .unassigned: true
+        default: false
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+/// The field's type-ahead monitor (`ComposerTypeAhead`): a local key-down monitor while `isActive` (type-ahead on, the field
+/// enabled), owned by the field's `ComposerTextView` coordinator.
+@MainActor final class ComposerTypeAheadMonitor {
+    weak var field: ComposerNSTextView?
+    var link: ComposerTypeAheadLink?
+    var surfaceHasFocus = false
+    var isActive = false {
+        didSet {
+            guard isActive != oldValue else { return }
+            if isActive { start() } else { stop() }
+        }
+    }
+    private var monitor: Any?
+
+    /// A keystroke to redirect, in the field's window, while it may take one: the field becomes first responder and the
+    /// event goes on (the window delivers it to the field). Anything else goes on untouched.
+    @discardableResult func handle(_ event: NSEvent) -> NSEvent {
+        focusField(for: event)
+        return event
+    }
+
+    /// Whether the field was focused for `event`.
+    @discardableResult func focusField(for event: NSEvent) -> Bool {
+        guard isActive, let field, let window = field.window, event.window === window, ComposerTypeAhead.redirects(event),
+              ComposerTypeAhead.takesKeys(
+                  firstResponder: window.firstResponder, field: field, transcript: link?.transcript, surfaceHasFocus: surfaceHasFocus)
+        else { return false }
+        return window.makeFirstResponder(field)
+    }
+
+    private func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { _ = self?.handle(event) }
+            return event
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    isolated deinit { stop() }
+}
+#endif

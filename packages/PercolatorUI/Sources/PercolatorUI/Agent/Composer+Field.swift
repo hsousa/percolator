@@ -31,7 +31,8 @@ extension Composer {
             onSubmit: { if SlashPopoverRules.submitsOnReturn(popoverShowing: slashRows != nil) { send() } },
             onKey: { handleSlashKey($0) },
             anchorOffset: slashAnchor,
-            onAnchor: { slashAnchorReport = $0 })
+            onAnchor: { slashAnchorReport = $0 },
+            typeAhead: typeAhead, surfaceHasFocus: surfaceHasFocus)
             .opacity(Self.fieldOpacity(isDisabled: isDisabled))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
             .background { pasteMonitor }

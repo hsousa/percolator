@@ -30,6 +30,11 @@ struct ComposerTextView: NSViewRepresentable {
     /// `ComposerNSTextView.anchorRect`), reported after the update pass and only when it changed: after updates, edits,
     /// caret moves, scrolling and resizing; nil once `anchorOffset` is nil (never before a measurement was reported).
     var onAnchor: (ComposerAnchor?) -> Void = { _ in }
+    /// Printable keys typed while nothing that takes keys has focus come here (`ComposerTypeAhead`, #600; the transcript
+    /// from `\.composerTypeAheadLink`): off while a pending request binds bare keys.
+    var typeAhead = false
+    /// Empty space (no first responder, the window) sends its keys here only on the focused surface.
+    var surfaceHasFocus = false
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -40,14 +45,19 @@ struct ComposerTextView: NSViewRepresentable {
         field.delegate = context.coordinator
         field.onFocusChange = { [weak coordinator = context.coordinator] in coordinator?.focusChanged($0) }
         context.coordinator.field = field
+        context.coordinator.typeAhead.field = field
+        context.coordinator.typeAhead.link = context.environment.composerTypeAheadLink
         context.coordinator.observeGeometry(of: scroll, field: field)
         context.coordinator.update(from: self)
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.typeAhead.link = context.environment.composerTypeAheadLink
         context.coordinator.update(from: self)
     }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) { coordinator.typeAhead.isActive = false }
 
     /// The proposed width (else the current one) and the text's height at it (`fittingHeight`).
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -59,6 +69,7 @@ struct ComposerTextView: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         weak var field: ComposerNSTextView?
+        let typeAhead = ComposerTypeAheadMonitor()
         private var text: Binding<String>?
         private var selection: Binding<ComposerSelection>?
         /// The values last taken from or given to the bindings: a binding still equal to one is stale (the field's is newer),
@@ -84,6 +95,8 @@ struct ComposerTextView: NSViewRepresentable {
             focus = view.focus
             anchorOffset = view.anchorOffset
             onAnchor = view.onAnchor
+            typeAhead.surfaceHasFocus = view.surfaceHasFocus
+            typeAhead.isActive = view.typeAhead && !view.isDisabled
             scheduleAnchor()
             guard let field else { return }
             isUpdating = true

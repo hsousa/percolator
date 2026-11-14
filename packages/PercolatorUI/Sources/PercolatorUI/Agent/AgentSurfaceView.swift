@@ -44,6 +44,10 @@ public struct AgentSurfaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
     @State private var composerFocused = false
+    #if os(macOS)
+    /// The transcript's view for the composer's type-ahead (#600): text there redirects to this composer only.
+    @State private var typeAheadLink = ComposerTypeAheadLink()
+    #endif
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
     /// The composer holds no text (it reports it): a queued message's Edit is offered only then.
@@ -215,7 +219,9 @@ public struct AgentSurfaceView: View {
                 insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 },
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
-                commandDetails: commandDetails
+                commandDetails: commandDetails,
+                typeAhead: PendingShortcuts.allowsTypeAhead(pendingRequests: conversation.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
+                surfaceHasFocus: hasSurfaceFocus
             )
             // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
             // responder while this surface wasn't the chosen one).
@@ -258,6 +264,9 @@ public struct AgentSurfaceView: View {
             if session.phase == .loading && conversation.items.isEmpty { DelayedProgressView() }
         }
         .environment(\.providerInfo, provider)
+        #if os(macOS)
+        .environment(\.composerTypeAheadLink, typeAheadLink)
+        #endif
         .environment(\.linkPreviewer, linkPreviewer)
         .environment(\.transcriptFiles, files)
         .sheet(item: viewing) { item in
@@ -395,6 +404,12 @@ enum PendingShortcuts {
     /// (bare keys are window shortcuts: a terminal or another agent in the same window must keep them).
     static func binds(index: Int, composerFocused: Bool, surfaceHasFocus: Bool) -> Bool {
         index == 0 && !composerFocused && surfaceHasFocus
+    }
+
+    /// Type-ahead into the composer (#600) is off while the oldest request's bare keys (digits, ⏎) are bound: only on the
+    /// focused surface (elsewhere they aren't, and a key focusing the composer gives the surface focus with the keys unbound).
+    static func allowsTypeAhead(pendingRequests: Int, surfaceHasFocus: Bool) -> Bool {
+        pendingRequests == 0 || !surfaceHasFocus
     }
 
     /// A request became the oldest pending one (first appearance or a new first id): free the shortcuts.

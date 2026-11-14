@@ -60,6 +60,16 @@ import Testing
 
     /// Bare keys (digits, ↩) are window shortcuts: while the person works in another tab of the window (a terminal, a
     /// second agent) they must reach that tab, not this surface's pending request.
+    /// Type-ahead (#600) must not take a bound card's digits: off while a request is pending on the focused surface (its
+    /// keys are bound); on without one, or on an unfocused surface (nothing bound there).
+    @Test func typeAheadIsOffWhileAPendingRequestBindsKeys() {
+        #expect(PendingShortcuts.allowsTypeAhead(pendingRequests: 0, surfaceHasFocus: true))
+        #expect(PendingShortcuts.allowsTypeAhead(pendingRequests: 0, surfaceHasFocus: false))
+        #expect(!PendingShortcuts.allowsTypeAhead(pendingRequests: 1, surfaceHasFocus: true))
+        #expect(!PendingShortcuts.allowsTypeAhead(pendingRequests: 2, surfaceHasFocus: true))
+        #expect(PendingShortcuts.allowsTypeAhead(pendingRequests: 1, surfaceHasFocus: false))
+    }
+
     @Test func noShortcutsWhileAnotherSurfaceHasFocus() {
         #expect(!PendingShortcuts.binds(index: 0, composerFocused: false, surfaceHasFocus: false))
     }

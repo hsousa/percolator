@@ -117,6 +117,19 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertTrue(typed.contains("z") && typed.contains("q"), "typing after clicking the transcript did not reach the composer; value: \(typed)")
     }
 
+    /// Clicking the reply's text takes focus from the composer; typing then goes to the composer, after its draft (#600).
+    func testTypingAfterClickingTranscriptTextGoesToTheComposer() async throws {
+        let (_, _, reply) = try await sendHelloAndWait()
+        let field = element("composer-field")
+        field.click()
+        field.typeText("draft ")
+        reply.click()
+        XCTAssertFalse(field.value(forKey: "hasKeyboardFocus") as? Bool ?? true, "clicking the reply's text left the composer focused")
+        app.typeText("hi")
+        XCTAssertTrue(field.value(forKey: "hasKeyboardFocus") as? Bool ?? false, "typing didn't focus the composer")
+        XCTAssertEqual(field.value as? String, "draft hi")
+    }
+
     /// A tool row opened by the person stays open when it scrolls out of the table's reach and back (#106): its state lives in
     /// `TranscriptRowState`, not in the recycled cell.
     func testAnExpandedToolRowStaysExpandedAfterScrollingAwayAndBack() async throws {

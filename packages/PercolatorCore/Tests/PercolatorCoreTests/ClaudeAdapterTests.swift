@@ -452,6 +452,8 @@ import PercolatorProtocol
             == [.event(.unrecognized(.object(["type": .string("system"), "subtype": .string("task_started"), "tool_use_id": .string("toolu_1")])))])
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"dev_intent","kind":"ios_app","trigger":"project_scan"}"#.utf8)).isEmpty)
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"ui_invalidate","event":"ui.render"}"#.utf8)).isEmpty)
+        // #657: git state is live via `Session.git`; the line adds nothing to the conversation.
+        #expect(adapter.decode(Data(#"{"type":"system","subtype":"vcs_state_changed","kind":"rebase","cwd":"/w","session_id":"s"}"#.utf8)).isEmpty)
     }
 
     func signals(_ outputs: [ProviderOutput]) -> [TaskSignal] {

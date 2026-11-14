@@ -16,6 +16,8 @@ struct ClaudeAdapter {
     static let ignoredSystemSubtypes: Set<String> = [
         "status", "thinking_tokens", "hook_started", "hook_progress", "hook_response", "commands_changed",
         "dev_intent", "ui_invalidate",
+        // Git state (rebase, merge, …) is already live via `Session.git`.
+        "vcs_state_changed",
         // A slash command's output, which Claude Code shows locally; it isn't part of the conversation.
         "local_command",
     ]

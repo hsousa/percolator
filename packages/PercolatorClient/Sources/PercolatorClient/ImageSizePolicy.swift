@@ -11,7 +11,7 @@ public enum ImageSizePolicy {
     /// `effective` for the project `agent` works in, as `store` mirrors it (unknown agent or project: the client's).
     @MainActor public static func effective(client: ImageSizePreset, agent: AgentID, store: DaemonStore) -> ImageSizePreset {
         let session = store.sessionID(forAgent: agent).flatMap(store.session)
-        let project = session.flatMap { session in store.projects.first { $0.id == session.projectID } }
+        let project = session.flatMap { store.project($0.projectID) }
         return effective(client: client, project: project?.settings)
     }
 }

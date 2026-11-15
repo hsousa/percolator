@@ -37,7 +37,16 @@ public final class DaemonStore {
     public private(set) var connection: Connection = .connecting
     public private(set) var hostID: HostID?
     /// In the daemon's order (`sidebar.projectIDs`): the client never sorts them.
-    public private(set) var projects: [Project] = []
+    public private(set) var projects: [Project] = [] {
+        didSet { projectIndex = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
+    /// `projects` by id, rebuilt with every write (#627).
+    @ObservationIgnored private var projectIndex: [ProjectID: Project] = [:]
+    /// One project; a reader follows `projects`.
+    public func project(_ id: ProjectID) -> Project? {
+        _$observationRegistrar.access(self, keyPath: \.projects)
+        return projectIndex[id]
+    }
     /// The host's effective sidebar layout (#304): from Welcome and the `sidebar` event only (plus `dropProject`'s local
     /// prune). Written through `setSidebar`, which also wakes `sidebarSessions` readers.
     public private(set) var sidebar: SidebarLayout = .empty
@@ -50,7 +59,11 @@ public final class DaemonStore {
     /// Claude usage windows per account (empty until the daemon reports them, or for an older daemon).
     public private(set) var usage: [AccountID: AccountUsage] = [:]
     /// The providers this host knows, available or not (Welcome, then the `providers` event, which replaces the list) (#220).
-    public internal(set) var providers: [ProviderInfo] = []
+    public internal(set) var providers: [ProviderInfo] = [] {
+        didSet { providerIndex = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
+    /// `providers` by id, rebuilt with every write (#627).
+    @ObservationIgnored private var providerIndex: [ProviderID: ProviderInfo] = [:]
     /// Whether this host's daemon has Full Disk Access: from Welcome, `host.access` and `checkFullDiskAccess()`'s answer;
     /// nil from a daemon that doesn't report it (older), and until connected.
     public private(set) var fullDiskAccess: Bool?
@@ -76,15 +89,14 @@ public final class DaemonStore {
 
     /// What the host says about a provider; nil is Claude, and an id the host doesn't list is `ProviderInfo.unknown`.
     public func providerInfo(for id: ProviderID?) -> ProviderInfo {
-        let id = id ?? .claude
-        return providers.first { $0.id == id } ?? .unknown(id)
+        settingsProvider(for: id) ?? .unknown(id ?? .claude)
     }
 
     /// The entry agent settings are checked against (`AgentSettings.keepingValid(for:)`), as the daemon checks them: the
     /// reported one, nil (Claude's built-in lists) while the provider isn't listed.
     public func settingsProvider(for id: ProviderID?) -> ProviderInfo? {
-        let id = id ?? .claude
-        return providers.first { $0.id == id }
+        _$observationRegistrar.access(self, keyPath: \.providers)
+        return providerIndex[id ?? .claude]
     }
 
     /// The models a provider offers on this host (nil is Claude); empty until known.
@@ -148,10 +160,14 @@ public final class DaemonStore {
     /// `dismissInvitationResult` and a reconnect.
     public private(set) var invitationResult: InvitationResult?
     /// Sessions are not one tracked property: a change to any of them would wake every reader. They live in ignored
-    /// storage written only by `setSessions`, which tells the registrar by hand which reads a change touches: the
+    /// storage written only by `applySessions`, which tells the registrar by hand which reads a change touches: the
     /// session's own (`session(_:)`), the whole dictionary (`sessionsByID`, `sessions`: every change), the sidebar's rows
     /// (`sidebarSessions`: only what `SidebarModel` shows, or its order, changed) and `attention` (the counts changed).
     @ObservationIgnored private var sessionStore: [SessionID: Session] = [:]
+    /// `sessionStore`'s values by creation time, moved only by `applySessions` (#627): reads never sort.
+    @ObservationIgnored private var sessionOrder = SessionOrder()
+    /// Sessions the write path has compared so far: one per upsert, whatever the fleet's size (#627; tests only).
+    @ObservationIgnored private(set) var sessionsDiffed = 0
     /// Every session; a reader of this follows every change to any session.
     public var sessionsByID: [SessionID: Session] {
         _$observationRegistrar.access(self, keyPath: \.sessionsByID)
@@ -258,7 +274,10 @@ public final class DaemonStore {
     deinit { notificationStream.continuation.finish() }
 
     /// Sessions by creation time (the daemon's order).
-    public var sessions: [Session] { Self.byCreation(sessionsByID.values) }
+    public var sessions: [Session] {
+        _$observationRegistrar.access(self, keyPath: \.sessionsByID)
+        return sessionOrder.sessions
+    }
 
     /// The sessions for building a `SidebarModel`: the same list as `sessions`, but a reader is woken only by a change
     /// that alters that model (a row shown, its order or a displayed field), not by every session update. The sidebar
@@ -266,7 +285,7 @@ public final class DaemonStore {
     /// archived sessions (`HomeModel`) reads `sessions` instead.
     public var sidebarSessions: [Session] {
         _$observationRegistrar.access(self, keyPath: \.sidebarSessions)
-        return Self.byCreation(sessionStore.values)
+        return sessionOrder.sessions
     }
 
     /// One session; a reader is woken only when this session (added, removed or changed) is.
@@ -278,10 +297,6 @@ public final class DaemonStore {
     /// A key per session id for the registrar; never read directly.
     private subscript(observedSession id: SessionID) -> Session? { sessionStore[id] }
 
-    private static func byCreation(_ sessions: Dictionary<SessionID, Session>.Values) -> [Session] {
-        sessions.sorted { $0.createdAt == $1.createdAt ? $0.id.description < $1.id.description : $0.createdAt < $1.createdAt }
-    }
-
     /// `browser.tabState` (#319): the tab's full state replaces the mirrored one; a session or tab the mirror doesn't
     /// hold (yet) is ignored (its next `session.upserted` carries the live state too).
     private func applyBrowserTabState(_ state: BrowserTabState) {
@@ -292,36 +307,63 @@ public final class DaemonStore {
         setSession(session)
     }
 
-    private func setSession(_ session: Session) {
-        var updated = sessionStore
-        updated[session.id] = session
-        setSessions(updated)
+    private func setSession(_ session: Session) { applySessions([session.id: session]) }
+
+    /// Replaces every session (a Welcome, a project's removal): only the ids that differ reach `applySessions`.
+    private func setSessions(_ updated: [SessionID: Session]) {
+        var changes: [SessionID: Session?] = [:]
+        for (id, session) in updated where sessionStore[id] != session { changes[id] = session }
+        for id in sessionStore.keys where updated[id] == nil { changes[id] = .some(nil) }
+        applySessions(changes, replacingAll: true)
     }
 
-    /// The one write path for sessions: diffs old against new and notifies only the reads whose value changed.
-    private func setSessions(_ updated: [SessionID: Session]) {
-        let old = sessionStore
-        guard old != updated else { return }
-        var notifiers: [(willSet: () -> Void, didSet: () -> Void)] = []
-        func notify<Member>(_ keyPath: KeyPath<DaemonStore, Member>) {
-            notifiers.append((
-                willSet: { self._$observationRegistrar.willSet(self, keyPath: keyPath) },
-                didSet: { self._$observationRegistrar.didSet(self, keyPath: keyPath) }
-            ))
+    /// The one write path for sessions (nil removes): costs the changed sessions only (#627). Notifies only the reads
+    /// whose value changed: each changed session's key, the whole dictionary, the sidebar when a changed session's
+    /// `SidebarModel.footprint` did (a field it doesn't render, or an activity time outside `recentActivity`, leaves
+    /// it alone; an archive or restore changes the rows) and `attention` when a count moved. `replacingAll` (a whole
+    /// replacement) re-sorts the order once instead of a move per session.
+    private func applySessions(_ changes: [SessionID: Session?], replacingAll: Bool = false) {
+        var changed: [(old: Session?, new: Session?)] = []
+        for (id, new) in changes {
+            sessionsDiffed += 1
+            let old = sessionStore[id]
+            if old != new { changed.append((old, new)) }
         }
-        for (id, session) in updated where old[id] != session { notify(\.[observedSession: id]) }
-        for id in old.keys where updated[id] == nil { notify(\.[observedSession: id]) }
-        notify(\.sessionsByID)
-        // Compared as the sidebar would show them, so a field it doesn't render, or an activity time that keeps the
-        // order, leaves it alone. An archive or restore changes the rows, so it still wakes the sidebar.
+        guard !changed.isEmpty else { return }
         let at = Date()
-        let before = SidebarModel(projects: projects, sessions: Array(old.values), layout: sidebar, now: at)
-        let after = SidebarModel(projects: projects, sessions: Array(updated.values), layout: sidebar, now: at)
-        if before != after { notify(\.sidebarSessions) }
-        for notifier in notifiers { notifier.willSet() }
-        sessionStore = updated
-        for notifier in notifiers { notifier.didSet() }
-        let counts = AttentionCounts(sessions: updated.values)
+        let byActivity = sidebar.sessionSort == .recentActivity
+        func footprint(_ session: Session?) -> SidebarModel.Footprint? {
+            session.flatMap { SidebarModel.footprint(of: $0, byActivity: byActivity, now: at) }
+        }
+        var running = attention.running, waiting = attention.waiting
+        func tally(_ session: Session?, _ sign: Int) {
+            switch session?.status {
+            case .running: running += sign
+            case .waiting: waiting += sign
+            default: break
+            }
+        }
+        var sidebarChanged = false
+        for change in changed {
+            if !sidebarChanged { sidebarChanged = footprint(change.old) != footprint(change.new) }
+            tally(change.old, -1)
+            tally(change.new, 1)
+        }
+        let ids = changed.compactMap { $0.new?.id ?? $0.old?.id }
+        for id in ids { _$observationRegistrar.willSet(self, keyPath: \.[observedSession: id]) }
+        _$observationRegistrar.willSet(self, keyPath: \.sessionsByID)
+        if sidebarChanged { _$observationRegistrar.willSet(self, keyPath: \.sidebarSessions) }
+        var resort = replacingAll
+        for change in changed {
+            if let id = change.new?.id ?? change.old?.id { sessionStore[id] = change.new }
+            // A move that finds the order out of step (never expected) re-sorts it from the store instead.
+            if !resort { resort = !sessionOrder.move(from: change.old, to: change.new) }
+        }
+        if resort { sessionOrder = SessionOrder(sorting: sessionStore.values) }
+        for id in ids { _$observationRegistrar.didSet(self, keyPath: \.[observedSession: id]) }
+        _$observationRegistrar.didSet(self, keyPath: \.sessionsByID)
+        if sidebarChanged { _$observationRegistrar.didSet(self, keyPath: \.sidebarSessions) }
+        let counts = AttentionCounts(running: running, waiting: waiting)
         if counts != attention { attention = counts }
     }
 
@@ -663,7 +705,8 @@ public final class DaemonStore {
         let knew = projects.contains { $0.id == id }
         if knew { projects.removeAll { $0.id == id } }
         setSidebar(Self.pruned(sidebar, removing: id))
-        setSessions(sessionStore.filter { $0.value.projectID != id })
+        // Only the project's sessions: removals, without diffing the rest of the store.
+        applySessions(Dictionary(uniqueKeysWithValues: sessionStore.values.filter { $0.projectID == id }.map { ($0.id, Session?.none) }))
         guard knew else { return }
         for handler in projectRemovedHandlers { handler(id) }
     }

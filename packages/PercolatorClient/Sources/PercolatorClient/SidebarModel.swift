@@ -161,8 +161,10 @@ public struct SidebarModel: Equatable, Sendable {
             guard let project = projectsByID[id] else { return nil }
             let live = liveByProject[id] ?? []
             let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // Sessions per folder, counted once: a folder two or more live sessions use is shared.
+            let perFolder = Dictionary(liveByID.values.map { (Self.workspaceKey($0), 1) }, uniquingKeysWith: +)
             func row(_ session: Session) -> Row {
-                Row(session: session, shared: Self.isShared(session, among: live), byActivity: byActivity, now: now)
+                Row(session: session, shared: perFolder[Self.workspaceKey(session), default: 0] > 1, byActivity: byActivity, now: now)
             }
             let home = project.homeSessionID.flatMap { liveByID[$0] }.map(row)
             let rows = (effective.sessionOrder[id] ?? []).compactMap { liveByID[$0] }.map(row)
@@ -227,15 +229,33 @@ public struct SidebarModel: Equatable, Sendable {
         }
     }
 
-    private static func workspaceKey(_ session: Session) -> String {
+    fileprivate static func workspaceKey(_ session: Session) -> String {
         switch session.workspace {
         case .root: "root"
         case .worktree(let path, _, _, _): path
         }
     }
+}
 
-    private static func isShared(_ session: Session, among live: [Session]) -> Bool {
-        live.contains { $0.id != session.id && workspaceKey($0) == workspaceKey(session) }
+extension SidebarModel {
+    /// Everything of one session a `SidebarModel` depends on: its row (without the shared flag) plus what places it
+    /// (project, creation time) and what decides other rows' shared flag (its folder). `DaemonStore` compares the
+    /// changed session's footprints instead of building two models (#627), so a field the model starts to depend on
+    /// must be part of this, or the sidebar misses its changes (`SidebarFootprintTests`).
+    struct Footprint: Equatable {
+        let row: Row
+        let projectID: ProjectID
+        let createdAt: Date
+        let workspace: String
+    }
+
+    /// nil for an archived session: the model lists live sessions only, so an archived one (or none) shows nothing.
+    static func footprint(of session: Session, byActivity: Bool, now: Date) -> Footprint? {
+        guard session.status != .archived else { return nil }
+        return Footprint(
+            row: Row(session: session, shared: false, byActivity: byActivity, now: now), projectID: session.projectID,
+            createdAt: session.createdAt, workspace: workspaceKey(session)
+        )
     }
 }
 

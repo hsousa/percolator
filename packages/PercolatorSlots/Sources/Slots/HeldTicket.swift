@@ -11,6 +11,7 @@ public final class HeldTicket: Sendable {
         var ticket: Ticket
         var released = false
         var usedAtAdmission: Int?
+        var prioritizedAtAdmission = false
     }
 
     let store: SlotStore
@@ -31,6 +32,9 @@ public final class HeldTicket: Sendable {
     /// only: other readers never need it.
     public var usedAtAdmission: Int? { state.withLock { $0.usedAtAdmission } }
 
+    /// An unexpired priority covered this ticket when it was admitted (`RunQoS`: keeps default QoS); false until then.
+    public var prioritizedAtAdmission: Bool { state.withLock { $0.prioritizedAtAdmission } }
+
     /// Sweeps stale tickets and decides under the pool `.lock`. On admission the ticket is rewritten with `admittedAt`
     /// (temp file + rename) and the new inode is locked before the old fd closes, so it never looks stale.
     /// The sweep also reaps overdue holders (`SlotStore.reapOverdue`): `terminate` gets their pid.
@@ -47,9 +51,8 @@ public final class HeldTicket: Sendable {
                 guard !state.released else { throw SlotError.released }
                 if state.ticket.admittedAt != nil { return .admitted }
                 let live = try store.scan(pool, reaping: .init(now: now, grace: grace, terminate: terminate)).live
-                let result = Admission.decide(
-                    own: state.ticket, live: live, budget: budget, priority: store.readPriority(pool), now: now, memory: memory
-                )
+                let priority = store.readPriority(pool)
+                let result = Admission.decide(own: state.ticket, live: live, budget: budget, priority: priority, now: now, memory: memory)
                 guard result == .admitted else { return result }
                 var admitted = state.ticket
                 admitted.admittedAt = now
@@ -59,6 +62,7 @@ public final class HeldTicket: Sendable {
                 state.fd = fd
                 state.ticket = onDisk
                 state.usedAtAdmission = Admission.used(besides: onDisk, live: live)
+                state.prioritizedAtAdmission = priority.map { $0.isActive(now: now) && $0.matches(onDisk) } ?? false
                 return .admitted
             }
         }

@@ -12,8 +12,16 @@ struct RunHistoryTests {
             pool: "xcode", seq: seq, pid: 42, label: "swift test", command: "swift test --package-path p", project: "percolator",
             worktree: "/w/ptr-1", weight: 2, budget: 4, usedAtAdmission: 1, jobs: 12, cores: 18,
             enqueuedAt: endedAt.addingTimeInterval(-100), admittedAt: endedAt.addingTimeInterval(-90), endedAt: endedAt, exit: exit,
-            cpuSeconds: 321.5, peakMemoryBytes: 3 << 30
+            cpuSeconds: 321.5, peakMemoryBytes: 3 << 30, qos: "utility"
         )
+    }
+
+    @Test func qosIsOptionalAndTolerant() throws {
+        let missing = #"{"pool":"xcode","seq":1,"endedAt":"2027-01-15T08:00:00.000Z"}"#
+        #expect(try StoreCoding.decoder().decode(RunRecord.self, from: Data(missing.utf8)).qos == nil)
+        let mistyped = #"{"pool":"xcode","seq":1,"endedAt":"2027-01-15T08:00:00.000Z","qos":3}"#
+        #expect(try StoreCoding.decoder().decode(RunRecord.self, from: Data(mistyped.utf8)).qos == nil)
+        #expect(try line(record(seq: 1, endedAt: now)).contains(#""qos":"utility""#))
     }
 
     func line(_ record: RunRecord) throws -> String { String(decoding: try StoreCoding.encoder().encode(record), as: UTF8.self) }

@@ -192,6 +192,28 @@ import Testing
         #expect(try second.tryAdmit(budget: 1, now: now) == .admitted)
     }
 
+    /// #686: a ticket admitted while an unexpired priority covers its worktree (minus `exclude`) keeps default QoS.
+    @Test func admissionRecordsWhetherAPriorityCoveredTheTicket() throws {
+        let now = Date()
+        let plain = try enqueue(worktree: "/r/plain")
+        #expect(plain.prioritizedAtAdmission == false, "not admitted yet")
+        try store.setPriority(worktree: "/r/urgent", until: now.addingTimeInterval(600), exclude: ["/r/urgent/nested"])
+        #expect(try plain.tryAdmit(budget: 8, now: now) == .admitted)
+        #expect(plain.prioritizedAtAdmission == false)
+        let urgent = try enqueue(worktree: "/r/urgent/sub")
+        #expect(try urgent.tryAdmit(budget: 8, now: now) == .admitted)
+        #expect(urgent.prioritizedAtAdmission == true)
+        let nested = try enqueue(worktree: "/r/urgent/nested")
+        #expect(try nested.tryAdmit(budget: 8, now: now) == .admitted)
+        #expect(nested.prioritizedAtAdmission == false, "excluded")
+        let late = try enqueue(worktree: "/r/urgent")
+        #expect(try late.tryAdmit(budget: 8, now: now.addingTimeInterval(601)) == .admitted)
+        #expect(late.prioritizedAtAdmission == false, "expired")
+        try store.clearPriority()
+        #expect(try urgent.tryAdmit(budget: 8, now: now) == .admitted)
+        #expect(urgent.prioritizedAtAdmission == true, "kept from admission")
+    }
+
     /// `XCSLOT_JOBS` (#682): the weight the other holders ran with at the moment of admission, kept on later calls.
     @Test func admissionRecordsTheWeightRunningAlongside() throws {
         let now = Date()

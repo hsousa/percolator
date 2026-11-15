@@ -95,6 +95,8 @@ struct RunCommand {
         let jobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: ticket.weight, used: held.usedAtAdmission ?? 0)
         let childEnvironment = childEnvironment(ticket: ticket, jobs: jobs, lease: lease)
         let command = JobsFlag.command(options.command, jobs: jobs)
+        let qos = RunQoS.decide(environment: environment, prioritized: held.prioritizedAtAdmission)
+        if let ignored = qos.ignored { Console.error(RunQoS.invalidWarning(ignored)) }
         // With a controlling terminal: shell-like job control. The initial hand-off (spawned suspended so it gets the
         // terminal before running) only for an interactive run: stdin a tty and we its foreground group. Otherwise the
         // terminal moves only when the child stops on it (see `supervise`). No terminal (agents/CI): a background
@@ -115,7 +117,7 @@ struct RunCommand {
                 try ChildProcess.spawn(
                     command, environment: childEnvironment, defaults: relay.signals,
                     mask: dispositions.inheritedMask, inherit: dispositions.openStandardFds, suspended: suspended,
-                    redirect: output.redirections
+                    redirect: output.redirections, qos: qos.qos
                 )
             }
         } catch {
@@ -136,7 +138,7 @@ struct RunCommand {
         lease?.release()
         output.finish()
         let exit = watchdog?.verdict == nil ? outcome.status : ExitCode.hung
-        let cost = RunCost(budget: budget, used: held.usedAtAdmission, jobs: jobs, meter: meter)
+        let cost = RunCost(budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter)
         record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit, store: store)
         if let verdict = watchdog?.verdict {
             BoundedStderr(wall: 3).write(verdict.message)
@@ -152,7 +154,7 @@ struct RunCommand {
         let record = RunRecord(
             ticket: ticket, startedAt: startedAt, budget: cost.budget, usedAtAdmission: cost.used, jobs: cost.jobs,
             cores: ProcessInfo.processInfo.activeProcessorCount, endedAt: Date(), exit: exit, cpuSeconds: cost.meter.cpuSeconds,
-            peakMemoryBytes: cost.meter.peakBytes
+            peakMemoryBytes: cost.meter.peakBytes, qos: cost.qos.rawValue
         )
         try? store.history.append(record)
     }
@@ -162,6 +164,7 @@ struct RunCommand {
         var budget: Int
         var used: Int?
         var jobs: Int
+        var qos: RunQoS
         var meter: RunMeter
     }
 

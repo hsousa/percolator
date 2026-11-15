@@ -36,12 +36,14 @@ public struct RunRecord: Codable, Sendable, Equatable {
     public var cpuSeconds: Double?
     /// Highest sampled sum of the tree's physical footprints.
     public var peakMemoryBytes: UInt64?
+    /// `RunQoS` raw value the child was spawned with (#686); nil from older writers.
+    public var qos: String?
 
     public init(
         formatVersion: Int = RunRecord.currentFormatVersion, pool: String, seq: UInt64, pid: Int32, label: String, command: String,
         project: String, worktree: String, weight: Int, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?,
         startedAt: Date? = nil, enqueuedAt: Date, admittedAt: Date?, endedAt: Date, exit: Int32, cpuSeconds: Double?,
-        peakMemoryBytes: UInt64?
+        peakMemoryBytes: UInt64?, qos: String? = nil
     ) {
         self.formatVersion = formatVersion
         self.pool = pool
@@ -63,18 +65,19 @@ public struct RunRecord: Codable, Sendable, Equatable {
         self.exit = exit
         self.cpuSeconds = cpuSeconds
         self.peakMemoryBytes = peakMemoryBytes
+        self.qos = qos
     }
 
     /// The record of `ticket` (admitted) ending now.
     public init(
         ticket: Ticket, startedAt: Date?, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?, endedAt: Date, exit: Int32,
-        cpuSeconds: Double?, peakMemoryBytes: UInt64?
+        cpuSeconds: Double?, peakMemoryBytes: UInt64?, qos: String? = nil
     ) {
         self.init(
             pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, label: ticket.label, command: ticket.command, project: ticket.project,
             worktree: ticket.worktree, weight: ticket.weight, budget: budget, usedAtAdmission: usedAtAdmission, jobs: jobs, cores: cores,
             startedAt: startedAt, enqueuedAt: ticket.enqueuedAt, admittedAt: ticket.admittedAt, endedAt: endedAt, exit: exit, cpuSeconds: cpuSeconds,
-            peakMemoryBytes: peakMemoryBytes
+            peakMemoryBytes: peakMemoryBytes, qos: qos
         )
     }
 
@@ -89,7 +92,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, pool, seq, pid, label, command, project, worktree, weight, budget, usedAtAdmission, jobs, cores
-        case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes
+        case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes, qos
     }
 
     public init(from decoder: any Decoder) throws {
@@ -115,6 +118,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
         exit = optional(.exit) ?? 0
         cpuSeconds = optional(.cpuSeconds)
         peakMemoryBytes = optional(.peakMemoryBytes)
+        qos = optional(.qos)
     }
 }
 

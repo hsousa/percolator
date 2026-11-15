@@ -127,8 +127,10 @@ final class CLISandbox: Sendable {
 
     /// `launcher` (e.g. a `sh -c … exec "$0" "$@"` wrapper) runs with the binary and `args` appended.
     /// `useBinary: false` runs `launcher + args` without the `xcslot` binary in between (e.g. a generated shim script).
+    /// `qos`: the spawned process's QoS (else the calling thread's, often utility under the test runner).
     func launch(
-        _ args: [String], cwd: URL? = nil, launcher: [String] = [], useBinary: Bool = true, env extra: [String: String] = [:]
+        _ args: [String], cwd: URL? = nil, launcher: [String] = [], useBinary: Bool = true, env extra: [String: String] = [:],
+        qos: QualityOfService? = nil
     ) throws -> CLIJob {
         let id = UUID().uuidString
         let stdoutURL = dir.appending(path: "out-\(id)"), stderrURL = dir.appending(path: "err-\(id)")
@@ -143,6 +145,7 @@ final class CLISandbox: Sendable {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = try FileHandle(forWritingTo: stdoutURL)
         process.standardError = try FileHandle(forWritingTo: stderrURL)
+        if let qos { process.qualityOfService = qos }
         try process.run()
         let job = CLIJob(process: process, stdoutURL: stdoutURL, stderrURL: stderrURL)
         jobs.withLock { $0.append(job) }
@@ -152,9 +155,9 @@ final class CLISandbox: Sendable {
     /// Launches and waits; nil status = timed out.
     func run(
         _ args: [String], cwd: URL? = nil, launcher: [String] = [], useBinary: Bool = true, env extra: [String: String] = [:],
-        seconds: Double = 20
+        qos: QualityOfService? = nil, seconds: Double = 20
     ) async throws -> (status: Int32?, job: CLIJob) {
-        let job = try launch(args, cwd: cwd, launcher: launcher, useBinary: useBinary, env: extra)
+        let job = try launch(args, cwd: cwd, launcher: launcher, useBinary: useBinary, env: extra, qos: qos)
         return (await job.wait(seconds: seconds), job)
     }
 

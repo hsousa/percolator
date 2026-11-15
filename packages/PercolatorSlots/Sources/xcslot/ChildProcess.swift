@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Slots
 
 /// Startup dispositions of the relayed signals. A signal ignored on entry (`nohup xcslot run …`) stays ignored: it is
 /// neither relayed nor reset to default in the child.
@@ -91,10 +92,10 @@ enum ChildProcess {
     /// Spawns `argv` (PATH lookup) as the leader of a new process group: only fds 0–2 inherited, `defaults` at their
     /// default disposition, signal mask = `mask` (the one `xcslot` started with). `suspended` starts it stopped (resume
     /// with SIGCONT) so the terminal can be handed over before it runs. `redirect`: `source` dup'd onto `target` in the
-    /// child (interposed output pipes) instead of inheriting `target`.
+    /// child (interposed output pipes) instead of inheriting `target`. `qos` `.utility`: `RunQoS.applyUtility`.
     static func spawn(
         _ argv: [String], environment: [String: String], defaults: [Int32], mask: sigset_t, inherit: [Int32], suspended: Bool,
-        redirect: [(source: Int32, target: Int32)] = []
+        redirect: [(source: Int32, target: Int32)] = [], qos: RunQoS = .default
     ) throws(SpawnError) -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -109,6 +110,7 @@ enum ChildProcess {
         posix_spawnattr_setsigdefault(&attributes, &defaultSet)
         var childMask = mask
         posix_spawnattr_setsigmask(&attributes, &childMask)
+        if qos == .utility, !RunQoS.applyUtility(&attributes) { Console.error(RunQoS.clampUnavailableWarning) }
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)

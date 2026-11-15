@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct TempDirTests {
@@ -10,17 +11,69 @@ import Testing
         let doomed = temp.remove()
         #expect(doomed != temp.url, "moved aside")
         #expect(!FileManager.default.fileExists(atPath: temp.url.path))
-        await TempDirTrash.flush()
+        await TempDirTrash.shared.waitUntilDeleted(doomed)
         #expect(!FileManager.default.fileExists(atPath: doomed.path))
     }
 
     /// A directory already gone (removed twice, or by the test itself) is no error.
     @Test func removingAMissingDirectoryIsHarmless() async throws {
         let temp = try TempDir()
-        temp.remove()
+        let doomed = temp.remove()
         #expect(temp.remove() == temp.url, "nothing to move aside")
-        await TempDirTrash.flush()
+        await TempDirTrash.shared.waitUntilDeleted(doomed)
+        await TempDirTrash.shared.waitUntilDeleted(temp.url)  // never queued: returns at once
         #expect(!FileManager.default.fileExists(atPath: temp.url.path))
+        #expect(!FileManager.default.fileExists(atPath: doomed.path))
+    }
+
+    /// A waiter's own directory goes next, ahead of the backlog the whole run has queued (#663): mid-run that backlog is
+    /// every finished test's scratch dirs, and waiting it out took over a minute.
+    @Test func aWaitedForDirectoryJumpsTheBacklog() async throws {
+        let gate = RemovalGate()
+        let trash = TempDirTrash { gate.remove($0) }
+        let a = URL(fileURLWithPath: "/a"), b = URL(fileURLWithPath: "/b"), c = URL(fileURLWithPath: "/c")
+        trash.enqueue(a)
+        #expect(await waitFor { gate.entered == [a] })
+        trash.enqueue(c)
+        trash.enqueue(b)
+        async let waited: Void = trash.waitUntilDeleted(b)
+        #expect(await waitFor { trash.waiterCount == 1 })
+        gate.release()
+        await waited
+        #expect(Array(gate.removed.prefix(2)) == [a, b])
+    }
+
+    /// A cancelled wait returns at once, though the worker is stuck elsewhere (AGENTS.md: cancellable waits).
+    @Test func aCancelledWaitReturnsWhileTheWorkerIsStuck() async throws {
+        let gate = RemovalGate()
+        let trash = TempDirTrash { gate.remove($0) }
+        let a = URL(fileURLWithPath: "/a"), b = URL(fileURLWithPath: "/b")
+        trash.enqueue(a)
+        #expect(await waitFor { gate.entered == [a] })
+        trash.enqueue(b)
+        let wait = Task { await trash.waitUntilDeleted(b) }
+        #expect(await waitFor { trash.waiterCount == 1 })
+        wait.cancel()
+        #expect(await untilCancelled(wait) != nil, "the cancelled wait ended")
+        #expect(gate.removed.isEmpty, "a is still stuck, b still queued")
+        #expect(trash.waiterCount == 0)
+        gate.release()
+    }
+
+    /// A wait that is cancelled before it starts never registers.
+    @Test func aWaitCancelledBeforeItStartsReturnsAtOnce() async throws {
+        let gate = RemovalGate()
+        let trash = TempDirTrash { gate.remove($0) }
+        let a = URL(fileURLWithPath: "/a")
+        trash.enqueue(a)
+        #expect(await waitFor { gate.entered == [a] })
+        let wait = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await trash.waitUntilDeleted(a)
+        }
+        #expect(await untilCancelled(wait) != nil)
+        #expect(trash.waiterCount == 0)
+        gate.release()
     }
 
     /// Every scratch directory lives under the run's root, never loose in `/tmp` (#607).
@@ -60,4 +113,25 @@ import Testing
         }
         #expect(offenders.isEmpty, "use TempDir: \(offenders)")
     }
+}
+
+/// Holds the trash worker's first removal until released; records every removal.
+private final class RemovalGate: Sendable {
+    private let state = Mutex<(entered: [URL], removed: [URL])>(([], []))
+    private let held = DispatchSemaphore(value: 0)
+
+    var entered: [URL] { state.withLock { $0.entered } }
+    var removed: [URL] { state.withLock { $0.removed } }
+
+    /// Runs on the trash's own thread, so blocking it is what a slow delete does.
+    func remove(_ url: URL) {
+        let first = state.withLock { state in
+            state.entered.append(url)
+            return state.entered.count == 1
+        }
+        if first { held.wait() }
+        state.withLock { $0.removed.append(url) }
+    }
+
+    func release() { held.signal() }
 }

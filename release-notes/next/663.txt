@@ -1,0 +1,1 @@
+INTERNAL: Core test scratch-dir waits wait for their own directory, ahead of the run's deletion backlog, and end on cancellation. (#663)

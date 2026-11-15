@@ -78,9 +78,33 @@ public final class FramedConnection: @unchecked Sendable {
         guard bytes <= PercolatorHome.maxSocketPathBytes else {
             throw FramedConnectionError.socketPathTooLong(path: unixPath, bytes: bytes, limit: PercolatorHome.maxSocketPathBytes)
         }
-        let connection = FramedConnection(NWConnection(to: .unix(path: unixPath), using: .tcp))
-        try await connection.start()
-        return connection
+        let attempt = { () async throws -> FramedConnection in
+            let connection = FramedConnection(NWConnection(to: .unix(path: unixPath), using: .tcp))
+            try await connection.start()
+            return connection
+        }
+        return try await retryingNetworkDown(pause: { try await Task.sleep(for: $0) }, attempt)
+    }
+
+    static let networkDownAttempts = 4
+
+    /// `body`, again after a growing pause (50, 100, 200 ms) while it fails `ENETDOWN`: Network.framework once reported
+    /// that for a local socket whose daemon was listening, in a loaded full test run (#675; cause unconfirmed, a probe of
+    /// 15000 concurrent connects and of a full backlog never produced it). Any other failure (refused, no socket: the
+    /// daemon isn't there) fails at once, as does a cancelled pause.
+    static func retryingNetworkDown<T: Sendable>(
+        pause: (Duration) async throws -> Void, _ body: () async throws -> T
+    ) async throws -> T {
+        var delay = Duration.milliseconds(50)
+        for _ in 1..<networkDownAttempts {
+            do {
+                return try await body()
+            } catch NWError.posix(.ENETDOWN) {
+                try await pause(delay)
+                delay *= 2
+            }
+        }
+        return try await body()
     }
 
     /// Starts the connection and begins delivering `frames` once it is ready. Safe to call again (or

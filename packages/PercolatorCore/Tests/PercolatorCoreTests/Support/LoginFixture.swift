@@ -38,7 +38,7 @@ struct LoginFixture {
     func service(
         missingBinary: Bool = false, binary: AccountLoginService.BinaryResolver? = nil, urlTimeout: Duration = TestTiming.beyondTheTimeLimit,
         lifetime: Duration = AccountLoginService.lifetime, loopbackGrace: Duration = LoginFixture.loopbackGrace,
-        pollInterval: Duration = .milliseconds(20)
+        pollInterval: Duration = .milliseconds(20), clock: any Clock<Duration> = ContinuousClock()
     ) -> AccountLoginService {
         let executable: URL? = missingBinary ? nil : fake.executable
         let resolver: AccountLoginService.BinaryResolver = binary ?? { executable }
@@ -46,7 +46,7 @@ struct LoginFixture {
         return AccountLoginService(
             store: accounts, binary: resolver, environment: { environment }, directory: temp.url, registry: registry,
             urlTimeout: urlTimeout, lifetime: lifetime, killGrace: .milliseconds(500), pollInterval: pollInterval,
-            loopbackGrace: loopbackGrace, scratchDirectory: LoginFixture.scratch(in: temp)
+            loopbackGrace: loopbackGrace, scratchDirectory: LoginFixture.scratch(in: temp), clock: clock
         )
     }
 }

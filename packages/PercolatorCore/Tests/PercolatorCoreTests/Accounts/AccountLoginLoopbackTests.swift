@@ -130,11 +130,20 @@ import Testing
         let f = try await LoginFixture.make()
         defer { f.temp.remove() }
         let work = try await f.accounts.create(label: "Work")
-        try f.fake.enqueue(["#browser \(FakeLine.loginLoopbackURL)", "#stderr Error: listener failed", "#exit 1"])
-        // The first poll runs before the fake does; the next one finds the link recorded and the CLI gone.
-        let logins = f.service(pollInterval: .seconds(1))
+        try f.fake.enqueue(["#waitfile go", "#browser \(FakeLine.loginLoopbackURL)", "#stderr Error: listener failed", "#exit 1"])
+        // The polls sleep on the manual clock: the first sees nothing (the fake waits on `go`), the next runs only once
+        // the CLI recorded its link and is gone. A real 1 s interval let a poll land between the two under load (#670).
+        let clock = ManualClock()
+        let logins = f.service(clock: clock)
         let reports = LoginReports()
-        await expectAccountError(.launchFailed) { try await logins.start(work.id, reports: reports) }
+        let start = Task { try await logins.start(work.id, reports: reports) }
+        await clock.waitForSleepers(1)
+        #expect(await waitFor { !f.fake.launchPIDs().isEmpty })
+        let pid = try #require(f.fake.launchPIDs().first)
+        try f.fake.touch("go")
+        #expect(await waitFor { kill(pid, 0) != 0 }, "the fake exited and was reaped")
+        clock.advance(by: .milliseconds(20))
+        await expectAccountError(.launchFailed) { _ = try await untilCancelled(start) }
         #expect(f.fake.launchBrowsers().first?.isEmpty == false)
         #expect(reports.all.isEmpty)
         #expect(await !logins.isRunning(work.id))

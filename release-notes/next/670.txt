@@ -1,0 +1,1 @@
+INTERNAL: Sign-in output polls sleep on an injected clock, so the loopback-login test no longer races the fake CLI's exit. (#670)

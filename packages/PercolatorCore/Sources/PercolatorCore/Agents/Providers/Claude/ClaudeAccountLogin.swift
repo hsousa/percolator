@@ -148,6 +148,8 @@ actor AccountLoginService: AccountLoginRunning {
     private let lifetime: Duration
     private let killGrace: Duration
     private let pollInterval: Duration
+    /// The output polls' sleeps (tests inject a `ManualClock`); deadlines and the grace use real time.
+    private let clock: any Clock<Duration>
     private let loopbackGrace: Duration
     private let scratchDirectory: URL
     private var logins: [AccountID: Login] = [:]
@@ -170,8 +172,10 @@ actor AccountLoginService: AccountLoginRunning {
         urlTimeout: Duration = AccountLoginService.urlTimeout, lifetime: Duration = AccountLoginService.lifetime,
         killGrace: Duration = AccountLoginService.killGrace, pollInterval: Duration = AccountLoginService.pollInterval,
         loopbackGrace: Duration = AccountLoginService.loopbackGrace, scratchDirectory: URL,
+        clock: any Clock<Duration> = ContinuousClock(),
         overlay: @escaping OverlayResolver = { try await AccountEnvironment.overlay(for: $0, store: $1) }
     ) {
+        self.clock = clock
         self.store = store
         self.overlay = overlay
         self.binary = binary
@@ -369,7 +373,7 @@ actor AccountLoginService: AccountLoginRunning {
                 let detail = output.tail.isEmpty ? "" : "\n" + output.tail
                 throw ProtocolError(code: .launchFailed, message: "claude didn't print a sign-in link in time." + detail)
             }
-            try? await Task.sleep(for: pollInterval)
+            try? await clock.sleep(for: pollInterval)
         }
     }
 
@@ -423,7 +427,7 @@ actor AccountLoginService: AccountLoginRunning {
                 await finish(login, .failed("The sign-in wasn't finished in time; try again."))
                 return
             }
-            try? await Task.sleep(for: pollInterval)
+            try? await clock.sleep(for: pollInterval)
         }
     }
 

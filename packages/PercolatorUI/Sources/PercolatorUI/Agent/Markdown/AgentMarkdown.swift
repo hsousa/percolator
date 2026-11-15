@@ -1,5 +1,6 @@
 import Foundation
 import Markdown
+import PercolatorProtocol
 import Synchronization
 import SwiftUI
 
@@ -342,21 +343,55 @@ enum AgentMarkdown {
 }
 
 /// Parsed blocks by message text, so a row re-hosted or re-rendered never parses again. Thread-safe (NSCache):
-/// `MarkdownPrewarm` fills it off the main thread (#556). Keyed by the original text, so a hit costs no file-link
-/// rewrite either.
-final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe; `parseCount` is a Mutex.
-    /// Cost = text UTF-8 bytes × `costPerByte` (key copy + attributed runs), so a long session of big replies stays
+/// `MarkdownParses` and `MarkdownPrewarm` fill it off the main thread (#556, #629); views only look up (`cached`).
+/// Keyed by a hash of the text (`Key`: no copy per lookup); the entry holds the text, so a collision is a miss. A hit
+/// costs no file-link rewrite either.
+final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe; the counts are a Mutex.
+    /// Cost = text UTF-8 bytes × `costPerByte` (text + attributed runs), so a long session of big replies stays
     /// bounded.
     static let shared = MarkdownBlockCache(countLimit: 2000, totalCostLimit: 64 << 20)
     static let costPerByte = 8
 
-    private final class Box: Sendable {
-        let blocks: [AgentMarkdownBlock]
-        init(_ blocks: [AgentMarkdownBlock]) { self.blocks = blocks }
+    /// A text's entry: a hash of its UTF-8 bytes, its length and whether its files link. Built per lookup without
+    /// copying the text.
+    final class Key: NSObject, @unchecked Sendable {  // Immutable.
+        let digest: Int
+        let length: Int
+        let linkingFiles: Bool
+
+        init(digest: Int, length: Int, linkingFiles: Bool) {
+            self.digest = digest
+            self.length = length
+            self.linkingFiles = linkingFiles
+        }
+
+        convenience init(_ text: String, linkingFiles: Bool) {
+            var hasher = Hasher()
+            let hashed: Void? = text.utf8.withContiguousStorageIfAvailable { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+            if hashed == nil { hasher.combine(text) }
+            hasher.combine(linkingFiles)
+            self.init(digest: hasher.finalize(), length: text.utf8.count, linkingFiles: linkingFiles)
+        }
+
+        override var hash: Int { digest }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? Key else { return false }
+            return digest == other.digest && length == other.length && linkingFiles == other.linkingFiles
+        }
     }
 
-    private let cache = NSCache<NSString, Box>()
-    private let parseCount = Mutex(0)
+    private final class Box: Sendable {
+        let text: String
+        let blocks: [AgentMarkdownBlock]
+        init(_ text: String, _ blocks: [AgentMarkdownBlock]) {
+            self.text = text
+            self.blocks = blocks
+        }
+    }
+
+    private let cache = NSCache<Key, Box>()
+    private let counts = Mutex((parses: 0, onMain: 0))
 
     init(countLimit: Int, totalCostLimit: Int = 0) {
         cache.countLimit = countLimit
@@ -364,17 +399,43 @@ final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe
     }
 
     /// How many texts this cache has parsed (misses).
-    var parses: Int { parseCount.withLock { $0 } }
+    var parses: Int { counts.withLock { $0.parses } }
+    /// How many of those parsed on the main thread (only a transcript's first fill does, `MarkdownParses.parseNow`).
+    var mainThreadParses: Int { counts.withLock { $0.onMain } }
 
-    /// `text`'s blocks; `linkingFiles`: its file links and images rewritten first (`TranscriptFileLinks.rewrite`).
-    func blocks(_ text: String, linkingFiles: Bool) -> [AgentMarkdownBlock] {
-        let key = "\(linkingFiles ? "f" : "")|\(text)" as NSString
-        if let hit = cache.object(forKey: key) { return hit.blocks }
+    /// `text`'s blocks if parsed; never parses.
+    func cached(_ text: String, linkingFiles: Bool) -> [AgentMarkdownBlock]? {
+        cached(text, key: Key(text, linkingFiles: linkingFiles))
+    }
+
+    func cached(_ text: String, key: Key) -> [AgentMarkdownBlock]? {
+        guard let box = cache.object(forKey: key), box.text == text else { return nil }
+        return box.blocks
+    }
+
+    /// Parses `text` and caches its blocks; `linkingFiles`: its file links and images rewritten first
+    /// (`TranscriptFileLinks.rewrite`). Off the main thread (`MarkdownParses.request`, `MarkdownPrewarm`) except a
+    /// transcript's first fill.
+    func parse(_ text: String, linkingFiles: Bool) -> [AgentMarkdownBlock] {
+        let onMain = Thread.isMainThread
+        let signpost = Perf.transcript.beginInterval(Perf.Name.markdownParse, id: Perf.transcript.makeSignpostID(),
+                                                      "\(onMain ? "main" : "background")")
         let blocks = linkingFiles
             ? AgentMarkdown.parse(TranscriptFileLinks.rewrite(text), imageScheme: TranscriptFileLinks.scheme)
             : AgentMarkdown.parse(text, imageScheme: nil)
-        parseCount.withLock { $0 += 1 }
-        cache.setObject(Box(blocks), forKey: key, cost: text.utf8.count * Self.costPerByte)
+        Perf.transcript.endInterval(Perf.Name.markdownParse, signpost)
+        counts.withLock {
+            $0.parses += 1
+            if onMain { $0.onMain += 1 }
+        }
+        store(blocks, text: text, key: Key(text, linkingFiles: linkingFiles))
         return blocks
     }
+
+    func store(_ blocks: [AgentMarkdownBlock], text: String, key: Key) {
+        cache.setObject(Box(text, blocks), forKey: key, cost: text.utf8.count * Self.costPerByte)
+    }
+
+    /// Drops every entry, as memory pressure may (tests).
+    func removeAll() { cache.removeAllObjects() }
 }

@@ -86,6 +86,8 @@ public struct TranscriptView: View {
             }
             .environment(\.messageActionsEnabled, true)
             .environment(\.capsProseWidth, true)
+            // No table measures these rows: a reply parses as it shows, as before #629 (the UIKit twin gets the pending path).
+            .environment(\.markdownParsesOnMiss, true)
             .padding(.horizontal, Spacing.xxl)
             .padding(.vertical, Spacing.xl)
             .contentColumn(alignment: .leading)

@@ -669,21 +669,23 @@ import Testing
         // Same turn: to the top, where the rows are still estimates; measuring them shrinks them by many viewports.
         clip.scroll(to: .zero)
         probe.scrollView?.reflectScrolledClipView(clip)
-        func expectHosted(_ label: String) {
+        // The scroll is the person's: its tick measures within a budget (#629), so at once only the first rows may have
+        // shrunk; settled, the rest have.
+        func expectHosted(_ label: String, atLeast minimum: Int) {
             var shown: [NSView?] = []
             let visible = table.rows(in: table.visibleRect)
             for index in visible.lowerBound ..< visible.upperBound where index > 0 && index < table.numberOfRows - 1 {
                 shown.append(table.view(atColumn: 0, row: index, makeIfNecessary: false))
             }
-            #expect(shown.count > 2 && shown.allSatisfy { $0 is TranscriptCell },
+            #expect(shown.count >= minimum && shown.allSatisfy { $0 is TranscriptCell },
                     "\(label): rows in view: \(shown.map { String(describing: $0.map { type(of: $0) }) })")
         }
         // Before the run loop turns: nothing else (a cell's late report, say) may be what upgrades them.
         probe.host.layoutSubtreeIfNeeded()
-        expectHosted("at once")
+        expectHosted("at once", atLeast: 1)
         await probe.settle()
         #expect(table.visibleRect.minY == 0)
-        expectHosted("settled")
+        expectHosted("settled", atLeast: 3)
         #expect(probe.ink() > 1000, "the rows in view drew nothing")
     }
 

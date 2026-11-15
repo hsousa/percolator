@@ -67,6 +67,13 @@ final class StreamingMarkdown {
         return result
     }
 
+    /// The blocks last streamed if they were for `finished` (the stream ended on exactly that text), without parsing:
+    /// what the row keeps showing until the finished parse lands (#629). Nil otherwise.
+    func lastBlocks(for finished: String) -> [AgentMarkdownBlock]? {
+        guard !result.isEmpty, finished.utf8.count == text.utf8.count, finished == text else { return nil }
+        return result
+    }
+
     private func reset() {
         text = ""
         scanned = 0

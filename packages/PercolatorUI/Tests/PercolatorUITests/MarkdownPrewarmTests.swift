@@ -19,7 +19,7 @@ import Testing
                                 highlighter: FakeHighlighter(spans: keyword))
         #expect(blocks.parses == 1)
         // What `AgentMarkdownView` asks on first display.
-        let shown = blocks.blocks(Self.reply, linkingFiles: linkingFiles)
+        let shown = blocks.cached(Self.reply, linkingFiles: linkingFiles)
         #expect(blocks.parses == 1)
         #expect(shown == AgentMarkdown.parse(
             linkingFiles ? TranscriptFileLinks.rewrite(Self.reply) : Self.reply,
@@ -44,11 +44,51 @@ import Testing
     @Test func linkedAndUnlinkedTextAreCachedApart() {
         let blocks = MarkdownBlockCache(countLimit: 10)
         let text = "See `docs/spec.md`."
-        let plain = blocks.blocks(text, linkingFiles: false)
-        let linked = blocks.blocks(text, linkingFiles: true)
+        let plain = blocks.parse(text, linkingFiles: false)
+        let linked = blocks.parse(text, linkingFiles: true)
         #expect(blocks.parses == 2)
         #expect(plain != linked)
         #expect(linked == AgentMarkdown.parse(TranscriptFileLinks.rewrite(text), imageScheme: TranscriptFileLinks.scheme))
+    }
+
+    // MARK: Block cache (#629)
+
+    @Test func aLookupNeverParses() {
+        let blocks = MarkdownBlockCache(countLimit: 10)
+        #expect(blocks.cached(Self.reply, linkingFiles: false) == nil)
+        #expect(blocks.parses == 0)
+        let parsed = blocks.parse(Self.reply, linkingFiles: false)
+        #expect(blocks.cached(Self.reply, linkingFiles: false) == parsed)
+        #expect(blocks.cached(Self.reply, linkingFiles: true) == nil)
+        #expect(blocks.parses == 1)
+    }
+
+    @Test func anEqualTextBuiltElsewhereHitsTheSameEntry() {
+        let blocks = MarkdownBlockCache(countLimit: 10)
+        let parsed = blocks.parse("Hello **there**", linkingFiles: false)
+        // Another string with the same bytes (no shared storage) finds it: the key is the content, not the storage.
+        let rebuilt = ["Hello", "**there**"].joined(separator: " ")
+        #expect(blocks.cached(rebuilt, linkingFiles: false) == parsed)
+        #expect(MarkdownBlockCache.Key("Hello **there**", linkingFiles: false) == MarkdownBlockCache.Key(rebuilt, linkingFiles: false))
+        #expect(MarkdownBlockCache.Key("Hello **there**", linkingFiles: false) != MarkdownBlockCache.Key("Hello **there**", linkingFiles: true))
+    }
+
+    @Test func aHashCollisionIsAMissNeverAnotherTextsBlocks() {
+        let blocks = MarkdownBlockCache(countLimit: 10)
+        let forged = MarkdownBlockCache.Key(digest: 42, length: 5, linkingFiles: false)
+        blocks.store(AgentMarkdown.parse("first", imageScheme: nil), text: "first", key: forged)
+        #expect(blocks.cached("first", key: forged) != nil)
+        #expect(blocks.cached("other", key: forged) == nil)
+    }
+
+    @Test func parsesOffTheMainThreadAreNotCountedAsMainThreadParses() async {
+        let blocks = MarkdownBlockCache(countLimit: 10)
+        // A nonisolated async test runs on the global executor, off the main thread.
+        _ = blocks.parse("off main", linkingFiles: false)
+        #expect(blocks.parses == 1)
+        #expect(blocks.mainThreadParses == 0)
+        await MainActor.run { _ = blocks.parse("on main", linkingFiles: false) }
+        #expect(blocks.mainThreadParses == 1)
     }
 
     // MARK: Highlight cache
@@ -111,6 +151,19 @@ import Testing
         #expect(MarkdownPrewarm.texts([]) == [])
         #expect(MarkdownPrewarm.finishedCount(rows) == 2)
         #expect(MarkdownPrewarm.texts(rows, limit: 1) == ["second"])
+    }
+
+    @Test func aSubagentsFinishedRepliesArePreparedToo() {
+        let children: [TranscriptRow] = [
+            .text(id: "c1", text: "child one", isStreaming: false),
+            .text(id: "c2", text: "child streaming", isStreaming: true),
+            .text(id: "c3", text: "child two", isStreaming: false),
+        ]
+        let rows: [TranscriptRow] = [
+            .text(id: "a", text: "first", isStreaming: false),
+            .tool(ToolRow(id: "t", name: "Task", input: .object([:]), result: nil, children: children)),
+        ]
+        #expect(MarkdownPrewarm.texts(rows) == ["child one", "child two", "first"])
     }
 
     @Test func aBigBatchIsCappedBelowTheCacheLimitsKeepingTheNewest() {

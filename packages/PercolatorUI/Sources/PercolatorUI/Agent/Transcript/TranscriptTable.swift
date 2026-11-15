@@ -118,7 +118,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     static let maxPreparedCells = 32
 
     private(set) weak var tableView: TranscriptTableView?
-    private weak var scrollView: NSScrollView?
+    private(set) weak var scrollView: NSScrollView?
     /// A vertical wheel over a code block scrolls the transcript (#550).
     let wheelRouter = TranscriptWheelRouter()
 
@@ -133,7 +133,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var loadEarlierFinished = false
     /// Our own scrolling and height changes: bounds changes they cause are not the person's.
     private var isAdjusting = false
-    private var isAnimatingScroll = false
+    private(set) var isAnimatingScroll = false
     private var scrollAnimation: Timer?
     private var publishedPinned = true
     private var lastWidth = 0.0
@@ -149,12 +149,21 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var needsFullHeightNote = false
     /// Measurements that came back unusable, by id; tried again when the row's cell is made again.
     private var unmeasurable = Set<String>()
+    /// Finished replies not parsed yet: never measured, their reports ignored, re-measured when the parse lands (#629).
+    let markdown: TranscriptMarkdownWaits
+    /// The measuring budget of the person's scroll ticks and the idle pass after them (#629).
+    let pacing: TranscriptMeasurePacing
+    /// Idle measuring reaches this many viewports (at least the prefetch margin each) above and below the viewport.
+    static let idleReach = 3.0
 
     /// Ends the session switch this transcript was made for once it has drawn rows (#626).
     private var switchWatch: SessionSwitchWatch
 
-    init(switchProbe: SessionSwitchProbe = .shared) {
+    init(switchProbe: SessionSwitchProbe = .shared, parses: MarkdownParses = .shared,
+         clock: any Clock<Duration> = ContinuousClock()) {
         switchWatch = SessionSwitchWatch(probe: switchProbe)
+        markdown = TranscriptMarkdownWaits(parses: parses)
+        pacing = TranscriptMeasurePacing(clock: clock)
         super.init()
         rowState.onChange = { [weak self] id in self?.rowStateChanged(id) }
     }
@@ -218,6 +227,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         ]
         for name in names { center.removeObserver(self, name: name, object: nil) }
         endScrollAnimation()
+        pacing.cancel()
         wheelRouter.stop()
         rowState.onChange = nil
     }
@@ -262,6 +272,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         linkPreviewer = input.linkPreviewer
         transcriptAttachments = input.transcriptAttachments
         transcriptFiles = input.transcriptFiles
+        markdown.linkingFiles = input.transcriptFiles != nil
         messageActionContext = input.messageActionContext
         isLoadingOlder = input.isLoadingOlder
         rows = input.rows
@@ -305,12 +316,13 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let previous = change()
         let anchor = loadEarlierAnchorIfPrepending(diff) ?? current
         // Before any cell is hosted: rows that scroll into view later find their blocks parsed (#556).
-        MarkdownPrewarm.schedule(MarkdownPrewarm.texts(items, diff), linkingFiles: transcriptFiles != nil)
+        MarkdownPrewarm.schedule(MarkdownPrewarm.texts(items, diff), linkingFiles: transcriptFiles != nil, parses: markdown.parses)
         if diff.isFullReplace || !diff.removed.isEmpty {
             let ids = Set(indexByID.keys)
             cache.prune(keeping: ids)
             estimates.prune(keeping: ids)
             unmeasurable.formIntersection(ids)
+            markdown.prune(keeping: ids)
             prepared = prepared.filter { indexByID[$0.key] != nil }
             rowState.prune(keeping: TranscriptRowState.ids(in: rows))
         }
@@ -342,6 +354,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         fitDocument()
         restore(anchor, eligible: previous.existed)
         isAdjusting = false
+        if diff.isFullReplace || !diff.inserted.isEmpty { parseShownNow(diff.isFullReplace ? nil : diff.inserted) }
         if needsBottomFill && scroller.pin.isPinned { fillFromBottom() }
         measureNearViewport()
         observeGeometry()
@@ -397,9 +410,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     // MARK: Heights
 
-    private var width: Double { Double(scrollView?.contentView.bounds.width ?? 0) }
+    var width: Double { Double(scrollView?.contentView.bounds.width ?? 0) }
 
-    private var isInLiveResize: Bool { liveResizeOverride ?? scrollView?.inLiveResize ?? false }
+    var isInLiveResize: Bool { liveResizeOverride ?? scrollView?.inLiveResize ?? false }
 
     private func height(ofItem index: Int) -> Double {
         let item = items[index]
@@ -416,7 +429,12 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         return estimate
     }
 
-    private func needsMeasure(_ index: Int) -> Bool {
+    /// Item `index`'s measured height at the column width.
+    func storeHeight(_ height: Double, ofItem index: Int) {
+        cache.store(height, forID: items[index].id, version: versions[index], width: width)
+    }
+
+    func needsMeasure(_ index: Int) -> Bool {
         let item = items[index]
         if case .bottom = item { return false }
         if unmeasurable.contains(item.id) { return false }
@@ -427,10 +445,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// shows it (or will: a row measured before it scrolls in gets its cell now, and the table takes that cell when the
     /// row shows). Nil for a streaming row without a cell (its reader fills in only once shown) and for an unusable result.
     /// `fresh` skips the cell's last report (an expansion just changed what it lays out).
-    private func measure(_ index: Int, fresh: Bool = false) -> Double? {
+    func measure(_ index: Int, fresh: Bool = false) -> Double? {
         let item = items[index]
         let width = width
-        guard width > 0 else { return nil }
+        guard width > 0, !awaitsParse(index) else { return nil }
         let cell: TranscriptCell
         if let live = self.cell(forItem: index) {
             if !fresh, let reported = live.reported, reported.id == item.id, reported.version == versions[index],
@@ -444,6 +462,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         }
         counters.measurements += 1
         let fitting = Perf.transcript.withIntervalSignpost(Perf.Name.transcriptMeasure) { cell.fittingHeight(width: width) }
+        onMeasure?()
         guard let height = fitting else {
             unmeasurable.insert(item.id)
             return nil
@@ -479,47 +498,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         return TranscriptCell(rootView: .empty)
     }
 
-    /// The viewport and one viewport (at least the prefetch margin) above and below it: rows here get hosted cells.
-    private var nearViewport: NSRect {
-        guard let scrollView else { return .zero }
-        let visible = scrollView.contentView.bounds
-        return visible.insetBy(dx: 0, dy: -max(visible.height, Self.prefetchMargin))
-    }
-
-    /// Rows near the viewport still holding a placeholder get their hosted cells (measured by the caller, as any
-    /// unmeasured row near the viewport is).
-    func upgradePlaceholdersNearViewport() {
-        guard let tableView else { return }
-        let near = nearViewport
-        var rows = IndexSet()
-        tableView.enumerateAvailableRowViews { rowView, row in
-            if rowView.view(atColumn: 0) is TranscriptPlaceholderCell, rowView.frame.intersects(near) { rows.insert(row) }
-        }
-        guard !rows.isEmpty else { return }
-        counters.upgrades += rows.count
-        withoutAnimation { tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
-    }
-
-    /// Measures what is in (or near) the viewport and hasn't been, keeping the reading position.
-    func measureNearViewport() {
-        upgradePlaceholdersNearViewport()
-        guard let tableView, let scrollView, width > 0, !isAnimatingScroll else { return }
-        let margin = isInLiveResize ? 0 : Self.prefetchMargin
-        for _ in 0 ..< 4 {
-            let visible = scrollView.contentView.bounds
-            let range = tableView.rows(in: visible.insetBy(dx: 0, dy: -margin))
-            var changed = IndexSet()
-            for row in range.lowerBound ..< range.upperBound where row > 0 && row <= items.count && needsMeasure(row - 1) {
-                if let height = measure(row - 1) {
-                    cache.store(height, forID: items[row - 1].id, version: versions[row - 1], width: width)
-                    changed.insert(row)
-                }
-            }
-            guard !changed.isEmpty else { return }
-            changeHeights(changed)
-        }
-    }
-
     /// Opening while pinned: measures from the newest row up until the viewport is covered, then keeps the bottom.
     private func fillFromBottom() {
         guard let scrollView, width > 0 else { return }
@@ -528,6 +506,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var covered = 0.0
         var changed = IndexSet()
         for index in items.indices.reversed() {
+            if needsMeasure(index) {
+                for text in markdown.pendingTexts(items[index]) { markdown.parseNow(text) }  // The first fill renders (#629).
+            }
             if needsMeasure(index), let height = measure(index) {
                 cache.store(height, forID: items[index].id, version: versions[index], width: width)
                 changed.insert(index + 1)
@@ -543,7 +524,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// `duration` (an expansion, not under Reduce Motion) the row views slide to their new frames; the table's row
     /// geometry, which the anchor and the bottom are kept against, is the new one at once.
     /// `collapses` (id → height lost) are rows an expansion toggle shrank: one holding the anchor keeps its bottom.
-    private func changeHeights(_ tableRows: IndexSet, duration: Double = 0, collapses: [String: Double] = [:]) {
+    func changeHeights(_ tableRows: IndexSet, duration: Double = 0, collapses: [String: Double] = [:]) {
         guard let tableView, !tableRows.isEmpty else { return }
         counters.heightChanges += 1
         let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
@@ -583,8 +564,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// A cell's row laid out at a new natural height.
     private func cellReported(_ size: CGSize, id: String, version: Int, cell: TranscriptCell?) {
+        let index = indexByID[id].flatMap { versions[$0] == version ? $0 : nil }
+        // A skeleton (or the streamed blocks) laid out: the row keeps its height until the parse lands (#629).
+        if let index, !markdown.pendingTexts(items[index]).isEmpty { return }
         cell?.reported = (id, version, Double(size.width), Double(size.height))
-        guard let index = indexByID[id], versions[index] == version else { return }
+        guard index != nil else { return }
         let height = Double(size.height)
         guard abs(Double(size.width) - width) < 0.5, height > 0, height.isFinite, height <= RowHeightCache.maxHeight else { return }
         if let cached = cache.height(forID: id, version: version, width: width), abs(cached - height) < 0.5 { return }
@@ -603,7 +587,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     /// Height changes land on the next run-loop turn, together (a cell reports from inside its own layout).
-    private func scheduleHeightPass(for id: String) {
+    func scheduleHeightPass(for id: String) {
         pendingHeightChanges.insert(id)
         guard !heightPassScheduled else { return }
         heightPassScheduled = true
@@ -628,6 +612,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard !isAnimatingScroll else { return }
         let ids = pendingHeightChanges
         pendingHeightChanges.removeAll()
+        let expired = pacing.isScrolling ? pacing.budget() : nil
+        var deferred: [String] = []
+        defer { deferred.forEach(scheduleHeightPass) }
         let now = Date()
         expansions = expansions.filter { now.timeIntervalSince($0.value) < Self.expansionWindow }
         var changed = IndexSet()
@@ -640,8 +627,13 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             if !expanding, let cell = cell(forItem: index), let reported = cell.reported, reported.id == id,
                reported.version == versions[index], abs(reported.width - width) < 0.5 {
                 cache.store(reported.height, forID: id, version: versions[index], width: width)
-            } else if expanding || needsMeasure(index) || cell(forItem: index) == nil, let height = measure(index, fresh: expanding) {
-                cache.store(height, forID: id, version: versions[index], width: width)
+            } else if expanding || needsMeasure(index) || cell(forItem: index) == nil {
+                // While scrolling, a row past the tick's budget waits for the next pass; an expansion never does.
+                if !expanding, expired?() == true {
+                    deferred.append(id)
+                    continue
+                }
+                if let height = measure(index, fresh: expanding) { cache.store(height, forID: id, version: versions[index], width: width) }
             }
             // The pass that moves an expanded row's height animates; one that leaves it (the layout hasn't caught up
             // yet) keeps it waiting for the cell's report.
@@ -656,7 +648,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             changed.insert(index + 1)
         }
         changeHeights(changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, collapses: collapses)
-        measureNearViewport()
+        measureNearViewport(budget: expired)
     }
 
     /// How long an expansion waits for its row's height to change before that change no longer animates.
@@ -684,7 +676,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             openTask: openTask == nil ? nil : { [weak self] key in self?.openTask?(key) },
             taskKeys: taskKeys, messageActionContext: messageActionContext, providerInfo: providerInfo,
             linkPreviewer: linkPreviewer, transcriptAttachments: transcriptAttachments,
-            transcriptFiles: transcriptFiles, report: report
+            transcriptFiles: transcriptFiles, markdownParses: markdown.parses, report: report
         )
     }
 
@@ -849,7 +841,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // An animated scroll (Jump to latest) is already on its way down; following would cut it short.
         guard !isAnimatingScroll else { return }
         if follow { scrollToBottom(animated: false) }
-        measureNearViewport()
+        // The person's scrolling: measuring is time-boxed per tick, the rest (and rows further out) at idle (#629).
+        measureNearViewport(budget: pacing.budget())
+        pacing.scrolled { [weak self] expired in self?.measureNearViewport(budget: expired, reach: Self.idleReach) ?? false }
     }
 
     @objc private func frameDidChange(_ notification: Notification) {
@@ -953,19 +947,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     // The package tests drive the table on screen and need to see what it did and force what the system decides
     // (Reduce Motion, live resize); nothing in the app reads or sets these.
 
-    /// How much work the table has done: a count that keeps rising while nothing changes is a feedback loop.
-    struct Counters {
-        var updates = 0, heightPasses = 0, measurements = 0, heightChanges = 0, cellsMade = 0, viewRequests = 0
-        var scrolls = 0, nextTurnBlocks = 0, animationSteps = 0, placeholders = 0, upgrades = 0
-        /// Height changes noted inside an animation, and the duration of the last one.
-        var heightAnimations = 0, lastHeightAnimationDuration = 0.0
-        /// Rows a width pass told the table about.
-        var widthNotedRows = 0
-        /// Height estimates computed (not served from the estimate cache).
-        var estimates = 0
-        /// Items compared to find what an update changed (#628): all of them without a change hint.
-        var itemsCompared = 0
-    }
     var counters = Counters()
 
     /// Replaces the environment's Reduce Motion when set (the system setting must not decide a test).
@@ -974,13 +955,16 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Replaces the scroll view's `inLiveResize` when set (a test can't start a live resize).
     var liveResizeOverride: Bool?
 
+    /// Runs after each `fittingHeight` (a test's clock moves as if measuring took time).
+    var onMeasure: (() -> Void)?
+
     /// A row's height measured off screen at `width` (tests compare it with the estimate).
     func measuredHeight(of row: TranscriptRow, width: Double) -> Double? {
         TranscriptCell(rootView: TranscriptCellContent(
             item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {}, openTask: nil,
             taskKeys: [:], messageActionContext: messageActionContext, providerInfo: providerInfo,
             linkPreviewer: linkPreviewer, transcriptAttachments: transcriptAttachments,
-            transcriptFiles: transcriptFiles, report: nil
+            transcriptFiles: transcriptFiles, markdownParses: markdown.parses, report: nil
         )).fittingHeight(width: width)
     }
 
@@ -989,7 +973,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     // MARK: Helpers
 
-    private func withoutAnimation(_ change: () -> Void) {
+    func withoutAnimation(_ change: () -> Void) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             context.allowsImplicitAnimation = false

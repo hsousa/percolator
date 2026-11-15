@@ -443,15 +443,15 @@ import Testing
 
     // MARK: Cache
 
-    @Test func theCacheParsesEachTextOnce() {
+    @Test func aParsedTextIsLookedUpWithoutParsingAgain() {
         let cache = MarkdownBlockCache(countLimit: 10)
-        let first = cache.blocks("Hello *there*", linkingFiles: false)
-        let second = cache.blocks("Hello *there*", linkingFiles: false)
-        #expect(first == second)
+        let first = cache.parse("Hello *there*", linkingFiles: false)
+        #expect(cache.cached("Hello *there*", linkingFiles: false) == first)
         #expect(cache.parses == 1)
-        _ = cache.blocks("Hello *there*", linkingFiles: true)
-        _ = cache.blocks("Other", linkingFiles: false)
+        _ = cache.parse("Hello *there*", linkingFiles: true)
+        _ = cache.parse("Other", linkingFiles: false)
         #expect(cache.parses == 3)
+        #expect(cache.cached("Hello *there*", linkingFiles: true) != nil)
     }
 }
 

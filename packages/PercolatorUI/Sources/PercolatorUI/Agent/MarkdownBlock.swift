@@ -25,7 +25,9 @@ public struct MarkdownBlock: View {
             if isStreaming {
                 AgentMarkdownBlocks(blocks: streaming.blocks(for: text), fileRow: nil)
             } else {
-                AgentMarkdownView(text: text, fileRow: files == nil ? nil : fileRow).equatable()
+                // Until its finished parse lands (off main, #629) a reply that streamed keeps its streamed blocks.
+                AgentMarkdownView(text: text, fileRow: files == nil ? nil : fileRow, streamed: streaming.lastBlocks(for: text))
+                    .equatable()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

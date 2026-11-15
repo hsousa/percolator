@@ -245,4 +245,18 @@ import Testing
         let blocks = StreamingMarkdown().blocks(for: "Look:\n\n```swift\nlet a = 1")
         #expect(blocks.last == .code("let a = 1", language: "swift"))
     }
+
+    /// What a reply that just finished keeps showing until its finished parse lands (#629): its last streamed blocks,
+    /// only when the stream ended on exactly the finished text.
+    @Test func theLastStreamedBlocksAreKeptOnlyForTheTextTheyCameFrom() {
+        let streaming = StreamingMarkdown()
+        #expect(streaming.lastBlocks(for: "") == nil)
+        let text = "Intro.\n\n```swift\nlet a = 1\n```"
+        let blocks = streaming.blocks(for: text)
+        let parses = streaming.tailParses
+        #expect(streaming.lastBlocks(for: text) == blocks)
+        #expect(streaming.tailParses == parses)
+        #expect(streaming.lastBlocks(for: text + " more") == nil)
+        #expect(streaming.lastBlocks(for: "Intro.\n\n```swift\nlet b = 1\n```") == nil)
+    }
 }

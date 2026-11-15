@@ -62,6 +62,8 @@ struct TranscriptCellContent: View {
     var transcriptAttachments: TranscriptAttachments?
     /// File links, inline images and the viewer (#477; nil: file links pass through, images show their caption).
     var transcriptFiles: TranscriptFiles?
+    /// The table's Markdown parses (nil: `MarkdownParses.shared`): what an unparsed reply asks and waits on (#629).
+    var markdownParses: MarkdownParses?
     /// Where the laid-out size goes (nil for a cell measured once, off the table).
     let report: ((CGSize) -> Void)?
 
@@ -86,6 +88,7 @@ struct TranscriptCellContent: View {
             .environment(\.linkPreviewer, linkPreviewer)
             .environment(\.transcriptAttachments, transcriptAttachments)
             .environment(\.transcriptFiles, transcriptFiles)
+            .environment(\.markdownParses, markdownParses)
             // A cell holds one top-level item, so its prompt or reply gets the action strip.
             .environment(\.messageActionsEnabled, true)
             .environment(\.capsProseWidth, true)

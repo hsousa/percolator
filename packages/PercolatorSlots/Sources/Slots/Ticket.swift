@@ -95,9 +95,19 @@ enum StoreCoding {
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
-            try container.encode(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            try container.encode(storeText(date))
         }
         return encoder
+    }
+
+    /// `date` at the nearest millisecond, e.g. `2026-11-15T22:09:20.002Z`. Idempotent over a decode (#694): the formatter
+    /// truncates, and a parsed `.002` is a hair below it, so formatting the date itself drifts re-encoded stamps 1 ms back.
+    static func storeText(_ date: Date) -> String {
+        let millis = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        let fraction = ((millis % 1000) + 1000) % 1000
+        let seconds = (millis - fraction) / 1000
+        let whole = Date(timeIntervalSince1970: TimeInterval(seconds)).formatted(Date.ISO8601FormatStyle())
+        return whole.dropLast() + "." + String(fraction + 1000).dropFirst() + "Z"
     }
 
     /// The encoded ticket and the ticket as readers will decode it (dates keep millisecond precision on disk), so a

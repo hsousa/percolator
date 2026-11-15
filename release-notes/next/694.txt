@@ -1,0 +1,1 @@
+INTERNAL: xcslot store dates no longer drift 1 ms back on each re-encode (fixes a flaky history test). (#694)

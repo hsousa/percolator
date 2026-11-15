@@ -169,6 +169,41 @@ import Testing
         #expect(plain.enqueuedAt == Date(timeIntervalSince1970: 1_704_164_645))
     }
 
+    /// Encoding a decoded date yields the same text: re-encoding never drifts a stamp a millisecond back (#694).
+    @Test func reEncodingADateIsStable() throws {
+        let encoder = StoreCoding.encoder()
+        let decoder = StoreCoding.decoder()
+        let base = 1_794_780_560.0
+        for step in 0..<5_000 {
+            let date = Date(timeIntervalSince1970: base + Double(step) * 0.000_137)
+            let once = try encoder.encode(date)
+            let twice = try encoder.encode(decoder.decode(Date.self, from: once))
+            #expect(once == twice, "\(String(decoding: once, as: UTF8.self)) -> \(String(decoding: twice, as: UTF8.self))")
+            if once != twice { return }
+        }
+    }
+
+    /// Two stamps within one millisecond keep their order whatever number of round trips each took (#694).
+    @Test func stampsWithinOneMillisecondKeepTheirOrder() throws {
+        let encoder = StoreCoding.encoder()
+        let decoder = StoreCoding.decoder()
+        func trip(_ date: Date) throws -> Date { try decoder.decode(Date.self, from: encoder.encode(date)) }
+        let started = Date(timeIntervalSince1970: 1_794_780_560.002)
+        let enqueued = Date(timeIntervalSince1970: 1_794_780_560.0021)
+        #expect(try trip(started) <= trip(trip(enqueued)))
+    }
+
+    @Test(arguments: [
+        (1_794_780_560.002, "\"2026-11-15T22:09:20.002Z\""),
+        (1_794_780_560.0, "\"2026-11-15T22:09:20.000Z\""),
+        (1_794_780_560.9996, "\"2026-11-15T22:09:21.000Z\""),
+        (-0.25, "\"1969-12-31T23:59:59.750Z\""),
+    ])
+    func datesEncodeAtTheNearestMillisecond(seconds: Double, text: String) throws {
+        let data = try StoreCoding.encoder().encode(Date(timeIntervalSince1970: seconds))
+        #expect(String(decoding: data, as: UTF8.self) == text)
+    }
+
     @Test func admissionRewriteKeepsLock() throws {
         let first = try enqueue()
         let now = Date()

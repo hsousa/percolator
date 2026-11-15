@@ -323,6 +323,11 @@ public enum WatchdogEnvironment {
         positiveSeconds(environment["XCSLOT_HEARTBEAT_INTERVAL"]) ?? 30
     }
 
+    /// `XCSLOT_METER_INTERVAL` (seconds, > 0, fractions allowed) between peak-memory samples of a run's tree (#683), default 1.
+    public static func meterInterval(_ environment: [String: String]) -> Double {
+        positiveSeconds(environment["XCSLOT_METER_INTERVAL"]) ?? 1
+    }
+
     /// `XCSLOT_SAMPLE` (the `sample` binary), default `/usr/bin/sample`.
     public static func sampleTool(_ environment: [String: String]) -> String {
         environment["XCSLOT_SAMPLE"].flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin/sample"

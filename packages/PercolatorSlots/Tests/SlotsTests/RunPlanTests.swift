@@ -62,6 +62,8 @@ import Testing
         ["frobnicate"],
         ["status", "--pool", "UP"],
         ["status", "extra"],
+        ["history", "--pool", "UP"],
+        ["history", "extra"],
         ["prioritize"],
         ["prioritize", "/a", "--for", "zz"],
         ["prioritize", "/a", "--clear"],
@@ -84,6 +86,11 @@ import Testing
     @Test func statusForms() throws {
         #expect(try parse(["status"]) == .status(json: false, pool: nil))
         #expect(try parse(["status", "--json", "--pool", "vm"]) == .status(json: true, pool: "vm"))
+    }
+
+    @Test func historyForms() throws {
+        #expect(try parse(["history"]) == .history(json: false, pool: nil))
+        #expect(try parse(["history", "--pool", "vm", "--json"]) == .history(json: true, pool: "vm"))
     }
 
     @Test func prioritizeForms() throws {

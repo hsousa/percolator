@@ -49,6 +49,18 @@ enum FileLock {
         return try body()
     }
 
+    /// Like `withLock`, but polls (`tryLock`, 10 ms) and throws `EWOULDBLOCK` once `wait` seconds pass with it held elsewhere.
+    static func withLock<T>(at path: String, waitingAtMost wait: TimeInterval, _ body: () throws -> T) throws -> T {
+        let fd = try open(path, flags: O_RDWR | O_CREAT)
+        defer { close(fd) }
+        let deadline = Date().addingTimeInterval(wait)
+        while try !tryLock(fd) {
+            guard Date() < deadline else { throw SlotError.system("flock \(path) busy", EWOULDBLOCK) }
+            usleep(10_000)
+        }
+        return try body()
+    }
+
     /// Like `withLock` but never creates `path`: nil when it does not exist (read-only observers must not re-create
     /// what a deleter is removing). Other open failures throw.
     static func withExistingLock<T>(at path: String, _ body: () throws -> T) throws -> T? {

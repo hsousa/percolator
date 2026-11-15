@@ -31,7 +31,7 @@ public struct SlotStore: Sendable {
 
     /// Env (`XCSLOT_BUDGET` for `xcode`, `XCSLOT_VM_BUDGET` for `vm`) > `config.json` > default; never below 1.
     public func budget(pool: String, environment: [String: String]) -> Int {
-        PoolConfig.budget(pool: pool, environment: environment, configFile: configFile, performanceCores: PoolConfig.performanceCores)
+        PoolConfig.budget(pool: pool, environment: environment, configFile: configFile, cores: PoolConfig.cores)
     }
 
     /// Writes `pool`'s machine-wide budget to `config.json` (`PoolConfig.setBudget`).

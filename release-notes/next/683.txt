@@ -1,0 +1,1 @@
+INTERNAL: xcslot records every queued run (wait, run time, CPU, peak memory) and lists them with `xcslot history`; a benchmark of concurrent builds and tests set the default build budget to a sixth of the cores (minimum 2). (#683)

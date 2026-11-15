@@ -1,0 +1,92 @@
+import Foundation
+import Slots
+import Testing
+
+/// `xcslot run` appends one `RunHistory` record per finished queued run (#683); `xcslot history` reads them. Each test
+/// has its own sandbox.
+@Suite(.timeLimit(.minutes(1)))
+struct HistoryCLITests {
+    static let meter = ["XCSLOT_METER_INTERVAL": "0.1"]
+
+    @Test func aRunAppendsOneRecordWithItsCost() async throws {
+        let box = try CLISandbox(budget: 2)
+        // ~0.6 s of CPU with a 64 MB string held.
+        let script = #"my $x = "a" x (64 << 20); my $t = times; 1 while times - $t < 0.6; exit 3"#
+        let (status, _) = try await box.run(["run", "--label", "burn", "--", "perl", "-e", script], env: Self.meter)
+        #expect(status == 3)
+        let records = box.store.history.records()
+        #expect(records.count == 1)
+        let record = try #require(records.first)
+        #expect(record.pool == "xcode" && record.label == "burn" && record.weight == 1 && record.exit == 3)
+        #expect(record.command.hasPrefix("perl -e"))
+        #expect(record.budget == 2)
+        #expect(record.usedAtAdmission == 0)
+        #expect(record.cores == ProcessInfo.processInfo.activeProcessorCount)
+        #expect(record.jobs == record.cores)
+        #expect(record.admittedAt != nil)
+        let started = try #require(record.startedAt)
+        #expect(started <= record.enqueuedAt)
+        #expect(record.worktree == box.dir.path)
+        #expect(try #require(record.cpuSeconds) >= 0.5, "cpu \(String(describing: record.cpuSeconds))")
+        #expect(try #require(record.peakMemoryBytes) >= 60 << 20, "peak \(String(describing: record.peakMemoryBytes))")
+        #expect(record.runSeconds >= 0.5)
+        #expect(box.tickets().isEmpty)
+    }
+
+    @Test func aRunBesideAnotherRecordsTheWeightInUse() async throws {
+        let box = try CLISandbox(budget: 3)
+        let holder = try box.launch(["run", "--weight", "2", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        #expect(try await box.run(["run", "--", "true"]).status == 0)
+        box.go("h")
+        #expect(await holder.wait() == 0)
+        let records = box.store.history.records()
+        #expect(records.map(\.weight) == [1, 2])
+        #expect(records.first?.usedAtAdmission == 2)
+        #expect(records.last?.usedAtAdmission == 0)
+    }
+
+    @Test func aRunThatGaveUpOrRanUnqueuedRecordsNothing() async throws {
+        let box = try CLISandbox()
+        let holder = try box.launch(["run", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        #expect(try await box.run(["run", "--no-wait", "--", "true"]).status == 75)
+        #expect(try await box.run(["run", "--", "true"], env: ["XCSLOT_DISABLE": "1"]).status == 0)
+        #expect(box.store.history.records().isEmpty)
+        box.go("h")
+        #expect(await holder.wait() == 0)
+        #expect(box.store.history.records().count == 1, "only the holder")
+    }
+
+    @Test func aWatchdogKillIsRecordedAs124() async throws {
+        let box = try CLISandbox()
+        let env = ["XCSLOT_KILL_GRACE": "1", "XCSLOT_SAMPLE": "/usr/bin/true"].merging(Self.meter) { $1 }
+        let (status, _) = try await box.run(["run", "--max-run", "1s", "--max-idle", "0", "--", "sleep", "1000"], env: env)
+        #expect(status == 124)
+        #expect(box.store.history.records().map(\.exit) == [124])
+    }
+
+    @Test func historyPrintsTableAndJSONFilteredByPool() async throws {
+        let box = try CLISandbox()
+        let (empty, emptyJob) = try await box.run(["history"])
+        #expect(empty == 0)
+        #expect(emptyJob.stdout == "no runs recorded\n")
+        #expect(!FileManager.default.fileExists(atPath: box.home.path), "history never creates the store")
+
+        #expect(try await box.run(["run", "--label", "first", "--", "true"]).status == 0)
+        #expect(try await box.run(["run", "--pool", "vm", "--label", "second", "--", "true"]).status == 0)
+        let (text, textJob) = try await box.run(["history"])
+        #expect(text == 0)
+        let lines = textJob.stdout.split(separator: "\n")
+        try #require(lines.count == 3)
+        #expect(lines[1].contains("first") && lines[2].contains("second"))
+
+        let (json, jsonJob) = try await box.run(["history", "--json", "--pool", "vm"])
+        #expect(json == 0)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode([RunRecord].self, from: Data(jsonJob.stdout.utf8))
+        #expect(decoded.map(\.label) == ["second"])
+        #expect(decoded.first?.pool == "vm")
+    }
+}

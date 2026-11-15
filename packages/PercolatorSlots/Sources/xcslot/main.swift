@@ -16,6 +16,7 @@ do {
 switch command {
 case .run(let options): exit(await RunCommand(options: options, environment: environment, dispositions: dispositions).execute())
 case .status(let json, let pool): exit(StatusCommand.run(json: json, pool: pool, environment: environment))
+case .history(let json, let pool): exit(HistoryCommand.run(json: json, pool: pool, environment: environment))
 case .prioritize(let worktree, let duration, let clear):
     exit(PrioritizeCommand.run(worktree: worktree, duration: duration, clear: clear, environment: environment))
 case .simRegister(let udid, let worktree): exit(SimCommand.register(udid: udid, worktree: worktree, environment: environment))

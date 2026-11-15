@@ -1,6 +1,6 @@
 # PercolatorSlots
 
-Library `Slots` (machine-wide build/test slot queue: store, admission, sim registry, device lease, watchdog) + executable `xcslot`. No deps. Pure logic in `Slots/` (unit-tested: `RunPlan`, `Shims`, `Admission`, `DevicePlan`, `Watchdog`, `OutputLog`, `SimEnsure`); `Sources/xcslot` = I/O only.
+Library `Slots` (machine-wide build/test slot queue: store, admission, sim registry, device lease, watchdog) + executable `xcslot`. No deps. Pure logic in `Slots/` (unit-tested: `RunPlan`, `Shims`, `Admission`, `DevicePlan`, `Watchdog`, `OutputLog`, `SimEnsure`, `RunHistory`); `Sources/xcslot` = I/O only.
 
 ## Invariants (every change)
 - Store `$XCSLOT_HOME/v1` (else `~/Library/Application Support/xcslot/v1`) is shared with other worktrees, Debug/Release and non-Percolator callers: incompatible format change -> `v2/`, never rewrite v1 semantics. New ticket/claim fields optional, decode tolerant.
@@ -8,11 +8,12 @@ Library `Slots` (machine-wide build/test slot queue: store, admission, sim regis
 - Blocking calls (`FileLock.lock`, `enqueue`, `snapshot()`, `tryAdmit`, `setPriority`, `SimRegistry`, `DeviceStore`) run off the cooperative pool. `SlotStore.snapshot()` is read-only: never creates files, never sweeps or reaps, never includes devices. Only `xcslot status` calls `DeviceStore.snapshot()` (it takes free locks for an instant).
 - I/O errors never delete a live ticket; the CLI fails open (any throw from `enqueue`/`tryAdmit` or lease I/O -> run unqueued/unleased). Compare tickets with `isSame`, not `==`.
 - Exit codes (scripts parse them): child's status (signal n -> 128+n); 64 usage/lock-order refusal; 75 gave up; 124 watchdog kill; 127/126 not found/executable; 1 other failure. Shim `scripts/xcslot`: 69 = xcslot unavailable (non-run); `run` executes unqueued. `WaitMessage` holds exact stderr formats (tests and `scripts/test.sh` parse some).
+- Run history (`history/runs.jsonl`) is written only after the slot is released and never changes a run's exit; new record fields optional, pruning keeps raw lines.
 - Device lock files are never unlinked. A run holding a lease never `exec`s (spawn + supervise: exec closes the CLOEXEC lease fds). Unleased cases are deliberate (`docs/internals/xcslot.md` Device lease): don't "fix" piecemeal.
 - Watchdog: hang report written BEFORE the kill; signal targets are pid + start time (never a recycled pid); a stalled stderr consumer never blocks the kill. `test-vm.sh` sets limits via env, never flags (older PATH `xcslot` rejects flags with 64).
 
 ## Read `docs/internals/xcslot.md` before changing
-Store layout, liveness, sweep, admission order, budgets, `HeldTicket.changes`; CLI wait/nesting/signals/child spawn/job control/PATH shims, `sim ensure` rules; device lease plan, order in `RunCommand`, slot/device inversion, `XCSLOT_DEVICES`; watchdog limits, `test.sh` per-lane caps, kill, hang report, last output, overdue reaping, idle activity.
+Store layout, liveness, sweep, admission order, budgets, `HeldTicket.changes`; CLI wait/nesting/signals/child spawn/job control/PATH shims, `sim ensure` rules; device lease plan, order in `RunCommand`, slot/device inversion, `XCSLOT_DEVICES`; watchdog limits, `test.sh` per-lane caps, kill, hang report, last output, overdue reaping, idle activity; run history record/append/prune, `RunMeter`.
 
 ## Tests
 - `CLITests` (`.serialized`): `XcslotBinary` finds the built binary next to the `.xctest` via `dladdr`. Terminal tests run under `script -q /dev/null`, status via file. `CLISandbox` uses `realpath` (not `resolvingSymlinksInPath`: `/private/var` -> `/var`), own `XCSLOT_HOME`/`XCSLOT_BUDGET`, blockers released by `go-<name>`/`go-all` files.

@@ -40,32 +40,27 @@ public enum PoolConfig {
         }
     }
 
-    /// Budget without overrides: `xcode` = `max(2, round(performanceCores × 2/3))`, `vm` = 2, others 1.
-    public static func defaultBudget(pool: String, performanceCores: Int) -> Int {
+    /// Budget without overrides: `xcode` = `max(2, round(cores / 6))`, `vm` = 2, others 1. From #683's benchmark
+    /// (`docs/internals/xcslot.md` Budget data): a clean build or whole test run keeps ~6-10 cores busy and throughput
+    /// flattens past ~cores/6 of them at once; more only stretches each run (and whole Core runs flake at 4 on 18 cores).
+    public static func defaultBudget(pool: String, cores: Int) -> Int {
         switch pool {
-        case xcodePool: max(2, Int((Double(performanceCores) * 2 / 3).rounded()))
+        case xcodePool: max(2, Int((Double(cores) / 6).rounded()))
         case vmPool: defaultVMBudget
         default: 1
         }
     }
 
-    /// `hw.perflevel0.physicalcpu` (performance cores), else half the active processors.
-    public static func performanceCores() -> Int {
-        var value: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        if sysctlbyname("hw.perflevel0.physicalcpu", &value, &size, nil, 0) == 0, value > 0 { return Int(value) }
-        return max(1, ProcessInfo.processInfo.activeProcessorCount / 2)
-    }
+    /// Active processors (every core type: builds use them all; `JobsHint` splits the same count).
+    public static func cores() -> Int { max(1, ProcessInfo.processInfo.activeProcessorCount) }
 
-    /// Env (`XCSLOT_BUDGET` / `XCSLOT_VM_BUDGET`) > `config.json` > default; anything below 1 clamps to 1. Unparsable
-    /// env values and a missing or corrupt `config.json` are ignored.
-    static func budget(pool: String, environment: [String: String], configFile: URL, performanceCores: () -> Int) -> Int {
+    static func budget(pool: String, environment: [String: String], configFile: URL, cores: () -> Int) -> Int {
         if let key = environmentKey(for: pool), let text = environment[key],
            let value = Int(text.trimmingCharacters(in: .whitespaces)) {
             return max(1, value)
         }
         if let value = configuredBudget(pool: pool, configFile: configFile) { return max(1, value) }
-        return max(1, defaultBudget(pool: pool, performanceCores: performanceCores()))
+        return max(1, defaultBudget(pool: pool, cores: cores()))
     }
 
     /// `pools.<pool>.budget` from `configFile`; nil when missing, not a number, or the file is missing or corrupt.

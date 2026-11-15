@@ -305,22 +305,24 @@ import Testing
         #expect(store.budget(pool: "other", environment: [:]) == 1)
 
         try Data("{corrupt".utf8).write(to: root.url.appending(path: "config.json"))
-        let expected = PoolConfig.defaultBudget(pool: "xcode", performanceCores: PoolConfig.performanceCores())
+        let expected = PoolConfig.defaultBudget(pool: "xcode", cores: PoolConfig.cores())
         #expect(store.budget(pool: "xcode", environment: [:]) == expected)
         #expect(store.budget(pool: "vm", environment: [:]) == 2)
         try FileManager.default.removeItem(at: root.url.appending(path: "config.json"))
         #expect(store.budget(pool: "xcode", environment: [:]) == expected)
     }
 
+    /// #683: one heavy job (clean build, whole test run) keeps ~6-10 cores busy; throughput flattens at ~cores/6 of them.
     @Test func defaultBudgets() {
-        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 6) == 4)
-        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 2) == 2)
-        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 0) == 2)
-        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 12) == 8)
-        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 4) == 3)
-        #expect(PoolConfig.defaultBudget(pool: "vm", performanceCores: 12) == 2)
-        #expect(PoolConfig.defaultBudget(pool: "other", performanceCores: 12) == 1)
-        #expect(PoolConfig.performanceCores() >= 1)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", cores: 18) == 3)  // M5 Pro, the benchmarked Mac
+        #expect(PoolConfig.defaultBudget(pool: "xcode", cores: 12) == 2)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", cores: 8) == 2)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", cores: 0) == 2)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", cores: 21) == 4)  // 3.5 rounds up
+        #expect(PoolConfig.defaultBudget(pool: "xcode", cores: 32) == 5)
+        #expect(PoolConfig.defaultBudget(pool: "vm", cores: 32) == 2)
+        #expect(PoolConfig.defaultBudget(pool: "other", cores: 32) == 1)
+        #expect(PoolConfig.cores() == ProcessInfo.processInfo.activeProcessorCount)
     }
 
     @Test func defaultRoot() {

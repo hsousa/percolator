@@ -34,6 +34,7 @@ struct RunCommand {
         let identity = WorkspaceIdentity.detect(from: Paths.currentDirectory)
         // Device wait and pool wait share the one max wait.
         let start = ContinuousClock.now
+        let startedAt = Date()
         let deadline = start + (options.maxWait ?? CLIParse.defaultMaxWait)
         while true {
             let lease: DeviceLease?
@@ -42,14 +43,17 @@ struct RunCommand {
             case .exit(let code): return code
             }
             guard queued else { return runUnqueued(lease) }
-            if let status = await runQueued(store: store, identity: identity, lease: lease, start: start, deadline: deadline) { return status }
+            if let status = await runQueued(
+                store: store, identity: identity, lease: lease, start: start, startedAt: startedAt, deadline: deadline
+            ) { return status }
             // Yielded: a nested run holding a slot waits for our device while we wait for a slot. Start over.
         }
     }
 
     /// Enqueue, wait, run. nil = yielded the device lease (ticket and lease released; the caller leases again).
     private func runQueued(
-        store: SlotStore, identity: WorkspaceIdentity, lease: DeviceLease?, start: ContinuousClock.Instant, deadline: ContinuousClock.Instant
+        store: SlotStore, identity: WorkspaceIdentity, lease: DeviceLease?, start: ContinuousClock.Instant, startedAt: Date,
+        deadline: ContinuousClock.Instant
     ) async -> Int32? {
         let held: HeldTicket
         do {
@@ -64,8 +68,9 @@ struct RunCommand {
         }
         let relay = SignalRelay(waiting: held, signals: dispositions.active)
 
+        let budget: Int
         switch await waitForAdmission(held, store: store, deadline: deadline, lease: lease) {
-        case .admitted: break
+        case .admitted(let admittedBudget): budget = admittedBudget
         case .yielded:
             relay.uninstall()
             held.release()
@@ -103,6 +108,7 @@ struct RunCommand {
         let idleOn = (options.maxIdle ?? .zero) > .zero
         let output = OutputMonitor.make(open: dispositions.openStandardFds, interpose: idleOn)
         let watchdog = RunWatchdog(settings: settings, held: held, output: output)
+        let meter = RunMeter(interval: WatchdogEnvironment.meterInterval(environment))
         let pid: pid_t
         do {
             pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
@@ -121,10 +127,17 @@ struct RunCommand {
         }
         output.childStarted()
         watchdog?.start(child: pid)
-        let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended, watchdog: watchdog) { relay.finish() }
+        meter.start(child: pid)
+        let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended, watchdog: watchdog) {
+            meter.stop()
+            relay.finish()
+        }
         held.release()  // before the (bounded) output flush: a stalled consumer must not keep the slot
         lease?.release()
         output.finish()
+        let exit = watchdog?.verdict == nil ? outcome.status : ExitCode.hung
+        let cost = RunCost(budget: budget, used: held.usedAtAdmission, jobs: jobs, meter: meter)
+        record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit, store: store)
         if let verdict = watchdog?.verdict {
             BoundedStderr(wall: 3).write(verdict.message)
             return ExitCode.hung
@@ -133,8 +146,28 @@ struct RunCommand {
         return outcome.status
     }
 
+    /// Appends the run's `RunHistory` record (after the release: never holds the slot). Failures are silent: history
+    /// never changes a run's outcome.
+    private func record(ticket: Ticket, startedAt: Date, cost: RunCost, exit: Int32, store: SlotStore) {
+        let record = RunRecord(
+            ticket: ticket, startedAt: startedAt, budget: cost.budget, usedAtAdmission: cost.used, jobs: cost.jobs,
+            cores: ProcessInfo.processInfo.activeProcessorCount, endedAt: Date(), exit: exit, cpuSeconds: cost.meter.cpuSeconds,
+            peakMemoryBytes: cost.meter.peakBytes
+        )
+        try? store.history.append(record)
+    }
+
+    /// What a run's history record needs besides its ticket.
+    struct RunCost {
+        var budget: Int
+        var used: Int?
+        var jobs: Int
+        var meter: RunMeter
+    }
+
     enum WaitOutcome {
-        case admitted
+        /// With the budget the admitting attempt read.
+        case admitted(budget: Int)
         /// Our device lease is wanted by a waiter that holds a slot (`DeviceStore.slotHoldingWaiter`).
         case yielded
         case gaveUp
@@ -237,7 +270,7 @@ struct RunCommand {
             } catch {
                 return .failed(error)
             }
-            if result == .admitted { return .admitted }
+            if result == .admitted { return .admitted(budget: budget) }
             if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded }
             if let line = reporter.line(for: result, now: Date()) { Console.error(line) }
             if ContinuousClock.now >= deadline { return .gaveUp }

@@ -48,6 +48,8 @@ public struct RunOptions: Sendable, Equatable {
 public enum CLICommand: Sendable, Equatable {
     case run(RunOptions)
     case status(json: Bool, pool: String?)
+    /// `history [--json] [--pool P]`: finished queued runs (`RunHistory`).
+    case history(json: Bool, pool: String?)
     /// `--clear` → `worktree` empty, `clear` true. `duration` nil = the default (30 min).
     case prioritize(worktree: String, duration: Duration?, clear: Bool)
     case simRegister(udid: String, worktree: String?)
@@ -74,6 +76,7 @@ public enum CLIParse {
         usage: xcslot run [--pool P] [--weight N] [--label L] [--max-wait D] [--no-wait]
                           [--max-run D] [--max-idle D] -- cmd args…
                xcslot status [--json] [--pool P]
+               xcslot history [--json] [--pool P]
                xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
                xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
                xcslot sim ensure --name N --type T [--runtime S] [--worktree PATH]
@@ -89,15 +92,11 @@ public enum CLIParse {
         switch verb {
         case "run": return .run(try parseRun(&rest, environment: environment))
         case "status":
-            var json = false, pool: String?
-            while let arg = rest.next() {
-                switch arg {
-                case "--json": json = true
-                case "--pool": pool = try validPool(try rest.value(for: arg))
-                default: throw UsageError("status: unexpected argument '\(arg)'")
-                }
-            }
+            let (json, pool) = try parseListing(verb, &rest)
             return .status(json: json, pool: pool)
+        case "history":
+            let (json, pool) = try parseListing(verb, &rest)
+            return .history(json: json, pool: pool)
         case "prioritize": return try parsePrioritize(&rest)
         case "sim": return try parseSim(&rest)
         case "shim": return try parseShim(&rest)
@@ -107,6 +106,19 @@ public enum CLIParse {
             return .version
         default: throw UsageError("unknown command '\(verb)'")
         }
+    }
+
+    /// `[--json] [--pool P]` of `status` and `history`.
+    static func parseListing(_ verb: String, _ rest: inout ArgumentCursor) throws(UsageError) -> (json: Bool, pool: String?) {
+        var json = false, pool: String?
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--pool": pool = try validPool(try rest.value(for: arg))
+            default: throw UsageError("\(verb): unexpected argument '\(arg)'")
+            }
+        }
+        return (json, pool)
     }
 
     /// Printed by the queued `run` path for `RunOptions.ignoredMaxWait`.

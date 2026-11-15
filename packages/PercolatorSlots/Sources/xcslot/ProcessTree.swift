@@ -76,6 +76,20 @@ enum ProcessTree {
             : ticks * timebase.numer / timebase.denom
     }
 
+    /// Physical footprint in bytes (what Activity Monitor's Memory column shows). Nil for a gone process.
+    static func footprint(_ pid: pid_t) -> UInt64? {
+        var info = rusage_info_v4()
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        }
+        return status == 0 ? info.ri_phys_footprint : nil
+    }
+
+    /// Summed physical footprint of the tree's live processes.
+    static func footprint(root: pid_t) -> UInt64 {
+        pids(root: root).reduce(0) { $0 &+ (footprint($1) ?? 0) }
+    }
+
     /// CPU per live process of the tree (an activity sample).
     static func cpuSample(root: pid_t) -> [Int32: UInt64] {
         var cpu: [Int32: UInt64] = [:]

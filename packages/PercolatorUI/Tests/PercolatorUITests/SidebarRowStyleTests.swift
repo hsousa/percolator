@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// The sidebar row's pure style and timing seams: colours, weight, dimming, `+` visibility, the spinner's pause and the
+/// The sidebar row's pure style and timing seams: colours, weight, dimming, `+` visibility and the
 /// elapsed-time schedule.
 @Suite(.timeLimit(.minutes(1))) struct SidebarRowStyleTests {
     // MARK: Selection
@@ -51,16 +51,6 @@ import Testing
         #expect(SidebarRowStyle.showsNewSession(hovering: true, selected: false))
         #expect(SidebarRowStyle.showsNewSession(hovering: false, selected: true))
         #expect(SidebarRowStyle.showsNewSession(hovering: true, selected: true))
-    }
-
-    // MARK: Spinner
-
-    @Test func theSpinnerStandsStillUnderReduceMotion() {
-        #expect(GlyphSpinner.isPaused(reduceMotion: true))
-        #expect(!GlyphSpinner.isPaused(reduceMotion: false))
-        let dates = [0.0, 0.25, 0.5, 0.75].map { Date(timeIntervalSinceReferenceDate: 1000 + $0) }
-        #expect(dates.map { GlyphSpinner.rotation(at: $0, reduceMotion: true) } == [0, 0, 0, 0])
-        #expect(dates.map { GlyphSpinner.rotation(at: $0, reduceMotion: false) } == [0, 90, 180, 270])
     }
 
     // MARK: Elapsed schedule

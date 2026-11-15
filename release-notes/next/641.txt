@@ -1,0 +1,1 @@
+FIXED: Working spinners no longer keep the app redrawing every frame, so busy sessions stay light. (#641)

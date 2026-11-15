@@ -103,27 +103,3 @@ public struct StatusGlyph: View {
         Image(systemName: name).resizable().scaledToFit().foregroundStyle(style.color)
     }
 }
-
-/// An open arc turning once a second; under Reduce Motion it stands still (still an arc, so still not a dot).
-struct GlyphSpinner: View {
-    let color: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    nonisolated static func isPaused(reduceMotion: Bool) -> Bool { reduceMotion }
-
-    /// The arc's angle in degrees at `date`: one turn a second, 0 under Reduce Motion.
-    nonisolated static func rotation(at date: Date, reduceMotion: Bool) -> Double {
-        guard !reduceMotion else { return 0 }
-        return date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360
-    }
-
-    var body: some View {
-        TimelineView(.animation(paused: Self.isPaused(reduceMotion: reduceMotion))) { context in
-            Circle()
-                .trim(from: 0, to: 0.7)
-                .stroke(color, style: StrokeStyle(lineWidth: SidebarMetrics.spinnerLineWidth, lineCap: .round))
-                .rotationEffect(.degrees(Self.rotation(at: context.date, reduceMotion: reduceMotion)))
-                .padding(SidebarMetrics.spinnerLineWidth / 2)
-        }
-    }
-}

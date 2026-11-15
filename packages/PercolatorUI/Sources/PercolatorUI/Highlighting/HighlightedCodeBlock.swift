@@ -63,12 +63,20 @@ enum HighlightedText {
         return await cancellable { highlighter.spans(for: code, language: language) } ?? []
     }
 
-    /// What a code block draws: its cached highlight (prepared ahead, #556), else this view's own finished pass, else
-    /// plain text.
+    /// What a code block draws: this view's own finished pass for this input (no cache key built: it copies the whole
+    /// code, #639), else its cached highlight (prepared ahead, #556), else plain text. The view's pass is the cache's
+    /// entry or a fresh highlight of the same input, so the order changes no text.
     static func shown(_ code: String, language: String?, cache: CodeHighlightCache,
-                      highlighted: Tagged<String>?) -> AttributedString {
-        cache.text(code, language: language) ?? pick(highlighted, for: code, plain: [AttributedString(code)])[0]
+                      highlighted: Tagged<CodeInput>?) -> AttributedString {
+        // String `==` is a pointer check while the row keeps handing in the same storage.
+        if let highlighted, highlighted.source.language == language, highlighted.source.code == code {
+            return highlighted.text[0]
+        }
+        return cache.text(code, language: language) ?? AttributedString(code)
     }
+
+    /// What a code block's highlight was built from.
+    struct CodeInput: Hashable { let code: String; let language: String? }
 
     /// A code block's pass: `cache`'s entry (kept by the view, so an eviction while shown never reverts to plain),
     /// else highlighted off the main actor into `cache`; nil on cancellation.
@@ -111,11 +119,10 @@ struct HighlightedCodeBlock: View {
     let code: String
     let language: String?
     var cache: CodeHighlightCache = .shared
-    @State private var highlighted: HighlightedText.Tagged<String>?
-
-    private struct Input: Hashable { let code: String; let language: String? }
+    @State private var highlighted: HighlightedText.Tagged<HighlightedText.CodeInput>?
 
     var body: some View {
+        let input = HighlightedText.CodeInput(code: code, language: language)
         VStack(alignment: .leading, spacing: 0) {
             CodeBlockHeader(code: code, language: language)
             ScrollView(.horizontal) {
@@ -130,11 +137,11 @@ struct HighlightedCodeBlock: View {
         }
         .background(SyntaxPalette.fill.color, in: .rect(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
-        .task(id: Input(code: code, language: language)) {
+        .task(id: input) {
             guard let text = await HighlightedText.highlight(
                 code, language: language, cache: cache, highlighter: HighlightedText.highlighter), !Task.isCancelled
             else { return }
-            highlighted = .init(source: code, text: [text])
+            highlighted = .init(source: input, text: [text])
         }
     }
 }

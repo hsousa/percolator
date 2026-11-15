@@ -12,7 +12,8 @@ public enum MessageTimestamp {
     }
 
     /// `clock` is the real clock `DateFormatter` compares with, a seam for the day turning over while formatting.
-    static func label(_ date: Date, now: Date, locale: Locale, timeZone: TimeZone, clock: () -> Date) -> String {
+    static func label(_ date: Date, now: Date, locale: Locale, timeZone: TimeZone, clock: () -> Date,
+                      formatters: DateFormatterCache = .shared) -> String {
         let date = min(date, now)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -25,8 +26,8 @@ public enum MessageTimestamp {
                 locale: locale, calendar: calendar, capitalizationContext: .beginningOfSentence
             ).format(now)
         }
-        if daysBack == 1 { return yesterday(date, locale: locale, calendar: calendar, clock: clock) }
-        return dateTimeFormatter(locale: locale, calendar: calendar, relative: false).string(from: date)
+        if daysBack == 1 { return yesterday(date, locale: locale, calendar: calendar, clock: clock, formatters: formatters) }
+        return formatters.string(from: date, locale: locale, calendar: calendar, relative: false)
     }
 
     /// `DateFormatter`'s relative words ("Yesterday", "Ontem") compare with the real clock, not the injected `now`. So
@@ -35,7 +36,8 @@ public enum MessageTimestamp {
     /// formatter judges "yesterday" in its own zone. The wall clock is read in `date`'s own zone, so a historical
     /// offset with seconds (Monrovia's -0:44:30) can't move the minute. Retried if the real day turns over while
     /// formatting.
-    private static func yesterday(_ date: Date, locale: Locale, calendar: Calendar, clock: () -> Date) -> String {
+    private static func yesterday(_ date: Date, locale: Locale, calendar: Calendar, clock: () -> Date,
+                                  formatters: DateFormatterCache) -> String {
         var fixed = calendar
         let offset = (calendar.timeZone.secondsFromGMT(for: date) / 60) * 60
         fixed.timeZone = TimeZone(secondsFromGMT: offset) ?? calendar.timeZone
@@ -44,27 +46,12 @@ public enum MessageTimestamp {
             + TimeInterval(time.nanosecond ?? 0) / 1e9
         var text = ""
         for _ in 0..<3 {
-            let formatter = dateTimeFormatter(locale: locale, calendar: fixed, relative: true)
             let realNow = clock()
             let standIn = fixed.startOfDay(for: realNow).addingTimeInterval(wallClock - 86400)
-            text = formatter.string(from: standIn)
+            text = formatters.string(from: standIn, locale: locale, calendar: fixed, relative: true)
             if fixed.isDate(clock(), inSameDayAs: realNow) { break }
         }
         return text
-    }
-
-    /// Medium date and short time, as Finder shows them; `relative` turns on "Today"/"Yesterday", capitalised as the
-    /// label's first word ("Ayer", not "ayer").
-    private static func dateTimeFormatter(locale: Locale, calendar: Calendar, relative: Bool) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = relative
-        formatter.formattingContext = .beginningOfSentence
-        return formatter
     }
 
     /// The full date and time, for the tooltip and the accessibility value.

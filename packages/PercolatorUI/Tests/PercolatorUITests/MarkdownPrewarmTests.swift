@@ -126,7 +126,7 @@ import Testing
         #expect(highlighter.calls.count == 1)
         let evicted = CodeHighlightCache(countLimit: 10)
         #expect(HighlightedText.shown("let w = 4", language: "swift", cache: evicted,
-                                      highlighted: .init(source: "let w = 4", text: [colored])) == colored)
+                                      highlighted: .init(source: .init(code: "let w = 4", language: "swift"), text: [colored])) == colored)
     }
 
     @Test func anOversizedBlockIsCachedPlainWithoutHighlighting() {

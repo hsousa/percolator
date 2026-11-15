@@ -210,4 +210,55 @@ import Testing
         #expect(Self.label(date, now: now, zone: newYork) == "Dec 31, 2025 at 9:00 PM")
         #expect(Self.label(date, now: now, zone: utc) == "Jan 1, 2026 at 2:00 AM")
     }
+
+    /// #639: the toolbar label re-renders on every row pass and every 30 s; a `DateFormatter` is built once per locale,
+    /// zone and style, not per call.
+    @Test func formattersAreBuiltOncePerLocaleZoneAndStyle() {
+        let cache = DateFormatterCache()
+        func label(_ date: Date, locale: Locale = Self.locale, zone: TimeZone = Self.zone) -> String {
+            MessageTimestamp.label(date, now: Self.now, locale: locale, timeZone: zone, clock: Date.init, formatters: cache)
+                .replacing("\u{202F}", with: " ")
+        }
+        #expect(label(Self.date(2026, 10, 27, 14, 5)) == "Oct 27, 2026 at 2:05 PM")
+        #expect(label(Self.date(2026, 10, 20, 9, 0)) == "Oct 20, 2026 at 9:00 AM")
+        #expect(label(Self.date(2026, 10, 27, 14, 5)) == "Oct 27, 2026 at 2:05 PM")
+        #expect(cache.created == 1)
+        #expect(label(Self.date(2026, 10, 27, 14, 5), locale: Self.portuguese) != label(Self.date(2026, 10, 27, 14, 5)))
+        #expect(cache.created == 2)
+        _ = label(Self.date(2026, 10, 27, 14, 5), zone: TimeZone(identifier: "America/New_York")!)
+        #expect(cache.created == 3)
+        // Yesterday's relative formatter is its own, and reused across the retry loop and calls.
+        #expect(label(Self.date(2026, 10, 29, 14, 5)) == "Yesterday at 2:05 PM")
+        #expect(label(Self.date(2026, 10, 29, 9, 30)) == "Yesterday at 9:30 AM")
+        #expect(cache.created == 4)
+    }
+
+    /// The environment's locale and zone can be the autoupdating ones, which compare equal across a settings change: the
+    /// cache starts over when the system zone or locale changes.
+    @Test(arguments: [Notification.Name.NSSystemTimeZoneDidChange, NSLocale.currentLocaleDidChangeNotification])
+    func theFormatterCacheStartsOverWhenSystemSettingsChange(_ name: Notification.Name) {
+        let cache = DateFormatterCache()
+        let date = Self.date(2026, 10, 27, 14, 5)
+        func format() {
+            _ = MessageTimestamp.label(
+                date, now: Self.now, locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent, clock: Date.init, formatters: cache)
+        }
+        format()
+        format()
+        #expect(cache.created == 1)
+        NotificationCenter.default.post(name: name, object: nil)
+        format()
+        #expect(cache.created == 2)
+    }
+
+    @Test func theFormatterCacheStaysBounded() {
+        let cache = DateFormatterCache(limit: 2)
+        let date = Self.date(2026, 10, 27, 14, 5)
+        for identifier in ["en_US", "pt_PT", "en_GB", "en_US"] {
+            _ = MessageTimestamp.label(
+                date, now: Self.now, locale: Locale(identifier: identifier), timeZone: Self.zone, clock: Date.init, formatters: cache)
+        }
+        #expect(cache.count <= 2)
+        #expect(cache.created == 4)
+    }
 }

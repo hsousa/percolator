@@ -45,6 +45,22 @@ import Testing
         #expect(HighlightedText.pick(Optional<HighlightedText.Tagged<String>>.none, for: "a", plain: plain) == plain)
     }
 
+    /// #639: once the view holds its highlight for this code and language, a body pass never builds a cache key (a copy
+    /// of the whole code) to look it up again.
+    @Test func theViewsOwnHighlightWinsOverTheCache() {
+        let cache = CodeHighlightCache(countLimit: 10)
+        cache.store(AttributedString("CACHE"), code: "let", language: "swift")
+        let own = HighlightedText.Tagged(
+            source: HighlightedText.CodeInput(code: "let", language: "swift"), text: [AttributedString("OWN")])
+        #expect(HighlightedText.shown("let", language: "swift", cache: cache, highlighted: own) == AttributedString("OWN"))
+        // Another language or code: the view's pass is stale, so the cache answers, else plain text.
+        #expect(HighlightedText.shown("let", language: "rust", cache: cache, highlighted: own) == AttributedString("let"))
+        cache.store(AttributedString("RUST"), code: "let", language: "rust")
+        #expect(HighlightedText.shown("let", language: "rust", cache: cache, highlighted: own) == AttributedString("RUST"))
+        #expect(HighlightedText.shown("let x", language: "swift", cache: cache, highlighted: own) == AttributedString("let x"))
+        #expect(HighlightedText.shown("let", language: "swift", cache: cache, highlighted: nil) == AttributedString("CACHE"))
+    }
+
     @Test func cancelledWorkReturnsNil() async {
         let task = Task { await HighlightedText.cancellable { 1 } }
         task.cancel()

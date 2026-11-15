@@ -28,4 +28,33 @@ import Testing
         #expect(!shown.contains("TAIL"))
         #expect(shown.count > short.count, "no note that the rest was cut")
     }
+
+    /// #639: the card's body re-evaluates on every surface pass; the summary (JSON for unknown tools) is built once per
+    /// request.
+    @MainActor @Test func theMemoBuildsOncePerRequest() {
+        let memo = ApprovalSummary.Memo()
+        let first = Self.request("Mystery", .object(["a": .bool(true)]))
+        for _ in 0..<3 { #expect(memo.display(for: first) == #"Mystery {"a":true}"#) }
+        #expect(memo.builds == 1)
+        let second = PermissionRequest(
+            id: "r2", toolName: "Mystery", toolUseID: nil, input: .object(["b": .bool(false)]), description: nil, questions: nil)
+        #expect(memo.display(for: second) == #"Mystery {"b":false}"#)
+        #expect(memo.display(for: second) == #"Mystery {"b":false}"#)
+        #expect(memo.builds == 2)
+        // Ids can repeat (Codex's counter restarts with its app-server): another request under the same id rebuilds.
+        let reused = Self.request("Bash", .object(["command": .string("rm -rf build")]))
+        #expect(memo.display(for: first) == #"Mystery {"a":true}"#)
+        #expect(memo.display(for: reused) == "rm -rf build")
+        #expect(memo.builds == 4)
+    }
+
+    /// The limit counts characters; the fast byte check must not cut text of multi-byte characters within it.
+    @Test func displayKeepsMultiByteTextUpToTheLimit() {
+        let accents = String(repeating: "é", count: ApprovalSummary.displayLimit)
+        #expect(ApprovalSummary.display(accents) == accents)
+        let emoji = String(repeating: "👩‍👩‍👧", count: ApprovalSummary.displayLimit)
+        #expect(ApprovalSummary.display(emoji) == emoji)
+        #expect(ApprovalSummary.display(emoji + "x").hasPrefix(emoji))
+        #expect(!ApprovalSummary.display(emoji + "x").hasSuffix("x"))
+    }
 }

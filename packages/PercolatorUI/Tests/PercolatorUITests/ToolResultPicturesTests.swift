@@ -64,6 +64,30 @@ import UniformTypeIdentifiers
         #expect(ToolResultPictures.decodeCount == before + 2)
     }
 
+    /// #639: a hit needs no hash of the bytes, also when equal bytes arrive in a fresh `Data` (a re-decoded event); two
+    /// pictures of one result keep their own entries.
+    @Test func equalBytesInAFreshCopyHitAndEachPictureOfAResultIsCachedApart() {
+        let images = [
+            ToolResultImage(mimeType: "image/jpeg", data: Self.jpeg(width: 30, height: 20), width: 30, height: 20),
+            ToolResultImage(mimeType: "image/jpeg", data: Self.jpeg(width: 20, height: 30), width: 20, height: 30),
+        ]
+        let result = ToolResult(toolUseID: "copy", content: "", isError: false, truncated: false, images: images)
+        let before = ToolResultPictures.decodeCount
+        #expect(ToolResultPictures.images(of: result).map(\.width) == [30, 20])
+        #expect(ToolResultPictures.images(of: result).map(\.width) == [30, 20])
+        let copies = images.map {
+            ToolResultImage(mimeType: $0.mimeType, data: Data(Array($0.data)), width: $0.width, height: $0.height)
+        }
+        let copied = ToolResult(toolUseID: "copy", content: "", isError: false, truncated: false, images: copies)
+        let comparisons = ToolResultPictures.byteComparisons
+        #expect(ToolResultPictures.images(of: copied).map(\.width) == [30, 20])
+        #expect(ToolResultPictures.byteComparisons == comparisons + 2)
+        // The cache now holds the copies' storage: later passes are pointer checks.
+        #expect(ToolResultPictures.images(of: copied).map(\.width) == [30, 20])
+        #expect(ToolResultPictures.byteComparisons == comparisons + 2)
+        #expect(ToolResultPictures.decodeCount == before + 2)
+    }
+
     @Test func aScreenshotRowWithAPictureOpensExpandedAndOneWithoutDoesnt() {
         let picture = ToolResultImage(mimeType: "image/jpeg", data: Self.jpeg(width: 64, height: 40), width: 64, height: 40)
         #expect(ToolSummary(Self.screenshotRow(images: [picture])).expandsByDefault)

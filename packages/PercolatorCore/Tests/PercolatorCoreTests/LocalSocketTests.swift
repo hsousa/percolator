@@ -9,11 +9,20 @@ import PercolatorProtocol
 @Suite(.timeLimit(.minutes(1))) struct LocalSocketTests {
     /// A connected pair: the transport owns `server`; the test reads and writes `client` raw.
     static func pair(frameCapacity: Int = FramedConnection.defaultFrameCapacity) throws -> (SocketTransport, client: Int32) {
+        let (server, client) = try socketPair()
+        return (SocketTransport(fd: server, frameCapacity: frameCapacity), client)
+    }
+
+    /// Both ends CLOEXEC, so no child spawned meanwhile holds `client` open after the test closes it (#692).
+    static func socketPair() throws -> (server: Int32, client: Int32) {
         var fds: [Int32] = [0, 0]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { throw POSIXError(.EIO) }
         var on: Int32 = 1
-        for fd in fds { _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) }
-        return (SocketTransport(fd: fds[0], frameCapacity: frameCapacity), fds[1])
+        for fd in fds {
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        }
+        return (fds[0], fds[1])
     }
 
     static func write(_ frame: Frame, to fd: Int32) throws {
@@ -148,6 +157,14 @@ import PercolatorProtocol
         close(client)
         await #expect(throws: (any Error).self) { try await transport.send(Self.ping) }
         transport.cancel()
+    }
+
+    /// A child spawned by a concurrent test must not keep the closed peer open (#692): both ends of the pair are CLOEXEC.
+    @Test func bothEndsOfThePairAreCloseOnExec() throws {
+        let (server, client) = try Self.socketPair()
+        defer { close(server); close(client) }
+        #expect(fcntl(server, F_GETFD) & FD_CLOEXEC != 0)
+        #expect(fcntl(client, F_GETFD) & FD_CLOEXEC != 0)
     }
 
     @Test func malformedBytesEndTheFrames() async throws {

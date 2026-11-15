@@ -47,6 +47,7 @@ public enum ErrorMessage {
         case .notFound: String(localized: "The daemon could not find it.", bundle: #bundle)
         case .gitFailed: String(localized: "Git failed.", bundle: #bundle)
         case .workspaceDirty: String(localized: "The worktree has uncommitted changes.", bundle: #bundle)
+        case .branchUnmerged: String(localized: "The branch has commits that aren't merged.", bundle: #bundle)
         case .versionMismatch: String(localized: "The daemon runs a different version of Percolator.", bundle: #bundle)
         case .internalError: String(localized: "The daemon hit an internal error.", bundle: #bundle)
         case .sessionBusy: String(localized: "The session is busy.", bundle: #bundle)

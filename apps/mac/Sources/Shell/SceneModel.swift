@@ -43,12 +43,18 @@ final class SceneModel {
     var confirmingArchive: Session?
     /// A provider that went unavailable with something on it (#235), taken from `AppModel.providerLosses` by this window.
     var providerLoss: ProviderLoss?
-    /// The archive the daemon refused because the worktree has uncommitted changes: asks before forcing it.
-    var dirtyArchive: PendingArchive?
+    /// The archive the daemon refused because the worktree has uncommitted changes or its branch unmerged commits
+    /// (`refusal`): asks before forcing it.
+    var dirtyArchive: PendingArchive? {
+        didSet { if let dirtyArchive { archiveRefusalTitle = dirtyArchive.refusal.title } }
+    }
+    /// The last refusal's title: the alert still shows it while it dismisses, when `dirtyArchive` is already nil.
+    private(set) var archiveRefusalTitle = ""
 
     struct PendingArchive: Identifiable {
         let session: Session
         let removeWorktree: Bool
+        let refusal: ArchiveRefusal
         var id: SessionID { session.id }
     }
 

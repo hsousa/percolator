@@ -124,14 +124,9 @@ struct RootView: View {
                 scene.didFork(created, request: request)
             }
         }
-        .alert("The worktree has uncommitted changes", item: $scene.dirtyArchive) { pending in
-            Button("Archive Anyway", role: .destructive) {
-                archive(pending.session, removeWorktree: pending.removeWorktree, force: true)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text("Archiving \(pending.session.name) would discard them.")
-        }
+        .modifier(ArchiveRefusalAlert(scene: scene) { pending in
+            archive(pending.session, removeWorktree: pending.removeWorktree, force: true)
+        })
         // Another account for a started session (sidebar Account menu, limit banner): acts on the window's host.
         // A fixed title: `confirmingAccountSwitch` is nil before the dismissal finishes; the account is in the message.
         .alert("Switch Account?", isPresented: accountSwitchBinding, presenting: scene.confirmingAccountSwitch) { pending in
@@ -568,4 +563,22 @@ private struct PresentationReporter: ViewModifier {
 private struct PairingWindowReport: Equatable {
     let active: Bool
     let canPresent: Bool
+}
+
+/// The daemon's refusal to archive (#656): title and message per reason (PercolatorUI `ArchiveRefusal`), "Archive
+/// Anyway" forces it. Its own modifier: inline, the title overload pushed `RootView.body` past the type checker.
+private struct ArchiveRefusalAlert: ViewModifier {
+    let scene: SceneModel
+    let archiveAnyway: (SceneModel.PendingArchive) -> Void
+
+    func body(content: Content) -> some View {
+        // The title outlives the dismissal (`dirtyArchive` is nil first): `archiveRefusalTitle`.
+        let presented = Binding(get: { scene.dirtyArchive != nil }, set: { if !$0 { scene.dirtyArchive = nil } })
+        content.alert(Text(scene.archiveRefusalTitle), isPresented: presented, presenting: scene.dirtyArchive) { pending in
+            Button("Archive Anyway", role: .destructive) { archiveAnyway(pending) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.refusal.message)
+        }
+    }
 }

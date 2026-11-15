@@ -11,6 +11,8 @@ struct WorktreeCleanup: Sendable {
     var originalPath: String
     /// An owned, existing branch to delete (`ownedBranch`); nil keeps every branch.
     var branch: String?
+    /// The branch tip the archive or removal found merged: the non-forced delete acts on exactly it (#656).
+    var verifiedTip: String?
     var force: Bool
     /// Opens the warning when a step fails ("Archived fix-sync").
     var subject: String
@@ -43,29 +45,28 @@ extension SessionManager {
     /// Archive's removal of its owned worktree, past every refusal and with the work stopped: trashed, or already gone,
     /// returns the cleanup to queue whatever the commit does. Not trashable (locked, another volume, permissions): removed
     /// in place before the reply as before #606 (nil), its artifacts cleaned once gone even if prune or the branch delete throws.
-    func takeArchivedWorktree(of session: Session, repository: URL, worktree: URL, branch: String?, force: Bool) async throws -> WorktreeCleanup? {
+    func takeArchivedWorktree(
+        of session: Session, repository: URL, worktree: URL, branch: String?, verifiedTip: String?, force: Bool
+    ) async throws -> WorktreeCleanup? {
         let original = worktree.canonicalized.path
+        func cleanup(trashed: URL?) -> WorktreeCleanup {
+            // An archive's cleanup: its warning goes to the session's first agent.
+            WorktreeCleanup(
+                repository: repository, trashed: trashed, originalPath: original, branch: branch, verifiedTip: verifiedTip, force: force,
+                subject: "Archived \(session.name)", agentID: session.agents.first?.id
+            )
+        }
         guard FileManager.default.fileExists(atPath: worktree.path) else {
             // Removed outside Percolator: only git's record and the branch are left.
-            return archiveCleanup(of: session, repository: repository, trashed: nil, originalPath: original, branch: branch, force: force)
+            return cleanup(trashed: nil)
         }
         if let trashed = await trashWorktree(worktree, of: session.id, repository: repository) {
-            return archiveCleanup(of: session, repository: repository, trashed: trashed, originalPath: original, branch: branch, force: force)
+            return cleanup(trashed: trashed)
         }
         try await worktrees.remove(repository: repository, path: worktree, force: force)
         defer { cleanArtifacts(ofRemovedWorktree: original) }
-        try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, force: force)
+        try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, verifiedTip: verifiedTip, force: force)
         return nil
-    }
-
-    /// An archive's cleanup: its warning goes to the session's first agent.
-    func archiveCleanup(
-        of session: Session, repository: URL, trashed: URL?, originalPath: String, branch: String?, force: Bool
-    ) -> WorktreeCleanup {
-        WorktreeCleanup(
-            repository: repository, trashed: trashed, originalPath: originalPath, branch: branch, force: force,
-            subject: "Archived \(session.name)", agentID: session.agents.first?.id
-        )
     }
 
     /// Queues `cleanup` after the project's earlier ones; returns at once.
@@ -100,7 +101,9 @@ extension SessionManager {
         }
         if let branch = cleanup.branch {
             do {
-                try await worktrees.deleteBranch(repository: cleanup.repository, branch: branch, force: cleanup.force)
+                try await worktrees.deleteBranch(
+                    repository: cleanup.repository, branch: branch, force: cleanup.force, verifiedTip: cleanup.verifiedTip
+                )
             } catch {
                 left.append("branch \(branch) was kept")
             }

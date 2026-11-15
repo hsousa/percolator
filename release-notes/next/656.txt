@@ -1,0 +1,1 @@
+FIXED: Archiving a session whose branch was already pushed to the remote no longer asks first, and an archive that would lose unmerged commits now says so instead of calling them uncommitted changes. (#656)

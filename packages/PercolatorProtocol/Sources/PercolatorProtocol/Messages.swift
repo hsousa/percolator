@@ -475,6 +475,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 96 (#524, ADR 0007): this source's last pairing was denied, expired or dropped; it may ask again
         /// once its cooldown ends.
         case pairingPaused
+        /// Added in 98 (#656): `session.archive` removing an owned worktree whose branch (Percolator's) has commits merged
+        /// neither into the project's `HEAD` nor into the base's upstream; `force` deletes the branch anyway. Until 98
+        /// this was `workspaceDirty`, which now means uncommitted changes only.
+        case branchUnmerged
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

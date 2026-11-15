@@ -38,6 +38,21 @@ extension GitFixture {
         try Data(text.utf8).write(to: url)
     }
 
+    /// Gives `repo` a bare remote `origin` (a sibling folder) and pushes `main` to it, tracking `origin/main`.
+    static func addOrigin(to repo: URL) async throws {
+        let remote = repo.deletingLastPathComponent().appending(path: "\(repo.lastPathComponent)-origin.git", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
+        try await git(["init", "--bare", "-b", "main"], in: remote)
+        try await git(["remote", "add", "origin", remote.path], in: repo)
+        try await git(["push", "-u", "origin", "main"], in: repo)
+    }
+
+    /// Commits a new file `name` in `repo` (a checkout or worktree).
+    static func commitFile(_ name: String, in repo: URL) async throws {
+        try write("\(name)\n", to: name, in: repo)
+        try await commitAll(name, in: repo)
+    }
+
     static func commitAll(_ message: String, in repo: URL) async throws {
         try await git(["add", "-A"], in: repo)
         try await git(["commit", "-m", message], in: repo)

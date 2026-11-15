@@ -480,14 +480,16 @@ public actor SessionManager {
                 let branch = try await ownedBranch(repository: repository, branch: storedBranch, baseRef: baseRef)
                 // Read-only refusals first, with the agents untouched: a refused archive must not kill anything,
                 // and a failure must not leave the worktree removed but the session un-archived.
+                // The tip found merged: a commit landing after this check keeps the branch (`deleteBranch(verifiedTip:)`).
+                var verifiedTip: String?
                 if !params.force {
-                    switch try await worktreeState(repository: repository, worktree: worktree, branch: branch) {
+                    switch try await worktreeState(repository: repository, worktree: worktree, branch: branch, baseRef: baseRef) {
                     case .unmerged:
-                        throw ProtocolError(code: .workspaceDirty, message: "\(session.name)'s branch \(storedBranch ?? "") has unmerged commits")
+                        throw ProtocolError(code: .branchUnmerged, message: "\(session.name)'s branch \(storedBranch ?? "") has unmerged commits")
                     case .dirty:
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
-                    case .clean:
-                        break
+                    case let .clean(tip):
+                        verifiedTip = tip
                     }
                 }
                 // Nothing may keep editing the workspace while it is removed. Idle agents lose nothing here. The terminals'
@@ -498,11 +500,11 @@ public actor SessionManager {
                 // An idle Claude's background shell may have written since the check above. If so the agents are
                 // already stopped (acceptable: they resume on the next prompt) and the terminal shells are dead
                 // (their running commands are lost, their scrollback and listing are kept), but nothing has been removed.
-                if !params.force, try await worktreeState(repository: repository, worktree: worktree, branch: nil) == .dirty {
+                if !params.force, try await worktreeState(repository: repository, worktree: worktree, branch: nil, baseRef: nil) == .dirty {
                     throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                 }
                 pendingCleanup = try await takeArchivedWorktree(
-                    of: session, repository: repository, worktree: worktree, branch: branch, force: params.force
+                    of: session, repository: repository, worktree: worktree, branch: branch, verifiedTip: verifiedTip, force: params.force
                 )
             }
         } else {

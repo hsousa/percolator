@@ -311,7 +311,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let renamed = try await sessionFollowingFeatureBranch(f)
         let path = try #require(pathOf(renamed))
-        // Unmerged, but the person's: no `workspaceDirty`, never deleted, not even by force.
+        // Unmerged, but the person's: no `branchUnmerged` refusal, never deleted, not even by force.
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: renamed.id, removeWorktree: true, force: force))
         #expect(archived.status == .archived)
         #expect(FileManager.default.fileExists(atPath: path) == false)

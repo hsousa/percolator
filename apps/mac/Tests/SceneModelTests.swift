@@ -32,8 +32,10 @@ import Testing
         let events = AsyncStream<SequencedEvent>.makeStream().stream
         private let archives = Mutex<[SessionArchiveParams]>([])
         var archived: [SessionArchiveParams] { archives.withLock { $0 } }
+        let code: ProtocolError.Code
 
-        init(host: HostID) {
+        init(host: HostID, code: ProtocolError.Code = .workspaceDirty) {
+            self.code = code
             welcome = Welcome(
                 protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host,
                 snapshot: Snapshot(projects: [], sessions: []), seq: 0
@@ -43,7 +45,7 @@ import Testing
         func request(_ request: Request) async throws -> Response {
             guard case .sessionArchive(let params) = request else { return .accepted }
             archives.withLock { $0.append(params) }
-            throw ProtocolError(code: .workspaceDirty, message: "dirty")
+            throw ProtocolError(code: code, message: "refused")
         }
 
         func close() async {}
@@ -86,8 +88,39 @@ import Testing
         await WorkspaceActions(store: store, scene: model).archive(Self.session, removeWorktree: true, force: false)
         #expect(model.dirtyArchive?.session.id == Self.session.id)
         #expect(model.dirtyArchive?.removeWorktree == true)
+        #expect(model.dirtyArchive?.refusal.reason == .uncommittedChanges)
+        #expect(model.archiveRefusalTitle == "The worktree has uncommitted changes")
         #expect(model.errorMessage == nil)
         #expect(link.archived.map(\.force) == [false])
+        await store.stop()
+    }
+
+    /// #656: unmerged commits are not uncommitted changes; the title outlives the dismissal (`dirtyArchive` nil).
+    @Test func anUnmergedBranchRefusingTheArchiveAsksAgainInItsOwnWords() async {
+        let link = ArchiveRefusingLink(host: Self.host, code: .branchUnmerged)
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        await WorkspaceActions(store: store, scene: model).archive(Self.session, removeWorktree: true, force: false)
+        #expect(model.dirtyArchive?.refusal.reason == .unmergedBranch)
+        #expect(model.dirtyArchive?.removeWorktree == true)
+        #expect(model.archiveRefusalTitle == "The branch has commits that aren't merged")
+        #expect(model.errorMessage == nil)
+        model.dirtyArchive = nil
+        #expect(model.archiveRefusalTitle == "The branch has commits that aren't merged")
+        await store.stop()
+    }
+
+    @Test func anyOtherArchiveFailureShowsTheErrorAndAsksNothing() async {
+        let link = ArchiveRefusingLink(host: Self.host, code: .gitFailed)
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        await WorkspaceActions(store: store, scene: model).archive(Self.session, removeWorktree: true, force: false)
+        #expect(model.dirtyArchive == nil)
+        #expect(model.errorMessage == "Git failed. (refused)")
         await store.stop()
     }
 
@@ -258,7 +291,7 @@ import Testing
         model.confirmingArchive = Self.session
         #expect(model.hasOtherPresentation)
         model.confirmingArchive = nil
-        model.dirtyArchive = SceneModel.PendingArchive(session: Self.session, removeWorktree: true)
+        model.dirtyArchive = SceneModel.PendingArchive(session: Self.session, removeWorktree: true, refusal: ArchiveRefusal(.uncommittedChanges, session: Self.session))
         #expect(model.hasOtherPresentation)
     }
 
@@ -729,7 +762,7 @@ import Testing
         model.returnConfirmation = agent
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: session)
         model.confirmingArchive = session
-        model.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: false)
+        model.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: false, refusal: ArchiveRefusal(.uncommittedChanges, session: session))
         model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: session.id, accountID: "work", accountName: "Work")
         model.forkingSession = ForkRequest(
             session: session, agentID: agent,

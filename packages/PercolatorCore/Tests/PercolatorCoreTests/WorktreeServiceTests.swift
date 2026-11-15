@@ -112,6 +112,128 @@ import Testing
         #expect(try await service.isBranchMerged(repository: repo, branch: "feature") == false)
     }
 
+    /// A repo with `origin`, and a worktree `feature` one commit ahead that was pushed as the remote's `main` (#656):
+    /// the main checkout's `HEAD` never moved.
+    private func pushedFeature(in temp: TempDir) async throws -> (repo: URL, worktree: URL) {
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try await GitFixture.addOrigin(to: repo)
+        let path = temp.url.appending(path: "wt/feature", directoryHint: .isDirectory)
+        try await service.add(repository: repo, path: path, branch: "feature", baseRef: "HEAD")
+        try await GitFixture.commitFile("work.txt", in: path)
+        try await GitFixture.git(["push", "origin", "feature:main"], in: path)
+        return (repo, path)
+    }
+
+    private func tip(_ branch: String, in repo: URL) async throws -> String {
+        try await GitFixture.git(["rev-parse", "refs/heads/\(branch)"], in: repo).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @Test func aBranchPushedToTheBasesUpstreamIsMergedUntilItMovesAhead() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let (repo, path) = try await pushedFeature(in: temp)
+        #expect(try await GitFixture.git(["branch", "--list", "--merged", "HEAD", "feature"], in: repo).isEmpty)
+        let base = try await service.headCommit(of: repo)
+        // `HEAD`, a branch, a remote-tracking ref, and a commit (what a fork stores): each lands on `origin/main`.
+        for baseRef in ["HEAD", "main", "origin/main", "refs/remotes/origin/main", base] {
+            #expect(try await service.mergedTip(repository: repo, branch: "feature", baseRef: baseRef) == tip("feature", in: repo), "\(baseRef)")
+        }
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature"))
+
+        try await GitFixture.commitFile("later.txt", in: path)
+        for baseRef in ["HEAD", "main", "origin/main", base] {
+            #expect(try await service.mergedTip(repository: repo, branch: "feature", baseRef: baseRef) == nil, "\(baseRef)")
+        }
+    }
+
+    @Test func withoutARemoteTargetOnlyTheHeadRuleCounts() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let (repo, _) = try await pushedFeature(in: temp)
+        let base = try await service.headCommit(of: repo)
+        // The main checkout on a branch that tracks nothing, no `origin/HEAD`: a commit, a local branch, a missing ref
+        // and a name git reads as an option give no remote ref; a local ref never proves anything landed.
+        try await GitFixture.git(["switch", "-c", "local-only"], in: repo)
+        for baseRef in ["HEAD", "local-only", base, "gone", "--all"] {
+            #expect(try await service.isBranchMerged(repository: repo, branch: "feature", baseRef: baseRef) == false, "\(baseRef)")
+        }
+        // The base's own upstream still counts while the main checkout is elsewhere.
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature", baseRef: "main"))
+        try await GitFixture.git(["switch", "--detach"], in: repo)
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature", baseRef: "HEAD") == false)
+        // Merged locally into `HEAD`: merged whatever the remote says.
+        try await GitFixture.git(["merge", "--ff-only", "feature"], in: repo)
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature", baseRef: "gone"))
+    }
+
+    @Test func theRemotesDefaultBranchCountsOnceTheMainCheckoutMovedOn() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let (repo, _) = try await pushedFeature(in: temp)
+        try await GitFixture.git(["switch", "-c", "release"], in: repo)
+        try await GitFixture.git(["push", "-u", "origin", "release"], in: repo)
+        try await GitFixture.git(["commit", "--allow-empty", "-m", "release only"], in: repo)
+        try await GitFixture.git(["push", "origin", "release"], in: repo)
+        // `HEAD` now means `release`, which never had the branch.
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature", baseRef: "HEAD") == false)
+        try await GitFixture.git(["remote", "set-head", "origin", "main"], in: repo)
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature", baseRef: "HEAD"))
+    }
+
+    @Test func aNonForcedDeleteTakesAVerifiedTipOnlyOnceNoWorktreeHoldsIt() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let (repo, path) = try await pushedFeature(in: temp)
+        let verified = try #require(try await service.mergedTip(repository: repo, branch: "feature"))
+        // Still checked out in its worktree: refused even with a verified tip.
+        await #expect(throws: GitError.self) {
+            try await service.deleteBranch(repository: repo, branch: "feature", force: false, verifiedTip: verified)
+        }
+        try await service.remove(repository: repo, path: path, force: false)
+        // `branch -d` alone (no verified tip) refuses what it can't see merged.
+        await #expect(throws: GitError.self) { try await service.deleteBranch(repository: repo, branch: "feature", force: false) }
+        #expect(try await service.branchExists(repository: repo, branch: "feature"))
+        try await service.deleteBranch(repository: repo, branch: "feature", force: false, verifiedTip: verified)
+        #expect(try await service.branchExists(repository: repo, branch: "feature") == false)
+    }
+
+    @Test func aNonForcedDeleteKeepsABranchThatMovedSinceItWasVerified() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let (repo, path) = try await pushedFeature(in: temp)
+        let verified = try #require(try await service.mergedTip(repository: repo, branch: "feature"))
+        try await GitFixture.commitFile("later.txt", in: path)
+        try await service.remove(repository: repo, path: path, force: false)
+        await #expect(throws: GitError.self) {
+            try await service.deleteBranch(repository: repo, branch: "feature", force: false, verifiedTip: verified)
+        }
+        #expect(try await service.branchExists(repository: repo, branch: "feature"))
+        try await service.deleteBranch(repository: repo, branch: "feature", force: true)
+        #expect(try await service.branchExists(repository: repo, branch: "feature") == false)
+    }
+
+    /// `branch -d` judges a branch with an upstream of its own by that upstream: behind `origin/main` it refuses.
+    @Test func aBranchWithAStaleUpstreamOfItsOwnGoesWithItsTrackingConfig() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try await GitFixture.addOrigin(to: repo)
+        let path = temp.url.appending(path: "wt/feat", directoryHint: .isDirectory)
+        try await service.add(repository: repo, path: path, branch: "feat", baseRef: "HEAD")
+        try await GitFixture.commitFile("one.txt", in: path)
+        try await GitFixture.git(["push", "-u", "origin", "feat"], in: path)
+        try await GitFixture.commitFile("two.txt", in: path)
+        try await GitFixture.git(["push", "origin", "feat:main"], in: path)
+        try await service.remove(repository: repo, path: path, force: false)
+        let verified = try #require(try await service.mergedTip(repository: repo, branch: "feat"))
+        await #expect(throws: GitError.self) { try await service.deleteBranch(repository: repo, branch: "feat", force: false) }
+
+        try await service.deleteBranch(repository: repo, branch: "feat", force: false, verifiedTip: verified)
+        #expect(try await service.branchExists(repository: repo, branch: "feat") == false)
+        let config = try await GitFixture.git(["config", "--list", "--local"], in: repo)
+        #expect(!config.contains("branch.feat."), "\(config)")
+    }
+
     @Test func gitFailuresThrowGitError() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

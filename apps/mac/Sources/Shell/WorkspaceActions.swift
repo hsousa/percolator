@@ -218,16 +218,18 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
-    /// Archives the session (after `scene.confirmingArchive` asked). Uncommitted changes in a worktree being removed
-    /// ask again through `scene.dirtyArchive`; `force` archives anyway.
+    /// Archives the session (after `scene.confirmingArchive` asked). Uncommitted changes or an unmerged branch in a
+    /// worktree being removed (`ArchiveRefusal`) ask again through `scene.dirtyArchive`; `force` archives anyway.
     func archive(_ session: Session, removeWorktree: Bool, force: Bool) async {
         do {
             _ = try await store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
             scene.didArchive(session.id, agents: session.agents.map(\.id))
-        } catch let error as ProtocolError where error.code == .workspaceDirty {
-            scene.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: removeWorktree)
         } catch {
-            scene.errorMessage = ErrorMessage.text(for: error)
+            if let refusal = ArchiveRefusal(error, session: session) {
+                scene.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: removeWorktree, refusal: refusal)
+            } else {
+                scene.errorMessage = ErrorMessage.text(for: error)
+            }
         }
     }
 

@@ -118,9 +118,20 @@ public struct WorktreeService: Sendable {
         try await git.run(["worktree", "prune"], in: repository)
     }
 
-    /// `force == false` uses `-d`, which refuses to delete unmerged branches.
-    public func deleteBranch(repository: URL, branch: String, force: Bool) async throws {
-        try await git.run(["branch", force ? "-D" : "-d", "--end-of-options", branch], in: repository)
+    /// `force == false` uses `-d`, which refuses to delete unmerged branches by its own rule (HEAD, or the branch's own
+    /// upstream), not `mergedTip`'s. When it refuses and `verifiedTip` is the tip `mergedTip` found merged (#656), the
+    /// branch is deleted at exactly that tip (`update-ref -d`, compare-and-delete: a commit landing since keeps it) with
+    /// its `branch.<name>` config, unless a worktree still has it checked out. Without `verifiedTip`, `-d`'s refusal stands.
+    public func deleteBranch(repository: URL, branch: String, force: Bool, verifiedTip: String? = nil) async throws {
+        do {
+            try await git.run(["branch", force ? "-D" : "-d", "--end-of-options", branch], in: repository)
+        } catch let error as GitError where !force {
+            guard let verifiedTip,
+                  try await !list(repository: repository).contains(where: { $0.branch == branch }) else { throw error }
+            try await git.run(["update-ref", "-d", "refs/heads/\(branch)", verifiedTip], in: repository)
+            // What `branch -d` would also have removed: a later branch of that name must not inherit a stale upstream.
+            _ = try? await git.run(["config", "--remove-section", "branch.\(branch)"], in: repository)
+        }
     }
 
     /// True when the local branch `branch` exists (it may have been deleted outside Percolator).
@@ -133,12 +144,49 @@ public struct WorktreeService: Sendable {
         }
     }
 
-    /// True when `branch` is fully merged into the repository's current HEAD. Deliberately stricter than `git branch -d`,
-    /// which also accepts a branch merged into its upstream: spec deviation, so archive refuses a branch that is only
-    /// merged remotely until the person updates the base branch (or force-archives).
-    public func isBranchMerged(repository: URL, branch: String) async throws -> Bool {
-        let output = try await read(["branch", "--list", "--merged", "HEAD", "--end-of-options", branch], in: repository)
-        return !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// True when `branch` is merged by `mergedTip`'s rule.
+    public func isBranchMerged(repository: URL, branch: String, baseRef: String = "HEAD") async throws -> Bool {
+        try await mergedTip(repository: repository, branch: branch, baseRef: baseRef) != nil
+    }
+
+    /// `branch`'s tip (full sha) when it is merged, else nil (#656). Merged = an ancestor of the main checkout's `HEAD`,
+    /// or of a remote-tracking ref of the base (`mergeTargets`): a worktree flow that pushes `<sha>:main` never moves
+    /// the main checkout, so `HEAD` alone calls every landed branch unmerged. Reads remote-tracking refs as they are,
+    /// never fetches. The tip lets the branch delete act on exactly what was checked (`deleteBranch(verifiedTip:)`).
+    public func mergedTip(repository: URL, branch: String, baseRef: String = "HEAD") async throws -> String? {
+        let tip = try await read(["rev-parse", "--verify", "--end-of-options", "refs/heads/\(branch)^{commit}"], in: repository)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if try await isAncestor(tip, of: "HEAD", repository: repository) { return tip }
+        for target in await mergeTargets(baseRef: baseRef, repository: repository) {
+            if try await isAncestor(tip, of: target, repository: repository) { return tip }
+        }
+        return nil
+    }
+
+    /// The remote-tracking refs a branch made from `baseRef` lands on, each once: `baseRef` itself when it is one
+    /// (`origin/main`), its upstream (`main` -> `origin/main`), the main checkout's branch's upstream (a `baseRef` that
+    /// is a commit: forks; or `HEAD`, resolved now), and the remote's default branch (`origin/HEAD`, set by clone: the
+    /// main checkout may have moved to another branch since). Only `refs/remotes/`: a local ref proves nothing landed.
+    /// Any git failure drops that candidate (fails toward "unmerged").
+    func mergeTargets(baseRef: String, repository: URL) async -> [String] {
+        var targets: [String] = []
+        for candidate in [baseRef, "\(baseRef)@{upstream}", "HEAD@{upstream}", "refs/remotes/origin/HEAD"] {
+            guard let ref = try? await read(
+                ["rev-parse", "--symbolic-full-name", "--verify", "--quiet", "--end-of-options", candidate], in: repository
+            ).trimmingCharacters(in: .whitespacesAndNewlines),
+                ref.hasPrefix("refs/remotes/"), !targets.contains(ref) else { continue }
+            targets.append(ref)
+        }
+        return targets
+    }
+
+    private func isAncestor(_ commit: String, of ref: String, repository: URL) async throws -> Bool {
+        do {
+            try await read(["merge-base", "--is-ancestor", commit, ref], in: repository)
+            return true
+        } catch let error as GitError where error.status == 1 {
+            return false
+        }
     }
 
     public func hasUncommittedChanges(_ worktree: URL) async throws -> Bool {

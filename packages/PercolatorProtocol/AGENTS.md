@@ -32,6 +32,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 - `Perf` (#626): signpost subsystem/categories/names for apps, daemon and `scripts/perf.sh`; not wire. Read `docs/internals/perf.md` before adding, renaming or moving a signpost.
 - `Device.kind` (91, #433): `ClientKind?`, unknown/malformed -> nil. `DeviceKindWireTests`.
+- Archive refusals (98, #656): `branchUnmerged` = owned branch with unmerged commits, `workspaceDirty` = uncommitted changes only; both recover with `force`. `BranchUnmergedWireTests`.
 - Pairing throttle (96, #524, ADR 0007): `PairingInfo.quiet` (true = no notification; omitted unless set, malformed nil), error `pairingPaused` (client: retryable `RemoteConnectError.pairingPaused`). `PairingThrottleWireTests`.
 - Drain (89, #494, ADR 0006): `Hello.restartWhenIdle`/`VersionMismatch.drain` frozen (wrong type = nil). `DaemonDrainWireTests`.
 

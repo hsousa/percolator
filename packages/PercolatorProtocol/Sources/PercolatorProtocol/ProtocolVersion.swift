@@ -100,6 +100,8 @@
 ///     after a denied, expired or dropped pairing) (#524, ADR 0007)
 /// 97: agent event `toolActivity` (`ToolActivity`: a running tool's elapsed time and permission check),
 ///     `Conversation.toolActivity` (optional, omitted while empty) (#586)
+/// 98: error code `branchUnmerged` (`session.archive` of a worktree whose branch has unmerged commits; `workspaceDirty`
+///     is uncommitted changes only) (#656)
 public enum ProtocolVersion {
-    public static let current = 97
+    public static let current = 98
 }

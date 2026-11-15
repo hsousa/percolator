@@ -57,12 +57,13 @@ private final class RecordingProcessRunner: CommandRunning {
         _ = try await service.currentBranch(worktree: repo)
         _ = try await service.localBranches(repository: repo)
         _ = try await service.branchExists(repository: repo, branch: "main")
-        _ = try await service.isBranchMerged(repository: repo, branch: "main")
+        _ = try await service.isBranchMerged(repository: repo, branch: "main")  // tip, then merge-base against HEAD
+        _ = await service.mergeTargets(baseRef: "main", repository: repo)  // four rev-parse lookups (#656)
         _ = try await service.hasUncommittedChanges(repo)
         _ = try await service.headCommit(of: repo)
         _ = await service.isTracked(repo.appending(path: "a.txt"), repository: repo)
         let calls = stub.calls
-        #expect(calls.count == 10)
+        #expect(calls.count == 15)
         for call in calls {
             #expect(Self.neutralises(call.arguments), "\(call.arguments)")
         }

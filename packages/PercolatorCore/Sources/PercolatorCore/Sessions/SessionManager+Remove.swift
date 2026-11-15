@@ -123,20 +123,20 @@ extension SessionManager {
             guard seen.insert(canonical).inserted else { continue }
             do {
                 let branch = try await ownedBranch(repository: repository, branch: storedBranch, baseRef: baseRef)
-                switch try await worktreeState(repository: repository, worktree: worktree, branch: branch) {
+                switch try await worktreeState(repository: repository, worktree: worktree, branch: branch, baseRef: baseRef) {
                 case .unmerged: kept.append(KeptWorktree(path: path, reason: .unmerged))
                 case .dirty: kept.append(KeptWorktree(path: path, reason: .dirty))
-                case .clean:
+                case let .clean(verifiedTip):
                     if let trashed = await trashWorktree(worktree, of: session.id, repository: repository) {
                         // Prune, branch delete, deletion and artifacts after the answer (#606); nobody is left to warn.
                         let cleanup = WorktreeCleanup(
-                            repository: repository, trashed: trashed, originalPath: canonical, branch: branch, force: false,
+                            repository: repository, trashed: trashed, originalPath: canonical, branch: branch, verifiedTip: verifiedTip, force: false,
                             subject: "Removed \(project.name)'s worktree \(path)", agentID: nil
                         )
                         scheduleWorktreeCleanup(cleanup, in: project.id)
                         continue
                     }
-                    try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, force: false)
+                    try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, verifiedTip: verifiedTip, force: false)
                 }
             } catch {
                 Self.logger.error("Kept \(path, privacy: .public) of \(project.name, privacy: .public): \(String(describing: error), privacy: .public)")

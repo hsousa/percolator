@@ -32,7 +32,7 @@ import Foundation
 /// `writeTimeout` (5 s) fails its request `.unavailable("write failed")` and terminates the host (crash path for the rest).
 ///
 /// `stop()` is final and idempotent: pending fail `.unavailable("stopped")`, the host is terminated, event streams end,
-/// every later call (incl. one waiting out `restartDelay`) throws `.unavailable("stopped")`.
+/// every later call throws `.unavailable("stopped")`, and so does one waiting out `restartDelay`, at once (#669).
 actor BrowserHostClient {
     static let maxTabs = 8
     /// Newest events kept per `events` subscriber that is not keeping up.
@@ -62,6 +62,8 @@ actor BrowserHostClient {
     /// The shared launch (+ replay); its result goes to `launchWaiters` (each removable on caller cancellation).
     private var starting: Task<Void, Never>?
     private var launchWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+    /// Callers waiting out `restartDelay`; `stop()` resumes them at once.
+    private var restartWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
     private var readyWaiter: CheckedContinuation<Void, any Error>?
     private var readyTimer: Task<Void, Never>?
     private var hasReady = false
@@ -272,6 +274,9 @@ actor BrowserHostClient {
         let stopping = connection
         detach()
         restartNotBefore = nil
+        let restartWaiting = restartWaiters.values
+        restartWaiters.removeAll()
+        restartWaiting.forEach { $0.resume() }
         runningSince = nil
         if state != .fused {
             state = .stopped
@@ -319,7 +324,7 @@ actor BrowserHostClient {
                 if let notBefore = restartNotBefore {
                     restartWaiterCount += 1
                     defer { restartWaiterCount -= 1 }
-                    try await Task.sleep(until: notBefore, clock: .continuous)
+                    try await sleepOutRestart(until: notBefore)
                 }
                 // stop/recover/another request may have run during the sleep: re-evaluate.
                 if state == .restarting, starting == nil, !closed { startLaunch() }
@@ -351,6 +356,34 @@ actor BrowserHostClient {
 
     private func cancelLaunchWaiter(_ key: UUID) {
         launchWaiters.removeValue(forKey: key)?.resume(throwing: CancellationError())
+    }
+
+    /// Waits until `notBefore`, or until `stop()` (which ends every such wait at once: the caller then sees `stopped`), or
+    /// throws `CancellationError` once the caller is cancelled.
+    private func sleepOutRestart(until notBefore: ContinuousClock.Instant) async throws {
+        let key = UUID()
+        let timer = Task { [weak self] in
+            guard (try? await Task.sleep(until: notBefore, clock: .continuous)) != nil else { return }
+            await self?.endRestartWait(key, with: .success(()))
+        }
+        defer { timer.cancel() }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                // No suspension since the caller's `closed` check, so only a cancellation can have come first; its
+                // `onCancel` then ran before this registration and found nothing to resume.
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    restartWaiters[key] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.endRestartWait(key, with: .failure(CancellationError())) }
+        }
+    }
+
+    private func endRestartWait(_ key: UUID, with result: Result<Void, any Error>) {
+        restartWaiters.removeValue(forKey: key)?.resume(with: result)
     }
 
     private func runLaunch() async {

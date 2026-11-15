@@ -464,17 +464,37 @@ struct BrowserHostClientTests {
         #expect(fake.launchCount == 1)
     }
 
+    /// The delay is far past any load (a 300 ms one ran out before the send started, #669), so the send is still waiting
+    /// when `stop` comes, and `stop` ends the wait at once.
     @Test func sendWaitingOutRestartNeverRelaunchesAfterStop() async throws {
         let fake = FakeBrowserHost()
-        let client = makeClient(fake, restartDelay: .milliseconds(300))
+        let client = makeClient(fake, restartDelay: .seconds(600))
         try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
         fake.crash()
         #expect(await eventually { await client.status == .restarting })
         let waiting = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1")) }
         #expect(await eventually { await client.restartWaiterCount == 1 })
         await client.stop()
-        #expect(await hostError { _ = try await waiting.value } == .unavailable("stopped"))
+        let stopped = await untilCancelled(Task { await hostError { _ = try await waiting.value } })
+        #expect(stopped == .some(.unavailable("stopped")))
         #expect(fake.launchCount == 1)
+    }
+
+    /// A caller cancelled while it waits out the restart delay stops waiting at once; nothing launches for it.
+    @Test func aCallerCancelledWaitingOutRestartStopsWaiting() async throws {
+        let fake = FakeBrowserHost()
+        let client = makeClient(fake, restartDelay: .seconds(600))
+        try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        let waiting = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1")) }
+        #expect(await eventually { await client.restartWaiterCount == 1 })
+        waiting.cancel()
+        let outcome = await untilCancelled(Task { await waiting.result })
+        #expect(outcome.map { (try? $0.get()) == nil } == true, "the cancelled send threw")
+        #expect(await client.restartWaiterCount == 0)
+        #expect(fake.launchCount == 1)
+        await client.stop()
     }
 
     // 13

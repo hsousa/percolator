@@ -24,9 +24,14 @@ extension DaemonClient: AgentConversationSource {
 }
 
 /// One agent's conversation as a view model: follows the daemon's stream, keeps the folded `Conversation`, resubscribes
-/// from a fresh snapshot after a gap or a lost connection, and publishes streamed text at most once per `flushInterval`.
+/// from a fresh snapshot after a gap or a lost connection, and publishes what arrived at most once per `flushInterval`.
 /// A snapshot holds only the newest items (`hasMore` says older ones exist); `loadOlder()` prepends older pages. A
 /// resubscribe starts again from the newest window.
+///
+/// Events wait in `pending` until a flush folds them into the one stored conversation in place (#637): publishing hands
+/// out no second copy whose sharing would make the next event copy every item. A hidden session (`setShown(false)`: warm,
+/// no view) schedules no flush and notifies nothing but `tasks`; it folds silently past `hiddenFoldLimit` pending events
+/// and publishes once when shown.
 ///
 /// A connection holds one subscription per agent, so share one session per agent (`AgentSessionRegistry`): two sessions
 /// following the same agent over one connection would replace each other's subscription.
@@ -39,7 +44,11 @@ public final class AgentSession {
     }
 
     public let agentID: AgentID
-    public private(set) var conversation = Conversation()
+    /// The last published conversation. Observed as one value: a publish notifies it (and `conversationRevision`) once.
+    public var conversation: Conversation {
+        access(keyPath: \.conversation)
+        return state
+    }
     /// The slash commands claude listed the last time it said so (`conversation.info.slashCommands`). A snapshot or a clear
     /// that leaves `info` empty never erases it, so claude's commands stay known (router, popover) after `/clear`.
     public private(set) var slashCommands: [String] = []
@@ -52,8 +61,9 @@ public final class AgentSession {
     /// of the agent and kept while the card's view is torn down (a session switch, a tab move). A draft goes once its
     /// request leaves `conversation.pendingRequests` (answered, cancelled, missing from a reconnect's snapshot).
     public private(set) var questionDrafts: [String: QuestionDraft] = [:]
-    /// Subagents and background commands, from the daemon's stream.
-    public var tasks: [AgentTask] { conversation.tasks }
+    /// Subagents and background commands, from the daemon's stream. Its own observed value, kept current while hidden
+    /// (the workspace's Tasks menu counts a hidden agent's running ones).
+    public private(set) var tasks: [AgentTask] = []
     /// Prompts sent during a turn, held by the daemon until it ends (empty when none).
     public var queue: PromptQueue { conversation.queue ?? PromptQueue() }
     /// Task keys whose stop was asked for and not yet reported: the UI disables their Stop button. A mark expires after
@@ -64,7 +74,10 @@ public final class AgentSession {
     /// A `loadOlder()` is in flight.
     public private(set) var isLoadingOlder = false
     /// Bumped with every publish of `conversation`; `conversationChanges(since:)` says what each one changed (#628).
-    public var conversationRevision: Int { journal.revision }
+    public var conversationRevision: Int {
+        access(keyPath: \.conversation)
+        return journal.revision
+    }
 
     /// What changed in `conversation`'s items since revision `since`; nil when that isn't known (too old, or a snapshot,
     /// a clear or an older page came in between): rebuild from the whole conversation.
@@ -78,7 +91,14 @@ public final class AgentSession {
     @ObservationIgnored private var stopExpiries: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
-    @ObservationIgnored private var working = Conversation()
+    /// The conversation as of the last fold; changed only by a fold, a snapshot or a prepend, never held elsewhere for long.
+    @ObservationIgnored private var state = Conversation()
+    /// Events received since the last fold, in order.
+    @ObservationIgnored private var pending: [AgentEvent] = []
+    /// Something arrived (or was replaced) since the last publish.
+    @ObservationIgnored private var needsPublish = false
+    /// False while warm with no view (`RefCountedSessions`): no flushes, no notifications but `tasks`.
+    @ObservationIgnored private(set) var isShown = true
     @ObservationIgnored private var journal = ConversationJournal()
     /// The agent's session topic, held from the first subscribe until `stop` (#226).
     @ObservationIgnored private let hold: TopicHold
@@ -196,7 +216,7 @@ public final class AgentSession {
     /// dropped); `notFound` (it went away meanwhile) is not a failure.
     @discardableResult
     public func stopTask(_ key: String) async -> Bool {
-        guard let task = conversation.tasks.first(where: { $0.key == key }), task.isRunning, stoppingTasks.insert(key).inserted else { return false }
+        guard let task = tasks.first(where: { $0.key == key }), task.isRunning, stoppingTasks.insert(key).inserted else { return false }
         let accepted = await perform(ignoring: .notFound) { try await $0.stopTask(agent: self.agentID, taskID: task.id) }
         if accepted { expireStopMark(key) } else { stoppingTasks.remove(key) }
         return accepted
@@ -225,13 +245,15 @@ public final class AgentSession {
         guard hasMore, !isLoadingOlder, let source = provider() else { return false }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
-        let before = working.baseIndex
+        let before = state.baseIndex
         do {
             let page = try await source.history(agent: agentID, before: before, limit: nil)
-            guard working.baseIndex == before, page.firstIndex + page.items.count == before,
-                working.prepend(page.items, toolResults: page.toolResults)
-            else { return false }
+            guard state.baseIndex == before, page.firstIndex + page.items.count == before else { return false }
+            // Pending events note item indexes against the window they land in: fold them before it grows.
+            fold()
+            guard state.prepend(page.items, toolResults: page.toolResults) else { return false }
             journal.noteReset()
+            needsPublish = true
             hasMore = page.hasMore
             failure = nil
             publish()
@@ -288,17 +310,16 @@ public final class AgentSession {
                 do {
                     let (snapshot, events) = try await source.follow(agent: agentID)
                     attempt = 0
-                    working = snapshot.conversation
+                    // The snapshot holds whatever was still pending from the previous stream.
+                    pending = []
+                    state = snapshot.conversation
                     journal.noteReset()
+                    needsPublish = true
                     hasMore = snapshot.hasMore
-                    publish()
+                    flushNow()
                     phase = .live
                     for await event in events {
-                        let itemCount = working.items.count
-                        // Only the events that end a turn clear every tool's activity; nothing to copy otherwise.
-                        let activity = Self.clearsActivity(event.event) ? Array(working.toolActivity.keys) : []
-                        working.apply(event.event)
-                        journal.note(event.event, itemCount: itemCount, activity: activity, in: working)
+                        receive(event.event)
                         if case .conversationCleared = event.event {
                             hasMore = false
                             endedByDaemon = true
@@ -306,7 +327,6 @@ public final class AgentSession {
                             immediateStreak = 0
                             endedByDaemon = false
                         }
-                        schedulePublish(after: event.event)
                     }
                 } catch is CancellationError {
                     return
@@ -322,7 +342,7 @@ public final class AgentSession {
                 }
             }
             if Task.isCancelled { return }
-            publish()
+            flushNow()
             // The daemon ends the stream after `conversationCleared` so that the follower rebuilds from what it holds now: that
             // is not a failure, so no wait. (`DaemonClient` swallows `streamDropped`, so a dropped stream backs off as usual.)
             if endedByDaemon, immediateStreak < Self.maxImmediateResubscribes {
@@ -343,11 +363,43 @@ public final class AgentSession {
         }
     }
 
-    private func schedulePublish(after event: AgentEvent) {
-        guard case .blockDelta = event else {
+    // MARK: Publishing (#637)
+
+    /// Pending events a hidden session holds before folding them silently (a hidden agent may stream for hours).
+    static let hiddenFoldLimit = 512
+
+    /// Events waiting for the next fold (for tests).
+    var pendingEventCount: Int { pending.count }
+
+    /// Where the conversation's items live (for tests: a fold that copied them moved them).
+    var itemsBufferAddress: UnsafeRawPointer? { state.items.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) } }
+
+    /// A view shows the session (true), or none does while it stays warm (false). Showing publishes what arrived meanwhile.
+    public func setShown(_ shown: Bool) {
+        guard shown != isShown else { return }
+        isShown = shown
+        if shown {
             publish()
-            return
+        } else {
+            flushTask?.cancel()
+            flushTask = nil
         }
+    }
+
+    private func receive(_ event: AgentEvent) {
+        pending.append(event)
+        needsPublish = true
+        if isShown {
+            scheduleFlush()
+        } else if case .taskUpdated = event {
+            fold()
+            syncTasks()
+        } else if pending.count >= Self.hiddenFoldLimit {
+            fold()
+        }
+    }
+
+    private func scheduleFlush() {
         guard flushTask == nil else { return }
         flushTask = Task { [sleep, flushInterval] in
             try? await sleep(flushInterval)
@@ -356,17 +408,49 @@ public final class AgentSession {
         }
     }
 
+    /// Publishes now if shown; a hidden session only folds and keeps `tasks` current.
+    private func flushNow() {
+        guard isShown else {
+            fold()
+            syncTasks()
+            return
+        }
+        publish()
+    }
+
+    /// Applies the pending events to `state` in place, noting each in the journal; the revision ends at `publish`.
+    private func fold() {
+        guard !pending.isEmpty else { return }
+        for event in pending {
+            let itemCount = state.items.count
+            // Only the events that end a turn clear every tool's activity; nothing to copy otherwise.
+            let activity = Self.clearsActivity(event) ? Array(state.toolActivity.keys) : []
+            state.apply(event)
+            journal.note(event, itemCount: itemCount, activity: activity, in: state)
+        }
+        pending.removeAll(keepingCapacity: true)
+    }
+
+    private func syncTasks() {
+        if state.tasks != tasks { tasks = state.tasks }
+    }
+
     private func publish() {
-        let signpost = Perf.client.beginInterval(Perf.Name.agentPublish, id: Perf.client.makeSignpostID())
-        defer { Perf.client.endInterval(Perf.Name.agentPublish, signpost) }
         flushTask?.cancel()
         flushTask = nil
-        journal.commit()
-        conversation = working
-        if let commands = working.info?.slashCommands, !commands.isEmpty, commands != slashCommands { slashCommands = commands }
-        if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in working.tasks.contains { $0.key == key && $0.isRunning } } }
+        guard needsPublish else { return }
+        let signpost = Perf.client.beginInterval(Perf.Name.agentPublish, id: Perf.client.makeSignpostID())
+        defer { Perf.client.endInterval(Perf.Name.agentPublish, signpost) }
+        needsPublish = false
+        withMutation(keyPath: \.conversation) {
+            fold()
+            journal.commit()
+        }
+        syncTasks()
+        if let commands = state.info?.slashCommands, !commands.isEmpty, commands != slashCommands { slashCommands = commands }
+        if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in state.tasks.contains { $0.key == key && $0.isRunning } } }
         if !questionDrafts.isEmpty {
-            let pending = Dictionary(working.pendingRequests.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let pending = Dictionary(state.pendingRequests.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let kept = questionDrafts.filter { Self.fits($0.value, pending[$0.key]) }
             if kept.count != questionDrafts.count { questionDrafts = kept }
         }

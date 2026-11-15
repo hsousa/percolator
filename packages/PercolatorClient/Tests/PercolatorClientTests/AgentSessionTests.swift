@@ -63,27 +63,6 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func deltasAreCoalescedButOtherEventsPublishAtOnce() async {
-        let source = FakeAgentSource()
-        let (stream, feed) = FakeAgentSource.makeStream()
-        source.enqueue(.stream(Self.snapshot(seq: 1), stream))
-        // A flush timer that never fires: only a non-delta event can publish.
-        let session = AgentSession(agent: Self.agent, source: { source }, flushInterval: .seconds(3600), sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
-        session.start()
-        await waitUntil { session.phase == .live }
-        feed.yield(Self.event(2, .messageStarted(MessageStart(messageID: "m", parentToolUseID: nil))))
-        await waitUntil { session.conversation.items.count == 1 }
-        feed.yield(Self.event(3, .blockStarted(BlockStart(messageID: "m", index: 0, block: .text("")))))
-        feed.yield(Self.event(4, Self.delta("hel")))
-        feed.yield(Self.event(5, Self.delta("lo")))
-        feed.yield(Self.event(6, Self.user("u", "done")))
-        await waitUntil { session.conversation.items.count == 2 }
-        guard case let .assistant(message) = session.conversation.items[0] else { Issue.record("not assistant"); return }
-        #expect(message.blocks == [.text("hello")])
-        await session.stop()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func sendReportsFailureWithoutClearingTheConversation() async {
         let source = FakeAgentSource()
         let (stream, _) = FakeAgentSource.makeStream()

@@ -6,6 +6,12 @@ import PercolatorProtocol
 public protocol FollowingSession: AnyObject {
     func start(after previous: Task<Void, Never>?)
     func stop() async
+    /// False while the session is warm with no view, true once a view takes it again (#637). Default: ignored.
+    func setShown(_ shown: Bool)
+}
+
+extension FollowingSession {
+    public func setShown(_ shown: Bool) {}
 }
 
 extension DiffSession: FollowingSession {}
@@ -47,7 +53,10 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
         if var entry = entries[key] {
             entry.count += 1
             entries[key] = entry
-            warm.removeAll { $0 == key }
+            if entry.count == 1 {
+                warm.removeAll { $0 == key }
+                entry.session.setShown(true)
+            }
             return entry.session
         }
         let session = make(key)
@@ -73,6 +82,7 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
         }
         entries[key] = entry
         warm.append(key)
+        entry.session.setShown(false)
         while warm.count > warmCapacity { evict(warm.removeFirst()) }
     }
 

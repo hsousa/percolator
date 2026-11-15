@@ -52,4 +52,18 @@ import Testing
         #expect(new.existing(agent) == nil, "never touched the other registry")
         await old.settle()
     }
+
+    /// A session without its own `setShown` (#637) keeps running warm as before.
+    @Test func aWarmSessionWithoutSetShownKeepsRunning() async {
+        let probe = Probe()
+        let registry = RefCountedSessions<Int, Probe>(warmCapacity: 1) { _ in probe }
+        _ = registry.acquire(1)
+        registry.release(1)
+        #expect(registry.existing(1) === probe)
+        #expect(registry.acquire(1) === probe)
+        #expect(probe.started == 1)
+        #expect(probe.stopped == 0)
+        registry.release(1)
+        await registry.settle()
+    }
 }

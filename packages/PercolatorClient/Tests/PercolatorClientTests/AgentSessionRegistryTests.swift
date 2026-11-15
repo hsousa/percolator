@@ -131,4 +131,35 @@ import Testing
         await registry.settle()
         #expect(registry.existing(Self.agent) == nil)
     }
+
+    /// #637: a warm session has no view, so it stops publishing until a view takes it again.
+    @Test func aWarmAgentIsHiddenUntilAcquiredAgain() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(AgentSessionTests.snapshot(seq: 1), stream))
+        let registry = makeWarmRegistry(source, capacity: 2)
+        let session = registry.acquire(Self.agent)
+        #expect(session.isShown)
+        _ = registry.acquire(Self.agent)
+        registry.release(Self.agent)
+        #expect(session.isShown, "another view still holds it")
+        registry.release(Self.agent)
+        #expect(!session.isShown)
+        #expect(registry.existing(Self.agent)?.isShown == false, "existing takes no use")
+        _ = registry.acquire(Self.agent)
+        #expect(session.isShown)
+        registry.release(Self.agent)
+        await registry.settle()
+    }
+
+    @Test func aSessionWithoutWarmCapacityIsNeverHidden() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(AgentSessionTests.snapshot(seq: 1), stream))
+        let registry = makeRegistry(source)
+        let session = registry.acquire(Self.agent)
+        registry.release(Self.agent)
+        await registry.settle()
+        #expect(session.isShown)
+    }
 }

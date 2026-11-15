@@ -376,6 +376,9 @@ import PercolatorProtocol
             .slotsUnsubscribe,
             .slotsPrioritize(SlotPrioritizeParams(sessionID: session, minutes: 30)),
             .slotsCancel(SlotCancelParams(jobID: "build:1")),
+            .slotsFollow(SlotFollowParams(jobID: "build:1")),
+            .slotsUnfollow(SlotFollowParams(jobID: "build:1")),
+            .slotsTimelines,
             .sub(.session(session)),
             .unsub(.session(session)),
             .attachmentBegin(AttachmentBeginParams(agentID: agent, name: "a", mimeType: "text/plain", size: 0)),
@@ -425,7 +428,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 141
+    static let kindCount = 144
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -603,6 +606,9 @@ import PercolatorProtocol
         case .personApprovalAnswer: 138
         case .previewOpen: 139
         case .daemonCancelDrain: 140
+        case .slotsFollow: 141
+        case .slotsUnfollow: 142
+        case .slotsTimelines: 143
         }
     }
 }

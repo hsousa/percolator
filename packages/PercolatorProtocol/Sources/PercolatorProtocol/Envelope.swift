@@ -212,6 +212,13 @@ public enum Request: Sendable, Equatable {
     case slotsPrioritize(SlotPrioritizeParams)
     /// `slots.cancel`: signal a queued or running job's `xcslot`; answered `.accepted`. Added in 46 (#192).
     case slotsCancel(SlotCancelParams)
+    /// `slots.follow`: stream a job's xcslot timeline; answered with `.slotTimeline`, then `slots.timeline` envelopes.
+    /// Many per connection (one per job; a second follow of a job replaces the first). Added in 99 (#706).
+    case slotsFollow(SlotFollowParams)
+    /// `slots.unfollow`: stop following a job's timeline; answered `.accepted` once its stream is done. Added in 99 (#706).
+    case slotsUnfollow(SlotFollowParams)
+    /// `slots.timelines`: the retained timelines, newest first; answered with `.slotTimelines`. Added in 99 (#706).
+    case slotsTimelines
     case sub(Topic)
     case unsub(Topic)
 
@@ -356,11 +363,15 @@ public enum Request: Sendable, Equatable {
         case .slotsUnsubscribe: "slots.unsubscribe"
         case .slotsPrioritize: "slots.prioritize"
         case .slotsCancel: "slots.cancel"
+        case .slotsFollow: "slots.follow"
+        case .slotsUnfollow: "slots.unfollow"
+        case .slotsTimelines: "slots.timelines"
         case .sub: "sub"
         case .unsub: "unsub"
         }
     }
 
+    // swiftlint:disable:next function_body_length - one arm per request method
     func encodeParams<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, key: K) throws {
         switch self {
         case .hello(let params): try container.encode(params, forKey: key)
@@ -458,6 +469,7 @@ public enum Request: Sendable, Equatable {
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
+        case .slotsFollow(let params), .slotsUnfollow(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
         case .simulatorBoot(let params), .simulatorShutdown(let params), .simulatorAttach(let params),
@@ -479,7 +491,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
-        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .providersCheck, .slotsSubscribe, .slotsUnsubscribe,
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .providersCheck, .slotsSubscribe, .slotsUnsubscribe, .slotsTimelines,
             .daemonCancelDrain: break
         }
     }
@@ -626,6 +638,9 @@ public enum Request: Sendable, Equatable {
         case "slots.unsubscribe": .slotsUnsubscribe
         case "slots.prioritize": .slotsPrioritize(try container.decode(SlotPrioritizeParams.self, forKey: key))
         case "slots.cancel": .slotsCancel(try container.decode(SlotCancelParams.self, forKey: key))
+        case "slots.follow": .slotsFollow(try container.decode(SlotFollowParams.self, forKey: key))
+        case "slots.unfollow": .slotsUnfollow(try container.decode(SlotFollowParams.self, forKey: key))
+        case "slots.timelines": .slotsTimelines
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
@@ -731,6 +746,10 @@ public enum Response: Sendable, Equatable {
     case providers([ProviderInfo])
     /// `slots.subscribe`'s answer: the queue now. Added in 46 (#192).
     case slotSnapshot(SlotSnapshot)
+    /// `slots.follow`'s answer: the job's timeline so far. Added in 99 (#706).
+    case slotTimeline(SlotTimelineSnapshot)
+    /// `slots.timelines`' answer, newest first. Added in 99 (#706).
+    case slotTimelines([SlotTimelineSummary])
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -798,6 +817,8 @@ public enum Response: Sendable, Equatable {
         case .hostAccess(let value): try put("hostAccess", value)
         case .providers(let value): try put("providers", value)
         case .slotSnapshot(let value): try put("slotSnapshot", value)
+        case .slotTimeline(let value): try put("slotTimeline", value)
+        case .slotTimelines(let value): try put("slotTimelines", value)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -862,6 +883,8 @@ public enum Response: Sendable, Equatable {
         case "hostAccess": .hostAccess(try container.decode(HostAccess.self, forKey: key))
         case "providers": .providers(try container.decode([ProviderInfo].self, forKey: key))
         case "slotSnapshot": .slotSnapshot(try container.decode(SlotSnapshot.self, forKey: key))
+        case "slotTimeline": .slotTimeline(try container.decode(SlotTimelineSnapshot.self, forKey: key))
+        case "slotTimelines": .slotTimelines(try container.decode([SlotTimelineSummary].self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -1054,6 +1077,8 @@ public enum Envelope: Sendable, Equatable {
     case diff(DiffSummary)
     /// The machine-wide build/test queue, pushed to connections subscribed with `slots.subscribe` whenever it changes. Added in 46 (#192).
     case slots(SlotSnapshot)
+    /// New records of a job's timeline, pushed to connections following it with `slots.follow`. Added in 99 (#706).
+    case slotTimeline(SlotTimelineDelta)
     /// Folders of a session whose listing may have changed, pushed to connections subscribed with `files.subscribe`.
     /// Added in 48 (#226).
     case filesChanged(FilesChanged)
@@ -1118,6 +1143,8 @@ extension Envelope: Codable {
             self = .diff(try container.decode(DiffSummary.self, forKey: .payload))
         case "slots":
             self = .slots(try container.decode(SlotSnapshot.self, forKey: .payload))
+        case "slots.timeline":
+            self = .slotTimeline(try container.decode(SlotTimelineDelta.self, forKey: .payload))
         case "files":
             self = .filesChanged(try container.decode(FilesChanged.self, forKey: .payload))
         case "file":
@@ -1177,6 +1204,9 @@ extension Envelope: Codable {
         case let .slots(snapshot):
             try container.encode("slots", forKey: .type)
             try container.encode(snapshot, forKey: .payload)
+        case let .slotTimeline(delta):
+            try container.encode("slots.timeline", forKey: .type)
+            try container.encode(delta, forKey: .payload)
         case let .filesChanged(change):
             try container.encode("files", forKey: .type)
             try container.encode(change, forKey: .payload)

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 @testable import Slots
 import Testing
 
@@ -292,6 +293,60 @@ struct TimelineFilesTests {
         let names = try FileManager.default.contentsOfDirectory(atPath: writer.dir.path).filter { $0.hasPrefix("output.") }.sorted()
         #expect(names.count == 2)
         #expect(reader.outputTail(lines: 100).lines == ["long line 7", "long line 8"])
+    }
+
+    @Test func endingIsTheLastExitYieldOrUnqueuedEvent() throws {
+        let store = TimelineStore(root: root.url)
+        var writer = try store.create(meta: Self.meta(seq: 9))
+        defer { writer.close() }
+        let reader = TimelineReader(dir: writer.dir)
+        let at = Date(timeIntervalSince1970: 3_000)
+        #expect(reader.ending() == nil)
+        try writer.append(events: [TimelineEvent(at: at, kind: .queued), TimelineEvent(at: at, kind: .admitted)])
+        #expect(reader.ending() == nil, "running")
+        try writer.append(events: [TimelineEvent(at: at, kind: .yielded)])
+        #expect(reader.ending()?.kind == .yielded)
+        #expect(reader.endedAt() == nil, "only an exit is an end time")
+        try writer.append(events: [TimelineEvent(at: at, kind: .exit, exit: 3, seconds: 1)])
+        #expect(reader.ending()?.exit == 3)
+        for kind in [TimelineEvent.Kind.exit, .yielded, .unqueued] { #expect(Timeline.endingKinds.contains(kind)) }
+        #expect(!Timeline.endingKinds.contains(.gaveUp), "exit 75 is followed by its exit event")
+    }
+
+    /// The daemon reads `live/` on a serial queue: a FIFO (open blocks until a writer) or a symlink planted in a timeline
+    /// dir must read as absent, never block or redirect the read (#706).
+    @Test func readerNeverOpensFifosOrFollowsSymlinks() async throws {
+        let dir = root.url.appending(path: "live/xcode-6-1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fifos = [Timeline.eventsFile, Timeline.samplesFile, "output.0", Timeline.lockFile].map { dir.appending(path: $0).path }
+        for path in fifos { #expect(mkfifo(path, 0o644) == 0) }
+        let outside = root.url.appending(path: "outside.json")
+        try StoreCoding.encoder().encode(Self.meta()).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: dir.appending(path: Timeline.metaFile), withDestinationURL: outside)
+        let finished = Mutex(false)
+        let results = Mutex<(meta: Bool, events: Int, samples: Int, lines: Int, alive: Bool)?>(nil)
+        let thread = Thread {
+            let reader = TimelineReader(dir: dir)
+            let read = (
+                meta: reader.meta() != nil, events: reader.events().items.count, samples: reader.samples().items.count,
+                lines: reader.outputTail(lines: 5).lines.count + reader.output(after: .init(segment: 0, offset: 0)).lines.count,
+                alive: reader.holderAlive()
+            )
+            results.withLock { $0 = read }
+            finished.withLock { $0 = true }
+        }
+        thread.start()
+        let done = await eventually(within: 2) { finished.withLock { $0 } }
+        // Unblock a reader stuck in open(2) so the thread ends.
+        for path in fifos {
+            let fd = Darwin.open(path, O_WRONLY | O_NONBLOCK)
+            if fd >= 0 { Darwin.close(fd) }
+        }
+        #expect(done, "a FIFO in a timeline dir blocked the reader")
+        let read = try #require(results.withLock { $0 })
+        #expect(!read.meta, "a symlinked meta.json is not followed")
+        #expect(read.events == 0 && read.samples == 0 && read.lines == 0)
+        #expect(read.alive, "a .lock that isn't a regular file can't be checked: alive (never prune it)")
     }
 
     @Test func readerSkipsTornHostileAndOversizeLines() throws {

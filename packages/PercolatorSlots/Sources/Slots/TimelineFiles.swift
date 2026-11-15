@@ -186,6 +186,8 @@ public struct TimelineWriter: Sendable {
 
 /// Reads a timeline dir; never writes or creates anything (`holderAlive` takes a dead holder's `.lock` for an instant).
 /// Every read is size-capped; undecodable or oversized records are skipped, a torn last line is left for the next read.
+/// Only regular files are read: a symlink is not followed and a FIFO or device never opened blocking (the daemon reads
+/// on a serial queue), both read as absent.
 public struct TimelineReader: Sendable {
     /// A JSONL record longer than this is skipped.
     public static let maxRecordBytes = 64 * 1024
@@ -213,8 +215,9 @@ public struct TimelineReader: Sendable {
     public init(dir: URL) { self.dir = dir }
 
     public func meta() -> TimelineMeta? {
-        StoreFiles.read(dir.appending(path: Timeline.metaFile), limit: Self.maxRecordBytes)
-            .flatMap { try? StoreCoding.decoder().decode(TimelineMeta.self, from: $0) }
+        guard let fd = Self.openRegular(dir.appending(path: Timeline.metaFile)) else { return nil }
+        defer { FileLock.close(fd) }
+        return StoreFiles.read(fd: fd, limit: Self.maxRecordBytes).flatMap { try? StoreCoding.decoder().decode(TimelineMeta.self, from: $0) }
     }
 
     public func events(from offset: UInt64 = 0) -> Chunk<TimelineEvent> { jsonl(Timeline.eventsFile, from: offset) }
@@ -256,30 +259,39 @@ public struct TimelineReader: Sendable {
     public func holderAlive() -> Bool {
         let fd: Int32
         do {
-            fd = try FileLock.open(dir.appending(path: Timeline.lockFile).path, flags: O_RDONLY)
+            fd = try FileLock.open(dir.appending(path: Timeline.lockFile).path, flags: O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
         } catch SlotError.system(_, ENOENT) {
             return false
         } catch {
             return true
         }
         defer { FileLock.close(fd) }
+        guard Self.isRegular(fd) else { return true }
         return (try? !FileLock.tryLock(fd)) ?? true
     }
 
     /// The `exit` event's time, from the last `maxRecordBytes` of `events.jsonl` (it is the last event written).
     public func endedAt() -> Date? {
-        let url = dir.appending(path: Timeline.eventsFile)
-        guard let fd = try? FileLock.open(url.path, flags: O_RDONLY) else { return nil }
+        tailEvents().last { $0.kind == .exit }?.at
+    }
+
+    /// The last event that ends the ticket (`Timeline.endingKinds`), from the last `maxRecordBytes` of `events.jsonl`.
+    public func ending() -> TimelineEvent? {
+        tailEvents().last { Timeline.endingKinds.contains($0.kind) }
+    }
+
+    private func tailEvents() -> [TimelineEvent] {
+        guard let fd = Self.openRegular(dir.appending(path: Timeline.eventsFile)) else { return [] }
         defer { FileLock.close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0 else { return nil }
+        guard fstat(fd, &info) == 0 else { return [] }
         let start = max(0, Int64(info.st_size) - Int64(Self.maxRecordBytes))
         let chunk: Chunk<TimelineEvent> = Self.decodeLines(Self.read(fd, from: UInt64(start), limit: Self.maxRecordBytes), base: UInt64(start))
-        return chunk.items.last { $0.kind == .exit }?.at
+        return chunk.items
     }
 
     /// Newest mtime among the dir's files except `.lock` (a crashed holder's end), nil when there are none.
-    func lastWrite() -> Date? {
+    public func lastWrite() -> Date? {
         let names = (try? StoreFiles.list(dir)) ?? []
         return names.filter { $0 != Timeline.lockFile }.compactMap { SlotStore.modificationDate(dir.appending(path: $0).path) }.max()
     }
@@ -291,7 +303,7 @@ public struct TimelineReader: Sendable {
     }
 
     private func segmentLines(_ index: Int, from offset: UInt64) -> (lines: [String], end: UInt64) {
-        guard let fd = try? FileLock.open(dir.appending(path: OutputSegments.fileName(index)).path, flags: O_RDONLY) else { return ([], offset) }
+        guard let fd = Self.openRegular(dir.appending(path: OutputSegments.fileName(index))) else { return ([], offset) }
         defer { FileLock.close(fd) }
         let data = Self.read(fd, from: offset, limit: Self.readLimit)
         guard let last = data.lastIndex(of: 0x0A) else { return ([], offset) }
@@ -301,7 +313,7 @@ public struct TimelineReader: Sendable {
     }
 
     private func jsonl<Item: Decodable & Sendable>(_ name: String, from offset: UInt64) -> Chunk<Item> {
-        guard let fd = try? FileLock.open(dir.appending(path: name).path, flags: O_RDONLY) else { return Chunk(items: [], next: offset) }
+        guard let fd = Self.openRegular(dir.appending(path: name)) else { return Chunk(items: [], next: offset) }
         defer { FileLock.close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0 else { return Chunk(items: [], next: offset) }
@@ -328,6 +340,21 @@ public struct TimelineReader: Sendable {
             consumed = start - data.startIndex
         }
         return Chunk(items: items, next: base + UInt64(consumed))
+    }
+
+    /// `url` opened read-only if it is a regular file (not a symlink, FIFO, device or dir), else nil.
+    static func openRegular(_ url: URL) -> Int32? {
+        guard let fd = try? FileLock.open(url.path, flags: O_RDONLY | O_NONBLOCK | O_NOFOLLOW) else { return nil }
+        guard isRegular(fd) else {
+            FileLock.close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    static func isRegular(_ fd: Int32) -> Bool {
+        var info = stat()
+        return fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
     }
 
     static func read(_ fd: Int32, from offset: UInt64, limit: Int) -> Data {

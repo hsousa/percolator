@@ -23,6 +23,9 @@ public enum Timeline {
     public static let keepFinished = 50
     /// How long creating or pruning waits for `live/.lock` (a stuck holder must never hang a run).
     public static let lockWait: TimeInterval = 2
+    /// Events after which nothing more is written for the ticket: `exit`, a yielded device lease (the run re-enqueues
+    /// under a new ticket), or the queue failing (the command runs unqueued, no exit follows).
+    public static let endingKinds: Set<TimelineEvent.Kind> = [.exit, .yielded, .unqueued]
 
     public static func directoryName(pool: String, seq: UInt64, pid: Int32) -> String { "\(pool)-\(seq)-\(pid)" }
 

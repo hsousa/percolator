@@ -55,6 +55,8 @@ public actor DaemonClient {
     private var diffStreams: [SessionID: DiffSubscription] = [:]
     /// The one slot-queue subscription (`DaemonClient+Slots.swift`).
     var slotStream: SlotSubscription?
+    /// `slots.follow` streams by job id (`DaemonClient+SlotTimeline.swift`).
+    var slotTimelineStreams: [String: SlotTimelineSubscription] = [:]
     /// `files.subscribe` streams by session (`DaemonClient+Files.swift`). Pushes are hints to re-list: nothing to order.
     var filesStreams: [SessionID: FilesSubscription] = [:]
     /// `files.watch` streams by (session, path as sent) (`DaemonClient+FilePreview.swift`, #476).
@@ -847,6 +849,7 @@ public actor DaemonClient {
             receiveNotice(notice)
         case let .diff(summary): deliverDiff(summary)
         case let .slots(snapshot): deliverSlots(snapshot)
+        case let .slotTimeline(delta): deliverSlotTimeline(delta)
         case let .filesChanged(change): deliverFiles(change)
         case let .fileChanged(change): deliverFile(change)
         case let .ports(snapshot): deliverPorts(snapshot)
@@ -916,6 +919,7 @@ public actor DaemonClient {
         for subscription in diffs { subscription.continuation.finish() }
         slotStream?.continuation.finish()
         slotStream = nil
+        finishSlotTimelineStreams()
         finishFilesStreams()
         finishFileWatchStreams()
         finishPortsStreams()

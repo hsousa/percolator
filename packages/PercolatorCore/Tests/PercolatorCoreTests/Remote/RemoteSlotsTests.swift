@@ -16,6 +16,22 @@ actor FixedSlots: SlotSubscribing {
 
     func prioritize(_ params: SlotPrioritizeParams) async throws {}
     func cancel(_ params: SlotCancelParams) async throws {}
+
+    static let timeline = SlotTimelineSnapshot(jobID: "xcode:1", followID: 0, meta: nil, events: [], samples: [], lines: ["done"], ended: true, exit: 0)
+    private(set) var follows: [String] = []
+
+    /// A finished timeline: the snapshot, then nothing.
+    func followTimeline(_ jobID: String) async throws -> SlotTimelineFollow {
+        follows.append(jobID)
+        let (changes, changed) = AsyncStream.makeStream(of: Void.self)
+        return SlotTimelineFollow(
+            snapshot: Self.timeline, cursor: SlotTimelineFiles.Cursor(events: 0, samples: 0, output: .init(segment: 0, offset: 0), ending: nil),
+            dir: URL(fileURLWithPath: "/nonexistent"), io: DispatchQueue(label: "fixed.slots"), clock: ContinuousClock(),
+            batch: .zero, watcher: nil, changes: changes, changed: changed, onStop: {}
+        )
+    }
+
+    func timelines() async throws -> [SlotTimelineSummary] { [] }
     func shutdown() async {}
 }
 
@@ -33,12 +49,32 @@ actor FixedSlots: SlotSubscribing {
         #expect(try await peer.request(.slotsSubscribe) == .slotSnapshot(FixedSlots.snapshot))
         #expect(await slots.subscribes == 1)
         #expect(try await peer.request(.slotsUnsubscribe) == .accepted)
+        // A job's timeline (#706): host-level too, no `sub`.
+        var timeline = FixedSlots.timeline
+        timeline.followID = 1
+        #expect(try await peer.request(.slotsFollow(SlotFollowParams(jobID: "xcode:1"))) == .slotTimeline(timeline))
+        #expect(await slots.follows == ["xcode:1"])
+        #expect(try await peer.request(.slotsUnfollow(SlotFollowParams(jobID: "xcode:1"))) == .accepted)
         let session = SessionID(host: HostID(rawValue: "t"), local: "s")
         // The fixture's handler records the method and answers `.accepted`; the remote gate would answer `invalidRequest`.
-        for request in [Request.slotsPrioritize(SlotPrioritizeParams(sessionID: session)), .slotsCancel(SlotCancelParams(jobID: "xcode:1"))] {
+        let oneShots = [Request.slotsPrioritize(SlotPrioritizeParams(sessionID: session)), .slotsCancel(SlotCancelParams(jobID: "xcode:1")), .slotsTimelines]
+        for request in oneShots {
             #expect(try await peer.request(request) == .accepted)
             #expect(await f.handler.methods.contains(request.method))
         }
+        await f.finish()
+    }
+
+    @Test func aDaemonWithoutSlotsRefusesAFollow() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (peer, _, _) = try await f.remoteClient(key: key)
+        try await peer.hello()
+        guard case let .failure(error) = try await peer.request(.slotsFollow(SlotFollowParams(jobID: "xcode:1"))) else {
+            Issue.record("expected a refusal"); return
+        }
+        #expect(error.code == .invalidRequest)
         await f.finish()
     }
 }

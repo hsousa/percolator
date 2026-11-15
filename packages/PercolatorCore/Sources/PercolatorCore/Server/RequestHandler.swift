@@ -207,11 +207,12 @@ public struct RequestHandler: RequestHandling {
                 .agentSetProvider, .agentSetSettings, .taskOutput, .taskStop:
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
-                .filesUnsubscribe, .filesWatch, .filesUnwatch, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub, .notificationsSubscribe,
+                .filesUnsubscribe, .filesWatch, .filesUnwatch, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
+                .slotsFollow, .slotsUnfollow, .sub, .unsub, .notificationsSubscribe,
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .attachmentDerive, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
-            case .slotsPrioritize, .slotsCancel:
+            case .slotsPrioritize, .slotsCancel, .slotsTimelines:
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
@@ -847,6 +848,7 @@ public struct RequestHandler: RequestHandling {
         switch request {
         case .slotsPrioritize(let params): try await slots.prioritize(params)
         case .slotsCancel(let params): try await slots.cancel(params)
+        case .slotsTimelines: return .slotTimelines(try await slots.timelines())
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a slots request"))
         }
         return .accepted

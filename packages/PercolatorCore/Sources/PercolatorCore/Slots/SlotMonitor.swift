@@ -13,6 +13,10 @@ protocol SlotSubscribing: Sendable {
     func prioritize(_ params: SlotPrioritizeParams) async throws
     /// `notFound` unless the job is live (its ticket re-read right before signalling) and its pid still exists.
     func cancel(_ params: SlotCancelParams) async throws
+    /// Job `<pool>:<seq>`'s timeline: `invalidRequest` for a malformed id, `notFound` without a timeline dir.
+    func followTimeline(_ jobID: String) async throws -> SlotTimelineFollow
+    /// The retained timelines, newest first, mapped to sessions.
+    func timelines() async throws -> [SlotTimelineSummary]
     func shutdown() async
 }
 
@@ -29,10 +33,18 @@ actor SlotMonitor: SlotSubscribing {
     /// startup or any other request.
     private let source: @Sendable () async -> SlotStore
     private var resolving: Task<SlotStore, Never>?
-    private let sessions: StateStore
+    let sessions: StateStore
     private let signal: @Sendable (Int32, Int32) -> Int32
-    private let pollInterval: Duration
-    private let io = DispatchQueue(label: "percolator.slots.io")
+    let pollInterval: Duration
+    let io = DispatchQueue(label: "percolator.slots.io")
+    /// Timeline reads (`live/`, no store lock): kept off `io` so a follow's reads and a flock-blocked store call never wait
+    /// on each other.
+    let timelineIO = DispatchQueue(label: "percolator.slots.timeline-io")
+    /// Paces timeline deltas (`SlotTimelineFollow`); tests inject a `ManualClock`.
+    let clock: any Clock<Duration>
+    static let timelineBatch: Duration = .milliseconds(250)
+    /// Live `slots.follow` watches (`SlotMonitor+Timeline.swift`), stopped on shutdown.
+    let timelineFollows = TimelineFollows()
     private var subscribers: [UUID: AsyncStream<SlotSnapshot>.Continuation] = [:]
     private var latest = SlotSnapshot.empty
     private var watcher: SlotWatcher?
@@ -42,7 +54,7 @@ actor SlotMonitor: SlotSubscribing {
     private var reportedUnusable = false
     /// How many times an unusable store was logged (tests).
     private(set) var unusableReports = 0
-    private var shuttingDown = false
+    private(set) var shuttingDown = false
     private let beforeArming: (@Sendable () -> Void)?
     /// `subscribe` calls still reading the store: they keep the watch alive like a subscriber.
     private var joining = 0
@@ -52,19 +64,22 @@ actor SlotMonitor: SlotSubscribing {
     init(
         store: SlotStore, sessions: StateStore,
         signal: @escaping @Sendable (Int32, Int32) -> Int32 = { kill($0, $1) == 0 ? 0 : errno },
-        pollInterval: Duration = .seconds(2), beforeArming: (@Sendable () -> Void)? = nil
+        pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil
     ) {
-        self.init(source: { store }, sessions: sessions, signal: signal, pollInterval: pollInterval, beforeArming: beforeArming)
+        self.init(
+            source: { store }, sessions: sessions, signal: signal, pollInterval: pollInterval, clock: clock, beforeArming: beforeArming
+        )
     }
 
     private init(
         source: @escaping @Sendable () async -> SlotStore, sessions: StateStore, signal: @escaping @Sendable (Int32, Int32) -> Int32,
-        pollInterval: Duration, beforeArming: (@Sendable () -> Void)? = nil
+        pollInterval: Duration, clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil
     ) {
         self.source = source
         self.sessions = sessions
         self.signal = signal
         self.pollInterval = pollInterval
+        self.clock = clock
         self.beforeArming = beforeArming
     }
 
@@ -84,7 +99,7 @@ actor SlotMonitor: SlotSubscribing {
     }
 
     /// Single-flight: concurrent first calls share one resolution.
-    private func resolvedStore() async -> SlotStore {
+    func resolvedStore() async -> SlotStore {
         if let resolving { return await resolving.value }
         let source = source
         let task = Task { await source() }
@@ -142,6 +157,7 @@ actor SlotMonitor: SlotSubscribing {
 
     func shutdown() {
         shuttingDown = true
+        timelineFollows.stopAll()
         watcher?.stop()
         watcher = nil
         let ending = subscribers.values
@@ -216,7 +232,7 @@ actor SlotMonitor: SlotSubscribing {
         for continuation in subscribers.values { continuation.yield(latest) }
     }
 
-    private func onIO<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    func onIO<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             io.async { continuation.resume(with: Result { try work() }) }
         }

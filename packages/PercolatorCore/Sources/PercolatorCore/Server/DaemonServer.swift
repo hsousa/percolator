@@ -382,6 +382,8 @@ public final class DaemonServer: @unchecked Sendable {
         let notificationsFollow = NotificationsFollow()
         // The `slots.subscribe` stream (or the unsubscribe waiting for it); machine-wide, so one per connection.
         var slotsStream: Task<Void, Never>?
+        // `slots.follow` streams by job (or the unfollow waiting for one); host-level like `slotsStream`.
+        var timelineStreams = TimelineStreams()
         // A remote connection's topics (`sub`/`unsub`) and the session each of its agent and terminal streams was
         // admitted under, so `unsub` can stop them. Local connections keep none: they receive everything.
         var topics: Set<SessionID> = []
@@ -412,6 +414,7 @@ public final class DaemonServer: @unchecked Sendable {
             for stream in streams.values { stream.task.cancel() }
             for task in diffStreams.values { task.cancel() }
             slotsStream?.cancel()
+            timelineStreams.cancelAll()
             for task in filesStreams.values { task.cancel() }
             fileWatches.cancelAll()
             for task in portsStreams.values { task.cancel() }
@@ -880,6 +883,38 @@ public final class DaemonServer: @unchecked Sendable {
                         let previous = slotsStream
                         previous?.cancel()
                         slotsStream = Task {
+                            await previous?.value
+                            _ = try? await send(.accepted, id: id, on: connection)
+                        }
+                        continue
+                    case .slotsFollow(let params):
+                        // Host-level like `slots.subscribe`: a remote connection needs no topic.
+                        guard let slots else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Slots aren't available")), id: id, on: connection)
+                            continue
+                        }
+                        let previous = timelineStreams.tasks[params.jobID]
+                        // Only live follows count (refused and ended ones hold nothing); retryable once others end.
+                        guard previous.map({ !$0.done.isDone }) == true || timelineStreams.liveCount < Self.maxTimelineFollows else {
+                            let refusal = ProtocolError(code: .internalError, message: "Too many timeline follows (\(Self.maxTimelineFollows))")
+                            try await send(.failure(refusal), id: id, on: connection)
+                            continue
+                        }
+                        previous?.task.cancel()
+                        let followID = timelineStreams.nextFollowID(), done = TimelineFollowDone()
+                        let task = Task {
+                            await followSlotTimeline(
+                                params.jobID, followID: followID, requestID: id, replacing: previous?.task, slots: slots, on: connection, done: done
+                            )
+                        }
+                        timelineStreams.pruneDone()
+                        timelineStreams.tasks[params.jobID] = (task, done)
+                        continue
+                    case .slotsUnfollow(let params):
+                        // Answered once that follow's stream is done, so no delta follows the answer.
+                        let previous = timelineStreams.tasks.removeValue(forKey: params.jobID)?.task
+                        previous?.cancel()
+                        Task {
                             await previous?.value
                             _ = try? await send(.accepted, id: id, on: connection)
                         }

@@ -22,16 +22,7 @@ enum SlotSessionMapper {
         caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
         isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> SlotSnapshot {
-        let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let roots: [Root] = sessions.compactMap { session in
-            guard session.status != .archived, let project = projectsByID[session.projectID] else { return nil }
-            let path = session.workspace(in: project).canonicalized.path
-            let rank: Int = switch session.workspace {
-            case .worktree: 0
-            case .root: project.homeSessionID == session.id ? 1 : 2
-            }
-            return Root(components: components(path), caseInsensitive: caseInsensitive(path), session: session, rank: rank)
-        }
+        let roots = roots(sessions: sessions, projects: projects, caseInsensitive: caseInsensitive)
         var pools: [SlotPool] = []
         var jobs: [SlotJob] = []
         for pool in snapshot.pools {
@@ -49,6 +40,33 @@ enum SlotSessionMapper {
     }
 
     static func jobID(pool: String, seq: UInt64) -> String { "\(pool):\(seq)" }
+
+    /// The session each of `worktrees` maps to by `map`'s rules (unmatched ones absent); `slots.timelines` (#706).
+    static func sessionIDs(
+        for worktrees: Set<String>, sessions: [Session], projects: [Project],
+        caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
+        isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
+    ) -> [String: SessionID] {
+        let roots = roots(sessions: sessions, projects: projects, caseInsensitive: caseInsensitive)
+        var mapped: [String: SessionID] = [:]
+        for worktree in worktrees where !worktree.isEmpty {
+            mapped[worktree] = match(worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
+        }
+        return mapped
+    }
+
+    private static func roots(sessions: [Session], projects: [Project], caseInsensitive: (String) -> Bool) -> [Root] {
+        let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return sessions.compactMap { session in
+            guard session.status != .archived, let project = projectsByID[session.projectID] else { return nil }
+            let path = session.workspace(in: project).canonicalized.path
+            let rank: Int = switch session.workspace {
+            case .worktree: 0
+            case .root: project.homeSessionID == session.id ? 1 : 2
+            }
+            return Root(components: components(path), caseInsensitive: caseInsensitive(path), session: session, rank: rank)
+        }
+    }
 
     /// What a root session's priority leaves out, strictly inside `root` (whole components, case per `root`'s volume):
     /// the canonical workspace roots of the non-archived sessions (their jobs map to those sessions) and the `queued`

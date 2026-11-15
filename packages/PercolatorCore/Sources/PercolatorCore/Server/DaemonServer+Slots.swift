@@ -30,6 +30,22 @@ extension DaemonServer {
         }
     }
 
+    /// The frame of the largest count below `limit` that `make` says fits (nil = doesn't fit; `limit` itself is known not
+    /// to), by binary search; nil when none does. Shared by `fitted` and `fittedTimeline`.
+    static func largestFitting(below limit: Int, _ make: (Int) throws -> Frame?) rethrows -> Frame? {
+        var low = 0, high = limit - 1, best: Frame?
+        while low <= high {
+            let mid = (low + high) / 2
+            if let fits = try make(mid) {
+                best = fits
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return best
+    }
+
     /// `snapshot` in `envelope` (the subscribe answer or a push) as a frame, cut to fit: the most waiting jobs that fit,
     /// dropped from the end (lowest in the queue first); only if none fit, the most running ones too. Binary search on
     /// the kept count, so a queue just over the limit loses only what it must.
@@ -45,22 +61,8 @@ extension DaemonServer {
             let frame = try envelope(trimmed).frame()
             return FrameCodec.fits(frame) ? frame : nil
         }
-        // The largest count below `limit` whose frame fits (`limit` itself is known not to).
-        func largest(below limit: Int, _ make: (Int) throws -> Frame?) throws -> Frame? {
-            var low = 0, high = limit - 1, best: Frame?
-            while low <= high {
-                let mid = (low + high) / 2
-                if let fits = try make(mid) {
-                    best = fits
-                    low = mid + 1
-                } else {
-                    high = mid - 1
-                }
-            }
-            return best
-        }
-        if let best = try largest(below: waiting.count, { try frame(running: running.count, waiting: $0) }) { return best }
-        if let best = try largest(below: running.count, { try frame(running: $0, waiting: 0) }) { return best }
+        if let best = try largestFitting(below: waiting.count, { try frame(running: running.count, waiting: $0) }) { return best }
+        if let best = try largestFitting(below: running.count, { try frame(running: $0, waiting: 0) }) { return best }
         return try envelope(SlotSnapshot(revision: snapshot.revision, pools: snapshot.pools, jobs: [])).frame()
     }
 }

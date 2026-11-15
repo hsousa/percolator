@@ -76,6 +76,7 @@
 
 ## Slots
 - `SlotQueue.status(for:)` reads an `ObservedCells` cell per session (#633): a push wakes only sessions whose status changed. Never derive a row's status from `snapshot` in a row body.
+- Timelines (#706): `followSlotTimeline(job:)` per job; early deltas held, then only the answer's `followID` kept. `bufferingOldest(512)`: a consumer that far behind loses the stream, never single deltas. `SlotTimeline` (`SlotTimelineRegistry`): snapshot replaces, deltas append (`maxLines` -> `linesSkipped`); weak loop; `stop()` unfollow <= `farewellLimit`; ended -> unfollows, keeps content; `notFound`/`invalidRequest` -> `.unavailable`, else backoff. `SlotRecentRuns`: newest load wins.
 - `SlotNotificationPolicy.finished`: caller MUST reset its baseline to nil when `SlotQueue.isLive` goes false (disconnect is not "finished"). `SlotQueue.snapshot` is `.empty` whenever not live.
 
 ## Hosts

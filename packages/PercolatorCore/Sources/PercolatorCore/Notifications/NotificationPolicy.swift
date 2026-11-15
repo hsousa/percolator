@@ -3,7 +3,8 @@ import PercolatorProtocol
 
 /// Which session changes are host notifications (#177). Pure. A session absent from `previous` is baseline, never news;
 /// archived sessions are skipped. `now` decides whether a limit is in force; a session with one posts no `finished` (the
-/// limit notice stands in for it, even when the limit came in an earlier change than the turn's end). A limit that goes
+/// limit notice stands in for it, even when the limit came in an earlier change than the turn's end), and neither does one
+/// whose turn ended with a task still running (`Agent.runningTasks`: the turn that task's end wakes posts it). A limit that goes
 /// from set to cleared with no turn in between is a reset; it needs the limit to have been in force at `previousAt` (when
 /// `previous` was recorded), the agent that carried it to still be in the session, the session not running a turn, and
 /// its `lastActivityAt` not advanced since `previous` (a turn bumps it, even one that started and ended in one change).
@@ -30,7 +31,9 @@ enum NotificationPolicy {
         if session.status == .waiting, before.status != .waiting || newApproval { return .waiting }
         // Before `finished`: a turn that ends on a limit also sets `unread`, and the limit is the news.
         if session.activeLimit(at: now) != nil, before.activeLimit(at: now) == nil { return .limitReached }
-        if session.unread, !before.unread, session.activeLimit(at: now) == nil { return .finished }
+        // Not while a task still runs (a background build the agent waits on): its end wakes a turn, and that one's end is the news.
+        let tasksRunning = session.agents.contains { $0.runningTasks != nil }
+        if session.unread, !before.unread, session.activeLimit(at: now) == nil, !tasksRunning { return .finished }
         if session.status == .stopped, before.status != .stopped { return .stopped }
         if clearedLimit(from: before, to: session, activeAt: previousAt) != nil { return .limitReset }
         return nil

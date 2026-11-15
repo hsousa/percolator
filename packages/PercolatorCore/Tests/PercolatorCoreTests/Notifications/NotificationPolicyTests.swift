@@ -110,6 +110,27 @@ import PercolatorProtocol
         #expect(notify([Self.session(status: .idle, unread: true)], [Self.session(status: .idle, unread: false)]).isEmpty)
     }
 
+    /// A turn that ends with a background task still running (a build the agent waits on) is not the end of the work: the
+    /// turn that task's end wakes posts `finished`.
+    @Test func aTurnThatEndsWithATaskStillRunningPostsNoFinished() {
+        var waiting = Self.session(status: .idle, unread: true, limits: [nil, nil])
+        waiting.agents[1].runningTasks = 1
+        #expect(notify([Self.session(status: .running, limits: [nil, nil])], [waiting]).isEmpty)
+        // The task ends (count gone, nothing else changed): still nothing, the woken turn is about to start.
+        #expect(notify([waiting], [Self.session(status: .idle, unread: true, limits: [nil, nil])]).isEmpty)
+        // The woken turn: started (unread cleared), then ended with nothing left running.
+        let woken = Self.session(status: .running, limits: [nil, nil])
+        #expect(notify([waiting], [woken]).isEmpty)
+        #expect(notify([woken], [Self.session(status: .idle, unread: true, limits: [nil, nil])]).map(\.kind) == [.finished])
+    }
+
+    @Test func aStopWithATaskStillRunningStillNotifies() {
+        let exit = AgentExit(reason: .crashed, message: "Claude exited with status 2", at: Date(timeIntervalSince1970: 0))
+        var stopped = Self.session(status: .stopped, unread: true, exit: exit)
+        stopped.agents[0].runningTasks = 1
+        #expect(notify([Self.session(status: .running)], [stopped]).map(\.kind) == [.stopped])
+    }
+
     @Test func aStopNotifies() {
         let exit = AgentExit(reason: .crashed, message: "Claude exited with status 2", at: Date(timeIntervalSince1970: 0))
         let result = notify([Self.session(status: .running)], [Self.session(status: .stopped, exit: exit)])

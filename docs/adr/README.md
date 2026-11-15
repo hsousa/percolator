@@ -16,3 +16,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0010](0010-prose-rows-for-lists-and-quotes.md) Lists and quotes are rows, each its own Text (#555)
 - [0011](0011-checked-in-xcode-json-projects.md) Checked-in Xcode JSON projects replace XcodeGen (#574)
 - [0012](0012-agents-create-and-message-sessions.md) Agents create, message and manage sessions (#697)
+- [0013](0013-xcslot-per-job-timeline.md) xcslot per-job timeline: store files written by xcslot, streamed by the daemon (#609)

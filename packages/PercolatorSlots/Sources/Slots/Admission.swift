@@ -4,6 +4,8 @@ public enum AdmissionResult: Sendable, Equatable {
     case admitted
     /// `position` is 1-based (1 = head of the line); `holders` are the running tickets, oldest admission first.
     case waiting(position: Int, used: Int, budget: Int, holders: [Ticket])
+    /// Heads the line and fits, but the system is under memory `level` pressure and the pool is not empty (#685).
+    case waitingForMemory(level: MemoryPressure, used: Int, budget: Int, holders: [Ticket])
 }
 
 /// Weighted strict-FIFO admission (spec §1 Admission). Pure: the store calls it under the pool `.lock`.
@@ -28,7 +30,10 @@ public enum Admission {
 
     /// `own` is admitted iff it heads the ordered waiting line and fits (`weight ≤ budget − used`), or nothing runs.
     /// Strict head-of-line: a head that does not fit blocks everyone behind it. `budget` below 1 counts as 1.
-    public static func decide(own: Ticket, live: [Ticket], budget: Int, priority: Priority?, now: Date) -> AdmissionResult {
+    /// Memory gate: under `memory` warn/critical (`MemoryGate.level`) a head that fits waits unless nothing runs.
+    public static func decide(
+        own: Ticket, live: [Ticket], budget: Int, priority: Priority?, now: Date, memory: MemoryPressure = .normal
+    ) -> AdmissionResult {
         if own.admittedAt != nil { return .admitted }
         let budget = max(1, budget)
         let others = live.filter { !isSame($0, own) }
@@ -36,8 +41,12 @@ public enum Admission {
         let used = usedWeight(running)
         let line = order(others.filter { $0.admittedAt == nil } + [own], priority: priority, now: now)
         let index = line.firstIndex { isSame($0, own) } ?? 0
-        if index == 0, own.weight <= budget - used || used == 0 { return .admitted }
-        return .waiting(position: index + 1, used: used, budget: budget, holders: running)
+        guard index == 0, used == 0 || own.weight <= budget - used else {
+            return .waiting(position: index + 1, used: used, budget: budget, holders: running)
+        }
+        // Per pool, not across `gatedPools`: a vm holder's nested `boot ui vm` xcode ticket would wait for itself.
+        guard used > 0, memory != .normal else { return .admitted }
+        return .waitingForMemory(level: memory, used: used, budget: budget, holders: running)
     }
 
     /// The weight other admitted tickets in `live` hold (`own` excluded): what `own` runs beside (`XCSLOT_JOBS`).

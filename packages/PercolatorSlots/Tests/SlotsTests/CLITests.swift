@@ -425,6 +425,57 @@ struct CLITests {
         try? input.close()
     }
 
+    // MARK: - Memory gate (#685)
+
+    @Test func memoryPressureHoldsAFittingRunUntilThePoolEmpties() async throws {
+        let box = try CLISandbox(budget: 3)
+        let holder = try box.launch(["run", "--label", "first", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        let waiter = try box.launch(["run", "--"] + box.marker("w"), env: ["XCSLOT_MEMORY_PRESSURE": "warn"])
+        #expect(await eventually { waiter.stderr.contains("xcslot: waiting for memory (pressure warn, xcode 1/3 used): ") })
+        #expect(waiter.stderr.contains(#""first""#))
+        #expect(!box.orderLines().contains("w"))
+        box.go("h")
+        #expect(await holder.wait() == 0)
+        #expect(await waiter.wait() == 0)
+        #expect(box.orderLines() == ["h-start", "h-end", "w"])
+    }
+
+    @Test func memoryGatedGiveUpNamesMemory() async throws {
+        let box = try CLISandbox(budget: 3)
+        let holder = try box.launch(["run", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        let (status, job) = try await box.run(
+            ["run", "--max-wait", "1", "--"] + box.marker("w"), env: ["XCSLOT_MEMORY_PRESSURE": "critical"]
+        )
+        #expect(status == 75)
+        #expect(job.stderr.contains("xcslot: gave up after 1s waiting for memory (pressure critical, xcode)"), "stderr: \(job.stderr)")
+        box.go("h")
+        #expect(await holder.wait() == 0)
+    }
+
+    @Test func statusNamesMemoryPressure() async throws {
+        let box = try CLISandbox(budget: 3)
+        let (status, job) = try await box.run(["status"], env: ["XCSLOT_MEMORY_PRESSURE": "warn"])
+        #expect(status == 0)
+        #expect(job.stdout.hasPrefix("memory pressure warn: xcode, vm admit only into an empty pool\n"), "stdout: \(job.stdout)")
+        let normal = try await box.run(["status"])
+        #expect(!normal.job.stdout.contains("memory pressure"))
+    }
+
+    @Test func memoryGateOffAdmitsAtOnce() async throws {
+        let box = try CLISandbox(budget: 3)
+        let holder = try box.launch(["run", "--"] + box.blocker("h"))
+        #expect(await eventually { box.orderLines() == ["h-start"] })
+        let (status, job) = try await box.run(
+            ["run", "--"] + box.marker("w"), env: ["XCSLOT_MEMORY_PRESSURE": "critical", "XCSLOT_MEMORY_GATE": "0"]
+        )
+        #expect(status == 0)
+        #expect(!job.stderr.contains("waiting for"))
+        box.go("h")
+        #expect(await holder.wait() == 0)
+    }
+
     // MARK: - Wait lines
 
     @Test func waitLineOnEntryAndOnChangeOnly() async throws {

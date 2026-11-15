@@ -104,6 +104,8 @@ final class CLISandbox: Sendable {
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("XCSLOT_") }
         environment["XCSLOT_HOME"] = home.path
         if let budget { environment["XCSLOT_BUDGET"] = "\(budget)" }
+        // The test Mac's real memory pressure must not serialise concurrent runs (#685); tests fake a level via `extra`.
+        environment["XCSLOT_MEMORY_PRESSURE"] = "normal"
         environment.merge(extra) { $1 }
         return environment
     }

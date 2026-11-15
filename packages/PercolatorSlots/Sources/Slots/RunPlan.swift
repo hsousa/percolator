@@ -413,9 +413,20 @@ public enum JobsFlag {
 /// The stderr lines of `xcslot run` (exact formats are in the spec).
 public enum WaitMessage {
     /// `xcslot: waiting for xcode (4/4 used, 2nd in line): snout/snt-2 "test --ui" 6m [2], …`; empty when admitted.
+    /// Memory gate (#685): `xcslot: waiting for memory (pressure warn, xcode 1/3 used): percolator/ptr-3 "build" 1m [1]`.
     public static func render(pool: String, result: AdmissionResult, now: Date) -> String {
-        guard case .waiting(let position, let used, let budget, let holders) = result else { return "" }
-        var line = "xcslot: waiting for \(pool) (\(used)/\(budget) used, \(ordinal(position)) in line)"
+        var line: String
+        let holders: [Ticket]
+        switch result {
+        case .admitted:
+            return ""
+        case .waiting(let position, let used, let budget, let running):
+            line = "xcslot: waiting for \(pool) (\(used)/\(budget) used, \(ordinal(position)) in line)"
+            holders = running
+        case .waitingForMemory(let level, let used, let budget, let running):
+            line = "xcslot: waiting for memory (pressure \(level.rawValue), \(pool) \(used)/\(budget) used)"
+            holders = running
+        }
         if !holders.isEmpty {
             line += ": " + holders.map { describe($0, now: now) }.joined(separator: ", ")
         }
@@ -486,9 +497,11 @@ public enum WaitMessage {
 
     public static func running(after seconds: TimeInterval) -> String { "xcslot: running after \(elapsed(seconds))" }
 
-    /// `xcslot: gave up after 60m waiting for xcode` (whole minutes when exact, else `elapsed`).
-    public static func gaveUp(pool: String, after limit: Duration) -> String {
-        "xcslot: gave up after \(limitText(limit)) waiting for \(pool)"
+    /// `xcslot: gave up after 60m waiting for xcode` (whole minutes when exact, else `elapsed`); held by the memory gate
+    /// at the end: `xcslot: gave up after 60m waiting for memory (pressure warn, xcode)`.
+    public static func gaveUp(pool: String, after limit: Duration, memory: MemoryPressure? = nil) -> String {
+        let what = memory.map { "memory (pressure \($0.rawValue), \(pool))" } ?? pool
+        return "xcslot: gave up after \(limitText(limit)) waiting for \(what)"
     }
 
     static func twoDigits(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
@@ -501,6 +514,7 @@ public struct WaitReporter: Sendable {
         var holders: [UInt64]
         var position: Int
         var used: Int
+        var memory: MemoryPressure?
     }
 
     public let pool: String
@@ -509,8 +523,13 @@ public struct WaitReporter: Sendable {
     public init(pool: String) { self.pool = pool }
 
     public mutating func line(for result: AdmissionResult, now: Date) -> String? {
-        guard case .waiting(let position, let used, _, let holders) = result else { return nil }
-        let key = Key(holders: holders.map(\.seq), position: position, used: used)
+        let key: Key
+        switch result {
+        case .admitted: return nil
+        case .waiting(let position, let used, _, let holders): key = Key(holders: holders.map(\.seq), position: position, used: used)
+        case .waitingForMemory(let level, let used, _, let holders):
+            key = Key(holders: holders.map(\.seq), position: 1, used: used, memory: level)
+        }
         guard key != last else { return nil }
         last = key
         return WaitMessage.render(pool: pool, result: result, now: now)

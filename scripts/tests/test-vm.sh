@@ -6,6 +6,8 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 script="$here/../test-vm.sh"
 work=$(mktemp -d)
 failures=0
+# The real queue runs here: the Mac's real memory pressure must not serialise its concurrent runs (#685).
+export XCSLOT_MEMORY_PRESSURE=normal
 
 # The stub logs every call; STUB_EXIT is the guest test run's status, STUB_PASSED the count xcodebuild would report,
 # STUB_HOLD seconds the guest run takes (to overlap runs).

@@ -244,6 +244,20 @@ import Testing
         #expect(WaitMessage.render(pool: "xcode", result: result, now: now) == #"xcslot: waiting for xcode (1/1 used, 1st in line): ? "unknown" <1m [1]"#)
     }
 
+    @Test func waitingForMemoryNamesTheReason() {
+        let build = holder(1, project: "percolator", worktree: "/y/ptr-3", label: "build", weight: 1, age: 70)
+        #expect(WaitMessage.render(pool: "xcode", result: .waitingForMemory(level: .warn, used: 1, budget: 3, holders: [build]), now: now)
+            == #"xcslot: waiting for memory (pressure warn, xcode 1/3 used): percolator/ptr-3 "build" 1m [1]"#)
+        #expect(WaitMessage.render(pool: "vm", result: .waitingForMemory(level: .critical, used: 2, budget: 2, holders: []), now: now)
+            == "xcslot: waiting for memory (pressure critical, vm 2/2 used)")
+    }
+
+    @Test func gaveUpWaitingForMemoryNamesTheReason() {
+        #expect(WaitMessage.gaveUp(pool: "xcode", after: .seconds(3600), memory: .warn)
+            == "xcslot: gave up after 60m waiting for memory (pressure warn, xcode)")
+        #expect(WaitMessage.gaveUp(pool: "vm", after: .seconds(1), memory: nil) == "xcslot: gave up after 1s waiting for vm")
+    }
+
     @Test func admittedRendersEmpty() {
         #expect(WaitMessage.render(pool: "xcode", result: .admitted, now: now).isEmpty)
     }

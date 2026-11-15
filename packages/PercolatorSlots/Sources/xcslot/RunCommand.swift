@@ -77,11 +77,11 @@ struct RunCommand {
             lease?.release()
             Console.error(WaitMessage.deviceYielded(udids: lease?.udids ?? []))
             return nil
-        case .gaveUp:
+        case .gaveUp(let memory):
             relay.finish()
             held.release()
             lease?.release()
-            Console.error(WaitMessage.gaveUp(pool: options.pool, after: options.maxWait ?? CLIParse.defaultMaxWait))
+            Console.error(WaitMessage.gaveUp(pool: options.pool, after: options.maxWait ?? CLIParse.defaultMaxWait, memory: memory))
             return ExitCode.gaveUp
         case .failed(let error):
             relay.uninstall()
@@ -170,7 +170,8 @@ struct RunCommand {
         case admitted(budget: Int)
         /// Our device lease is wanted by a waiter that holds a slot (`DeviceStore.slotHoldingWaiter`).
         case yielded
-        case gaveUp
+        /// `memory`: the last attempt was held by the memory gate (`.waitingForMemory`).
+        case gaveUp(memory: MemoryPressure?)
         case failed(any Error)
     }
 
@@ -240,8 +241,9 @@ struct RunCommand {
     private var label: String { options.label ?? Self.defaultLabel(options.command) }
 
     /// `tryAdmit` on every store change (vnode watch + 2 s tick) until admitted or `deadline` passes, with the budget
-    /// read again each time (a raised `config.json` budget admits waiters at once). Wait lines only when holders,
-    /// position or usage change. Holding `lease`: yields when a slot-holding run waits for one of its
+    /// read again each time (a raised `config.json` budget admits waiters at once), memory pressure too (`MemoryGate`;
+    /// a memory-pressure dispatch source wakes on level changes). Wait lines only when holders, position, usage or the
+    /// memory level change. Holding `lease`: yields when a slot-holding run waits for one of its
     /// devices (checked on each wake; a failed check never yields).
     private func waitForAdmission(
         _ held: HeldTicket, store: SlotStore, deadline: ContinuousClock.Instant, lease: DeviceLease?
@@ -255,7 +257,12 @@ struct RunCommand {
             try? await Task.sleep(until: deadline)
             continuation.yield()
         }
+        // Pressure transitions wake the loop at once (the 2 s tick is the backstop); the level itself is re-read.
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .global())
+        pressure.setEventHandler { continuation.yield() }
+        pressure.resume()
         defer {
+            pressure.cancel()
             watcher.cancel()
             timer.cancel()
             continuation.finish()
@@ -266,14 +273,18 @@ struct RunCommand {
             let result: AdmissionResult
             let budget = store.budget(pool: options.pool, environment: environment)
             do {
-                result = try held.tryAdmit(budget: budget, now: Date(), grace: reapGrace)
+                let memory = MemoryGate.level(pool: options.pool, environment: environment)
+                result = try held.tryAdmit(budget: budget, now: Date(), memory: memory, grace: reapGrace)
             } catch {
                 return .failed(error)
             }
             if result == .admitted { return .admitted(budget: budget) }
             if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded }
             if let line = reporter.line(for: result, now: Date()) { Console.error(line) }
-            if ContinuousClock.now >= deadline { return .gaveUp }
+            if ContinuousClock.now >= deadline {
+                guard case .waitingForMemory(let level, _, _, _) = result else { return .gaveUp(memory: nil) }
+                return .gaveUp(memory: level)
+            }
             _ = await wakes.next()
         }
     }

@@ -40,6 +40,17 @@ import Testing
         #expect(reporter.line(for: .waiting(position: 2, used: 1, budget: 2, holders: holders), now: start) == nil)
     }
 
+    @Test func printsAgainWhenTheReasonOrLevelChanges() {
+        var reporter = WaitReporter(pool: "xcode")
+        let holders = [holder(1, admitted: start)]
+        #expect(reporter.line(for: .waiting(position: 1, used: 1, budget: 1, holders: holders), now: start) != nil)
+        let warn = AdmissionResult.waitingForMemory(level: .warn, used: 1, budget: 1, holders: holders)
+        #expect(reporter.line(for: warn, now: start)?.hasPrefix("xcslot: waiting for memory (pressure warn, xcode 1/1 used)") == true)
+        #expect(reporter.line(for: warn, now: start.addingTimeInterval(5)) == nil)
+        #expect(reporter.line(for: .waitingForMemory(level: .critical, used: 1, budget: 1, holders: holders), now: start) != nil)
+        #expect(reporter.line(for: .waiting(position: 1, used: 1, budget: 1, holders: holders), now: start) != nil)
+    }
+
     @Test func admittedNeverPrints() {
         var reporter = WaitReporter(pool: "xcode")
         #expect(reporter.line(for: .admitted, now: start) == nil)

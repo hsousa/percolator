@@ -31,12 +31,16 @@ enum StatusCommand {
             }
             return ExitCode.ok
         }
-        Console.out(render(snapshot, now: Date()))
+        Console.out(render(snapshot, now: Date(), memory: MemoryGate.level(pool: PoolConfig.xcodePool, environment: environment)))
         return ExitCode.ok
     }
 
-    static func render(_ snapshot: StoreSnapshot, now: Date) -> String {
+    /// `memory` (#685, this process's view: env and the kernel): a first line when the gate holds gated pools' heads.
+    static func render(_ snapshot: StoreSnapshot, now: Date, memory: MemoryPressure = .normal) -> String {
         var lines: [String] = []
+        if memory != .normal {
+            lines.append("memory pressure \(memory.rawValue): \(MemoryGate.gatedPools.joined(separator: ", ")) admit only into an empty pool")
+        }
         for pool in snapshot.pools {
             lines.append("\(pool.name) \(pool.used)/\(pool.budget)")
             if let priority = pool.priority {

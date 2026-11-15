@@ -37,6 +37,7 @@ public final class HeldTicket: Sendable {
     public func tryAdmit(
         budget: Int,
         now: Date,
+        memory: MemoryPressure = .normal,
         terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
         grace: TimeInterval = SlotStore.overdueGrace
     ) throws -> AdmissionResult {
@@ -46,7 +47,9 @@ public final class HeldTicket: Sendable {
                 guard !state.released else { throw SlotError.released }
                 if state.ticket.admittedAt != nil { return .admitted }
                 let live = try store.scan(pool, reaping: .init(now: now, grace: grace, terminate: terminate)).live
-                let result = Admission.decide(own: state.ticket, live: live, budget: budget, priority: store.readPriority(pool), now: now)
+                let result = Admission.decide(
+                    own: state.ticket, live: live, budget: budget, priority: store.readPriority(pool), now: now, memory: memory
+                )
                 guard result == .admitted else { return result }
                 var admitted = state.ticket
                 admitted.admittedAt = now

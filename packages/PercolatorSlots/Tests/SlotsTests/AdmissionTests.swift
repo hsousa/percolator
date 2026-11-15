@@ -113,4 +113,41 @@ import Testing
         #expect(Admission.decide(own: a, live: [running, a], budget: -3, priority: nil, now: Self.now)
             == .waiting(position: 1, used: 1, budget: 1, holders: [running]))
     }
+
+    // MARK: - Memory gate (#685)
+
+    @Test(arguments: [MemoryPressure.warn, .critical])
+    func pressureHoldsAFittingHeadWhileAnythingRuns(_ level: MemoryPressure) {
+        let running = Self.ticket(1, admitted: -5), head = Self.ticket(2)
+        #expect(Admission.decide(own: head, live: [running, head], budget: 3, priority: nil, now: Self.now, memory: level)
+            == .waitingForMemory(level: level, used: 1, budget: 3, holders: [running]))
+    }
+
+    @Test(arguments: [MemoryPressure.warn, .critical])
+    func pressureAdmitsIntoAnEmptyPool(_ level: MemoryPressure) {
+        let head = Self.ticket(1), behind = Self.ticket(2)
+        #expect(Admission.decide(own: head, live: [head, behind], budget: 3, priority: nil, now: Self.now, memory: level) == .admitted)
+        let big = Self.ticket(3, weight: 5)
+        #expect(Admission.decide(own: big, live: [big], budget: 2, priority: nil, now: Self.now, memory: level) == .admitted)
+    }
+
+    @Test func pressureLeavesTicketsBehindTheHeadWaitingInLine() {
+        let running = Self.ticket(1, admitted: -5), head = Self.ticket(2), behind = Self.ticket(3)
+        #expect(Admission.decide(own: behind, live: [running, head, behind], budget: 3, priority: nil, now: Self.now, memory: .warn)
+            == .waiting(position: 2, used: 1, budget: 3, holders: [running]))
+    }
+
+    @Test func pressureNeverMasksAHeadThatDoesNotFit() {
+        let running = Self.ticket(1, admitted: -5), big = Self.ticket(2, weight: 3)
+        #expect(Admission.decide(own: big, live: [running, big], budget: 3, priority: nil, now: Self.now, memory: .critical)
+            == .waiting(position: 1, used: 1, budget: 3, holders: [running]))
+    }
+
+    @Test func normalPressureAndAdmittedTicketsUngated() {
+        let running = Self.ticket(1, admitted: -5), head = Self.ticket(2)
+        #expect(Admission.decide(own: head, live: [running, head], budget: 3, priority: nil, now: Self.now, memory: .normal) == .admitted)
+        let admitted = Self.ticket(3, admitted: -1)
+        #expect(Admission.decide(own: admitted, live: [running, admitted], budget: 3, priority: nil, now: Self.now, memory: .critical)
+            == .admitted)
+    }
 }

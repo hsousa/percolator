@@ -94,11 +94,12 @@ core=$root/packages/PercolatorCore
 ui=$root/packages/PercolatorUI
 core_touch=$core/Sources/PercolatorCore/Sessions/SessionManager.swift
 
-# The command through `xcslot run` on the private store (budget = this batch's n).
+# The command through `xcslot run` on the private store (budget = this batch's n; memory gate off: N runs at once
+# is the measurement, #685).
 xc() {
   local label=$1
   shift
-  XCSLOT_HOME=$store XCSLOT_BUDGET=$bench_n "$xcslot" run --label "$label" -- "$@"
+  XCSLOT_HOME=$store XCSLOT_BUDGET=$bench_n XCSLOT_MEMORY_GATE=0 "$xcslot" run --label "$label" -- "$@"
 }
 
 # Waits for every pid (bash 3.2 + set -u: callers pass ${pids[@]+"${pids[@]}"}, an empty array is "unbound").

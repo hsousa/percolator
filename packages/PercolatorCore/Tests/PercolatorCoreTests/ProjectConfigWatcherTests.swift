@@ -6,7 +6,7 @@ import Testing
 
 /// `ProjectConfigWatcher` (#248): one stream per git project root, filtered to the two config files, 200 ms debounce;
 /// a change refreshes the project's settings and reconciles its running agents.
-@Suite(.timeLimit(.minutes(3))) struct ProjectConfigWatcherTests {
+@Suite(.timeLimit(.minutes(5))) struct ProjectConfigWatcherTests {
     static func project(at path: String = "/tmp/repo", git: Bool = true) -> Project {
         Project(id: ProjectID(host: HostID(rawValue: "test")), name: "repo", path: path, isGitRepository: git)
     }
@@ -151,36 +151,34 @@ import Testing
     /// The real stream reaches the callback for both config files, never for another file, and stops on unwatch. The only
     /// test on real FSEvents: the settings pipeline above it runs on `FakeWatching`. How a burst coalesces is
     /// `aBurstOfEventsBecomesOneCallbackAfterTheDebounce`'s (fake stream, manual clock; an exact count here flaked, #496).
-    /// Every positive check rewrites until a callback lands: the stream starts asynchronously, and under a loaded full
-    /// Core run fseventsd can drop a change outright (no event to any client, no drop flag; seen for in-place writes and
-    /// a checkout, #563), so one write is never enough.
-    @Test(.timeLimit(.minutes(3)))
+    /// Every positive check goes through `FSEventsWait` (rewrites until a callback lands, judged against a second,
+    /// unfiltered stream on the same root): the stream starts asynchronously, and under a loaded full Core run fseventsd
+    /// drops changes outright or delivers nothing for a minute (#563, #588, #655). A check that returns false has
+    /// recorded why and ends the test.
+    @Test(.timeLimit(.minutes(5)))
     func realStreamReportsBothConfigFilesIgnoresOtherFilesAndStopsOnUnwatch() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let repo = try await GitFixture.makeRepository(in: temp.url)
-        let calls = CallCounter()
+        let calls = WatchCounter()
         let watcher = ProjectConfigWatcher(watching: FSEventsWatching(latency: 0.05)) { _ in calls.record() }
         let project = Self.project(at: repo.path)
         await watcher.watch(project)
         let local = repo.appending(path: ".percolator.local.json")
-        // A second, unfiltered stream on the same root: if the config callback never comes, it tells a filter or debounce
-        // problem (events arrived) from fseventsd delivering nothing for the root (#588).
-        let raw = Mutex<[String]>([])
-        let rawHandle = FSEventsWatching(latency: 0.05).watch(repo, isRelevant: { path in raw.withLock { $0.append(path) }; return false }) {}
-        await rawHandle.started()
-        defer { rawHandle.stop() }
+        let raw = await RawFSEvents(repo)
+        defer { raw.stop() }
         // Atomic saves (temp file + rename) of the local file report.
-        #expect(try await calls.rewrite(local, untilPast: 0), "raw events under the root: \(raw.withLock { $0.suffix(5) }) (\(raw.withLock { $0.count }) total), raw stream watching: \(rawHandle.isWatching)")
+        guard try await calls.reports(rewriting: local, past: 0, witness: raw) else { return }
 
         // In-place writes report too.
-        #expect(try await calls.rewrite(local, untilPast: calls.settled(), atomically: false))
+        guard try await calls.reports(rewriting: local, past: calls.settled(), atomically: false, witness: raw) else { return }
 
         // Another file under the root: nothing.
         #expect(try await calls.staysQuiet { try GitFixture.write("x\n", to: "README.md", in: repo) })
 
         // The shared file counts too.
-        #expect(try await calls.rewrite(repo.appending(path: ".percolator.json"), untilPast: calls.settled()))
+        let shared = repo.appending(path: ".percolator.json")
+        guard try await calls.reports(rewriting: shared, past: calls.settled(), witness: raw) else { return }
 
         await watcher.unwatch(project.id)
         #expect(try await calls.staysQuiet { try GitFixture.write("{\"n\": 9}\n", to: ".percolator.local.json", in: repo) })
@@ -398,25 +396,6 @@ import Testing
         #expect(fake.stopped == 2)
     }
 
-    /// Calls `write`, then polls `condition` every 200 ms, calling `write` again after 1 s, 2 s, 4 s, 8 s (then every
-    /// 8 s) without it holding, until it holds or `limit` passes.
-    static func rewriting(
-        _ write: () throws -> Void, limit: Duration = .seconds(60), until condition: () async throws -> Bool
-    ) async throws -> Bool {
-        try write()
-        var gap: Duration = .seconds(1)
-        var next = ContinuousClock.now + gap
-        return try await eventually(limit: limit) {
-            if try await condition() { return true }
-            if ContinuousClock.now >= next {
-                try write()
-                gap = min(gap * 2, .seconds(8))
-                next = ContinuousClock.now + gap
-            }
-            return false
-        }
-    }
-
     /// Polls `condition` every 200 ms until it holds or `limit` passes.
     static func eventually(limit: Duration = .seconds(60), _ condition: () async throws -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + limit
@@ -425,48 +404,5 @@ import Testing
             try await Task.sleep(for: .milliseconds(200))
         }
         return try await condition()
-    }
-}
-
-/// Counts callbacks and waits on them by condition (see `FileWatcherTests`' `ChangeCounter`, #188).
-private final class CallCounter: Sendable {
-    private let calls = Atomic<Int>(0)
-
-    var count: Int { calls.load(ordering: .relaxed) }
-
-    func record() { calls.add(1, ordering: .relaxed) }
-
-    /// Rewrites `url` (an atomic save, or in place) until a callback arrives, with a doubling gap: each rewrite restarts
-    /// the debounce window, so a fixed cadence shorter than an event's way to the callback under load would keep it from
-    /// ever firing.
-    func rewrite(_ url: URL, untilPast previous: Int, atomically: Bool = true, limit: Duration = .seconds(60)) async throws -> Bool {
-        var attempt = 0
-        let write = {
-            try "{\"w\": \(attempt)}".write(to: url, atomically: atomically, encoding: .utf8)
-            attempt += 1
-        }
-        return try await ProjectConfigWatcherTests.rewriting(write, limit: limit) { self.count > previous }
-    }
-
-    func staysQuiet(after write: () throws -> Void, window: Duration = .milliseconds(1500), attempts: Int = 3) async throws -> Bool {
-        for _ in 0 ..< attempts {
-            let baseline = try await settled()
-            try write()
-            try await Task.sleep(for: window)
-            if count == baseline { return true }
-        }
-        return false
-    }
-
-    func settled(quiet: Duration = .seconds(1), limit: Duration = .seconds(30)) async throws -> Int {
-        let deadline = ContinuousClock.now + limit
-        var last = count
-        repeat {
-            try await Task.sleep(for: quiet)
-            let now = count
-            if now == last { return now }
-            last = now
-        } while ContinuousClock.now < deadline
-        return last
     }
 }

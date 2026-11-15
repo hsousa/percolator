@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-@Suite(.timeLimit(.minutes(3))) struct FileWatcherTests {
+@Suite(.timeLimit(.minutes(5))) struct FileWatcherTests {
     @Test func gitInternalsAreIgnoredExceptTheOnesThatMoveTheDiff() {
         #expect(FSEventsWatcher.isRelevant("/w/Sources/A.swift"))
         #expect(FSEventsWatcher.isRelevant("/w/.git/HEAD"))
@@ -49,7 +49,7 @@ import Testing
         #expect(FSEventsWatcher.isRelevant("/repo/.git/index", gitDirs: ["/repo/.git"]))
     }
 
-    @Test(.timeLimit(.minutes(3)))
+    @Test(.timeLimit(.minutes(5)))
     func aLinkedWorktreeIgnoresTheSharedDirectorysIndexButHearsItsOwnIndexAndSharedRefs() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
@@ -59,28 +59,34 @@ import Testing
         for dir in [root, own, common, common.appending(path: "refs/heads", directoryHint: .isDirectory)] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        let changes = ChangeCounter()
+        let changes = WatchCounter()
         let handle = FSEventsWatching(latency: 0.05).watch(root, gitDirs: [own], sharedGitDirs: [common]) { _ in changes.record() }
         defer { handle.stop() }
-        // Prime: the stream starts asynchronously, so keep touching the worktree's own HEAD until it fires.
-        #expect(try await changes.rewrite(own.appending(path: "HEAD"), untilPast: 0))
+        let raw = await RawFSEvents(root, own, common)
+        defer { raw.stop() }
+        // Prime: the stream starts asynchronously, so keep touching the worktree's own HEAD until it fires. A check that
+        // returns false has recorded why (`FSEventsWait`) and ends the test.
+        guard try await changes.reports(rewriting: own.appending(path: "HEAD"), past: 0, witness: raw) else { return }
 
         // Negative first: the shared directory's index is another worktree's business.
         #expect(try await changes.staysQuiet { try "x".write(to: common.appending(path: "index"), atomically: true, encoding: .utf8) })
 
         let baseline = try await changes.settled()
-        #expect(try await changes.rewrite(own.appending(path: "index"), untilPast: baseline))
+        guard try await changes.reports(rewriting: own.appending(path: "index"), past: baseline, witness: raw) else { return }
         let settled = try await changes.settled()
-        #expect(try await changes.rewrite(common.appending(path: "refs/heads/x"), untilPast: settled))
+        guard try await changes.reports(rewriting: common.appending(path: "refs/heads/x"), past: settled, witness: raw) else { return }
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(3)))
     func reportsAFileCreatedUnderTheRootAndStopsAfterStop() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let changes = ChangeCounter()
+        let changes = WatchCounter()
         let handle = FSEventsWatching(latency: 0.05).watch(temp.url, gitDirs: []) { _ in changes.record() }
-        #expect(try await changes.rewrite(temp.url.appending(path: "a.txt"), untilPast: 0))
+        defer { handle.stop() }
+        let raw = await RawFSEvents(temp.url)
+        defer { raw.stop() }
+        guard try await changes.reports(rewriting: temp.url.appending(path: "a.txt"), past: 0, witness: raw) else { return }
 
         handle.stop() // waits out a callback already delivering and delivers none after, so the count is final
         let settled = changes.count
@@ -237,7 +243,7 @@ import Testing
         #expect(mixed == FileEvents(paths: ["/w/a", "/w/b"], rescan: true))
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(3)))
     func reportsTheChangedPathsAndDropsGitNoise() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
@@ -246,71 +252,16 @@ import Testing
         let paths = Mutex<[String]>([])
         let handle = FSEventsWatching(latency: 0.05).watch(root, gitDirs: []) { batch in paths.withLock { $0 += batch.paths } }
         defer { handle.stop() }
-        let target = root.appending(path: "seen.txt").path
-        // The stream starts asynchronously: keep writing until the path shows up (never a fixed pause, #188). Up to 60 s like
-        // `ChangeCounter.rewrite`: a pegged fseventsd delivered nothing for 10 s (#599).
-        var attempts = 0
-        let deadline = ContinuousClock.now + .seconds(60)
-        while !paths.withLock({ $0.contains(target) }), ContinuousClock.now < deadline {
-            try "x\(attempts)".write(toFile: target, atomically: false, encoding: .utf8)
+        let raw = await RawFSEvents(root)
+        defer { raw.stop() }
+        let target = root.appending(path: "seen.txt")
+        // The stream starts asynchronously: keep writing until the path shows up (never a fixed pause, #188).
+        let seen = try await FSEventsWait.reports(target, witness: raw, write: { attempt in
+            try "x\(attempt)".write(to: target, atomically: false, encoding: .utf8)
             try "o".write(to: root.appending(path: ".git/objects/ab"), atomically: false, encoding: .utf8)
-            try await Task.sleep(for: .milliseconds(50))
-            attempts += 1
-        }
-        #expect(paths.withLock { $0.contains(target) })
+        }, until: { paths.withLock { $0.contains(target.path) } })
+        guard seen else { return }
         #expect(paths.withLock { !$0.contains { $0.contains("/.git/objects") } })
-    }
-}
-
-/// Counts a watcher's callbacks and waits on them by condition, never by a fixed pause (#188): the stream starts
-/// asynchronously and reports only changes made once it runs (`SinceNow`), and when the machine is busy (the full package
-/// lane, whose git fixtures write thousands of files, beside a UI-test VM) FSEvents delivers many seconds late or
-/// coalesces a single write away.
-private final class ChangeCounter: Sendable {
-    private let changes = Atomic<Int>(0)
-
-    var count: Int { changes.load(ordering: .relaxed) }
-
-    func record() { changes.add(1, ordering: .relaxed) }
-
-    /// Rewrites `url` until a change past `previous` is reported, or `limit` passes; true when one was.
-    func rewrite(_ url: URL, untilPast previous: Int, limit: Duration = .seconds(60)) async throws -> Bool {
-        let deadline = ContinuousClock.now + limit
-        var attempt = 0
-        while count <= previous, ContinuousClock.now < deadline {
-            try "w\(attempt)".write(to: url, atomically: true, encoding: .utf8)
-            attempt += 1
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        return count > previous
-    }
-
-    /// True once `write` brings no change within `window`, each attempt from a freshly settled count. Late events for
-    /// earlier writes (the priming loop's, queued behind a slow stream start) can still arrive after `settled()`'s quiet
-    /// period and would read as this write's, so it tries up to `attempts` times; a watcher that reports the write fails
-    /// every attempt. Accepted cost: a broken filter whose event takes longer than `window` every time would pass, which a
-    /// single attempt allowed too.
-    func staysQuiet(after write: () throws -> Void, window: Duration = .milliseconds(1500), attempts: Int = 3) async throws -> Bool {
-        for _ in 0 ..< attempts {
-            let baseline = try await settled()
-            try write()
-            try await Task.sleep(for: window)
-            if count == baseline { return true }
-        }
-        return false
-    }
-
-    /// The count once no change has arrived for `quiet` (late events for earlier writes), waiting at most `limit`.
-    func settled(quiet: Duration = .seconds(2), limit: Duration = .seconds(30)) async throws -> Int {
-        let deadline = ContinuousClock.now + limit
-        var last = count
-        repeat {
-            try await Task.sleep(for: quiet)
-            let now = count
-            if now == last { return now }
-            last = now
-        } while ContinuousClock.now < deadline
-        return last
     }
 }
 

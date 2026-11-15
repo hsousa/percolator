@@ -7,7 +7,7 @@ import Testing
 
 /// Main-thread time per streamed publish (#628): rows built and applied to the table, at 200 and 2,000 rows, the full
 /// way (`TranscriptBuilder.rows` + a full diff, as before #628) and the incremental way (`IncrementalTranscript` + the
-/// change hint). Opt-in, timing only: `PERCOLATOR_BENCHMARK=1 scripts/test.sh PercolatorUI --filter TranscriptStreamingBenchmark`.
+/// change hint), the latter also with the live activity row (#579). Opt-in, timing only: `PERCOLATOR_BENCHMARK=1 scripts/test.sh PercolatorUI --filter TranscriptStreamingBenchmark`.
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_BENCHMARK"] == "1"), .timeLimit(.minutes(5)))
 struct TranscriptStreamingBenchmark {
@@ -36,9 +36,9 @@ struct TranscriptStreamingBenchmark {
     }
 
     /// Mean ms per publish over `chunks` streamed chunks.
-    static func perPublish(exchanges: Int, incremental: Bool, chunks: Int = 60) -> (ms: Double, rows: Int) {
+    static func perPublish(exchanges: Int, incremental: Bool, showingActivity: Bool = false, chunks: Int = 60) -> (ms: Double, rows: Int) {
         var driver = conversation(exchanges: exchanges)
-        let transcript = IncrementalTranscript()
+        let transcript = IncrementalTranscript(showingActivity: showingActivity)
         let coordinator = TranscriptTableCoordinator()
         coordinator.makeScrollView().frame = NSRect(x: 0, y: 0, width: 760, height: 700)
         defer { coordinator.dismantle() }
@@ -64,7 +64,11 @@ struct TranscriptStreamingBenchmark {
         for exchanges in [33, 333] {
             let full = Self.perPublish(exchanges: exchanges, incremental: false)
             let incremental = Self.perPublish(exchanges: exchanges, incremental: true)
-            print(String(format: "TranscriptStreamingBenchmark rows=%d full=%.3fms incremental=%.3fms", full.rows, full.ms, incremental.ms))
+            let activity = Self.perPublish(exchanges: exchanges, incremental: true, showingActivity: true)
+            print(String(
+                format: "TranscriptStreamingBenchmark rows=%d full=%.3fms incremental=%.3fms withActivity=%.3fms",
+                full.rows, full.ms, incremental.ms, activity.ms
+            ))
         }
     }
 }

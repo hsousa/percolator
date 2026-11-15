@@ -104,6 +104,36 @@ final class RawClient: @unchecked Sendable {
         }
         return (frames, notices, String(decoding: bytes, as: UTF8.self))
     }
+
+    /// `collect` that gives up at `limit` and returns what arrived so far, instead of waiting for the test's time limit.
+    /// Giving up cancels the read, which ends this client's frames for good: only for a wait whose timeout fails the test.
+    func collect(stream: UInt32, until text: String, within limit: Duration) async -> (seen: (frames: [TerminalData], notices: [TerminalNotice], text: String), timedOut: Bool) {
+        typealias Seen = (frames: [TerminalData], notices: [TerminalNotice], text: String)
+        enum Outcome: Sendable {
+            case seen(Seen)
+            case expired
+        }
+        return await withTaskGroup(of: Outcome.self) { group in
+            group.addTask { .seen(await self.collect(stream: stream, until: text)) }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return .expired
+            }
+            var timedOut = false
+            while let outcome = await group.next() {
+                switch outcome {
+                case let .seen(seen):
+                    group.cancelAll()
+                    return (seen, timedOut)
+                case .expired:
+                    // The read returns what it has once cancelled.
+                    timedOut = true
+                    group.cancelAll()
+                }
+            }
+            return (([], [], ""), timedOut)
+        }
+    }
 }
 
 /// A client that sends requests but reads nothing until told to, so the daemon's sends to it back up.
@@ -333,17 +363,35 @@ private struct Rig {
         try await slow.send(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 1)))
         #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 2 })
 
-        // `slow` reads nothing while the shell floods the terminal.
-        // In chunks (~26 KB each) the healthy client reads out before the next starts, so neither its hub backlog (64 KiB limit) nor its
-        // connection's frame queue (`FramedConnection.defaultFrameCapacity`, one frame per read at worst, past which the
-        // client is dropped) can fill however loaded the machine is; only `slow`, which reads nothing, accumulates
-        // (~520 KB against a 64 KiB limit). 20 chunks, not 100 against 512 KiB: each is a shell round trip, and 100 of them
-        // passed the 2 min limit on a loaded machine (#461).
-        for chunk in 1 ... 20 {
-            try await healthy.input("spew 400\necho MARK\(chunk)\n", stream: 2)
-            let seen = await healthy.collect(stream: 2, until: "MARK\(chunk)\r\n")
-            let complete = seen.text.hasSuffix("MARK\(chunk)\r\n") && seen.notices.isEmpty
-            #expect(complete, "chunk \(chunk): \(seen.frames.count) frames, notices \(seen.notices)")
+        // `slow` reads nothing while the terminal floods. The test appends the output to the hub itself (#653): no shell,
+        // PTY or input round trip per chunk (the other tests here cover those), and the hub ends an overflowing
+        // subscriber inside `append`, so the loop stops exactly when `slow` is dropped (by chunk 2-3 against its 64 KiB limit).
+        // Chunks (~26 KB) wait for the healthy client to read each out, so neither its hub backlog nor its connection's frame
+        // queue (`FramedConnection.defaultFrameCapacity`, past which the client is dropped) can fill however loaded the machine is.
+        let flood = String(repeating: String(repeating: "0123456789abcdef", count: 4) + "\r\n", count: 400)
+        var chunk = 0
+        while hub.subscriberCount(id) == 2 {
+            chunk += 1
+            // `slow` absorbs at most its socket buffers plus one frame in flight: far less than this. Without its overflow
+            // the wait for its notice below would only hit the time limit.
+            guard chunk <= 40 else {
+                Issue.record("the stalled subscriber was never dropped after \(chunk - 1) chunks")
+                healthy.close(); slow.close()
+                await rig.teardown()
+                return
+            }
+            let marker = "MARK\(chunk)\r\n"
+            let payload = flood + marker
+            hub.append(Data(payload.utf8), to: id)
+            // A bound for failing, not timing: a chunk takes ~0.1 s on a loaded machine. Past it the failure says how far
+            // delivery got, instead of the whole time limit passing with no detail.
+            let (seen, timedOut) = await healthy.collect(stream: 2, until: marker, within: .seconds(30))
+            let complete = !timedOut && seen.text.hasSuffix(payload) && seen.notices.isEmpty
+            let delivered = seen.frames.last.map { $0.offset + UInt64($0.bytes.count) }
+            #expect(complete, """
+                chunk \(chunk): timed out \(timedOut), \(seen.frames.count) frames, delivered to offset \(String(describing: delivered)) \
+                of \(String(describing: hub.snapshot(id)?.endOffset)), subscribers \(hub.subscriberCount(id)), notices \(seen.notices)
+                """)
             // The healthy stream is gone; nothing below can work, and waiting on it would only hit the time limit.
             guard complete else {
                 healthy.close(); slow.close()
@@ -351,8 +399,8 @@ private struct Rig {
                 return
             }
         }
-        // The hub dropped only the stalled subscriber.
-        #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 1 })
+        // The append that overflowed `slow` still reached the healthy client in full (checked above): only `slow` was dropped.
+        #expect(hub.subscriberCount(id) == 1)
 
         // The stalled stream ends with an overflow notice; its connection still answers requests.
         try await slow.send(3, .terminalResize(TerminalResizeParams(terminalID: id, cols: 90, rows: 30)))

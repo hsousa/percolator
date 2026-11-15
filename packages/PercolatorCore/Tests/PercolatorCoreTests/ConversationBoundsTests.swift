@@ -33,13 +33,16 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        // About 17.5 MB: bigger than one frame, so before windowing this agent couldn't be subscribed at all.
-        try await Self.install(Self.transcript(turns: 2500, answerLength: 7000), for: session, in: f)
+        // About 4.9 MB: past the window's byte budget (4 MiB), so the snapshot is a window and the rest comes by pages. It
+        // was 17.5 MB (past one frame); parsing that took ~1 s alone and over the 60 s limit in a loaded full run (#662),
+        // and the budget, not the frame, is what windows it.
+        let turns = 700
+        try await Self.install(Self.transcript(turns: turns, answerLength: 7000), for: session, in: f)
 
         let (snapshot, _) = try await f.agents.subscribe(agent)
         #expect(snapshot.hasMore)
         #expect(snapshot.firstIndex > 0)
-        #expect(snapshot.firstIndex + snapshot.conversation.items.count == 5000)
+        #expect(snapshot.firstIndex + snapshot.conversation.items.count == 2 * turns)
         let frame = try Envelope.response(id: 1, .conversation(snapshot)).frame()
         #expect(FrameCodec.fits(frame))
         #expect(frame.payload.count <= ConversationWindow.byteBudget + 64 * 1024)

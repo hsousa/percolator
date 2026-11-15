@@ -99,10 +99,14 @@ import PercolatorProtocol
         }
         await held.push(Self.note("after"))
         try await client.send(4, .projectAdd(ProjectAddParams(path: "/q")))
-        while true {
+        // Pushes go out on the subscription's pump, answers on the request loop: nothing orders "after" before answer 4
+        // (under load it came later and the read stopped short, #678). One pump sends in push order, so a duplicate of
+        // an earlier one would still show before "after".
+        var answeredFour = false
+        while !answeredFour || !ids.contains("after") {
             guard let envelope = try await client.next() else { Issue.record("connection ended"); return }
             if case .notification(let notification) = envelope { ids.append(notification.id) }
-            if case .response(4, _) = envelope { break }
+            if case .response(4, _) = envelope { answeredFour = true }
         }
         #expect(ids == ["before", "during", "after"])
         #expect(await held.subscribes.count == 1)

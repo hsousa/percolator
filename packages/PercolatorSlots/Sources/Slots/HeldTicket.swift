@@ -10,6 +10,7 @@ public final class HeldTicket: Sendable {
         var fd: Int32
         var ticket: Ticket
         var released = false
+        var usedAtAdmission: Int?
     }
 
     let store: SlotStore
@@ -25,6 +26,10 @@ public final class HeldTicket: Sendable {
     deinit { release() }
 
     public var ticket: Ticket { state.withLock { $0.ticket } }
+
+    /// The weight the other holders ran with when this ticket was admitted (`JobsHint`); nil until admitted. In memory
+    /// only: other readers never need it.
+    public var usedAtAdmission: Int? { state.withLock { $0.usedAtAdmission } }
 
     /// Sweeps stale tickets and decides under the pool `.lock`. On admission the ticket is rewritten with `admittedAt`
     /// (temp file + rename) and the new inode is locked before the old fd closes, so it never looks stale.
@@ -50,6 +55,7 @@ public final class HeldTicket: Sendable {
                 FileLock.close(state.fd)
                 state.fd = fd
                 state.ticket = onDisk
+                state.usedAtAdmission = Admission.used(besides: onDisk, live: live)
                 return .admitted
             }
         }

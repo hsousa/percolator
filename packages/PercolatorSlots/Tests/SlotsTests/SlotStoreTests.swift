@@ -192,6 +192,25 @@ import Testing
         #expect(try second.tryAdmit(budget: 1, now: now) == .admitted)
     }
 
+    /// `XCSLOT_JOBS` (#682): the weight the other holders ran with at the moment of admission, kept on later calls.
+    @Test func admissionRecordsTheWeightRunningAlongside() throws {
+        let now = Date()
+        let alone = try enqueue()
+        #expect(alone.usedAtAdmission == nil, "not admitted yet")
+        #expect(try alone.tryAdmit(budget: 4, now: now) == .admitted)
+        #expect(alone.usedAtAdmission == 0)
+        let heavy = try enqueue(weight: 2)
+        #expect(try heavy.tryAdmit(budget: 4, now: now) == .admitted)
+        #expect(heavy.usedAtAdmission == 1)
+        let third = try enqueue()
+        #expect(try third.tryAdmit(budget: 4, now: now) == .admitted)
+        #expect(third.usedAtAdmission == 3)
+        #expect(try alone.tryAdmit(budget: 4, now: now) == .admitted)
+        #expect(alone.usedAtAdmission == 0, "an admitted ticket keeps the value it was admitted with")
+        heavy.release()
+        #expect(heavy.usedAtAdmission == 1)
+    }
+
     @Test func snapshotOrdersPoolsAndTickets() throws {
         let custom = try enqueue("zeta"), alpha = try enqueue("alpha"), x1 = try enqueue(), x2 = try enqueue(), vm = try enqueue("vm")
         _ = try x1.tryAdmit(budget: 5, now: Date())

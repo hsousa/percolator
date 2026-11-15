@@ -109,7 +109,7 @@ run() { # run <env assignments...> <script> [args]; sets $status, log in $work/l
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORSLOTS -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORUI -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORPROTOCOL \
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCLIENT -u PERCOLATOR_TEST_MAX_RUN_BROWSERHOST -u PERCOLATOR_TEST_MAX_RUN_MAC \
     -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_TEST_MAX_RUN_IOS -u PERCOLATOR_TEST_MAX_RUN_UI_IOS -u PERCOLATOR_UI_HARNESS_BIN \
-    -u PERCOLATOR_UI_HARNESS_WAIT -u TEST_RUNNER_PERCOLATOR_UI_HARNESS -u TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD \
+    -u PERCOLATOR_UI_HARNESS_WAIT -u TEST_RUNNER_PERCOLATOR_UI_HARNESS -u TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD -u XCSLOT_JOBS \
     -u PERCOLATOR_VM_QUEUED -u SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
     TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
     PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
@@ -169,6 +169,13 @@ in_order 'label test ProjectFormatCheck' 'label test BrowserHost'; check "all pa
 run env SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8 "$test_sh" PercolatorCore
 logged '^swift-width 8$' && ! logged '^swift-width 64$'
 check "a caller's SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH wins" $?
+# #682: the ticket's XCSLOT_JOBS reaches swift test (before the caller's args, so a caller's -j wins) and the iOS build.
+run env XCSLOT_JOBS=5 "$test_sh" PercolatorClient --scratch-path s
+logged "^swift test --package-path $root/packages/PercolatorClient -j 5 --scratch-path s\$" \
+  && logged "^xcodebuild build -quiet -scheme PercolatorClient -destination generic/platform=iOS -skipPackagePluginValidation -jobs 5\$"
+check "a package lane passes the ticket's XCSLOT_JOBS to swift test and the iOS build" $?
+run env XCSLOT_JOBS=lots "$test_sh" PercolatorSlots
+logged "^swift test --package-path $root/packages/PercolatorSlots\$"; check "an unusable XCSLOT_JOBS adds no flag" $?
 
 run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorClient "$test_sh"
 check "a failing iOS build makes the run exit 1" $((status == 1 ? 0 : 1))

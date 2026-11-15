@@ -146,11 +146,54 @@ import Testing
 
     // MARK: - JobsHint
 
+    /// (cores, weight, used by the other holders at admission, expected): the run's share of what is running with it.
     @Test(arguments: [
-        (18, 1, 4, 4), (18, 2, 4, 9), (8, 1, 4, 2), (2, 1, 4, 1), (1, 1, 1, 1), (10, 5, 2, 25), (8, 1, 0, 8),
+        (18, 1, 0, 18), (18, 1, 1, 9), (18, 1, 2, 6), (18, 2, 0, 18), (18, 2, 1, 12), (18, 1, 17, 1), (18, 1, 40, 1),
+        (2, 1, 4, 1), (1, 1, 0, 1), (8, 0, 0, 8), (8, 1, -3, 8),
     ])
-    func jobsHint(_ cores: Int, _ weight: Int, _ budget: Int, _ expected: Int) {
-        #expect(JobsHint.jobs(cores: cores, weight: weight, budget: budget) == expected)
+    func jobsHint(_ cores: Int, _ weight: Int, _ used: Int, _ expected: Int) {
+        #expect(JobsHint.jobs(cores: cores, weight: weight, used: used) == expected)
+    }
+
+    // MARK: - JobsFlag
+
+    @Test(arguments: [
+        // Heavy xcodebuild actions get `-jobs N` appended (options are order-free; a fake `sh -c` xcodebuild in the CLI
+        // tests needs the script first).
+        (["/x/xcodebuild", "build", "-scheme", "A"], ["/x/xcodebuild", "build", "-scheme", "A", "-jobs", "6"]),
+        (["xcodebuild", "test", "-destination", "id=X"], ["xcodebuild", "test", "-destination", "id=X", "-jobs", "6"]),
+        (["xcodebuild", "-scheme", "A"], ["xcodebuild", "-scheme", "A", "-jobs", "6"]),
+        // The caller's own flag wins; informational and cheap runs are left alone.
+        (["xcodebuild", "build", "-jobs", "2"], ["xcodebuild", "build", "-jobs", "2"]),
+        (["xcodebuild", "-showBuildSettings"], ["xcodebuild", "-showBuildSettings"]),
+        (["xcodebuild", "clean"], ["xcodebuild", "clean"]),
+        // swift build/test: `-j N` right after the subcommand.
+        (["/usr/bin/swift", "build", "--package-path", "p"], ["/usr/bin/swift", "build", "-j", "6", "--package-path", "p"]),
+        (["swift", "test", "--filter", "X"], ["swift", "test", "-j", "6", "--filter", "X"]),
+        (["swift", "test", "-j", "3"], ["swift", "test", "-j", "3"]),
+        (["swift", "test", "-j3"], ["swift", "test", "-j3"]),
+        (["swift", "build", "--jobs", "3"], ["swift", "build", "--jobs", "3"]),
+        (["swift", "build", "--jobs=3"], ["swift", "build", "--jobs=3"]),
+        (["swift", "build", "--", "-j"], ["swift", "build", "-j", "6", "--", "-j"]),
+        (["swift", "build", "--show-bin-path"], ["swift", "build", "--show-bin-path"]),
+        (["swift", "run", "tool"], ["swift", "run", "tool"]),
+        (["swift"], ["swift"]),
+        // Other tools, `xcrun` included (documented bypass), are never touched.
+        (["sh", "-c", "swift build"], ["sh", "-c", "swift build"]),
+        (["xcrun", "xcodebuild", "build"], ["xcrun", "xcodebuild", "build"]),
+    ])
+    func jobsFlag(_ command: [String], _ expected: [String]) {
+        #expect(JobsFlag.command(command, jobs: 6) == expected)
+    }
+
+    @Test func jobsFlagWithoutAHintChangesNothing() {
+        #expect(JobsFlag.command(["xcodebuild", "build"], jobs: nil) == ["xcodebuild", "build"])
+        #expect(JobsFlag.command([], jobs: 6) == [])
+    }
+
+    @Test(arguments: [("6", 6), ("1", 1), (nil, nil), ("", nil), ("0", nil), ("-2", nil), ("six", nil), (" 6", nil)] as [(String?, Int?)])
+    func inheritedJobs(_ value: String?, _ expected: Int?) {
+        #expect(JobsFlag.inherited(value) == expected)
     }
 
     // MARK: - WaitMessage

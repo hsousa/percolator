@@ -60,11 +60,14 @@ private struct ShimFixture {
 /// `xcslot shim` and `xcslot shims …` end to end, including the generated shim scripts under `/bin/sh`.
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct ShimCLITests {
+    /// A queued run alone gets every core as its `-j`/`-jobs` (#682); a nested shim inherits it.
+    static let cores = ProcessInfo.processInfo.activeProcessorCount
+
     @Test func shimmedSwiftBuildGetsATicketAndExactArgv() async throws {
         let fixture = try await ShimFixture(box: CLISandbox())
         let (status, _) = try await fixture.runShim("swift", ["build", "--arg with space", "it's"])
         #expect(status == 0)
-        #expect(fixture.recorded("swift") == ["TICKET=xcode:1", "COUNT=1", "ARG=build", "ARG=--arg with space", "ARG=it's"])
+        #expect(fixture.recorded("swift") == ["TICKET=xcode:1", "COUNT=1", "ARG=build", "ARG=-j", "ARG=\(Self.cores)", "ARG=--arg with space", "ARG=it's"])
         #expect(fixture.box.tickets().isEmpty, "ticket released")
     }
 
@@ -83,7 +86,7 @@ struct ShimCLITests {
     @Test func xcodebuildBuildIsQueued() async throws {
         let fixture = try await ShimFixture(box: CLISandbox())
         #expect(try await fixture.runShim("xcodebuild", ["-scheme", "X", "build"]).status == 0)
-        #expect(fixture.recorded("xcodebuild") == ["TICKET=xcode:1", "COUNT=1", "ARG=-scheme", "ARG=X", "ARG=build"])
+        #expect(fixture.recorded("xcodebuild") == ["TICKET=xcode:1", "COUNT=1", "ARG=-scheme", "ARG=X", "ARG=build", "ARG=-jobs", "ARG=\(Self.cores)"])
     }
 
     @Test func shimInsideAnOuterRunPassesThroughWithoutASecondTicket() async throws {
@@ -91,7 +94,7 @@ struct ShimCLITests {
         let shim = fixture.shims.appending(path: "swift").path
         let (status, _) = try await fixture.box.run(["run", "--", shim, "build"], env: ["PATH": fixture.path([fixture.shims.path, fixture.fakes.path])])
         #expect(status == 0)
-        #expect(fixture.recorded("swift") == ["TICKET=xcode:1", "COUNT=1", "ARG=build"])
+        #expect(fixture.recorded("swift") == ["TICKET=xcode:1", "COUNT=1", "ARG=build", "ARG=-j", "ARG=\(Self.cores)"])
     }
 
     @Test func shimRunsUnqueuedInsteadOfRefusingOnLockOrder() async throws {
@@ -158,7 +161,7 @@ struct ShimCLITests {
         let path = fixture.path([fixture.shims.path, other.path, fixture.fakes.path])
         let (status, _) = try await fixture.runShim("swift", ["build"], path: path, seconds: 15)
         #expect(status == 0)
-        #expect(fixture.recorded("swift") == ["TICKET=xcode:1", "COUNT=1", "ARG=build"])
+        #expect(fixture.recorded("swift") == ["TICKET=xcode:1", "COUNT=1", "ARG=build", "ARG=-j", "ARG=\(Self.cores)"])
         // Same with xcslot gone: the script fallback skips both shims.
         try FileManager.default.removeItem(at: fixture.xcslotCopy)
         #expect(try await fixture.runShim("swift", ["test"], path: path, seconds: 15).status == 0)

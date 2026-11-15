@@ -54,8 +54,7 @@ struct CLITests {
         #expect(parts.first == "xcode:1")
         #expect(parts.dropFirst().first == "xcode")
         #expect(parts.dropFirst(2).first == "vm:xcode")
-        let expectedJobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: 2, budget: 2)
-        #expect(parts.last == "\(expectedJobs)")
+        #expect(parts.last == "\(ProcessInfo.processInfo.activeProcessorCount)", "alone: the whole machine")
     }
 
     // MARK: - Queueing
@@ -113,7 +112,7 @@ struct CLITests {
         let c = try box.launch(["run", "--"] + jobsMarker(box, "c"))
         #expect(await eventually { box.tickets().count == 3 })
         try box.store.setBudget(pool: "xcode", budget: 3)
-        let expectedJobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: 1, budget: 3)
+        let expectedJobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: 1, used: 2)
         #expect(await eventually { box.orderLines().contains("c-\(expectedJobs)") }, "admitted with both holders still running")
         #expect(await c.wait() == 0)
         #expect(a.isRunning && b.isRunning)

@@ -33,12 +33,19 @@ public enum Admission {
         let budget = max(1, budget)
         let others = live.filter { !isSame($0, own) }
         let running = holders(others)
-        let used = running.reduce(0) { $0 + $1.weight }
+        let used = usedWeight(running)
         let line = order(others.filter { $0.admittedAt == nil } + [own], priority: priority, now: now)
         let index = line.firstIndex { isSame($0, own) } ?? 0
         if index == 0, own.weight <= budget - used || used == 0 { return .admitted }
         return .waiting(position: index + 1, used: used, budget: budget, holders: running)
     }
+
+    /// The weight other admitted tickets in `live` hold (`own` excluded): what `own` runs beside (`XCSLOT_JOBS`).
+    static func used(besides own: Ticket, live: [Ticket]) -> Int {
+        usedWeight(holders(live.filter { !isSame($0, own) }))
+    }
+
+    static func usedWeight(_ running: [Ticket]) -> Int { running.reduce(0) { $0 + $1.weight } }
 
     static func isSame(_ a: Ticket, _ b: Ticket) -> Bool { a.seq == b.seq && a.pid == b.pid && a.pool == b.pool }
 }

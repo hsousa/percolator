@@ -16,12 +16,20 @@ status=0
 # whole Core runs (6000+ tests) failed ~1500 on their 60 s limit while CPU-bound fixtures held the pool (#588). Capped,
 # a test starts (and its clock runs) only once one of 64 places is free. The caller's value wins.
 export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-64}
-swift test --package-path "$dir" "$@" || status=$?
+# The ticket's share of the machine (#682): xcslot adds it to a bare `swift`/`xcodebuild` command itself, but this script
+# is the ticket's command, so it passes it on. Before the caller's args: a caller's own -j comes later and wins.
+jobs=() xcode_jobs=()
+if [[ "${XCSLOT_JOBS:-}" =~ ^[1-9][0-9]*$ ]]; then
+  jobs=(-j "$XCSLOT_JOBS")
+  xcode_jobs=(-jobs "$XCSLOT_JOBS")
+fi
+swift test --package-path "$dir" ${jobs[@]+"${jobs[@]}"} "$@" || status=$?
 if [[ $ios -eq 1 ]]; then
   scheme=$(basename -- "$dir")
   echo "== $scheme (iOS build)"
   rc=0
-  (cd "$dir" && xcodebuild build -quiet -scheme "$scheme" -destination generic/platform=iOS -skipPackagePluginValidation) || rc=$?
+  (cd "$dir" && xcodebuild build -quiet -scheme "$scheme" -destination generic/platform=iOS -skipPackagePluginValidation \
+    ${xcode_jobs[@]+"${xcode_jobs[@]}"}) || rc=$?
   if [[ $rc -ne 0 ]]; then
     echo "test-package.sh: $scheme does not build for iOS (xcodebuild exit $rc)" >&2
     [[ $status -eq 0 ]] && status=$rc

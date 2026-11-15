@@ -28,7 +28,7 @@ struct RunCommand {
         if queued || !udids.isEmpty, let ignored = options.ignoredMaxWait { Console.error(CLIParse.invalidMaxWaitWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxRun { Console.error(CLIParse.invalidMaxRunWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxIdle { Console.error(CLIParse.invalidMaxIdleWarning(ignored)) }
-        if udids.isEmpty, !queued { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
+        if udids.isEmpty, !queued { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
 
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
         let identity = WorkspaceIdentity.detect(from: Paths.currentDirectory)
@@ -64,9 +64,8 @@ struct RunCommand {
         }
         let relay = SignalRelay(waiting: held, signals: dispositions.active)
 
-        let budget: Int
         switch await waitForAdmission(held, store: store, deadline: deadline, lease: lease) {
-        case .admitted(let admittedUnder): budget = admittedUnder
+        case .admitted: break
         case .yielded:
             relay.uninstall()
             held.release()
@@ -87,7 +86,10 @@ struct RunCommand {
         let waited = ContinuousClock.now - start
         if waited >= .seconds(1) { Console.error(WaitMessage.running(after: Double(waited.components.seconds))) }
 
-        let childEnvironment = childEnvironment(ticket: held.ticket, budget: budget, lease: lease)
+        let ticket = held.ticket
+        let jobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: ticket.weight, used: held.usedAtAdmission ?? 0)
+        let childEnvironment = childEnvironment(ticket: ticket, jobs: jobs, lease: lease)
+        let command = JobsFlag.command(options.command, jobs: jobs)
         // With a controlling terminal: shell-like job control. The initial hand-off (spawned suspended so it gets the
         // terminal before running) only for an interactive run: stdin a tty and we its foreground group. Otherwise the
         // terminal moves only when the child stops on it (see `supervise`). No terminal (agents/CI): a background
@@ -105,7 +107,7 @@ struct RunCommand {
         do {
             pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
                 try ChildProcess.spawn(
-                    options.command, environment: childEnvironment, defaults: relay.signals,
+                    command, environment: childEnvironment, defaults: relay.signals,
                     mask: dispositions.inheritedMask, inherit: dispositions.openStandardFds, suspended: suspended,
                     redirect: output.redirections
                 )
@@ -132,8 +134,7 @@ struct RunCommand {
     }
 
     enum WaitOutcome {
-        /// With the budget the admission was decided under (`XCSLOT_JOBS`).
-        case admitted(budget: Int)
+        case admitted
         /// Our device lease is wanted by a waiter that holds a slot (`DeviceStore.slotHoldingWaiter`).
         case yielded
         case gaveUp
@@ -174,7 +175,7 @@ struct RunCommand {
     /// Runs the command without a ticket (nesting passthrough, lock-order refusal in shim mode, fail-open). Without a
     /// lease: `exec`. With one: spawn and supervise it (exec would close the lease's CLOEXEC fds), then release.
     private func runUnqueued(_ lease: DeviceLease?) -> Int32 {
-        guard let lease else { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
+        guard let lease else { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
         var child = environment
         child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
         let terminal = Terminal.open()
@@ -184,7 +185,7 @@ struct RunCommand {
         do {
             pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
                 try ChildProcess.spawn(
-                    options.command, environment: child, defaults: relay.signals, mask: dispositions.inheritedMask,
+                    unqueuedCommand, environment: child, defaults: relay.signals, mask: dispositions.inheritedMask,
                     inherit: dispositions.openStandardFds, suspended: suspended
                 )
             }
@@ -199,6 +200,9 @@ struct RunCommand {
         if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
         return outcome.status
     }
+
+    /// Without a ticket of its own the command takes the `XCSLOT_JOBS` it inherited (nested passthrough), if any.
+    private var unqueuedCommand: [String] { JobsFlag.command(options.command, jobs: JobsFlag.inherited(environment["XCSLOT_JOBS"])) }
 
     private var label: String { options.label ?? Self.defaultLabel(options.command) }
 
@@ -233,7 +237,7 @@ struct RunCommand {
             } catch {
                 return .failed(error)
             }
-            if result == .admitted { return .admitted(budget: budget) }
+            if result == .admitted { return .admitted }
             if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded }
             if let line = reporter.line(for: result, now: Date()) { Console.error(line) }
             if ContinuousClock.now >= deadline { return .gaveUp }
@@ -250,7 +254,7 @@ struct RunCommand {
         return runUnqueued(lease)
     }
 
-    private func childEnvironment(ticket: Ticket, budget: Int, lease: DeviceLease?) -> [String: String] {
+    private func childEnvironment(ticket: Ticket, jobs: Int, lease: DeviceLease?) -> [String: String] {
         var child = environment
         if let lease {
             child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
@@ -259,7 +263,7 @@ struct RunCommand {
         child["XCSLOT_POOL"] = ticket.pool
         let held = environment["XCSLOT_HELD"] ?? ""
         child["XCSLOT_HELD"] = held.isEmpty ? ticket.pool : "\(held):\(ticket.pool)"
-        child["XCSLOT_JOBS"] = "\(JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: ticket.weight, budget: budget))"
+        child["XCSLOT_JOBS"] = "\(jobs)"
         return child
     }
 

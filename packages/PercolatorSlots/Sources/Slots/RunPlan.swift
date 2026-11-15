@@ -352,10 +352,49 @@ public enum Nesting {
     }
 }
 
-/// `XCSLOT_JOBS`: a suggested `xcodebuild -jobs` for a job using `weight` of `budget` slots.
+/// `XCSLOT_JOBS` (#682): the run's share of the machine at admission, `cores × weight / (used + weight)` where `used` is
+/// the weight the other holders ran with. Alone = every core; beside others = its share of what runs with it. Fixed once
+/// admitted (a build can't resize), so later admissions overbook at most cores × H(budget) (budget 3: ≈ 1.8×).
 public enum JobsHint {
-    public static func jobs(cores: Int, weight: Int, budget: Int) -> Int {
-        max(1, cores * weight / max(1, budget))
+    public static func jobs(cores: Int, weight: Int, used: Int) -> Int {
+        let weight = max(1, weight)
+        return max(1, cores * weight / (max(0, used) + weight))
+    }
+}
+
+/// Puts `XCSLOT_JOBS` on the command line (#682): heavy `xcodebuild` actions (`ShimPlan`) get `-jobs N` appended,
+/// `swift build|test` get `-j N` after the subcommand. Matched by argv[0]'s base name (`xcrun …` is not, as for device
+/// leases). The caller's own flag wins.
+public enum JobsFlag {
+    public static func command(_ command: [String], jobs: Int?) -> [String] {
+        guard let jobs, let first = command.first else { return command }
+        let arguments = Array(command.dropFirst())
+        switch URL(fileURLWithPath: first).lastPathComponent {
+        case ShimTool.xcodebuild.rawValue:
+            guard ShimPlan.decide(tool: .xcodebuild, arguments: arguments) == .queue, !arguments.contains("-jobs") else { return command }
+            return command + ["-jobs", "\(jobs)"]
+        case ShimTool.swift.rawValue:
+            guard ShimPlan.decide(tool: .swift, arguments: arguments) == .queue else { return command }
+            let options = arguments.dropFirst().prefix { $0 != "--" }
+            guard !options.contains(where: isSwiftJobsFlag) else { return command }
+            return [first, arguments[0], "-j", "\(jobs)"] + arguments.dropFirst()
+        default:
+            return command
+        }
+    }
+
+    /// An inherited `XCSLOT_JOBS` (nested passthrough): a positive integer, else nil.
+    public static func inherited(_ value: String?) -> Int? {
+        guard let value, let jobs = Int(value), jobs > 0 else { return nil }
+        return jobs
+    }
+
+    /// `-j`, `-jN`, `--jobs`, `--jobs=N`.
+    static func isSwiftJobsFlag(_ argument: String) -> Bool {
+        if argument == "-j" || argument == "--jobs" || argument.hasPrefix("--jobs=") { return true }
+        guard argument.hasPrefix("-j") else { return false }
+        let rest = argument.dropFirst(2)
+        return rest.allSatisfy(\.isNumber) || rest.hasPrefix("=")
     }
 }
 

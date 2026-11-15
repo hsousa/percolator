@@ -257,9 +257,12 @@ import Testing
         _ = await rig.lanes.allocateStreamID(connection: a, udid: "B2", sessionID: params.sessionID)
         let inboxA = LaneInbox()
         let inboxB = LaneInbox()
+        // A's first frame before B starts, always: B's keyframe then reaches A too (one group, A within its window), so
+        // A may hold two. Under load this order came by itself and an exact count of one each never came true (#676).
         await rig.lanes.route(connection: a, data: rig.start(streamA), isRemote: false, topics: [], send: inboxA.send)
+        try #require(await pollUntil { !inboxA.frames.isEmpty })
         await rig.lanes.route(connection: b, data: rig.start(streamB), isRemote: false, topics: [], send: inboxB.send)
-        try #require(await pollUntil { inboxA.frames.count == 1 && inboxB.frames.count == 1 })
+        try #require(await pollUntil { !inboxB.frames.isEmpty })
         let lane = try #require(await rig.lanes.lane(for: "A1"))
         #expect(await lane.subscriberCount == 2)
 

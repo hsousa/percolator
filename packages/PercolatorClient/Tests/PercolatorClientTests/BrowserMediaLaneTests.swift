@@ -68,6 +68,9 @@ import Testing
         lane.enqueue(config)
         lane.enqueue(frame(0, key: true))
         lane.enqueue(frame(2))
+        // Frame 0's decode runs on its own task: the drop retires an undecoded frame 0, and the two decodes never came
+        // (the lane hung to its time limit under load, #679).
+        await sink.waitFor(decodes: 1)
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(1))
         await sent.waitFor { $0.contains(.keyframeRequest) }

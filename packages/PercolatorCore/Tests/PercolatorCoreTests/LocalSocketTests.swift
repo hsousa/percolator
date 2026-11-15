@@ -152,11 +152,29 @@ import PercolatorProtocol
         #expect(try await frames.next() == nil)
     }
 
+    /// Whether `fd` reads EOF: its peer socket is gone (EAGAIN while any copy of the peer is open). Peeks, so the
+    /// transport's reads see the same bytes; only for a transport not started.
+    static func peerIsGone(_ fd: Int32) -> Bool {
+        var byte: UInt8 = 0
+        return recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
+    }
+
+    /// `close(client)` doesn't end the peer while another copy of it is open, and CLOEXEC can't prevent one: a parallel
+    /// test's `posix_spawn` copies the whole descriptor table into its child, and only the exec closes the copies (#695:
+    /// with spawns running beside it, ~1% of sends right after the close still succeeded). The straggler copy stands in
+    /// for that child; the send waits for the kernel to report the peer gone.
     @Test func aSendToAClosedPeerFails() async throws {
-        let (transport, client) = try Self.pair()
+        let (server, client) = try Self.socketPair()
+        let transport = SocketTransport(fd: server)
+        defer { transport.cancel() }
+        let straggler = fcntl(client, F_DUPFD_CLOEXEC, 0)
+        try #require(straggler >= 0)
         close(client)
-        await #expect(throws: (any Error).self) { try await transport.send(Self.ping) }
-        transport.cancel()
+        #expect(!Self.peerIsGone(server))
+        try await transport.send(Self.ping)
+        close(straggler)
+        #expect(await waitFor { Self.peerIsGone(server) })
+        await #expect(throws: POSIXError(.EPIPE)) { try await transport.send(Self.ping) }
     }
 
     /// A child spawned by a concurrent test must not keep the closed peer open (#692): both ends of the pair are CLOEXEC.

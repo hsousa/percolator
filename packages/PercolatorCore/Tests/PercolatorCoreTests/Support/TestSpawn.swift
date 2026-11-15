@@ -5,6 +5,8 @@ import Foundation
 /// a child that inherits the process's descriptors keeps a peer a concurrent test just closed open: a socketpair or
 /// stdin pipe end held by a `sleep 30` makes that test's expected EPIPE never come. `POSIX_SPAWN_CLOEXEC_DEFAULT` gives
 /// the child its stdio (`/dev/null`) and the descriptors named in `inheriting` only, as every production spawn path does.
+/// Not instantly: any `posix_spawn` copies the whole descriptor table, CLOEXEC ones too, and the exec closes them, so a
+/// peer closed meanwhile lives that long: a test asserting on a closed peer waits for the kernel to report it gone (#695).
 enum TestSpawn {
     /// Spawns `arguments[0]` with `arguments` as its argv, in the test's process group; the caller reaps it (`reapChild`).
     static func spawn(_ arguments: [String], inheriting: [Int32] = []) throws -> pid_t {

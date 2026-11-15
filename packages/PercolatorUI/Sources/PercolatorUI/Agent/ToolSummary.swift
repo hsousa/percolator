@@ -18,6 +18,9 @@ public struct ToolSummary: Equatable, Sendable {
 
     public static let smallEditLineLimit = 15
 
+    /// A tool call that runs a subagent: its row is a `SubagentBlock`, and the live row waits on it (#579).
+    static func isSubagent(_ name: String) -> Bool { name == "Task" || name == "Agent" }
+
     public init(_ tool: ToolRow) {
         let input = tool.input
         let result = tool.result

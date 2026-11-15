@@ -123,7 +123,7 @@ struct TranscriptRowView: View {
         case .text(let id, let text, let streaming, _, _): MarkdownBlock(text: text, isStreaming: streaming, fileRow: id)
         case .thinking(let id, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming, id: id)
         case .tool(let tool):
-            if tool.name == "Task" || tool.name == "Agent" {
+            if ToolSummary.isSubagent(tool.name) {
                 SubagentBlock(tool: tool)
             } else if let entries = AnsweredQuestions.entries(for: tool) {
                 AnsweredQuestionsBlock(tool: tool, entries: entries)
@@ -137,6 +137,7 @@ struct TranscriptRowView: View {
             RawJSONTile(value: value, caption: "Unrecognized output")
         case .agentNotice(_, let notice): AgentNoticeRow(notice: notice)
         case .queued(let prompt, let paused): QueuedPromptView(prompt: prompt, paused: paused, rowID: row.id)
+        case .activity(let activity): TurnActivityRow(activity: activity)
         }
     }
 }

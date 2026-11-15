@@ -109,6 +109,8 @@ enum RowHeightEstimator {
             // Callout text beside a glyph, estimated with body line metrics: a slight overestimate on purpose (the cell
             // measures itself; too tall settles without a jump back up).
             return rowInsets + plainText(notice.text, width: contentWidth - agentNoticeGlyphWidth)
+        case .activity:
+            return rowInsets + TurnActivityMetrics.contentHeight
         }
     }
 

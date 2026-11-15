@@ -33,8 +33,10 @@ import Testing
 
         mutating func publish() { journal.commit() }
 
-        func reference(markingForkPoints: Bool = true) -> [TranscriptRow] {
-            TranscriptBuilder.rows(from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints)
+        func reference(markingForkPoints: Bool = true, showingActivity: Bool = false) -> [TranscriptRow] {
+            TranscriptBuilder.rows(
+                from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints, showingActivity: showingActivity
+            )
         }
 
         func build(_ transcript: IncrementalTranscript) -> TranscriptRows {
@@ -70,7 +72,7 @@ import Testing
     static func check(_ driver: Driver, _ transcript: IncrementalTranscript, previous: inout TranscriptRows?, _ comment: Comment? = nil,
                       sourceLocation: SourceLocation = #_sourceLocation) {
         let rows = driver.build(transcript)
-        let reference = driver.reference(markingForkPoints: transcript.markingForkPoints)
+        let reference = driver.reference(markingForkPoints: transcript.markingForkPoints, showingActivity: transcript.showingActivity)
         #expect(Array(rows) == reference, comment, sourceLocation: sourceLocation)
         if let previous, let changes = rows.changes {
             #expect(changes.previous == previous.generation || rows.generation == previous.generation, comment, sourceLocation: sourceLocation)
@@ -98,7 +100,7 @@ import Testing
 
     @Test func aScriptedConversationMatchesTheFullBuildAtEveryStep() {
         var driver = Driver()
-        let transcript = IncrementalTranscript()
+        let transcript = IncrementalTranscript(showingActivity: true)
         var previous: TranscriptRows?
         func step(_ events: AgentEvent..., activity: AgentActivity? = nil) {
             for event in events { driver.apply(event) }
@@ -113,6 +115,9 @@ import Testing
         step(Self.delta("m1", 0, "lo"))
         step(Self.block("m1", 1, Self.tool("t1")))
         step(.toolActivity(ToolActivity(toolUseID: "t1", elapsedSeconds: 4)))
+        // The activity row (#579) goes while the turn waits on the person and comes back, with no item changing.
+        step(activity: AgentActivity(isTurnActive: true, isWaiting: true))
+        step(activity: AgentActivity(isTurnActive: true, turnStartedAt: driver.now))
         step(Self.result("t1"))
         step(Self.final("m1", [.text("Hello"), Self.tool("t1"), .text("done")]))
         // A subagent: its messages nest under the Task call and stream there.
@@ -225,7 +230,7 @@ import Testing
         for seed in 1 ... 40 {
             var random = SeededRandom(seed: UInt64(seed))
             var driver = Driver()
-            let transcript = IncrementalTranscript(markingForkPoints: seed.isMultiple(of: 5) == false)
+            let transcript = IncrementalTranscript(markingForkPoints: seed.isMultiple(of: 5) == false, showingActivity: seed.isMultiple(of: 3) == false)
             var previous: TranscriptRows?
             var messages: [(id: String, parent: String?, blocks: Int)] = []
             var tools: [String] = []

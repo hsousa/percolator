@@ -21,9 +21,13 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     /// A prompt waiting for the running turn to end (`Conversation.queue`), after every other row but `agentExit`;
     /// `paused` is the queue's hold. Never a `.prompt`: it isn't sent yet, so the transcript doesn't follow it.
     case queued(QueuedPrompt, paused: Bool)
+    /// The live line while the agent works (#579): after the running turn's rows, before queued prompts; top level
+    /// only, gone while the turn waits on the person. One fixed height (`TurnActivityMetrics`).
+    case activity(TurnActivity)
 
     public var id: String {
         switch self {
+        case .activity: TurnActivity.rowID
         case .prompt(let message): message.id
         case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _),
              .agentNotice(let id, _): id

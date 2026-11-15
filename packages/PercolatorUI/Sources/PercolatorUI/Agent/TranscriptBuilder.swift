@@ -11,9 +11,11 @@ public enum TranscriptBuilder {
     /// the daemon clears the limit when the next turn starts), never an older one.
     /// `markingForkPoints` marks each finished turn's last reply (`markingForkPoints(_:isTurnActive:)`); the agent surface
     /// passes true.
+    /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
+    /// the agent surface passes true.
     public static func rows(
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
-        markingForkPoints: Bool = false
+        markingForkPoints: Bool = false, showingActivity: Bool = false
     ) -> [TranscriptRow] {
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
@@ -36,13 +38,21 @@ public enum TranscriptBuilder {
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
         if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
-        rows.append(contentsOf: tail(of: conversation, activity: activity))
+        rows.append(contentsOf: tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity))
         return rows
     }
 
-    /// The rows after the conversation's own: queued prompts, then the daemon's exit row.
-    static func tail(of conversation: Conversation, activity: AgentActivity) -> [TranscriptRow] {
+    /// The rows after the conversation's own (`body`): the live activity row when `showingActivity` (#579), queued
+    /// prompts, then the daemon's exit row. Reads only `body`'s last turn, so a streamed chunk costs a turn, not the
+    /// transcript.
+    static func tail(
+        of conversation: Conversation, activity: AgentActivity, after body: some RandomAccessCollection<TranscriptRow>,
+        showingActivity: Bool
+    ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
+        if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body) {
+            rows.append(.activity(TurnActivity(status: TurnActivityRules.status(for: body), startedAt: activity.turnStartedAt)))
+        }
         if let queue = conversation.queue {
             rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
         }

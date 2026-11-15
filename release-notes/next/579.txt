@@ -1,0 +1,1 @@
+NEW: Added a live activity line at the end of the transcript while a turn runs. (#579)

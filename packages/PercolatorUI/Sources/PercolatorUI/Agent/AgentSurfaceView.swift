@@ -59,7 +59,7 @@ public struct AgentSurfaceView: View {
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
     @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
-    @State private var transcript = IncrementalTranscript()
+    @State private var transcript = IncrementalTranscript(showingActivity: true)
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to

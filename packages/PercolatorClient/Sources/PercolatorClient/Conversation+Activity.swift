@@ -18,11 +18,21 @@ public struct AgentActivity: Equatable, Sendable {
     /// from it (badges, notifications) is computed when built or synced, so it can lag the reset until the next snapshot.
     public var limit: AgentLimit?
 
-    public init(isTurnActive: Bool = false, lastExit: AgentExit? = nil, mode: AgentMode = .rendered, limit: AgentLimit? = nil) {
+    /// The active turn is blocked on the person (an approval or a question), so the agent isn't working.
+    public var isWaiting: Bool
+    /// When the turn in flight began, by the daemon's clock; nil between turns and from a daemon that doesn't say.
+    public var turnStartedAt: Date?
+
+    public init(
+        isTurnActive: Bool = false, lastExit: AgentExit? = nil, mode: AgentMode = .rendered, limit: AgentLimit? = nil,
+        isWaiting: Bool = false, turnStartedAt: Date? = nil
+    ) {
         self.isTurnActive = isTurnActive
         self.lastExit = lastExit
         self.mode = mode
         self.limit = limit
+        self.isWaiting = isWaiting
+        self.turnStartedAt = turnStartedAt
     }
 
     /// The activity of `agent` in `session` (one agent per session in v1, so the session's status is the agent's).
@@ -31,7 +41,10 @@ public struct AgentActivity: Equatable, Sendable {
             self.init()
             return
         }
-        self.init(isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit, mode: agent.mode, limit: agent.limit)
+        self.init(
+            isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit, mode: agent.mode,
+            limit: agent.limit, isWaiting: session.status == .waiting, turnStartedAt: agent.turnStartedAt
+        )
     }
 }
 

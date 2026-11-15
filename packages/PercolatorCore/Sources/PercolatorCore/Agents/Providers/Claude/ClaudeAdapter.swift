@@ -18,6 +18,9 @@ struct ClaudeAdapter {
         "dev_intent", "ui_invalidate",
         // Git state (rebase, merge, …) is already live via `Session.git`.
         "vcs_state_changed",
+        // Claude Code retrying a failed API call; only the final failure (a `result` error) matters, as with Codex's
+        // `willRetry` errors.
+        "api_retry",
         // A slash command's output, which Claude Code shows locally; it isn't part of the conversation.
         "local_command",
     ]

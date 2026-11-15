@@ -454,6 +454,8 @@ import PercolatorProtocol
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"ui_invalidate","event":"ui.render"}"#.utf8)).isEmpty)
         // #657: git state is live via `Session.git`; the line adds nothing to the conversation.
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"vcs_state_changed","kind":"rebase","cwd":"/w","session_id":"s"}"#.utf8)).isEmpty)
+        // #674: Claude Code retrying an API call; the final failure arrives as a `result` error.
+        #expect(adapter.decode(Data(#"{"type":"system","subtype":"api_retry","attempt":6,"error":"unknown","error_status":null,"max_retries":10,"retry_delay_ms":19545,"session_id":"s"}"#.utf8)).isEmpty)
     }
 
     func signals(_ outputs: [ProviderOutput]) -> [TaskSignal] {

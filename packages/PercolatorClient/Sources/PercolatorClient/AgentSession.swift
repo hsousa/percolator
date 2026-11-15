@@ -63,6 +63,12 @@ public final class AgentSession {
     public private(set) var hasMore = false
     /// A `loadOlder()` is in flight.
     public private(set) var isLoadingOlder = false
+    /// Bumped with every publish of `conversation`; `conversationChanges(since:)` says what each one changed (#628).
+    public var conversationRevision: Int { journal.revision }
+
+    /// What changed in `conversation`'s items since revision `since`; nil when that isn't known (too old, or a snapshot,
+    /// a clear or an older page came in between): rebuild from the whole conversation.
+    public func conversationChanges(since revision: Int) -> ConversationChanges? { journal.changes(since: revision) }
 
     @ObservationIgnored private let provider: @MainActor () -> (any AgentConversationSource)?
     @ObservationIgnored private let flushInterval: Duration
@@ -73,6 +79,7 @@ public final class AgentSession {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
     @ObservationIgnored private var working = Conversation()
+    @ObservationIgnored private var journal = ConversationJournal()
     /// The agent's session topic, held from the first subscribe until `stop` (#226).
     @ObservationIgnored private let hold: TopicHold
 
@@ -224,6 +231,7 @@ public final class AgentSession {
             guard working.baseIndex == before, page.firstIndex + page.items.count == before,
                 working.prepend(page.items, toolResults: page.toolResults)
             else { return false }
+            journal.noteReset()
             hasMore = page.hasMore
             failure = nil
             publish()
@@ -281,11 +289,16 @@ public final class AgentSession {
                     let (snapshot, events) = try await source.follow(agent: agentID)
                     attempt = 0
                     working = snapshot.conversation
+                    journal.noteReset()
                     hasMore = snapshot.hasMore
                     publish()
                     phase = .live
                     for await event in events {
+                        let itemCount = working.items.count
+                        // Only the events that end a turn clear every tool's activity; nothing to copy otherwise.
+                        let activity = Self.clearsActivity(event.event) ? Array(working.toolActivity.keys) : []
                         working.apply(event.event)
+                        journal.note(event.event, itemCount: itemCount, activity: activity, in: working)
                         if case .conversationCleared = event.event {
                             hasMore = false
                             endedByDaemon = true
@@ -323,6 +336,13 @@ public final class AgentSession {
         }
     }
 
+    private static func clearsActivity(_ event: AgentEvent) -> Bool {
+        switch event {
+        case .turnCompleted, .processExited: true
+        default: false
+        }
+    }
+
     private func schedulePublish(after event: AgentEvent) {
         guard case .blockDelta = event else {
             publish()
@@ -341,6 +361,7 @@ public final class AgentSession {
         defer { Perf.client.endInterval(Perf.Name.agentPublish, signpost) }
         flushTask?.cancel()
         flushTask = nil
+        journal.commit()
         conversation = working
         if let commands = working.info?.slashCommands, !commands.isEmpty, commands != slashCommands { slashCommands = commands }
         if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in working.tasks.contains { $0.key == key && $0.isRunning } } }

@@ -1,0 +1,9 @@
+# Incremental transcript (#628)
+
+- Hosts keep one `IncrementalTranscript` per surface (`@State`: `AgentSurfaceView`, `TaskDetailView` reads `subagentRows` from its own), never `TranscriptBuilder.rows` per publish (reference only: tests, non-session hosts).
+- `IncrementalTranscript` (PercolatorUI) keeps `TranscriptBuilder.rows` up to date from `AgentSession.conversationChanges(since:)` (Client `ConversationJournal`). Equality with the full build is pinned by `IncrementalTranscriptTests` (scripted + 40 random seeds).
+- A new row rule goes in `TranscriptBuilder` (`build`/`tail`/`limitTurn`/`streamingOffset`); anything new a row reads from the conversation needs `ConversationJournal.note` to name its item or tool, else the row goes stale.
+- Falls back to a full build on: unknown changes (gap > 64 revisions, snapshot, clear, prepend), another session, a duplicate tool id, a nested item before its tool call (then `TranscriptBuilder` output until a reset).
+- A rebuilt entry replaces its rows one for one only when the count and every id match; otherwise it and all later entries are laid out again from its start (`stablePrefix`). Fork marks are re-marked per turn (prompt-delimited) via sorted position lists, never by a full scan.
+- Output = `TranscriptRows` (64-row chunks; a write copies one chunk; a public subscript write drops the hint) + `changes` (`previous` generation, `stablePrefix`, `changed`). The table (`TranscriptItemDiff.following`, `TranscriptItemStore.apply`) uses it only when `changes.previous` is the generation it applied last and Load earlier didn't toggle; a row whose id changed in place, a tail that reorders or repeats an id, or no stable prefix falls back to `between`.
+- Cost per streamed chunk pinned by `aStreamedChunk…` tests (200 vs 2,000 rows); timings `TranscriptStreamingBenchmark` (PERCOLATOR_BENCHMARK=1): 233 rows 1.17 -> 0.095 ms, 2,333 rows 9.53 -> 0.154 ms per publish.

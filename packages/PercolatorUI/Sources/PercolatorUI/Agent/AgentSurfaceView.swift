@@ -58,6 +58,8 @@ public struct AgentSurfaceView: View {
     @State private var composerInsertion: ComposerInsertion?
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
     @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
+    /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
+    @State private var transcript = IncrementalTranscript()
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
@@ -157,7 +159,7 @@ public struct AgentSurfaceView: View {
                 AgentEmptyState()
             } else {
                 TranscriptView(
-                    rows: TranscriptBuilder.rows(from: conversation, activity: activity, markingForkPoints: true),
+                    rows: transcript.rows(for: session, activity: activity),
                     isTurnActive: activity.isTurnActive,
                     retry: AgentSurfaceRules.canRetry(mode: activity.mode, block: providerBlock) ? retry(for: conversation) : nil,
                     hasMore: session.hasMore,

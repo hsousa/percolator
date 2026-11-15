@@ -17,38 +17,46 @@ public enum TranscriptBuilder {
     ) -> [TranscriptRow] {
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
-        var toolIDs = Set<String>()
-        for case let .assistant(message) in conversation.items {
-            for case let .toolUse(use) in message.blocks { toolIDs.insert(use.id) }
-        }
-        var children: [String: [(offset: Int, item: ConversationItem)]] = [:]
-        var top: [(offset: Int, item: ConversationItem)] = []
-        for (offset, item) in conversation.items.enumerated() {
+        let items = conversation.items
+        let toolIDs = Set(items.flatMap(toolIDs(in:)))
+        var children: [String: [Int]] = [:]
+        var top: [Int] = []
+        for (offset, item) in items.enumerated() {
             if let parent = parentToolUseID(of: item), toolIDs.contains(parent) {
-                children[parent, default: []].append((offset, item))
+                children[parent, default: []].append(offset)
             } else {
-                top.append((offset, item))
+                top.append(offset)
             }
         }
-        let last = conversation.lastRecognizedItem
-        var streamingOffset: Int?
-        if activity.isTurnActive, let last, case .assistant = last.item { streamingOffset = last.offset }
-        let limitTurn = Self.limitTurn(in: top, activity: activity, now: now)
         let context = Context(
-            results: conversation.toolResults, activity: conversation.toolActivity, children: children, streamingOffset: streamingOffset,
-            base: conversation.baseIndex, limitTurn: limitTurn
+            items: items, results: conversation.toolResults, activity: conversation.toolActivity, children: children,
+            streamingOffset: streamingOffset(in: conversation, activity: activity), base: conversation.baseIndex,
+            limitTurn: limitTurn(top: top.reversed(), items: items, activity: activity, now: now)
         )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
         if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
+        rows.append(contentsOf: tail(of: conversation, activity: activity))
+        return rows
+    }
+
+    /// The rows after the conversation's own: queued prompts, then the daemon's exit row.
+    static func tail(of conversation: Conversation, activity: AgentActivity) -> [TranscriptRow] {
+        var rows: [TranscriptRow] = []
         if let queue = conversation.queue {
             rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
         }
         if !activity.isTurnActive, let exit = activity.lastExit {
             // A crash already ends the transcript with its process exit row; don't show it twice.
-            if let last, case .processExit = last.item {} else { rows.append(.agentExit(exit)) }
+            if let last = conversation.lastRecognizedItem, case .processExit = last.item {} else { rows.append(.agentExit(exit)) }
         }
         return rows
+    }
+
+    /// The item whose last block streams: the newest recognized one, while a turn runs and it is a reply.
+    static func streamingOffset(in conversation: Conversation, activity: AgentActivity) -> Int? {
+        guard activity.isTurnActive, let last = conversation.lastRecognizedItem, case .assistant = last.item else { return nil }
+        return last.offset
     }
 
     /// Each finished turn's last finalized reply row made `forkable` (#147): the last `.text` with a `sentAt` before each
@@ -77,20 +85,32 @@ public enum TranscriptBuilder {
 
     /// The rows nested under a subagent's tool call (its own transcript); empty when the call isn't in the conversation.
     public static func subagentRows(from conversation: Conversation, toolUseID: String) -> [TranscriptRow] {
-        func find(in rows: [TranscriptRow]) -> [TranscriptRow]? {
-            for case let .tool(tool) in rows {
-                if tool.id == toolUseID { return tool.children }
-                if let found = find(in: tool.children) { return found }
-            }
-            return nil
-        }
-        return find(in: rows(from: conversation)) ?? []
+        children(of: toolUseID, in: rows(from: conversation)) ?? []
     }
 
-    private struct Context {
+    /// The rows nested under tool call `toolUseID`, searched through `rows` and their nested rows; nil when absent.
+    static func children(of toolUseID: String, in rows: [TranscriptRow]) -> [TranscriptRow]? {
+        for case let .tool(tool) in rows {
+            if tool.id == toolUseID { return tool.children }
+            if let found = children(of: toolUseID, in: tool.children) { return found }
+        }
+        return nil
+    }
+
+    /// The tool calls `item` makes, in block order.
+    static func toolIDs(in item: ConversationItem) -> [String] {
+        guard case .assistant(let message) = item else { return [] }
+        var ids: [String] = []
+        for case let .toolUse(use) in message.blocks { ids.append(use.id) }
+        return ids
+    }
+
+    struct Context {
+        let items: [ConversationItem]
         let results: [String: ToolResult]
         let activity: [String: ToolActivity]
-        let children: [String: [(offset: Int, item: ConversationItem)]]
+        /// Offsets of the items nested under each tool call, in order.
+        let children: [String: [Int]]
         let streamingOffset: Int?
         let base: Int
         let limitTurn: (offset: Int, limit: AgentLimit)?
@@ -99,19 +119,23 @@ public enum TranscriptBuilder {
     /// The turn result the usage limit labels: the latest turn's own error result (after the latest top-level prompt),
     /// so a successful turn (overage) or a previous turn's ordinary error keeps its footer. It relies on the daemon
     /// clearing an expired limit (and `isActive(at:)` for one not cleared yet); nothing here ages it.
-    private static func limitTurn(
-        in top: [(offset: Int, item: ConversationItem)], activity: AgentActivity, now: Date
+    /// `top` = the top-level item offsets, newest first.
+    static func limitTurn(
+        top: some Sequence<Int>, items: [ConversationItem], activity: AgentActivity, now: Date
     ) -> (offset: Int, limit: AgentLimit)? {
         guard !activity.isTurnActive, let limit = activity.limit, limit.isActive(at: now) else { return nil }
-        let lastPrompt = top.last { if case .user(let message) = $0.item { message.parentToolUseID == nil } else { false } }?.offset
-        guard let last = top.last(where: { if case .turnResult = $0.item { true } else { false } }),
-              case .turnResult(let result) = last.item, result.isError,
-              lastPrompt.map({ last.offset > $0 }) ?? true
+        guard let last = top.first(where: { if case .turnResult = items[$0] { true } else { false } }),
+              case .turnResult(let result) = items[last], result.isError
         else { return nil }
-        return (last.offset, limit)
+        // Only the latest turn's own result: no top-level prompt after it.
+        for offset in top {
+            if offset <= last { break }
+            if case .user(let message) = items[offset], message.parentToolUseID == nil { return nil }
+        }
+        return (last, limit)
     }
 
-    private static func parentToolUseID(of item: ConversationItem) -> String? {
+    static func parentToolUseID(of item: ConversationItem) -> String? {
         switch item {
         case .user(let message): message.parentToolUseID
         case .assistant(let message): message.parentToolUseID
@@ -120,12 +144,10 @@ public enum TranscriptBuilder {
     }
 
     /// `visited` holds the tool calls already expanded, so a tool id nested under itself (malformed output) can't recurse.
-    private static func build(
-        _ items: [(offset: Int, item: ConversationItem)], _ context: Context, visited: inout Set<String>
-    ) -> [TranscriptRow] {
+    static func build(_ offsets: some Sequence<Int>, _ context: Context, visited: inout Set<String>) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
-        for (offset, item) in items {
-            switch item {
+        for offset in offsets {
+            switch context.items[offset] {
             case .user(let message):
                 rows.append(.prompt(message))
             case .assistant(let message):

@@ -199,4 +199,51 @@ import Testing
         let limited = TranscriptItem.row(.turn(id: "u", result, limit: AgentLimit(kind: .session, resetsAt: nil)))
         #expect(plain.contentVersion != limited.contentVersion)
     }
+
+    // MARK: Following a change hint (#628)
+
+    private func hinted(_ ids: [String], stablePrefix: Int, changed: IndexSet = []) -> TranscriptRows {
+        var rows = TranscriptRows(ids.map { TranscriptRow.text(id: $0, text: "x", isStreaming: false) })
+        rows.generation = 2
+        rows.changes = TranscriptRowChanges(previous: 1, stablePrefix: stablePrefix, changed: changed)
+        return rows
+    }
+
+    private func following(_ old: [TranscriptItem], _ rows: TranscriptRows, leading: Int = 0) -> TranscriptItemPatch? {
+        let index = Dictionary(old.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return TranscriptItemDiff.following(old, rows: rows, leading: leading) { index[$0] }
+    }
+
+    @Test func aHintComparesOnlyTheTailAndTheFlaggedRows() throws {
+        let old = list(["a", "b", "c"])
+        var rows = hinted(["a", "b", "c", "d"], stablePrefix: 2, changed: [0])
+        rows[0] = .text(id: "a", text: "changed", isStreaming: false)
+        // A write drops the hint (`TranscriptRows`); put it back as a builder would after its own writes.
+        rows.generation = 2
+        rows.changes = TranscriptRowChanges(previous: 1, stablePrefix: 2, changed: [0])
+        let patch = try #require(following(old, rows))
+        #expect(patch.diff == TranscriptItemDiff(inserted: [3], reloaded: [0]))
+        #expect(patch.compared == 4)
+        #expect(patch.applied(to: old) == TranscriptItem.items(rows: rows, showsLoadEarlier: false))
+        // Load earlier first: every index one further.
+        let withLoad = [TranscriptItem.loadEarlier] + old
+        let shifted = try #require(following(withLoad, rows, leading: 1))
+        #expect(shifted.diff == TranscriptItemDiff(inserted: [4], reloaded: [1]))
+    }
+
+    @Test func aHintThatDoesNotHoldUpIsRefused() {
+        let old = list(["a", "b", "c"])
+        // A flagged row whose id changed in place: a remove + insert, not a reload.
+        #expect(following(old, hinted(["a", "x", "c"], stablePrefix: 3, changed: [1])) == nil)
+        // No hint, or nothing stable (an empty transcript's first rows are a full replace for `between`).
+        var plain = TranscriptRows(["a"].map { TranscriptRow.text(id: $0, text: "x", isStreaming: false) })
+        #expect(following(old, plain) == nil)
+        plain = hinted(["z"], stablePrefix: 0)
+        #expect(following(old, plain) == nil)
+        // A tail that reorders, or repeats an id the prefix holds.
+        #expect(following(old, hinted(["a", "c", "b"], stablePrefix: 1)) == nil)
+        #expect(following(old, hinted(["a", "b", "a"], stablePrefix: 2)) == nil)
+        // A prefix longer than the old list.
+        #expect(following(old, hinted(["a", "b", "c", "d", "e"], stablePrefix: 4)) == nil)
+    }
 }

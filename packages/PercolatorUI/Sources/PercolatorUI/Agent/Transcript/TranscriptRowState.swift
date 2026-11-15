@@ -61,9 +61,9 @@ public final class TranscriptRowState {
     }
 
     /// The ids of `rows` and of the rows nested in their subagents.
-    public static func ids(in rows: [TranscriptRow]) -> Set<String> {
+    public static func ids(in rows: some Sequence<TranscriptRow>) -> Set<String> {
         var result: Set<String> = []
-        func visit(_ rows: [TranscriptRow]) {
+        func visit(_ rows: some Sequence<TranscriptRow>) {
             for row in rows {
                 result.insert(row.id)
                 if case .tool(let tool) = row { visit(tool.children) }

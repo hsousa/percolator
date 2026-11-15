@@ -9,6 +9,8 @@ struct TaskDetailView: View {
     let model: TasksModel
     /// Bumped by Retry: a finished task's output is read once, so a failed read restarts the poll only on request.
     @State private var retries = 0
+    /// The conversation's rows, kept up to date per publish; the subagent's are read from them (#628).
+    @State private var transcript = IncrementalTranscript(markingForkPoints: false)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -55,13 +57,18 @@ struct TaskDetailView: View {
         .padding(.vertical, Spacing.m)
         if let toolUseID = task.toolUseID {
             TranscriptView(
-                rows: TranscriptBuilder.subagentRows(from: session.conversation, toolUseID: toolUseID),
+                rows: subagentRows(toolUseID),
                 isTurnActive: task.isRunning, retry: nil, hasMore: session.hasMore, isLoadingOlder: session.isLoadingOlder,
                 loadOlder: { [session] in await session.loadOlder() }, followRequest: 0
             )
         } else {
             ContentUnavailableView { Text("No transcript", bundle: .module) }
         }
+    }
+
+    private func subagentRows(_ toolUseID: String) -> [TranscriptRow] {
+        _ = transcript.rows(for: session, activity: AgentActivity())
+        return transcript.subagentRows(toolUseID: toolUseID)
     }
 
     @ViewBuilder private var commandBody: some View {

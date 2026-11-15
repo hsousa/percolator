@@ -28,7 +28,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         return hasher.finalize()
     }
 
-    static func items(rows: [TranscriptRow], showsLoadEarlier: Bool) -> [TranscriptItem] {
+    static func items(rows: some Collection<TranscriptRow>, showsLoadEarlier: Bool) -> [TranscriptItem] {
         var items: [TranscriptItem] = []
         items.reserveCapacity(rows.count + 2)
         if showsLoadEarlier { items.append(.loadEarlier) }

@@ -21,7 +21,7 @@ enum MarkdownPrewarm {
     }
 
     /// How many finished replies `rows` holds (no copies).
-    static func finishedCount(_ rows: [TranscriptRow]) -> Int {
+    static func finishedCount(_ rows: some Collection<TranscriptRow>) -> Int {
         rows.count { if case .text(_, _, false, _, _) = $0 { true } else { false } }
     }
 

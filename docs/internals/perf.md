@@ -24,7 +24,7 @@ Subsystem `dev.percolator.perf`, `Perf` in PercolatorProtocol (names pinned by `
 | client | `agent.publish` | interval | `AgentSession.publish` | |
 | client | `scene.persist` | interval | `WindowStateWriter.perform` (encode + file write on its serial queue, debounced 500 ms; `flushNow` at quit runs it on main, #631) | |
 | client | `session.switch` | interval | `SessionSwitchProbe`: begun by `SceneModel.selectedSessionID` set to another session; ended when the CA transaction of the first update with rows of a `TranscriptTableCoordinator` made since that begin (generation token) commits (`SessionSwitchWatch.endAfterCommit`). Dropped unended (never measured) past `maxDuration` 5 s (terminal tab, empty state: the transcript only comes with a later click/prompt) or on a newer begin. App-wide: another window's new transcript can end it. Mac only. | |
-| transcript | `transcript.rows` | interval | `TranscriptBuilder.rows` | |
+| transcript | `transcript.rows` | interval | `TranscriptBuilder.rows`, `IncrementalTranscript.rows` (one per publish) | |
 | transcript | `transcript.update` | interval | `TranscriptTableCoordinator.update` | |
 | transcript | `transcript.measure` | interval | one row's `fittingHeight` in `measure` | |
 | daemon | `request` | interval | `DaemonServer` per general request: read → response sent, incl. the in-flight cap wait and the person-only gate (an approval wait shows as minutes); not hello/sub/terminal/stream requests | method |

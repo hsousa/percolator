@@ -83,7 +83,7 @@ import Testing
 
     static func input(_ rows: [TranscriptRow]) -> TranscriptTableCoordinator.Input {
         TranscriptTableCoordinator.Input(
-            rows: rows, isTurnActive: false, retry: nil, showsLoadEarlier: false, isLoadingOlder: false, loadOlder: nil,
+            rows: TranscriptRows(rows), isTurnActive: false, retry: nil, showsLoadEarlier: false, isLoadingOlder: false, loadOlder: nil,
             followRequest: 0, jumpRequest: 0, openTask: nil, taskKeys: [:], messageActionContext: MessageActionContext(),
             providerInfo: nil, linkPreviewer: nil, transcriptAttachments: nil, transcriptFiles: nil
         )

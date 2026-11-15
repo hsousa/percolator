@@ -11,7 +11,7 @@ import SwiftUI
 /// highlighting, an expansion) reports its new natural height through `onGeometryChange` and is re-measured on the next
 /// run-loop turn.
 struct TranscriptTable: NSViewRepresentable {
-    let rows: [TranscriptRow]
+    let rows: TranscriptRows
     let isTurnActive: Bool
     let retry: (() -> Void)?
     let showsLoadEarlier: Bool
@@ -61,7 +61,7 @@ struct TranscriptTable: NSViewRepresentable {
 @MainActor
 final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     struct Input {
-        var rows: [TranscriptRow]
+        var rows: TranscriptRows
         var isTurnActive: Bool
         var retry: (() -> Void)?
         var showsLoadEarlier: Bool
@@ -90,10 +90,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     var environmentReducesMotion = false
     var reduceMotion: Bool { reduceMotionOverride ?? environmentReducesMotion }
 
-    private(set) var items: [TranscriptItem] = []
-    private var versions: [Int] = []
-    private var indexByID: [String: Int] = [:]
-    private var rows: [TranscriptRow] = []
+    private var store = TranscriptItemStore()
+    var items: [TranscriptItem] { store.items }
+    var versions: [Int] { store.versions }
+    var indexByID: [String: Int] { store.indexByID }
+    private var rows = TranscriptRows()
+    /// The generation of the rows applied last and whether Load earlier led them: the next rows' change hint applies
+    /// only on top of exactly those (#628).
+    private var appliedGeneration = 0, appliedLeading = 0
     private var retry: (() -> Void)?
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
     private var openTask: ((String) -> Void)?
@@ -262,9 +266,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         isLoadingOlder = input.isLoadingOlder
         rows = input.rows
 
-        let newItems = TranscriptItem.items(rows: input.rows, showsLoadEarlier: input.showsLoadEarlier && input.loadOlder != nil)
-        let diff = TranscriptItemDiff.between(items, newItems)
-        if !diff.isEmpty { apply(diff, newItems) }
+        let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
+        let diff = applyRows(input.rows, leading: leading)
         if loadEarlierFinished {
             // The page has landed (this update or the one that prepended it): the anchor waits for nothing else.
             loadEarlierFinished = false
@@ -276,41 +279,39 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if switchWatch.firstRows(!rows.isEmpty) { switchWatch.endAfterCommit() }
     }
 
-    private func apply(_ diff: TranscriptItemDiff, _ newItems: [TranscriptItem]) {
-        guard let tableView else { return }
-        let oldItems = items
-        let oldVersions = versions
-        let oldIndex = indexByID
-        // Unchanged items keep their version: hashing every row's text on each update would cost a pass over the
-        // whole transcript per streamed chunk.
-        var newVersions: [Int] = []
-        newVersions.reserveCapacity(newItems.count)
-        var newIndex: [String: Int] = [:]
-        newIndex.reserveCapacity(newItems.count)
-        for (index, item) in newItems.enumerated() {
-            if let old = oldIndex[item.id], oldItems[old] == item {
-                newVersions.append(oldVersions[old])
-            } else {
-                newVersions.append(item.contentVersion)
-            }
-            newIndex[item.id] = index
+    /// Brings the items in line with `rows`: nothing for the rows applied last, their hint's rows when they follow them (#628), else every item compared.
+    private func applyRows(_ rows: TranscriptRows, leading: Int) -> TranscriptItemDiff {
+        defer { (appliedGeneration, appliedLeading) = (tableView == nil ? 0 : rows.generation, leading) }
+        let follows = rows.generation != 0 && leading == appliedLeading && tableView != nil
+        if follows, rows.generation == appliedGeneration { return TranscriptItemDiff() }
+        if follows, rows.changes?.previous == appliedGeneration,
+           let patch = TranscriptItemDiff.following(items, rows: rows, leading: leading, indexOf: { indexByID[$0] }) {
+            counters.itemsCompared += patch.compared
+            if !patch.diff.isEmpty { commit(patch.diff) { store.apply(patch) } }
+            return patch.diff
         }
+        let newItems = TranscriptItem.items(rows: rows, showsLoadEarlier: leading == 1)
+        let diff = TranscriptItemDiff.between(items, newItems)
+        counters.itemsCompared += newItems.count
+        if !diff.isEmpty { commit(diff) { store.replace(with: newItems) } }
+        return diff
+    }
 
-        // The rows that existed before: when the anchor row is gone, only they may stand in for it (a block
-        // prepended in the same change must not).
-        let previousIDs = Set(oldIndex.keys)
-        let anchor = loadEarlierAnchorIfPrepending(diff, newIndex: newIndex) ?? currentAnchor()
-        // Before any cell is hosted: rows that scroll into view later find their blocks parsed (#556).
-        MarkdownPrewarm.schedule(MarkdownPrewarm.texts(newItems, diff), linkingFiles: transcriptFiles != nil)
+    /// Makes the change to the items (`change`) and updates the table, keeping the reading position.
+    private func commit(_ diff: TranscriptItemDiff, change: () -> TranscriptItemStore.Previous) {
+        guard let tableView else { return }
+        let current = currentAnchor()
         isAdjusting = true
-        items = newItems
-        versions = newVersions
-        indexByID = newIndex
+        let previous = change()
+        let anchor = loadEarlierAnchorIfPrepending(diff) ?? current
+        // Before any cell is hosted: rows that scroll into view later find their blocks parsed (#556).
+        MarkdownPrewarm.schedule(MarkdownPrewarm.texts(items, diff), linkingFiles: transcriptFiles != nil)
         if diff.isFullReplace || !diff.removed.isEmpty {
-            cache.prune(keeping: Set(newIndex.keys))
-            estimates.prune(keeping: Set(newIndex.keys))
-            unmeasurable.formIntersection(newIndex.keys)
-            prepared = prepared.filter { newIndex[$0.key] != nil }
+            let ids = Set(indexByID.keys)
+            cache.prune(keeping: ids)
+            estimates.prune(keeping: ids)
+            unmeasurable.formIntersection(ids)
+            prepared = prepared.filter { indexByID[$0.key] != nil }
             rowState.prune(keeping: TranscriptRowState.ids(in: rows))
         }
         withoutAnimation {
@@ -327,9 +328,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
                     // would otherwise flash its estimate for a frame).
                     for index in diff.reloaded {
                         guard let cell = cell(forItem: index) else { continue }
-                        let id = newItems[index].id
-                        if let old = oldIndex[id], let height = cache.height(forID: id, version: oldVersions[old], width: width) {
-                            cache.store(height, forID: id, version: newVersions[index], width: width)
+                        let id = items[index].id
+                        if let old = previous.version(id), let height = cache.height(forID: id, version: old, width: width) {
+                            cache.store(height, forID: id, version: versions[index], width: width)
                         }
                         cell.rootView = content(for: index)
                     }
@@ -339,7 +340,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         }
         if diff.isFullReplace { needsBottomFill = true }
         fitDocument()
-        restore(anchor, eligible: previousIDs)
+        restore(anchor, eligible: previous.existed)
         isAdjusting = false
         if needsBottomFill && scroller.pin.isPinned { fillFromBottom() }
         measureNearViewport()
@@ -347,8 +348,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     /// Load earlier's anchor, once rows land above its row (an append while the page loads must not use it up).
-    private func loadEarlierAnchorIfPrepending(_ diff: TranscriptItemDiff, newIndex: [String: Int]) -> TranscriptScroller.Anchor? {
-        guard let anchor = loadEarlierAnchor, let row = newIndex[anchor.id], let first = diff.inserted.first, first < row else { return nil }
+    private func loadEarlierAnchorIfPrepending(_ diff: TranscriptItemDiff) -> TranscriptScroller.Anchor? {
+        guard let anchor = loadEarlierAnchor, let row = indexByID[anchor.id], let first = diff.inserted.first, first < row else { return nil }
         loadEarlierAnchor = nil
         return anchor
     }
@@ -715,7 +716,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in
     /// for an anchor row that is gone.
-    private func restore(_ anchor: TranscriptScroller.Anchor?, eligible: Set<String>?) {
+    private func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?) {
         guard let tableView, let scrollView else { return }
         // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
         if isAnimatingScroll && anchor == nil { return }
@@ -724,7 +725,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             if let index = indexByID[anchor.id] {
                 tops = [(anchor.id, top(ofItem: index))]
             } else {
-                for (index, item) in items.enumerated() where eligible?.contains(item.id) ?? true { tops.append((item.id, top(ofItem: index))) }
+                for (index, item) in items.enumerated() where eligible?(item.id) ?? true { tops.append((item.id, top(ofItem: index))) }
             }
         }
         let offset = scroller.offset(
@@ -962,6 +963,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var widthNotedRows = 0
         /// Height estimates computed (not served from the estimate cache).
         var estimates = 0
+        /// Items compared to find what an update changed (#628): all of them without a change hint.
+        var itemsCompared = 0
     }
     var counters = Counters()
 

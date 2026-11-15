@@ -5,7 +5,7 @@ import SwiftUI
 /// otherwise, and shows a Jump to latest pill while not pinned. On macOS the rows live in a table that measures only
 /// what shows (`TranscriptTable`).
 public struct TranscriptView: View {
-    let rows: [TranscriptRow]
+    let rows: TranscriptRows
     let isTurnActive: Bool
     let retry: (() -> Void)?
     let hasMore: Bool
@@ -23,6 +23,18 @@ public struct TranscriptView: View {
 
     public init(
         rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
+        hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
+        followRequest: Int = 0
+    ) {
+        self.init(
+            rows: TranscriptRows(rows), isTurnActive: isTurnActive, retry: retry, hasMore: hasMore, isLoadingOlder: isLoadingOlder,
+            loadOlder: loadOlder, followRequest: followRequest
+        )
+    }
+
+    /// `rows` from an `IncrementalTranscript` carry what changed since its previous output: the table compares only that.
+    public init(
+        rows: TranscriptRows, isTurnActive: Bool, retry: (() -> Void)?,
         hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
         followRequest: Int = 0
     ) {

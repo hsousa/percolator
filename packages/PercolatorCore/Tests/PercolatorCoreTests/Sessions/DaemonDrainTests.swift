@@ -35,6 +35,14 @@ import PercolatorProtocol
             await clock.waitForSleepers(1)
             clock.advance(by: DaemonDrainer.defaultInterval)
         }
+
+        /// One poll that finds a blocker, run to its end: the loop sleeps again. Without it the poll could still be
+        /// reading blockers when the test ends the turn, see the drain idle and stop the daemon, and the next `tick`
+        /// waited for a sleeper that never came (#677).
+        func blockedTick() async {
+            await tick()
+            await clock.waitForSleepers(1)
+        }
     }
 
     private func rig(_ steps: [String]) async throws -> Rig {
@@ -72,7 +80,7 @@ import PercolatorProtocol
         let drain = await r.drainer.begin(.restart)
         #expect(drain?.blockers == [DrainBlocker(kind: .turn, sessionID: r.session.id, agentID: r.agent)])
         #expect(r.stops.withLock { $0 }.isEmpty)
-        await r.tick()
+        await r.blockedTick()
         #expect(r.stops.withLock { $0 }.isEmpty)
         try r.f.fake.touch("r1")
         #expect(await TerminalProbe.eventually { await !r.f.agents.isInTurn(r.agent) })

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The Home tab of a project's home session: the project's details (read-only; Edit in Settings opens the project's
 /// Settings tab) and its archived sessions (`HomeModel.history`), each restorable or openable read-only.
-/// Built from `store.sessions`: `sidebarSessions` isn't woken by archived sessions' edits.
+/// Built from `store.archivedSessions` and the home session (#636): a live session's update never re-runs it.
 struct HomeSurface: View {
     let session: Session
     let scene: SceneModel
@@ -22,7 +22,7 @@ struct HomeSurface: View {
         let store = host.store
         if let project = store.projects.first(where: { $0.id == session.projectID }) {
             let model = HomeModel(
-                project: project, sessions: store.sessions,
+                project: project, sessions: store.archivedSessions + [project.homeSessionID.flatMap(store.session)].compactMap(\.self),
                 accountName: { AccountDisplay.label(for: $0, in: store.accounts) },
                 trust: host.trust.status(for: project.id)?.state
             )

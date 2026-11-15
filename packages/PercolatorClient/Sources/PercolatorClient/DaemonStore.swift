@@ -162,19 +162,20 @@ public final class DaemonStore {
     /// Sessions are not one tracked property: a change to any of them would wake every reader. They live in ignored
     /// storage written only by `applySessions`, which tells the registrar by hand which reads a change touches: the
     /// session's own (`session(_:)`), the whole dictionary (`sessionsByID`, `sessions`: every change), the sidebar's rows
-    /// (`sidebarSessions`: only what `SidebarModel` shows, or its order, changed) and `attention` (the counts changed).
-    @ObservationIgnored private var sessionStore: [SessionID: Session] = [:]
+    /// (`sidebarSessions`: only what `SidebarModel` shows, or its order, changed), `attention` (the counts changed) and
+    /// the narrow reads (#636: `sessionIDs`, `liveSessionCount`, `agentIDs`, `sessionBadges`, `notificationFacts`,
+    /// `archivedSessions`), each only when its value moved.
+    @ObservationIgnored private(set) var sessionStore: [SessionID: Session] = [:]
     /// `sessionStore`'s values by creation time, moved only by `applySessions` (#627): reads never sort.
-    @ObservationIgnored private var sessionOrder = SessionOrder()
+    @ObservationIgnored private(set) var sessionOrder = SessionOrder()
     /// Sessions the write path has compared so far: one per upsert, whatever the fleet's size (#627; tests only).
     @ObservationIgnored private(set) var sessionsDiffed = 0
-    /// Every session; a reader of this follows every change to any session.
-    public var sessionsByID: [SessionID: Session] {
-        _$observationRegistrar.access(self, keyPath: \.sessionsByID)
-        return sessionStore
-    }
     /// Running and waiting counts; changes only when a count does.
     public private(set) var attention = AttentionCounts()
+    /// Sessions not archived; changes only when the count does (#636).
+    public private(set) var liveSessionCount = 0
+    /// Per-session values behind the narrow reads (#636), moved only by `applySessions`.
+    @ObservationIgnored private(set) var projections = SessionProjections()
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
     /// The daemon run `lastSeq` belongs to (`Welcome.epoch`); a different epoch after a reconnect means the daemon
@@ -273,30 +274,6 @@ public final class DaemonStore {
     }
     deinit { notificationStream.continuation.finish() }
 
-    /// Sessions by creation time (the daemon's order).
-    public var sessions: [Session] {
-        _$observationRegistrar.access(self, keyPath: \.sessionsByID)
-        return sessionOrder.sessions
-    }
-
-    /// The sessions for building a `SidebarModel`: the same list as `sessions`, but a reader is woken only by a change
-    /// that alters that model (a row shown, its order or a displayed field), not by every session update. The sidebar
-    /// lists live sessions only, so an archived session's edits (rename, activity) don't wake it: anything showing
-    /// archived sessions (`HomeModel`) reads `sessions` instead.
-    public var sidebarSessions: [Session] {
-        _$observationRegistrar.access(self, keyPath: \.sidebarSessions)
-        return sessionOrder.sessions
-    }
-
-    /// One session; a reader is woken only when this session (added, removed or changed) is.
-    public func session(_ id: SessionID) -> Session? {
-        _$observationRegistrar.access(self, keyPath: \.[observedSession: id])
-        return sessionStore[id]
-    }
-
-    /// A key per session id for the registrar; never read directly.
-    private subscript(observedSession id: SessionID) -> Session? { sessionStore[id] }
-
     /// `browser.tabState` (#319): the tab's full state replaces the mirrored one; a session or tab the mirror doesn't
     /// hold (yet) is ignored (its next `session.upserted` carries the live state too).
     private func applyBrowserTabState(_ state: BrowserTabState) {
@@ -343,16 +320,34 @@ public final class DaemonStore {
             default: break
             }
         }
-        var sidebarChanged = false
+        var sidebarChanged = false, membershipChanged = false
+        var live = liveSessionCount
         for change in changed {
             if !sidebarChanged { sidebarChanged = footprint(change.old) != footprint(change.new) }
+            if (change.old == nil) != (change.new == nil) { membershipChanged = true }
             tally(change.old, -1)
             tally(change.new, 1)
+            if let old = change.old, old.status != .archived { live -= 1 }
+            if let new = change.new, new.status != .archived { live += 1 }
         }
+        let pending = projections.updates(changed)
         let ids = changed.compactMap { $0.new?.id ?? $0.old?.id }
-        for id in ids { _$observationRegistrar.willSet(self, keyPath: \.[observedSession: id]) }
-        _$observationRegistrar.willSet(self, keyPath: \.sessionsByID)
-        if sidebarChanged { _$observationRegistrar.willSet(self, keyPath: \.sidebarSessions) }
+        // Every read this write moves, announced before (`willSet`) and after the write.
+        func announce(_ willSet: Bool) {
+            func mark<Value>(_ key: KeyPath<DaemonStore, Value>, _ moved: Bool = true) {
+                guard moved else { return }
+                if willSet { _$observationRegistrar.willSet(self, keyPath: key) } else { _$observationRegistrar.didSet(self, keyPath: key) }
+            }
+            for id in ids { mark(\.[observedSession: id]) }
+            mark(\.sessionsByID)
+            mark(\.sidebarSessions, sidebarChanged)
+            mark(\.sessionIDs, membershipChanged)
+            mark(\.agentIDs, !pending.agents.isEmpty)
+            mark(\.sessionBadges, !pending.badges.isEmpty)
+            mark(\.notificationFacts, !pending.notifications.isEmpty)
+            mark(\.archivedSessions, !pending.archived.isEmpty)
+        }
+        announce(true)
         var resort = replacingAll
         for change in changed {
             if let id = change.new?.id ?? change.old?.id { sessionStore[id] = change.new }
@@ -360,11 +355,11 @@ public final class DaemonStore {
             if !resort { resort = !sessionOrder.move(from: change.old, to: change.new) }
         }
         if resort { sessionOrder = SessionOrder(sorting: sessionStore.values) }
-        for id in ids { _$observationRegistrar.didSet(self, keyPath: \.[observedSession: id]) }
-        _$observationRegistrar.didSet(self, keyPath: \.sessionsByID)
-        if sidebarChanged { _$observationRegistrar.didSet(self, keyPath: \.sidebarSessions) }
+        projections.apply(pending)
+        announce(false)
         let counts = AttentionCounts(running: running, waiting: waiting)
         if counts != attention { attention = counts }
+        if live != liveSessionCount { liveSessionCount = live }
     }
 
     /// The live `DaemonClient`, for views that subscribe to terminal or agent streams.

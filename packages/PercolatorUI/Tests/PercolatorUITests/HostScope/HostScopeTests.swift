@@ -21,14 +21,10 @@ import Testing
     @Test func attachmentUploadsArePrunedOnlyWhileConnected() {
         let host = HostID(rawValue: "h")
         let agent = AgentID(host: host, local: "a")
-        let session = Session(
-            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main",
-            workspace: .root, status: .idle, agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
-            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
-        #expect(HostScope.agentsToKeep(sessions: [session], connection: .connected(daemonVersion: "1")) == [agent])
-        #expect(HostScope.agentsToKeep(sessions: [], connection: .connected(daemonVersion: "1")) == [])
-        #expect(HostScope.agentsToKeep(sessions: [], connection: .reconnecting(attempt: 1)) == nil)
-        #expect(HostScope.agentsToKeep(sessions: [session], connection: .connecting) == nil)
+        #expect(HostScope.agentsToKeep(agents: [agent], connection: .connected(daemonVersion: "1")) == [agent])
+        #expect(HostScope.agentsToKeep(agents: [], connection: .connected(daemonVersion: "1")) == [])
+        #expect(HostScope.agentsToKeep(agents: [], connection: .reconnecting(attempt: 1)) == nil)
+        #expect(HostScope.agentsToKeep(agents: [agent], connection: .connecting) == nil)
     }
 
     @Test func aScopeFollowsTheStoreItWasBuiltFor() {

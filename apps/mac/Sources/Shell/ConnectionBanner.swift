@@ -141,8 +141,11 @@ struct ConnectionBanner: View {
 
     private func drainBanner(_ drain: DaemonDrain) -> some View {
         let store = app.local.store
+        // Only the blocking sessions (#636): another session's update never re-runs the banner.
+        let blocking = Dictionary(
+            drain.blockers.compactMap { store.session($0.sessionID) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return DaemonDrainBanner(
-            drain: drain, sessions: store.sessionsByID,
+            drain: drain, sessions: blocking,
             onStopNow: { Task { await stopNow(drain) } },
             onCancel: { Task { await cancelDrain() } }
         )

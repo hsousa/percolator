@@ -81,15 +81,17 @@ public final class NotificationController {
     public func observe(_ store: DaemonStore) {
         guard task == nil, !stopped else { return }
         // Weak: a scope dropped without `stop()` must not be kept alive (its store following) by these loops.
+        // `notificationFacts` (#636), not the sessions: only membership, unread marks and shown approvals wake this
+        // loop; it then reads the sessions as they are.
         let states = Observations { [weak store] in
-            store.map { ($0.connection, $0.sessionsByID, Set($0.pendingBrowserApprovals.map(\.sessionID))) }
+            store.map { ($0.connection, $0.notificationFacts, Set($0.pendingBrowserApprovals.map(\.sessionID))) }
         }
-        task = Task { [weak self] in
+        task = Task { [weak self, weak store] in
             for await state in states {
-                guard let self, let (connection, sessions, sites) = state else { return }
+                guard let self, let store, let (connection, _, sites) = state else { return }
                 // Only a connected mirror says what is gone (a disconnect keeps the sessions; the next Welcome replaces them).
                 if case .connected = connection {
-                    await self.sessionsChanged(sessions)
+                    await self.sessionsChanged(store.sessionsByID)
                     self.sitesChanged(sites)
                 }
             }
@@ -270,11 +272,7 @@ public final class NotificationController {
 
     /// The request id of a waiting `session`'s first pending request (`Session.firstPendingRequest`) when that is a tool
     /// approval; nil otherwise (not waiting, nothing pending, or a question first).
-    private static func approvalRequestID(in session: Session?) -> String? {
-        guard let session, session.status == .waiting, let first = session.firstPendingRequest,
-              first.request.kind == .approval else { return nil }
-        return first.request.requestID
-    }
+    private static func approvalRequestID(in session: Session?) -> String? { session?.approvalRequestID }
 
     /// A window started (or stopped) showing a session, or the app became active.
     public func viewingChanged(_ current: [SessionID: Session]) async {

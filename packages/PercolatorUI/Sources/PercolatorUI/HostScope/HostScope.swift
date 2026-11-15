@@ -138,7 +138,7 @@ public final class HostScope {
         if attachmentPruneWatch == nil {
             // Uploads of agents gone from the host (session or agent removed) are cancelled and dropped. Only while
             // connected: a dropped link empties nothing, and a failed upload keeps its source for a retry.
-            let agents = Observations { [weak store = self.store] in store.map { Self.agentsToKeep(sessions: $0.sessions, connection: $0.connection) } }
+            let agents = Observations { [weak store = self.store] in store.map { Self.agentsToKeep(agents: $0.agentIDs, connection: $0.connection) } }
             attachmentPruneWatch = Task { [weak uploads = self.attachmentUploads] in
                 for await kept in agents {
                     guard let uploads, let kept else { return }
@@ -194,9 +194,10 @@ public final class HostScope {
     }
 
     /// The agents whose uploads stay: every agent of the host's sessions while connected; nil (keep everything) otherwise.
-    public static func agentsToKeep(sessions: [Session], connection: DaemonStore.Connection) -> Set<AgentID>? {
+    /// `agents` = `DaemonStore.agentIDs` (#636): the watch wakes only when an agent comes or goes.
+    public static func agentsToKeep(agents: Set<AgentID>, connection: DaemonStore.Connection) -> Set<AgentID>? {
         guard case .connected = connection else { return nil }
-        return Set(sessions.flatMap(\.agents).map(\.id))
+        return agents
     }
 
     /// Whether this scope still follows its connection's current store (false once the host's URL changed).

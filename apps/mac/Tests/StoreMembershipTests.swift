@@ -20,7 +20,7 @@ import Testing
     private func membership(
         _ projects: [Project], _ sessions: [Session], connection: DaemonStore.Connection = .connected(daemonVersion: "test")
     ) -> StoreMembership {
-        StoreMembership(projects: projects, sessions: sessions, connection: connection)
+        StoreMembership(projects: projects, sessions: Set(sessions.map(\.id)), connection: connection)
     }
 
     @Test func aSessionChangingInPlaceIsNoChange() {

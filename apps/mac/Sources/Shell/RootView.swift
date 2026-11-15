@@ -180,7 +180,7 @@ struct RootView: View {
 
     /// The provider of the agent whose hand-off the person is returning from.
     private var returnProviderName: String {
-        let provider = scene.returnConfirmation.flatMap { ProviderDisplay.provider(ofAgent: $0, in: host.store.sessions) }
+        let provider = scene.returnConfirmation.flatMap { host.store.provider(ofAgent: $0) }
         return ProviderDisplay.name(for: host.store.providerInfo(for: provider))
     }
 
@@ -509,14 +509,15 @@ struct StoreMembership: Equatable {
     let sessions: Set<SessionID>
     let isConnected: Bool
 
-    init(projects: [Project], sessions: [Session], connection: DaemonStore.Connection) {
+    init(projects: [Project], sessions: Set<SessionID>, connection: DaemonStore.Connection) {
         self.projects = Set(projects.map(\.id))
-        self.sessions = Set(sessions.map(\.id))
+        self.sessions = sessions
         if case .connected = connection { isConnected = true } else { isConnected = false }
     }
 
+    /// From `sessionIDs` (#636): a session's update never re-runs the window body for this.
     @MainActor init(_ store: DaemonStore) {
-        self.init(projects: store.projects, sessions: store.sessions, connection: store.connection)
+        self.init(projects: store.projects, sessions: store.sessionIDs, connection: store.connection)
     }
 }
 

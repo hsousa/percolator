@@ -11,7 +11,7 @@ struct TasksTab: View {
     let host: HostScope
     @State private var lease: SessionLease<AgentSession>?
 
-    private var agentProvider: ProviderID? { ProviderDisplay.provider(ofAgent: agentID, in: host.store.sessions) }
+    private var agentProvider: ProviderID? { host.store.provider(ofAgent: agentID) }
 
     private var providerInfo: ProviderInfo? { host.store.providerInfo(for: agentProvider) }
 

@@ -167,14 +167,15 @@ public final class HostConnection {
         return nil
     }
 
-    /// Waiting and unread sessions; zero while not connected (a disconnected host shows no stale sessions).
+    /// Waiting and unread sessions; zero while not connected (a disconnected host shows no stale sessions). Reads
+    /// `sessionBadges` (#636): woken by a badge input changing, not by every session update.
     public var activity: HostActivity {
         guard case .connected = store.connection else { return HostActivity() }
         var result = HostActivity()
         let now = Date()
-        for session in store.sessions where session.status != .archived {
+        for facts in store.sessionBadges.values {
             // The same badge the sidebar shows: a limited idle session is a wait, not unread.
-            switch SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now) {
+            switch facts.badge(at: now) {
             case .waiting: result.waiting += 1
             case .unread: result.unread += 1
             default: break

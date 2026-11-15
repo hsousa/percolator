@@ -14,7 +14,7 @@ public struct HostHeaderModel: Equatable {
         state = HostStateModel(host)
         name = host.name
         dot = HostButtonModel.dot(for: state)
-        let sessions = host.store.sidebarSessions.count { $0.status != .archived }
+        let sessions = host.store.liveSessionCount
         status = Self.status(dot: dot, sessions: sessions)
     }
 

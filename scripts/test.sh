@@ -5,12 +5,13 @@
 #   scripts/test.sh                              all packages, then the browser host's C++ tests (not with extra args)
 #   scripts/test.sh PercolatorCore                   one package (packages/<name>, else tools/<name>: ProjectFormatCheck)
 #   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test` (--filter/--skip also skip the iOS build below)
-# Each package queues with weight 1, except a whole PercolatorCore run (no --filter/--skip): weight 2.
+# Each package queues with `--weight auto:1` (#687: its run history's weight, 1 until enough runs), label `test <pkg>`,
+# or `test <pkg> (scoped)` with --filter/--skip.
 #
 # PercolatorProtocol, PercolatorClient and PercolatorUI also build for generic/platform=iOS after their tests, in the same
 # ticket (scripts/test-package.sh, ADR 0002); a failing iOS build fails the run.
 #   scripts/test.sh BrowserHost                  only the browser host's C++ tests (scripts/browser-host/test.sh);
-#                                                `--host` is the same. Queued like a package (weight 1).
+#                                                `--host` is the same. Queued like a package (auto:1).
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
 #   scripts/test.sh --ios                        iOS app unit tests (PercolatorCompanionTests) on this worktree's own simulator
 #                                                (scripts/ios-simulator.sh); extra args go to xcodebuild; Debug only
@@ -24,7 +25,7 @@
 #                                                one, else on this Mac's own screen. PERCOLATOR_UI=vm|local|auto overrides
 #                                                (local is refused without PERCOLATOR_ALLOW_LOCAL=1: it takes over the screen)
 #                                                (auto is the default; CI set, or running inside the VM, means local).
-# --ios, --ui-ios and local --ui (#684): `xcodebuild build-for-testing` under an xcode ticket (weight 1, label
+# --ios, --ui-ios and local --ui (#684): `xcodebuild build-for-testing` under an xcode ticket (auto:1, label
 # `build <lane>`; iOS then boots the simulator under `boot <lane>`), then `test-without-building` without one: pool
 # `tests` (iOS: no build budget; the simulator's device lease) or `screen` (local --ui, budget 1), label `test <lane>`.
 # Test-only args (scripts/test-args.sh) skip the build step; the test step gets them all. The VM lane: test-vm.sh.
@@ -162,7 +163,7 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
     if [[ -z "$bin" ]]; then
       for product in percolatord percolator-ui-harness; do
         rc=0
-        "$root/scripts/xcslot" run --weight 1 --label "build $product" -- swift build --package-path "$core" --product "$product" || rc=$?
+        "$root/scripts/xcslot" run --weight auto:1 --label "build $product" -- swift build --package-path "$core" --product "$product" || rc=$?
         [[ $rc -eq 0 ]] || { echo "test.sh: building $product failed" >&2; exit $rc; }
       done
       bin=$(swift build --package-path "$core" --show-bin-path)
@@ -174,7 +175,7 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
     -destination "platform=iOS Simulator,id=$udid" -skipPackagePluginValidation)
   split_test_args "$@"
   rc=0
-  "$root/scripts/xcslot" run --weight 1 --label "build $lane_flag" -- xcodebuild build-for-testing "${ios[@]}" \
+  "$root/scripts/xcslot" run --weight auto:1 --label "build $lane_flag" -- xcodebuild build-for-testing "${ios[@]}" \
     ${build_args[@]+"${build_args[@]}"} || rc=$?
   if [[ $rc -ne 0 ]]; then
     [[ $rc -eq 124 ]] && report_hang "build $lane_flag"
@@ -262,12 +263,13 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     refuse_release "$@"
     # xcodebuild unions every -only-testing, so the default target only applies when the caller scoped nothing.
     scope=(-only-testing:PercolatorMacTests)
-    has_test_scope "$@" && scope=()
+    mac_label="test --mac"
+    has_test_scope "$@" && scope=() && mac_label="test --mac (scoped)"
     limit_for MAC
     rc=0
-    env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test --mac" -- xcodebuild test "${mac[@]}" \
+    env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight auto:1 --label "$mac_label" -- xcodebuild test "${mac[@]}" \
       ${scope[@]+"${scope[@]}"} "$@" || rc=$?
-    [[ $rc -eq 124 ]] && report_hang "test --mac"
+    [[ $rc -eq 124 ]] && report_hang "$mac_label"
     exit $rc
   fi
   # Local UI lane (#684): build-for-testing under an xcode ticket, then the tests (mostly waiting: launches, animations,
@@ -277,7 +279,7 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   limit_for UI 3h
   split_test_args "$@"
   rc=0
-  "$root/scripts/xcslot" run --weight 1 --label "build --ui" -- xcodebuild build-for-testing "${mac[@]}" \
+  "$root/scripts/xcslot" run --weight auto:1 --label "build --ui" -- xcodebuild build-for-testing "${mac[@]}" \
     ${build_args[@]+"${build_args[@]}"} || rc=$?
   if [[ $rc -ne 0 ]]; then
     [[ $rc -eq 124 ]] && report_hang "build --ui"
@@ -297,7 +299,7 @@ run_browser_host() {
   echo "== BrowserHost"
   local rc=0
   limit_for BrowserHost
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test BrowserHost" -- "$browser_host_test" || rc=$?
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight auto:1 --label "test BrowserHost" -- "$browser_host_test" || rc=$?
   [[ $rc -eq 75 ]] && { echo "test.sh: queue full (xcslot exit 75), stopping" >&2; exit 75; }
   [[ $rc -eq 124 ]] && report_hang "test BrowserHost"
   return $rc
@@ -349,22 +351,22 @@ for package in "${packages[@]}"; do
   limit_for "$package"
   ios=()
   [[ $scoped -eq 0 && " ${ios_packages[*]} " == *" $package "* ]] && ios=(--ios)
-  # A whole PercolatorCore run takes two slots (#465): its ~6000 tests start at once, so a test's time is about the run's,
-  # and with several whole runs on one Mac the run (not the test) outlasts the 60 s time limits.
-  weight=1
-  [[ "$package" == PercolatorCore && $scoped -eq 0 ]] && weight=2
+  # Weight from run history (#687, `xcslot history` sugg column), 1 until there are enough runs. A scoped run has its own
+  # label: its cost is nothing like a whole run's.
+  label="test $package"
+  [[ $scoped -eq 1 ]] && label="test $package (scoped)"
   # One temp root per package run (tests' TempDir, fake executables): whatever the run leaves there, processes
   # included, is reaped once it ends however it ended (#462). Short: Unix socket paths under it stay < 104 bytes.
   test_root=$(mktemp -d /tmp/pt-XXXXXX)
-  env PERCOLATOR_TEST_ROOT="$test_root" ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" \
-    --label "test $package" -- "$root/scripts/test-package.sh" ${ios[@]+"${ios[@]}"} "$dir" "$@" || rc=$?
+  env PERCOLATOR_TEST_ROOT="$test_root" ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight auto:1 \
+    --label "$label" -- "$root/scripts/test-package.sh" ${ios[@]+"${ios[@]}"} "$dir" "$@" || rc=$?
   "$root/scripts/reap-test-root.sh" "$test_root"
   test_root=""
   if [[ $rc -eq 75 ]]; then
     echo "test.sh: queue full (xcslot exit 75), stopping" >&2
     exit 75
   elif [[ $rc -eq 124 ]]; then
-    report_hang "test $package"
+    report_hang "$label"
     status=124
   elif [[ $rc -ne 0 && $status -eq 0 ]]; then
     status=1

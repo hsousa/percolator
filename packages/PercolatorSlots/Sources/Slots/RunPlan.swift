@@ -11,6 +11,9 @@ public struct UsageError: Error, Equatable, Sendable {
 public struct RunOptions: Sendable, Equatable {
     public var pool = PoolConfig.xcodePool
     public var weight = 1
+    /// `--weight auto[:N]` (#687): the run's history suggestion (`WeightSuggestion`) replaces `weight`, which is then
+    /// only the fallback.
+    public var autoWeight = false
     /// Shown in wait lines and `status`; nil = the command's name.
     public var label: String?
     /// Always set by `CLIParse` (`--max-wait`, `--no-wait` = 0, else `XCSLOT_MAX_WAIT`, else 3600 s).
@@ -28,12 +31,13 @@ public struct RunOptions: Sendable, Equatable {
     public var ignoredMaxIdle: String?
 
     public init(
-        pool: String = PoolConfig.xcodePool, weight: Int = 1, label: String? = nil, maxWait: Duration? = nil,
+        pool: String = PoolConfig.xcodePool, weight: Int = 1, autoWeight: Bool = false, label: String? = nil, maxWait: Duration? = nil,
         maxRun: Duration? = nil, maxIdle: Duration? = nil, command: [String],
         ignoredMaxWait: String? = nil, ignoredMaxRun: String? = nil, ignoredMaxIdle: String? = nil
     ) {
         self.pool = pool
         self.weight = weight
+        self.autoWeight = autoWeight
         self.label = label
         self.maxWait = maxWait
         self.maxRun = maxRun
@@ -73,7 +77,7 @@ public enum CLIParse {
     public static let defaultPriority = Duration.seconds(30 * 60)
 
     public static let usage = """
-        usage: xcslot run [--pool P] [--weight N] [--label L] [--max-wait D] [--no-wait]
+        usage: xcslot run [--pool P] [--weight N|auto[:N]] [--label L] [--max-wait D] [--no-wait]
                           [--max-run D] [--max-idle D] -- cmd args…
                xcslot status [--json] [--pool P]
                xcslot history [--json] [--pool P]
@@ -83,6 +87,7 @@ public enum CLIParse {
                xcslot shims install|uninstall|path
                xcslot --version
         D: seconds, or 90s, 30m, 2h.
+        --weight auto:N: the weight this label's recent runs used (xcslot history), N until there are enough of them.
         --max-run D (default 60m, XCSLOT_MAX_RUN) / --max-idle D (default 10m, XCSLOT_MAX_IDLE): a run past either is killed, exit 124; 0 disables.
         """
 
@@ -156,8 +161,13 @@ public enum CLIParse {
             case "--pool": options.pool = try validPool(try rest.value(for: arg))
             case "--weight":
                 let text = try rest.value(for: arg)
-                guard let weight = Int(text), weight >= 1 else { throw UsageError("--weight must be an integer ≥ 1, got '\(text)'") }
+                let auto = text == "auto" || text.hasPrefix("auto:")
+                let number = text == "auto" ? "1" : auto ? String(text.dropFirst(5)) : text
+                guard let weight = Int(number), weight >= 1 else {
+                    throw UsageError("--weight must be an integer ≥ 1, auto or auto:N, got '\(text)'")
+                }
                 options.weight = weight
+                options.autoWeight = auto
             case "--label": options.label = try rest.value(for: arg)
             case "--max-wait":
                 let text = try rest.value(for: arg)

@@ -98,7 +98,7 @@ split_test_args "$@"
 if [[ ":${XCSLOT_HELD:-}:" != *:vm:* && -z "${PERCOLATOR_VM_QUEUED:-}" ]]; then
   log "building the app and UI tests on this Mac (DerivedData $derived)"
   rc=0
-  "$root/scripts/xcslot" run --pool xcode --weight 1 --label "build ui vm" -- xcodebuild build-for-testing \
+  "$root/scripts/xcslot" run --pool xcode --weight auto:1 --label "build ui vm" -- xcodebuild build-for-testing \
     -project "$root/apps/mac/Percolator.xcodeproj" -scheme Percolator -destination 'platform=macOS' \
     -derivedDataPath "$derived" -skipPackagePluginValidation \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \

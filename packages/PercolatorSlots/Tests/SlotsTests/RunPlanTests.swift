@@ -24,6 +24,15 @@ import Testing
         #expect(options == RunOptions(pool: "vm", weight: 2, label: "test --ui", maxWait: .seconds(90), maxRun: .seconds(3600), maxIdle: .seconds(600), command: ["x", "--", "y"]))
     }
 
+    @Test func autoWeightKeepsItsFallback() throws {
+        #expect(try run(["run", "--weight", "auto:2", "--", "x"]) == RunOptions(weight: 2, autoWeight: true, maxWait: .seconds(3600), maxRun: .seconds(3600), maxIdle: .seconds(600), command: ["x"]))
+        #expect(try run(["run", "--weight", "auto", "--", "x"]).weight == 1)
+        #expect(try run(["run", "--weight", "auto", "--", "x"]).autoWeight)
+        #expect(try !run(["run", "--weight", "3", "--", "x"]).autoWeight)
+        // The last --weight wins, auto or not.
+        #expect(try !run(["run", "--weight", "auto:2", "--weight", "1", "--", "x"]).autoWeight)
+    }
+
     @Test func noWaitIsZeroMaxWait() throws {
         #expect(try run(["run", "--no-wait", "--", "true"]).maxWait == .zero)
         #expect(try run(["run", "--max-wait", "10", "--no-wait", "--", "true"]).maxWait == .zero)
@@ -52,6 +61,10 @@ import Testing
         ["run", "--"],
         ["run", "--weight", "0", "--", "true"],
         ["run", "--weight", "x", "--", "true"],
+        ["run", "--weight", "auto:0", "--", "true"],
+        ["run", "--weight", "auto:", "--", "true"],
+        ["run", "--weight", "auto2", "--", "true"],
+        ["run", "--weight", "AUTO", "--", "true"],
         ["run", "--pool", "Bad_Pool", "--", "true"],
         ["run", "--pool", "", "--", "true"],
         ["run", "--max-wait", "-3", "--", "true"],

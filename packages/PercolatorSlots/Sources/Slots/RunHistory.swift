@@ -205,20 +205,43 @@ public struct RunHistory: Sendable {
         return fresh.suffix(max(0, keep)).map(String.init)
     }
 
-    /// `xcslot history`: one row per record (oldest first): ended, pool, project/worktree, label, weight/budget, wait,
-    /// run, exit, CPU, peak memory. Columns padded to their widest cell.
-    public static func table(_ records: [RunRecord], timeZone: TimeZone = .current) -> String {
+    /// A `xcslot history --json` element: the record's fields plus its key's `WeightSuggestion` (omitted when none).
+    public struct Entry: Encodable {
+        public var record: RunRecord
+        public var suggestedWeight: Int?
+
+        public init(record: RunRecord, suggestedWeight: Int?) {
+            self.record = record
+            self.suggestedWeight = suggestedWeight
+        }
+
+        enum CodingKeys: String, CodingKey { case suggestedWeight }
+
+        public func encode(to encoder: any Encoder) throws {
+            try record.encode(to: encoder)
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encodeIfPresent(suggestedWeight, forKey: .suggestedWeight)
+        }
+    }
+
+    /// `xcslot history`: one row per record (oldest first): ended, pool, project/worktree, label, weight/budget, the
+    /// key's suggested weight (`suggestions`, `-` = none), wait, run, exit, CPU, peak memory. Columns padded to their
+    /// widest cell.
+    public static func table(
+        _ records: [RunRecord], suggestions: [WeightSuggestion.Key: Int] = [:], timeZone: TimeZone = .current
+    ) -> String {
         guard !records.isEmpty else { return "no runs recorded" }
         var style = Date.VerbatimFormatStyle(
             format: "\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
             timeZone: timeZone, calendar: Calendar(identifier: .gregorian)
         )
         style.locale = Locale(identifier: "en_US_POSIX")
-        let header = ["ended", "pool", "where", "label", "w/budget", "wait", "run", "exit", "cpu", "peak"]
+        let header = ["ended", "pool", "where", "label", "w/budget", "sugg", "wait", "run", "exit", "cpu", "peak"]
         let rows = records.map { record in
             [
                 record.endedAt.formatted(style), record.pool, WaitMessage.place(project: record.project, worktree: record.worktree),
-                record.label, "\(record.weight)/\(record.budget.map(String.init) ?? "?")", WaitMessage.elapsed(record.waitSeconds),
+                record.label, "\(record.weight)/\(record.budget.map(String.init) ?? "?")",
+                suggestions[WeightSuggestion.Key(record)].map(String.init) ?? "-", WaitMessage.elapsed(record.waitSeconds),
                 WaitMessage.elapsed(record.runSeconds), "\(record.exit)", record.cpuSeconds.map { WaitMessage.elapsed($0) } ?? "?",
                 record.peakMemoryBytes.map(memory) ?? "?",
             ]

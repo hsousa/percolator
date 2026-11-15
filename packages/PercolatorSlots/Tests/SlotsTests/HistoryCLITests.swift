@@ -89,4 +89,52 @@ struct HistoryCLITests {
         #expect(decoded.map(\.label) == ["second"])
         #expect(decoded.first?.pool == "vm")
     }
+
+    /// Five `label` runs of this sandbox's project after one `probe` run, each using two shares (cores × 2 / `budget`).
+    func seed(_ box: CLISandbox, label: String, budget: Int) async throws {
+        #expect(try await box.run(["run", "--label", "probe", "--", "true"]).status == 0)
+        let probe = try #require(box.store.history.records().first)
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        for seq in UInt64(100)..<105 {
+            let end = Date()
+            try box.store.history.append(RunRecord(
+                pool: "xcode", seq: seq, pid: 1, label: label, command: "c", project: probe.project, worktree: probe.worktree, weight: 1,
+                budget: budget, usedAtAdmission: 0, jobs: cores, cores: cores, enqueuedAt: end.addingTimeInterval(-60),
+                admittedAt: end.addingTimeInterval(-60), endedAt: end, exit: 0, cpuSeconds: 60 * Double(cores * 2) / Double(budget),
+                peakMemoryBytes: nil
+            ))
+        }
+    }
+
+    @Test func autoWeightComesFromHistoryElseTheFallback() async throws {
+        let box = try CLISandbox(budget: 3)
+        try await seed(box, label: "heavy", budget: 3)
+        #expect(try await box.run(["run", "--weight", "auto:1", "--label", "heavy", "--", "true"]).status == 0)
+        #expect(try await box.run(["run", "--weight", "auto:3", "--label", "fresh", "--", "true"]).status == 0)
+        #expect(try await box.run(["run", "--weight", "1", "--label", "heavy", "--", "true"]).status == 0)
+        #expect(try await box.run(["run", "--pool", "vm", "--weight", "auto:1", "--label", "heavy", "--", "true"]).status == 0)
+        let weights = box.store.history.records().suffix(4).map { "\($0.pool) \($0.label) \($0.weight)" }
+        #expect(weights == ["xcode heavy 2", "xcode fresh 3", "xcode heavy 1", "vm heavy 1"])
+    }
+
+    @Test func historyShowsTheSuggestedWeight() async throws {
+        let box = try CLISandbox(budget: 3)
+        try await seed(box, label: "heavy", budget: 3)
+        let (text, textJob) = try await box.run(["history"])
+        #expect(text == 0)
+        let lines = textJob.stdout.split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
+        let header = try #require(lines.first)
+        let column = try #require(header.firstIndex(of: "sugg"))
+        #expect(header[column - 1] == "w/budget")
+        // Counted from the end: the "ended" cell holds a space, the cells after `sugg` none.
+        let fromEnd = header.count - column
+        // The probe's key has one sample (nothing suggested); each heavy row shows its key's suggestion.
+        #expect(lines.dropFirst().map { $0[$0.count - fromEnd] } == ["-", "2", "2", "2", "2", "2"])
+
+        let (json, jsonJob) = try await box.run(["history", "--json"])
+        #expect(json == 0)
+        let objects = try #require(try JSONSerialization.jsonObject(with: Data(jsonJob.stdout.utf8)) as? [[String: Any]])
+        #expect(objects.map { $0["suggestedWeight"] as? Int } == [nil, 2, 2, 2, 2, 2])
+        #expect(objects.last?["label"] as? String == "heavy")
+    }
 }

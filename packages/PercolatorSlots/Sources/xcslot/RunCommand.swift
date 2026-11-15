@@ -36,6 +36,8 @@ struct RunCommand {
         let start = ContinuousClock.now
         let startedAt = Date()
         let deadline = start + (options.maxWait ?? CLIParse.defaultMaxWait)
+        // Once per run: a device yield re-enqueues with the same weight.
+        let weight = queued ? resolvedWeight(store: store, identity: identity) : options.weight
         while true {
             let lease: DeviceLease?
             switch await leaseDevices(udids, store: store, identity: identity, deadline: deadline) {
@@ -44,7 +46,7 @@ struct RunCommand {
             }
             guard queued else { return runUnqueued(lease) }
             if let status = await runQueued(
-                store: store, identity: identity, lease: lease, start: start, startedAt: startedAt, deadline: deadline
+                store: store, identity: identity, weight: weight, lease: lease, start: start, startedAt: startedAt, deadline: deadline
             ) { return status }
             // Yielded: a nested run holding a slot waits for our device while we wait for a slot. Start over.
         }
@@ -52,13 +54,13 @@ struct RunCommand {
 
     /// Enqueue, wait, run. nil = yielded the device lease (ticket and lease released; the caller leases again).
     private func runQueued(
-        store: SlotStore, identity: WorkspaceIdentity, lease: DeviceLease?, start: ContinuousClock.Instant, startedAt: Date,
-        deadline: ContinuousClock.Instant
+        store: SlotStore, identity: WorkspaceIdentity, weight: Int, lease: DeviceLease?, start: ContinuousClock.Instant,
+        startedAt: Date, deadline: ContinuousClock.Instant
     ) async -> Int32? {
         let held: HeldTicket
         do {
             held = try store.enqueue(
-                pool: options.pool, weight: options.weight, identity: identity,
+                pool: options.pool, weight: weight, identity: identity,
                 label: label, command: options.command,
                 maxRun: options.maxRun.flatMap { $0 > .zero ? Int($0.components.seconds) : nil },
                 maxIdle: options.maxIdle.flatMap { $0 > .zero ? Int($0.components.seconds) : nil }, grace: reapGrace
@@ -242,6 +244,16 @@ struct RunCommand {
     private var unqueuedCommand: [String] { JobsFlag.command(options.command, jobs: JobsFlag.inherited(environment["XCSLOT_JOBS"])) }
 
     private var label: String { options.label ?? Self.defaultLabel(options.command) }
+
+    /// `--weight N` as given; `auto[:N]`: this pool + project + label's history suggestion, else N.
+    private func resolvedWeight(store: SlotStore, identity: WorkspaceIdentity) -> Int {
+        guard options.autoWeight else { return options.weight }
+        let key = WeightSuggestion.Key(pool: options.pool, project: identity.project, label: label)
+        return WeightSuggestion.suggest(
+            store.history.records(), for: key, cores: ProcessInfo.processInfo.activeProcessorCount,
+            budget: store.budget(pool: options.pool, environment: environment)
+        ) ?? options.weight
+    }
 
     /// `tryAdmit` on every store change (vnode watch + 2 s tick) until admitted or `deadline` passes, with the budget
     /// read again each time (a raised `config.json` budget admits waiters at once), memory pressure too (`MemoryGate`;

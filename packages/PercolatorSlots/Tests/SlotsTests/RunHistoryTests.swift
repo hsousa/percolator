@@ -193,14 +193,39 @@ struct RunHistoryTests {
         try #require(lines.count == 2)
         #expect(lines[0].hasPrefix("ended"))
         let cells = lines[1].split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-        #expect(cells == ["01-15", "08:00", "xcode", "percolator/ptr-1", "swift", "test", "2/4", "10s", "1m30s", "0", "5m21s", "3.0G"])
+        #expect(cells == ["01-15", "08:00", "xcode", "percolator/ptr-1", "swift", "test", "2/4", "-", "10s", "1m30s", "0", "5m21s", "3.0G"])
         #expect(RunHistory.table([]) == "no runs recorded")
         var unknown = record(seq: 2, endedAt: now)
         unknown.budget = nil
         unknown.cpuSeconds = nil
         unknown.peakMemoryBytes = nil
         let unknownCells = RunHistory.table([unknown], timeZone: utc).split(separator: "\n")[1].split(separator: " ").map(String.init)
-        #expect(unknownCells.suffix(6) == ["2/?", "10s", "1m30s", "0", "?", "?"])
+        #expect(unknownCells.suffix(7) == ["2/?", "-", "10s", "1m30s", "0", "?", "?"])
+    }
+
+    @Test func tableShowsEachRowsKeySuggestion() throws {
+        var other = record(seq: 2, endedAt: now)
+        other.label = "build"
+        let suggestions = [WeightSuggestion.Key(record(seq: 1, endedAt: now)): 3]
+        let lines = RunHistory.table([record(seq: 1, endedAt: now), other], suggestions: suggestions, timeZone: TimeZone(identifier: "UTC")!)
+            .split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
+        try #require(lines.count == 3)
+        #expect(lines[0].contains("sugg"))
+        #expect(lines[1].suffix(6).first == "3")
+        #expect(lines[2].suffix(6).first == "-")
+    }
+
+    @Test func historyEntryEncodesTheRecordPlusItsSuggestion() throws {
+        let entry = RunHistory.Entry(record: record(seq: 1, endedAt: now), suggestedWeight: 2)
+        let object = try #require(try JSONSerialization.jsonObject(with: try StoreCoding.encoder().encode(entry)) as? [String: Any])
+        #expect(object["suggestedWeight"] as? Int == 2)
+        #expect(object["label"] as? String == "swift test" && object["weight"] as? Int == 2)
+        let bare = try #require(
+            try JSONSerialization.jsonObject(with: try StoreCoding.encoder().encode(RunHistory.Entry(record: record(seq: 1, endedAt: now), suggestedWeight: nil)))
+                as? [String: Any]
+        )
+        #expect(bare["suggestedWeight"] == nil)
+        #expect(try StoreCoding.decoder().decode(RunRecord.self, from: try StoreCoding.encoder().encode(entry)) == record(seq: 1, endedAt: now))
     }
 
     @Test(arguments: [(UInt64(0), "0M"), (UInt64(512 << 20), "512M"), (UInt64(1536 << 20), "1.5G")])

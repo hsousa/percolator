@@ -12,18 +12,21 @@ set -euo pipefail
 export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
 configuration=Debug
+# History weights (#687) key on the label: the iOS app build differs from test.sh's `build --ios` (build-for-testing),
+# Release from Debug.
+suffix=""
 ios=0
 args=()
 for arg in "$@"; do
   case "$arg" in
-    --release) configuration=Release ;;
+    --release) configuration=Release suffix=" (release)" ;;
     --ios) ios=1 ;;
     *) args+=("$arg") ;;
   esac
 done
 "$root/scripts/remove-stale-pbxproj.sh" "$root"
 if ((ios)); then
-  exec "$root/scripts/xcslot" run --weight 1 --label "build --ios" -- xcodebuild build \
+  exec "$root/scripts/xcslot" run --weight auto:1 --label "build app --ios$suffix" -- xcodebuild build \
     -project "$root/apps/ios/PercolatorCompanion.xcodeproj" \
     -scheme PercolatorCompanion \
     -configuration "$configuration" \
@@ -31,7 +34,7 @@ if ((ios)); then
     -skipPackagePluginValidation \
     ${args[@]+"${args[@]}"}
 fi
-exec "$root/scripts/xcslot" run --weight 1 --label "build" -- xcodebuild build \
+exec "$root/scripts/xcslot" run --weight auto:1 --label "build$suffix" -- xcodebuild build \
   -project "$root/apps/mac/Percolator.xcodeproj" \
   -scheme Percolator \
   -configuration "$configuration" \

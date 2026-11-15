@@ -5,12 +5,20 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct AdmissionTests {
     static let now = Date(timeIntervalSince1970: 1_000_000)
 
-    static func ticket(_ seq: UInt64, weight: Int = 1, worktree: String = "/r/main", admitted: Double? = nil) -> Ticket {
+    /// Enqueued `waited` seconds ago (default `100 − seq`: well under `Admission.agingThreshold`).
+    static func ticket(
+        _ seq: UInt64, weight: Int = 1, worktree: String = "/r/main", admitted: Double? = nil, waited: Double? = nil
+    ) -> Ticket {
         Ticket(
             seq: seq, pid: 100 + Int32(seq), pool: "xcode", weight: weight, project: "p", worktree: worktree, label: "t\(seq)",
-            command: "cmd", enqueuedAt: now.addingTimeInterval(-100 + Double(seq)),
+            command: "cmd", enqueuedAt: now.addingTimeInterval(-(waited ?? 100 - Double(seq))),
             admittedAt: admitted.map { now.addingTimeInterval($0) }
         )
+    }
+
+    static func decide(_ own: Ticket, _ live: [Ticket], budget: Int, priority: Priority? = nil, memory: MemoryPressure = .normal)
+        -> AdmissionResult {
+        Admission.decide(own: own, live: live, budget: budget, priority: priority, now: now, memory: memory)
     }
 
     @Test func fifoAdmitsHeadOnly() {
@@ -26,14 +34,87 @@ import Testing
         #expect(Admission.decide(own: b, live: [running, b, c], budget: 2, priority: nil, now: Self.now) == .admitted)
     }
 
-    @Test func headOfLineBlocksSmallerJobs() {
+    // MARK: - Backfill (#688)
+
+    @Test func smallerJobBackfillsPastABlockedHead() {
         let running = Self.ticket(1, admitted: -5)
         let big = Self.ticket(2, weight: 2), small = Self.ticket(3)
         let live = [running, big, small]
-        #expect(Admission.decide(own: big, live: live, budget: 2, priority: nil, now: Self.now)
-            == .waiting(position: 1, used: 1, budget: 2, holders: [running]))
-        #expect(Admission.decide(own: small, live: live, budget: 2, priority: nil, now: Self.now)
-            == .waiting(position: 2, used: 1, budget: 2, holders: [running]))
+        #expect(Self.decide(big, live, budget: 2) == .waiting(position: 1, used: 1, budget: 2, holders: [running]))
+        #expect(Self.decide(small, live, budget: 2) == .admitted)
+    }
+
+    @Test func backfillersTakeFreeCapacityInLineOrder() {
+        let running = Self.ticket(1, weight: 2, admitted: -5)
+        let big = Self.ticket(2, weight: 3), first = Self.ticket(3), second = Self.ticket(4), third = Self.ticket(5)
+        let live = [running, big, first, second, third]
+        // Budget 4, used 2: two weight-1 tickets fit; the third is reserved out by the two ahead of it.
+        #expect(Self.decide(first, live, budget: 4) == .admitted)
+        #expect(Self.decide(second, live, budget: 4) == .admitted)
+        #expect(Self.decide(third, live, budget: 4) == .waiting(position: 4, used: 2, budget: 4, holders: [running]))
+        // A later ticket that fits never takes capacity a fitting one ahead of it would use.
+        let heavy = Self.ticket(3, weight: 2), light = Self.ticket(4)
+        #expect(Self.decide(light, [running, big, heavy, light], budget: 4)
+            == .waiting(position: 3, used: 2, budget: 4, holders: [running]))
+        #expect(Self.decide(heavy, [running, big, heavy, light], budget: 4) == .admitted)
+    }
+
+    @Test func agedHeadStopsBackfill() {
+        let running = Self.ticket(1, admitted: -5)
+        let big = Self.ticket(2, weight: 2, waited: Admission.agingThreshold), small = Self.ticket(3)
+        #expect(Self.decide(small, [running, big, small], budget: 2) == .waiting(position: 2, used: 1, budget: 2, holders: [running]))
+        // Just under the threshold it still backfills.
+        let young = Self.ticket(2, weight: 2, waited: Admission.agingThreshold - 1)
+        #expect(Self.decide(small, [running, young, small], budget: 2) == .admitted)
+    }
+
+    @Test func agedTicketMidLineStopsOnlyTicketsBehindIt() {
+        let running = Self.ticket(1, weight: 2, admitted: -5)
+        let head = Self.ticket(2, weight: 4), early = Self.ticket(3)
+        let aged = Self.ticket(4, weight: 3, waited: Admission.agingThreshold + 60), late = Self.ticket(5)
+        let live = [running, head, early, aged, late]
+        #expect(Self.decide(early, live, budget: 4) == .admitted)
+        #expect(Self.decide(late, live, budget: 4) == .waiting(position: 4, used: 2, budget: 4, holders: [running]))
+    }
+
+    @Test func ticketWithoutEnqueuedAtCountsAsAged() throws {
+        let running = Self.ticket(1, admitted: -5), small = Self.ticket(3)
+        let json = Data(#"{"seq":2,"pid":102,"pool":"xcode","weight":2}"#.utf8)
+        let legacy = try JSONDecoder().decode(Ticket.self, from: json)
+        #expect(Self.decide(small, [running, legacy, small], budget: 2) == .waiting(position: 2, used: 1, budget: 2, holders: [running]))
+    }
+
+    @Test func backfillFollowsPriorityOrder() {
+        let running = Self.ticket(1, admitted: -5)
+        let big = Self.ticket(2, weight: 2, worktree: "/r/b"), other = Self.ticket(3, worktree: "/r/a"), mine = Self.ticket(4, worktree: "/r/b")
+        let priority = Priority(worktree: "/r/b", until: Self.now.addingTimeInterval(60))
+        let live = [running, big, other, mine]
+        // Line: big (priority, blocked), mine (priority), other. Budget 2, used 1: one slot, mine first.
+        #expect(Self.decide(mine, live, budget: 2, priority: priority) == .admitted)
+        #expect(Self.decide(other, live, budget: 2, priority: priority) == .waiting(position: 3, used: 1, budget: 2, holders: [running]))
+    }
+
+    @Test func overweightHeadOnAnEmptyPoolReservesEverything() {
+        let big = Self.ticket(1, weight: 5), small = Self.ticket(2)
+        #expect(Self.decide(big, [big, small], budget: 2) == .admitted)
+        #expect(Self.decide(small, [big, small], budget: 2) == .waiting(position: 2, used: 0, budget: 2, holders: []))
+    }
+
+    @Test func pressureHoldsABackfiller() {
+        let running = Self.ticket(1, admitted: -5), big = Self.ticket(2, weight: 2), small = Self.ticket(3)
+        #expect(Self.decide(small, [running, big, small], budget: 2, memory: .warn)
+            == .waitingForMemory(level: .warn, used: 1, budget: 2, holders: [running]))
+    }
+
+    @Test func passedHeadReportsBackfilledHolders() {
+        let running = Self.ticket(1, admitted: -5), big = Self.ticket(2, weight: 2), small = Self.ticket(3, admitted: -1)
+        let result = Self.decide(big, [running, big, small], budget: 2)
+        #expect(result == .waiting(position: 1, used: 2, budget: 2, holders: [running, small]))
+        #expect(WaitMessage.render(pool: "xcode", result: result, now: Self.now)
+            == #"xcslot: waiting for xcode (2/2 used, 1st in line): p/main "t1" <1m [1], p/main "t3" <1m [1]"#)
+        var reporter = WaitReporter(pool: "xcode")
+        #expect(reporter.line(for: Self.decide(big, [running, big], budget: 2), now: Self.now) != nil)
+        #expect(reporter.line(for: result, now: Self.now) != nil)
     }
 
     @Test func overweightRunsAloneWhenEmpty() {
@@ -46,10 +127,11 @@ import Testing
         let big = Self.ticket(2, weight: 5)
         #expect(Admission.decide(own: big, live: [running, big], budget: 4, priority: nil, now: Self.now)
             == .waiting(position: 1, used: 1, budget: 4, holders: [running]))
-        // And everything behind it waits too, though it would fit.
+        // A young overweight head lets fitting tickets backfill; an aged one holds them back.
         let small = Self.ticket(3)
-        #expect(Admission.decide(own: small, live: [running, big, small], budget: 4, priority: nil, now: Self.now)
-            == .waiting(position: 2, used: 1, budget: 4, holders: [running]))
+        #expect(Self.decide(small, [running, big, small], budget: 4) == .admitted)
+        let agedBig = Self.ticket(2, weight: 5, waited: Admission.agingThreshold)
+        #expect(Self.decide(small, [running, agedBig, small], budget: 4) == .waiting(position: 2, used: 1, budget: 4, holders: [running]))
     }
 
     @Test func priorityMovesWorktreeToFront() {
@@ -131,10 +213,11 @@ import Testing
         #expect(Admission.decide(own: big, live: [big], budget: 2, priority: nil, now: Self.now, memory: level) == .admitted)
     }
 
-    @Test func pressureLeavesTicketsBehindTheHeadWaitingInLine() {
-        let running = Self.ticket(1, admitted: -5), head = Self.ticket(2), behind = Self.ticket(3)
-        #expect(Admission.decide(own: behind, live: [running, head, behind], budget: 3, priority: nil, now: Self.now, memory: .warn)
-            == .waiting(position: 2, used: 1, budget: 3, holders: [running]))
+    @Test func pressureHoldsEveryFittingTicketAndLeavesTheRestInLine() {
+        let running = Self.ticket(1, admitted: -5), head = Self.ticket(2), behind = Self.ticket(3), last = Self.ticket(4)
+        let live = [running, head, behind, last]
+        #expect(Self.decide(behind, live, budget: 3, memory: .warn) == .waitingForMemory(level: .warn, used: 1, budget: 3, holders: [running]))
+        #expect(Self.decide(last, live, budget: 3, memory: .warn) == .waiting(position: 3, used: 1, budget: 3, holders: [running]))
     }
 
     @Test func pressureNeverMasksAHeadThatDoesNotFit() {

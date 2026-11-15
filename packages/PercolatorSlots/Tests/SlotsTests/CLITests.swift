@@ -79,21 +79,19 @@ struct CLITests {
         #expect(box.orderLines() == ["start", "start", "end", "end"])
     }
 
-    @Test func weightTwoHeadBlocksWeightOneBehindIt() async throws {
+    @Test func weightOneBackfillsPastABlockedWeightTwoHead() async throws {
         let box = try CLISandbox(budget: 2)
         let a = try box.launch(["run", "--"] + box.blocker("a"))
         #expect(await eventually { box.orderLines() == ["a-start"] })
         let b = try box.launch(["run", "--weight", "2", "--"] + box.marker("b"))
         #expect(await eventually { box.tickets().count == 2 })
         let c = try box.launch(["run", "--"] + box.marker("c"))
-        #expect(await eventually { box.tickets().count == 3 })
-        try await Task.sleep(for: .seconds(1))
-        #expect(box.orderLines() == ["a-start"], "c fits the free slot but must not pass the weight-2 head")
+        #expect(await c.wait() == 0, "c fits the free slot and backfills past the young weight-2 head")
+        #expect(box.orderLines() == ["a-start", "c"])
         box.go("a")
         #expect(await a.wait() == 0)
         #expect(await b.wait() == 0)
-        #expect(await c.wait() == 0)
-        #expect(box.orderLines() == ["a-start", "a-end", "b", "c"])
+        #expect(box.orderLines() == ["a-start", "c", "a-end", "b"])
     }
 
     // MARK: - Budget changes while waiting (#592)

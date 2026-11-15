@@ -142,15 +142,21 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        // Exits at once: the prompt write (or the flush before it) races the exit, whichever way it falls.
+        // Exits at once, racing the start. Before the prompt is published (the runner suspends in the handshake right
+        // after the spawn, so a loaded machine sees the exit there: #710) the launch failed and the prompt
+        // throws "Couldn't start"; during the flush before the write, or at the write, it is a crash and the prompt throws
+        // another launch failure, which must never overwrite it; after the write it is a crash and the prompt returns.
         try f.fake.enqueue(["#exit 1"])
-        _ = try? await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
-        #expect(await waitFor { await f.store.session(session.id)?.agents[0].lastExit?.reason == .crashed })
+        var thrown: ProtocolError?
+        do { try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go")) } catch let error as ProtocolError { thrown = error }
+        let expected: AgentExit.Reason = thrown?.message.hasPrefix("Couldn't start") == true ? .launchFailed : .crashed
+        #expect(thrown == nil || thrown?.code == .launchFailed)
+        #expect(await waitFor { await f.store.session(session.id)?.agents[0].lastExit?.reason == expected }, "prompt threw \(String(describing: thrown))")
         let stored = try #require(await f.store.session(session.id))
-        #expect(stored.agents[0].lastExit?.reason == .crashed)
+        #expect(stored.agents[0].lastExit?.reason == expected)
         #expect(stored.status == .stopped)
         await f.agents.stop([agent])
-        #expect(await f.store.session(session.id)?.agents[0].lastExit?.reason == .crashed)
+        #expect(await f.store.session(session.id)?.agents[0].lastExit?.reason == expected)
     }
 
     @Test(.timeLimit(.minutes(1)))

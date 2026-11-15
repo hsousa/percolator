@@ -539,6 +539,32 @@ final class ReportGate: Sendable {
     static let stamp = AgentRunnerTests.stamp
     static let sessionID = "00000000-0000-4000-8000-000000000001"
 
+    /// The kernel handle of the pipe `fd` of `pid` is an end of (nil: not a pipe, or gone).
+    static func pipeHandle(pid: pid_t, fd: Int32) -> UInt64? {
+        var info = pipe_fdinfo()
+        let size = Int32(MemoryLayout<pipe_fdinfo>.size)
+        guard proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, &info, size) == size else { return nil }
+        return info.pipeinfo.pipe_handle
+    }
+
+    /// This process and its children that have an end of pipe `handle` open (as `pid:fd`).
+    static func processesHoldingPipe(_ handle: UInt64) -> [String] {
+        let me = getpid()
+        var children = [pid_t](repeating: 0, count: 4096)
+        let count = children.withUnsafeMutableBytes { proc_listchildpids(me, $0.baseAddress, Int32($0.count)) }
+        var holders: [String] = []
+        for pid in [me] + children.prefix(Int(max(count, 0))) where pid > 0 {
+            let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+            guard needed > 0 else { continue }
+            var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / MemoryLayout<proc_fdinfo>.size + 32)
+            let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * MemoryLayout<proc_fdinfo>.size))
+            for fd in fds.prefix(Int(max(bytes, 0)) / MemoryLayout<proc_fdinfo>.size) where fd.proc_fdtype == PROX_FDTYPE_PIPE {
+                if pipeHandle(pid: pid, fd: fd.proc_fd) == handle { holders.append("\(pid):\(fd.proc_fd)") }
+            }
+        }
+        return holders
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aPromptClaudeCannotReadKillsTheProcessAndReportsACrash() async throws {
         let temp = try TempDir()
@@ -551,11 +577,18 @@ final class ReportGate: Sendable {
             await gate.pass(update)
             await log.reporter(update)
         })
-        // Claude closes its stdin but stays alive, so the prompt write fails with EPIPE.
-        try fake.enqueue(["#closestdin", FakeLine.initialize(sessionID: Self.sessionID), "#sleep 30"])
+        // Claude closes its stdin but stays alive, so the prompt write fails with EPIPE. It waits for `probed` first, so
+        // the test can read which pipe its stdin is.
+        try fake.enqueue(["#waitfile probed", "#closestdin", FakeLine.initialize(sessionID: Self.sessionID), "#sleep 30"])
         let start = Task { try await runner.startTurn("hi", idleTimeout: .seconds(60), launch: { fake.configuration(workspace: temp.url) }) }
-        // The init line is printed after the close: once the hub has it, the write can only fail.
+        #expect(await waitFor { !fake.launchPIDs().isEmpty })
+        let stdin = try #require(fake.launchPIDs().first.flatMap { Self.pipeHandle(pid: $0, fd: 0) })
+        #expect(!Self.processesHoldingPipe(stdin).isEmpty, "the fake's stdin, still open: the scan sees holders")
+        try fake.touch("probed")
+        // The init line is printed after the close. The write fails only once no read end is left: a child a parallel
+        // test spawned while the runner held its copy (between the pipe and the spawn) keeps one until its exec (#710).
         #expect(await TerminalProbe.eventually { gate.entered && hub.conversation(Self.agent).info != nil })
+        #expect(await waitFor { Self.processesHoldingPipe(stdin).isEmpty })
         gate.release()
 
         let error = await #expect(throws: ProtocolError.self) { try await start.value }

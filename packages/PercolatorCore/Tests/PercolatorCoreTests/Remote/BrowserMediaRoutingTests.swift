@@ -109,6 +109,13 @@ import Testing
             _ = try await peer.request(.sub(.session(BrowserMediaRoutingTests.session)))
         }
 
+        /// Host `stop`s sent. A session ends at once but its `stop` goes out through the control pump (#710:
+        /// read right after `sessionCount() == 0` it was sometimes still queued), so wait for the pump first.
+        func stops() async -> [HostMediaControl] {
+            await media.controlsSent()
+            return host.medias.flatMap(\.sent).filter { if case .stop = $0 { true } else { false } }
+        }
+
         func encodes() async -> [HostMediaControl] {
             await media.controlsSent()
             return host.medias.flatMap(\.sent).filter { if case .encode = $0 { true } else { false } }
@@ -201,8 +208,7 @@ import Testing
             }
             #expect(ended == BrowserMediaEnded(tabID: Self.tab, streamID: first.streamID, reason: .unsubscribed))
             #expect(await rig.media.sessionCount() == 1, "the other viewer keeps its stream")
-            let stops = rig.host.medias.flatMap(\.sent).filter { if case .stop = $0 { true } else { false } }
-            #expect(stops.count == 1)
+            #expect(await rig.stops().count == 1)
         }
     }
 
@@ -241,8 +247,7 @@ import Testing
             #expect(await pollUntil { await rig.encodes().count == 1 })
             peer.transport.cancel()
             #expect(await pollUntil { await rig.media.sessionCount() == 0 })
-            let stops = rig.host.medias.flatMap(\.sent).filter { if case .stop = $0 { true } else { false } }
-            #expect(stops.count == 1)
+            #expect(await rig.stops().count == 1)
         }
     }
 }

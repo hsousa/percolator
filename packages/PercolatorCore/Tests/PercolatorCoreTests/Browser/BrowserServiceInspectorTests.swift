@@ -425,6 +425,9 @@ import PercolatorProtocol
         try await withRig { rig in
             try await open(rig)
             try await rig.service.attachViewer(BrowserViewerAttachParams(tabID: rig.tab, attached: true, surface: .inspector), connection: UUID())
+            // Placed on the first inspector before it ends: a sync that runs only after the close sends nothing (no
+            // inspector), which a loaded run hit (#710).
+            await rig.service.surfaceViewerSynced(rig.tab)
             emitSurface(rig, BrowserHostEventName.inspectorClosed, ["reason": "disconnected"])
             #expect(await rig.eventually { $0?.inspector == nil })
             try await rig.service.openInspector(rig.target)

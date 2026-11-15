@@ -45,6 +45,12 @@ private final class TestWindow: NSWindow {
     override var attachedSheet: NSWindow? { shownSheet ?? super.attachedSheet }
 }
 
+/// Holds a test's windows until the test (its suite instance) ends.
+@MainActor
+private final class WindowKeeper {
+    var held: [NSWindow] = []
+}
+
 /// #323: the surface hosts the tab's context through `CALayerHost`, swaps it without a blank and clears it.
 /// An "other" mouse button event (`buttonNumber` = `button`; AppKit's mouseEvent constructor can't set it). Shared with
 /// `BrowserRemoteSurfaceViewTests`.
@@ -77,11 +83,16 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
         source.sessions[session.id] = session
     }
 
+    /// Every window a test makes, held for the whole test: a caller that drops one (`_`) would otherwise lose it at the
+    /// next autorelease drain, which a loaded run makes likely, and its surface would leave every window (#690).
+    private let windows = WindowKeeper()
+
     private func window(_ view: NSView, shown: Bool = true) -> TestWindow {
         let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.shown = shown
         window.contentView = view
+        windows.held.append(window)
         return window
     }
 
@@ -1011,8 +1022,8 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
         source.viewer?.yield(.permission(Self.permission))
         try await waitUntil { secondShown }
         #expect(firstDone == nil)
-        other.contentView = nil
-        try await waitUntil { firstDone != nil }
+        other.contentView = nil  // hands over synchronously (`viewWillMove(toWindow: nil)`): nothing to wait for
+        #expect(firstDone != nil)
         #expect(model.nativeOwner == ObjectIdentifier(first) && first.nativeShownID == Self.permission.id)
         firstDone?(.alertFirstButtonReturn)
         try await waitUntil { source.answers.count == 1 }

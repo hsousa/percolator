@@ -1,0 +1,1 @@
+INTERNAL: xcslot writes a per-job timeline (events, test progress, CPU/memory samples, output) under live/. (#705)

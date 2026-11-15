@@ -29,8 +29,7 @@ public struct OutputLog: Sendable {
     private var first = 0  // index of the oldest kept line in `ring`
     private var keptBytes = 0
     private var dropped = 0
-    private var pending: [Int: [UInt8]] = [:]
-    private var truncated: Set<Int> = []
+    private var splitter = LineSplitter()
     private var progress = TestProgress()
     /// Complete lines reporting a time limit so far (`Summary.timeLimitHits` also counts a pending partial line).
     public private(set) var timeLimitHits = 0
@@ -41,34 +40,14 @@ public struct OutputLog: Sendable {
     }
 
     public mutating func feed(_ data: UnsafeRawBufferPointer, source: Int = 0) {
-        var start = 0
-        while start < data.count {
-            guard let newline = data[start...].firstIndex(of: 0x0A) else {
-                appendPending(data[start...], source: source)
-                return
-            }
-            appendPending(data[start..<newline], source: source)
-            completeLine(source: source)
-            start = newline + 1
-        }
+        for line in splitter.feed(data, source: source) { complete(line) }
     }
 
     public mutating func feed(_ bytes: [UInt8], source: Int = 0) {
         bytes.withUnsafeBytes { feed($0, source: source) }
     }
 
-    private mutating func appendPending(_ part: Slice<UnsafeRawBufferPointer>, source: Int) {
-        guard !part.isEmpty else { return }
-        var line = pending.removeValue(forKey: source) ?? []
-        let room = Self.maxLineBytes - line.count
-        if room < part.count { truncated.insert(source) }
-        if room > 0 { line.append(contentsOf: part.prefix(room)) }
-        pending[source] = line
-    }
-
-    private mutating func completeLine(source: Int) {
-        var line = pending.removeValue(forKey: source) ?? []
-        if truncated.remove(source) != nil { line += Array(" …".utf8) }
+    private mutating func complete(_ line: [UInt8]) {
         progress.consume(line)
         if TestProgress.contains(line, Self.timeLimitMarker) { timeLimitHits += 1 }
         ring.append(line)
@@ -88,7 +67,7 @@ public struct OutputLog: Sendable {
     /// The kept lines plus pending partial lines (as if each ended now), and the unfinished tests (≤ `limit` each).
     public func summary(limit: Int = 10) -> Summary {
         var copy = self
-        for source in pending.keys.sorted() { copy.completeLine(source: source) }
+        for line in copy.splitter.flush() { copy.complete(line) }
         return Summary(
             lines: copy.ring[copy.first...].map(TerminalText.clean),
             dropped: copy.dropped,
@@ -106,6 +85,16 @@ public struct OutputLog: Sendable {
 public struct TestProgress: Sendable {
     public enum Kind: Sendable { case test, suite }
 
+    public enum Result: String, Codable, Sendable { case started, passed, failed, skipped }
+
+    /// A start, or the finish of a test/suite that was started (a finish without a start is not one; a passing
+    /// parameterized test's finish also finishes its open cases, as `passed`, before itself).
+    public struct Transition: Sendable, Equatable {
+        public var kind: Kind
+        public var name: String
+        public var result: Result
+    }
+
     static let maxTracked = 512
 
     private struct Key: Hashable {
@@ -118,26 +107,33 @@ public struct TestProgress: Sendable {
 
     public init() {}
 
-    public mutating func consume(_ line: [UInt8]) {
+    @discardableResult
+    public mutating func consume(_ line: [UInt8]) -> [Transition] {
         // Cheap filter before decoding: every recognized line contains "Test " or "Suite ".
-        guard Self.contains(line, Self.testWord) || Self.contains(line, Self.suiteWord) else { return }
-        consume(line: TerminalText.clean(line))
+        guard Self.contains(line, Self.testWord) || Self.contains(line, Self.suiteWord) else { return [] }
+        return consume(line: TerminalText.clean(line))
     }
 
-    public mutating func consume(line: String) {
-        if let (kind, name, started) = Self.xctest(line) {
-            if started {
+    @discardableResult
+    public mutating func consume(line: String) -> [Transition] {
+        if let (kind, name, verb) = Self.xctest(line) {
+            if verb == .started {
                 start(Key(kind: kind, name: name))
-            } else {
-                finish([Key(kind: kind, name: name)])
+                return [Transition(kind: kind, name: name, result: .started)]
             }
+            guard finish([(Key(kind: kind, name: name), verb)]) != nil else { return [] }
+            return [Transition(kind: kind, name: name, result: verb)]
         } else if let (kind, rest) = Self.swiftTesting(line) {
             if rest.hasSuffix(" started.") {
-                start(Key(kind: kind, name: String(rest.dropLast(" started.".count))))
-            } else if let name = finish(Self.finishCandidates(rest).map { Key(kind: kind, name: $0) }), kind == .test {
-                finishCases(of: name)
+                let name = String(rest.dropLast(" started.".count))
+                start(Key(kind: kind, name: name))
+                return [Transition(kind: kind, name: name, result: .started)]
             }
+            guard let (name, verb) = finish(Self.finishCandidates(rest).map { (Key(kind: kind, name: $0.name), $0.verb) }) else { return [] }
+            let cases = kind == .test ? finishCases(of: name).map { Transition(kind: .test, name: $0, result: .passed) } : []
+            return cases + [Transition(kind: kind, name: name, result: verb)]
         }
+        return []
     }
 
     public func unfinished(_ kind: Kind, limit: Int = 10) -> [String] {
@@ -152,33 +148,33 @@ public struct TestProgress: Sendable {
         }
     }
 
-    /// Finishes the first candidate that is open (a finish without a start is ignored); its name, if any.
-    @discardableResult
-    private mutating func finish(_ candidates: [Key]) -> String? {
-        guard let key = candidates.first(where: { open[$0] != nil }), let entry = open[key] else { return nil }
-        open[key] = entry.count > 1 ? (entry.count - 1, entry.lastStart) : nil
-        return key.name
+    /// Finishes the first candidate that is open (a finish without a start is ignored); its name and verb, if any.
+    private mutating func finish(_ candidates: [(key: Key, verb: Result)]) -> (name: String, verb: Result)? {
+        guard let candidate = candidates.first(where: { open[$0.key] != nil }), let entry = open[candidate.key] else { return nil }
+        open[candidate.key] = entry.count > 1 ? (entry.count - 1, entry.lastStart) : nil
+        return (candidate.key.name, candidate.verb)
     }
 
     /// Closes the open cases of a finished parameterized test: `swift test` prints `Test case passing … to <test> started.`
     /// per case but no finish line for a passing one.
-    private mutating func finishCases(of test: String) {
+    /// The closed cases' names, in start order.
+    private mutating func finishCases(of test: String) -> [String] {
         let suffix = " to " + test
-        for key in open.keys where key.kind == .test && key.name.hasPrefix("case passing ") && key.name.hasSuffix(suffix) {
-            open[key] = nil
-        }
+        let cases = open.filter { $0.key.kind == .test && $0.key.name.hasPrefix("case passing ") && $0.key.name.hasSuffix(suffix) }
+            .sorted { $0.value.lastStart < $1.value.lastStart }.map(\.key)
+        for key in cases { open[key] = nil }
+        return cases.map(\.name)
     }
 
     /// `Test Case '<name>' started…` / `passed|failed|skipped…` (also xcodebuild's `Test case`), `Test Suite '<name>' …`.
-    static func xctest(_ line: String) -> (Kind, String, Bool)? {
+    static func xctest(_ line: String) -> (Kind, String, Result)? {
         for (prefix, kind) in [("Test Case '", Kind.test), ("Test case '", .test), ("Test Suite '", .suite)] {
             guard let open = line.range(of: prefix), let close = line.range(of: "' ", range: open.upperBound..<line.endIndex) else {
                 continue
             }
             let name = String(line[open.upperBound..<close.lowerBound])
             let verb = line[close.upperBound...]
-            if verb.hasPrefix("started") { return (kind, name, true) }
-            if verb.hasPrefix("passed") || verb.hasPrefix("failed") || verb.hasPrefix("skipped") { return (kind, name, false) }
+            for result in [Result.started, .passed, .failed, .skipped] where verb.hasPrefix(result.rawValue) { return (kind, name, result) }
         }
         return nil
     }
@@ -196,16 +192,17 @@ public struct TestProgress: Sendable {
 
     /// Possible names in `<name> passed after …` / `failed after …` / `skipped[.:]…` / `passed.`: every split at such a
     /// verb (a display name may contain one), the first open one wins.
-    static func finishCandidates(_ rest: Substring) -> [String] {
-        var names: [String] = []
-        for verb in [" passed", " failed", " skipped"] {
+    static func finishCandidates(_ rest: Substring) -> [(name: String, verb: Result)] {
+        var names: [(name: String, verb: Result)] = []
+        for result in [Result.passed, .failed, .skipped] {
+            let verb = " " + result.rawValue
             var from = rest.startIndex
             while let found = rest.range(of: verb, range: from..<rest.endIndex) {
                 let after = rest[found.upperBound...]
                 if after.isEmpty || after.hasPrefix(" after ") || after.hasPrefix(".") || after.hasPrefix(":") || after.hasPrefix(" with ") {
                     let name = rest[..<found.lowerBound]
-                    names.append(String(name))
-                    if let test = withoutCaseCount(name) { names.append(String(test)) }
+                    names.append((String(name), result))
+                    if let test = withoutCaseCount(name) { names.append((String(test), result)) }
                 }
                 from = found.upperBound
             }
@@ -274,5 +271,50 @@ public enum TerminalText {
             }
         }
         return segments.last { !$0.isEmpty } ?? ""
+    }
+}
+
+/// Bytes -> complete lines, one pending partial line per source (stdout/stderr pipes split lines independently), each
+/// line capped at `OutputLog.maxLineBytes` (a cut line ends with ` …`).
+public struct LineSplitter: Sendable {
+    private var pending: [Int: [UInt8]] = [:]
+    private var truncated: Set<Int> = []
+
+    public init() {}
+
+    /// The lines `data` completes (without their newline).
+    public mutating func feed(_ data: UnsafeRawBufferPointer, source: Int) -> [[UInt8]] {
+        var lines: [[UInt8]] = []
+        var start = 0
+        while start < data.count {
+            guard let newline = data[start...].firstIndex(of: 0x0A) else {
+                appendPending(data[start...], source: source)
+                break
+            }
+            appendPending(data[start..<newline], source: source)
+            lines.append(complete(source: source))
+            start = newline + 1
+        }
+        return lines
+    }
+
+    /// Every pending partial line, completed (by source).
+    public mutating func flush() -> [[UInt8]] {
+        pending.keys.sorted().map { complete(source: $0) }
+    }
+
+    private mutating func appendPending(_ part: Slice<UnsafeRawBufferPointer>, source: Int) {
+        guard !part.isEmpty else { return }
+        var line = pending.removeValue(forKey: source) ?? []
+        let room = OutputLog.maxLineBytes - line.count
+        if room < part.count { truncated.insert(source) }
+        if room > 0 { line.append(contentsOf: part.prefix(room)) }
+        pending[source] = line
+    }
+
+    private mutating func complete(source: Int) -> [UInt8] {
+        var line = pending.removeValue(forKey: source) ?? []
+        if truncated.remove(source) != nil { line += Array(" …".utf8) }
+        return line
     }
 }

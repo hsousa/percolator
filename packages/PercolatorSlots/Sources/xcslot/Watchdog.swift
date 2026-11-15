@@ -43,6 +43,7 @@ final class RunWatchdog: Sendable {
     let settings: Settings
     private let held: HeldTicket
     private let output: OutputMonitor
+    private let timeline: TimelineRecorder?
     private let clock = SuspendingClock()
     private let origin: SuspendingClock.Instant
     private let shared: Mutex<Shared>
@@ -51,12 +52,13 @@ final class RunWatchdog: Sendable {
     private let child = Atomic<Int32>(0)
 
     /// Nil when both limits are off (no thread, no timers).
-    init?(settings: Settings, held: HeldTicket, output: OutputMonitor) {
+    init?(settings: Settings, held: HeldTicket, output: OutputMonitor, timeline: TimelineRecorder? = nil) {
         let state = WatchdogState(maxRun: settings.maxRun, maxIdle: settings.maxIdle, start: 0)
         guard !state.isDisabled else { return nil }
         self.settings = settings
         self.held = held
         self.output = output
+        self.timeline = timeline
         origin = clock.now
         shared = Mutex(Shared(state: state))
     }
@@ -162,8 +164,9 @@ final class RunWatchdog: Sendable {
     private func captureStallIfTimedOut(_ pid: pid_t) {
         guard !shared.withLock({ $0.stallCaptured }), output.sawTimeLimit() else { return }
         shared.withLock { $0.stallCaptured = true }
-        HangDiagnostics(settings: settings, ticket: held.ticket, childPid: pid)
+        let report = HangDiagnostics(settings: settings, ticket: held.ticket, childPid: pid)
             .captureStall(tree: ProcessTree.snapshot(root: pid), output: output.summary())
+        timeline?.event(TimelineEvent(at: Date(), kind: .stall, path: report?.path))
     }
 
     /// The child's exit is already pending (not reaped: `supervise` waits for us before reaping).
@@ -176,9 +179,10 @@ final class RunWatchdog: Sendable {
 
     private func kill(_ pid: pid_t, verdict: WatchdogVerdict) {
         let tree = ProcessTree.snapshot(root: pid)
-        HangDiagnostics(settings: settings, ticket: held.ticket, childPid: pid).capture(verdict: verdict, tree: tree, output: output.summary())
-        // The diagnostics take seconds: a child that exited meanwhile keeps its own status (report stays).
+        let report = HangDiagnostics(settings: settings, ticket: held.ticket, childPid: pid).capture(verdict: verdict, tree: tree, output: output.summary())
+        // The diagnostics take seconds: a child that exited meanwhile keeps its own status (report stays, no hang event).
         if Self.hasExited(pid) { return }
+        timeline?.event(TimelineEvent(at: Date(), kind: .hang, message: verdict.message, path: report?.path))
         shared.withLock { $0.verdict = verdict }
         var targets = Set(tree.compactMap { ProcessTree.identity($0.pid) })
         func signalAll(_ sig: Int32) {
@@ -213,7 +217,9 @@ struct HangDiagnostics {
     let ticket: Ticket
     let childPid: pid_t
 
-    func capture(verdict: WatchdogVerdict, tree: [TreeProcess], output: OutputLog.Summary?) {
+    /// The report written, if any.
+    @discardableResult
+    func capture(verdict: WatchdogVerdict, tree: [TreeProcess], output: OutputLog.Summary?) -> URL? {
         let date = Date()
         sweepOldFiles(now: date)
         // One 3 s budget for all lines: a stalled stderr consumer delays the kill by at most that.
@@ -227,14 +233,17 @@ struct HangDiagnostics {
         do {
             try write(text, sampling: HangReport.sampleOrder(tree), of: tree, to: file)
             stderr.write("xcslot: hang report: \(file.path)")
+            return file
         } catch {
             stderr.write("xcslot: hang report not written (\(error.localizedDescription))")
+            return nil
         }
     }
 
     /// The stall report: `stall-<hang report name>` with `HangReport.stallReason`, and one stderr line naming it. The
     /// job keeps running.
-    func captureStall(tree: [TreeProcess], output: OutputLog.Summary?) {
+    @discardableResult
+    func captureStall(tree: [TreeProcess], output: OutputLog.Summary?) -> URL? {
         let date = Date()
         sweepOldFiles(now: date)
         let stderr = BoundedStderr(wall: 3)
@@ -244,8 +253,10 @@ struct HangDiagnostics {
         do {
             try write(text, sampling: HangReport.stallSampleOrder(tree), of: tree, to: file)
             stderr.write("xcslot: \(ticket.pool):\(ticket.seq) a test exceeded its time limit; stall report: \(file.path)")
+            return file
         } catch {
             stderr.write("xcslot: stall report not written (\(error.localizedDescription))")
+            return nil
         }
     }
 

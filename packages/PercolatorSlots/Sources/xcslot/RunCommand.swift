@@ -69,25 +69,36 @@ struct RunCommand {
             return failOpen(error, lease: lease)
         }
         let relay = SignalRelay(waiting: held, signals: dispositions.active)
+        let timeline = TimelineRecorder.start(root: store.root, ticket: held.ticket, startedAt: startedAt, environment: environment)
+        if let timeline {
+            relay.onWaitingExit { status in timeline.finish([TimelineEvent(at: Date(), kind: .exit, exit: status, seconds: 0)]) }
+        }
 
         let budget: Int
-        switch await waitForAdmission(held, store: store, deadline: deadline, lease: lease) {
+        switch await waitForAdmission(held, store: store, deadline: deadline, lease: lease, timeline: timeline) {
         case .admitted(let admittedBudget): budget = admittedBudget
         case .yielded:
             relay.uninstall()
             held.release()
             lease?.release()
-            Console.error(WaitMessage.deviceYielded(udids: lease?.udids ?? []))
+            let line = WaitMessage.deviceYielded(udids: lease?.udids ?? [])
+            Console.error(line)
+            timeline?.finish([TimelineEvent(at: Date(), kind: .yielded, message: line)])
             return nil
         case .gaveUp(let memory):
             relay.finish()
             held.release()
             lease?.release()
-            Console.error(WaitMessage.gaveUp(pool: options.pool, after: options.maxWait ?? CLIParse.defaultMaxWait, memory: memory))
+            let line = WaitMessage.gaveUp(pool: options.pool, after: options.maxWait ?? CLIParse.defaultMaxWait, memory: memory)
+            Console.error(line)
+            timeline?.finish([
+                TimelineEvent(at: Date(), kind: .gaveUp, message: line), TimelineEvent(at: Date(), kind: .exit, exit: ExitCode.gaveUp, seconds: 0),
+            ])
             return ExitCode.gaveUp
         case .failed(let error):
             relay.uninstall()
             held.release()
+            timeline?.finish([TimelineEvent(at: Date(), kind: .unqueued, message: "queue unavailable (\(error.reason)), running unqueued")])
             return failOpen(error, lease: lease)
         }
         let waited = ContinuousClock.now - start
@@ -95,7 +106,7 @@ struct RunCommand {
 
         let ticket = held.ticket
         let jobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: ticket.weight, used: held.usedAtAdmission ?? 0)
-        let childEnvironment = childEnvironment(ticket: ticket, jobs: jobs, lease: lease)
+        let childEnvironment = childEnvironment(ticket: ticket, jobs: jobs, lease: lease, timeline: timeline)
         let command = JobsFlag.command(options.command, jobs: jobs)
         let qos = RunQoS.decide(environment: environment, prioritized: held.prioritizedAtAdmission)
         if let ignored = qos.ignored { Console.error(RunQoS.invalidWarning(ignored)) }
@@ -110,9 +121,12 @@ struct RunCommand {
         // statted (activity) and read back (hang report tail).
         let settings = RunWatchdog.Settings(options: options, environment: environment, storeRoot: store.root, relayed: relay.signals)
         let idleOn = (options.maxIdle ?? .zero) > .zero
-        let output = OutputMonitor.make(open: dispositions.openStandardFds, interpose: idleOn)
-        let watchdog = RunWatchdog(settings: settings, held: held, output: output)
-        let meter = RunMeter(interval: WatchdogEnvironment.meterInterval(environment))
+        let output = OutputMonitor.make(open: dispositions.openStandardFds, interpose: idleOn, timeline: timeline)
+        let captured = !output.relays.isEmpty || !output.files.isEmpty
+        timeline?.event(TimelineEvent(at: ticket.admittedAt ?? Date(), kind: .admitted, output: captured ? .captured : .notCaptured))
+        timeline?.follow(files: output.files)
+        let watchdog = RunWatchdog(settings: settings, held: held, output: output, timeline: timeline)
+        let meter = RunMeter(interval: WatchdogEnvironment.meterInterval(environment), timeline: timeline)
         let pid: pid_t
         do {
             pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
@@ -127,6 +141,7 @@ struct RunCommand {
             held.release()
             lease?.release()
             Console.error(error.message)
+            timeline?.finish([TimelineEvent(at: Date(), kind: .exit, message: error.message, exit: error.exitCode, seconds: 0)])
             return error.exitCode
         }
         output.childStarted()
@@ -140,6 +155,8 @@ struct RunCommand {
         lease?.release()
         output.finish()
         let exit = watchdog?.verdict == nil ? outcome.status : ExitCode.hung
+        let ran = max(0, Date().timeIntervalSince(ticket.admittedAt ?? Date()))
+        timeline?.finish([TimelineEvent(at: Date(), kind: .exit, exit: exit, seconds: ran)])
         let cost = RunCost(budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter)
         record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit, store: store)
         if let verdict = watchdog?.verdict {
@@ -261,7 +278,7 @@ struct RunCommand {
     /// memory level change. Holding `lease`: yields when a slot-holding run waits for one of its
     /// devices (checked on each wake; a failed check never yields).
     private func waitForAdmission(
-        _ held: HeldTicket, store: SlotStore, deadline: ContinuousClock.Instant, lease: DeviceLease?
+        _ held: HeldTicket, store: SlotStore, deadline: ContinuousClock.Instant, lease: DeviceLease?, timeline: TimelineRecorder?
     ) async -> WaitOutcome {
         let devices = store.devices
         let (wake, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -295,7 +312,10 @@ struct RunCommand {
             }
             if result == .admitted { return .admitted(budget: budget) }
             if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded }
-            if let line = reporter.line(for: result, now: Date()) { Console.error(line) }
+            if let line = reporter.line(for: result, now: Date()) {
+                Console.error(line)
+                timeline?.event(TimelineEvent(at: Date(), kind: .wait, message: line))
+            }
             if ContinuousClock.now >= deadline {
                 guard case .waitingForMemory(let level, _, _, _) = result else { return .gaveUp(memory: nil) }
                 return .gaveUp(memory: level)
@@ -313,8 +333,10 @@ struct RunCommand {
         return runUnqueued(lease)
     }
 
-    private func childEnvironment(ticket: Ticket, jobs: Int, lease: DeviceLease?) -> [String: String] {
+    private func childEnvironment(ticket: Ticket, jobs: Int, lease: DeviceLease?, timeline: TimelineRecorder?) -> [String: String] {
         var child = environment
+        // Without a timeline of our own, a nested run's parent is our ticket, never an outer run's timeline.
+        child[Timeline.idVariable] = timeline?.id
         if let lease {
             child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
         }

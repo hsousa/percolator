@@ -155,6 +155,15 @@ struct DeviceLeaseCLITests {
         #expect(await a.wait(seconds: 20) == 0, "A: \(a.stderr)")
         #expect(a.stderr.contains("xcslot: yielding device X to a run that holds a slot; waiting again"))
         #expect(box.orderLines() == ["b", "a"])
+        // A's yielded ticket's timeline ends with `yielded` (no exit); its re-enqueued ticket gets its own, run to exit.
+        let live = box.home.appending(path: "v1/live")
+        let mine = ((try? FileManager.default.contentsOfDirectory(atPath: live.path)) ?? [])
+            .filter { Timeline.parseDirectoryName($0)?.pid == a.pid }
+            .map { TimelineReader(dir: live.appending(path: $0)) }
+            .sorted { ($0.meta()?.seq ?? 0) < ($1.meta()?.seq ?? 0) }
+        #expect(mine.count == 2)
+        #expect(mine.first?.events().items.last?.kind == .yielded)
+        #expect(mine.last?.events().items.last?.kind == .exit)
     }
 
     @Test func shimRefusalRunsUnqueuedHoldingTheLease() async throws {

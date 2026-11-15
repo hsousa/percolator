@@ -12,7 +12,7 @@ import Synchronization
 final class OutputMonitor: Sendable {
     let relays: [OutputRelay]
     private let statted: [Int32]
-    private let files: [(fd: Int32, startSize: Int64)]
+    let files: [(fd: Int32, startSize: Int64)]
     private let log: SharedOutputLog
 
     private init(relays: [OutputRelay], statted: [Int32], files: [(fd: Int32, startSize: Int64)], log: SharedOutputLog) {
@@ -23,8 +23,9 @@ final class OutputMonitor: Sendable {
     }
 
     /// Classifies our fds 1 and 2 (those `open`); interposes pipes/sockets only when `interpose` (idle watchdog on).
-    static func make(open: [Int32], interpose: Bool) -> OutputMonitor {
-        let log = SharedOutputLog()
+    /// Relayed bytes also go to `timeline`.
+    static func make(open: [Int32], interpose: Bool, timeline: TimelineRecorder? = nil) -> OutputMonitor {
+        let log = SharedOutputLog(timeline: timeline)
         var relays: [OutputRelay] = []
         var statted: [Int32] = []
         var files: [(fd: Int32, startSize: Int64)] = []
@@ -135,9 +136,13 @@ final class OutputMonitor: Sendable {
 /// The relays' common `OutputLog` (a relay thread per pipe feeds it; the watchdog thread copies it at capture).
 final class SharedOutputLog: Sendable {
     private let state = Mutex(OutputLog())
+    private let timeline: TimelineRecorder?
+
+    init(timeline: TimelineRecorder? = nil) { self.timeline = timeline }
 
     func feed(_ data: UnsafeRawBufferPointer, source: Int) {
         state.withLock { $0.feed(data, source: source) }
+        timeline?.feed(data, source: source)
     }
 
     func snapshot() -> OutputLog { state.withLock { $0 } }

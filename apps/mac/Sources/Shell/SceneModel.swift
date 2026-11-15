@@ -12,7 +12,26 @@ final class SceneModel {
     let id = UUID()
     /// What `WindowStateStore` and `@SceneStorage` know this window by; survives a relaunch (`id` does not).
     var windowID: UUID?
-    var state = ClientSceneState()
+    var state = ClientSceneState() {
+        didSet {
+            let collapsed = state.collapsedGroupIDs
+            if collapsed != collapsedGroupIDs { collapsedGroupIDs = collapsed }
+            guard state.selectedSession != oldValue.selectedSession else { return }
+            if let old = oldValue.selectedSession { selection.set(old, false) }
+            if let new = state.selectedSession { selection.set(new, true) }
+        }
+    }
+    /// `state.collapsedGroupIDs`, kept apart so what builds a `SidebarModel` (the List body, the quick-switch list)
+    /// isn't woken by every other `state` write, a selection change above all (#633).
+    private(set) var collapsedGroupIDs: Set<GroupID> = []
+    /// One observable flag per session (#633): a selection change re-runs only the deselected and selected rows.
+    @ObservationIgnored private let selection = ObservedCells<SessionID, Bool>(empty: false)
+
+    /// Whether `session` is this window's selection. Reads its own flag only (not `state`), so a row reading it is
+    /// woken by its own selection changing, never by another row's or by other window state.
+    func isSelected(_ session: SessionID) -> Bool {
+        selection[session]
+    }
     var errorMessage: String?
     /// A hand-off was refused because the agent is working: asks whether to interrupt it.
     var handoffConfirmation: AgentID?

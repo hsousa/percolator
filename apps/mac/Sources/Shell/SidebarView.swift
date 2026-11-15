@@ -6,7 +6,7 @@ import SwiftUI
 /// A session row in its own view: its account and provider read the session, so only this row follows that session's
 /// changes and the list (built from `sidebarSessions`) isn't re-run by them. The row's id (`session-row-<name>`) is set
 /// by `SidebarSessionRowView` on its text block; never on this wrapper. Its queue chip reads the host's `SlotQueue`
-/// here too (#192).
+/// here too (#192): only this session's status, so a push re-runs only the rows whose status changed (#633).
 private struct SidebarSessionRow: View {
     let row: SidebarModel.Row
     let store: DaemonStore
@@ -47,7 +47,8 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     let store: DaemonStore
     let slots: SlotQueue
     let icons: ProjectIconCache
-    let selected: Bool
+    /// Read here (`isSelected`), never by the List body: a selection change re-runs only the two headers it touches.
+    let scene: SceneModel
     let onNewSession: () -> Void
     let respond: (SidebarModel.Row) -> ((PermissionDecision) -> Void)?
     let showsPopover: Binding<Bool>
@@ -71,7 +72,7 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
                 )
             },
             providerBadge: providerBadge(for: homeSession, store: store, modeRaw: providerBadgeMode),
-            selected: selected,
+            selected: section.home.map { scene.isSelected($0.id) } ?? false,
             hovering: hover.isHovering(section.id),
             leadingPadding: SidebarView.projectLeading(grouped: section.group != nil),
             onNewSession: onNewSession,
@@ -139,11 +140,23 @@ private struct SidebarRowFrameReader: View {
     }
 }
 
+/// A row's selection fill as its own view: it reads the row's selection flag (`SceneModel.isSelected`), so a selection
+/// change re-runs only the fills of the rows it touches and no row or List body (#633). Nil session: never selected.
+private struct SidebarSelectionFill: View {
+    let scene: SceneModel
+    let session: SessionID?
+    var needsAttention = false
+
+    var body: some View {
+        SidebarSelectionBackground(selected: session.map(scene.isSelected) ?? false, needsAttention: needsAttention)
+    }
+}
+
 /// What animates the sidebar: the layout (order, groups, sorts), the projects shown and the collapsed groups.
 private struct SidebarAnimationKey: Equatable {
     let layout: SidebarLayout
     let ids: [ProjectID]
-    let collapsed: Set<String>
+    let collapsed: Set<GroupID>
 }
 
 /// What the sidebar's sheets can name: the host's projects and groups.
@@ -233,7 +246,7 @@ struct SidebarView: View {
         let layout = store.sidebar
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: layout,
-            collapsedGroups: scene.state.collapsedGroupIDs
+            collapsedGroups: scene.collapsedGroupIDs
         )
         let rows = SidebarRow.rows(of: model)
         let slots = rows.map(\.slot)
@@ -300,7 +313,7 @@ struct SidebarView: View {
         }
         .animation(
             Motion.toggle(reduceMotion: reduceMotion),
-            value: SidebarAnimationKey(layout: layout, ids: store.projects.map(\.id), collapsed: scene.state.collapsedGroups)
+            value: SidebarAnimationKey(layout: layout, ids: store.projects.map(\.id), collapsed: scene.collapsedGroupIDs)
         )
         .overlay {
             if model.items.isEmpty {
@@ -412,8 +425,8 @@ struct SidebarView: View {
             )
                 .listRowInsets(Self.rowInsets)
                 .background(NativeSelectionSuppressor().accessibilityHidden(true))
-                .listRowBackground(SidebarSelectionBackground(
-                    selected: scene.selectedSessionID == sessionRow.id, needsAttention: SidebarRowStyle.needsAttention(sessionRow.glyph)
+                .listRowBackground(SidebarSelectionFill(
+                    scene: scene, session: sessionRow.id, needsAttention: SidebarRowStyle.needsAttention(sessionRow.glyph)
                 ))
                 .tag(sessionRow.id)
                 .contextMenu { rowMenu(sessionRow, store: store) }
@@ -566,7 +579,7 @@ struct SidebarView: View {
         header(section)
             .listRowInsets(Self.headerInsets)
             .background(NativeSelectionSuppressor().accessibilityHidden(true))
-            .listRowBackground(SidebarSelectionBackground(selected: section.home.map { scene.selectedSessionID == $0.id } ?? false))
+            .listRowBackground(SidebarSelectionFill(scene: scene, session: section.home?.id))
             .tag(section.headerTag)
             .selectionDisabled(section.home == nil)
     }
@@ -575,7 +588,7 @@ struct SidebarView: View {
     /// `project-header-<name>` and `new-session-<name>` itself.
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
         SidebarProjectHeader(
-            section: section, store: host.store, slots: host.slots, icons: host.projectIcons, selected: section.home.map { scene.selectedSessionID == $0.id } ?? false,
+            section: section, store: host.store, slots: host.slots, icons: host.projectIcons, scene: scene,
             onNewSession: { scene.newSessionProject = section.id },
             respond: { respond(to: $0, store: host.store) },
             showsPopover: tintBinding(section.id),

@@ -75,6 +75,7 @@
 - `PendingRoutes`: app-wide one-shot selection (`HostSession`) + invitation link (bearer token: dropped after `invitationLifetime`, never persisted, never connects). `AppURLRoute` takes the app's scheme (never a package `#if DEBUG`). `SessionLease` releases to the registry it came from (survives a host scope swap).
 
 ## Slots
+- `SlotQueue.status(for:)` reads an `ObservedCells` cell per session (#633): a push wakes only sessions whose status changed. Never derive a row's status from `snapshot` in a row body.
 - `SlotNotificationPolicy.finished`: caller MUST reset its baseline to nil when `SlotQueue.isLive` goes false (disconnect is not "finished"). `SlotQueue.snapshot` is `.empty` whenever not live.
 
 ## Hosts

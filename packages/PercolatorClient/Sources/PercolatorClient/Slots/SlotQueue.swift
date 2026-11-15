@@ -15,6 +15,9 @@ public final class SlotQueue {
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Each session's status in `snapshot`, one observable cell per session (#633): a push re-runs only the rows whose
+    /// status changed.
+    @ObservationIgnored private let statuses = ObservedCells<SessionID, SlotStatus?>(empty: nil)
 
     public init(
         source: @escaping @MainActor () -> (any SlotSource)?,
@@ -62,8 +65,9 @@ public final class SlotQueue {
         try? await source.unfollowSlots()
     }
 
+    /// Reads only `session`'s cell, never `snapshot`: another session's change or a revision-only push doesn't wake it.
     public func status(for session: SessionID) -> SlotStatus? {
-        SlotStatus.of(session, in: snapshot)
+        statuses[session]
     }
 
     /// Runs `session`'s waiting jobs next. Errors propagate.
@@ -77,14 +81,27 @@ public final class SlotQueue {
         try await source.cancelSlot(job: job.id)
     }
 
-    private func apply(_ next: SlotSnapshot) {
-        snapshot = next
-        isLive = true
+    /// Internal for tests.
+    func apply(_ next: SlotSnapshot) {
+        if snapshot != next { snapshot = next }
+        updateStatuses()
+        if !isLive { isLive = true }
     }
 
     private func reset() {
         if snapshot != .empty { snapshot = .empty }
+        updateStatuses()
         if isLive { isLive = false }
+    }
+
+    /// Every session with a job gets its status (a new cell if none: one made by a read starts nil); every other cell
+    /// goes nil. Statuses are computed once per session with a job, never per cell.
+    private func updateStatuses() {
+        let snapshot = snapshot
+        var queued: [SessionID: SlotStatus] = [:]
+        for session in Set(snapshot.jobs.compactMap(\.sessionID)) { queued[session] = SlotStatus.of(session, in: snapshot) }
+        statuses.updateAll { queued.removeValue(forKey: $0) }
+        for (session, status) in queued { statuses.set(session, status) }
     }
 
     /// Holds the queue weakly between awaits: a queue dropped without `stop()` ends its loop.

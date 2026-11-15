@@ -38,6 +38,48 @@ import PercolatorProtocol
         #expect(source.unfollows == 1)
     }
 
+    /// A row reads only its own session's status (#633): a push that changes another session's jobs, or only the
+    /// revision, doesn't re-run it.
+    @Test(.timeLimit(.minutes(1))) func aPushWakesOnlyTheSessionsWhoseStatusChanged() async {
+        let other = SessionID(host: T.host, local: "other")
+        let source = FakeSlotSource()
+        let (events, continuation) = AsyncStream.makeStream(of: SlotSnapshot.self)
+        let mineJob = T.job("xcode:1", state: .running, admittedAgo: 1)
+        source.enqueue(.stream(Self.snap(1, jobs: [mineJob]), events))
+        let queue = make(source)
+        queue.start()
+        await waitUntil { queue.snapshot.revision == 1 }
+        let mine = Woken { _ = queue.status(for: T.mine) }
+        let others = Woken { _ = queue.status(for: other) }
+        #expect(queue.status(for: other) == nil)
+
+        continuation.yield(Self.snap(2, jobs: [mineJob]))
+        await waitUntil { queue.snapshot.revision == 2 }
+        continuation.yield(Self.snap(3, jobs: [mineJob, T.job("xcode:2", state: .waiting, position: 1, session: other)]))
+        await waitUntil { queue.snapshot.revision == 3 }
+        #expect(!mine.value)
+        #expect(others.value)
+        #expect(queue.status(for: other)?.job.id == "xcode:2")
+
+        // Losing the stream empties every status.
+        continuation.finish()
+        await waitUntil { queue.status(for: T.mine) == nil }
+        #expect(queue.status(for: T.mine) == nil)
+        #expect(queue.status(for: other) == nil)
+        await queue.stop()
+    }
+
+    /// An identical snapshot (same revision too) writes nothing; a new revision does.
+    @Test(.timeLimit(.minutes(1))) func anIdenticalPushLeavesTheSnapshotAlone() {
+        let queue = make(nil)
+        queue.apply(Self.snap(1, jobs: [T.job("xcode:1", state: .running)]))
+        let identical = Woken { _ = queue.snapshot }
+        queue.apply(Self.snap(1, jobs: [T.job("xcode:1", state: .running)]))
+        #expect(!identical.value)
+        queue.apply(Self.snap(2, jobs: [T.job("xcode:1", state: .running)]))
+        #expect(identical.value)
+    }
+
     @Test(.timeLimit(.minutes(1))) func retryNowSkipsTheBackOffWhileNotLive() async {
         let box = SourceBox()
         let source = FakeSlotSource()

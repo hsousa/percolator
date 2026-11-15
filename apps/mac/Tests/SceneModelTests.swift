@@ -315,6 +315,49 @@ import Testing
         #expect(!model.hasOtherPresentation)
     }
 
+    /// A selection change wakes only the rows it selects and deselects (#633); every write path of `state` counts.
+    @Test func isSelectedWakesOnlyTheTwoRowsASelectionChangeTouches() {
+        let model = SceneModel()
+        let a = SessionID(host: Self.host, local: "a"), b = SessionID(host: Self.host, local: "b")
+        let c = SessionID(host: Self.host, local: "c")
+        model.selectedSessionID = a
+        let woken = Mutex(Set<String>())
+        for id in [a, b, c] {
+            withObservationTracking { _ = model.isSelected(id) } onChange: { woken.withLock { _ = $0.insert(id.local) } }
+        }
+        model.selectedSessionID = b
+        #expect(woken.withLock { $0 } == ["a", "b"])
+        #expect(!model.isSelected(a))
+        #expect(model.isSelected(b))
+
+        var restored = ClientSceneState()
+        restored.selectedSession = c
+        model.state = restored
+        #expect(model.isSelected(c))
+        #expect(!model.isSelected(b))
+        model.selectedSessionID = nil
+        #expect(!model.isSelected(c))
+    }
+
+    /// What the sidebar List body builds its model from (#633): a selection change doesn't wake it, a collapse or a host
+    /// switch (another host's keys) does.
+    @Test func collapsedGroupIDsFollowOnlyTheShownHostsCollapse() {
+        let model = SceneModel()
+        let group = GroupID(host: Self.host, local: "g")
+        let wakes = Mutex(0)
+        let track = { withObservationTracking { _ = model.collapsedGroupIDs } onChange: { wakes.withLock { $0 += 1 } } }
+        track()
+        model.selectedSessionID = Self.session.id
+        #expect(wakes.withLock { $0 } == 0)
+        model.state.setGroup(group, collapsed: true)
+        #expect(wakes.withLock { $0 } == 1)
+        #expect(model.collapsedGroupIDs == [group])
+        track()
+        model.state.selectedHost = .remote("other")
+        #expect(wakes.withLock { $0 } == 2)
+        #expect(model.collapsedGroupIDs.isEmpty)
+    }
+
     @Test func quickSwitchChangesOnlyWhenTheItemsDo() {
         let model = SceneModel()
         let item = SidebarModel.QuickSwitchItem(id: Self.session.id, name: "main")

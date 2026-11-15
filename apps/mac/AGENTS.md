@@ -57,7 +57,7 @@ Dirs: `Sources` (`App`,`Browser`,`Daemon`,`Settings`,`Shell`,`Simulator`), `Menu
 - Notifications: `NotificationController` (PercolatorUI) = the ONE `notificationEvents` consumer; `viewing` = session in the key window of the active app; `-UITesting` uses the Null center.
 - Site approval notification (#321): `.browserApproval` -> `NotificationContent.site` (title `Allow <site>?`, body `<session> · <project>`, no actions); identifier `<host>|<session>|site` (one per session, newer replaces; in `readIdentifiers`). Retracted via `removeDelivered(identifiers:)` (`sitesChanged`, fed from `store.pendingBrowserApprovals`) once no pending approval; `deliveredSites` = mirror showed one since the post (a banner the mirror never showed stays).
 - Agent reveal (#67; rule: Client AGENTS.md): each window's `SceneSideEffects` iterates its shown host store's `layoutReveals()` (task keyed host+store) → `SceneModel.reveal`. Never raise/activate a window or switch its session. `LayoutRevealUITests` sends `layout.reveal` via `ToolConnectionHelper.send`.
-- Build queue: slot views are leaf views (pushes must not re-run sidebar/workspace bodies); budgets written only via `store.setHostSetting`.
+- #633: sidebar rows read `slots.status(for:)`, `scene.isSelected`, `.collapsedGroupIDs`, never `snapshot`/`state`. Budgets: `store.setHostSetting`.
 - Session naming pane: all edits through `SessionNamingPaneModel.write(for:)` (mirrors daemon limits); built-ins `apple`/`cheapest` toggled, never removed.
 
 ## Browser site approval (#321)

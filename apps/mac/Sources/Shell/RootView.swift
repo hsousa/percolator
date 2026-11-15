@@ -290,7 +290,7 @@ private struct SceneSideEffects: View {
         let store = host.store
         return SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
-            collapsedGroups: scene.state.collapsedGroupIDs
+            collapsedGroups: scene.collapsedGroupIDs
         ).quickSwitch
     }
 

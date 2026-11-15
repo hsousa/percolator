@@ -28,7 +28,7 @@ In a **worktree**, `main` is checked out elsewhere: never `git switch main`, nev
 - `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|IndexAfterExpectGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`. `--host`/`--mac`/`--ios` → `scripts/test.sh <lane>`. `scripts/tests/<t>.sh` → run it.
 - Always `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings).
 
-A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
+A failing test: re-run just that suite once; a known flake (shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
 
 ## 4. Squash, then rebase
 

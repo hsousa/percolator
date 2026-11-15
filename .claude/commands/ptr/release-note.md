@@ -18,7 +18,7 @@ gh api graphql -f query='query($number: Int!) { repository(owner: "hsousa", name
    - Sub-issue of a `feature`/`scaffolding` parent → `INTERNAL` (one `NEW` note tied to the parent is created by hand when the whole feature ships). Exception: a parent that is only a tracking container (audit/sweep, no single shippable outcome) → ordinary rules.
    - Diff only touches non-product files (scripts, docs, `.claude/`, `release-notes/`, tests) or label `chore`/`refactor`/`docs` → `INTERNAL`.
    - Label `bug` → `FIXED`; label `feature` → `NEW`; else ask.
-4. Platforms (`release-notes/platforms` lists them; pass `--platform` only to narrow): diff touches only `apps/mac/` → `mac`; only a future iOS app → `ios`; daemon (`packages/PercolatorCore`), protocol, client, UI packages, or both apps → omit the flag (every platform).
+4. Platforms (`release-notes/platforms` lists them; pass `--platform` only to narrow): diff touches only `apps/mac/` → `mac`; only `apps/ios/` → `ios`; daemon (`packages/PercolatorCore`), protocol, client, UI packages, or both apps → omit the flag (every platform).
 5. Text: one plain sentence, past tense, under 100 characters, no type/ref (the script adds them).
 6. Merge, don't duplicate: scan `release-notes/next/*.txt`. Same kind of fix → edit that line to the combined behaviour and append the ref (`(#1, #2)`). A `FIXED` for a feature whose `NEW` is still pending (not in any compiled `release-notes/<platform>/*.md`) → fold into the `NEW` text.
 7. Create, then print the file path and content:

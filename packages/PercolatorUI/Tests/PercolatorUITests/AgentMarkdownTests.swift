@@ -46,9 +46,10 @@ import Testing
     @Test func consecutiveProseBlocksAreOneRunWithAGapBetween() throws {
         let text = try prose("# Title\n\nFirst para.\n\nSecond para.")
         #expect(plain(text) == "Title\n\nFirst para.\n\nSecond para.")
-        // The gap line is small, not a full body line.
-        let gaps = text.runs.filter { plain(AttributedString(text[$0.range])) == "\n" && $0.font != nil }
-        #expect(gaps.count == 2)
+        // The gap lines are tagged with what they separate, sized when drawn (not a full body line).
+        let gaps = text.runs.compactMap { run in run[GapKey.self].map { (plain(AttributedString(text[run.range])), $0) } }
+        #expect(gaps.map(\.0) == ["\n", "\n"])
+        #expect(gaps.map(\.1) == [.afterHeading, .paragraph])
     }
 
     @Test(arguments: [(1, "# H"), (2, "## H"), (3, "### H"), (6, "###### H")])
@@ -568,7 +569,8 @@ import Testing
         let text = (0..<items).map { "`item-\($0)` **plugin** \($0 * 37)" }.joined(separator: "  \n")
         let prose = try prose(text)
         #expect(AgentMarkdown.parts(of: prose).count >= items * 2)
-        let expected = height(SwiftUI.Text(prose).lineSpacing(AgentMarkdown.lineSpacing).fixedSize(horizontal: false, vertical: true))
+        let expected = height(SwiftUI.Text(prose).font(TranscriptType.prose)
+            .lineSpacing(TranscriptType.lineSpacing(bodySize: TranscriptType.defaultBodySize)).fixedSize(horizontal: false, vertical: true))
         let rendered = height(ProseText(prose: prose))
         #expect(abs(rendered - expected) <= expected * 0.05, "rendered \(rendered), plain attributed text \(expected)")
     }
@@ -601,7 +603,7 @@ import Testing
 
     @Test func aChipIsDrawnBehindInlineCode() throws {
         let prose = try prose("aa `inline code` bb")
-        let plain = try coveredPixels(AgentMarkdown.text(prose).fixedSize())
+        let plain = try coveredPixels(AgentMarkdown.text(prose).font(TranscriptType.prose).fixedSize())
         let chipped = try coveredPixels(ProseText(prose: prose).fixedSize())
         // The chip fills the span's box (about 90 x 18 pt at scale 1); glyph coverage is the same in both.
         #expect(chipped - plain > 600, "plain \(plain), with chip \(chipped)")
@@ -626,14 +628,14 @@ import Testing
     @Test func chipsAreDrawnInANestedText() throws {
         let prose = try prose((0..<40).map { "`code \($0)` and" }.joined(separator: " "))
         try #require(AgentMarkdown.parts(of: prose).count > AgentMarkdown.maxInterpolatedTexts)
-        let plain = try coveredPixels(AgentMarkdown.text(prose).frame(width: 600).fixedSize())
+        let plain = try coveredPixels(AgentMarkdown.text(prose).font(TranscriptType.prose).frame(width: 600).fixedSize())
         let chipped = try coveredPixels(ProseText(prose: prose).frame(width: 600).fixedSize())
         #expect(chipped - plain > 40 * 400, "plain \(plain), with chips \(chipped)")
     }
 
     @Test func proseWithoutCodeDrawsNoChip() throws {
         let prose = try prose("aa *bb* [cc](https://a.b)")
-        let plain = try coveredPixels(AgentMarkdown.text(prose).fixedSize())
+        let plain = try coveredPixels(AgentMarkdown.text(prose).font(TranscriptType.prose).fixedSize())
         let rendered = try coveredPixels(ProseText(prose: prose).fixedSize())
         #expect(abs(rendered - plain) < 20, "plain \(plain), rendered \(rendered)")
     }
@@ -663,6 +665,7 @@ import Testing
         "```swift\n" + (1...40).map { "let value\($0) = compute(\($0))" }.joined(separator: "\n") + "\n```",
         "Before:\n\n```\none\ntwo\n```\n\nBetween.\n\n~~~\n" + String(repeating: "wide ", count: 60) + "\n~~~\n\nAfter.",
         "- item\n\n  ```\n  nested\n  ```",
+        "Intro.\n\n---\n\nAfter the rule.\n\n***\n\n# Heading",
     ]
 
     @Test func theEstimateIsNoTallerThanTheRenderedText() {
@@ -769,8 +772,8 @@ import Testing
     /// Widths are designed at the platform's body size and scale with it (Dynamic Type, iOS's 17 pt body), so a
     /// marker never outgrows its column.
     @Test func rowWidthsScaleWithTheBodySize() {
-        #expect(ProseRows.scale(bodySize: AgentMarkdown.designBodySize) == 1)
-        #expect(ProseRows.scale(bodySize: AgentMarkdown.designBodySize * 2) == 2)
+        #expect(ProseRows.scale(bodySize: AgentMarkdown.markerDesignBodySize) == 1)
+        #expect(ProseRows.scale(bodySize: AgentMarkdown.markerDesignBodySize * 2) == 2)
         #expect(ProseRows.scale(bodySize: 1) == 1, "never narrower than designed")
     }
 
@@ -785,13 +788,60 @@ import Testing
         #expect(rows.count == 400)
         let host = NSHostingView(rootView: ProseRows(rows: rows).frame(width: 700))
         host.layoutSubtreeIfNeeded()
-        #expect(host.fittingSize.height >= 400 * (16 + AgentMarkdown.rowSpacing) - AgentMarkdown.rowSpacing)
+        let item = ProseRows.space(above: 1, in: rows)
+        #expect(host.fittingSize.height >= 400 * (16 + item) - item)
     }
 
-    @Test func aRowsSpaceAboveIsAGapOrLineSpacing() {
+    @Test func aRowsSpaceAboveIsAGapOrItemSpacing() {
         let rows = [ProseRow(AttributedString("a")), ProseRow(AttributedString("b"), marker: "•", markerColumn: 20, gap: true),
                     ProseRow(AttributedString("c"), marker: "•", markerColumn: 20)]
-        #expect(rows.indices.map { ProseRows.space(above: $0, in: rows) } == [0, AgentMarkdown.rowGap, AgentMarkdown.rowSpacing])
+        let body = TranscriptType.defaultBodySize
+        #expect(rows.indices.map { ProseRows.space(above: $0, in: rows) }
+            == [0, TranscriptType.space(.paragraph, bodySize: body), TranscriptType.space(.item, bodySize: body)])
+    }
+
+    /// A row gap next to a heading is the heading's: larger above it, smaller below (#660).
+    @Test func aRowGapNextToAHeadingIsTheHeadings() {
+        var heading = AttributedString("Title")
+        heading[HeadingKey.self] = 2
+        let rows = [ProseRow(AttributedString("a"), marker: "•", markerColumn: 20), ProseRow(heading, gap: true),
+                    ProseRow(AttributedString("b"), marker: "•", markerColumn: 20, gap: true)]
+        let body = TranscriptType.defaultBodySize
+        #expect(ProseRows.space(above: 1, in: rows) == TranscriptType.space(.beforeHeading, bodySize: body))
+        #expect(ProseRows.space(above: 2, in: rows) == TranscriptType.space(.afterHeading, bodySize: body))
+        #expect(ProseRows.space(above: 1, in: rows, bodySize: 21) == TranscriptType.space(.beforeHeading, bodySize: 21))
+    }
+
+    /// Prose stops at its readable width however wide the row (#660).
+    @Test func proseStopsAtItsWidthCap() {
+        let rows = [ProseRow(AttributedString(String(repeating: "readable words ", count: 80)))]
+        func height(_ view: some View) -> Double {
+            let host = NSHostingView(rootView: view.fixedSize(horizontal: false, vertical: true))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        let cap = TranscriptType.proseWidth(bodySize: TranscriptType.defaultBodySize)
+        let atCap = height(ProseText(prose: rows[0].text).frame(width: cap))
+        let wide = height(ProseText(prose: rows[0].text).frame(width: 1000))
+        #expect(abs(height(ProseRows(rows: rows).frame(width: 1000).environment(\.capsProseWidth, true)) - atCap) < 0.5,
+                "wrapped at the row, not the cap")
+        // A document preview (no cap) fills its pane.
+        #expect(abs(height(ProseRows(rows: rows).frame(width: 1000)) - wide) < 0.5)
+        #expect(wide < atCap)
+    }
+
+    /// Gaps and line spacing come from the body size the text is drawn for (Dynamic Type on iOS), not the parse.
+    @Test func gapsAndLineSpacingScaleWithTheBodySize() throws {
+        guard case .prose(let rows)? = AgentMarkdown.parse("one\n\n# Two\n\nthree four five", imageScheme: nil).first else {
+            throw CancellationError()
+        }
+        func height(_ bodySize: Double) -> Double {
+            let host = NSHostingView(rootView: ProseText(prose: rows[0].text, bodySize: bodySize).frame(width: 600)
+                .fixedSize(horizontal: false, vertical: true))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        #expect(height(21) > height(14) + 10)
     }
 
     /// Rows of one quote draw one unbroken bar: it covers the space above a row whose row above has the same bar.

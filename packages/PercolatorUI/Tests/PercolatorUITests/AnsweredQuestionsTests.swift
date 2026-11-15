@@ -56,6 +56,13 @@ import Testing
         #expect(RowHeightEstimator.height(for: .row(.tool(Self.row(answers: nil))), width: 700) == RowHeightEstimator.toolLineHeight)
     }
 
+    /// A card keeps a message's insets; the question row before it is answered is a compact tool line (#660).
+    @Test func theCardSitsOnTheStandardInsets() {
+        let answered = TranscriptItem.row(.tool(Self.row(answers: [QuestionAnswer(question: "Layout?", answer: "Stacked")])))
+        #expect(TranscriptRowInsets.vertical(for: answered) == TranscriptRowInsets.standard)
+        #expect(TranscriptRowInsets.vertical(for: .row(.tool(Self.row(answers: nil)))) == TranscriptRowInsets.compact)
+    }
+
     @Test func aHugePreviewDoesNotChangeTheCollapsedEstimate() {
         func estimate(_ preview: String) -> Double {
             RowHeightEstimator.height(for: .row(.tool(Self.row(answers: [QuestionAnswer(question: "Q", answer: "A", preview: preview)]))), width: 700)

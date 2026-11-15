@@ -38,7 +38,7 @@ struct TurnFooter: View {
             Text(verbatim: TurnFooterText.text(for: result, limit: limit, showsCost: ProviderInfo.showsCost(provider)))
                 .monospacedDigit().foregroundStyle(style)
         }
-        .font(.caption)
+        .font(TranscriptType.metadata)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

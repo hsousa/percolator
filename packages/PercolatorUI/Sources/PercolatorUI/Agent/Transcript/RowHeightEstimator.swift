@@ -6,8 +6,14 @@ import PercolatorProtocol
 enum RowHeightEstimator {
     /// Body text line height, points.
     static let lineHeight = 20.0
-    /// One line of agent Markdown prose: a body line plus its line spacing.
-    static let markdownLineHeight = 16.0 + AgentMarkdown.lineSpacing
+    /// One line of `TranscriptType.prose` (agent Markdown, prompt bubbles) without line spacing, and its average glyph
+    /// advance (#660).
+    static let proseLineHeight = 17.0
+    static let proseCharWidth = 8.0
+    /// Prose line spacing at the design size.
+    static let proseLineSpacing = TranscriptType.lineSpacing(bodySize: TranscriptType.designBodySize)
+    /// One line of agent Markdown prose: a prose line plus its line spacing.
+    static let markdownLineHeight = proseLineHeight + proseLineSpacing
     /// Average glyph advance of proportional body text, points.
     static let averageCharWidth = 7.5
     /// Monospaced code advance, points.
@@ -15,19 +21,19 @@ enum RowHeightEstimator {
     static let codeLineHeight = 17.0
     /// One markdown table row (cell padding included).
     static let tableRowHeight = 26.0
-    /// Vertical insets every row gets (top and bottom together).
-    static let rowInsets = 12.0
-    /// Gap between paragraphs.
-    static let paragraphSpacing = 8.0
+    /// Vertical insets a message row gets (top and bottom together, `TranscriptRowInsets.standard`).
+    static let rowInsets = 2 * TranscriptRowInsets.standard
+    /// Between a Markdown message's blocks when one is not prose (code, a table, an image): `AgentMarkdownBlocks`' spacing.
+    static let blockSpacing = Double(Spacing.m)
     /// Extra space a fenced code block adds around its lines.
     static let codeBlockPadding = 16.0
     /// A collapsed tool line, a turn footer, and similar single-line rows (insets included).
-    static let toolLineHeight = 30.0
-    static let turnFooterHeight = 28.0
+    static let toolLineHeight = 2 * TranscriptRowInsets.compact + ToolLine.tileSize
+    static let turnFooterHeight = 26.0
     static let loadEarlierHeight = 44.0
     static let bottomHeight = 1.0
-    /// A collapsed `ThinkingLine` (one callout line, insets included), as a transcript cell measures it.
-    static let thinkingLineHeight = 27.0
+    /// A collapsed `ThinkingLine` (one callout line, compact insets included), as a transcript cell measures it.
+    static let thinkingLineHeight = 2 * TranscriptRowInsets.compact + 15
     /// The glyph and its gap before an agent notice's text (`AgentNoticeRow`).
     static let agentNoticeGlyphWidth = 22.0
     /// Horizontal padding a row's content loses inside its column: `Spacing.xxl` each side (`TranscriptCellContent`).
@@ -118,7 +124,8 @@ enum RowHeightEstimator {
     private static func promptBubble(_ text: String, contentWidth: Double) -> Double {
         typealias Metrics = PromptBubbleMetrics
         let textWidth = contentWidth * Metrics.widthFraction - 2 * Metrics.horizontalPadding
-        let natural = plainText(text, width: textWidth)
+        let natural = plainText(text, width: textWidth, lineHeight: proseLineHeight, charWidth: proseCharWidth,
+                                lineSpacing: proseLineSpacing)
         let overflows = natural > Metrics.clampHeight
         return 2 * Metrics.verticalPadding + min(natural, Metrics.clampHeight) + (overflows ? Metrics.toggleHeight : 0)
     }
@@ -131,10 +138,14 @@ enum RowHeightEstimator {
         return entries.reduce(rowInsets + Metrics.headerHeight) { height, entry in
             let answer = entry.answer
             let answerWidth = width - Metrics.answerIconWidth - Metrics.answerIconGap
-            var lines = plainText(answer.question, width: width) + plainText(answer.answer, width: answerWidth)
+            // Question, answer and notes are prose (#660), without line spacing.
+            func prose(_ text: String, _ width: Double) -> Double {
+                plainText(text, width: width, lineHeight: proseLineHeight, charWidth: proseCharWidth)
+            }
+            var lines = prose(answer.question, width) + prose(answer.answer, answerWidth)
             var parts = 2.0
             if entry.header != nil { lines += Metrics.entryHeaderHeight; parts += 1 }
-            if let notes = answer.notes { lines += plainText("Notes: " + notes, width: width); parts += 1 }
+            if let notes = answer.notes { lines += prose("Notes: " + notes, width); parts += 1 }
             if answer.preview != nil { lines += Metrics.previewToggleHeight; parts += 1 }
             return height + Metrics.spacing + lines + (parts - 1) * Double(Spacing.xs)
         }
@@ -153,56 +164,99 @@ enum RowHeightEstimator {
         return Double(pictures.count) * ToolBodyMetrics.maxContentHeight + text
     }
 
-    /// Markdown text: prose wraps by character count, table rows and fenced code count by line (code at
-    /// `CodeBlockMetrics`, never wrapped). A paragraph's source
-    /// lines join (soft breaks); a hard break, list item or heading starts a line. A gap goes between blocks (text after
-    /// a blank line, a fence or a table), never between a block's lines or list items, as the renderer spaces its rows
-    /// (`AgentMarkdown.rowGap`, `rowSpacing`). Indented rows wrap narrower: they only render taller. Erring tall pulls
-    /// Jump to latest back up.
+    /// What `gap` adds between two prose lines over `markdownLineHeight` (#660): its blank line, a point under what draws
+    /// (the gap line's font rounds), so prose is never estimated taller than it renders.
+    static func gap(_ gap: ProseGap) -> Double {
+        max(TranscriptType.gapLineHeight(gap, bodySize: TranscriptType.designBodySize) - 1, 0)
+    }
+
+    /// Markdown text: prose wraps by character count at the prose width cap (`TranscriptType.proseWidth`), table rows and
+    /// fenced code count by line (code at `CodeBlockMetrics`, never wrapped). A paragraph's source lines join (soft
+    /// breaks); a hard break, list item or heading starts a line. A gap goes between blocks (text after a blank line, a
+    /// fence or a table), sized as the renderer spaces its rows (`ProseRows.space`: larger above a heading, smaller below
+    /// one, list item spacing between items), or `blockSpacing` after a block that is not prose. Indented rows wrap
+    /// narrower: they only render taller. Erring tall pulls Jump to latest back up.
     static func markdown(_ text: String, width: Double) -> Double {
-        let usable = max(width, minimumWidth)
-        var prose = ProseLines(charsPerLine: max((usable / averageCharWidth).rounded(.down), 1))
+        let usable = max(min(width, TranscriptType.proseWidth(bodySize: TranscriptType.designBodySize)), minimumWidth)
+        var prose = ProseLines(charsPerLine: max((usable / proseCharWidth).rounded(.down), 1))
         var height = 0.0
         var inFence = false
-        var paragraphs = 0
+        /// A block is laid out: the next one gets a gap above. After prose that is a prose gap, else `blockSpacing`.
+        var started = false
+        var afterProse = false
         var inBlock = false
         /// The last prose line was a list item: a blank line then another item is a loose list, still one run.
         var inList = false
         var afterHeading = false
+        /// The last prose block ended in a heading (blank lines keep it; code, tables and images end it).
+        var lastHeading = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if !inFence, !trimmed.isEmpty, !trimmed.hasPrefix("|"), !trimmed.hasPrefix("```"), !trimmed.hasPrefix("~~~"),
+            // A thematic break (not under a paragraph line, where `---` makes it a heading) is a 1 pt divider block.
+            let rule = !inFence && !inBlock && Self.isThematicBreak(trimmed)
+            if !inFence, !rule, !trimmed.isEmpty, !trimmed.hasPrefix("|"), !trimmed.hasPrefix("```"), !trimmed.hasPrefix("~~~"),
                TranscriptFileLinks.fileImages(inLine: trimmed) == 0 {
                 let content = trimmed.drop { $0 == ">" || $0 == " " }
                 let item = ProseLines.isListItem(content), heading = content.hasPrefix("#")
                 prose.add(line)
                 // A new block after a blank line (a loose list's next item is not), or without one: a heading, the
                 // line after it, a list's first item.
-                if inBlock ? (heading || afterHeading || (item && !inList)) : !(item && inList) { paragraphs += 1 }
+                if inBlock ? (heading || afterHeading || (item && !inList)) : !(item && inList) {
+                    if started {
+                        height += afterProse ? gap(heading ? .beforeHeading : lastHeading ? .afterHeading : .paragraph) : blockSpacing
+                    }
+                } else if item && inList {
+                    height += gap(.item)
+                }
+                started = true
+                afterProse = true
                 inBlock = true
                 inList = item || (inList && line.first == " ")
                 afterHeading = heading
+                lastHeading = heading
                 continue
             }
             height += prose.end()
             inBlock = false
             afterHeading = false
             if !trimmed.isEmpty { inList = false }
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                if !inFence { height += CodeBlockMetrics.headerHeight + 2 * CodeBlockMetrics.padding }
+            if rule {
+                // No gap above: prose's last line already counts a line spacing it doesn't draw.
+                height += 1
+                started = true
+                afterProse = false
+                lastHeading = false
+            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                // No gap above the block: prose's last line already counts a line spacing it doesn't draw.
+                if !inFence { height += CodeBlockMetrics.chrome }
                 inFence.toggle()
+                started = true
+                afterProse = false
+                lastHeading = false
             } else if inFence {
                 // `HighlightedCodeBlock` scrolls long lines sideways: one line each.
                 height += CodeBlockMetrics.lineHeight
             } else if trimmed.hasPrefix("|") {
                 height += tableRowHeight
+                started = true
+                afterProse = false
+                lastHeading = false
             } else if case let images = TranscriptFileLinks.fileImages(inLine: trimmed), images > 0 {
                 // Inline file images (#477) draw at a fixed thumbnail height, never measured from the picture.
-                height += Double(images) * InlineImageMetrics.thumbnailHeight
-                paragraphs += 1
+                height += Double(images) * InlineImageMetrics.thumbnailHeight + (started ? blockSpacing : 0)
+                started = true
+                afterProse = false
+                lastHeading = false
             }
         }
-        return height + prose.end() + Double(max(paragraphs - 1, 0)) * paragraphSpacing
+        return height + prose.end()
+    }
+
+    /// `---`, `***` or `___` (three or more of one, spaces allowed): a thematic break.
+    static func isThematicBreak(_ line: String) -> Bool {
+        let marks = line.filter { $0 != " " }
+        guard let first = marks.first, "-*_".contains(first), marks.count >= 3 else { return false }
+        return marks.allSatisfy { $0 == first }
     }
 
     /// Joins a prose block's source lines into rendered lines and counts their wrapped height.
@@ -256,13 +310,14 @@ enum RowHeightEstimator {
         }
     }
 
-    /// Plain text (a prompt, shown verbatim): every line, blank ones included, wraps by character count; no paragraph
-    /// gaps, fences or tables.
-    static func plainText(_ text: String, width: Double) -> Double {
-        let charsPerLine = max((max(width, minimumWidth) / averageCharWidth).rounded(.down), 1)
+    /// Plain text shown verbatim: every line, blank ones included, wraps by character count; no paragraph gaps, fences
+    /// or tables. Body text by default; a prompt passes the prose metrics (`lineSpacing` between its lines).
+    static func plainText(_ text: String, width: Double, lineHeight: Double = plainLineHeight,
+                          charWidth: Double = averageCharWidth, lineSpacing: Double = 0) -> Double {
+        let charsPerLine = max((max(width, minimumWidth) / charWidth).rounded(.down), 1)
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
             .reduce(0.0) { $0 + max((Double($1.count) / charsPerLine).rounded(.up), 1) }
-        return lines * plainLineHeight
+        return lines * lineHeight + max(lines - 1, 0) * lineSpacing
     }
 
     private static func codeBlock(_ text: String, width: Double) -> Double {

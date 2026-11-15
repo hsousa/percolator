@@ -17,24 +17,32 @@ extension AgentMarkdown {
         var code: Bool
         var link: URL?
         var heading: Int?
+        var gap: ProseGap?
     }
 
     static func parts(of prose: AttributedString) -> [Part] {
-        prose.runs[InlineCodeKey.self, HeadingKey.self, AttributeScopes.FoundationAttributes.LinkAttribute.self].map { code, heading, link, range in
-            Part(text: AttributedString(prose[range]), code: code == true, link: link, heading: heading)
-        }
+        prose.runs[InlineCodeKey.self, HeadingKey.self, GapKey.self, AttributeScopes.FoundationAttributes.LinkAttribute.self]
+            .map { code, heading, gap, link, range in
+                Part(text: AttributedString(prose[range]), code: code == true, link: link, heading: heading, gap: gap)
+            }
     }
 
-    /// One `Text` for a prose run: code parts monospaced, primary and tagged `InlineCodeChip`; link parts tagged
-    /// `LinkRun`; heading parts sized and semibold.
-    @MainActor static func text(_ prose: AttributedString) -> SwiftUI.Text {
+    /// One `Text` for a prose run at `bodySize` (#660): code parts monospaced a point smaller, primary and tagged
+    /// `InlineCodeChip`; link parts tagged `LinkRun`; heading parts sized and semibold; gap lines sized for their gap.
+    /// The rest takes the font around it (`TranscriptType.prose` in `ProseText`).
+    @MainActor static func text(_ prose: AttributedString, bodySize: Double = TranscriptType.defaultBodySize) -> SwiftUI.Text {
         joined(parts(of: prose).map { part in
             var text = SwiftUI.Text(part.text)
-            if part.code { text = text.monospaced().foregroundStyle(.primary).customAttribute(InlineCodeChip()) }
-            if let link = part.link { text = text.customAttribute(LinkRun(url: link)) }
-            if let heading = part.heading {
-                text = text.font(heading <= 1 ? .title2 : heading == 2 ? .title3 : .headline).fontWeight(.semibold)
+            if let gap = part.gap { return text.font(.system(size: TranscriptType.gapFontSize(gap, bodySize: bodySize))) }
+            let heading = part.heading.map { TranscriptType.headingSize(level: $0, bodySize: bodySize) }
+            if part.code {
+                let size = heading ?? TranscriptType.inlineCodeSize(bodySize: bodySize)
+                text = text.font(.system(size: size, weight: heading == nil ? .regular : .semibold, design: .monospaced))
+                    .foregroundStyle(.primary).customAttribute(InlineCodeChip())
+            } else if let heading {
+                text = text.font(.system(size: heading, weight: .semibold))
             }
+            if let link = part.link { text = text.customAttribute(LinkRun(url: link)) }
             return text
         })
     }
@@ -62,7 +70,7 @@ enum ChipRects {
     /// 1 pt above and below the run's typographic box.
     static let verticalPadding = 1.0
     static let cornerRadius = 4.0
-    static let opacity = 0.08
+    static let opacity = 0.06
 
     /// One rect per code span from a line's runs (`(bounds, isChip)` in order): consecutive chip runs are one span
     /// (its thin-space padding falls back to another font, so a span is several runs).
@@ -143,26 +151,31 @@ struct LinkHover: Equatable {
     }
 }
 
+extension EnvironmentValues {
+    /// Prose rows stop at `TranscriptType.proseWidth` (transcript rows set it; a document preview fills its pane).
+    @Entry var capsProseWidth = false
+}
+
 /// A prose block (ADR 0010): each row one `ProseText` at its indent, so its wrapped lines start under its text; a list
 /// marker in a fixed column beside it; a quote bar at its left. Fixed widths only: nothing reads text layout (ADR 0009).
 struct ProseRows: View {
     let rows: [ProseRow]
 
-    /// Space above row `index`: none on the first, a block gap, or line spacing (the next list item).
-    static func space(above index: Int, in rows: [ProseRow]) -> Double {
-        index == 0 ? 0 : rows[index].gap ? AgentMarkdown.rowGap : AgentMarkdown.rowSpacing
+    /// Space above row `index` at `bodySize`: none on the first, a block gap (paragraph or heading, as the text around
+    /// it says), or the next list item's spacing.
+    static func space(above index: Int, in rows: [ProseRow], bodySize: Double = TranscriptType.defaultBodySize) -> Double {
+        guard index > 0 else { return 0 }
+        let gap = rows[index].gap ? AgentMarkdown.gap(after: rows[index - 1].text, before: rows[index].text) : .item
+        return TranscriptType.space(gap, bodySize: bodySize)
     }
 
-    /// The body text size, following Dynamic Type; row widths scale by `scale(bodySize:)`.
-    #if os(macOS)
-    @ScaledMetric(relativeTo: .body) private var bodySize = 13.0
-    #else
-    @ScaledMetric(relativeTo: .body) private var bodySize = 17.0
-    #endif
+    /// The prose body size, following Dynamic Type: spacing, the width cap and row widths scale with it.
+    @ScaledMetric(relativeTo: .body) private var bodySize = TranscriptType.defaultBodySize
+    @Environment(\.capsProseWidth) private var capsWidth
 
-    /// How much wider than designed (`AgentMarkdown.designBodySize`) row insets and marker columns draw, so a marker
+    /// How much wider than designed (`AgentMarkdown.markerDesignBodySize`) row insets and marker columns draw, so a marker
     /// fits its column at any body size; never narrower.
-    static func scale(bodySize: Double) -> Double { max(bodySize / AgentMarkdown.designBodySize, 1) }
+    static func scale(bodySize: Double) -> Double { max(bodySize / AgentMarkdown.markerDesignBodySize, 1) }
 
     /// Row `index` has the same quote bar as the row above: its bar also covers the space between them.
     static func barJoinsAbove(_ index: Int, in rows: [ProseRow]) -> Bool {
@@ -172,10 +185,13 @@ struct ProseRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows.indices, id: \.self) { index in
-                ProseRowView(row: rows[index], scale: Self.scale(bodySize: bodySize), space: Self.space(above: index, in: rows),
+                ProseRowView(row: rows[index], scale: Self.scale(bodySize: bodySize), bodySize: bodySize,
+                             space: Self.space(above: index, in: rows, bodySize: bodySize),
                              barJoinsAbove: Self.barJoinsAbove(index, in: rows))
             }
         }
+        // In the transcript prose stops at its readable width (#660); code, tables and images beside it keep the row's.
+        .frame(maxWidth: capsWidth ? TranscriptType.proseWidth(bodySize: bodySize) : .infinity, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -183,6 +199,7 @@ struct ProseRows: View {
 private struct ProseRowView: View {
     let row: ProseRow
     let scale: Double
+    let bodySize: Double
     let space: Double
     let barJoinsAbove: Bool
 
@@ -191,13 +208,14 @@ private struct ProseRowView: View {
             if let marker = row.marker {
                 // Never truncated: a marker wider than its column overflows into the space before it.
                 SwiftUI.Text(verbatim: marker)
+                    .font(TranscriptType.prose)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
                     .frame(width: (row.markerColumn - AgentMarkdown.markerGap) * scale, alignment: .trailing)
                     .padding(.trailing, AgentMarkdown.markerGap * scale)
             }
-            ProseText(prose: row.text)
+            ProseText(prose: row.text, bodySize: bodySize)
         }
         .padding(.leading, row.leading * scale)
         .padding(.top, space)
@@ -216,10 +234,12 @@ private struct ProseRowView: View {
 /// A prose run's `Text` with its chips and, on macOS, the pointing hand and destination tooltip over its links.
 struct ProseText: View {
     let prose: AttributedString
+    var bodySize = TranscriptType.defaultBodySize
 
     var body: some View {
-        AgentMarkdown.text(prose)
-            .lineSpacing(AgentMarkdown.lineSpacing)
+        AgentMarkdown.text(prose, bodySize: bodySize)
+            .font(TranscriptType.prose)
+            .lineSpacing(TranscriptType.lineSpacing(bodySize: bodySize))
             .linkHover(prose)
             .fixedSize(horizontal: false, vertical: true)
     }

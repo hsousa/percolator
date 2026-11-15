@@ -78,8 +78,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var transcriptFiles: TranscriptFiles?
     }
 
-    /// The top spacer's height and the bottom item's: with each row's own `Spacing.l / 2` above and below, the content
-    /// starts and ends `Spacing.xl` from the edges.
+    /// The top spacer's height and the bottom item's: with a message row's own `TranscriptRowInsets.standard` above and
+    /// below, the content starts and ends `Spacing.xl` from the edges (a tool line or thought at an edge, 3 pt closer).
     static let edgeInset = Double(Spacing.xl - Spacing.l / 2)
     /// Rows this far above and below the viewport are measured before they scroll in, so they never show at an
     /// estimated height.

@@ -14,6 +14,14 @@ extension Color {
     static var platformTextBackground: Color { Color(nsColor: .textBackgroundColor) }
     /// A window's background (`windowBackgroundColor`; iOS `systemBackground`).
     static var platformWindowBackground: Color { Color(nsColor: .windowBackgroundColor) }
+
+    /// sRGB `light` in the light appearance, `dark` in the dark one (components 0...1; `ProjectTint`, `SyntaxPalette`).
+    static func appearance(light: UnitRGB, dark: UnitRGB) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+        })
+    }
 }
 #else
 import UIKit
@@ -30,8 +38,19 @@ extension Color {
     static var platformTextBackground: Color { Color(uiColor: .systemBackground) }
     /// A window's background (`windowBackgroundColor`; iOS `systemBackground`).
     static var platformWindowBackground: Color { Color(uiColor: .systemBackground) }
+
+    /// sRGB `light` in the light appearance, `dark` in the dark one (components 0...1; `ProjectTint`, `SyntaxPalette`).
+    static func appearance(light: UnitRGB, dark: UnitRGB) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+        })
+    }
 }
 #endif
+
+/// sRGB components, 0...1.
+typealias UnitRGB = (red: Double, green: Double, blue: Double)
 
 /// Pasteboard and window facts a shared view needs.
 @MainActor enum PlatformServices {

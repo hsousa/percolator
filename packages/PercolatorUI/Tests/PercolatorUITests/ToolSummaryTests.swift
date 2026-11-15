@@ -76,6 +76,32 @@ import Testing
         #expect(unknown.title == "Mystery")
     }
 
+    /// The verb a title starts with is its lead, drawn stronger than the arguments (#660); commands, sentences and
+    /// percolator tools have none.
+    @Test func aTitleLeadIsTheVerbItStartsWith() {
+        let leads: [(ToolRow, String?)] = [
+            (Self.tool("Read", ["file_path": .string("/src/App.swift")]), "Read"),
+            (Self.tool("Edit", ["file_path": .string("/a/b.swift")]), "Edit"),
+            (Self.tool("MultiEdit", ["file_path": .string("/a/b.swift")]), "Edit"),
+            (Self.tool("Write", ["file_path": .string("/a/b.swift")]), "Write"),
+            (Self.tool("Grep", ["pattern": .string("TODO")]), "Grep"),
+            (Self.tool("Glob", ["pattern": .string("*.md")]), "Glob"),
+            (Self.tool("WebFetch", ["url": .string("https://a.b")]), "WebFetch"),
+            (Self.tool("webSearch", ["query": .string("swift")]), "Web search"),
+            (Self.tool("imageView", ["path": .string("/a.png")]), "View"),
+            (Self.tool("fileChange", ["changes": .array([.object(["path": .string("/a.swift"), "kind": .string("add")])])]), "Write"),
+            (Self.tool("Bash", ["command": .string("Read me")]), nil),
+            (Self.tool("TodoWrite", [:]), nil),
+            (Self.tool("Mystery", [:]), nil),
+            (Self.tool("mcp__percolator__browser_list", [:]), nil),
+        ]
+        for (tool, lead) in leads {
+            let summary = ToolSummary(tool)
+            #expect(summary.lead == lead, "\(tool.name)")
+            if let lead { #expect(summary.title.hasPrefix(lead + " "), "\(tool.name): \(summary.title)") }
+        }
+    }
+
     // MARK: Percolator browser tools
 
     @Test func claudeBrowserToolsGetGlobeTitles() {

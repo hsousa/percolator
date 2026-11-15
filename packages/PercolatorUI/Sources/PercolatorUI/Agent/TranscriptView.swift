@@ -65,10 +65,15 @@ public struct TranscriptView: View {
         // A platform host (`UICollectionView`) comes with the iOS app; until then a plain stack, which drops Load
         // earlier, follow and jump requests (it only starts at the bottom) and the Jump to latest pill.
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Spacing.l) {
-                ForEach(rows) { row in TranscriptRowView(row: row, retry: retry).id(row.id) }
+            // Each row's own insets, as the Mac table's cells have them (#660: one-liners closer together).
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(rows) { row in
+                    TranscriptRowView(row: row, retry: retry).id(row.id)
+                        .padding(.vertical, TranscriptRowInsets.vertical(for: .row(row)))
+                }
             }
             .environment(\.messageActionsEnabled, true)
+            .environment(\.capsProseWidth, true)
             .padding(.horizontal, Spacing.xxl)
             .padding(.vertical, Spacing.xl)
             .contentColumn(alignment: .leading)

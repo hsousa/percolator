@@ -88,12 +88,13 @@ struct TranscriptCellContent: View {
             .environment(\.transcriptFiles, transcriptFiles)
             // A cell holds one top-level item, so its prompt or reply gets the action strip.
             .environment(\.messageActionsEnabled, true)
+            .environment(\.capsProseWidth, true)
     }
 
     private var padded: some View {
         itemView
             .padding(.horizontal, Spacing.xxl)
-            .padding(.vertical, Spacing.l / 2)
+            .padding(.vertical, TranscriptRowInsets.vertical(for: item))
             // The readable column, padding inside it; the cell (and its scroll bar) still spans the pane.
             .contentColumn(alignment: .leading)
             // Its natural height at the cell's width, whatever height the cell has now (it may still be an estimate).

@@ -75,20 +75,7 @@ public enum ProjectTint {
         return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
     }
 
-    private typealias RGB = (red: Double, green: Double, blue: Double)
+    private typealias RGB = UnitRGB
 
-    private static func adaptive(light: RGB, dark: RGB) -> Color {
-        #if canImport(AppKit)
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let rgb = isDark ? dark : light
-            return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
-        })
-        #else
-        Color(uiColor: UIColor { traits in
-            let rgb = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
-        })
-        #endif
-    }
+    private static func adaptive(light: RGB, dark: RGB) -> Color { Color.appearance(light: light, dark: dark) }
 }

@@ -12,6 +12,8 @@ public struct PromptBlock: View {
     @State private var localExpanded = false
     @Environment(\.transcriptRowState) private var rowState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The prose body size, following Dynamic Type: the text's line spacing scales with it.
+    @ScaledMetric(relativeTo: .body) private var bodySize = TranscriptType.defaultBodySize
 
     public init(message: UserMessage) { self.message = message }
 
@@ -65,7 +67,8 @@ public struct PromptBlock: View {
     /// stays what the accessibility label, Copy and retry use.
     private var text: some View {
         bodyText
-            .font(.body)
+            .font(TranscriptType.prose)
+            .lineSpacing(TranscriptType.lineSpacing(bodySize: bodySize))
             .multilineTextAlignment(.leading)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -117,10 +120,12 @@ public struct PromptBlock: View {
 /// secondary style; no bubble, clamp or caption, since only the person's own prompts are bubbles.
 struct SubagentPrompt: View {
     let message: UserMessage
+    @ScaledMetric(relativeTo: .body) private var bodySize = TranscriptType.defaultBodySize
 
     var body: some View {
         Text(verbatim: message.text)
-            .font(.body)
+            .font(TranscriptType.prose)
+            .lineSpacing(TranscriptType.lineSpacing(bodySize: bodySize))
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.leading)
             .textSelection(.enabled)

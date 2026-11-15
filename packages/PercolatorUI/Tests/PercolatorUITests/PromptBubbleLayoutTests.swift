@@ -38,9 +38,11 @@ import Testing
         (width - 2 * Spacing.xxl) * PromptBubbleMetrics.widthFraction - 2 * PromptBubbleMetrics.horizontalPadding
     }
 
-    /// Body text as the bubble shows it, at the bubble's text width.
+    /// Prose as the bubble shows it, at the bubble's text width.
     private func textHeight(_ text: String) -> Double {
-        Double(fittingSize(Text(verbatim: text).font(.body), width: Self.bubbleTextWidth()).height)
+        let shown = Text(verbatim: text).font(TranscriptType.prose)
+            .lineSpacing(TranscriptType.lineSpacing(bodySize: TranscriptType.defaultBodySize))
+        return Double(fittingSize(shown, width: Self.bubbleTextWidth()).height)
     }
 
     /// A long paragraph that wraps inside the bubble but stays under the clamp.
@@ -107,8 +109,9 @@ import Testing
         #expect(RowHeightEstimator.horizontalPadding == Double(2 * Spacing.xxl), "\(RowHeightEstimator.horizontalPadding) vs \(Spacing.xxl)")
         let one = textHeight("line")
         let five = textHeight(lines(5))
-        #expect(abs(one - RowHeightEstimator.plainLineHeight) < 0.5, "one line: \(one)")
-        #expect(abs((five - one) / 4 - RowHeightEstimator.plainLineHeight) < 0.5, "per line: \((five - one) / 4)")
+        #expect(abs(one - RowHeightEstimator.proseLineHeight) < 0.5, "one line: \(one)")
+        let perLine = RowHeightEstimator.proseLineHeight + RowHeightEstimator.proseLineSpacing
+        #expect(abs((five - one) / 4 - perLine) < 0.5, "per line: \((five - one) / 4)")
     }
 
     /// The estimator and the cell agree on where a prompt starts to clamp.
@@ -183,7 +186,8 @@ import Testing
             .environment(\.messageActionsEnabled, topLevel)
         }
         for text in [wrapping, lines(80)] {
-            let plain = fittingSize(Text(verbatim: text).font(.body), width: width)
+            let plain = fittingSize(Text(verbatim: text).font(TranscriptType.prose)
+                .lineSpacing(TranscriptType.lineSpacing(bodySize: TranscriptType.defaultBodySize)), width: width)
             let nested = fittingSize(row(text, topLevel: false), width: width)
             #expect(abs(nested.height - plain.height) < 0.5, "nested: \(nested) vs \(plain)")
             #expect(abs(nested.width - width) < 0.5, "\(nested)")

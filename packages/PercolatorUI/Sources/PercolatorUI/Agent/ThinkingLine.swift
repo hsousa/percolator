@@ -51,8 +51,12 @@ public struct ThinkingLine: View {
                 label
             }
             if expanded {
-                Text(verbatim: text).font(.callout).italic().foregroundStyle(.secondary).textSelection(.enabled)
+                // Upright behind a rule (#660): long italic runs read poorly.
+                Text(verbatim: text).font(TranscriptType.thinking).lineSpacing(TranscriptType.thinkingLineSpacing)
+                    .foregroundStyle(.secondary).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, Spacing.l)
+                    .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
                     .transition(.opacity)
             }
         }
@@ -63,6 +67,6 @@ public struct ThinkingLine: View {
         Group {
             if isStreaming { Text("Thinking…", bundle: .module) } else { Text("Thought", bundle: .module) }
         }
-        .font(.callout).italic().foregroundStyle(.secondary)
+        .font(.callout).foregroundStyle(.secondary)
     }
 }

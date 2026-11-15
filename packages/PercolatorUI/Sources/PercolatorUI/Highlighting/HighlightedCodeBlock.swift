@@ -19,17 +19,23 @@ enum HighlightedText {
 
     static func color(for kind: HighlightKind) -> Color? {
         switch kind {
-        case .keyword: .pink
-        case .string: .red
-        case .comment: .secondary
-        case .number: .purple
-        case .function: .blue
-        case .type: .teal
-        case .property: .cyan
-        case .constant: .orange
         case .added: .diffAdded
         case .removed: .diffRemoved
-        case .operatorSymbol, .punctuation, .plain: nil
+        default: syntaxColor(for: kind)?.color
+        }
+    }
+
+    /// A code kind's `SyntaxPalette` colour; nil for diff marks and what draws in the text colour.
+    static func syntaxColor(for kind: HighlightKind) -> AppearanceColor? {
+        switch kind {
+        case .keyword: SyntaxPalette.keyword
+        case .string: SyntaxPalette.string
+        case .comment: SyntaxPalette.comment
+        case .number, .constant: SyntaxPalette.number
+        case .function: SyntaxPalette.function
+        case .type: SyntaxPalette.type
+        case .property: SyntaxPalette.property
+        case .added, .removed, .operatorSymbol, .punctuation, .plain: nil
         }
     }
 
@@ -83,12 +89,19 @@ enum HighlightedText {
 
 /// What `HighlightedCodeBlock` draws, shared with `RowHeightEstimator.markdown`.
 enum CodeBlockMetrics {
-    /// Inset around the code, each side.
-    static let padding = Spacing.m
-    /// One line of `.callout.monospaced()` on macOS (taller on iOS: the estimate only errs short there).
-    static let lineHeight = 15.0
+    /// Inset left, right and below the code (#660).
+    static let padding = Double(Spacing.l)
+    /// Inset above the code, under the header strip.
+    static let topPadding = Double(Spacing.xs)
+    /// Extra space between code lines (12/18 on macOS).
+    static let lineSpacing = 3.0
+    /// One line of `.callout.monospaced()` on macOS (about 14.2) with its line spacing (taller on iOS: the estimate only
+    /// errs short).
+    static let lineHeight = 14.0 + lineSpacing
     /// The language + copy strip above the code (`CodeBlockHeader`, #92), fixed so the estimate stays exact.
     static let headerHeight = 22.0
+    /// Everything a block adds around its lines: header, insets, less the line spacing the last line doesn't take.
+    static let chrome = headerHeight + topPadding + padding - lineSpacing
 }
 
 /// Shows its cached highlight at once; on a miss plain monospaced text, then the highlighted text when the background
@@ -107,12 +120,16 @@ struct HighlightedCodeBlock: View {
             CodeBlockHeader(code: code, language: language)
             ScrollView(.horizontal) {
                 Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
-                    .font(.callout.monospaced()).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(CodeBlockMetrics.padding)
+                    .font(.callout.monospaced()).lineSpacing(CodeBlockMetrics.lineSpacing).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, CodeBlockMetrics.padding)
+                    .padding(.top, CodeBlockMetrics.topPadding)
+                    .padding(.bottom, CodeBlockMetrics.padding)
             }
             .accessibilityIdentifier("code-block")
         }
-        .background(.quinary, in: .rect(cornerRadius: 10))
+        .background(SyntaxPalette.fill.color, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
         .task(id: Input(code: code, language: language)) {
             guard let text = await HighlightedText.highlight(
                 code, language: language, cache: cache, highlighter: HighlightedText.highlighter), !Task.isCancelled

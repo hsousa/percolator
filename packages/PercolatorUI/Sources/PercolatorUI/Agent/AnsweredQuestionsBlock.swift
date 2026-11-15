@@ -24,8 +24,8 @@ enum AnsweredQuestions {
 
 /// The card's fixed parts: the view draws with them and `RowHeightEstimator` estimates with them.
 enum AnsweredQuestionsMetrics {
-    /// The "Answered" caption line.
-    static let headerHeight = 16.0
+    /// The "Answered" caption line (metadata).
+    static let headerHeight = 14.0
     /// Space between the caption and each entry, and between an entry's lines.
     static let spacing = Double(Spacing.s)
     /// The header caption above a question.
@@ -74,7 +74,7 @@ struct AnsweredQuestionsBlock: View {
                 .background(.quaternary, in: .rect(cornerRadius: 5))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Metrics.spacing) {
-                Text("Answered", bundle: .module).font(.caption).foregroundStyle(.secondary)
+                Text("Answered", bundle: .module).font(TranscriptType.metadata).foregroundStyle(.secondary)
                 ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in entryView(entry, index: index) }
             }
             Spacer(minLength: 0)
@@ -85,21 +85,21 @@ struct AnsweredQuestionsBlock: View {
 
     private func entryView(_ entry: AnsweredQuestions.Entry, index: Int) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            if let header = entry.header { Text(verbatim: header).font(.caption2).foregroundStyle(.secondary) }
+            if let header = entry.header { Text(verbatim: header).font(TranscriptType.metadata).foregroundStyle(.secondary) }
             // Selectable text exposes a value, not a label: each element states its label (`children: .ignore`).
-            Text(verbatim: entry.answer.question).font(.callout).foregroundStyle(.secondary)
+            Text(verbatim: entry.answer.question).font(TranscriptType.prose).foregroundStyle(.secondary)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: entry.answer.question))
                 .accessibilityIdentifier("answered-question-\(tool.id)-\(index)")
             HStack(alignment: .firstTextBaseline, spacing: Metrics.answerIconGap) {
                 Image(systemName: "arrow.turn.down.right").foregroundStyle(.tertiary).frame(width: Metrics.answerIconWidth)
-                Text(verbatim: entry.answer.answer).font(.callout.weight(.semibold))
+                Text(verbatim: entry.answer.answer).font(TranscriptType.prose.weight(.semibold))
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: entry.answer.answer))
             .accessibilityIdentifier("answered-answer-\(tool.id)-\(index)")
             if let notes = entry.answer.notes {
-                Text("Notes: \(notes)", bundle: .module).font(.callout).italic().foregroundStyle(.secondary)
+                Text("Notes: \(notes)", bundle: .module).font(TranscriptType.prose).foregroundStyle(.secondary)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("Notes: \(notes)", bundle: .module))
                     .accessibilityIdentifier("answered-notes-\(tool.id)-\(index)")
@@ -114,7 +114,7 @@ struct AnsweredQuestionsBlock: View {
             Button { toggle(index) } label: {
                 HStack(spacing: Spacing.xs) {
                     Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(expanded(index) ? 90 : 0))
-                    Text("Preview", bundle: .module).font(.caption)
+                    Text("Preview", bundle: .module).font(TranscriptType.metadata)
                 }
                 .foregroundStyle(.secondary)
                 .contentShape(.rect)

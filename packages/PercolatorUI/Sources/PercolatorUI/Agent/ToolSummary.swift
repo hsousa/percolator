@@ -8,6 +8,9 @@ public struct ToolSummary: Equatable, Sendable {
 
     public let symbol: String
     public let title: String
+    /// The verb `title` starts with ("Read", "Grep", ...), drawn stronger than the arguments after it (#660); nil when
+    /// the title is all arguments (a command) or a sentence.
+    public let lead: String?
     public let trailing: String?
     public let status: Status
     /// Small edits show their diff without a click.
@@ -25,6 +28,7 @@ public struct ToolSummary: Equatable, Sendable {
         var expands = false
         if let percolator = Self.percolatorSummary(tool) {
             (self.symbol, self.title, expandsByDefault) = percolator
+            self.lead = nil
             self.trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
             return
         }
@@ -134,8 +138,22 @@ public struct ToolSummary: Equatable, Sendable {
         }
         self.symbol = symbol
         self.title = title
+        self.lead = Self.lead(of: tool.name, title: title)
         self.trailing = trailing
         expandsByDefault = expands
+    }
+
+    /// The verb a tool's title starts with, if its title has one.
+    static func lead(of name: String, title: String) -> String? {
+        let verbs: [String] = switch name {
+        case "Read", "Grep", "Glob", "WebFetch", "WebSearch": [name]
+        case "Edit", "MultiEdit", "Write": ["Edit", "Write"]
+        case "fileChange": ["Write", "Delete", "Edit"]
+        case "webSearch": ["Web search"]
+        case "imageView": ["View"]
+        default: []
+        }
+        return verbs.first { title.hasPrefix($0 + " ") }
     }
 
     /// `expandsByDefault` alone, without the rest of the summary: the height estimator asks it of every row on a

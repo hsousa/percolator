@@ -36,12 +36,14 @@ struct SubagentBlock: View {
             Button { toggle() } label: {
                 HStack(spacing: Spacing.m) {
                     Image(systemName: "diamond").font(.caption).foregroundStyle(.secondary)
-                    Text("Subagent", bundle: .module).font(.callout)
-                    Text(verbatim: SubagentSummary.text(for: tool)).font(.callout).monospacedDigit().lineLimit(1)
+                    Text("Subagent", bundle: .module).font(.callout).fontWeight(.medium)
+                    Text(verbatim: SubagentSummary.text(for: tool)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                        .lineLimit(1)
                     Spacer(minLength: Spacing.m)
                     if tool.result == nil {
                         if let label = ToolActivityText.label(tool.activity) {
-                            Text(verbatim: label).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                            Text(verbatim: label).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                         ProgressView().controlSize(.small)
                     } else if tool.result?.isError == true {

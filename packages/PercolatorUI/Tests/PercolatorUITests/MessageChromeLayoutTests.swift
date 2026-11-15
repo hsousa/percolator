@@ -32,7 +32,7 @@ import Testing
             .environment(\.messageActionsEnabled, false)
             .environment(\.transcriptRowState, rowState)
             .padding(.horizontal, Spacing.xxl)
-            .padding(.vertical, Spacing.l / 2)
+            .padding(.vertical, TranscriptRowInsets.vertical(for: .row(row)))
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         let controller = NSHostingController(rootView: view)
@@ -91,6 +91,37 @@ import Testing
     @Test func otherRowsNeverGetTheStrip() throws {
         let thinking = TranscriptRow.thinking(id: "th", text: "hmm", isStreaming: false)
         #expect(abs(try cellHeight(thinking) - baselineHeight(thinking)) < 0.5)
+    }
+
+    /// One-liners measure as the estimator guesses them (#660): a first layout of a tool run never jumps.
+    @Test func oneLinersMeasureAsEstimated() throws {
+        let tool = TranscriptRow.tool(ToolRow(id: "b", name: "Bash", input: .object(["command": .string("ls")]),
+                                              result: ToolResult(toolUseID: "b", content: "a\nb", isError: false, truncated: false),
+                                              children: []))
+        let thinking = TranscriptRow.thinking(id: "th", text: "hmm", isStreaming: false)
+        let turn = TranscriptRow.turn(id: "u", TurnResult(isError: false, subtype: "success", text: nil, durationMs: 4200, costUSD: nil),
+                                      limit: nil)
+        for row in [tool, thinking, turn] {
+            let estimate = RowHeightEstimator.height(for: .row(row), width: Self.width)
+            let cell = try cellHeight(row)
+            #expect(abs(cell - estimate) < 0.5, "\(row.id): cell \(cell), estimate \(estimate)")
+        }
+    }
+
+    /// An answered question card (prose question and answer, #660) is estimated close to what it measures, never far over.
+    @Test func anAnsweredCardMeasuresCloseToItsEstimate() throws {
+        let cards: [[QuestionAnswer]] = [
+            [QuestionAnswer(question: "Layout?", answer: "Stacked")],
+            [QuestionAnswer(question: "Layout?", answer: "Stacked", notes: "keep it tight")],
+            [QuestionAnswer(question: String(repeating: "Which layout reads best? ", count: 8), answer: "Stacked"),
+             QuestionAnswer(question: "Color?", answer: "Blue")],
+        ]
+        for answers in cards {
+            let row = TranscriptRow.tool(AnsweredQuestionsTests.row(answers: answers))
+            let estimate = RowHeightEstimator.height(for: .row(row), width: Self.width)
+            let cell = try cellHeight(row)
+            #expect(estimate <= cell + 1 && cell - estimate <= 12, "\(answers.count) answers: cell \(cell), estimate \(estimate)")
+        }
     }
 
     @Test func aSubagentsNestedMessagesGetNoStrip() throws {

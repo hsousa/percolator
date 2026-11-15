@@ -88,7 +88,7 @@ import Testing
     /// `HighlightedCodeBlock` scrolls long lines sideways (#558): each source line is one line at its metrics, under the
     /// language + copy header (#92).
     @Test func fencedCodeLinesNeverWrap() {
-        let chrome = CodeBlockMetrics.headerHeight + 2 * CodeBlockMetrics.padding
+        let chrome = CodeBlockMetrics.chrome
         let wide = "```\n" + String(repeating: "wide ", count: 200) + "\n```"
         #expect(RowHeightEstimator.markdown(wide, width: 300) == CodeBlockMetrics.lineHeight + chrome)
         #expect(RowHeightEstimator.markdown("```py\na\nb\n```", width: 300) == 2 * CodeBlockMetrics.lineHeight + chrome)
@@ -144,31 +144,79 @@ import Testing
         #expect(estimate(body, .nan) == estimate(body, RowHeightEstimator.defaultWidth))
     }
 
-    /// The renderer puts a gap between blocks only, never between list items or a paragraph's lines (#552).
+    /// The renderer puts a block gap between blocks only, list item spacing between items, nothing between a paragraph's
+    /// lines (#552); a heading gets the larger gap above it and the smaller below (#660).
     @Test func markdownGapsAreBetweenBlocksNotLines() {
-        let line = RowHeightEstimator.markdownLineHeight, gap = RowHeightEstimator.paragraphSpacing
-        #expect(RowHeightEstimator.markdown("- a\n- b\n- c", width: 700) == 3 * line)
+        let line = RowHeightEstimator.markdownLineHeight
+        let para = RowHeightEstimator.gap(.paragraph), item = RowHeightEstimator.gap(.item)
+        let above = RowHeightEstimator.gap(.beforeHeading), below = RowHeightEstimator.gap(.afterHeading)
+        #expect(RowHeightEstimator.markdown("- a\n- b\n- c", width: 700) == 3 * line + 2 * item)
         // A paragraph's source lines join (soft breaks); a hard break, list item or heading starts a line.
         #expect(RowHeightEstimator.markdown("one\ntwo", width: 700) == line)
         #expect(RowHeightEstimator.markdown("> quoted\n> more", width: 700) == line)
         #expect(RowHeightEstimator.markdown("one  \ntwo", width: 700) == 2 * line)
         #expect(RowHeightEstimator.markdown("one\\\ntwo", width: 700) == 2 * line)
-        #expect(RowHeightEstimator.markdown("- a\n* b\n+ c\n1. d\n2) e", width: 700) == 5 * line)
+        #expect(RowHeightEstimator.markdown("- a\n* b\n+ c\n1. d\n2) e", width: 700) == 5 * line + 4 * item)
         // Without blank lines the renderer still separates a heading and a list from the prose around them.
-        #expect(RowHeightEstimator.markdown("intro\n- a\n- b\n# h\ntext", width: 700) == 5 * line + 3 * gap)
-        #expect(RowHeightEstimator.markdown("> - a\n> - b", width: 700) == 2 * line)
-        // Joined lines wrap together: three 60-character lines are two wrapped lines at 93 characters per line.
-        let sixty = String(repeating: "a", count: 60)
-        #expect(RowHeightEstimator.markdown([sixty, sixty, sixty].joined(separator: "\n"), width: 700) == 2 * line)
-        #expect(RowHeightEstimator.markdown("a\n\nb", width: 700) == 2 * line + gap)
-        #expect(RowHeightEstimator.markdown("## H\n\npara\n\n- one\n- two\n", width: 700) == 4 * line + 2 * gap)
-        #expect(RowHeightEstimator.markdown("a\n\n\n\nb", width: 700) == 2 * line + gap)
+        #expect(RowHeightEstimator.markdown("intro\n- a\n- b\n# h\ntext", width: 700) == 5 * line + para + item + above + below)
+        #expect(RowHeightEstimator.markdown("> - a\n> - b", width: 700) == 2 * line + item)
+        // Joined lines wrap together: three 40-character lines are two wrapped lines at 85 characters per line.
+        let forty = String(repeating: "a", count: 40)
+        #expect(RowHeightEstimator.markdown([forty, forty, forty].joined(separator: "\n"), width: 700) == 2 * line)
+        #expect(RowHeightEstimator.markdown("a\n\nb", width: 700) == 2 * line + para)
+        #expect(RowHeightEstimator.markdown("## H\n\npara\n\n- one\n- two\n", width: 700) == 4 * line + below + para + item)
+        #expect(RowHeightEstimator.markdown("a\n\n\n\nb", width: 700) == 2 * line + para)
         // A loose list is still one run; an item's later paragraph and text after the list get their gap.
-        #expect(RowHeightEstimator.markdown("- a\n\n- b\n\n  more\n\n- c\n\nafter", width: 700) == 5 * line + 2 * gap)
+        #expect(RowHeightEstimator.markdown("- a\n\n- b\n\n  more\n\n- c\n\nafter", width: 700) == 5 * line + 2 * para + 2 * item)
+        // After a code block the blocks' own spacing, whatever follows; a heading's gaps hold across blank lines.
+        let code = CodeBlockMetrics.chrome + CodeBlockMetrics.lineHeight
+        #expect(RowHeightEstimator.markdown("```\nx\n```\n# H", width: 700) == code + RowHeightEstimator.blockSpacing + line)
+        #expect(RowHeightEstimator.markdown("a\n\n# H\n\nb", width: 700) == 3 * line + above + below)
+    }
+
+    /// A thematic break is a 1 pt divider between blocks, not a prose line (#660 review); under a paragraph line `---`
+    /// makes that line a heading instead.
+    @Test func aThematicBreakIsADividerNotALine() {
+        let line = RowHeightEstimator.markdownLineHeight
+        for rule in ["---", "***", "___", "- - -"] {
+            #expect(RowHeightEstimator.markdown("a\n\n\(rule)\n\nb", width: 700) == 2 * line + 1 + RowHeightEstimator.blockSpacing, "\(rule)")
+        }
+        #expect(RowHeightEstimator.isThematicBreak("--") == false)
+        #expect(RowHeightEstimator.isThematicBreak("-*-") == false)
+        #expect(RowHeightEstimator.markdown("Title\n---", width: 700) == line, "a setext heading: one line")
+    }
+
+    /// The gaps are ordered as the design has them: most above a heading, then between paragraphs, least below one.
+    @Test func headingGapsBracketTheParagraphGap() {
+        #expect(RowHeightEstimator.gap(.beforeHeading) > RowHeightEstimator.gap(.paragraph))
+        #expect(RowHeightEstimator.gap(.paragraph) > RowHeightEstimator.gap(.afterHeading))
+    }
+
+    /// Prose wraps at its readable width (#660): any wider row estimates as the cap does.
+    @Test func proseWrapsAtTheProseWidthCap() {
+        let body = String(repeating: "word ", count: 400)
+        let cap = Double(ContentWidth.prose)
+        #expect(RowHeightEstimator.markdown(body, width: cap + 32) == RowHeightEstimator.markdown(body, width: cap))
+        #expect(RowHeightEstimator.markdown(body, width: cap - 100) > RowHeightEstimator.markdown(body, width: cap))
+    }
+
+    /// Tool lines and thoughts sit on the compact insets, messages on the standard ones (#660).
+    @Test func oneLinersUseTheCompactInsets() {
+        let compact = TranscriptRowInsets.compact, standard = TranscriptRowInsets.standard
+        #expect(compact < standard)
+        #expect(RowHeightEstimator.toolLineHeight == 2 * compact + 18)
+        #expect(RowHeightEstimator.thinkingLineHeight == 2 * compact + 15)
+        #expect(TranscriptRowInsets.vertical(for: tool("Bash")) == compact)
+        #expect(TranscriptRowInsets.vertical(for: tool("Task")) == compact)
+        #expect(TranscriptRowInsets.vertical(for: .row(.thinking(id: "th", text: "hmm", isStreaming: false))) == compact)
+        #expect(TranscriptRowInsets.vertical(for: text("hi")) == standard)
+        #expect(TranscriptRowInsets.vertical(for: prompt("hi")) == standard)
+        #expect(TranscriptRowInsets.vertical(for: .loadEarlier) == standard)
+        #expect(RowHeightEstimator.rowInsets == 2 * standard)
     }
 
     @Test func topLevelMessagesIncludeTheActionStrip() {
-        #expect(estimate(prompt("hi")) == promptChrome + RowHeightEstimator.plainLineHeight)
+        #expect(estimate(prompt("hi")) == promptChrome + RowHeightEstimator.proseLineHeight)
         #expect(estimate(text("hello")) == RowHeightEstimator.rowInsets
             + RowHeightEstimator.markdown("hello", width: 700 - RowHeightEstimator.horizontalPadding) + MessageActions.stripHeight)
         let thinking = TranscriptItem.row(.thinking(id: "th", text: "hmm", isStreaming: false))
@@ -192,24 +240,29 @@ import Testing
         RowHeightEstimator.rowInsets + 2 * PromptBubbleMetrics.verticalPadding + MessageActions.stripHeight
     }
 
-    private var line: Double { RowHeightEstimator.plainLineHeight }
-    private var charsPerLine: Int { Int(bubbleTextWidth() / RowHeightEstimator.averageCharWidth) }
+    private var line: Double { RowHeightEstimator.proseLineHeight }
+    private var spacing: Double { RowHeightEstimator.proseLineSpacing }
+    /// `count` lines of a prompt's prose, line spacing between them.
+    private func height(_ count: Int) -> Double { Double(count) * line + Double(count - 1) * spacing }
+    private var charsPerLine: Int { Int(bubbleTextWidth() / RowHeightEstimator.proseCharWidth) }
+    /// The most lines that fit under the clamp.
+    private var fit: Int { Int((PromptBubbleMetrics.clampHeight + spacing) / (line + spacing)) }
     private func lines(_ count: Int) -> String { (0..<count).map { "line \($0)" }.joined(separator: "\n") }
 
     @Test func aShortPromptWrapsAtTheBubbleWidthWithNoToggle() {
         // One line across the full content width, two inside the 85% bubble.
         let bubblePadding = 2 * PromptBubbleMetrics.horizontalPadding
-        let fullChars = Int((700 - RowHeightEstimator.horizontalPadding - bubblePadding) / RowHeightEstimator.averageCharWidth)
+        let fullChars = Int((700 - RowHeightEstimator.horizontalPadding - bubblePadding) / RowHeightEstimator.proseCharWidth)
         let body = String(repeating: "a", count: (fullChars + charsPerLine) / 2)
         #expect(body.count > charsPerLine && body.count <= fullChars)
-        #expect(estimate(prompt(body)) == promptChrome + 2 * line)
+        #expect(estimate(prompt(body)) == promptChrome + height(2))
     }
 
     @Test func promptsArePlainTextWithNoParagraphGapsOrMarkdown() {
         // Blank lines count as lines; fences and table rows are just lines of text.
-        #expect(estimate(prompt("one\n\ntwo")) == promptChrome + 3 * line)
-        #expect(estimate(prompt("```\ncode\n```")) == promptChrome + 3 * line)
-        #expect(estimate(prompt("| a | b |\n|---|---|")) == promptChrome + 2 * line)
+        #expect(estimate(prompt("one\n\ntwo")) == promptChrome + height(3))
+        #expect(estimate(prompt("```\ncode\n```")) == promptChrome + height(3))
+        #expect(estimate(prompt("| a | b |\n|---|---|")) == promptChrome + height(2))
     }
 
     @Test func aVeryLongPromptEstimatesTheClampPlusTheToggle() {
@@ -220,20 +273,21 @@ import Testing
     }
 
     @Test func aPromptAtOrJustUnderTheClampHasNoToggle() {
-        // 13 lines are just under the clamp.
-        #expect(13 * line < PromptBubbleMetrics.clampHeight && 14 * line > PromptBubbleMetrics.clampHeight)
-        #expect(estimate(prompt(lines(13))) == promptChrome + 13 * line)
-        // 14 lines overflow.
-        #expect(estimate(prompt(lines(14))) == promptChrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight)
-        // A single paragraph wrapping to 13 lines fits; one more line of it overflows.
-        let wrapped = String(repeating: "a", count: charsPerLine * 13)
-        #expect(estimate(prompt(wrapped)) == promptChrome + 13 * line)
+        // `fit` lines are just under the clamp.
+        #expect(height(fit) <= PromptBubbleMetrics.clampHeight && height(fit + 1) > PromptBubbleMetrics.clampHeight)
+        #expect(estimate(prompt(lines(fit))) == promptChrome + height(fit))
+        // One more overflows.
+        #expect(estimate(prompt(lines(fit + 1))) == promptChrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight)
+        // A single paragraph wrapping to `fit` lines fits; one more line of it overflows.
+        let wrapped = String(repeating: "a", count: charsPerLine * fit)
+        #expect(estimate(prompt(wrapped)) == promptChrome + height(fit))
         #expect(estimate(prompt(wrapped + "a")) == promptChrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight)
     }
 
-    /// Prompts count plain lines, not Markdown ones (that overflowed at 8 lines); the view's body text clamps past 13.
+    /// Prompts count plain lines, not Markdown ones (that overflowed at 8 lines); the view's text clamps past `fit`.
     @Test func aTenLinePromptIsNotClamped() {
-        #expect(estimate(prompt(lines(10))) == promptChrome + 10 * line)
+        #expect(fit >= 10)
+        #expect(estimate(prompt(lines(10))) == promptChrome + height(10))
     }
 
     @Test func aPromptWithANonFiniteWidthStillEstimatesFinitely() {

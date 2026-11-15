@@ -3,6 +3,8 @@ import SwiftUI
 
 /// A tool call as a one-liner (icon tile, monospaced summary, trailing result) that expands to its body.
 public struct ToolLine: View {
+    /// The symbol tile: the line's height (`RowHeightEstimator.toolLineHeight`).
+    nonisolated static let tileSize = 18.0
     let tool: ToolRow
     /// Used where no `TranscriptRowState` is in the environment.
     @State private var localExpanded: Bool
@@ -30,9 +32,9 @@ public struct ToolLine: View {
             Button { toggle() } label: {
                 HStack(spacing: Spacing.m) {
                     Image(systemName: summary.symbol)
-                        .font(.caption).frame(width: 18, height: 18)
+                        .font(.caption).frame(width: Self.tileSize, height: Self.tileSize)
                         .background(.quaternary, in: .rect(cornerRadius: 5))
-                    Text(verbatim: summary.title).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+                    Self.title(summary).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: Spacing.m)
                     trailing(summary)
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
@@ -46,21 +48,33 @@ public struct ToolLine: View {
         }
     }
 
+    /// The title with its verb (`ToolSummary.lead`) medium and primary, the arguments after it secondary (#660); a title
+    /// without one stays primary.
+    @MainActor static func title(_ summary: ToolSummary) -> Text {
+        guard let lead = summary.lead, summary.title.hasPrefix(lead) else { return Text(verbatim: summary.title) }
+        return AgentMarkdown.joined([
+            Text(verbatim: lead).fontWeight(.medium),
+            Text(verbatim: String(summary.title.dropFirst(lead.count))).foregroundStyle(.secondary),
+        ])
+    }
+
     @ViewBuilder
     private func trailing(_ summary: ToolSummary) -> some View {
         switch summary.status {
         case .running:
             HStack(spacing: Spacing.s) {
                 if let label = ToolActivityText.label(tool.activity) {
-                    Text(verbatim: label).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                    Text(verbatim: label).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 }
                 ProgressView().controlSize(.small)
             }
         case .failure:
             Label(summary.trailing ?? String(localized: "failed", bundle: #bundle), systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.statusError)
+                .font(TranscriptType.metadata).foregroundStyle(.statusError)
         case .success:
-            if let text = summary.trailing { Text(verbatim: text).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+            if let text = summary.trailing {
+                Text(verbatim: text).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
+            }
         }
     }
 }

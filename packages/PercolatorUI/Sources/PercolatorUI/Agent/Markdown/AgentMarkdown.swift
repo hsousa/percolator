@@ -28,7 +28,7 @@ struct ProseRow: Equatable, Sendable {
     var markerColumn = 0.0
     /// Where the quote bar is drawn; nil: not quoted.
     var quoteBar: Double?
-    /// A block gap above the row (`AgentMarkdown.rowGap`); else line spacing only (between list items).
+    /// A block gap above the row (`ProseRows.space`: paragraph or heading); else the list item spacing.
     var gap = false
 
     init(_ text: AttributedString, leading: Double = 0, marker: String? = nil, markerColumn: Double = 0,
@@ -62,6 +62,13 @@ enum HeadingKey: AttributedStringKey {
     static let name = "percolator.heading"
 }
 
+/// The blank line between two prose blocks joined in one `Text`, with what it separates: `AgentMarkdown.text` sizes it
+/// for the body size (#660), so it scales with Dynamic Type though the parse is cached.
+enum GapKey: AttributedStringKey {
+    typealias Value = ProseGap
+    static let name = "percolator.gap"
+}
+
 /// Agent Markdown → blocks. swift-markdown parses; this maps what we support, everything else falls back to its
 /// children (unknown containers) or its raw text.
 enum AgentMarkdown {
@@ -74,26 +81,24 @@ enum AgentMarkdown {
     }
 
     static let thinSpace = "\u{2009}"
-    /// Extra space between a prose run's lines (`ProseText`; `RowHeightEstimator.markdownLineHeight` counts it).
-    static let lineSpacing = 3.0
-    /// The small blank line between two prose blocks, instead of a full body line.
-    static let gapFont = Font.system(size: 6)
 
-    /// What ends one prose block's line and separates it from the next: a newline, then a small gap line.
-    static let blockGap: AttributedString = {
+    /// What ends one prose block's line and separates it from the next: a newline, then a blank line tagged `GapKey`
+    /// (`TranscriptType.gapLineHeight` high once drawn).
+    static func blockGap(_ gap: ProseGap) -> AttributedString {
         var spacer = AttributedString("\n")
-        spacer.font = gapFont
+        spacer[GapKey.self] = gap
         return AttributedString("\n") + spacer
-    }()
+    }
 
-    /// Space above a row with a block gap: what the gap line (6 pt font, about 7.2 pt high) adds between two lines of
-    /// one `Text`, rounded up so rows never render shorter than `RowHeightEstimator.markdown` counts.
-    static let rowGap = 2 * lineSpacing + 8
-    /// Space above a row without one (the next list item): a `Text`'s own line spacing.
-    static let rowSpacing = lineSpacing
+    /// What separates prose `last` from `next`: the space above a heading wins over the space below one.
+    static func gap(after last: AttributedString, before next: AttributedString) -> ProseGap {
+        if next.runs.first?[HeadingKey.self] != nil { return .beforeHeading }
+        if last.runs.last?[HeadingKey.self] != nil { return .afterHeading }
+        return .paragraph
+    }
 
-    /// The body size row widths are designed at (macOS `.body`); `ProseRows` scales them to the actual one.
-    static let designBodySize = 13.0
+    /// The body size marker columns and insets are designed at; `ProseRows` scales them to the actual one.
+    static let markerDesignBodySize = 13.0
     /// Marker columns (fixed widths: nothing measures text in a cell, ADR 0009). Space between marker and text.
     static let markerGap = 6.0
     /// A digit or `.` of an ordered marker (monospaced digits at body size).
@@ -111,7 +116,7 @@ enum AgentMarkdown {
         guard case .prose(var rows)? = head.last, case .prose(var next)? = tail.first,
               let last = rows.last, let first = next.first else { return head + tail }
         if last.takes(first) {
-            rows[rows.count - 1].text = last.text + blockGap + first.text
+            rows[rows.count - 1].text = last.text + blockGap(gap(after: last.text, before: first.text)) + first.text
             next.removeFirst()
         } else {
             next[0].gap = true
@@ -219,7 +224,7 @@ enum AgentMarkdown {
             let row = ProseRow(body, leading: place.leading, marker: marker, markerColumn: column, quoteBar: place.quoteBar,
                                gap: gap && !rows.isEmpty)
             if let last = rows.last, last.takes(row) {
-                rows[rows.count - 1].text += AgentMarkdown.blockGap + body
+                rows[rows.count - 1].text += AgentMarkdown.blockGap(AgentMarkdown.gap(after: last.text, before: body)) + body
             } else {
                 rows.append(row)
             }

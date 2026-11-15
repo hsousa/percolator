@@ -71,14 +71,14 @@ struct QuestionBlock: View {
 
     private var header: some View {
         HStack {
-            Text("Needs your input", bundle: .module).font(.caption).foregroundStyle(.secondary)
+            Text("Needs your input", bundle: .module).font(TranscriptType.metadata).foregroundStyle(.secondary)
             Spacer()
             if let progress = draft.progress {
                 Button { page { $0.previous() } } label: { Image(systemName: "chevron.left") }
                     .disabled(draft.isFirst).accessibilityLabel(Text("Previous question", bundle: .module))
                     .help(Text("Previous question", bundle: .module))
                     .accessibilityIdentifier("question-previous")
-                Text(verbatim: progress).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text(verbatim: progress).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
                     .accessibilityIdentifier("question-progress")
                 Button { page { $0.next() } } label: { Image(systemName: "chevron.right") }
                     .disabled(draft.isLast || !draft.currentAnswered).accessibilityLabel(Text("Next question", bundle: .module))
@@ -93,10 +93,10 @@ struct QuestionBlock: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             // Never truncated (#583): a long question wraps in full and the body scrolls instead.
             if let header = question.header {
-                Text(verbatim: header).font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: header).font(TranscriptType.metadata).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            Text(verbatim: question.question).font(.headline)
+            Text(verbatim: question.question).font(TranscriptType.prose.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +138,7 @@ struct QuestionBlock: View {
         let placeholder = Text("Hover or pick an option to see its preview", bundle: .module)
         return ZStack(alignment: .topLeading) {
             placeholder
-                .font(.caption).foregroundStyle(.secondary)
+                .font(TranscriptType.metadata).foregroundStyle(.secondary)
                 .padding(Spacing.m)
                 .opacity(shown == nil ? 1 : 0)
             ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
@@ -198,13 +198,13 @@ struct QuestionBlock: View {
                     .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Spacing.s) {
-                        Text(verbatim: QuestionDraft.displayLabel(option.label))
+                        Text(verbatim: QuestionDraft.displayLabel(option.label)).font(TranscriptType.prose)
                         if QuestionDraft.isRecommended(option.label) {
-                            Text("Recommended", bundle: .module).font(.caption2).foregroundStyle(.tint)
+                            Text("Recommended", bundle: .module).font(TranscriptType.metadata).foregroundStyle(.tint)
                         }
                     }
                     if let detail = option.description, !detail.isEmpty {
-                        Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: detail).font(TranscriptType.metadata).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

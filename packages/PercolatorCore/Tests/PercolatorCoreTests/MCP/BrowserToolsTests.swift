@@ -173,8 +173,10 @@ import PercolatorProtocol
     // MARK: the resend after a lost request
 
     /// A transport that fails the next `failures` requests after the hello (first send of each connection); with
-    /// `forwardsFirst` the frame still reaches the daemon (an answer lost on the way back). `holdsLost` (with `forwardsFirst`)
-    /// keeps that frame and its connection open until `releaseHeld()`: the daemon reads it only after the resend (#571).
+    /// `forwardsFirst` the frame still reaches the daemon and the send fails only once its answer has come back (and been
+    /// dropped): an answer lost on the way back, with the daemon having acted on the request (#615: a send that failed at
+    /// once closed the connection before a loaded daemon had read the frame). `holdsLost` (with `forwardsFirst`) keeps
+    /// that frame and its connection open until `releaseHeld()`: the daemon reads it only after the resend (#571).
     final class Faults: @unchecked Sendable {
         private let lock = NSLock()
         private var remaining: Int
@@ -213,23 +215,72 @@ import PercolatorProtocol
         }
     }
 
+    /// The receiving side of a connection a test loses: after `lose()` nothing the daemon sends reaches the client. A
+    /// lost connection delivers no answer; without this, the answer to a forwarded frame could reach the client before
+    /// the send's error did and the "lost" call succeeded (#615).
+    final class LossyFrames: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lost = false
+        private var dropped = 0
+        let frames: AsyncThrowingStream<Frame, any Error>
+
+        init(base: FramedConnection) {
+            let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, throwing: (any Error).self)
+            frames = stream
+            let pump = Task { [weak self] in
+                do {
+                    for try await frame in base.frames where self?.drops(frame) != true { continuation.yield(frame) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in pump.cancel() }
+        }
+
+        func lose() { lock.withLock { lost = true } }
+        /// Responses dropped since `lose()`.
+        var droppedAnswers: Int { lock.withLock { dropped } }
+
+        private func drops(_ frame: Frame) -> Bool {
+            lock.withLock {
+                guard lost else { return false }
+                if case .response? = try? Envelope(frame: frame) { dropped += 1 }
+                return true
+            }
+        }
+    }
+
     struct FaultyTransport: FrameTransport {
         let base: FramedConnection
         let faults: Faults
         let sends = Counter()
+        private let lossy: LossyFrames
         final class Counter: @unchecked Sendable {
             private let lock = NSLock()
             private var value = 0
             func next() -> Int { lock.withLock { value += 1; return value } }
         }
         struct Lost: Error {}
-        var frames: AsyncThrowingStream<Frame, any Error> { base.frames }
+        init(base: FramedConnection, faults: Faults) {
+            self.base = base
+            self.faults = faults
+            lossy = LossyFrames(base: base)
+        }
+        var frames: AsyncThrowingStream<Frame, any Error> { lossy.frames }
         func start() async throws { try await base.start() }
         func cancel() { if !faults.isHolding(base) { base.cancel() } }
         func send(_ frame: Frame) async throws {
             if sends.next() > 1, faults.shouldFail() {
+                // Lost before the frame goes out: its answer can't slip through.
+                lossy.lose()
                 if faults.forwardsFirst {
-                    if faults.holdsLost { faults.hold(frame, on: base) } else { try await base.send(frame) }
+                    if faults.holdsLost {
+                        faults.hold(frame, on: base)
+                    } else {
+                        try await base.send(frame)
+                        _ = await waitFor { lossy.droppedAnswers >= 1 }
+                    }
                 }
                 throw Lost()
             }

@@ -149,17 +149,17 @@ import PercolatorProtocol
     }
 
     /// The answer to the first send is lost on its way back (the page did get the read): the read is sent again once, on a
-    /// second connection, and that answer is the result. So the page saw it twice at most, never a third time. The daemon
-    /// reads the original on the first connection's own task, possibly after the resend was answered (#571): wait for it.
+    /// second connection, and that answer is the result. So the page saw it twice at most, never a third time. The
+    /// transport fails the send only once the original's answer came back (#615), so the page has the original by then;
+    /// the daemon reading it after the resend is `aLostReadReachingTheDaemonLateIsStillSeenTwiceAtMost` (#571).
     @Test func aLostReadIsResentOnce() async throws {
         try await Self.withSetup { s in
             let faults = BrowserToolsTests.Faults(failures: 1, forwardsFirst: true)
             let session = Self.faulty(s, faults: faults)
             let answer = try await session.browserCDP(tab: s.tab, method: "Runtime.evaluate", params: Self.evaluate, resend: true)
             #expect(answer.result != nil)
-            #expect(faults.connectionCount == 2)
+            #expect(faults.connectionCount == 2, "the dropped answer didn't count: sent again on a new connection")
             #expect(faults.forwardedCount == 1, "the lost send reached the daemon")
-            #expect(await Self.eventually { s.fake.requests(op: BrowserHostOp.cdp).count >= 2 }, "the original reaches the page")
             #expect(s.fake.requests(op: BrowserHostOp.cdp).count == 2, "the original and one resend, no more")
         }
     }

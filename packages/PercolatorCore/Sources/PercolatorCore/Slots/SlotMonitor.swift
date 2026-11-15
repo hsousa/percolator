@@ -43,24 +43,29 @@ actor SlotMonitor: SlotSubscribing {
     /// How many times an unusable store was logged (tests).
     private(set) var unusableReports = 0
     private var shuttingDown = false
+    private let beforeArming: (@Sendable () -> Void)?
+    /// `subscribe` calls still reading the store: they keep the watch alive like a subscriber.
+    private var joining = 0
 
     /// - Parameter signal: `kill(2)`-like: returns 0 or the errno (tests record instead of signalling).
+    /// - Parameter beforeArming: tests: runs on the watch queue before a watcher opens its first sources (a slow start).
     init(
         store: SlotStore, sessions: StateStore,
         signal: @escaping @Sendable (Int32, Int32) -> Int32 = { kill($0, $1) == 0 ? 0 : errno },
-        pollInterval: Duration = .seconds(2)
+        pollInterval: Duration = .seconds(2), beforeArming: (@Sendable () -> Void)? = nil
     ) {
-        self.init(source: { store }, sessions: sessions, signal: signal, pollInterval: pollInterval)
+        self.init(source: { store }, sessions: sessions, signal: signal, pollInterval: pollInterval, beforeArming: beforeArming)
     }
 
     private init(
         source: @escaping @Sendable () async -> SlotStore, sessions: StateStore, signal: @escaping @Sendable (Int32, Int32) -> Int32,
-        pollInterval: Duration
+        pollInterval: Duration, beforeArming: (@Sendable () -> Void)? = nil
     ) {
         self.source = source
         self.sessions = sessions
         self.signal = signal
         self.pollInterval = pollInterval
+        self.beforeArming = beforeArming
     }
 
     /// The store `XCSLOT_HOME` names in `environment` (like the `xcslot` CLI), else the default one; `environment` is read
@@ -104,9 +109,15 @@ actor SlotMonitor: SlotSubscribing {
             continuation.finish()
             return (latest, stream)
         }
+        // Until registered this call holds the watch (`drop`): the last subscriber leaving meanwhile must not stop it.
+        joining += 1
         let root = await resolvedStore().root
         startWatching(root)
+        // The sources open on the watch queue. Read only once they are armed: a change between the read and a later
+        // arming would raise no event and wait for the poll (#615).
+        await watcher?.armed()
         await refresh()
+        joining -= 1
         guard !shuttingDown else {
             continuation.finish()
             return (latest, stream)
@@ -114,8 +125,6 @@ actor SlotMonitor: SlotSubscribing {
         // Nothing suspends from reading `latest` to registering, so the stream continues exactly where the snapshot ends.
         let id = UUID()
         subscribers[id] = continuation
-        // Another subscriber may have left (stopping the watch) while this one read the store.
-        startWatching(root)
         continuation.onTermination = { [weak self] _ in
             Task { await self?.drop(id) }
         }
@@ -124,6 +133,9 @@ actor SlotMonitor: SlotSubscribing {
 
     /// Subscribers now (tests).
     func subscriberCount() -> Int { subscribers.count }
+
+    /// `subscribe` calls not yet registered (tests).
+    var joiningCount: Int { joining }
 
     /// Whether the store is being watched (tests).
     var isWatching: Bool { watcher != nil }
@@ -139,13 +151,13 @@ actor SlotMonitor: SlotSubscribing {
 
     private func startWatching(_ root: URL) {
         guard watcher == nil, !shuttingDown else { return }
-        watcher = SlotWatcher(root: root, interval: pollInterval) { [weak self] in
+        watcher = SlotWatcher(root: root, interval: pollInterval, beforeArming: beforeArming) { [weak self] in
             Task { await self?.changed() }
         }
     }
 
     private func drop(_ id: UUID) {
-        guard subscribers.removeValue(forKey: id) != nil, subscribers.isEmpty else { return }
+        guard subscribers.removeValue(forKey: id) != nil, subscribers.isEmpty, joining == 0 else { return }
         watcher?.stop()
         watcher = nil
     }
@@ -309,11 +321,12 @@ final class SlotWatcher: @unchecked Sendable {
     private var timer: (any DispatchSourceTimer)?
     private var stopped = false
 
-    init(root: URL, interval: Duration, onChange: @escaping @Sendable () -> Void) {
+    init(root: URL, interval: Duration, beforeArming: (@Sendable () -> Void)? = nil, onChange: @escaping @Sendable () -> Void) {
         self.root = root
         self.onChange = onChange
         queue.async { [self] in
             guard !stopped else { return }
+            beforeArming?()
             rearm()
             let timer = DispatchSource.makeTimerSource(queue: queue)
             let tick = DispatchTimeInterval.milliseconds(max(1, Int(interval / .milliseconds(1))))
@@ -325,6 +338,14 @@ final class SlotWatcher: @unchecked Sendable {
             }
             timer.resume()
             self.timer = timer
+        }
+    }
+
+    /// Returns once the directories that existed at `init` are watched (or the watcher was stopped): `queue` is serial,
+    /// so this runs after the arming block.
+    func armed() async {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume() }
         }
     }
 

@@ -310,13 +310,26 @@ import Testing
         let faults: Faults
         let connection: Int
         let sends = BrowserToolsTests.FaultyTransport.Counter()
+        private let lossy: BrowserToolsTests.LossyFrames
         struct Lost: Error {}
-        var frames: AsyncThrowingStream<Frame, any Error> { base.frames }
+        init(base: FramedConnection, faults: Faults, connection: Int) {
+            self.base = base
+            self.faults = faults
+            self.connection = connection
+            lossy = BrowserToolsTests.LossyFrames(base: base)
+        }
+        var frames: AsyncThrowingStream<Frame, any Error> { lossy.frames }
         func start() async throws { try await base.start() }
         func cancel() { base.cancel() }
         func send(_ frame: Frame) async throws {
             if faults.shouldFail(connection: connection, send: sends.next()) {
-                if faults.forwards { try await base.send(frame) }
+                // Lost before the frame goes out: its answer can't reach the client ahead of the error. A forwarded frame
+                // fails only once its answer came back, so the daemon did act on it (#615).
+                lossy.lose()
+                if faults.forwards {
+                    try await base.send(frame)
+                    _ = await waitFor { lossy.droppedAnswers >= 1 }
+                }
                 throw Lost()
             }
             try await base.send(frame)

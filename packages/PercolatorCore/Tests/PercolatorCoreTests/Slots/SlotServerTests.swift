@@ -77,7 +77,7 @@ import Testing
         #expect(pushed.revision > initial.revision)
 
         #expect(try await client.request(2, .slotsUnsubscribe) == .accepted)
-        #expect(await slotEventually { await rig.daemon.slots.subscriberCount() == 0 })
+        #expect(await waitFor { await rig.daemon.slots.subscriberCount() == 0 })
         // A second unsubscribe is answered too.
         #expect(try await client.request(3, .slotsUnsubscribe) == .accepted)
         #expect(await rig.daemon.slots.subscriberCount() == 0)
@@ -107,11 +107,11 @@ import Testing
         let held = try rig.enqueue()
         defer { held.release() }
         client.connection.cancel()
-        #expect(await slotEventually { await rig.daemon.slots.subscriberCount() == 1 })
+        #expect(await waitFor { await rig.daemon.slots.subscriberCount() == 1 })
         // The other connection still gets pushes.
         #expect(try await other.slotsPush().jobs.count == 1)
         other.connection.cancel()
-        #expect(await slotEventually { await rig.daemon.slots.subscriberCount() == 0 })
+        #expect(await waitFor { await rig.daemon.slots.subscriberCount() == 0 })
         #expect(await !rig.daemon.slots.isWatching)
     }
 

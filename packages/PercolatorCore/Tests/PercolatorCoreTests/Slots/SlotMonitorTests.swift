@@ -71,8 +71,10 @@ struct SlotRig {
         )
     }
 
-    func monitor(signal: SignalRecorder = SignalRecorder(), poll: Duration = .milliseconds(100)) -> SlotMonitor {
-        SlotMonitor(store: store, sessions: state, signal: signal.function, pollInterval: poll)
+    func monitor(
+        signal: SignalRecorder = SignalRecorder(), poll: Duration = .milliseconds(100), beforeArming: (@Sendable () -> Void)? = nil
+    ) -> SlotMonitor {
+        SlotMonitor(store: store, sessions: state, signal: signal.function, pollInterval: poll, beforeArming: beforeArming)
     }
 
     func enqueue(in path: String, label: String = "build") throws -> HeldTicket {
@@ -105,15 +107,6 @@ final class SlotCounter: Sendable {
     private let count = Mutex(0)
     func increment() { count.withLock { $0 += 1 } }
     var value: Int { count.withLock { $0 } }
-}
-
-func slotEventually(timeout: Duration = TestTiming.prompt, _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
 }
 
 /// Waits (async, bounded) until `process` has exited and been reaped; false on timeout. Tests never call
@@ -154,12 +147,94 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         let (pushes, task) = SlotRig.collect(events)
         defer { task.cancel() }
         let held = try rig.enqueue(in: rig.projectPath)
-        #expect(await slotEventually { await pushes.last?.jobs.first?.sessionID == rig.home.id })
+        #expect(await waitFor { await pushes.last?.jobs.first?.sessionID == rig.home.id })
         held.release()
-        #expect(await slotEventually { await pushes.last?.jobs.isEmpty == true })
+        #expect(await waitFor { await pushes.last?.jobs.isEmpty == true })
         let revisions = await pushes.items.map(\.revision)
         #expect(revisions == revisions.sorted() && Set(revisions).count == revisions.count)
         await monitor.shutdown()
+    }
+
+    /// #615: the watch opens its sources on its own queue, which a loaded machine runs later than `subscribe` reads the
+    /// store. The change right after subscribing still comes from the watch (the poll never fires here).
+    @Test(.timeLimit(.minutes(1)))
+    func aChangeRightAfterSubscribingIsPushedHoweverSlowlyTheWatchStarts() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        try rig.enqueue(in: rig.projectPath).release()
+        // A fixed stall of the watch queue, not a wait: it stands for the load.
+        let monitor = rig.monitor(poll: TestTiming.beyondTheTimeLimit, beforeArming: { Thread.sleep(forTimeInterval: 0.2) })
+        let (initial, events) = await monitor.subscribe()
+        #expect(initial.jobs.isEmpty)
+        let (pushes, task) = SlotRig.collect(events)
+        defer { task.cancel() }
+        let held = try rig.enqueue(in: rig.projectPath)
+        defer { held.release() }
+        #expect(await waitFor { await pushes.last?.jobs.count == 1 })
+        await monitor.shutdown()
+    }
+
+    /// #615: the last subscriber leaving while another `subscribe` still reads the store leaves the watch on, so the
+    /// joining one gets the next change from the watch (the poll never fires here).
+    @Test(.timeLimit(.minutes(1)))
+    func theLastSubscriberLeavingWhileAnotherSubscribesKeepsTheWatch() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        try rig.enqueue(in: rig.projectPath).release()
+        let monitor = rig.monitor(poll: TestTiming.beyondTheTimeLimit)
+        let (_, first) = await monitor.subscribe()
+        let (_, leaving) = SlotRig.collect(first)
+        // Holding the pool's flock stalls the next subscribe's store read on `io` (flock is per open file, so this
+        // process's own second open blocks too).
+        let lockPath = rig.store.root.appending(path: "pools/xcode/.lock").path
+        let fd = Darwin.open(lockPath, O_RDWR | O_CLOEXEC)
+        try #require(fd >= 0)
+        var unlocked = false
+        defer { if !unlocked { _ = Darwin.close(fd) } }
+        try #require(flock(fd, LOCK_EX) == 0)
+        async let joined = monitor.subscribe()
+        #expect(await waitFor { await monitor.joiningCount == 1 })
+        leaving.cancel()
+        #expect(await waitFor { await monitor.subscriberCount() == 0 })
+        _ = Darwin.close(fd)
+        unlocked = true
+        let (initial, events) = await joined
+        #expect(initial.jobs.isEmpty)
+        #expect(await monitor.isWatching)
+        let (pushes, task) = SlotRig.collect(events)
+        defer { task.cancel() }
+        let held = try rig.enqueue(in: rig.projectPath)
+        defer { held.release() }
+        #expect(await waitFor { await pushes.last?.jobs.count == 1 })
+        await monitor.shutdown()
+    }
+
+    /// A shutdown while a `subscribe` still reads the store: that call ends with a finished stream, registers nothing and
+    /// leaves no watch behind.
+    @Test(.timeLimit(.minutes(1)))
+    func aShutdownWhileSubscribingEndsThatStreamAndStopsTheWatch() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        try rig.enqueue(in: rig.projectPath).release()
+        let monitor = rig.monitor(poll: TestTiming.beyondTheTimeLimit)
+        let lockPath = rig.store.root.appending(path: "pools/xcode/.lock").path
+        let fd = Darwin.open(lockPath, O_RDWR | O_CLOEXEC)
+        try #require(fd >= 0)
+        var unlocked = false
+        defer { if !unlocked { _ = Darwin.close(fd) } }
+        try #require(flock(fd, LOCK_EX) == 0)
+        async let joined = monitor.subscribe()
+        #expect(await waitFor { await monitor.joiningCount == 1 })
+        await monitor.shutdown()
+        _ = Darwin.close(fd)
+        unlocked = true
+        let (_, events) = await joined
+        var ended = true
+        for await _ in events { ended = false }
+        #expect(ended, "the stream was finished without an element")
+        #expect(await monitor.subscriberCount() == 0)
+        #expect(await monitor.joiningCount == 0)
+        #expect(await !monitor.isWatching)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -173,7 +248,7 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         defer { task.cancel() }
         let held = try rig.enqueue(in: rig.projectPath)
         defer { held.release() }
-        #expect(await slotEventually { await pushes.last?.jobs.count == 1 })
+        #expect(await waitFor { await pushes.last?.jobs.count == 1 })
         await monitor.shutdown()
     }
 
@@ -204,13 +279,13 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         let (pushesB, taskB) = SlotRig.collect(second)
         let held = try rig.enqueue(in: rig.projectPath)
         defer { held.release() }
-        #expect(await slotEventually { await pushesA.last?.jobs.count == 1 })
-        #expect(await slotEventually { await pushesB.last?.jobs.count == 1 })
+        #expect(await waitFor { await pushesA.last?.jobs.count == 1 })
+        #expect(await waitFor { await pushesB.last?.jobs.count == 1 })
         taskA.cancel()
-        #expect(await slotEventually { await monitor.subscriberCount() == 1 })
+        #expect(await waitFor { await monitor.subscriberCount() == 1 })
         #expect(await monitor.isWatching)
         taskB.cancel()
-        #expect(await slotEventually { await monitor.subscriberCount() == 0 })
+        #expect(await waitFor { await monitor.subscriberCount() == 0 })
         #expect(await !monitor.isWatching)
         await monitor.shutdown()
     }
@@ -232,7 +307,7 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         let before = Date()
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.worktree.id))
         // Pushed by prioritize itself, without waiting for the poll.
-        #expect(await slotEventually { await pushes.last?.jobs.map(\.label) == ["wt", "home"] })
+        #expect(await waitFor { await pushes.last?.jobs.map(\.label) == ["wt", "home"] })
         #expect(await pushes.last?.jobs.map(\.position) == [1, 2])
         let priority = try #require(try rig.store.snapshot().pools.first?.priority)
         #expect(priority.worktree == rig.worktreePath)
@@ -405,11 +480,11 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         let gone = rig.temp.url.appending(path: "gone-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: rig.store.root, to: gone)
         try FileManager.default.removeItem(at: gone)
-        #expect(await slotEventually { await pushes.last.map { $0.pools.isEmpty && $0.jobs.isEmpty } == true })
+        #expect(await waitFor { await pushes.last.map { $0.pools.isEmpty && $0.jobs.isEmpty } == true })
         // A store made again afterwards is watched again.
         let again = try rig.enqueue(in: rig.projectPath)
         defer { again.release() }
-        #expect(await slotEventually { await pushes.last?.jobs.count == 1 })
+        #expect(await waitFor { await pushes.last?.jobs.count == 1 })
         await monitor.shutdown()
     }
 
@@ -483,7 +558,7 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         try FileManager.default.removeItem(at: file)
         try await Task.sleep(for: .milliseconds(300))
         try Data("x".utf8).write(to: file)
-        #expect(await slotEventually { await monitor.unusableReports == 2 })
+        #expect(await waitFor { await monitor.unusableReports == 2 })
         await monitor.shutdown()
     }
 
@@ -499,14 +574,14 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         let (pushes, task) = SlotRig.collect(events)
         defer { task.cancel() }
         try await rig.state.updateSession(rig.worktree.id) { $0.status = .archived }
-        #expect(await slotEventually { await pushes.last.map { $0.jobs.first?.sessionID == nil } == true })
+        #expect(await waitFor { await pushes.last.map { $0.jobs.first?.sessionID == nil } == true })
         let replacement = Session(
             id: SessionID(host: HostID(rawValue: "t"), local: "wt2"), projectID: rig.project.id, name: "wt2",
             workspace: .worktree(path: rig.worktreePath, branch: "b", baseRef: "main", owned: true), status: .idle,
             agents: [], createdAt: Date(), lastActivityAt: Date()
         )
         try await rig.state.insert(replacement)
-        #expect(await slotEventually { await pushes.last?.jobs.first?.sessionID == replacement.id })
+        #expect(await waitFor { await pushes.last?.jobs.first?.sessionID == replacement.id })
         await monitor.shutdown()
     }
 

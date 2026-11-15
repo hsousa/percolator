@@ -53,14 +53,11 @@ import PercolatorProtocol
         #expect(await TerminalProbe.eventually { FileManager.default.fileExists(atPath: taken.path) })
         try await f.manager.prompt(AgentPromptParams(agentID: second, text: "short"))
         // The second agent's turn ran and ended (its stored turn went running → nil); the first is still going.
-        var ended = false
-        for _ in 0 ..< 500 where !ended {
+        #expect(await waitFor {
             let agents = await f.store.session(session.id)?.agents
             let replied = await f.agents.conversation(of: second).items.count == 3
-            ended = replied && agents?[1].turn == nil && f.fake.launches().count == 2
-            if !ended { try await Task.sleep(for: .milliseconds(10)) }
-        }
-        #expect(ended)
+            return replied && agents?[1].turn == nil && f.fake.launches().count == 2
+        })
         let stored = try #require(await f.store.session(session.id))
         #expect(stored.agents[0].turn == .running)
         #expect(stored.agents[1].turn == nil)
@@ -148,10 +145,7 @@ import PercolatorProtocol
         // Exits at once: the prompt write (or the flush before it) races the exit, whichever way it falls.
         try f.fake.enqueue(["#exit 1"])
         _ = try? await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
-        for _ in 0 ..< 250 {
-            if await f.store.session(session.id)?.agents[0].lastExit?.reason == .crashed { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        #expect(await waitFor { await f.store.session(session.id)?.agents[0].lastExit?.reason == .crashed })
         let stored = try #require(await f.store.session(session.id))
         #expect(stored.agents[0].lastExit?.reason == .crashed)
         #expect(stored.status == .stopped)
@@ -169,7 +163,7 @@ import PercolatorProtocol
         try f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "hi"))
         // The prompt returns once written; the fake logs its arguments as it starts.
-        for _ in 0 ..< 250 where f.fake.launches().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await waitFor { !f.fake.launches().isEmpty })
         let stored = try #require(await f.store.session(session.id)?.agents[0].conversationID)
         #expect(ClaudeLaunch.isValidSessionID(stored))
         let launch = try #require(f.fake.launches().first)

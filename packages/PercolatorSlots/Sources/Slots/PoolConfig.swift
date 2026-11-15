@@ -18,6 +18,9 @@ public enum SlotError: Error, Equatable, Sendable {
 public enum PoolConfig {
     public static let xcodePool = "xcode"
     public static let vmPool = "vm"
+    /// Test execution after a ticketed build (#684): mostly waiting (launches, simulators, VMs), so it holds no `xcode`
+    /// budget; the ticket exists for the watchdog, hang reports, device leases and `xcslot status`.
+    public static let testsPool = "tests"
     public static let defaultVMBudget = 2
     /// The largest budget `setBudget` writes.
     public static let maxBudget = 64
@@ -40,13 +43,14 @@ public enum PoolConfig {
         }
     }
 
-    /// Budget without overrides: `xcode` = `max(2, round(cores / 6))`, `vm` = 2, others 1. From #683's benchmark
+    /// Budget without overrides: `xcode` = `max(2, round(cores / 6))`, `vm` = 2, `tests` = `maxBudget`, others 1. From #683's benchmark
     /// (`docs/internals/xcslot.md` Budget data): a clean build or whole test run keeps ~6-10 cores busy and throughput
     /// flattens past ~cores/6 of them at once; more only stretches each run (and whole Core runs flake at 4 on 18 cores).
     public static func defaultBudget(pool: String, cores: Int) -> Int {
         switch pool {
         case xcodePool: max(2, Int((Double(cores) / 6).rounded()))
         case vmPool: defaultVMBudget
+        case testsPool: maxBudget
         default: 1
         }
     }

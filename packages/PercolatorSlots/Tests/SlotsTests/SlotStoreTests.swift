@@ -322,6 +322,9 @@ import Testing
         #expect(PoolConfig.defaultBudget(pool: "xcode", cores: 32) == 5)
         #expect(PoolConfig.defaultBudget(pool: "vm", cores: 32) == 2)
         #expect(PoolConfig.defaultBudget(pool: "other", cores: 32) == 1)
+        #expect(PoolConfig.defaultBudget(pool: "screen", cores: 32) == 1)
+        // #684: test execution holds no build budget; the pool exists for the ticket's watchdog, leases and status.
+        #expect(PoolConfig.defaultBudget(pool: "tests", cores: 2) == PoolConfig.maxBudget)
         #expect(PoolConfig.cores() == ProcessInfo.processInfo.activeProcessorCount)
     }
 

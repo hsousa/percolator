@@ -26,7 +26,10 @@ case "$1" in
     [[ "$1" == -i ]] && { cat > /dev/null; shift; }
     case "$2" in
       true) exit "${STUB_BOOT_EXIT:-0}" ;;
+      xcodebuild) printf '%s\nBuild version 27B52\n' "${STUB_GUEST_XCODE:-Xcode 27.2}" ;;
       bash)
+        # STUB_STATUS (the xcslot shim): the queue as the guest tests see it, into $STUB_LOG.status.
+        [[ -n "${STUB_STATUS:-}" ]] && "$STUB_STATUS" status --json > "$STUB_LOG.status" 2> /dev/null
         echo "start $$" >> "$STUB_ORDER"; sleep "${STUB_HOLD:-0}"; if [[ -n "${STUB_GATE:-}" ]]; then for _ in $(seq 1 600); do [[ -e "$STUB_GATE" ]] && break; sleep 0.1; done; fi; echo "end $$" >> "$STUB_ORDER"
         echo "Test Suite All tests passed. Executed ${STUB_PASSED:-3} tests, with 0 failures"; exit "${STUB_EXIT:-0}" ;;
     esac ;;
@@ -34,16 +37,34 @@ esac
 exit 0
 STUB
 chmod +x "$work/tart"
+# This Mac's xcodebuild: `-version` prints Xcode 27.2; the host build (logged as `host-build <args>`) leaves an
+# .xctestrun in its -derivedDataPath and exits STUB_BUILD_EXIT.
+mkdir -p "$work/bin"
+cat > "$work/bin/xcodebuild" << 'STUB'
+#!/usr/bin/env bash
+[[ "$1" == -version ]] && { printf 'Xcode 27.2\nBuild version 27B52\n'; exit 0; }
+echo "host-build $*" >> "$STUB_LOG"
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  [[ "${args[i]}" == -derivedDataPath ]] && { mkdir -p "${args[i + 1]}/Build/Products/Debug"; touch "${args[i + 1]}/Build/Products/Percolator_macosx27.2-arm64.xctestrun"; }
+done
+exit "${STUB_BUILD_EXIT:-0}"
+STUB
+chmod +x "$work/bin/xcodebuild"
 
 holders=()
 trap 'kill ${holders[@]+"${holders[@]}"} 2> /dev/null; rm -rf "$work"' EXIT
 
 # The real shim and queue, in a throwaway XCSLOT_HOME (the first run builds xcslot; may take a while).
 vm_env=(TART="$work/tart" STUB_LOG="$work/log" STUB_ORDER="$work/order" XCSLOT_HOME="$work/slots"
-  PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5)
+  PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_DERIVED="$work/derived" PERCOLATOR_VM_POLL=0.1
+  PERCOLATOR_VM_BOOT_TIMEOUT=5 PATH="$work/bin:$PATH")
 
-run() { # run [env assignments...]; sets $status
-  env "${vm_env[@]}" "$@" "$script" > "$work/out" 2>&1
+run() { # run env [assignments...] [-- script args...]; sets $status
+  local assignments=() arguments=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do assignments+=("$1"); shift; done
+  [[ $# -gt 0 ]] && { shift; arguments=("$@"); }
+  env "${vm_env[@]}" "${assignments[@]}" "$script" ${arguments[@]+"${arguments[@]}"} > "$work/out" 2>&1
   status=$?
 }
 
@@ -58,17 +79,17 @@ check() { # check <description> <condition-status>
   if [[ $2 -eq 0 ]]; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); sed 's/^/     | /' "$work/out"; fi
 }
 
-reset() { rm -rf "$work/slots" "$work/results" "$work/log" "$work/order"; : > "$work/log"; : > "$work/order"; }
+reset() { rm -rf "$work/slots" "$work/results" "$work/derived" "$work/log"* "$work/order"; : > "$work/log"; : > "$work/order"; }
 
 reset; run env
 check "a passing run exits 0" $((status == 0 ? 0 : 1))
-grep -q '^delete percolator-run-1' "$work/log"; check "the clone is deleted" $?
+grep -q '^delete percolator-run-vm1' "$work/log"; check "the clone is deleted" $?
 [[ $(tickets) == 0 ]]; check "the slot is released" $?
-grep -q '^clone percolator-golden percolator-run-1' "$work/log"; check "the clone comes from the golden image" $?
+grep -q '^clone percolator-golden percolator-run-vm1' "$work/log"; check "the clone comes from the golden image" $?
 
 reset; run env STUB_EXIT=1
 check "a failing run exits 1" $((status == 1 ? 0 : 1))
-grep -q '^delete percolator-run-1' "$work/log"; check "a failing run still deletes the clone" $?
+grep -q '^delete percolator-run-vm1' "$work/log"; check "a failing run still deletes the clone" $?
 [[ $(tickets) == 0 ]]; check "a failing run still releases the slot" $?
 
 reset; run env STUB_PASSED=0
@@ -88,13 +109,13 @@ check "a valid PERCOLATOR_VM_MAX_RUN runs" $((status == 0 ? 0 : 1))
 
 reset; run env STUB_BOOT_EXIT=1
 check "a VM that never boots exits 5" $((status == 5 ? 0 : 1))
-grep -q '^delete percolator-run-1' "$work/log"; check "a failed boot still deletes the clone" $?
+grep -q '^delete percolator-run-vm1' "$work/log"; check "a failed boot still deletes the clone" $?
 [[ $(tickets) == 0 ]]; check "a failed boot still releases the slot" $?
 
 reset; run env PERCOLATOR_VM_KEEP=1
 ! sed -n '/^exec -i/,$p' "$work/log" | grep -q '^delete'; check "KEEP does not delete the clone after the run" $?
-grep -q '^rename percolator-run-1 percolator-keep-1$' "$work/log"; check "KEEP renames the clone out of the sweep pattern" $?
-grep -q 'percolator-keep-1' "$work/out"; check "KEEP prints the new name" $?
+grep -q '^rename percolator-run-vm1 percolator-keep-vm1$' "$work/log"; check "KEEP renames the clone out of the sweep pattern" $?
+grep -q 'percolator-keep-vm1' "$work/out"; check "KEEP prints the new name" $?
 
 reset; run env STUB_CLONES="percolator-keep-7 percolator-other"
 ! grep -q '^delete percolator-keep-7' "$work/log" && ! grep -q '^delete percolator-other' "$work/log"; check "the sweep leaves kept and foreign clones alone" $?
@@ -109,58 +130,101 @@ check "a busy vm pool times out with 75" $((status == 75 ? 0 : 1))
 ! grep -q '^clone' "$work/log"; check "a run that got no slot clones nothing" $?
 kill "${holders[@]}" 2> /dev/null; wait "${holders[@]}" 2> /dev/null; holders=()
 
-reset; run env
-grep -q 'XCSLOT_DISABLE=1 PERCOLATOR_UI_IN_VM=1' "$work/log"; check "the guest command runs with XCSLOT_DISABLE=1" $?
+# #684: the host builds (ad-hoc signed, own DerivedData) before any vm seat; the guest only runs the built tests, at
+# this worktree's own path; while they run the queue holds no xcode ticket.
+repo_root=$(cd "$here/../.." && pwd)
+reset; run env STUB_STATUS="$here/../xcslot"
+check "#684 run passes" $((status == 0 ? 0 : 1))
+grep -q "^host-build build-for-testing -project $repo_root/apps/mac/Percolator.xcodeproj -scheme Percolator -destination platform=macOS -derivedDataPath $work/derived -skipPackagePluginValidation CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= -jobs [0-9]*\$" "$work/log"
+check "the host builds the app and UI tests for testing, ad-hoc signed, in its own DerivedData, with its jobs share" $?
+[[ $(grep -n -m1 '^host-build' "$work/log" | cut -d: -f1) -lt $(grep -n -m1 '^clone ' "$work/log" | cut -d: -f1) ]]
+check "the host build comes before the clone" $?
+grep -q "^exec percolator-run-vm1 sudo -n sh -c .* guest-dir $repo_root\$" "$work/log" \
+  && grep -q "^exec percolator-run-vm1 sudo -n sh -c .* guest-dir $work/derived/Build\$" "$work/log"
+check "the worktree and the products land at their host paths in the guest" $?
+grep -q "^ test-vm $repo_root $work/derived/Build/Products/Percolator_macosx27.2-arm64.xctestrun -only-testing:PercolatorMacUITests\$" "$work/log"
+check "the guest runs test-without-building from the host's .xctestrun, the UI tests by default" $?
+jq -e '[.pools[] | select(.name == "xcode") | .running[]] | length == 0' "$work/log.status" > /dev/null \
+  && jq -e '[.pools[] | select(.name == "tests") | .running[] | select(.label == "ui vm")] | length == 1' "$work/log.status" > /dev/null \
+  && jq -e '[.pools[] | select(.name == "vm") | .running[]] | length == 1' "$work/log.status" > /dev/null
+check "while the guest tests run: a vm seat and a tests ticket, no xcode ticket" $?
+
+reset; run env -- -only-testing:PercolatorMacUITests/SidebarUITests FOO=1 -test-iterations 2
+grep -q '^host-build .* DEVELOPMENT_TEAM= FOO=1 -jobs' "$work/log" && ! grep -q '^host-build .*only-testing' "$work/log"
+check "caller build settings go to the host build, test-only args don't" $?
+grep -q " -only-testing:PercolatorMacUITests/SidebarUITests -test-iterations 2\$" "$work/log" && ! grep -q '^ test-vm .*FOO=1' "$work/log"
+check "test-only args go to the guest run (a caller's -only-testing replaces the default), build settings don't" $?
+
+reset; run env STUB_BUILD_EXIT=65
+check "a failed host build exits with its status" $((status == 65 ? 0 : 1))
+! grep -q '^clone' "$work/log" && [[ $(tickets) == 0 ]]; check "a failed host build takes no vm seat and clones nothing" $?
+
+reset; run env STUB_GUEST_XCODE="Xcode 27.0"
+check "a guest Xcode unlike this Mac's exits 7" $((status == 7 ? 0 : 1))
+grep -q "the guest's Xcode (Xcode 27.0 Build version 27B52) is not this Mac's (Xcode 27.2 Build version 27B52)" "$work/out" \
+  && ! grep -q '^exec percolator-run-vm1 bash' "$work/log"
+check "a mismatched guest Xcode says so and runs no tests" $?
+grep -q '^delete percolator-run-vm1' "$work/log" && [[ $(tickets) == 0 ]]; check "a mismatched guest Xcode still deletes the clone and frees the seat" $?
 
 reset; run env XCSLOT_DISABLE=1
 check "xcslot disabled: the run still passes" $((status == 0 ? 0 : 1))
-[[ $(grep -c '^clone ' "$work/log") == 1 ]]; check "xcslot disabled: runs once, no re-exec loop" $?
+[[ $(grep -c '^clone ' "$work/log") == 1 && $(grep -c '^host-build ' "$work/log") == 1 ]]; check "xcslot disabled: builds and runs once, no re-exec loop" $?
 grep -q '^clone percolator-golden percolator-run-pid[0-9]' "$work/log"; check "xcslot disabled: the clone is named by pid" $?
 
-# Outer vm ticket held, inner xcode run fails open (its pool dir is read-only, so enqueue throws): XCSLOT_TICKET is
-# still the vm ticket, whose seq must not name the clone (it could collide with a live xcode seq).
+# The vm run fails open (its pool dir is read-only, so enqueue throws): no vm ticket, so the clone is named by pid.
 reset
-mkdir -p "$work/slots/v1/pools/xcode"
-chmod 555 "$work/slots/v1/pools/xcode"
+mkdir -p "$work/slots/v1/pools/vm"
+chmod 555 "$work/slots/v1/pools/vm"
 run env
-chmod 755 "$work/slots/v1/pools/xcode"
-check "inner xcode fail-open: the run still passes" $((status == 0 ? 0 : 1))
-[[ -z "$(find "$work/slots/v1/pools/xcode" -name '*.json' 2> /dev/null)" ]]; check "inner xcode fail-open: no xcode ticket was taken (positive control)" $?
-grep -q '^clone percolator-golden percolator-run-pid[0-9]' "$work/log"; check "inner xcode fail-open: the clone is named by pid, not the vm seq" $?
+chmod 755 "$work/slots/v1/pools/vm"
+check "vm fail-open: the run still passes" $((status == 0 ? 0 : 1))
+[[ -z "$(find "$work/slots/v1/pools/vm" -name '*.json' 2> /dev/null)" ]]; check "vm fail-open: no vm ticket was taken (positive control)" $?
+grep -q '^clone percolator-golden percolator-run-pid[0-9]' "$work/log"; check "vm fail-open: the clone is named by pid" $?
 
-# Leftover clones: a dead seq, a dead pid, and one whose xcode ticket is live (kept).
+# Leftover clones: dead vm seq, dead legacy (xcode seq) name, a dead pid; kept: a live vm ticket's and a live legacy
+# xcode ticket's.
 reset
 env XCSLOT_HOME="$work/slots" "$here/../xcslot" run --pool xcode --label clone-holder -- sleep 60 > /dev/null 2>&1 &
 holders+=($!)
+env XCSLOT_HOME="$work/slots" "$here/../xcslot" run --pool vm --label vm-holder -- sleep 60 > /dev/null 2>&1 &
+holders+=($!)
 wait_ticket
-live_seq=$(XCSLOT_HOME="$work/slots" "$here/../xcslot" status --json --pool xcode 2> /dev/null | jq -r '.pools[0].running[0].seq')
-[[ "$live_seq" =~ ^[0-9]+$ ]]; check "the live holder's seq is readable (positive control)" $?
-run env STUB_CLONES="percolator-run-999 percolator-run-pid999999 percolator-run-$live_seq"
+live_seq="" live_vm_seq=""
+for _ in $(seq 1 100); do
+  live_seq=$(XCSLOT_HOME="$work/slots" "$here/../xcslot" status --json --pool xcode 2> /dev/null | jq -r '.pools[0].running[0].seq // empty')
+  live_vm_seq=$(XCSLOT_HOME="$work/slots" "$here/../xcslot" status --json --pool vm 2> /dev/null | jq -r '.pools[0].running[0].seq // empty')
+  [[ -n "$live_seq" && -n "$live_vm_seq" ]] && break
+  sleep 0.2
+done
+[[ "$live_seq" =~ ^[0-9]+$ && "$live_vm_seq" =~ ^[0-9]+$ ]]; check "the live holders' seqs are readable (positive control)" $?
+run env STUB_CLONES="percolator-run-vm999 percolator-run-999 percolator-run-pid999999 percolator-run-vm$live_vm_seq percolator-run-$live_seq"
 check "a run with leftover clones passes" $((status == 0 ? 0 : 1))
-grep -q '^delete percolator-run-999$' "$work/log"; check "a clone whose ticket is gone is deleted" $?
+grep -q '^delete percolator-run-vm999$' "$work/log"; check "a clone whose vm ticket is gone is deleted" $?
+! grep -q "^delete percolator-run-vm$live_vm_seq\$" "$work/log"; check "a clone with a live vm ticket is kept" $?
+grep -q '^delete percolator-run-999$' "$work/log"; check "a clone named by a gone xcode seq (before #684) is deleted" $?
 grep -q '^delete percolator-run-pid999999$' "$work/log"; check "a clone of a dead pid is deleted" $?
-! grep -q "^delete percolator-run-$live_seq\$" "$work/log"; check "a clone with a live ticket is kept" $?
+! grep -q "^delete percolator-run-$live_seq\$" "$work/log"; check "a clone named by a live xcode seq is kept" $?
 kill "${holders[@]}" 2> /dev/null; wait "${holders[@]}" 2> /dev/null; holders=()
 
 # Race: another run is admitted (and clones) right after the sweep read `tart list`. Its clone is in the list but its
 # ticket did not exist yet; the sweep must read the tickets after the list, so it still sees it.
 cat > "$work/hook.sh" << HOOK
 #!/usr/bin/env bash
-env -u XCSLOT_HELD -u XCSLOT_TICKET -u XCSLOT_POOL "$here/../xcslot" run --pool xcode --label racer -- sleep 60 > /dev/null 2>&1 < /dev/null &
+env -u XCSLOT_HELD -u XCSLOT_TICKET -u XCSLOT_POOL "$here/../xcslot" run --pool vm --label racer -- sleep 60 > /dev/null 2>&1 < /dev/null &
 echo \$! > "$work/hook.pid"
 for i in \$(seq 1 100); do
-  seq_no=\$("$here/../xcslot" status --json --pool xcode 2> /dev/null | jq -r '.pools[0].running[] | select(.label == "racer") | .seq')
+  seq_no=\$("$here/../xcslot" status --json --pool vm 2> /dev/null | jq -r '.pools[0].running[] | select(.label == "racer") | .seq')
   [[ -n "\$seq_no" ]] && break
   sleep 0.2
 done
 echo "\$seq_no" > "$work/hook.seq"
-echo "local  percolator-run-\$seq_no  140 GB 85 GB 1 minute ago stopped"
+echo "local  percolator-run-vm\$seq_no  140 GB 85 GB 1 minute ago stopped"
 HOOK
 chmod +x "$work/hook.sh"
 reset
 run env STUB_LIST_HOOK="$work/hook.sh"
 check "a run with a racing clone passes" $((status == 0 ? 0 : 1))
-[[ "$(cat "$work/hook.seq" 2> /dev/null)" =~ ^[0-9]+$ ]]; check "the racer got an xcode ticket during the sweep's list (positive control)" $?
+[[ "$(cat "$work/hook.seq" 2> /dev/null)" =~ ^[0-9]+$ ]]; check "the racer got a vm ticket during the sweep's list (positive control)" $?
 ! grep -q 'removing leftover' "$work/out"; check "a clone whose ticket was admitted after the list is kept" $?
 kill "$(cat "$work/hook.pid" 2> /dev/null)" 2> /dev/null
 
@@ -194,12 +258,14 @@ for tool in /usr/bin/* /bin/*; do
   [[ "${tool##*/}" == jq ]] || ln -sf "$tool" "$work/nojq/${tool##*/}"
 done
 ln -sf "$xcslot_bin" "$work/nojq/xcslot"
+ln -sf "$work/bin/xcodebuild" "$work/nojq/xcodebuild"
 reset
 run env PATH="$work/nojq" STUB_CLONES="percolator-run-999 percolator-run-pid999999"
 check "jq missing: the run completes" $((status == 0 ? 0 : 1))
 grep -q 'test-vm.sh: jq not found, skipping clone reclaim' "$work/out"; check "jq missing: says so" $?
 ! grep -q '^delete percolator-run-999$' "$work/log" && ! grep -q '^delete percolator-run-pid999999$' "$work/log"; check "jq missing: no leftover clone is deleted" $?
-PATH="$work/nojq" command -v jq > /dev/null; [[ $? -ne 0 ]]; check "jq missing: positive control (jq is not on the test PATH)" $?
+# A fresh shell: this one has jq hashed from the checks above.
+! env PATH="$work/nojq" /bin/sh -c 'command -v jq' > /dev/null; check "jq missing: positive control (jq is not on the test PATH)" $?
 
 # Waiting ticket kept: budget 3, A (weight 2) runs, B (weight 2, another worktree) waits; `prioritize` lets this run's
 # weight-1 ticket jump ahead of B and be admitted while B still waits. B's clone must survive the sweep.

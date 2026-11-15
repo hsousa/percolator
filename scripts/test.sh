@@ -14,7 +14,7 @@
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
 #   scripts/test.sh --ios                        iOS app unit tests (PercolatorCompanionTests) on this worktree's own simulator
 #                                                (scripts/ios-simulator.sh); extra args go to xcodebuild; Debug only
-#   scripts/test.sh --ui-ios                     iOS app UI tests (PercolatorCompanionUITests) on that simulator, weight 2: builds
+#   scripts/test.sh --ui-ios                     iOS app UI tests (PercolatorCompanionUITests) on that simulator: builds
 #                                                percolatord + percolator-ui-harness, runs the harness under a temp root
 #                                                (TEST_RUNNER_PERCOLATOR_UI_HARNESS = its port, ..._TOKEN = its
 #                                                bearer token), stops it after. Takes no
@@ -24,6 +24,10 @@
 #                                                one, else on this Mac's own screen. PERCOLATOR_UI=vm|local|auto overrides
 #                                                (local is refused without PERCOLATOR_ALLOW_LOCAL=1: it takes over the screen)
 #                                                (auto is the default; CI set, or running inside the VM, means local).
+# --ios, --ui-ios and local --ui (#684): `xcodebuild build-for-testing` under an xcode ticket (weight 1, label
+# `build <lane>`; iOS then boots the simulator under `boot <lane>`), then `test-without-building` without one: pool
+# `tests` (iOS: no build budget; the simulator's device lease) or `screen` (local --ui, budget 1), label `test <lane>`.
+# Test-only args (scripts/test-args.sh) skip the build step; the test step gets them all. The VM lane: test-vm.sh.
 #
 # Pipe through xcsift like the rest of the tooling:
 #   scripts/test.sh 2>&1 | xcsift -f toon -E
@@ -31,13 +35,16 @@
 # Run cap per lane (xcslot kills a run past it, exit 124): PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN >
 # lane default (--ui: 3h) > xcslot's own (XCSLOT_MAX_RUN, else 60m). <LANE> = package name upper-cased
 # (PERCOLATORCORE), BROWSERHOST, MAC, IOS, UI_IOS, UI. Durations as xcslot: 90, 90s, 30m, 2h; 0 = no cap. Invalid → exit 2.
-# The VM --ui lane passes the UI cap to test-vm.sh as PERCOLATOR_VM_MAX_RUN (its inner xcode ticket; default 3h there).
-# On exit 124 this run's newest hang report for the lane's label (`test <lane>`, VM lane `ui vm`) is named, with the
-# tests it saw start but not finish.
+# Split lanes: the cap is the test step's (build/boot keep xcslot's). The VM --ui lane passes the UI cap to test-vm.sh
+# as PERCOLATOR_VM_MAX_RUN (its test step; default 3h there).
+# On exit 124 this run's newest hang report for the step's label (`test|build|boot <lane>`, VM lane `ui vm`,
+# `boot ui vm`, `build ui vm`) is named, with the tests it saw start but not finish.
 set -euo pipefail
 # swiftc colors diagnostics even when piped; xcsift can't parse colored warnings and reports 0.
 export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
+# split_test_args, has_test_scope (#684).
+source "$root/scripts/test-args.sh"
 "$root/scripts/remove-stale-pbxproj.sh" "$root"
 # A test.sh stopped mid-package (Ctrl-C, TERM) still reaps that package run's temp root (#462).
 test_root=""
@@ -75,10 +82,10 @@ limit_for() {
   return 0
 }
 
-# report_hang <label>: after xcslot exit 124, names this run's newest hang report for that ticket label (the header's
-# `label: <label>` line) and the tests it lists as unfinished.
+# report_hang <label> [more labels]: after xcslot exit 124, names this run's newest hang report for any of those ticket
+# labels (the header's `label: <label>` line; the VM lane has three steps) and the tests it lists as unfinished.
 report_hang() {
-  local store hangs file stamp newest="" newest_stamp="" tests
+  local store hangs file stamp newest="" newest_stamp="" tests label matched
   store=${XCSLOT_HOME:+$XCSLOT_HOME/v1}
   hangs=${store:-$HOME/Library/Application Support/xcslot/v1}/hangs
   for file in "$hangs"/*.txt; do
@@ -87,7 +94,9 @@ report_hang() {
     stamp=${file%.txt}
     stamp=${stamp: -15}
     [[ "$stamp" < "$run_stamp" || "$stamp" < "$newest_stamp" ]] && continue
-    grep -qxF "label: $1" "$file" || continue
+    matched=0
+    for label in "$@"; do grep -qxF "label: $label" "$file" && matched=1; done
+    [[ $matched -eq 1 ]] || continue
     newest=$file newest_stamp=$stamp
   done
   if [[ -z "$newest" ]]; then
@@ -123,10 +132,10 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
   refuse_release "$@"
   if [[ "$lane_flag" == --ios ]]; then
     limit_for IOS
-    only=PercolatorCompanionTests weight=1
+    only=PercolatorCompanionTests
   else
     limit_for UI_IOS
-    only=PercolatorCompanionUITests weight=2
+    only=PercolatorCompanionUITests
   fi
   # This worktree's own simulator (scripts/ios-simulator.sh), by UDID: a name can resolve to another runtime's device.
   udid=$("$root/scripts/ios-simulator.sh") || { echo "test.sh: no iOS simulator for this worktree" >&2; exit 1; }
@@ -137,6 +146,14 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
   }
   booted_before=0
   [[ "$(sim_state)" == Booted ]] && booted_before=1
+  # The boot step leaves the simulator running: shut it down again, unless the caller chose it, it was booted before
+  # this run (someone uses it), or another run is still testing on it.
+  shutdown_simulator() {
+    if [[ -z "${PERCOLATOR_IOS_SIMULATOR:-}" && $booted_before -eq 0 ]] \
+      && ! "${PERCOLATOR_PGREP:-pgrep}" -f -- "id=$udid" > /dev/null 2>&1; then
+      "$xcrun" simctl shutdown "$udid" > /dev/null 2>&1 || true
+    fi
+  }
   if [[ "$lane_flag" == --ui-ios ]]; then
     # The runner (in the simulator) can't start processes: each test asks percolator-ui-harness on this Mac for a
     # fresh percolatord over loopback (apps/ios/AGENTS.md). Its daemons live under this run's temp root (reaped on exit).
@@ -150,6 +167,28 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
       done
       bin=$(swift build --package-path "$core" --show-bin-path)
     fi
+  fi
+  # #684: build and boot (CPU-heavy) under xcode tickets; the tests (mostly waiting on the simulator) under pool `tests`,
+  # which holds no build budget but keeps the watchdog, hang reports and the simulator's device lease (`id=`).
+  ios=(-project "$root/apps/ios/PercolatorCompanion.xcodeproj" -scheme PercolatorCompanion
+    -destination "platform=iOS Simulator,id=$udid" -skipPackagePluginValidation)
+  split_test_args "$@"
+  rc=0
+  "$root/scripts/xcslot" run --weight 1 --label "build $lane_flag" -- xcodebuild build-for-testing "${ios[@]}" \
+    ${build_args[@]+"${build_args[@]}"} || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    [[ $rc -eq 124 ]] && report_hang "build $lane_flag"
+    echo "test.sh: building for testing failed (exit $rc)" >&2
+    exit $rc
+  fi
+  "$root/scripts/xcslot" run --weight 1 --label "boot $lane_flag" -- "$xcrun" simctl bootstatus "$udid" -b >&2 || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    [[ $rc -eq 124 ]] && report_hang "boot $lane_flag"
+    echo "test.sh: booting simulator $udid failed (exit $rc)" >&2
+    shutdown_simulator
+    exit $rc
+  fi
+  if [[ "$lane_flag" == --ui-ios ]]; then
     test_root=$(mktemp -d /tmp/pt-XXXXXX)
     # Its own process group (job control on for the launch): reap-test-root.sh spares test.sh's group, so a harness
     # killed outright would otherwise leave its daemons behind.
@@ -179,25 +218,12 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
     read -r TEST_RUNNER_PERCOLATOR_UI_HARNESS TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN < "$test_root/harness.port"
   fi
   scope=("-only-testing:$only")
-  for argument in "$@"; do
-    [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
-  done
-  rc=0
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $lane_flag" -- xcodebuild test \
-    -project "$root/apps/ios/PercolatorCompanion.xcodeproj" \
-    -scheme PercolatorCompanion \
-    -destination "platform=iOS Simulator,id=$udid" \
-    -skipPackagePluginValidation \
-    ${scope[@]+"${scope[@]}"} \
-    "$@" || rc=$?
+  has_test_scope "$@" && scope=()
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --pool tests --label "test $lane_flag" -- \
+    xcodebuild test-without-building "${ios[@]}" ${scope[@]+"${scope[@]}"} "$@" || rc=$?
   [[ $rc -eq 124 ]] && report_hang "test $lane_flag"
   stop_harness
-  # xcodebuild boots the simulator and leaves it running: shut it down again, unless the caller chose it, it was
-  # booted before this run (someone uses it), or another run is still testing on it.
-  if [[ -z "${PERCOLATOR_IOS_SIMULATOR:-}" && $booted_before -eq 0 ]] \
-    && ! "${PERCOLATOR_PGREP:-pgrep}" -f -- "id=$udid" > /dev/null 2>&1; then
-    "$xcrun" simctl shutdown "$udid" > /dev/null 2>&1 || true
-  fi
+  shutdown_simulator
   exit $rc
 fi
 if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
@@ -226,39 +252,43 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
       [[ -n "$limit" ]] && vm_limits=("PERCOLATOR_VM_MAX_RUN=$limit")
       rc=0
       env ${vm_limits[@]+"${vm_limits[@]}"} "$root/scripts/test-vm.sh" "$@" || rc=$?
-      [[ $rc -eq 124 ]] && report_hang "ui vm"
+      [[ $rc -eq 124 ]] && report_hang "ui vm" "boot ui vm" "build ui vm"
       exit $rc
     fi
   fi
+  mac=(-project "$root/apps/mac/Percolator.xcodeproj" -scheme Percolator -destination 'platform=macOS' -skipPackagePluginValidation)
   if [[ "$mode" == "--mac" ]]; then
     lane_flag=--mac
     refuse_release "$@"
-  fi
-  only=PercolatorMacTests
-  [[ "$mode" == "--ui" ]] && only=PercolatorMacUITests
-  # xcodebuild unions every -only-testing, so the default target only applies when the caller scoped nothing.
-  scope=("-only-testing:$only")
-  for argument in "$@"; do
-    [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
-  done
-  weight=1
-  # The local UI lane (whole suite) can pass the default 60 min run cap.
-  if [[ "$mode" == "--ui" ]]; then
-    weight=2
-    limit_for UI 3h
-  else
+    # xcodebuild unions every -only-testing, so the default target only applies when the caller scoped nothing.
+    scope=(-only-testing:PercolatorMacTests)
+    has_test_scope "$@" && scope=()
     limit_for MAC
+    rc=0
+    env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight 1 --label "test --mac" -- xcodebuild test "${mac[@]}" \
+      ${scope[@]+"${scope[@]}"} "$@" || rc=$?
+    [[ $rc -eq 124 ]] && report_hang "test --mac"
+    exit $rc
   fi
-  # In the VM guest nothing queues (the host run holds the slots): test-vm.sh sets XCSLOT_DISABLE=1.
+  # Local UI lane (#684): build-for-testing under an xcode ticket, then the tests (mostly waiting: launches, animations,
+  # accessibility queries) under pool `screen` (budget 1: one local UI run holds the screen at a time), holding no build
+  # budget. The lane cap (the whole suite can pass xcslot's 60 min) is the test step's. By hand in a VM guest
+  # (PERCOLATOR_UI_IN_VM) the same, unqueued there (XCSLOT_DISABLE=1).
+  limit_for UI 3h
+  split_test_args "$@"
   rc=0
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight "$weight" --label "test $mode" -- xcodebuild test \
-    -project "$root/apps/mac/Percolator.xcodeproj" \
-    -scheme Percolator \
-    -destination 'platform=macOS' \
-    -skipPackagePluginValidation \
-    ${scope[@]+"${scope[@]}"} \
-    "$@" || rc=$?
-  [[ $rc -eq 124 ]] && report_hang "test $mode"
+  "$root/scripts/xcslot" run --weight 1 --label "build --ui" -- xcodebuild build-for-testing "${mac[@]}" \
+    ${build_args[@]+"${build_args[@]}"} || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    [[ $rc -eq 124 ]] && report_hang "build --ui"
+    echo "test.sh: building for testing failed (exit $rc)" >&2
+    exit $rc
+  fi
+  scope=(-only-testing:PercolatorMacUITests)
+  has_test_scope "$@" && scope=()
+  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --pool screen --label "test --ui" -- \
+    xcodebuild test-without-building "${mac[@]}" ${scope[@]+"${scope[@]}"} "$@" || rc=$?
+  [[ $rc -eq 124 ]] && report_hang "test --ui"
   exit $rc
 fi
 # The browser host's C++ unit tests (#322; helpers/browser-host, no CEF needed). Env-overridable for test-queue-wiring.sh.

@@ -18,18 +18,27 @@ cat > "$work/tart" << 'STUB'
 echo "tart $*" >> "$STUB_LOG"
 case "$1" in
   list) [[ -n "${STUB_NO_IMAGE:-}" ]] || echo "local  percolator-golden  140 GB 85 GB 1 minute ago stopped" ;;
-  exec) shift; [[ "$1" == -i ]] && { cat > /dev/null; shift; }; [[ "$2" == bash ]] && echo "Executed 1 tests, with 0 failures" ;;
+  exec) shift; [[ "$1" == -i ]] && { cat > /dev/null; shift; }
+    [[ "$2" == xcodebuild ]] && echo "Xcode 27.2"
+    [[ "$2" == bash ]] && echo "Executed 1 tests, with 0 failures" ;;
   run) exec sleep 30 ;;
 esac
 exit 0
 STUB
-printf '#!/usr/bin/env bash\necho "xcodebuild $*" >> "$STUB_LOG"\n' > "$work/bin/xcodebuild"
+# The VM lane's host build leaves an .xctestrun in PERCOLATOR_VM_DERIVED; -version matches the stub guest's.
+cat > "$work/bin/xcodebuild" << 'STUB'
+#!/usr/bin/env bash
+[[ "$1" == -version ]] && { echo "Xcode 27.2"; exit 0; }
+echo "xcodebuild $*" >> "$STUB_LOG"
+[[ "$1" == build-for-testing ]] && mkdir -p "$PERCOLATOR_VM_DERIVED/Build/Products" && touch "$PERCOLATOR_VM_DERIVED/Build/Products/P.xctestrun"
+exit 0
+STUB
 chmod +x "$work/tart" "$work/bin/"*
 
 run() { # run [env assignments...]; sets $status, leaves the stub calls in $work/log and the output in $work/out
   : > "$work/log"
   env -u CI PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" TART="$work/tart" XCSLOT_DISABLE=1 \
-    PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 "$@" \
+    PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_DERIVED="$work/derived" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 "$@" \
     "$script" --ui -only-testing:PercolatorMacUITests/HarnessTests > "$work/out" 2>&1
   status=$?
 }
@@ -38,7 +47,7 @@ check() {
   if [[ $2 -eq 0 ]]; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); sed 's/^/     | /' "$work/out"; fi
 }
 ran_vm() { grep -q '^tart clone' "$work/log"; }
-ran_local() { grep -q '^xcodebuild test' "$work/log"; }
+ran_local() { grep -q '^xcodebuild test-without-building' "$work/log"; }
 
 run env
 ran_vm && ! ran_local; check "auto: the VM runs when tart and the image exist" $?

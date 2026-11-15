@@ -13,7 +13,7 @@ Design: `docs/adr/0002-ios-client-architecture.md`.
 - `debug.sizeClass` (`-UITesting` overlay) flips the WINDOWS' `traitOverrides.horizontalSizeClass` (scene-level is ignored on iPhone; reading an unset override asserts: `contains` first).
 
 ## UI tests (`PercolatorCompanionUITests`, #431)
-- Only `test.sh --ui-ios [-only-testing:…]`; takes no screen: any agent may run it. Per-worktree simulator + harness: worktrees run side by side.
+- Only `test.sh --ui-ios [-only-testing:…]`; takes no screen: any agent may run it. Per-worktree simulator + harness: worktrees run side by side. Build + boot hold an xcode ticket, the tests only pool `tests` + the simulator's lease (#684, `scripts/AGENTS.md` Split lanes); the harness starts after the boot.
 - Runner can't spawn: test.sh runs Mac-side `percolator-ui-harness` (`PercolatorUIHarnessKit`) under a reaped `/tmp/pt-*`, port + token via `TEST_RUNNER_PERCOLATOR_UI_HARNESS{,_TOKEN}` (port file `<port> <token>`). Every request: `Authorization: Bearer <token>`, `Host: 127.0.0.1:<port>`, no `Origin`, else 401/403 (#540, DNS rebinding). `startFixture` = fresh `percolatord` + invitation, stopped at teardown (a test may `harness.stop` it first: 404 tolerated). `FixtureDaemon` mirrors Mac `TestDaemon` env/config: new DEBUG knob goes in both.
 - App `-UITesting` (DEBUG): temp-dir registry + in-memory secrets per launch; `-PercolatorPairingLink` pairs at launch.
 

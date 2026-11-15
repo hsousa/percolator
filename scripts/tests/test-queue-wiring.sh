@@ -46,10 +46,20 @@ echo "swift-width ${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH-unset}" >> "$
 [[ -n "${STUB_FAIL_PKG:-}" && "$*" == *"/packages/$STUB_FAIL_PKG"* ]] && exit 1
 exit 0
 STUB
+# `-version` prints STUB_XCODE_VERSION (default 27.2); build-for-testing with -derivedDataPath D leaves an .xctestrun in
+# D/Build/Products (the VM lane copies it) and exits STUB_BUILD_RC.
 cat > "$work/bin/xcodebuild" << 'STUB'
 #!/usr/bin/env bash
+[[ "$1" == -version ]] && { printf 'Xcode %s\nBuild version X\n' "${STUB_XCODE_VERSION:-27.2}"; exit 0; }
 echo "xcodebuild $*" >> "$STUB_LOG"
 echo "xcodebuild-cwd $PWD" >> "$STUB_LOG"
+if [[ "$1" == build-for-testing ]]; then
+  args=("$@")
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    [[ "${args[i]}" == -derivedDataPath ]] && { mkdir -p "${args[i + 1]}/Build/Products"; touch "${args[i + 1]}/Build/Products/Percolator_macosx27.2-arm64.xctestrun"; }
+  done
+  exit "${STUB_BUILD_RC:-0}"
+fi
 [[ -n "${TEST_RUNNER_PERCOLATOR_UI_HARNESS:-}" ]] && echo "xcodebuild-harness $TEST_RUNNER_PERCOLATOR_UI_HARNESS token=${TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN:-}" >> "$STUB_LOG"
 [[ -n "${STUB_XCODEBUILD_FAIL_SCHEME:-}" && " $* " == *" -scheme $STUB_XCODEBUILD_FAIL_SCHEME "* ]] && exit 65
 exit "${STUB_XCODEBUILD_RC:-0}"
@@ -63,7 +73,9 @@ echo "tart $*" >> "$STUB_LOG"
 case "$1" in
   list) echo "local  percolator-golden  140 GB 85 GB 1 minute ago stopped" ;;
   run) exec sleep 30 ;;
-  exec) shift; [[ "$1" == -i ]] && { cat > /dev/null; shift; }; [[ "$2" == bash ]] && echo "Executed 1 tests, with 0 failures" ;;
+  exec) shift; [[ "$1" == -i ]] && { cat > /dev/null; shift; }
+    [[ "$2" == xcodebuild ]] && printf 'Xcode %s\nBuild version X\n' "${STUB_GUEST_XCODE_VERSION:-27.2}"
+    [[ "$2" == bash ]] && echo "Executed 1 tests, with 0 failures" ;;
 esac
 exit 0
 STUB
@@ -76,6 +88,16 @@ echo "sim-xcrun $*" >> "$STUB_LOG"
 case "$2 $3" in
   "list devices") devices=${STUB_SIM_DEVICES:-}; [[ -n "$devices" ]] || devices='{"devices":{}}'; echo "$devices" ;;
 esac
+exit 0
+STUB
+# xcrun for runs that don't use sim-xcrun: no devices; `simctl bootstatus` exits STUB_BOOT_RC.
+cat > "$work/bin/xcrun" << 'STUB'
+#!/usr/bin/env bash
+echo "xcrun $*" >> "$STUB_LOG"
+case "$2 $3" in
+  "list devices") echo '{"devices":{}}' ;;
+esac
+[[ "$2" == bootstatus ]] && exit "${STUB_BOOT_RC:-0}"
 exit 0
 STUB
 cat > "$work/bin/sim-xcslot" << 'STUB'
@@ -110,8 +132,8 @@ run() { # run <env assignments...> <script> [args]; sets $status, log in $work/l
     -u PERCOLATOR_TEST_MAX_RUN_PERCOLATORCLIENT -u PERCOLATOR_TEST_MAX_RUN_BROWSERHOST -u PERCOLATOR_TEST_MAX_RUN_MAC \
     -u PERCOLATOR_TEST_MAX_RUN_UI -u PERCOLATOR_TEST_MAX_RUN_IOS -u PERCOLATOR_TEST_MAX_RUN_UI_IOS -u PERCOLATOR_UI_HARNESS_BIN \
     -u PERCOLATOR_UI_HARNESS_WAIT -u TEST_RUNNER_PERCOLATOR_UI_HARNESS -u TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN -u PERCOLATOR_IOS_SIMULATOR -u PERCOLATOR_UI -u PERCOLATOR_VM_MAX_RUN -u XCSLOT_MAX_WAIT -u XCSLOT_HELD -u XCSLOT_JOBS \
-    -u PERCOLATOR_VM_QUEUED -u SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
-    TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
+    -u PERCOLATOR_VM_QUEUED -u PERCOLATOR_VM_DERIVED -u PERCOLATOR_XCRUN -u SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" XCSLOT_HOME="$work/home" \
+    TART="$work/bin/tart" PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_DERIVED="$work/derived" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 \
     PERCOLATOR_BROWSER_HOST_TEST="$work/bin/browser-host-test" "$@" > "$work/out" 2>&1
   status=$?
 }
@@ -261,8 +283,27 @@ logged '^xcslot run --weight 1 --label test --mac -- xcodebuild test'; check "--
 run env STUB_XCODEBUILD_RC=7 "$test_sh" --mac
 check "--mac: the exit status passes through" $((status == 7 ? 0 : 1))
 
+# #684 (scripts/test-args.sh splits the caller's args): the UI and iOS lanes build under an xcode ticket, then run the
+# tests without one (local --ui: pool screen = one local UI run at a time; iOS: pool tests).
+mac_project="-project $root/apps/mac/Percolator.xcodeproj -scheme Percolator -destination platform=macOS -skipPackagePluginValidation"
 run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 "$test_sh" --ui
-logged '^xcslot run --weight 2 --label test --ui -- xcodebuild test'; check "local --ui: weight 2, label 'test --ui'" $?
+check "local --ui: exits 0" $((status == 0 ? 0 : 1))
+logged "^xcslot run --weight 1 --label build --ui -- xcodebuild build-for-testing $mac_project\$"
+check "local --ui: build-for-testing under an xcode ticket (weight 1, label 'build --ui')" $?
+logged "^xcslot run --pool screen --label test --ui -- xcodebuild test-without-building $mac_project -only-testing:PercolatorMacUITests\$"
+check "local --ui: test-without-building under the screen pool, no xcode ticket (label 'test --ui')" $?
+in_order 'label build --ui' 'label test --ui'; check "local --ui: build before test" $?
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 "$test_sh" --ui -only-testing:PercolatorMacUITests/A -derivedDataPath /dd \
+  -resultBundlePath /r.xcresult -test-iterations 2 -retry-tests-on-failure FOO=1
+logged "^xcodebuild build-for-testing $mac_project -derivedDataPath /dd FOO=1\$"
+check "local --ui: the build step gets the caller's build args, no test-only ones" $?
+logged "^xcodebuild test-without-building $mac_project -only-testing:PercolatorMacUITests/A -derivedDataPath /dd -resultBundlePath /r.xcresult -test-iterations 2 -retry-tests-on-failure FOO=1\$"
+check "local --ui: the test step gets every caller arg in order; a caller's -only-testing replaces the default" $?
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 STUB_BUILD_RC=65 "$test_sh" --ui
+check "local --ui: a failed build exits with its status" $((status == 65 ? 0 : 1))
+! logged 'label test --ui'; check "local --ui: a failed build runs no tests" $?
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 STUB_XCODEBUILD_RC=3 "$test_sh" --ui
+check "local --ui: the test step's status passes through" $((status == 3 ? 0 : 1))
 
 # Run cap per lane: PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN > lane default > unset (xcslot's own).
 run env "$test_sh"
@@ -286,20 +327,21 @@ run env PERCOLATOR_TEST_MAX_RUN=1h PERCOLATOR_TEST_MAX_RUN_MAC=2h "$test_sh" --m
 logged '^limit test --mac 2h$'; check "--mac: PERCOLATOR_TEST_MAX_RUN_MAC wins" $?
 run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 "$test_sh" --ui
 logged '^limit test --ui 3h$'; check "local --ui: lane default 3h" $?
+logged '^limit build --ui unset$'; check "local --ui: the lane cap is the test step's; the build keeps xcslot's" $?
 run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 PERCOLATOR_TEST_MAX_RUN=1h "$test_sh" --ui
 logged '^limit test --ui 1h$'; check "local --ui: global cap over the lane default" $?
 run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 PERCOLATOR_TEST_MAX_RUN=1h PERCOLATOR_TEST_MAX_RUN_UI=4h "$test_sh" --ui
 logged '^limit test --ui 4h$'; check "local --ui: PERCOLATOR_TEST_MAX_RUN_UI wins" $?
-# VM --ui lane: the UI cap goes to test-vm.sh's inner xcode ticket; the outer vm ticket = XCSLOT_MAX_WAIT (1 h) +
-# inner + 5 min.
+# VM --ui lane: the UI cap goes to test-vm.sh's test step (pool tests); the vm ticket = XCSLOT_MAX_WAIT (1 h) + that
+# cap + 15 min (boot wait and boot, copy-in, collection).
 run env PERCOLATOR_UI=vm "$test_sh" --ui
 check "vm --ui: exits 0" $((status == 0 ? 0 : 1))
-logged '^xcslot run --pool vm --weight 1 --label ui vm -- env XCSLOT_MAX_RUN=3h ' && logged '^limit ui vm 14700s$' && logged '^limit ui vm 3h$'
-check "vm --ui: default caps outer 4h5m, inner 3h" $?
+logged '^xcslot run --pool tests --weight 1 --label ui vm -- ' && logged '^limit ui vm 15300s$' && logged '^limit ui vm 3h$'
+check "vm --ui: default caps vm ticket 4h15m, test step 3h" $?
 run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN=2h PERCOLATOR_TEST_MAX_RUN_UI=1h "$test_sh" --ui
-logged '^limit ui vm 7500s$' && logged '^limit ui vm 1h$'; check "vm --ui: PERCOLATOR_TEST_MAX_RUN_UI sets the inner cap, the outer follows" $?
+logged '^limit ui vm 8100s$' && logged '^limit ui vm 1h$'; check "vm --ui: PERCOLATOR_TEST_MAX_RUN_UI sets the test step's cap, the vm ticket's follows" $?
 run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN=2h XCSLOT_MAX_WAIT=60 "$test_sh" --ui
-logged '^limit ui vm 7560s$' && logged '^limit ui vm 2h$'; check "vm --ui: global cap; the outer cap follows XCSLOT_MAX_WAIT" $?
+logged '^limit ui vm 8160s$' && logged '^limit ui vm 2h$'; check "vm --ui: global cap; the vm ticket's cap follows XCSLOT_MAX_WAIT" $?
 run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN_UI=0 "$test_sh" --ui
 logged '^limit ui vm 0s$' && logged '^limit ui vm 0$'; check "vm --ui: cap 0 turns both tickets' caps off" $?
 run env PERCOLATOR_UI=vm PERCOLATOR_TEST_MAX_RUN_UI=3x "$test_sh" --ui
@@ -353,6 +395,14 @@ grep -q "^test.sh: ui vm hung (xcslot exit 124); hang report: $work/home/v1/hang
   && grep -qx 'test.sh: tests started, not finished: stuck(), -\[M.C testHang\]' "$work/out"
 check "vm --ui: 124 names the report and its unfinished tests" $?
 rm -f "$work/home/v1/hangs/"xcode-7-*
+run env PERCOLATOR_UI=vm FAKE_RC124_LABEL="build ui vm" "$test_sh" --ui
+check "vm --ui: a hung host build (124) passes through" $((status == 124 ? 0 : 1))
+grep -q "^test.sh: ui vm hung (xcslot exit 124); hang report: $work/home/v1/hangs/xcode-7-" "$work/out"
+check "vm --ui: a hung host build's report is named" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
+run env PERCOLATOR_UI=vm FAKE_RC124_LABEL="boot ui vm" "$test_sh" --ui
+grep -q "hang report: $work/home/v1/hangs/xcode-7-" "$work/out"; check "vm --ui: a hung boot's report is named" $?
+rm -f "$work/home/v1/hangs/"xcode-7-*
 # Another lane's report, newer than this run's (a concurrent run): not ours.
 other="$work/home/v1/hangs/xcode-9-9-29991231-235959.txt"
 printf 'xcslot hang report\nlabel: test PercolatorCore\n\n== tests started, not finished (most recent first) ==\n  other()\n\n' > "$other"
@@ -373,11 +423,25 @@ grep -qx 'test.sh: tests started, not finished: (stuck)' "$work/out"; check "124
 # --ios: hosted unit tests on this worktree's simulator, by UDID (ios-simulator.sh; PERCOLATOR_IOS_SIMULATOR skips it).
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
 check "--ios: exits 0" $((status == 0 ? 0 : 1))
-logged "^xcslot run --weight 1 --label test --ios -- xcodebuild test -project $root/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorCompanionTests\$"
-check "--ios: weight 1, label 'test --ios', the simulator by UDID, PercolatorCompanionTests only" $?
+ios_project="-project $root/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation"
+logged "^xcslot run --weight 1 --label build --ios -- xcodebuild build-for-testing $ios_project\$"
+check "--ios: build-for-testing under an xcode ticket (weight 1, label 'build --ios')" $?
+logged "^xcslot run --weight 1 --label boot --ios -- xcrun simctl bootstatus SIM-1 -b\$"
+check "--ios: the simulator boots under a short xcode ticket of its own (label 'boot --ios')" $?
+logged "^xcslot run --pool tests --label test --ios -- xcodebuild test-without-building $ios_project -only-testing:PercolatorCompanionTests\$"
+check "--ios: test-without-building under the tests pool, no xcode ticket (the simulator by UDID: leased)" $?
+in_order 'label build --ios' 'label boot --ios' && in_order 'label boot --ios' 'label test --ios'
+check "--ios: build, then boot, then test" $?
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios -only-testing:PercolatorCompanionTests/AppFlavorTests -quiet
-logged ' -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorCompanionTests/AppFlavorTests -quiet$'
-check "--ios: a caller's -only-testing replaces the default scope; extra args reach xcodebuild" $?
+logged "^xcodebuild build-for-testing $ios_project -quiet\$" \
+  && logged "^xcodebuild test-without-building $ios_project -only-testing:PercolatorCompanionTests/AppFlavorTests -quiet\$"
+check "--ios: a caller's -only-testing replaces the default scope (test step only); extra args reach both steps" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 STUB_BUILD_RC=65 "$test_sh" --ios
+check "--ios: a failed build exits with its status" $((status == 65 ? 0 : 1))
+! logged 'label boot --ios' && ! logged 'label test --ios'; check "--ios: a failed build boots and tests nothing" $?
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 STUB_BOOT_RC=149 "$test_sh" --ios
+check "--ios: a failed boot exits with its status" $((status == 149 ? 0 : 1))
+! logged 'label test --ios' && grep -q 'test.sh: booting simulator SIM-1 failed' "$work/out"; check "--ios: a failed boot says so and tests nothing" $?
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios -configuration Release
 check "--ios: Release refused (exit 2)" $((status == 2 ? 0 : 1))
 ! logged '^xcslot' && grep -q -- '--ios runs only in Debug' "$work/out"; check "--ios: refused Release queues nothing" $?
@@ -387,6 +451,7 @@ run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
 logged '^limit test --ios unset$'; check "--ios: no cap by default" $?
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_TEST_MAX_RUN=1h PERCOLATOR_TEST_MAX_RUN_IOS=20m "$test_sh" --ios
 logged '^limit test --ios 20m$'; check "--ios: PERCOLATOR_TEST_MAX_RUN_IOS wins" $?
+logged '^limit build --ios unset$' && logged '^limit boot --ios unset$'; check "--ios: the lane cap is the test step's only" $?
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_TEST_MAX_RUN_IOS=x "$test_sh" --ios
 check "--ios: invalid cap exits 2" $((status == 2 ? 0 : 1))
 rm -f "$work/home/v1/hangs/"xcode-7-*
@@ -423,8 +488,13 @@ run env "${sim[@]}" PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
 ui_ios=(PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_UI_HARNESS_BIN="$work/hbin")
 run env "${ui_ios[@]}" "$test_sh" --ui-ios
 check "--ui-ios: exits 0" $((status == 0 ? 0 : 1))
-logged "^xcslot run --weight 2 --label test --ui-ios -- xcodebuild test -project $root/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -destination platform=iOS Simulator,id=SIM-1 -skipPackagePluginValidation -only-testing:PercolatorCompanionUITests\$"
-check "--ui-ios: weight 2, label 'test --ui-ios', the simulator by UDID, PercolatorCompanionUITests only" $?
+logged "^xcslot run --weight 1 --label build --ui-ios -- xcodebuild build-for-testing $ios_project\$" \
+  && logged "^xcslot run --weight 1 --label boot --ui-ios -- xcrun simctl bootstatus SIM-1 -b\$"
+check "--ui-ios: build-for-testing and boot under xcode tickets (weight 1)" $?
+logged "^xcslot run --pool tests --label test --ui-ios -- xcodebuild test-without-building $ios_project -only-testing:PercolatorCompanionUITests\$"
+check "--ui-ios: test-without-building under the tests pool (label 'test --ui-ios'), PercolatorCompanionUITests only" $?
+in_order 'label boot --ui-ios' '^harness --daemon'; check "--ui-ios: the harness starts after build and boot" $?
+[[ $(grep -c '^xcodebuild-harness ' "$work/log") == 1 ]]; check "--ui-ios: only the test step sees the harness" $?
 harness_root=$(sed -n 's|^harness --daemon [^ ]* --port-file [^ ]* --home-root \(/tmp/pt-[A-Za-z0-9]\{6\}\)$|\1|p' "$work/log")
 logged "^harness --daemon $work/hbin/percolatord --port-file $harness_root/harness.port --home-root $harness_root\$"
 check "--ui-ios: the harness runs the built percolatord under a run temp root" $?

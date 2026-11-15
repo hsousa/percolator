@@ -7,17 +7,21 @@ scripts/test.sh --ui -only-testing:PercolatorMacUITests/SidebarUITests 2>&1 | xc
 scripts/test.sh --ui 2>&1 | xcsift -f toon -E                                                       # the whole UI lane
 ```
 
-`scripts/test.sh --ui` chooses the lane itself. It uses the VM when `tart` and the `percolator-golden` image exist and `CI` is unset, and otherwise runs on the host's own screen (printing a notice), so CI, another Mac without the image, and a checkout elsewhere keep working with no change. `PERCOLATOR_UI=vm` forces the VM and fails with exit 6 when it isn't there; `PERCOLATOR_UI=local` forces the host and is refused unless `PERCOLATOR_ALLOW_LOCAL=1` is set too, since it takes over the screen (the automatic fallback on a Mac with no image is not affected). Inside the guest the run never routes again (`PERCOLATOR_UI_IN_VM`). `scripts/test-vm.sh` takes the same arguments if you want the VM explicitly.
+`scripts/test.sh --ui` chooses the lane itself. It uses the VM when `tart` and the `percolator-golden` image exist and `CI` is unset, and otherwise runs on the host's own screen (printing a notice), so CI, another Mac without the image, and a checkout elsewhere keep working with no change. `PERCOLATOR_UI=vm` forces the VM and fails with exit 6 when it isn't there; `PERCOLATOR_UI=local` forces the host and is refused unless `PERCOLATOR_ALLOW_LOCAL=1` is set too, since it takes over the screen (the automatic fallback on a Mac with no image is not affected). By hand inside a guest, `PERCOLATOR_UI_IN_VM=1 XCSLOT_DISABLE=1 scripts/test.sh --ui` runs locally there and never routes again. `scripts/test-vm.sh` takes the same arguments if you want the VM explicitly.
 
-Arguments go to `scripts/test.sh --ui` in the guest; the output is raw xcodebuild output, and results land in `<worktree>/.build/vm-results/<stamp>-slotN/` (`ui.log`, `results.xcresult`). The exit status is the tests' own, `3` if the lane ran zero tests (a wrong `-only-testing` name or a file missing from the project), `5` if the VM wouldn't boot, `6` if `tart` or the image is missing, `75` if no slot freed up in time. `124` if xcslot killed a hung run (the VM lane allows 3 h / 30 min without output or CPU; report `hangs/` in the xcslot home). Environment knobs are listed at the top of the script.
+Test-only arguments (`-only-testing`, iterations, retries; `scripts/test-args.sh`) go to the guest's test run, the rest (build settings, `-configuration`) to the host build. The output is raw xcodebuild output, and results land in `<worktree>/.build/vm-results/<stamp>-<slot>/` (`ui.log`, `results.xcresult`). The exit status is the tests' own, `3` if the lane ran zero tests (a wrong `-only-testing` name or a file missing from the project), `5` if the VM wouldn't boot, `6` if `tart` or the image is missing, `7` if the guest's Xcode isn't this Mac's (rebuild the image, below), `75` if no slot freed up in time, `124` if xcslot killed a hung step (the test step allows 3 h / 30 min without output or CPU; report `hangs/` in the xcslot home), or a failed host build's status. Environment knobs are listed at the top of the script.
 
 ## How a run works
 
-1. **Slot.** Apple's license allows two macOS VMs per host, so a run queues through `scripts/xcslot` for a slot in pool `vm` (budget 2, `XCSLOT_VM_BUDGET`) and one in pool `xcode`, machine-wide with every other build and test job (`scripts/xcslot status` shows the queue). Wait limit `XCSLOT_MAX_WAIT` (3600 s); no slot in time exits 75. The guest runs with `XCSLOT_DISABLE=1`, so nothing queues inside it. With xcslot disabled or failing open the 2-VM cap is not enforced. Clones left by crashed runs are removed by the next run.
-2. **Clone.** `tart clone percolator-golden percolator-run-<slot>` (APFS copy-on-write, about a second, almost no disk), booted headless. Every run starts from the golden image, so `~/.percolator-dev`, window-restoration data and Keychain entries cannot leak between runs. The golden image itself is never booted by the script.
-3. **Copy in.** The worktree as git sees it (tracked and untracked, never ignored) is streamed into the guest with `tar` over `tart exec`.
-4. **Run.** `scripts/test.sh --ui …` in the guest, ad-hoc signed (`CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=`), because the guest has no signing certificate; the checked-in project and xcconfigs are untouched.
-5. **Collect and clean up.** The result bundle and log are copied out; the clone is stopped and deleted and the slot released, also on failure or Ctrl-C. `PERCOLATOR_VM_KEEP=1` stops but keeps the clone for debugging (renamed to `percolator-keep-<slot>`, outside the next run's leftover sweep; `tart run percolator-keep-<slot>`; delete it by hand).
+Only the build and the boot hold an `xcode` ticket (#684). The tests mostly wait (launches, animations, accessibility queries), so while they run `xcslot status` shows the VM's `vm` seat and a `tests` ticket, never an `xcode` one, and builds and unit runs keep the CPU.
+
+1. **Build on the host.** `xcodebuild build-for-testing` of the app and the UI-test bundle under an `xcode` ticket (`build ui vm`), ad-hoc signed (`CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=`: the guest has no signing certificate) into its own DerivedData, `.build/vm-derived`, so the normal Debug build is never re-signed. The checked-in project and xcconfigs are untouched.
+2. **Seat.** Apple's license allows two macOS VMs per host, so the run queues through `scripts/xcslot` for a seat in pool `vm` (budget 2, `XCSLOT_VM_BUDGET`), machine-wide (`scripts/xcslot status` shows the queue). Wait limit `XCSLOT_MAX_WAIT` (3600 s); no slot in time exits 75. With xcslot disabled or failing open the 2-VM cap is not enforced. Clones left by crashed runs are removed by the next run.
+3. **Clone and boot.** `tart clone percolator-golden percolator-run-vm<seq>` (APFS copy-on-write, about a second, almost no disk), booted headless under a short `xcode` ticket of its own (`boot ui vm`). Every run starts from the golden image, so `~/.percolator-dev`, window-restoration data and Keychain entries cannot leak between runs. The golden image itself is never booted by the script.
+4. **Check Xcode.** The products embed this Mac's XCTest and run against the guest's testing services, so the guest's `xcodebuild -version` must equal this Mac's; otherwise the run stops with exit 7.
+5. **Copy in.** The worktree as git sees it (tracked and untracked, never ignored) and the built products are streamed into the guest with `tar` over `tart exec`, at the same absolute paths as on this Mac (created with the image's passwordless `sudo`): the tests find their fixtures by `#filePath`, and the `.xctestrun` and the scheme's `PERCOLATORD_BINARY` name products by path.
+6. **Run.** `xcodebuild test-without-building -xctestrun …` in the guest under pool `tests` (`ui vm`, no build budget); its watchdog sees the guest output and writes the hang report on this Mac.
+7. **Collect and clean up.** The result bundle and log are copied out; the clone is stopped and deleted and the seat released, also on failure or Ctrl-C. `PERCOLATOR_VM_KEEP=1` stops but keeps the clone for debugging (renamed to `percolator-keep-<slot>`, outside the next run's leftover sweep; `tart run percolator-keep-<slot>`; delete it by hand).
 
 Tests for the scripts: `scripts/tests/test-vm.sh` (queueing through the real xcslot, cleanup, exit codes) and `scripts/tests/test-ui-routing.sh` (lane choice), both with a stub `tart`, no VM.
 
@@ -29,18 +33,19 @@ The image is `percolator-golden`: Cirrus Labs' macOS 27 Xcode image plus our too
 brew tap openai/tools    # needs the formulae trusted: brew trust --formula openai/tools/tart openai/tools/softnet
 brew install openai/tools/tart    # also needs the Command Line Tools for Xcode 27 (xcode-select --install)
 
-tart pull ghcr.io/cirruslabs/macos-golden-gate-xcode:27     # macOS 27 with Xcode 27.0, brew, auto-login, SSH (admin/admin)
-tart clone ghcr.io/cirruslabs/macos-golden-gate-xcode:27 percolator-golden
+xcodebuild -version                                          # this Mac's Xcode: the image's tag must match it (27.2 here)
+tart pull ghcr.io/cirruslabs/macos-golden-gate-xcode:27.2    # macOS 27 with Xcode 27.2, brew, auto-login, SSH (admin/admin, passwordless sudo)
+tart clone ghcr.io/cirruslabs/macos-golden-gate-xcode:27.2 percolator-golden
 tart set percolator-golden --cpu 4 --memory 8192            # two VMs at once = 16 GB of host RAM
 tart run percolator-golden --no-graphics &
 tart exec percolator-golden sh -c 'eval "$(/opt/homebrew/bin/brew shellenv)"; brew install xcsift'
-tart exec percolator-golden sh -c 'xcodebuild -version; swift --version'   # Xcode 27.0, Swift 6.4
+tart exec percolator-golden sh -c 'xcodebuild -version; swift --version; sudo -n true'   # this Mac's Xcode build, Swift 6.4
 tart stop percolator-golden
 ```
 
 Before using it for real, run one suite by hand in the VM window (`tart run percolator-golden`, then in the guest `scripts/test.sh --ui -only-testing:PercolatorMacUITests/SidebarUITests …`) to see whether macOS asks for Accessibility or Automation access. As built, `SidebarUITests` ran without any prompt; the base image appears to carry the grants. Those grants cannot be set from the command line (`tccutil` only resets), so if a future image asks, click Allow once in the VM window, then stop the VM; the grant is saved in the image.
 
-Rebuild when Xcode or the macOS version moves (the Cirrus tag follows their builds) or when `xcsift` needs a bump. Xcode 27.0 reads the checked-in JSON projects (only writing them needs 27.2), so an image keeps working until its Xcode no longer builds the apps. Pulling a newer `:27` tag and repeating the steps above is the whole procedure.
+Rebuild whenever this Mac's Xcode changes (the lane exits 7 until the image's Xcode is the same build; Cirrus tags follow Xcode versions, `macos-golden-gate-xcode:<version>`), when the macOS version moves, or when `xcsift` needs a bump. Pull and set up the new image under another name, check it, then `tart rename percolator-golden percolator-golden-old` and rename the new one in; delete the old one (and its pulled OCI copy, `tart delete <ghcr name>`) once a run passes.
 
 ## Acceptance checks
 

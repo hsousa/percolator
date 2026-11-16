@@ -731,12 +731,7 @@ public struct RequestHandler: RequestHandling {
         }
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
         let name = project.name
-        return ProjectIconCandidates(candidates: try await Self.offActor { IconCandidateFinder().find(root: root, names: [name]) })
-    }
-
-    /// Blocking file work (a scan, a render) away from the caller's executor.
-    private static func offActor<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await Task.detached(priority: .userInitiated) { try work() }.value
+        return ProjectIconCandidates(candidates: try await BlockingIO.run { IconCandidateFinder().find(root: root, names: [name]) })
     }
 
     /// `project.iconImage`: the bytes of the project's resolved icon image (`notFound` when it has none or it no longer
@@ -751,14 +746,14 @@ public struct RequestHandler: RequestHandling {
         let thumbnails = IconThumbnailCache(root: manager.paths.iconCacheRoot)
         let (id, pixels) = (project.id, params.pixels)
         if let path = params.path {
-            return try await Self.offActor {
+            return try await BlockingIO.run {
                 thumbnails.thumbnail(of: try IconImageStore().read(root: root, path: path), source: path, project: id, pixels: pixels)
             }
         }
         guard let resolved = project.settings?.resolvedIcon, case .image(let path, _) = resolved else {
             throw ProtocolError(code: .notFound, message: "\(project.name) has no icon image")
         }
-        return try await Self.offActor {
+        return try await BlockingIO.run {
             thumbnails.thumbnail(of: try IconImageStore().read(root: root, resolved: resolved), source: path, project: id, pixels: pixels)
         }
     }
@@ -775,9 +770,10 @@ public struct RequestHandler: RequestHandling {
             root: root, isGitRepository: project.isGitRepository, shared: project.settings?[.icon].shared)
         let path: String
         if let sourcePath = params.sourcePath {
-            path = try await Self.offActor { try IconImageStore().importBundle(root: root, sourcePath: sourcePath, keeping: keeping) }
+            path = try await BlockingIO.run { try IconImageStore().importBundle(root: root, sourcePath: sourcePath, keeping: keeping) }
         } else {
-            path = try IconImageStore().importImage(root: root, data: params.data, ext: params.ext, keeping: keeping)
+            let (data, ext) = (params.data, params.ext)
+            path = try await BlockingIO.run { try IconImageStore().importImage(root: root, data: data, ext: ext, keeping: keeping) }
         }
         return ImportProjectIconResult(path: path)
     }

@@ -675,36 +675,30 @@ extension TerminalSupervisor {
         paths.map { ScrollbackStore(directory: $0.projectDirectory(projectID).appending(path: "terminals", directoryHint: .isDirectory)) }
     }
 
-    /// Writes the scrollback of every terminal whose stream moved since its last flush. Synchronous (one actor turn), so
-    /// it can't interleave with a close; terminals being closed are skipped. A failed write is logged and retried next time.
-    fileprivate func flushDirty(deadline: ContinuousClock.Instant? = nil) {
-        for (id, entry) in entries where !entry.closing {
-            if let deadline, ContinuousClock.now >= deadline { return }
-            guard let store = entry.scrollback, let snapshot = hub.snapshot(id), flushed[id] != snapshot.endOffset else { continue }
-            do {
-                try store.write(id, endOffset: snapshot.endOffset, data: snapshot.data)
-                flushed[id] = snapshot.endOffset
-                observed[id] = nil
-                dirtySince[id] = nil
-            } catch {
-                Self.logger.error("Couldn't save scrollback of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            }
-        }
-    }
+    fileprivate typealias ScrollbackJob = (id: TerminalID, store: ScrollbackStore, endOffset: UInt64, data: Data)
 
-    /// A synchronous flush of everything dirty, after any in-flight periodic write has landed.
+    /// Writes the scrollback of every terminal whose stream moved since its last flush (exit, shutdown), after any write in
+    /// flight (its terminals still count as dirty until it lands); no write starts once `deadline` passed. A failed write
+    /// is logged and retried next time.
     fileprivate func flushNow(deadline: ContinuousClock.Instant? = nil) async {
-        if let pending = inFlightWrites { _ = await pending.value }
-        flushDirty(deadline: deadline)
+        var jobs: [ScrollbackJob] = []
+        for (id, entry) in entries where !entry.closing {
+            guard let store = entry.scrollback, let snapshot = hub.snapshot(id), flushed[id] != snapshot.endOffset else { continue }
+            jobs.append((id, store, snapshot.endOffset, snapshot.data))
+        }
+        guard !jobs.isEmpty else {
+            _ = await inFlightWrites?.value
+            return
+        }
+        await write(jobs, deadline: deadline)
     }
 
     /// The periodic tick. Writes a dirty terminal only once its stream was quiet for a whole tick, or after `flushMaxStaleness`
-    /// of continuous output, so a chatty terminal costs one ring rewrite a minute rather than one per tick. The ring is copied
-    /// on the actor; the file write runs off it, so terminal requests aren't stalled behind disk I/O.
+    /// of continuous output, so a chatty terminal costs one ring rewrite a minute rather than one per tick.
     fileprivate func flushIdle() async {
         guard inFlightWrites == nil else { return }
         let instant = flushElapsed()
-        var jobs: [(id: TerminalID, store: ScrollbackStore, endOffset: UInt64, data: Data)] = []
+        var jobs: [ScrollbackJob] = []
         for (id, entry) in entries where !entry.closing {
             guard let store = entry.scrollback, let snapshot = hub.snapshot(id), flushed[id] != snapshot.endOffset else {
                 observed[id] = nil
@@ -717,22 +711,36 @@ extension TerminalSupervisor {
             observed[id] = snapshot.endOffset
             if quiet || instant - since >= flushMaxStaleness { jobs.append((id, store, snapshot.endOffset, snapshot.data)) }
         }
+        await write(jobs)
+    }
+
+    /// Rings are copied on the actor, files written on the I/O queue (#649), so terminal requests aren't stalled behind
+    /// disk I/O. Writes run one after another: each waits for the one in flight (`inFlightWrites`, the newest) inside its
+    /// own task, never in a loop on the actor (a finished task's `.value` doesn't suspend, so such a loop never lets the
+    /// owner clear the field). A terminal closed while its write ran has its file removed again: removal wins.
+    private func write(_ jobs: [ScrollbackJob], deadline: ContinuousClock.Instant? = nil) async {
         guard !jobs.isEmpty else { return }
-        let writes = Task.detached { () -> [TerminalID: UInt64] in
-            var done: [TerminalID: UInt64] = [:]
-            for job in jobs {
-                do {
-                    try job.store.write(job.id, endOffset: job.endOffset, data: job.data)
-                    done[job.id] = job.endOffset
-                } catch {
-                    Self.logger.error("Couldn't save scrollback of \(job.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        let previous = inFlightWrites
+        // An unstructured task nothing cancels: `BlockingIO.run` throws only for a cancelled caller.
+        let writes = Task { [jobs] () -> [TerminalID: UInt64] in
+            _ = await previous?.value
+            return (try? await BlockingIO.run {
+                var done: [TerminalID: UInt64] = [:]
+                for job in jobs {
+                    if let deadline, ContinuousClock.now >= deadline { break }
+                    do {
+                        try job.store.write(job.id, endOffset: job.endOffset, data: job.data)
+                        done[job.id] = job.endOffset
+                    } catch {
+                        Self.logger.error("Couldn't save scrollback of \(job.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
                 }
-            }
-            return done
+                return done
+            }) ?? [:]
         }
         inFlightWrites = writes
         let done = await writes.value
-        inFlightWrites = nil
+        if inFlightWrites == writes { inFlightWrites = nil }
         for (id, endOffset) in done {
             guard let entry = entries[id], !entry.closing else {
                 // Closed while the write ran: removal wins.

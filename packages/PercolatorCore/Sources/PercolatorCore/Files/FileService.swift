@@ -216,7 +216,7 @@ actor FileService: FilesServing {
     private func listNow(_ sessionID: SessionID, path: String) async throws -> FileListing {
         let workspace = try await resolve(sessionID)
         let lister = self.lister
-        let all = try await Self.offload {
+        let all = try await BlockingIO.run {
             let url = try Confinement.resolve(relative: path, in: workspace.root)
             return try lister(url).filter { $0.name != ".git" }.map { entry in
                 let kind: FileEntry.Kind = entry.isSymlink ? .symlink : entry.isDirectory ? .dir : .file
@@ -231,13 +231,6 @@ actor FileService: FilesServing {
             for index in entries.indices where ignored.contains(entries[index].name) { entries[index].ignored = true }
         }
         return FileListing(entries: entries, truncated: truncated ? true : nil)
-    }
-
-    /// Blocking work on a GCD thread with no deadline (callers keep their own, `expire`).
-    private static func offload<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
-        }
     }
 
     /// Folders first, then everything else, each in Finder order.

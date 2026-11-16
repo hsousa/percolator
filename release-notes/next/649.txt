@@ -1,0 +1,1 @@
+INTERNAL: Moved the daemon's blocking file I/O off the Swift cooperative thread pool. (#649)

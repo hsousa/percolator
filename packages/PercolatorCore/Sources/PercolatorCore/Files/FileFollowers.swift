@@ -168,11 +168,12 @@ actor FileFollowers {
         return path
     }
 
-    /// The file's `FileReader.stamp` (`lstat`: a symlink is stamped, never followed); nil when missing. On a GCD thread:
-    /// a stalled `lstat` parks that thread, never the actor or the cooperative pool.
+    /// The file's `FileReader.stamp` (`lstat`: a symlink is stamped, never followed); nil when missing. On the I/O queue
+    /// (`BlockingIO`): a stalled `lstat` parks that thread, never the actor or the cooperative pool. Not cancellable: a
+    /// stamp dropped for cancellation would read as "missing" (a false `.deleted`).
     static func stamp(_ url: URL) async -> String? {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            BlockingIO.queue.async {
                 var info = stat()
                 let found = lstat(url.path(percentEncoded: false), &info) == 0
                 continuation.resume(returning: found ? FileReader.stamp(info) : nil)

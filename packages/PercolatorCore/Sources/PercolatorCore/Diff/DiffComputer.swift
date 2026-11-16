@@ -82,7 +82,11 @@ struct DiffComputer: Sendable {
         async let nameStatus = read(common + ["--name-status", base.revision, "--"], in: workspace)
         async let untracked = read(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace)
         let (counts, statuses, others) = try await (numstat, nameStatus, untracked)
+        // Stats every listed file and reads untracked ones: on the I/O queue, never a cooperative thread (#649).
+        return try await BlockingIO.run { summarize(counts: counts, statuses: statuses, others: others, workspace: workspace) }
+    }
 
+    private func summarize(counts: String, statuses: String, others: String, workspace: URL) -> (files: [DiffFileSummary], truncated: Bool) {
         let statusByPath = Dictionary(
             DiffParser.parseNameStatus(statuses).map { ($0.path, $0.status) }, uniquingKeysWith: { first, _ in first }
         )
@@ -185,7 +189,7 @@ struct DiffComputer: Sendable {
     func file(_ entry: DiffFileSummary, workspace: URL, base: DiffBase) async throws -> (hunks: [DiffHunk], isBinary: Bool, tooLarge: Bool) {
         if entry.isBinary { return ([], true, false) }
         if entry.tooLarge { return ([], false, true) }
-        if entry.status == .untracked { return try untrackedHunks(entry, in: workspace) }
+        if entry.status == .untracked { return try await BlockingIO.run { try untrackedHunks(entry, in: workspace) } }
         var paths = [entry.path]
         if let old = entry.oldPath { paths.insert(old, at: 0) }
         let text = try await read(

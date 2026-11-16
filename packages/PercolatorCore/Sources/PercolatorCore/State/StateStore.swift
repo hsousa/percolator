@@ -43,6 +43,13 @@ public actor StateStore {
 
     static let logger = Logger(subsystem: "dev.percolator.daemon", category: "state")
 
+    /// The store's executor (#649): project, sidebar and lifecycle writes are synchronous on the actor (a failed write
+    /// must throw before memory changes, with no suspension for another call to slip in), so the actor runs on a queue of
+    /// its own, never a cooperative-pool thread (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.state"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private let paths: PercolatorPaths
     private let hub: EventHub
     private var projectsByID: [ProjectID: Project] = [:]

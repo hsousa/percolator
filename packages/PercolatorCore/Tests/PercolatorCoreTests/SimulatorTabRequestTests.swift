@@ -82,6 +82,7 @@ import PercolatorProtocol
         }
         _ = await h.handle(.simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session.id, tabID: id, udid: SimulatorTabsTests.phone)))
 
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let back = try #require(await reloaded.session(session.id))

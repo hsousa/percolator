@@ -118,7 +118,8 @@ extension SessionManager {
         // The person's rename (name or branch alone) is final: no re-title may follow. The re-title's own clears it too.
         let clearsRetitle = gate == .retitle || (gate == .none && origin == .request)
         do {
-            return try await store.updateSession(current.id) { session in
+            // Durable when git changed: a failed write must throw so the branch goes back (#646).
+            return try await store.updateSession(current.id, durable: renamedFrom != nil) { session in
                 if let name { session.name = name }
                 if let branchUpdate, case let .worktree(path, _, baseRef, owned) = session.workspace {
                     // A branch followed from HEAD is the person's (or none, detached): a nil baseRef says archive must

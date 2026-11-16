@@ -85,6 +85,10 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
         #expect(info.createdAt == ManagerFixture.now)
         #expect(await f.store.session(session.id)?.terminals == [info])
         #expect(await f.store.session(containingTerminal: info.id)?.id == session.id)
+        // On disk before the shell starts (#646: a durable write, never write-behind): a crash now still knows it.
+        let reloaded = StateStore(paths: f.paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.session(session.id)?.terminals.map(\.id) == [info.id])
 
         let event = try #require(await events.next())
         guard case let .sessionUpserted(published) = event.event else { Issue.record("expected session.upserted"); return }
@@ -418,6 +422,7 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
         await expectProtocolError(.internalError) { try await f.manager.openTerminal(openParams(session)) }
 
         // What is on disk still says running: the next start sees them as it would after a crash.
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         try await reloaded.load()
         let stored = try #require(await reloaded.session(session.id)).terminals

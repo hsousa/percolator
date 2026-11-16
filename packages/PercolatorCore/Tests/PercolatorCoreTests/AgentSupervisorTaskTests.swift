@@ -230,6 +230,7 @@ import PercolatorProtocol
         #expect(await f.store.session(live.id)?.agents[0].runningTasks == nil)
         #expect(await f.store.session(archived.id)?.agents[0].runningTasks == 1)
         // Persisted: what a restart reads.
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         #expect(await reloaded.session(live.id)?.agents[0].runningTasks == nil)

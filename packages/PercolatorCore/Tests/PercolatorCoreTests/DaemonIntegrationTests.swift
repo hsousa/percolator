@@ -146,6 +146,39 @@ import PercolatorClient
         #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
     }
 
+    /// #646: `stop` writes the session changes still inside their save delay, so a restart right after keeps them.
+    @Test(.timeLimit(.minutes(1)))
+    func stopWritesPendingSessionChanges() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let folder = temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
+        try await first.start()
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: folder.path))),
+              let homeID = project.homeSessionID else {
+            Issue.record("expected a project with a home"); await client.close(); await first.stop(); return
+        }
+        // A layout change is write-behind and nothing at startup recomputes it.
+        // The home's bottom region starts collapsed.
+        guard case let .session(home) = try await client.request(.layoutApply(LayoutApplyParams(sessionID: homeID, ops: [.setCollapsed(.bottom, false)]))) else {
+            Issue.record("expected session"); await client.close(); await first.stop(); return
+        }
+        #expect(!home.effectiveLayout.isCollapsed(.bottom))
+        await client.close()
+        await first.stop()
+
+        let second = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
+        try await second.start()
+        defer { await second.stop() }
+        let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await again.close() } }
+        #expect(welcome.snapshot.sessions.first { $0.id == homeID }?.effectiveLayout.isCollapsed(.bottom) == false)
+    }
+
     /// A `Daemon` is one-shot: `start` after `stop` throws `.stopped` before any work, so it can't reap the ledger, take
     /// the socket or restore terminals under a newer daemon that now holds the home's lock.
     @Test(.timeLimit(.minutes(1)))

@@ -924,7 +924,8 @@ public actor SessionManager {
 
     private func setMode(_ mode: AgentMode, of agentID: AgentID, in sessionID: SessionID) async throws -> Session {
         do {
-            return try await store.updateSession(sessionID) { session in
+            // Durable: the hand-off's callers undo it (release the grant, end the TUI) when this throws (#646).
+            return try await store.updateSession(sessionID, durable: true) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
                 session.agents[index].mode = mode
             }

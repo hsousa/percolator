@@ -78,6 +78,7 @@ import PercolatorProtocol
         #expect(await rig.tabNow()?.title == "A")
         #expect(await rig.tabNow()?.contextID == 7, "an update keeps the live fields in memory")
         #expect(await rig.tabNow()?.agentActive == true)
+        await rig.store.flush()
         let reloaded = StateStore(paths: rig.paths, hub: EventHub())
         try await reloaded.load()
         let tab = try #require(await reloaded.session(rig.session.id)?.browserTabs?.first)

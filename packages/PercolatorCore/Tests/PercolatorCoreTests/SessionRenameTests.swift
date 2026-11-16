@@ -140,6 +140,7 @@ import PercolatorProtocol
         try await markPending(f, session.id)
         _ = try await f.manager.renameSession(SessionRenameParams(sessionID: session.id, name: "Kept", branch: "kept"))
 
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let stored = try #require(await reloaded.session(session.id))
@@ -299,6 +300,7 @@ import PercolatorProtocol
         guard case let .worktree(_, _, _, owned) = renamed.workspace else { Issue.record("expected worktree"); return }
         #expect(owned)
 
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let stored = try #require(await reloaded.session(renamed.id))

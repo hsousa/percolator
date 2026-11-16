@@ -204,6 +204,25 @@ import PercolatorProtocol
         await f.agents.stop([agent])
     }
 
+    /// #646: the minted id is a durable write, never write-behind: a crash right after the launch still knows what to resume.
+    @Test(.timeLimit(.minutes(1)))
+    func theMintedConversationIDIsOnDiskBeforeTheAgentStarts() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000002", reply: "ok"))
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        _ = await waitFor { !f.fake.launches().isEmpty }
+        let minted = try #require(f.fake.launches().first?.last)
+        let reloaded = StateStore(paths: f.paths, hub: EventHub())
+        try await reloaded.load()
+        let stored = try #require(await reloaded.session(session.id)?.agents.first)
+        #expect(stored.conversationID == minted || stored.previousConversationIDs.contains(minted))
+        await f.agents.stop([agent])
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aNewClaudeSessionIDIsRecordedWithItsPredecessor() async throws {
         let f = try await ManagerFixture.make()

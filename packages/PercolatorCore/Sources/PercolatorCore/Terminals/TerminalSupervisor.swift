@@ -200,7 +200,7 @@ actor TerminalSupervisor: TerminalAttaching {
         // On disk before the shell starts, so a crash right after the spawn still knows about it. The limit and the
         // session's state are checked again inside the store: `session` is the caller's copy.
         let stored = try await typed {
-            try await store.updateSession(session.id) { session in
+            try await store.updateSession(session.id, durable: true) { session in
                 guard session.status != .archived, session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { return }
                 session.terminals.append(info)
             }
@@ -401,7 +401,7 @@ actor TerminalSupervisor: TerminalAttaching {
 
         // On disk before the shell starts, as in `open`.
         try await typed {
-            try await store.updateSession(session.id) { session in
+            try await store.updateSession(session.id, durable: true) { session in
                 guard let index = session.terminals.firstIndex(where: { $0.id == id }) else { return }
                 session.terminals[index] = running
             }

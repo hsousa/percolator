@@ -182,7 +182,7 @@ actor AgentSupervisor {
         let mintedID = storedID == nil && provider.mintsConversationID ? UUID().uuidString.lowercased() : nil
         if let mintedID {
             // On disk before the agent starts, so even a crash right after launch knows what to resume.
-            try await store.updateSession(session.id) { session in
+            try await store.updateSession(session.id, durable: true) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
                 session.agents[index].conversationID = mintedID
             }
@@ -840,15 +840,13 @@ actor AgentSupervisor {
 
     /// How long a limit Claude gave no reset time for stays stored (unless the next turn or a restart clears it first).
     static let noResetLifetime: Duration = .seconds(5 * 60 * 60)
-    /// How soon a reset timer whose store update failed tries again.
-    static let expiryRetryDelay: Duration = .seconds(30)
 
     /// Replaces the agent's reset timer with one for `limit` (none when it is nil): at its `resetsAt`, or
-    /// `noResetLifetime` from now for one without (no `resetsAt` is invented for the wire). `fixed` overrides the delay.
-    private func armLimitTimer(agent agentID: AgentID, session sessionID: SessionID, limit: AgentLimit?, after fixed: Duration? = nil) {
+    /// `noResetLifetime` from now for one without (no `resetsAt` is invented for the wire).
+    private func armLimitTimer(agent agentID: AgentID, session sessionID: SessionID, limit: AgentLimit?) {
         limitTimers.removeValue(forKey: agentID)?.task.cancel()
         guard !shuttingDown, let limit else { return }
-        let delay: Duration = fixed ?? limit.resetsAt.map { .seconds(max(0, $0.timeIntervalSince(now()))) } ?? Self.noResetLifetime
+        let delay: Duration = limit.resetsAt.map { .seconds(max(0, $0.timeIntervalSince(now()))) } ?? Self.noResetLifetime
         let token = UUID()
         let clock = clock
         let task = Task { [weak self] in
@@ -863,15 +861,12 @@ actor AgentSupervisor {
     private func limitTimerFired(_ token: UUID, limit: AgentLimit, agent agentID: AgentID, session sessionID: SessionID) async {
         guard limitTimers[agentID]?.token == token else { return }
         limitTimers[agentID] = nil
-        // A failed update tries again shortly, unless a newer timer was armed meanwhile.
-        let cleared = await expireLimit(limit, agent: agentID, session: sessionID)
-        if !cleared, limitTimers[agentID] == nil {
-            armLimitTimer(agent: agentID, session: sessionID, limit: limit, after: Self.expiryRetryDelay)
-        }
+        // The store retries a write that fails (#646): nothing to retry here.
+        await expireLimit(limit, agent: agentID, session: sessionID)
     }
 
     /// Clears the agent's stored limit if it is still `limit` (a newer one stays) and its session isn't archived. False
-    /// only when the store update failed for a session that exists (the caller may try again).
+    /// only when the store refused the update for a session that exists.
     @discardableResult
     func expireLimit(_ limit: AgentLimit, agent agentID: AgentID, session sessionID: SessionID) async -> Bool {
         guard !shuttingDown else { return true }

@@ -171,7 +171,9 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aFailedExpiryTriesAgainShortly() async throws {
+    /// #646: the expiry no longer waits on disk: a refused write clears the limit all the same and the store's own retry
+    /// writes it once disk takes it.
+    func anExpiryClearsTheLimitEvenWhileDiskRefusesIt() async throws {
         let clock = ManualClock()
         let f = try await ManagerFixture.make(agentClock: clock)
         defer { f.temp.remove() }
@@ -181,14 +183,16 @@ import PercolatorProtocol
         await clock.waitForSleepers(1)
         let directory = f.paths.projectDirectory(session.projectID)
         #expect(chmod(directory.path, 0o500) == 0)
+        defer { _ = chmod(directory.path, 0o700) }
         clock.advance(by: .seconds(60))
-        // The write fails: the limit stays and a retry timer sleeps.
-        #expect(await TerminalProbe.eventually { clock.sleeperCount == 1 })
-        #expect(await storedLimit(f, session) == limit)
-        #expect(await f.agents.limitTimerCount == 1)
-        #expect(chmod(directory.path, 0o700) == 0)
-        clock.advance(by: AgentSupervisor.expiryRetryDelay)
+
         #expect(await TerminalProbe.eventually { await storedLimit(f, session) == nil })
+        #expect(await f.agents.limitTimerCount == 0, "nothing left to retry here")
+        #expect(chmod(directory.path, 0o700) == 0)
+        await f.store.flush()
+        let reloaded = StateStore(paths: f.paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.session(session.id)?.agents[0].limit == nil)
     }
 
     @Test func anExpiryLeavesAnArchivedSessionAlone() async throws {
@@ -258,6 +262,7 @@ import PercolatorProtocol
         #expect(await storedLimit(f, unknown) == nil)
         #expect(await f.agents.limitTimerCount == 1)
         // Persisted: what a restart reads.
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         #expect(await reloaded.session(past.id)?.agents[0].limit == nil)

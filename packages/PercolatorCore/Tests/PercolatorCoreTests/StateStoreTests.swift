@@ -111,6 +111,7 @@ import PercolatorProtocol
         let events = hub.subscribe()
         let updated = try await store.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
         #expect(updated.layout?.main == [.agent(agent), .diff])
+        await store.flush()
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()
@@ -252,6 +253,7 @@ import PercolatorProtocol
 
         let updated = try await store.updateSession(session.id) { $0.name = "renamed" }
         #expect(updated.git?.additions == 1) // memory keeps it
+        await store.flush()
         let text = try String(contentsOf: paths.projectDirectory(project.id).appending(path: "sessions.json"), encoding: .utf8)
         #expect(text.contains("renamed"))
         #expect(!text.contains("\"git\""))
@@ -442,6 +444,7 @@ import PercolatorProtocol
         #expect(loaded.previousConversationIDs == ["c0"])
 
         _ = try await reloaded.updateSession(session.id) { $0.name = "renamed" }
+        await reloaded.flush()
         let rewritten = try String(contentsOf: file, encoding: .utf8)
         #expect(rewritten.contains("\"conversationID\""))
         #expect(rewritten.contains("\"previousConversationIDs\""))

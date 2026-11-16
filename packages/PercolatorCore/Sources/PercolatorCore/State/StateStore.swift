@@ -14,7 +14,10 @@ public enum StateError: Error, Equatable, Sendable {
 }
 
 /// Daemon-owned metadata for projects and sessions, persisted per project as versioned JSON.
-/// Writes hit disk before memory, so a failed write never leaves memory ahead of disk.
+/// Project files, the sidebar, and a session's creation, deletion and status changes hit disk before memory, so their
+/// failed write never leaves memory ahead of disk. Every other session change is write-behind (#646): memory and the
+/// publish at once, the project's sessions file at most `saveDelay` later off the actor (`SessionsFileWriter`); a crash
+/// loses at most that window, `flush` (daemon stop) loses nothing.
 public actor StateStore {
     /// Bump only for changes older daemons can't read; additive fields must decode with defaults.
     public static let schemaVersion = 1
@@ -38,7 +41,7 @@ public actor StateStore {
         var version: Int
     }
 
-    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "state")
+    static let logger = Logger(subsystem: "dev.percolator.daemon", category: "state")
 
     private let paths: PercolatorPaths
     private let hub: EventHub
@@ -81,14 +84,6 @@ public actor StateStore {
     /// The effective layout as last published or loaded, to tell whether a change moved anything.
     private var lastPublished = SidebarLayout.empty
 
-    /// How long a context-only change (`updateAgentContext`) may stay unwritten: one deferred write per project, unless
-    /// a save of the project's sessions takes it first (#630).
-    public static let contextSaveDelay: Duration = .seconds(5)
-    /// Projects whose sessions file lacks a context change memory holds.
-    private var unsavedContexts: Set<ProjectID> = []
-    /// Deferred context writes done, and deferred checks run (tests wait on them).
-    private(set) var contextSaves = 0
-    private(set) var contextSaveChecks = 0
     /// How long a session's quiet changes are held after one of its upserts goes out (#630). A store made with `.zero`
     /// publishes every upsert at once (tests that count publishes).
     public static let defaultUpsertWindow: Duration = .milliseconds(75)
@@ -105,14 +100,58 @@ public actor StateStore {
         var held: Session?
     }
 
+    /// How long a write-behind session change may stay unwritten (#646): the first change of a clean project schedules
+    /// one write that much later, carrying every change made by then (a throttle, not a resetting debounce, so steady
+    /// changes still land): at most one deferred write per project per `saveDelay`.
+    public static let defaultSaveDelay: Duration = .seconds(2)
+    private let saveDelay: Duration
+    private let writer = SessionsFileWriter()
+    /// Handed to each sessions-file write, in order (`SessionsFileWriter` drops a write older than one written).
+    private var writeSeq: UInt64 = 0
+    /// Projects whose sessions file lacks a change memory holds, each with its deferred write's timer (cancelled when an
+    /// immediate write or `flush` takes the changes first).
+    private var dirtyProjects: [ProjectID: Task<Void, Never>] = [:]
+    /// Deferred writes failed in a row per project: each doubles the retry delay, up to `maxRetryDoublings`.
+    private var failureStreaks: [ProjectID: Int] = [:]
+    private static let maxRetryDoublings = 5
+    /// Set by `close` (daemon stop): no deferred write is scheduled or retried, as another daemon may own the home next.
+    private var closed = false
+    /// Deferred writes written, deferred checks run, deferred writes failed (tests wait on them).
+    private(set) var deferredSaves = 0
+    private(set) var deferredSaveChecks = 0
+    private(set) var deferredSaveFailures = 0
+
     public init(
         paths: PercolatorPaths, hub: EventHub, clock: any Clock<Duration> = ContinuousClock(),
-        upsertWindow: Duration = StateStore.defaultUpsertWindow
+        upsertWindow: Duration = StateStore.defaultUpsertWindow, saveDelay: Duration = StateStore.defaultSaveDelay
     ) {
         self.paths = paths
         self.hub = hub
         self.clock = clock
         self.upsertWindow = upsertWindow
+        self.saveDelay = saveDelay
+    }
+
+    /// Writes every project with an unwritten session change now and returns once all writes queued so far are done
+    /// (start of daemon stop, tests). A failed write is retried like a deferred one.
+    public func flush() async {
+        for project in dirtyProjects.keys { saveDeferred(project) }
+        await writer.drain()
+    }
+
+    /// `flush`, then never schedule or retry a deferred write again (end of daemon stop, before its lock goes): a later
+    /// change stays in memory only.
+    public func close() async {
+        closed = true
+        await flush()
+    }
+
+    /// Projects with a deferred write scheduled (tests: each is one sleeper on `clock`).
+    var pendingSaves: Int { dirtyProjects.count }
+
+    /// Returns once every deferred write handed to the writer so far is done (tests).
+    func settleWrites() async {
+        await writer.drain()
     }
 
     /// Loads every readable project. Unreadable files are quarantined and files from a newer schema are
@@ -332,6 +371,7 @@ public actor StateStore {
         projectsByID[project.id] = project
     }
 
+    /// Writes the project's sessions file with `session` in it now, then stores it (creation, status changes).
     private func save(_ session: Session) throws {
         guard projectsByID[session.projectID] != nil else { throw StateError.unknownProject(session.projectID) }
         let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != session.id }
@@ -339,8 +379,28 @@ public actor StateStore {
         sessionsByID[session.id] = session
     }
 
-    /// Writes `sessions` as the project's whole sessions file.
+    /// Stores a changed session: a lifecycle change (into or out of `.creating`, which `reconcile` drops after a crash,
+    /// `.archived` or `.missing`) is saved at once, anything else write-behind (#646), the idle/running/waiting flips of
+    /// every agent turn included.
+    private func persist(_ updated: Session, from current: Session) throws {
+        let lifecycle: Set<SessionStatus> = [.creating, .archived, .missing]
+        if updated.status != current.status, lifecycle.contains(updated.status) || lifecycle.contains(current.status) {
+            return try save(updated)
+        }
+        guard projectsByID[updated.projectID] != nil else { throw StateError.unknownProject(updated.projectID) }
+        sessionsByID[updated.id] = updated
+        markDirty(updated.projectID)
+    }
+
+    /// Writes `sessions` as the project's whole sessions file now, on the actor; it holds every change memory had, so
+    /// the project's pending deferred write has nothing left.
     private func writeSessions(_ sessions: [Session], of project: ProjectID) throws {
+        writeSeq += 1
+        try writer.writeNow(Self.sessionsFile(sessions), to: sessionsFile(project), of: project, seq: writeSeq)
+        clearDirty(project)
+    }
+
+    private static func sessionsFile(_ sessions: [Session]) -> SessionsFile {
         // `git` (GitStatusService recomputes it) and browser tabs' live fields (#319) are derived: never written to disk.
         let stored = sessions.sorted(by: Self.createdFirst).map { stored in
             var stored = stored
@@ -348,8 +408,58 @@ public actor StateStore {
             stored.browserTabs = stored.browserTabs?.map(\.withoutLive)
             return stored
         }
-        try write(SessionsFile(version: Self.schemaVersion, sessions: stored), to: sessionsFile(project))
-        unsavedContexts.remove(project)
+        return SessionsFile(version: Self.schemaVersion, sessions: stored)
+    }
+
+    /// Schedules the project's deferred write `delay` from now (default `saveDelay`) unless one is pending or the store
+    /// is closed.
+    private func markDirty(_ project: ProjectID, after delay: Duration? = nil) {
+        guard !closed, dirtyProjects[project] == nil else { return }
+        let (clock, delay) = (clock, delay ?? saveDelay)
+        dirtyProjects[project] = Task { [weak self] in
+            do { try await clock.sleep(for: delay) } catch { return }
+            await self?.runDeferredSave(project)
+        }
+    }
+
+    /// Drops the project's pending deferred write and cancels its timer (true: one was pending).
+    @discardableResult
+    private func clearDirty(_ project: ProjectID) -> Bool {
+        guard let timer = dirtyProjects.removeValue(forKey: project) else { return false }
+        timer.cancel()
+        return true
+    }
+
+    private func runDeferredSave(_ project: ProjectID) {
+        defer { deferredSaveChecks += 1 }
+        saveDeferred(project)
+    }
+
+    /// Hands the project's sessions to the writer if a change is still unwritten (an immediate write in between took it).
+    /// The actor only snapshots; encoding and I/O run on the writer's queue.
+    private func saveDeferred(_ project: ProjectID) {
+        guard clearDirty(project), projectsByID[project] != nil else { return }
+        writeSeq += 1
+        writer.writeLater(Self.sessionsFile(sessions(in: project)), to: sessionsFile(project), of: project, seq: writeSeq) { [weak self] outcome in
+            Task { await self?.deferredSaveEnded(project, outcome) }
+        }
+    }
+
+    /// A failed write is tried again later, the delay doubling with each failure in a row (`saveDelay` x 2...32), unless
+    /// the store is closed.
+    private func deferredSaveEnded(_ project: ProjectID, _ outcome: SessionsFileWriter.Outcome) {
+        switch outcome {
+        case .written:
+            deferredSaves += 1
+            failureStreaks[project] = nil
+        case .skipped: break
+        case .failed:
+            deferredSaveFailures += 1
+            guard projectsByID[project] != nil else { return }
+            let streak = min(failureStreaks[project, default: 0] + 1, Self.maxRetryDoublings)
+            failureStreaks[project] = streak
+            markDirty(project, after: saveDelay * (1 << streak))
+        }
     }
 
     /// Sets the session's derived git summary in memory and publishes the session when it changed (returning it; nil
@@ -425,13 +535,21 @@ public actor StateStore {
     /// leftover under `removed-projects/` is never loaded; `load` sweeps it). Publishes `project.removed`, then `sidebar`.
     public func removeProject(_ id: ProjectID) throws {
         guard projectsByID[id] != nil else { throw StateError.unknownProject(id) }
+        // Before the move: a deferred write landing after it would recreate the folder. A failed move takes it back (the
+        // project stays loaded and writable); pending changes die only with a removal that happened.
+        writer.forget(id)
         let fileManager = FileManager.default
         let directory = paths.projectDirectory(id)
         if fileManager.fileExists(atPath: directory.path) {
             let trash = removedProjectsRoot
-            try fileManager.createDirectory(at: trash, withIntermediateDirectories: true)
             let target = trash.appending(path: "\(id.local)-\(UUID().uuidString.prefix(8).lowercased())", directoryHint: .isDirectory)
-            try fileManager.moveItem(at: directory, to: target)
+            do {
+                try fileManager.createDirectory(at: trash, withIntermediateDirectories: true)
+                try fileManager.moveItem(at: directory, to: target)
+            } catch {
+                writer.remember(id)
+                throw error
+            }
             do {
                 try fileManager.removeItem(at: target)
             } catch {
@@ -440,6 +558,8 @@ public actor StateStore {
         }
         projectsByID[id] = nil
         sessionsByID = sessionsByID.filter { $0.value.projectID != id }
+        clearDirty(id)
+        failureStreaks[id] = nil
         // Pruned in memory whatever the write does: a stale id in the file is dropped again on load.
         let pruned = SidebarStore.pruning(id, from: sidebarLayout)
         if pruned != sidebarLayout {
@@ -517,10 +637,12 @@ public actor StateStore {
         publishSidebarIfChanged()
     }
 
-    /// Applies `mutate` to the current stored session, then persists and publishes it unless nothing changed.
+    /// Applies `mutate` to the current stored session, then persists and publishes it unless nothing changed. `durable`
+    /// writes at once and throws a failed write (a caller that undoes an outside effect when the save fails); else
+    /// `persist` decides (#646).
     @discardableResult
     public func updateSession(
-        _ id: SessionID, fileID: StaticString = #fileID, function: StaticString = #function,
+        _ id: SessionID, durable: Bool = false, fileID: StaticString = #fileID, function: StaticString = #function,
         _ mutate: @Sendable (inout Session) -> Void
     ) throws -> Session {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
@@ -528,15 +650,14 @@ public actor StateStore {
         mutate(&updated)
         if let layout = updated.layout { updated.layout = layout.reconciled(from: current, to: updated) }
         guard updated != current else { return current }
-        try save(updated)
+        if durable { try save(updated) } else { try persist(updated, from: current) }
         publishUpsert(updated, cause: "\(fileID) \(function)")
         return updated
     }
 
     /// Sets one agent's context usage (#630) to what `usage` makes of the stored agent and publishes `agent.context`
-    /// instead of `session.upserted`: it ticks with every reply. Written by the project's next save, at the latest
-    /// `contextSaveDelay` later (one deferred write however many ticks); its next upsert and every Welcome carry it. Nil, an equal value, an archived session or an agent it doesn't have:
-    /// nothing happens.
+    /// instead of `session.upserted`: it ticks with every reply. Write-behind like any quiet change (#646); its next upsert
+    /// and every Welcome carry it. Nil, an equal value, an archived session or an agent it doesn't have: nothing happens.
     @discardableResult
     public func updateAgentContext(
         _ id: SessionID, agent agentID: AgentID, _ usage: (Agent) -> ContextUsage?
@@ -546,30 +667,9 @@ public actor StateStore {
         guard let next = usage(session.agents[index]), next != session.agents[index].context else { return session }
         session.agents[index].context = next
         sessionsByID[id] = session
-        if unsavedContexts.insert(session.projectID).inserted { scheduleContextSave(session.projectID) }
+        markDirty(session.projectID)
         publish(.agentContext(AgentContext(sessionID: id, agentID: agentID, context: next)))
         return session
-    }
-
-    private func scheduleContextSave(_ project: ProjectID) {
-        let (clock, delay) = (clock, Self.contextSaveDelay)
-        Task { [weak self] in
-            try? await clock.sleep(for: delay)
-            await self?.saveContexts(of: project)
-        }
-    }
-
-    /// Writes the project's sessions file if a context change is still unwritten (any save in between wrote it).
-    private func saveContexts(of project: ProjectID) {
-        defer { contextSaveChecks += 1 }
-        guard unsavedContexts.remove(project) != nil, projectsByID[project] != nil else { return }
-        do {
-            try writeSessions(sessions(in: project), of: project)
-            contextSaves += 1
-        } catch {
-            // The next context change schedules another try.
-            Self.logger.error("Couldn't save context usage in \(project, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
     }
 
     /// Applies layout operations in order on top of the session's effective layout, then persists and publishes the
@@ -589,7 +689,7 @@ public actor StateStore {
         // Closing a preview tab's surface removes its record in this same write (#475).
         updated.previewTabs = PreviewTabs.removingClosed(by: ops, from: current, layout: layout)
         guard updated != current else { return current }
-        try save(updated)
+        try persist(updated, from: current)
         publishUpsert(updated, cause: "applyLayout")
         return updated
     }
@@ -624,7 +724,7 @@ public actor StateStore {
         let isHome = projectsByID[current.projectID]?.homeSessionID == id
         let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID, isHome: isHome)
         if updated != current {
-            try save(updated)
+            try persist(updated, from: current)
             publishUpsert(updated, cause: "openBrowserTab")
         }
         return tab
@@ -640,7 +740,7 @@ public actor StateStore {
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let updated = try BrowserTabs.update(params, in: current)
         guard updated != current else { return current }
-        try save(updated)
+        try persist(updated, from: current)
         publishUpsert(updated, cause: "updateBrowserTab")
         return updated
     }
@@ -655,7 +755,7 @@ public actor StateStore {
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let updated = try BrowserTabs.setAppearance(params.appearance, of: params.tabID, in: current)
         guard updated != current else { return current }
-        try save(updated)
+        try persist(updated, from: current)
         publishUpsert(updated, cause: "setBrowserAppearance")
         return updated
     }
@@ -670,7 +770,7 @@ public actor StateStore {
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let updated = try BrowserTabs.setFavicon(favicon, pageURL: pageURL, of: tabID, in: current)
         guard updated != current else { return current }
-        try save(updated)
+        try persist(updated, from: current)
         publishUpsert(updated, cause: "setBrowserFavicon")
         return updated
     }
@@ -709,7 +809,7 @@ public actor StateStore {
         let isHome = projectsByID[current.projectID]?.homeSessionID == id
         let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID, isHome: isHome)
         if updated != current {
-            try save(updated)
+            try persist(updated, from: current)
             publishUpsert(updated, cause: "openSimulatorTab")
         }
         return tab
@@ -724,7 +824,7 @@ public actor StateStore {
         let isHome = projectsByID[current.projectID]?.homeSessionID == id
         let (updated, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID, isHome: isHome)
         if updated != current {
-            try save(updated)
+            try persist(updated, from: current)
             publishUpsert(updated, cause: "openPreviewTab")
         }
         return tab
@@ -740,7 +840,7 @@ public actor StateStore {
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let updated = try SimulatorTabs.setDevice(params, in: current)
         guard updated != current else { return current }
-        try save(updated)
+        try persist(updated, from: current)
         publishUpsert(updated, cause: "setSimulatorTabDevice")
         return updated
     }
@@ -1008,6 +1108,11 @@ public actor StateStore {
     }
 
     private func write(_ value: some Encodable, to url: URL, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws {
+        try Self.write(value, to: url, userInfo: userInfo)
+    }
+
+    /// Encodes and writes atomically on the calling thread (`SessionsFileWriter` calls it off the actor).
+    static func write(_ value: some Encodable, to url: URL, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws {
         let signpost = Perf.daemon.beginInterval(Perf.Name.stateWrite, id: Perf.daemon.makeSignpostID())
         defer { Perf.daemon.endInterval(Perf.Name.stateWrite, signpost) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

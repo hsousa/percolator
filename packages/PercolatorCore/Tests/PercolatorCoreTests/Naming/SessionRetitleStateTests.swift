@@ -285,6 +285,7 @@ import Testing
         try await r.f.manager.reconcile()
         let expected = Retitle(turnsLeft: 3, renameBranch: true, prompt: "/fix #217")
         #expect(try await r.stored(session.id).retitle == expected)
+        await r.f.store.flush()
         let reloaded = StateStore(paths: r.f.paths, hub: EventHub())
         _ = try await reloaded.load()
         #expect(try #require(await reloaded.session(session.id)).retitle == expected)

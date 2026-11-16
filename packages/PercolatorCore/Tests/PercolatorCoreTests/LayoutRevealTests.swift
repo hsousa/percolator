@@ -55,6 +55,7 @@ import PercolatorProtocol
         let seen = await eventsUntilReveal(&events)
         #expect(seen == [.sessionUpserted(answered), .layoutRevealed(LayoutRevealParams(sessionID: session.id, surface: .diff))])
         // The un-collapse is an ordinary layout change: stored. The reveal itself is not.
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         #expect(await reloaded.session(session.id)?.effectiveLayout.isCollapsed(region) == false)

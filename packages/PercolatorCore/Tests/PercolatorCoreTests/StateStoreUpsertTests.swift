@@ -25,10 +25,11 @@ import PercolatorProtocol
             await iterator.next()?.event
         }
 
-        /// Runs out the `count` open windows and waits until the store has handled their ends.
+        /// Runs out the `count` open windows and waits until the store has handled their ends. A pending deferred save
+        /// (#646) sleeps on the same clock, much longer: counted, never run out.
         func endWindows(_ count: Int = 1) async {
             let before = await store.upsertWindowEnds
-            await clock.waitForSleepers(count)
+            await clock.waitForSleepers(count + (await store.pendingSaves))
             clock.advance(by: StateStoreUpsertTests.window)
             _ = await waitFor { await store.upsertWindowEnds >= before + count }
         }
@@ -85,7 +86,7 @@ import PercolatorProtocol
         let id = Self.session().id
         let usage = ContextUsage(usedTokens: 7)
         try await f.store.updateAgentContext(id, agent: Self.agentID) { _ in usage }
-        try await f.store.updateSession(id) { $0.name = "renamed" }
+        try await f.store.updateSession(id) { $0.status = .archived }
 
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         try await reloaded.load()
@@ -99,12 +100,12 @@ import PercolatorProtocol
         try await f.store.updateAgentContext(id, agent: Self.agentID) { _ in ContextUsage(usedTokens: 1) }
         let latest = ContextUsage(usedTokens: 2, windowTokens: 100)
         try await f.store.updateAgentContext(id, agent: Self.agentID) { _ in latest }
-        #expect(await f.store.contextSaves == 0)
+        #expect(await f.store.deferredSaves == 0)
 
         await f.clock.waitForSleepers(1)
         #expect(f.clock.sleeperCount == 1, "one deferred write per project, however many ticks")
-        f.clock.advance(by: StateStore.contextSaveDelay)
-        _ = await waitFor { await f.store.contextSaves == 1 }
+        f.clock.advance(by: StateStore.defaultSaveDelay)
+        _ = await waitFor { await f.store.deferredSaves == 1 }
 
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         try await reloaded.load()
@@ -116,13 +117,11 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let id = Self.session().id
         try await f.store.updateAgentContext(id, agent: Self.agentID) { _ in ContextUsage(usedTokens: 1) }
-        try await f.store.updateSession(id) { $0.name = "renamed" }
+        try await f.store.updateSession(id) { $0.status = .archived }
         let saved = try Data(contentsOf: f.sessionsFile)
 
-        await f.clock.waitForSleepers(1)
-        f.clock.advance(by: StateStore.contextSaveDelay)
-        _ = await waitFor { await f.store.contextSaveChecks == 1 }
-        #expect(await f.store.contextSaves == 0, "nothing left to write")
+        #expect(await f.store.pendingSaves == 0, "nothing left to write: the deferred write is cancelled")
+        await f.store.flush()
         #expect(try Data(contentsOf: f.sessionsFile) == saved)
     }
 
@@ -176,7 +175,7 @@ import PercolatorProtocol
 
         // A window that ends with nothing held closes: the next change goes at once again.
         await f.endWindows()
-        #expect(f.clock.sleeperCount == 0)
+        #expect(f.clock.sleeperCount == 1, "only the pending deferred save")
         let again = try await f.store.updateSession(id) { $0.lastActivityAt = Date(timeIntervalSince1970: 13) }
         #expect(await f.next(&events) == .sessionUpserted(again))
     }

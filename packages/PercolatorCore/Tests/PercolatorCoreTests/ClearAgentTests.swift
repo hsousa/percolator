@@ -197,6 +197,7 @@ private actor Once {
         #expect(await TerminalProbe.eventually { turns.read(agent).count == 1 && tasks.read(agent).count == 1 })
         _ = try await f.manager.clearAgent(AgentTarget(agentID: agent))
 
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let stored = try #require(await reloaded.session(session.id)?.agents[0])

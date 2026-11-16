@@ -1,4 +1,4 @@
-# Session upserts and context usage (#630)
+# Session upserts, context usage (#630) and write-behind persistence (#646)
 
 `StateStore` (`packages/PercolatorCore/Sources/PercolatorCore/State/StateStore.swift`) and the server's event forwarding.
 
@@ -15,8 +15,16 @@
 
 ## Context usage (`updateAgentContext`)
 - `.contextUsage`/`.contextWindow` (`AgentSupervisor.record`) and the rebuild's `seedStatus` set `Agent.context` in memory and publish `agent.context` (`AgentContext`), never `session.upserted`.
-- Disk: the project goes into `unsavedContexts`; one deferred write `contextSaveDelay` (5 s) later (`saveContexts`), skipped if any `writeSessions` of the project ran in between. A crash loses at most that much; the next rebuild reseeds used tokens from the transcript.
+- Disk: write-behind like any quiet session change (below). A crash loses at most `saveDelay`; the next rebuild reseeds used tokens from the transcript.
 - Client: `DaemonStore.agentContexts` (`ObservedCells` per agent) set from every sessions write and from `agent.context`; `context(ofAgent:)` reads it. The mirrored session's `Agent.context` lags until its next upsert. The Mac status bar reads the cell itself (`AgentSurfaceView(context:)` -> `StatusBar` -> `StatusBarModel.Input.reading`).
+
+
+## Write-behind persistence (#646)
+- Immediate (on the actor, before memory, throws): project files, sidebar, `insert`, `removeSession`, a session status change into or out of `.creating`/`.archived`/`.missing` (`persist`; `reconcile` drops a `.creating` session after a crash), and `updateSession(durable: true)`: minted conversation id and terminal records before their spawn, hand-off `setMode`, a branch rename (failure renames the branch back). Each `writeSessions` holds every change memory had: clears the project's pending write.
+- Everything else (`updateSession`, `applyLayout`, tab ops, `updateAgentContext`, idle/running/waiting flips): memory + publish at once, `markDirty`. The first change of a clean project schedules one write (a timer task in `dirtyProjects`, cancelled when an immediate write, `flush` or the project's removal takes the changes) `saveDelay` (2 s, `defaultSaveDelay`) later on the injected clock (throttle, not a resetting debounce: ≤ 1 write per project per `saveDelay`). At fire time the actor only snapshots `sessions(in:)`; `SessionsFileWriter` encodes and writes on its own serial queue.
+- Ordering: every sessions write carries `writeSeq` (assigned on the actor, in order); the writer holds one lock across each write and skips one not newer than the last written for its project. `removeProject` calls `writer.forget` before moving the folder (no later write recreates it); a failed move calls `writer.remember` and keeps the pending changes.
+- Failed deferred write: logged, retried after `saveDelay` x 2^streak (2…32, `failureStreaks`, reset by a written one). `Daemon.stop`: `flush()` first (a stop past `ShutdownCoordinator`'s timeout is force-stopped and never reaches the end), `close()` last, after every session writer stopped and before the lock goes: flushes, then no deferred write is scheduled or retried (another daemon may own the home).
+- Tests: `flush()` before reading the file or reloading; `ManualClock` counts the pending save as one sleeper (`pendingSaves`); `settleWrites()` waits for the queue.
 
 ## Encode once (`SharedEvent`)
 - `EventHub.subscribeShared()` (connection loops only) delivers one `SharedEvent` per event to all of them; `frame(.full|.withoutBrowserContext)` encodes under its lock the first time, later callers reuse it.

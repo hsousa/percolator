@@ -613,6 +613,7 @@ import Testing
         let r = try await Rig()
         defer { r.f.temp.remove() }
         let session = try await r.armedSession()
+        await r.f.store.flush()
         let reloaded = StateStore(paths: r.f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let manager = SessionManager(

@@ -709,6 +709,7 @@ actor AttemptLog {
         let session = try await f.rootSession(named: "Fix the flaky sync")
         _ = try await f.store.updateSession(session.id) { $0.namePending = true }
         // As a daemon that crashed mid-name left it: on disk with the flag set.
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         try await reloaded.load()
         #expect(await reloaded.session(session.id)?.namePending == true)

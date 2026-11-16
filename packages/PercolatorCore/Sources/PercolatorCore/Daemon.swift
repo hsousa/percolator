@@ -905,6 +905,9 @@ public final class Daemon: Sendable {
             defer { state = .stopped }
             return state != .stopped
         }
+        // First of all: a stop that overruns `ShutdownCoordinator`'s timeout is force-stopped without the final `close`,
+        // so the write-behind changes made before the stop (#646) reach disk now.
+        if holdsLock { await manager.store.flush() }
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
         // Before terminals stop: their exit notices must not end hand-offs (that would remove the terminals from disk).
@@ -941,6 +944,9 @@ public final class Daemon: Sendable {
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }
         attachmentSweeper.withLock { $0?.cancel(); $0 = nil }
+        // After every session writer above stopped, before the lock goes: the write-behind session changes (#646) reach disk
+        // and the store writes nothing more (another daemon may own the home next).
+        if holdsLock { await manager.store.close() }
         registry.observe(nil)
         if holdsLock, registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()

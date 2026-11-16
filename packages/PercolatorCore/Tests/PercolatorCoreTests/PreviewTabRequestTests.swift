@@ -202,6 +202,7 @@ import PercolatorProtocol
         let rig = try await Rig.make()
         defer { rig.remove() }
         let opened = try tab(await rig.open("a.md"))
+        await rig.f.store.flush()
         let reloaded = StateStore(paths: rig.f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let back = try #require(await reloaded.session(rig.session.id))
@@ -213,6 +214,7 @@ import PercolatorProtocol
         let rig = try await Rig.make()
         defer { rig.remove() }
         let opened = try tab(await rig.open("a.md"))
+        await rig.f.store.flush()
         let file = rig.f.paths.projectDirectory(rig.session.projectID).appending(path: "sessions.json")
         let original = try Data(contentsOf: file)
 

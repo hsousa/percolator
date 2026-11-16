@@ -195,6 +195,7 @@ extension ManagerFixture {
         _ = try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: session.agents[0].id, settings: pick))
         _ = try await f.setAgentDefault(session.projectID, .effort, "max")
 
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let agent = try #require(await reloaded.session(session.id)?.agents[0])
@@ -484,6 +485,7 @@ extension ManagerFixture {
         )])
         await f.agents.stop([session.agents[0].id])
 
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         #expect(await reloaded.session(session.id)?.agents[0].context == expected)

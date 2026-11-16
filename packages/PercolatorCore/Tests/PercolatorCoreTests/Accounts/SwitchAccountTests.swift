@@ -388,6 +388,7 @@ import PercolatorProtocol
         let oldID = try await f.answeredTurn(session)
         _ = try await Self.switchAccount(f, session, to: home)
 
+        await f.store.flush()
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let stored = try #require(await reloaded.session(session.id))

@@ -265,6 +265,20 @@ private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable
         await rig.files.shutdown()
     }
 
+    /// #667: a session removed (its create failed) ends its stream like an archive.
+    @Test(.timeLimit(.minutes(1)))
+    func followingTheHubARemovedSessionEndsTheStreamPromptly() async throws {
+        let rig = try await WatchRig.make(followingArchives: true)
+        defer { rig.f.temp.remove() }
+        let other = try await rig.f.rootSession(named: "other")
+        let events = try await rig.files.subscribe(other.id)
+        try await rig.f.store.removeSession(other.id)
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
+        #expect(await rig.files.watchCount() == 0)
+        await rig.files.shutdown()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func subscribeRefusesArchivedAndUnknownSessionsAndShutdownEndsStreams() async throws {
         let rig = try await WatchRig.make()

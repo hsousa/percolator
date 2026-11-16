@@ -2,6 +2,9 @@
 
 - `Session.unread` daemon-owned: set when a turn ends; cleared when the next starts or by `session.markSeen`. A task's progress turn (`.quietTurnStarted`/`.quietTurnEnded`, `../Agents/AGENTS.md` Woken turns) touches neither way.
 
+## Create (#667)
+- A checkout plan (`.newWorktree`/`.existingBranch`) is inserted `.creating` (planned workspace) before `git worktree add`, inside the per-project create slot; root/existing-worktree insert `.idle`. The new id's operation guard is held until the `.idle` upsert (archive/rename/terminal -> `sessionBusy`), released before the first prompt. Failed checkout -> `StateStore.removeSession` (`session.removed`, the ONLY session delete; drops memory + publishes even when the file write fails). `reconcile` (startup only): `.creating` -> removed; its folder, if present, removed with the branch when `baseRef != nil` (folder exists = `-b` made the branch); no folder -> branch kept (may be the person's).
+
 ## Prompt-first create + naming (#209)
 - `session.create` without name or prompt only on `.existingBranch`: named `NameNormalizer.branchTitle(branch)` ?? branch, no namer.
 - `session.create` with `prompt`: placeholder name/branch (`PromptExcerpt.make`, `<id>-<slug>`), prompt sent as typed, `promptError` on failure (never rollback), `SessionNamer` renames async via the session's own provider. `.existingBranch` must exist, not checked out elsewhere; worktree owned with nil `baseRef` marker: archive removes worktree, never the branch.

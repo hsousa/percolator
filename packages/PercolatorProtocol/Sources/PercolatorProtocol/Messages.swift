@@ -808,6 +808,18 @@ public struct ProjectRemoved: Codable, Hashable, Sendable {
     public init(projectID: ProjectID) { self.projectID = projectID }
 }
 
+/// The `session.removed` event (#667): a session shown as `.creating` whose workspace couldn't be made is gone (a
+/// `sidebar` event follows when the layout changed). Added in 100.
+public struct SessionRemoved: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var projectID: ProjectID
+
+    public init(sessionID: SessionID, projectID: ProjectID) {
+        self.sessionID = sessionID
+        self.projectID = projectID
+    }
+}
+
 /// `account.create`: registers a new account (a config directory) under this label.
 public struct AccountCreateParams: Codable, Hashable, Sendable {
     public var label: String

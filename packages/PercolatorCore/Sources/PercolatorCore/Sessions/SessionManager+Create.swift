@@ -90,6 +90,14 @@ extension SessionManager {
         /// A new worktree at `directory` on the person's existing local `branch`.
         case existingBranch(directory: URL, branch: String)
         case existingWorktree(path: String, branch: String?)
+
+        /// Making it runs a checkout (`git worktree add`): the slow step a `.creating` session covers (#667).
+        var needsCheckout: Bool {
+            switch self {
+            case .newWorktree, .existingBranch: true
+            case .root, .existingWorktree: false
+            }
+        }
     }
 
     /// The default (`useRoot` / `request`) and the worktree branch/directory selection (slug, collision suffix,
@@ -175,7 +183,9 @@ extension SessionManager {
 
     /// Creates the session, then (with a prompt) starts its first turn through `prompt(_:)` and, when auto-naming
     /// applies, hands it to the namer. A first turn that can't start is answered as `promptError` and rolls nothing
-    /// back; a failure before the session is stored leaves no worktree or branch Percolator made behind.
+    /// back; a failure before the session is ready leaves no session, worktree or branch Percolator made behind.
+    /// A session that needs a checkout is stored as `.creating` before it starts (#667), so clients show it at once; it
+    /// holds the session's operation guard until it is `.idle`, so nothing else acts on a half-made workspace.
     public func createSession(_ params: SessionCreateParams) async throws -> SessionCreated {
         try await createSession(params, requiringAvailableProvider: true)
     }
@@ -207,7 +217,11 @@ extension SessionManager {
             ? try await resolveProvider(request: providerID, project: project)
             : params.provider ?? project.defaultProvider ?? .claude
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
-        let workspace = try await makeWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config)
+        // One create per project from planning to checkout, so concurrent creates pick distinct slugs.
+        await beginCreate(in: project.id)
+        var holdsCreate = true
+        defer { if holdsCreate { endCreate(in: project.id) } }
+        let plan = try await planWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config)
 
         let timestamp = now()
         let agent = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
@@ -215,8 +229,8 @@ extension SessionManager {
             id: SessionID(host: hostID),
             projectID: project.id,
             name: naming.name,
-            workspace: workspace,
-            status: .idle,
+            workspace: Self.plannedWorkspace(plan),
+            status: plan.needsCheckout ? .creating : .idle,
             agents: [agent],
             createdAt: timestamp,
             lastActivityAt: timestamp,
@@ -225,17 +239,40 @@ extension SessionManager {
             namePending: naming.autoNaming && namer != nil ? true : nil
         )
         if asHome { session.layout = .default(for: session, isHome: true) }
+        // A fresh id: never busy. Held until the session is ready, so an archive, prompt or terminal is refused meanwhile.
+        try await beginOperation(on: session.id)
+        var holdsOperation = true
+        defer { if holdsOperation { endOperation(on: session.id) } }
+        try await store.insert(session)
+        let workspace: Workspace
         do {
-            try await store.insert(session)
+            workspace = try await makeWorkspace(plan, project: project)
         } catch {
-            // Don't leave a worktree (and a branch Percolator made) behind that no session knows about.
-            if case let .worktree(path, branch, baseRef, true) = workspace {
-                await removeOrphanedWorktree(
-                    repository: projectURL, path: URL(fileURLWithPath: path, isDirectory: true), branch: baseRef == nil ? nil : branch
-                )
-            }
+            // A failed checkout cleans up after itself: only the `.creating` session is left to drop.
+            await discardUnreadySession(session.id)
             throw error
         }
+        endCreate(in: project.id)
+        holdsCreate = false
+        if plan.needsCheckout {
+            do {
+                session = try await store.updateSession(session.id) { [workspace] in
+                    $0.workspace = workspace
+                    $0.status = .idle
+                }
+            } catch {
+                // Don't leave a worktree (and a branch Percolator made) behind that no session knows about.
+                if case let .worktree(path, branch, baseRef, true) = workspace {
+                    await removeOrphanedWorktree(
+                        repository: projectURL, path: URL(fileURLWithPath: path, isDirectory: true), branch: baseRef == nil ? nil : branch
+                    )
+                }
+                await discardUnreadySession(session.id)
+                throw error
+            }
+        }
+        endOperation(on: session.id)
+        holdsOperation = false
 
         var promptError: ProtocolError?
         if let prompt = naming.prompt {
@@ -285,16 +322,42 @@ extension SessionManager {
     func makeWorkspace(project: Project, slug: String, request: WorkspaceRequest?, config: ResolvedConfig) async throws -> Workspace {
         await beginCreate(in: project.id)
         defer { endCreate(in: project.id) }
+        return try await makeWorkspace(planWorkspace(project: project, slug: slug, request: request, config: config), project: project)
+    }
+
+    /// Drops a session stored as `.creating` whose workspace couldn't be made. Best effort: the create is already failing,
+    /// and a session left behind is dropped or made `.idle` on the next start (`reconcile`).
+    private func discardUnreadySession(_ id: SessionID) async {
+        do {
+            try await store.removeSession(id)
+        } catch {
+            Self.logger.error("Couldn't remove unfinished session \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// The workspace `plan` will be once made: what a session stored before the checkout runs carries.
+    private static func plannedWorkspace(_ plan: WorkspacePlan) -> Workspace {
+        switch plan {
+        case .root: .root
+        case let .newWorktree(directory, branch, baseRef): .worktree(path: directory.canonicalized.path, branch: branch, baseRef: baseRef, owned: true)
+        // Owned with a nil baseRef: Percolator makes the worktree, but the branch is the person's (archive keeps it).
+        case let .existingBranch(directory, branch): .worktree(path: directory.canonicalized.path, branch: branch, baseRef: nil, owned: true)
+        case let .existingWorktree(path, branch): .worktree(path: path, branch: branch, baseRef: nil, owned: false)
+        }
+    }
+
+    /// Makes the planned workspace (its checkout, if any) and returns it (`plannedWorkspace`, its path canonicalized once
+    /// it exists). The caller holds the project's create slot.
+    private func makeWorkspace(_ plan: WorkspacePlan, project: Project) async throws -> Workspace {
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
-        switch try await planWorkspace(project: project, slug: slug, request: request, config: config) {
-        case .root:
-            return .root
+        switch plan {
+        case .root, .existingWorktree:
+            break
         case let .newWorktree(directory, branchName, base):
             await beforeWorktreeAdd?(directory)
             try await mappingGitErrors {
                 try await worktrees.add(repository: projectURL, path: directory, branch: branchName, baseRef: base)
             }
-            return .worktree(path: directory.canonicalized.path, branch: branchName, baseRef: base, owned: true)
         case let .existingBranch(directory, branch):
             await beforeWorktreeAdd?(directory)
             do {
@@ -309,11 +372,8 @@ extension SessionManager {
                 }
                 throw ProtocolError(code: .gitFailed, message: error.localizedDescription)
             }
-            // Owned with a nil baseRef: Percolator made the worktree, but the branch is the person's (archive keeps it).
-            return .worktree(path: directory.canonicalized.path, branch: branch, baseRef: nil, owned: true)
-        case let .existingWorktree(path, branch):
-            return .worktree(path: path, branch: branch, baseRef: nil, owned: false)
         }
+        return Self.plannedWorkspace(plan)
     }
 
     /// `project`'s worktree folder, refused (`invalidRequest`) inside a hidden home folder or another registered project (#526).

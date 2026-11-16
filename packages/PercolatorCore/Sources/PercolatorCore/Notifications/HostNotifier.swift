@@ -151,6 +151,8 @@ actor HostNotifier: NotificationSubscribing {
             for notification in notifications { deliver(notification) }
         case .projectRemoved(let removal):
             baseline = baseline.filter { $0.value.session.projectID != removal.projectID }
+        case .sessionRemoved(let removal):
+            baseline[removal.sessionID] = nil
         default:
             break
         }

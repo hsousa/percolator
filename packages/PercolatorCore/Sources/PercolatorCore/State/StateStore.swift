@@ -306,15 +306,20 @@ public actor StateStore {
     private func save(_ session: Session) throws {
         guard projectsByID[session.projectID] != nil else { throw StateError.unknownProject(session.projectID) }
         let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != session.id }
+        try writeSessions(siblings + [session], of: session.projectID)
+        sessionsByID[session.id] = session
+    }
+
+    /// Writes `sessions` as the project's whole sessions file.
+    private func writeSessions(_ sessions: [Session], of project: ProjectID) throws {
         // `git` (GitStatusService recomputes it) and browser tabs' live fields (#319) are derived: never written to disk.
-        let sessions = (siblings + [session]).sorted(by: Self.createdFirst).map { stored in
+        let stored = sessions.sorted(by: Self.createdFirst).map { stored in
             var stored = stored
             stored.git = nil
             stored.browserTabs = stored.browserTabs?.map(\.withoutLive)
             return stored
         }
-        try write(SessionsFile(version: Self.schemaVersion, sessions: sessions), to: sessionsFile(session.projectID))
-        sessionsByID[session.id] = session
+        try write(SessionsFile(version: Self.schemaVersion, sessions: stored), to: sessionsFile(project))
     }
 
     /// Sets the session's derived git summary in memory and publishes the session when it changed (returning it; nil
@@ -447,6 +452,23 @@ public actor StateStore {
         session.createdAt = PercolatorJSON.wirePrecision(session.createdAt)
         try save(session)
         publishUpsert(session, cause: "insert")
+        publishSidebarIfChanged()
+    }
+
+    /// Deletes a session that never finished being created (#667: its workspace couldn't be made), so nothing of it stays
+    /// on disk or in clients. Publishes `session.removed`, then `sidebar` when the layout changed. Nothing else may call
+    /// it: every other session ends archived. Dropped from memory and clients whatever the write does (it is usually the
+    /// cleanup of a failed write): a copy left in the file is still `.creating`, which the next start's `reconcile` drops.
+    public func removeSession(_ id: SessionID) throws {
+        guard let session = sessionsByID[id] else { throw StateError.unknownSession(id) }
+        let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != id }
+        do {
+            try writeSessions(siblings, of: session.projectID)
+        } catch {
+            Self.logger.error("Couldn't save removing session \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        sessionsByID[id] = nil
+        hub.publish(.sessionRemoved(SessionRemoved(sessionID: id, projectID: session.projectID)))
         publishSidebarIfChanged()
     }
 

@@ -592,6 +592,8 @@ actor FileService: FilesServing {
                 for await event in events {
                     if case let .sessionUpserted(session) = event.event, session.status == .archived {
                         await self?.endIfFollowed(session.id)
+                    } else if case let .sessionRemoved(removed) = event.event {
+                        await self?.endIfFollowed(removed.sessionID)
                     }
                 }
                 guard !Task.isCancelled, self != nil else { return }

@@ -893,6 +893,16 @@ import PercolatorProtocol
         }
     }
 
+    /// #667: a session removed (its create failed) drops its host tabs like a removed project.
+    @Test func sessionRemovalDropsItsHostTabs() async throws {
+        try await withRig { rig in
+            try await rig.service.reload(rig.target, origin: .person)
+            try await rig.store.removeSession(rig.session.id)
+            #expect(await rig.until { await rig.service.hostTabCount == 0 })
+            #expect(await rig.until { rig.fake.requests(op: BrowserHostOp.tabDestroy).count == 1 })
+        }
+    }
+
     /// The hub cut the service off (a slow subscriber): it subscribes again, reconciles what it missed and keeps following.
     @Test func aHubOverflowResubscribesAndReconciles() async throws {
         try await withRig(hubCapacity: 1) { rig in

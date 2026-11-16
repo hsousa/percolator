@@ -281,6 +281,18 @@ actor Collected {
         await rig.notifier.stop()
     }
 
+    @Test func aRemovedSessionLeavesTheBaseline() async {
+        let rig = await Rig([Self.session("a", status: .running), Self.session("b", status: .running)])
+        let collected = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))
+        let seq = rig.hub.publish(.sessionRemoved(SessionRemoved(sessionID: SessionID(host: Self.host, local: "a"), projectID: Self.project))).seq
+        await rig.notifier.settled(through: seq)
+        // Seen again (same id): baseline, never news. Its sibling is still known.
+        await rig.upsert(Self.session("a", status: .waiting))
+        await rig.upsert(Self.session("b", status: .waiting))
+        #expect(await items(collected, count: 1).map(\.sessionID.local) == ["b"])
+        await rig.notifier.stop()
+    }
+
     @Test func concurrentSubscribersGetOneEventWithTheSameID() async {
         let rig = await Rig([Self.session("a", status: .running)])
         let one = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))

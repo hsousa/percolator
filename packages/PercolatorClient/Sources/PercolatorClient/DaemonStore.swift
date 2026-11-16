@@ -614,6 +614,7 @@ public final class DaemonStore {
         case .sidebar(let layout): applySidebarEvent(layout)
         case .accountsDefault(let value): defaultAccountIDs[value.provider ?? .claude] = value.accountID
         case .sessionUpserted(let session): setSession(session)
+        case .sessionRemoved(let removed): applySessions([removed.sessionID: Session?.none])
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models
         case .slashCommandsUpdated(let provider, let names, let details):

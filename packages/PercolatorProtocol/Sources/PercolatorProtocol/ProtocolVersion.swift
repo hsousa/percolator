@@ -104,6 +104,7 @@
 ///     is uncommitted changes only) (#656)
 /// 99: `slots.follow`/`slots.unfollow` (`SlotFollowParams`) -> `slotTimeline` (`SlotTimelineSnapshot`) + `slots.timeline`
 ///     envelopes (`SlotTimelineDelta`); `slots.timelines` -> `slotTimelines` (`[SlotTimelineSummary]`) (#706, ADR 0013)
+/// 100: event `session.removed` (`SessionRemoved`): a session inserted as `.creating` whose workspace couldn't be made (#667)
 public enum ProtocolVersion {
-    public static let current = 99
+    public static let current = 100
 }

@@ -964,6 +964,20 @@ public actor SessionManager {
             if case let .worktree(path, _, _, _) = session.workspace {
                 worktreeExists = FileManager.default.fileExists(atPath: path)
             }
+            // A create the previous daemon died in (#667): it never was a session, and its checkout may be partial. No
+            // one worked in it (create held its guard), so the worktree goes, and a branch git made for it: once the
+            // folder exists, `git worktree add -b` got past making the branch, so it is Percolator's. With no folder the
+            // branch is left alone: it may be the person's (a typed name git never got to refuse).
+            if session.status == .creating, case let .worktree(path, branch, baseRef, true) = session.workspace {
+                if worktreeExists == true, let project = await store.project(session.projectID) {
+                    await removeOrphanedWorktree(
+                        repository: URL(fileURLWithPath: project.path, isDirectory: true),
+                        path: URL(fileURLWithPath: path, isDirectory: true), branch: baseRef == nil ? nil : branch
+                    )
+                }
+                try await store.removeSession(session.id)
+                continue
+            }
             try await store.updateSession(session.id) { [worktreeExists] session in
                 // Re-check against the stored copy: it may have been archived since the snapshot.
                 guard session.status != .archived else { return }

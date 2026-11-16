@@ -241,6 +241,7 @@ import Testing
         case .sidebar: "sidebar"
         case .accountsDefault: "accounts.default"
         case .sessionUpserted: "session.upserted"
+        case .sessionRemoved: "session.removed"
         case .accountsUpdated: "accounts"
         case .usageUpdated: "usage"
         case .modelCatalogUpdated: "modelCatalog"
@@ -414,6 +415,7 @@ import Testing
         97: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         98: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         99: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        100: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -471,6 +473,7 @@ import Testing
         97: ["mac", "ios", "cli", "test", "tool"],
         98: ["mac", "ios", "cli", "test", "tool"],
         99: ["mac", "ios", "cli", "test", "tool"],
+        100: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -525,6 +528,7 @@ import Testing
         97: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         98: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         99: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        100: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -753,7 +757,7 @@ import Testing
     static func allEvents() -> [Event] {
         [
             .projectUpserted(project), .projectRemoved(ProjectRemoved(projectID: project.id)), .sidebar(SidebarLayout(entries: [.project(project.id)])), .accountsDefault(DefaultAccount(accountID: nil)),
-            .sessionUpserted(session), .accountsUpdated([]),
+            .sessionUpserted(session), .sessionRemoved(SessionRemoved(sessionID: session.id, projectID: project.id)), .accountsUpdated([]),
             .usageUpdated([:]), .modelCatalogUpdated(provider: .claude, models: []), .slashCommandsUpdated(provider: .claude, names: []),
             .providersUpdated([]),
             .accountLoginNeedsCode(AccountTarget(accountID: "a")), .accountLoginResult(AccountLoginResult(accountID: "a", ok: true)),
@@ -938,6 +942,7 @@ import Testing
         97: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         98: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         99: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        100: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1063,5 +1068,6 @@ extension WireSurfaceTests {
         97: [64, 96, 96],
         98: [64, 96, 96],
         99: [64, 96, 96],
+        100: [64, 96, 96],
     ]
 }

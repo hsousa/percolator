@@ -874,6 +874,10 @@ actor BrowserService {
                 case .projectRemoved(let removal):
                     await dropApprovals(ofRemoved: removal.projectID)
                     await reconcile()
+                case .sessionRemoved(let removal):
+                    // #667: a `.creating` session whose checkout failed; a tab opened meanwhile goes with it.
+                    await dropApprovals(ofArchived: removal.sessionID)
+                    await reconcile()
                 default: break
                 }
             }

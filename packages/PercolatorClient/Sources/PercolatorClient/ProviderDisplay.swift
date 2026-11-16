@@ -91,13 +91,4 @@ public enum ProviderDisplay {
         let ids = Set(providers.map { ProviderID($0) })
         return ids.isEmpty ? .claude : (ids.count == 1 ? ids.first : nil)
     }
-
-    /// The provider of the agent `id` among `sessions` (an agent without a stored provider is Claude's); nil when no
-    /// session holds the agent.
-    public static func provider(ofAgent id: AgentID, in sessions: some Sequence<Session>) -> ProviderID? {
-        for session in sessions {
-            if let agent = session.agents.first(where: { $0.id == id }) { return agent.resolvedProvider }
-        }
-        return nil
-    }
 }

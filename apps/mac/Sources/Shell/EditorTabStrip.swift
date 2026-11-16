@@ -11,29 +11,37 @@ import SwiftUI
 /// drag session's phases begin and end `SceneModel.tabDrag`. A drop (own tab or another region's, through the reorder
 /// container or `dropDestination`, whichever SwiftUI picks) moves it here before the slot it landed on, once
 /// (`TabDropRouting` + `SceneModel.claimTabDrop`); another session's tab is ignored.
+///
+/// Draws from `WorkspaceFacts` only (#634): an upsert that changes no tab (a context-usage tick) doesn't re-run it.
+/// Clicks, closes, moves and drops act on the session as the store has it when they run.
 struct EditorTabStrip: View {
 
-    let session: Session
+    let facts: WorkspaceFacts
     let region: LayoutRegion
-    let surfaces: [Surface]
     let selected: Surface?
     let scene: SceneModel
     let host: HostScope
     /// The workspace's live frames: a drag over this strip reports the pointer in workspace coordinates.
     let frames: TabDropFrames
 
+    @Environment(\.bodyProbe) private var bodyProbe
     var body: some View {
-        let isHome = self.isHome
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = bodyProbe?.hit(.tabStrip(region))
+        let tabs = facts.tabs(in: region)
+        let surfaces = tabs.map(\.surface)
+        let bySurface = Dictionary(tabs.map { ($0.surface, $0) }, uniquingKeysWith: { first, _ in first })
         // The home's Home tab leads main and stays there: outside the reorderable tabs, with no close affordance.
-        let pinned = TabStripFrames.pinned(isHome: isHome, region: region, surfaces: surfaces)
+        let pinned = TabStripFrames.pinned(isHome: facts.isHome, region: region, surfaces: surfaces)
         // Tabs are keyed by `TabDragID` (session + surface id) in the reorder, drag and drop containers alike, so a
         // drop from another session's strip never names this session's same-kind tab.
-        let payloads = surfaces.map { TabDragPayload(session: session.id, surface: $0) }
+        let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Spacing.xs) {
-                if let pinned { tab(pinned, isHome: isHome) }
+                if let pinned { tabIfOpen(bySurface[pinned]) }
+                // Over the payloads themselves: the reorder container matches its items by `TabDragPayload` identity.
                 ForEach(payloads.filter { $0.surface != pinned }) { payload in
-                    tab(payload.surface, isHome: isHome)
+                    tabIfOpen(bySurface[payload.surface])
                 }
                 .reorderable()
             }
@@ -52,6 +60,7 @@ struct EditorTabStrip: View {
                 case .reorder:
                     drop(difference.sources, before: before)
                 case .redirect(let target):
+                    guard let session = current else { return scene.endTabDrag() }
                     TabDrop.drop(
                         difference.sources, on: target, before: slot(in: target), session: session, scene: scene, actions: actions
                     )
@@ -91,7 +100,7 @@ struct EditorTabStrip: View {
                 let point = CGPoint(x: origin.x + drop.location.x, y: origin.y + drop.location.y)
                 switch drop.phase {
                 case .entering, .active:
-                    scene.moveTabDrag(to: point, in: frames.geometry(for: session.effectiveLayout))
+                    scene.moveTabDrag(to: point, in: frames.geometry(for: current?.effectiveLayout ?? facts.layout))
                 case .exiting:
                     // Up into the toolbar or out of the window: nothing under the pointer any more. Onto the workspace
                     // below, its own destination reports the pointer from then on.
@@ -124,31 +133,38 @@ struct EditorTabStrip: View {
     private func slot(in target: TabDropTarget) -> TabDragID? {
         guard case .strip(let other) = target, let drag = scene.tabDrag, let pointer = drag.pointer,
               let strip = frames.strips[other] else { return nil }
-        let surfaces = session.effectiveLayout.surfaces(in: other)
-        let pinned = TabStripFrames.pinned(isHome: isHome, region: other, surfaces: surfaces)
+        let surfaces = (current?.effectiveLayout ?? facts.layout).surfaces(in: other)
+        let pinned = TabStripFrames.pinned(isHome: facts.isHome, region: other, surfaces: surfaces)
         let slot = strip.insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface, pinned: pinned)
-        return slot.before.map { TabDragID(session: session.id, surface: $0.id) }
+        return slot.before.map { TabDragID(session: facts.sessionID, surface: $0.id) }
     }
 
     /// The slot a drop of `items` at `x` (workspace) lands in on this strip, by `TabStripFrames.insertionSlot`: `.some(nil)`
     /// is the end; nil when no dropped tab is this session's open surface.
     private func dropSlot(x: CGFloat, items: [TabDragPayload], surfaces: [Surface], pinned: Surface?) -> TabDragID?? {
-        guard let source = items.first(where: { $0.session == session.id })?.surface else { return nil }
+        guard let source = items.first(where: { $0.session == facts.sessionID })?.surface else { return nil }
         let slot = stripFrames.insertionSlot(pointerX: x, surfaces: surfaces, source: source, pinned: pinned)
-        return .some(slot.before.map { TabDragID(session: session.id, surface: $0.id) })
+        return .some(slot.before.map { TabDragID(session: facts.sessionID, surface: $0.id) })
     }
 
     /// Moves dropped tabs here (reordered when already here), before `before` (the drop's slot; nil: at the end).
     private func drop(_ items: [TabDragID], before: TabDragID?) {
+        guard let session = current else { return scene.endTabDrag() }
         TabDrop.drop(items, on: .strip(region), before: before, session: session, scene: scene, actions: actions)
     }
 
-    private func tab(_ surface: Surface, isHome: Bool) -> some View {
-        TabItem(
-            surface: surface, presentation: TabPresentation(surface: surface, session: session),
-            isSelected: surface == selected, isCloseable: session.canClose(surface, isHome: isHome),
-            moveTargets: TabMoveMenu.items(surface: surface, in: session.effectiveLayout, isHomeSession: isHome),
-            select: { scene.select(surface, in: session) },
+    /// `bySurface` and `payloads` come from the same surfaces: an entry is always found (optional for the lookup).
+    @ViewBuilder
+    private func tabIfOpen(_ entry: WorkspaceFacts.Tab?) -> some View {
+        if let entry { tab(entry) }
+    }
+
+    private func tab(_ entry: WorkspaceFacts.Tab) -> some View {
+        let surface = entry.surface
+        return TabItem(
+            surface: surface, presentation: entry.presentation,
+            isSelected: surface == selected, isCloseable: entry.isCloseable, moveTargets: entry.moveTargets,
+            select: { if let session = current { scene.select(surface, in: session) } },
             close: { requestClose(surface) },
             move: { region in move(surface, to: region) }
         )
@@ -158,21 +174,21 @@ struct EditorTabStrip: View {
         }
     }
 
-    /// The session is its project's home.
-    private var isHome: Bool { SettingsModel.isHome(session, in: host.store.projects) }
+    /// The session as the store has it now (never read in `body`, which would follow every change to it).
+    private var current: Session? { host.store.session(facts.sessionID) }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
 
     /// Context menu's Move to <region>: the drop's path (one batch, opens a collapsed target, selects the tab there),
     /// at the end of the target, against the session as the store has it when chosen.
     private func move(_ surface: Surface, to region: LayoutRegion) {
-        Task { [actions, store = host.store, session] in
-            await actions.moveTab(surface, to: region, before: nil, in: store.session(session.id) ?? session)
-        }
+        guard let session = current else { return }
+        Task { [actions] in await actions.moveTab(surface, to: region, before: nil, in: session) }
     }
 
     /// Closes at once, or asks first (the window's alert) when closing would lose an agent's tab or end a hand-off.
     private func requestClose(_ surface: Surface) {
+        guard let session = current else { return }
         if let confirmation = TabCloseConfirmation(closing: surface, in: session, providerName: { [store = host.store] id in
             ProviderDisplay.name(for: store.providerInfo(for: id))
         }) {

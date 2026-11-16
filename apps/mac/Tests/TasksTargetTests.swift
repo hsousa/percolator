@@ -17,6 +17,10 @@ import Testing
         )
     }
 
+    static func tasksAgent(_ session: Session, _ selection: SurfaceSelection) -> AgentID? {
+        Session.tasksAgent(of: session.agents.map(\.id), selection: selection)
+    }
+
     @Test func aTabThatIsNotOpenIsOpenedInMain() {
         let surface = Surface.tasks(Self.first)
         #expect(TasksOpening.ops(for: surface, in: SessionLayout(main: [.agent(Self.first)])) == [.openTab(surface, in: .main, at: nil)])
@@ -39,11 +43,11 @@ import Testing
 
     @Test func theSelectedAgentTabWinsElseTheFirstAgent() {
         let session = Self.session(agents: [Self.first, Self.second])
-        #expect(session.tasksAgent(selection: SurfaceSelection(main: .agent(Self.second))) == Self.second)
-        #expect(session.tasksAgent(selection: SurfaceSelection(main: .diff)) == Self.first)
-        #expect(session.tasksAgent(selection: SurfaceSelection(main: .tasks(Self.second))) == Self.second)
+        #expect(Self.tasksAgent(session, SurfaceSelection(main: .agent(Self.second))) == Self.second)
+        #expect(Self.tasksAgent(session, SurfaceSelection(main: .diff)) == Self.first)
+        #expect(Self.tasksAgent(session, SurfaceSelection(main: .tasks(Self.second))) == Self.second)
         // A selection that names an agent the session doesn't have falls back to the first.
-        #expect(session.tasksAgent(selection: SurfaceSelection(main: .agent(AgentID(host: Self.host, local: "gone")))) == Self.first)
-        #expect(Self.session(agents: []).tasksAgent(selection: SurfaceSelection()) == nil)
+        #expect(Self.tasksAgent(session, SurfaceSelection(main: .agent(AgentID(host: Self.host, local: "gone")))) == Self.first)
+        #expect(Self.tasksAgent(Self.session(agents: []), SurfaceSelection()) == nil)
     }
 }

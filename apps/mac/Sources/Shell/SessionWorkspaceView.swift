@@ -4,9 +4,10 @@ import PercolatorUI
 import SwiftUI
 
 /// A session's workspace: tab strip and main surface on top, a resizable bottom panel, a native inspector, all driven
-/// by the daemon's layout.
+/// by the daemon's layout. Takes only what it shows (`WorkspaceFacts`, #634): an upsert that changes none of it (a
+/// context-usage tick) re-runs neither this body nor the strips; actions read the session from the store when they run.
 struct SessionWorkspaceView: View {
-    let session: Session
+    let facts: WorkspaceFacts
     let scene: SceneModel
     let host: HostScope
     @State private var dragFraction: Double?
@@ -14,6 +15,7 @@ struct SessionWorkspaceView: View {
     /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
     @State private var frames = TabDropFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.bodyProbe) private var bodyProbe
 
     /// Whether a dragged size still overrides the daemon's: until the daemon's value catches up with it.
     static func localFraction(drag: Double?, daemon: Double) -> Double? {
@@ -22,24 +24,20 @@ struct SessionWorkspaceView: View {
     }
 
     var body: some View {
-        let layout = session.effectiveLayout
-        let selection = scene.selection(in: session)
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = bodyProbe?.hit(.workspace)
+        let layout = facts.layout
+        let selection = scene.selection(in: facts.sessionID, layout: layout)
         GeometryReader { row in
             HStack(spacing: 0) {
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
-                        EditorTabStrip(
-                            session: session, region: .main, surfaces: layout.main, selected: selection.main,
-                            scene: scene, host: host, frames: frames
-                        )
+                        EditorTabStrip(facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames)
                         Divider()
-                        SurfaceBody(surface: selection.main, session: session, scene: scene, host: host)
+                        SurfaceBody(surface: selection.main, sessionID: facts.sessionID, scene: scene, host: host)
                         if !layout.bottomCollapsed {
                             divider(height: proxy.size.height)
-                            BottomPanel(
-                                session: session, surfaces: layout.bottom, selected: selection.bottom, scene: scene, host: host,
-                                frames: frames
-                            )
+                            BottomPanel(facts: facts, selected: selection.bottom, scene: scene, host: host, frames: frames)
                                 .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
                                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: {
                                     frames.bottom = $0
@@ -51,9 +49,7 @@ struct SessionWorkspaceView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.column = $0 }
                 if !layout.sideCollapsed {
                     sideDivider(width: row.size.width)
-                    SidePanel(
-                        session: session, surfaces: layout.side, selected: selection.side, scene: scene, host: host, frames: frames
-                    )
+                    SidePanel(facts: facts, selected: selection.side, scene: scene, host: host, frames: frames)
                         .frame(width: sideWidth(layout: layout, total: row.size.width))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.side = $0 }
                         .transition(.move(edge: .trailing))
@@ -75,9 +71,9 @@ struct SessionWorkspaceView: View {
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.sideCollapsed)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            TrustBanner(projectID: session.projectID, scene: scene, host: host)
+            TrustBanner(projectID: facts.projectID, scene: scene, host: host)
         }
-        .onChange(of: session.id) { // the view is reused across sessions: a drag is per session
+        .onChange(of: facts.sessionID) { // the view is reused across sessions: a drag is per session
             dragFraction = nil
             sideDragFraction = nil
             scene.endTabDrag() // a tab drag of the session left behind must not drop into this one
@@ -90,36 +86,36 @@ struct SessionWorkspaceView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace")
-        .navigationTitle(titles.title)
-        .navigationSubtitle(titles.subtitle)
+        .navigationTitle(facts.title)
+        .navigationSubtitle(facts.subtitle)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Add", systemImage: "plus") {
                     Button("New Terminal Tab", systemImage: "terminal") {
-                        Task { await actions.openTerminal(in: session) }
+                        withSession { await actions.openTerminal(in: $0) }
                     }
                     .accessibilityIdentifier("add-terminal")
                     Button("Diff", systemImage: "plusminus") {
-                        Task { await actions.openDiff(in: session) }
+                        withSession { await actions.openDiff(in: $0) }
                     }
                     .accessibilityIdentifier("add-diff")
                     Button("Files", systemImage: "folder") {
-                        Task { await actions.openFiles(in: session) }
+                        withSession { await actions.openFiles(in: $0) }
                     }
                     .accessibilityIdentifier("add-files")
                     Button("New Browser Tab", systemImage: "globe") {
-                        Task { await actions.openBrowser(in: session) }
+                        withSession { await actions.openBrowser(in: $0) }
                     }
                     .accessibilityIdentifier("add-browser")
                     Button("Simulator", systemImage: "iphone") {
-                        Task { await actions.openSimulator(in: session) }
+                        withSession { await actions.openSimulator(in: $0) }
                     }
                     .accessibilityIdentifier("add-simulator")
                     if tasksSupported {
                         Button(tasksTitle, systemImage: "list.bullet.rectangle") {
                             guard let agent = tasksAgent else { return }
-                            Task { await actions.openTasks(agent: agent, in: session) }
+                            withSession { await actions.openTasks(agent: agent, in: $0) }
                         }
                         .disabled(tasksAgent == nil)
                         .accessibilityIdentifier("add-tasks")
@@ -130,14 +126,14 @@ struct SessionWorkspaceView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Bottom Panel", systemImage: "rectangle.bottomhalf.inset.filled") {
-                    Task { await actions.setCollapsed(.bottom, !layout.bottomCollapsed, in: session) }
+                    withSession { await actions.setCollapsed(.bottom, !layout.bottomCollapsed, in: $0) }
                 }
                 .help("Show or hide the bottom panel (⌘J)")
                 .modifier(ToggleDropTarget(region: .bottom, isEnabled: layout.bottomCollapsed, drop: dropOnToggle, scene: scene))
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Inspector", systemImage: "sidebar.trailing") {
-                    Task { await actions.setCollapsed(.side, !layout.sideCollapsed, in: session) }
+                    withSession { await actions.setCollapsed(.side, !layout.sideCollapsed, in: $0) }
                 }
                 .help("Show or hide the inspector (⌥⌘S)")
                 .modifier(ToggleDropTarget(region: .side, isEnabled: layout.sideCollapsed, drop: dropOnToggle, scene: scene))
@@ -153,7 +149,7 @@ struct SessionWorkspaceView: View {
             .onDropSessionUpdated { drop in
                 switch drop.phase {
                 case .entering, .active:
-                    scene.moveTabDrag(to: drop.location, in: frames.geometry(for: session.effectiveLayout))
+                    scene.moveTabDrag(to: drop.location, in: frames.geometry(for: currentLayout))
                 case .exiting:
                     // Onto a strip (whose own destination reports the pointer next) or out of the workspace.
                     if TabDropFrames.leavesWorkspace(at: drop.location, row: frames.row) { scene.leaveWorkspaceTabDrag() }
@@ -167,7 +163,8 @@ struct SessionWorkspaceView: View {
     /// A tab dropped on the workspace outside any strip: the zone under the drop (a collapsed region's drop area, a
     /// region's body or empty state) decides where it goes, appended there; its own region's body does nothing.
     private func dropOnWorkspace(_ items: [TabDragPayload], at location: CGPoint) {
-        guard let target = TabDropZone.target(at: location, in: frames.geometry(for: session.effectiveLayout)) else {
+        guard let session = current,
+              let target = TabDropZone.target(at: location, in: frames.geometry(for: session.effectiveLayout)) else {
             scene.endTabDrag()
             return
         }
@@ -176,16 +173,31 @@ struct SessionWorkspaceView: View {
 
     /// A tab dropped on a collapsed region's toolbar toggle: appended there, the region opens in the same batch.
     private func dropOnToggle(_ items: [TabDragPayload], region: LayoutRegion) {
+        guard let session = current else { return scene.endTabDrag() }
         TabDrop.drop(items.map(\.id), on: .toggle(region), before: nil, session: session, scene: scene, actions: actions)
     }
 
-    private var tasksAgent: AgentID? { session.tasksAgent(selection: scene.selection(in: session)) }
+    /// The session as the store has it now: what an action, a drop or a drag report acts on (never read in `body`,
+    /// which would follow every change to the session).
+    private var current: Session? { host.store.session(facts.sessionID) }
+
+    /// The layout a drag report measures against: the store's, else the one shown.
+    private var currentLayout: SessionLayout { current?.effectiveLayout ?? facts.layout }
+
+    /// Runs `action` on the session as it is when invoked; nothing once it is gone.
+    private func withSession(_ action: @escaping @MainActor (Session) async -> Void) {
+        guard let session = current else { return }
+        Task { await action(session) }
+    }
+
+    private var tasksAgent: AgentID? {
+        facts.tasksAgent(selection: scene.selection(in: facts.sessionID, layout: facts.layout))
+    }
 
     /// The Tasks entry is offered only when the tasks agent's provider has background tasks (no agent: as before, a
     /// disabled entry).
     private var tasksSupported: Bool {
-        guard let agent = tasksAgent,
-              let provider = ProviderDisplay.provider(ofAgent: agent, in: [session]) else { return true }
+        guard let agent = tasksAgent, let provider = host.store.provider(ofAgent: agent) else { return true }
         return TasksGating.isEnabled(provider: host.store.providerInfo(for: provider))
     }
 
@@ -195,15 +207,6 @@ struct SessionWorkspaceView: View {
     }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
-
-    /// The window's title and subtitle: the home reads `<project> – Home`, another session `<session> – <project>`.
-    private var titles: (title: String, subtitle: String) {
-        guard let project = host.store.projects.first(where: { $0.id == session.projectID }) else {
-            return (session.name, "")
-        }
-        let model = SettingsModel(session: session, project: project)
-        return (model.title, model.subtitle)
-    }
 
     private func bottomHeight(layout: SessionLayout, total: CGFloat) -> CGFloat {
         let daemon = layout.bottomFraction
@@ -226,6 +229,7 @@ struct SessionWorkspaceView: View {
                             .onEnded { value in
                                 let fraction = fraction(forDragY: value.location.y, height: height)
                                 dragFraction = fraction
+                                guard let session = current else { return }
                                 Task { [id = session.id] in
                                     let updated = await actions.setFraction(.bottom, fraction, in: session)
                                     guard id == scene.selectedSessionID else { return } // switched away meanwhile
@@ -263,6 +267,7 @@ struct SessionWorkspaceView: View {
                             .onEnded { value in
                                 let fraction = SidePanelWidth.fraction(forDragX: value.location.x, total: width)
                                 sideDragFraction = fraction
+                                guard let session = current else { return }
                                 Task { [id = session.id] in
                                     let updated = await actions.setFraction(.side, fraction, in: session)
                                     guard id == scene.selectedSessionID else { return }

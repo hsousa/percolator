@@ -130,21 +130,4 @@ import Testing
         #expect(ProviderDisplay.sole(of: ["codex"]) == Self.codex)
         #expect(ProviderDisplay.sole(of: ["claude", "codex"]) == nil)
     }
-
-    @Test func agentProvider() {
-        let host = HostID(rawValue: "h")
-        let created = Date(timeIntervalSince1970: 0)
-        func session(_ local: String, agents: [Agent]) -> Session {
-            Session(
-                id: SessionID(host: host, local: local), projectID: ProjectID(host: host, local: "p"), name: "n", workspace: .root,
-                status: .idle, agents: agents, terminals: [], createdAt: created, lastActivityAt: created)
-        }
-        let plain = Agent(id: AgentID(host: host, local: "a"), conversationID: nil, previousConversationIDs: [], mode: .rendered)
-        var other = Agent(id: AgentID(host: host, local: "b"), conversationID: nil, previousConversationIDs: [], mode: .rendered)
-        other.provider = Self.codex
-        let sessions = [session("s1", agents: [plain]), session("s2", agents: [other])]
-        #expect(ProviderDisplay.provider(ofAgent: plain.id, in: sessions) == .claude)
-        #expect(ProviderDisplay.provider(ofAgent: other.id, in: sessions) == Self.codex)
-        #expect(ProviderDisplay.provider(ofAgent: AgentID(host: host, local: "gone"), in: sessions) == nil)
-    }
 }

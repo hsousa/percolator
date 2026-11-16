@@ -1198,21 +1198,21 @@ import Testing
         #expect(model.startErrors.isEmpty)
     }
 
-    @Test func theAgentTabsSlotShowsTheStartErrorAndItsSendClearsIt() {
+    /// The agent surface's start error and its send hook (`AgentSurfaceHost` `onSent` = `clearStartError`).
+    @Test func theAgentTabShowsTheStartErrorAndItsSendClearsIt() {
         let model = SceneModel()
         let error = ProtocolError(code: .accountUnavailable, message: "")
         let (created, agent) = Self.created(promptError: error)
         let other = AgentID(host: Self.host, local: "other")
-        #expect(model.startErrorSlot(for: agent).message == nil)
+        #expect(model.startError(for: agent) == nil)
         model.didCreate(created, prompt: "Fix it")
         model.startErrors[other] = "kept"
-        let slot = model.startErrorSlot(for: agent)
-        #expect(slot.message == ErrorMessage.text(for: error))
-        slot.onSent()
+        #expect(model.startError(for: agent) == ErrorMessage.text(for: error))
+        model.clearStartError(agent)
         #expect(model.startErrors[agent] == nil)
-        #expect(model.startErrorSlot(for: agent).message == nil)
+        #expect(model.startError(for: agent) == nil)
         #expect(model.startErrors[other] == "kept")
-        slot.onSent()  // a later send is harmless
+        model.clearStartError(agent)  // a later send is harmless
         #expect(model.startErrors == [other: "kept"])
     }
 }

@@ -83,7 +83,12 @@ final class SceneModel {
     /// `session`'s tab selection per region, resolved against its layout (`ClientSceneState.selection(in:)`); reads
     /// that session's cell only.
     func selection(in session: Session) -> SurfaceSelection {
-        (tabSelections[session.id.description] ?? SurfaceSelection()).resolved(in: session.effectiveLayout)
+        selection(in: session.id, layout: session.effectiveLayout)
+    }
+
+    /// `selection(in:)` from the session's id and layout (the workspace holds no `Session`, #634).
+    func selection(in session: SessionID, layout: SessionLayout) -> SurfaceSelection {
+        (tabSelections[session.description] ?? SurfaceSelection()).resolved(in: layout)
     }
 
     /// The agent's unsent composer text (`ClientSceneState.draft(for:)`); reads that agent's cell only.
@@ -583,15 +588,8 @@ final class SceneModel {
         startErrors[agent] = nil
     }
 
-    /// What the agent tab hands its surface: the agent's start error, and the composer's send hook that clears it.
-    struct StartErrorSlot {
-        let message: String?
-        let onSent: () -> Void
-    }
-
-    func startErrorSlot(for agent: AgentID) -> StartErrorSlot {
-        StartErrorSlot(message: startErrors[agent]) { [weak self] in self?.clearStartError(agent) }
-    }
+    /// The agent's New Session start error, shown above its composer until the next send (`clearStartError`).
+    func startError(for agent: AgentID) -> String? { startErrors[agent] }
 
     /// Drops the start errors of agents no live (unarchived) session in `sessions` has; nothing else changes.
     func pruneStartErrors(keeping sessions: [Session]) {

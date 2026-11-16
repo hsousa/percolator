@@ -6,8 +6,7 @@ import SwiftUI
 /// native `.inspector`, whose column width is the window's (one width across every session, capped) and whose
 /// material differs from the other regions.
 struct SidePanel: View {
-    let session: Session
-    let surfaces: [Surface]
+    let facts: WorkspaceFacts
     let selected: Surface?
     let scene: SceneModel
     let host: HostScope
@@ -15,24 +14,23 @@ struct SidePanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            EditorTabStrip(
-                session: session, region: .side, surfaces: surfaces, selected: selected, scene: scene, host: host, frames: frames
-            )
+            EditorTabStrip(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
             Divider()
-            if surfaces.isEmpty {
+            if facts.layout.side.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing Here Yet", systemImage: "sidebar.trailing")
                 } description: {
                     Text("Open a browser to preview a dev server or a mock next to the conversation.")
                 } actions: {
                     Button("New Browser Tab") {
+                        guard let session = host.store.session(facts.sessionID) else { return }
                         Task { await WorkspaceActions(store: host.store, scene: scene).openBrowser(region: .side, in: session) }
                     }
                     .accessibilityIdentifier("inspector-open-browser")
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                SurfaceBody(surface: selected, session: session, scene: scene, host: host)
+                SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
             }
         }
         .background(.background)

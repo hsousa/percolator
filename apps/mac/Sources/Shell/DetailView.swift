@@ -15,7 +15,9 @@ struct DetailView: View {
         if detail == .hostUnavailable {
             HostStateView(connection: host.connection)
         } else if let session, detail == .session {
-            SessionWorkspaceView(session: session, scene: scene, host: host)
+            // Follows the whole session (this body re-runs on every upsert of it); the workspace gets only what it
+            // shows, so an upsert that changes none of that skips it (#634).
+            SessionWorkspaceView(facts: WorkspaceFacts(session: session, projects: host.store.projects), scene: scene, host: host)
         } else if detail == .notFound {
             ContentUnavailableView(
                 "Session Not Found", systemImage: "questionmark.folder",

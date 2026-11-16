@@ -2,14 +2,15 @@ import PercolatorClient
 import PercolatorProtocol
 
 extension Session {
-    /// The agent the toolbar's Background Tasks item acts on: the agent of the main region's selected agent or tasks tab, else the first.
-    func tasksAgent(selection: SurfaceSelection) -> AgentID? {
+    /// The agent the toolbar's Background Tasks item acts on, from the session's agent ids in order: the agent of the
+    /// main region's selected agent or tasks tab, else the first.
+    static func tasksAgent(of agents: [AgentID], selection: SurfaceSelection) -> AgentID? {
         let selected: AgentID? = switch selection.main {
         case .agent(let id)?, .tasks(let id)?: id
         default: nil
         }
-        if let selected, agents.contains(where: { $0.id == selected }) { return selected }
-        return agents.first?.id
+        if let selected, agents.contains(selected) { return selected }
+        return agents.first
     }
 }
 

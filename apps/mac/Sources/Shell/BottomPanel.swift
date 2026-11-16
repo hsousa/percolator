@@ -3,8 +3,7 @@ import PercolatorUI
 import SwiftUI
 
 struct BottomPanel: View {
-    let session: Session
-    let surfaces: [Surface]
+    let facts: WorkspaceFacts
     let selected: Surface?
     let scene: SceneModel
     let host: HostScope
@@ -13,11 +12,10 @@ struct BottomPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                EditorTabStrip(
-                    session: session, region: .bottom, surfaces: surfaces, selected: selected,
-                    scene: scene, host: host, frames: frames
-                )
+                EditorTabStrip(facts: facts, region: .bottom, selected: selected, scene: scene, host: host, frames: frames)
                 Button("New Terminal", systemImage: "plus") {
+                    // The session as it is when clicked.
+                    guard let session = host.store.session(facts.sessionID) else { return }
                     Task { await WorkspaceActions(store: host.store, scene: scene).openTerminal(in: session) }
                 }
                 .labelStyle(.iconOnly)
@@ -25,7 +23,7 @@ struct BottomPanel: View {
                 .padding(.trailing, Spacing.m)
             }
             Divider()
-            SurfaceBody(surface: selected, session: session, scene: scene, host: host)
+            SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
         }
         .background(.background)
         .accessibilityElement(children: .contain)

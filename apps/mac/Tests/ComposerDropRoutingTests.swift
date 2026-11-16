@@ -106,11 +106,22 @@ import UniformTypeIdentifiers
     }
 
     /// The real workspace with an agent tab in its main region, in a window; returns once the composer is on screen.
-    static func workspace(scene: SceneModel) async throws -> (NSWindow, NSView, NSRect) {
-        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+    /// The session comes from a connected host's store (the workspace's surfaces read it there, #634); the caller stops
+    /// the hosts.
+    static func workspace(scene: SceneModel) async throws -> (NSWindow, NSView, NSRect, AppModel) {
         let session = BrowserSceneTests.session(layout: SessionLayout(main: [.agent(BrowserSceneTests.agent)]))
+        let link = WorkspaceBodyRunTests.Link(session: session)
+        let model = AppModel(
+            options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts(local: WorkspaceBodyRunTests.Connector(link: link)))
+        model.hosts.startAll()
+        _ = await HostScopeFixtures.eventually { model.store.session(session.id) != nil }
+        guard let stored = model.store.session(session.id) else {
+            await model.hosts.stopAll()
+            throw CancellationError()
+        }
+        let facts = WorkspaceFacts(session: stored, projects: model.store.projects)
         let frame = NSRect(x: 0, y: 0, width: 900, height: 700)
-        let hosting = NSHostingView(rootView: SessionWorkspaceView(session: session, scene: scene, host: model.local).environment(model))
+        let hosting = NSHostingView(rootView: SessionWorkspaceView(facts: facts, scene: scene, host: model.local).environment(model))
         hosting.frame = frame
         let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -123,9 +134,26 @@ import UniformTypeIdentifiers
         }
         guard let composer else {
             close(window)
+            await model.hosts.stopAll()
             throw CancellationError()
         }
-        return (window, composer, composer.convert(composer.bounds, to: nil))
+        return (window, composer, composer.convert(composer.bounds, to: nil), model)
+    }
+
+    /// Runs `body` over `workspace(scene:)`; the window closes and the hosts stop however `body` ends.
+    static func withWorkspace(
+        scene: SceneModel, _ body: @MainActor (NSWindow, NSView, NSRect) async throws -> Void
+    ) async throws {
+        let (window, composer, rect, model) = try await workspace(scene: scene)
+        do {
+            try await body(window, composer, rect)
+        } catch {
+            close(window)
+            await model.hosts.stopAll()
+            throw error
+        }
+        close(window)
+        await model.hosts.stopAll()
     }
 
     static func close(_ window: NSWindow) {
@@ -136,50 +164,49 @@ import UniformTypeIdentifiers
     @Test(.enabled(if: ComposerDropRoutingTests.hasLookup, "AppKit has no _findDragTargetFrom:"))
     func fileDragsOverTheComposerGoToItsDropTargetAndTabDragsToTheWorkspace() async throws {
         let scene = Self.scene()
-        let (window, composer, rect) = try await Self.workspace(scene: scene)
-        defer { Self.close(window) }
+        try await Self.withWorkspace(scene: scene) { window, composer, rect async throws in
+            let files = routingTestBoard()
+            defer { files.releaseGlobally() }
+            files.writeObjects([URL(fileURLWithPath: "/tmp/a.txt") as NSURL])
+            for fraction in [0.05, 0.3, 0.6, 0.95] {
+                let point = NSPoint(x: rect.minX + rect.width * fraction, y: rect.midY)
+                let target = Self.dragTarget(in: window, at: point, pasteboard: files)
+                #expect(target === composer, "a file drag at \(fraction) of the composer goes to \(target.map { String(describing: type(of: $0)) } ?? "nil")")
+            }
 
-        let files = routingTestBoard()
-        defer { files.releaseGlobally() }
-        files.writeObjects([URL(fileURLWithPath: "/tmp/a.txt") as NSURL])
-        for fraction in [0.05, 0.3, 0.6, 0.95] {
-            let point = NSPoint(x: rect.minX + rect.width * fraction, y: rect.midY)
-            let target = Self.dragTarget(in: window, at: point, pasteboard: files)
-            #expect(target === composer, "a file drag at \(fraction) of the composer goes to \(target.map { String(describing: type(of: $0)) } ?? "nil")")
+            // While a tab is dragged, a tab over the composer is the workspace's (moves the tab, #265), never the composer's.
+            scene.beginTabDrag(.diff, from: .main)
+            defer { scene.endTabDrag() }
+            let tab = routingTestBoard()
+            defer { tab.releaseGlobally() }
+            tab.setData(Data("{}".utf8), forType: Self.tabType)
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            #expect(try await Self.eventually { Self.dragTarget(in: window, at: center, pasteboard: tab) != nil })
+            #expect(!Self.isComposerDropView(Self.dragTarget(in: window, at: center, pasteboard: tab)))
         }
-
-        // While a tab is dragged, a tab over the composer is the workspace's (moves the tab, #265), never the composer's.
-        scene.beginTabDrag(.diff, from: .main)
-        defer { scene.endTabDrag() }
-        let tab = routingTestBoard()
-        defer { tab.releaseGlobally() }
-        tab.setData(Data("{}".utf8), forType: Self.tabType)
-        let center = NSPoint(x: rect.midX, y: rect.midY)
-        #expect(try await Self.eventually { Self.dragTarget(in: window, at: center, pasteboard: tab) != nil })
-        #expect(!Self.isComposerDropView(Self.dragTarget(in: window, at: center, pasteboard: tab)))
     }
 
     /// Whatever order SwiftUI gives its platform views, nothing wider than the composer under it takes a file or image
     /// drag; the workspace's tab destination exists only while a tab is dragged, and goes again when the drag ends.
     @Test func noWorkspaceWideDestinationUnderTheComposerTakesFilesOrImages() async throws {
         let scene = Self.scene()
-        let (window, _, rect) = try await Self.workspace(scene: scene)
-        defer { Self.close(window) }
-        func check(_ phase: String) {
-            for view in Self.wideDestinations(over: rect, in: window) {
-                #expect(!Self.accepts(view, .fileURL), "\(phase): \(type(of: view)) takes a file drag over the composer")
-                #expect(!Self.accepts(view, .png), "\(phase): \(type(of: view)) takes an image drag over the composer")
+        try await Self.withWorkspace(scene: scene) { window, _, rect async throws in
+            @MainActor func check(_ phase: String) {
+                for view in Self.wideDestinations(over: rect, in: window) {
+                    #expect(!Self.accepts(view, .fileURL), "\(phase): \(type(of: view)) takes a file drag over the composer")
+                    #expect(!Self.accepts(view, .png), "\(phase): \(type(of: view)) takes an image drag over the composer")
+                }
             }
-        }
-        check("idle")
+            check("idle")
 
-        scene.beginTabDrag(.diff, from: .main)
-        let surface = try #require(UTType(Self.tabType.rawValue))
-        #expect(
-            try await Self.eventually { Self.wideDestinations(over: rect, in: window).contains { Self.accepts($0, surface) } },
-            "a tab drag finds the workspace's destination over the composer")
-        scene.endTabDrag()
-        #expect(try await Self.eventually { !Self.wideDestinations(over: rect, in: window).contains { Self.accepts($0, surface) } })
-        check("after a tab drag")
+            scene.beginTabDrag(.diff, from: .main)
+            let surface = try #require(UTType(Self.tabType.rawValue))
+            #expect(
+                try await Self.eventually { Self.wideDestinations(over: rect, in: window).contains { Self.accepts($0, surface) } },
+                "a tab drag finds the workspace's destination over the composer")
+            scene.endTabDrag()
+            #expect(try await Self.eventually { !Self.wideDestinations(over: rect, in: window).contains { Self.accepts($0, surface) } })
+            check("after a tab drag")
+        }
     }
 }

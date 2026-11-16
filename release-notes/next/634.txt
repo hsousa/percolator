@@ -1,0 +1,1 @@
+IMPROVED mac: While an agent works, its context updates no longer redraw the workspace or its tab strips, and git or activity updates no longer redraw the agent's view. (#634)

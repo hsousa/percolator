@@ -7,6 +7,8 @@ import Foundation
 public struct SlotStore: Sendable {
     public let root: URL
     public let liveness: Liveness
+    /// Run-time predictions for admission order (#752), re-read only when the history changes.
+    let predictions = RunPredictionCache()
 
     public init(root: URL, liveness: Liveness = .flock) {
         self.root = root
@@ -97,7 +99,7 @@ public struct SlotStore: Sendable {
     /// this process's environment; an expired priority is reported as nil.
     public func snapshot() throws -> StoreSnapshot {
         let environment = ProcessInfo.processInfo.environment
-        var pools: [StoreSnapshot.Pool] = []
+        var scanned: [(name: String, live: [Ticket], priority: Priority?)] = []
         for name in try poolNames() {
             // Read-only: never creates `.lock`, and never sweeps without it (a sweep belongs under the lock: enqueue's
             // temp file is unlocked between its O_EXCL create and flock). No lock yet (enqueue hasn't made it, or the pool
@@ -110,12 +112,19 @@ public struct SlotStore: Sendable {
                 guard FileManager.default.fileExists(atPath: poolDir(name).path) else { continue }
                 (live, priority) = ([], nil)
             }
-            let now = Date()
+            scanned.append((name, live, priority))
+        }
+        // The history only when some pool's order depends on it (the daemon polls this; each run end changes the file).
+        let now = Date()
+        let needed = scanned.contains { Admission.needsPrediction($0.live.filter { $0.admittedAt == nil }, priority: $0.priority, now: now) }
+        let predicted = needed ? predictions.prediction(history) : .none
+        let pools = scanned.map { name, live, priority in
             let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
-            pools.append(StoreSnapshot.Pool(
+            return StoreSnapshot.Pool(
                 name: name, budget: budget(pool: name, environment: environment), running: Admission.holders(live),
-                waiting: Admission.order(live.filter { $0.admittedAt == nil }, priority: active, now: now), priority: active
-            ))
+                waiting: Admission.order(live.filter { $0.admittedAt == nil }, priority: active, now: now, predicted: predicted),
+                priority: active
+            )
         }
         // No `devices` here: probing device locks can delay an acquirer, and the daemon refreshes this often
         // (`xcslot status` adds `devices.snapshot()`).

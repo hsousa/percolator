@@ -45,14 +45,34 @@ public final class HeldTicket: Sendable {
         terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
         grace: TimeInterval = SlotStore.overdueGrace
     ) throws -> AdmissionResult {
+        // Predictions only when the line needs them (`Admission.needsPrediction`), read outside the lock: decoding the
+        // history must never hold it. At most two passes (the second always has them).
+        var predicted: RunPrediction?
+        while true {
+            if let result = try attempt(budget: budget, now: now, memory: memory, terminate: terminate, grace: grace, predicted: predicted) {
+                return result
+            }
+            predicted = store.predictions.prediction(store.history)
+        }
+    }
+
+    /// One `tryAdmit` pass under the lock; nil = the line needs predictions and `predicted` is nil (nothing changed).
+    private func attempt(
+        budget: Int, now: Date, memory: MemoryPressure, terminate: @escaping Terminate, grace: TimeInterval, predicted: RunPrediction?
+    ) throws -> AdmissionResult? {
         let pool = ticket.pool
         return try FileLock.withLock(at: store.lockPath(pool)) {
-            try state.withLock { state in
+            try state.withLock { state -> AdmissionResult? in
                 guard !state.released else { throw SlotError.released }
                 if state.ticket.admittedAt != nil { return .admitted }
                 let live = try store.scan(pool, reaping: .init(now: now, grace: grace, terminate: terminate)).live
                 let priority = store.readPriority(pool)
-                let result = Admission.decide(own: state.ticket, live: live, budget: budget, priority: priority, now: now, memory: memory)
+                let waiting = live.filter { $0.admittedAt == nil }
+                if predicted == nil, Admission.needsPrediction(waiting, priority: priority, now: now) { return nil }
+                let predicted = predicted ?? .none
+                let result = Admission.decide(
+                    own: state.ticket, live: live, budget: budget, priority: priority, now: now, memory: memory, predicted: predicted
+                )
                 guard result == .admitted else { return result }
                 var admitted = state.ticket
                 admitted.admittedAt = now

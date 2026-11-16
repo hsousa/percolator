@@ -280,6 +280,29 @@ import Testing
         _ = (custom, alpha, x2, vm)
     }
 
+    /// #752: `snapshot()` lists and `tryAdmit` admits the shortest predicted waiter first, from the run history.
+    @Test func historyOrdersWaitersShortestFirst() throws {
+        let now = Date()
+        for (seq, label, run) in [(UInt64(1), "long", 600.0), (2, "short", 20)] {
+            try store.history.append(RunRecord(
+                pool: "xcode", seq: seq, pid: 1, label: label, command: "c", project: "proj", worktree: "/r/main", weight: 1, budget: 1,
+                usedAtAdmission: 0, jobs: 1, cores: 1, enqueuedAt: now.addingTimeInterval(-run), admittedAt: now.addingTimeInterval(-run),
+                endedAt: now, exit: 0, cpuSeconds: nil, peakMemoryBytes: nil
+            ))
+        }
+        let long = try enqueue(label: "long"), short = try enqueue(label: "short")
+        // Enqueue marks its writer as ratio-ordering (on disk too); an older writer's ticket decodes without it.
+        #expect(long.ticket.ratioOrder == true)
+        let onDisk = try Data(contentsOf: root.ticketsDir().appending(path: "1-\(pid).json"))
+        #expect(try StoreCoding.decoder().decode(Ticket.self, from: onDisk).ratioOrder == true)
+        #expect(try StoreCoding.decoder().decode(Ticket.self, from: Data(#"{"seq":1,"pid":2,"pool":"xcode"}"#.utf8)).ratioOrder == nil)
+        #expect(try StoreCoding.decoder().decode(Ticket.self, from: Data(#"{"seq":1,"pid":2,"pool":"xcode","ratioOrder":3}"#.utf8))
+            .ratioOrder == nil)
+        #expect(try store.snapshot().pools.first?.waiting.map(\.label) == ["short", "long"])
+        #expect(try long.tryAdmit(budget: 1, now: Date()) == .waiting(position: 2, used: 0, budget: 1, holders: []))
+        #expect(try short.tryAdmit(budget: 1, now: Date()) == .admitted)
+    }
+
     @Test func snapshotNeverCreatesALock() throws {
         let poolDir = root.url.appending(path: "pools/xcode")
         try FileManager.default.createDirectory(at: poolDir.appending(path: "tickets"), withIntermediateDirectories: true)

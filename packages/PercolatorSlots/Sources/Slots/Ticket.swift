@@ -30,11 +30,14 @@ public struct Ticket: Codable, Sendable, Equatable {
     /// Whether the run's build folder held no build yet at enqueue (`BuildState`, #751); nil = unknown (an unparsed
     /// command, an older writer). Its own `WeightSuggestion.Key`.
     public var cold: Bool?
+    /// The writer orders the line by response ratio (#752): set by every enqueue since. nil = an older writer, which orders
+    /// by `seq`; `Admission.order` ranks such tickets after the ratio-ranked ones so the two never wait on each other.
+    public var ratioOrder: Bool?
 
     public init(
         formatVersion: Int = Ticket.currentFormatVersion, seq: UInt64, pid: Int32, pool: String, weight: Int,
         project: String, worktree: String, label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil,
-        maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil
+        maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil, ratioOrder: Bool? = true
     ) {
         self.formatVersion = formatVersion
         self.seq = seq
@@ -51,6 +54,7 @@ public struct Ticket: Codable, Sendable, Equatable {
         self.maxIdle = maxIdle.flatMap { $0 > 0 ? $0 : nil }
         self.lastActivityAt = lastActivityAt
         self.cold = cold
+        self.ratioOrder = ratioOrder
     }
 
     /// The label as `status` and wait lines show it: `<label> (cold)` for a cold run.
@@ -65,6 +69,7 @@ public struct Ticket: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt, maxRun, maxIdle, lastActivityAt, cold
+        case ratioOrder
     }
 
     public init(from decoder: any Decoder) throws {
@@ -84,6 +89,7 @@ public struct Ticket: Codable, Sendable, Equatable {
         maxIdle = ((try? c.decodeIfPresent(Int.self, forKey: .maxIdle)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
         lastActivityAt = (try? c.decodeIfPresent(Date.self, forKey: .lastActivityAt)) ?? nil
         cold = (try? c.decodeIfPresent(Bool.self, forKey: .cold)) ?? nil
+        ratioOrder = (try? c.decodeIfPresent(Bool.self, forKey: .ratioOrder)) ?? nil
     }
 
     /// Whether this ticket's worktree is `root` or inside it (path-component prefix: `/a/wt` contains `/a/wt/x`, not `/a/wt2`).

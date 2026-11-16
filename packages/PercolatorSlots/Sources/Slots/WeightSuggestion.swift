@@ -56,10 +56,7 @@ public enum WeightSuggestion {
     }
 
     private static func weight(_ samples: ArraySlice<Double>, cores: Int, budget: Int) -> Int? {
-        guard cores > 0, budget > 0, samples.count >= minSamples else { return nil }
-        let sorted = samples.sorted()
-        let middle = sorted.count / 2
-        let median = sorted.count.isMultiple(of: 2) ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
+        guard cores > 0, budget > 0, samples.count >= minSamples, let median = Median.of(samples) else { return nil }
         let shares = median / (Double(cores) / Double(budget))
         return min(budget, max(1, Int(shares.rounded(.toNearestOrAwayFromZero))))
     }

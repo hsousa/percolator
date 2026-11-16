@@ -232,6 +232,25 @@ run env "$test_sh" PercolatorUI --scratch-path /tmp/cov -Xswiftc -profile-genera
 logged "^xcslot run --weight auto:1 --label test PercolatorUI -- $lane --ios $root/packages/PercolatorUI --scratch-path /tmp/cov -Xswiftc -profile-generate\$" \
   && logged "$(ios_build PercolatorUI)"
 check "build flags without --filter/--skip keep the iOS build" $?
+# #753: `--build` = the build-only verify lane (`build:PercolatorUI`): sources and tests built, iOS too, nothing run.
+run env XCSLOT_JOBS=3 "$test_sh" PercolatorUI --build
+check "--build: exits 0" $((status == 0 ? 0 : 1))
+logged "^xcslot run --weight auto:1 --label build PercolatorUI -- $lane --ios --build-only $root/packages/PercolatorUI\$" \
+  && logged "^swift build --package-path $root/packages/PercolatorUI --build-tests -j 3\$" && ! logged '^swift test'
+check "--build: one ticket (auto:1, label 'build PercolatorUI') builds sources + tests, runs no tests" $?
+logged "^xcodebuild build -quiet -scheme PercolatorUI -destination generic/platform=iOS -skipPackagePluginValidation -jobs 3\$"
+check "--build: the iOS build still runs" $?
+run env "$test_sh" PercolatorCore --build
+logged "^xcslot run --weight auto:1 --label build PercolatorCore -- $lane --build-only $root/packages/PercolatorCore\$" && ! logged '^xcodebuild'
+check "--build of a macOS-only package: no iOS build" $?
+run env STUB_FAIL_PKG=PercolatorUI "$test_sh" PercolatorUI --build
+check "--build: a failing build exits 1" $((status == 1 ? 0 : 1))
+run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorUI "$test_sh" PercolatorUI --build
+check "--build: a failing iOS build exits 1" $((status == 1 ? 0 : 1))
+for args in "PercolatorUI --build --filter X" "PercolatorUI --build --skip=X" "--build" "PercolatorUI --build -Xswiftc -profile-generate"; do
+  run env "$test_sh" $args
+  [[ $status -eq 2 ]] && ! logged '^xcslot'; check "--build refuses '$args' (exit 2, nothing queued)" $?
+done
 
 run env STUB_HOST_RC=1 "$test_sh"
 check "failing browser host tests make the run exit 1" $((status == 1 ? 0 : 1))

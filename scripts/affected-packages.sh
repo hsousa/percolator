@@ -11,13 +11,17 @@
 #   scripts/affected-packages.sh --guards-filter     the guards lane's `swift test --filter` regex
 #
 # Output, one lane per line, in this order (nothing when nothing changed):
-#   all                  scripts/test.sh (every package + browser host; guards included). Replaces the next three kinds.
+#   all                  scripts/test.sh (every package + browser host; guards included). Replaces the next four kinds.
 #   <Package>            one package: PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI
 #                        ProjectFormatCheck
 #   guards               PercolatorProtocol filtered to `--guards-filter`: the repo-wide guard suites (they scan AGENTS.md
 #                        files, manifests and every package's tests, so any change can break them) and the Protocol suites
 #                        reading files outside the package (BrowserRemoteInputTests: helpers/browser-host)
-#   --host --mac --ios   scripts/test.sh lanes
+#   --host               scripts/test.sh lane
+#   build:PercolatorUI   `scripts/test.sh PercolatorUI --build`: sources + tests built (macOS, iOS), no tests run (#753)
+#   build:--ios          `scripts/build.sh --ios`: the iOS app built, no tests run. Each build lane is dropped when its
+#                        full lane (PercolatorUI, --ios) is printed.
+#   --mac --ios          scripts/test.sh lanes
 #   scripts/tests/<t>.sh a script test to run
 # Exit: 0, 2 usage error or a failing git call (never an empty "nothing affected").
 set -euo pipefail
@@ -31,7 +35,7 @@ while [[ $# -gt 0 ]]; do
     --range) range="$2"; mode=range; shift 2 ;;
     --) mode=paths; shift; break ;;
     --guards-filter) echo "$guards_filter"; exit 0 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "affected-packages: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -53,7 +57,7 @@ paths=$(changed "$@") || { echo "affected-packages: listing the changed paths fa
 
 # Flags per lane; packages in layering order.
 packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI ProjectFormatCheck)
-lane_all=0 lane_guards=0 lane_host=0 lane_mac=0 lane_ios=0
+lane_all=0 lane_guards=0 lane_host=0 lane_mac=0 lane_ios=0 build_ui=0 build_ios=0
 hit=" " script_tests=" "
 add() { local p; for p in "$@"; do [[ "$hit" == *" $p "* ]] || hit="$hit$p "; done; }
 add_tests_naming() { # the script tests that run scripts/<name> ("../<name>" or "scripts/<name>" in them); "" = all
@@ -71,6 +75,10 @@ while IFS= read -r path; do
   lane_guards=1
   case "$path" in
     # (`*` in a case pattern crosses `/`: package dirs come before the top-level packages/*.yml row.)
+    # Wire changes (#753): what imports Protocol is tested (Core, Client), what only compiles against it is built (UI and
+    # the apps; the Mac app by verify's build.sh). Manifest, lint configs: everything.
+    packages/PercolatorProtocol/Sources/*|packages/PercolatorProtocol/Tests/*)
+      add PercolatorProtocol PercolatorCore PercolatorClient; build_ui=1 build_ios=1 ;;
     packages/PercolatorProtocol/*|.swiftlint.yml) lane_all=1 lane_mac=1 lane_ios=1 ;;
     packages/PercolatorSlots/*) add PercolatorSlots PercolatorCore ;;
     packages/PercolatorCore/*) add PercolatorCore ;;
@@ -98,6 +106,8 @@ else
   for package in "${packages[@]}"; do [[ "$hit" == *" $package "* ]] && echo "$package"; done
   [[ $lane_guards -eq 1 ]] && echo guards
   [[ $lane_host -eq 1 ]] && echo --host
+  [[ $build_ui -eq 1 && "$hit" != *" PercolatorUI "* ]] && echo build:PercolatorUI
+  [[ $build_ios -eq 1 && $lane_ios -eq 0 ]] && echo build:--ios
 fi
 [[ $lane_mac -eq 1 ]] && echo --mac
 [[ $lane_ios -eq 1 ]] && echo --ios

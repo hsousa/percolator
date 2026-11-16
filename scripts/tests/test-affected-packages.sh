@@ -38,7 +38,25 @@ expect() { # expect <description> <expected lanes, space-separated> <paths...>
 }
 
 g=guards
-expect "Protocol -> all (every package + host), apps" "all --mac --ios" packages/PercolatorProtocol/Sources/P/W.swift
+b="build:PercolatorUI build:--ios"
+expect "Protocol sources -> Protocol + Core + Client, UI and iOS app built (#753)" \
+  "PercolatorProtocol PercolatorCore PercolatorClient $g $b" packages/PercolatorProtocol/Sources/P/W.swift
+expect "Protocol tests -> Protocol + Core + Client, UI and iOS app built" \
+  "PercolatorProtocol PercolatorCore PercolatorClient $g $b" packages/PercolatorProtocol/Tests/PTests/T.swift
+expect "Protocol manifest -> all (every package + host), apps" "all --mac --ios" packages/PercolatorProtocol/Package.swift
+expect "other Protocol package files -> all, apps" "all --mac --ios" packages/PercolatorProtocol/.swiftlint.yml
+expect "Protocol + Client: full UI and iOS lanes absorb the build lanes" \
+  "PercolatorProtocol PercolatorCore PercolatorClient PercolatorUI $g --mac --ios" \
+  packages/PercolatorProtocol/Sources/P/W.swift packages/PercolatorClient/Sources/C/C.swift
+expect "Protocol + UI: the UI lane absorbs its build lane" \
+  "PercolatorProtocol PercolatorCore PercolatorClient PercolatorUI $g --mac --ios" \
+  packages/PercolatorProtocol/Sources/P/W.swift packages/PercolatorUI/Sources/U/V.swift
+expect "Protocol + Mac app: --mac, UI and iOS app still built" \
+  "PercolatorProtocol PercolatorCore PercolatorClient $g $b --mac" packages/PercolatorProtocol/Sources/P/W.swift apps/mac/A.swift
+expect "Protocol + iOS app: --ios absorbs build:--ios" \
+  "PercolatorProtocol PercolatorCore PercolatorClient $g build:PercolatorUI --ios" \
+  packages/PercolatorProtocol/Sources/P/W.swift apps/ios/A.swift
+expect "all absorbs the build lanes" "all --mac --ios" packages/PercolatorProtocol/Sources/P/W.swift .swiftlint.yml
 expect "Slots -> Slots + Core" "PercolatorSlots PercolatorCore $g" packages/PercolatorSlots/Sources/Slots/S.swift
 expect "Core -> Core" "PercolatorCore $g" packages/PercolatorCore/Sources/PercolatorCore/C.swift
 expect "Core tests -> Core" "PercolatorCore $g" packages/PercolatorCore/Tests/PercolatorCoreTests/CTests.swift

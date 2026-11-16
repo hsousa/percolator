@@ -25,7 +25,7 @@ In a **worktree**, `main` is checked out elsewhere: never `git switch main`, nev
 ## 3. Verify
 
 `scripts/verified-tree.sh check` exit 0 (`/ptr:issue` recorded this exact tree green, any session; commits, squashes and release notes keep the match): say "verified tree <hash>, skipping". Otherwise verify the lanes `scripts/affected-packages.sh` prints (one plain call each), with plain runs, no coverage:
-- `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`. `--host`/`--mac`/`--ios` → `scripts/test.sh <lane>`. `scripts/tests/<t>.sh` → run it.
+- `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'`. `--host`/`--mac`/`--ios` → `scripts/test.sh <lane>`. `build:PercolatorUI` → `scripts/test.sh PercolatorUI --build`; `build:--ios` → `scripts/build.sh --ios`. `scripts/tests/<t>.sh` → run it.
 - Always `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings).
 
 A failing test: re-run just that suite once; a known flake (shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
@@ -50,7 +50,7 @@ Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's chan
 
 After the rebase, verify (step 3's lane commands) only what it can have broken:
 - **Conflicts:** the lanes of `scripts/affected-packages.sh -- <every conflicted file>`, plus the shared lanes below (main's other changes can still break the branch).
-- **Semantic conflicts (every rebase):** lanes of `scripts/affected-packages.sh --range <vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from above) that also appear in this branch's `scripts/affected-packages.sh` (`all` on either side = every lane of the other). Run the shared lanes (usually at least `guards`: two AGENTS.md additions can pass the budget only apart), then `scripts/build.sh`; none shared → `scripts/build.sh` only.
+- **Semantic conflicts (every rebase):** lanes of `scripts/affected-packages.sh --range <vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from above) that also appear in this branch's `scripts/affected-packages.sh` (`all` on either side = every lane of the other; `build:X` on one side and `X` or `build:X` on the other = shared, run `build:X`). Run the shared lanes (usually at least `guards`: two AGENTS.md additions can pass the budget only apart), then `scripts/build.sh`; none shared → `scripts/build.sh` only.
 
 ## 5. Integrate and push
 

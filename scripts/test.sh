@@ -10,6 +10,9 @@
 #
 # PercolatorProtocol, PercolatorClient and PercolatorUI also build for generic/platform=iOS after their tests, in the same
 # ticket (scripts/test-package.sh, ADR 0002); a failing iOS build fails the run.
+#   scripts/test.sh PercolatorUI --build         build only (#753; verify lane `build:PercolatorUI`): sources + tests
+#                                                (`swift build --build-tests`) and the iOS build, no tests run; label
+#                                                `build <pkg>`; takes no other args
 #   scripts/test.sh BrowserHost                  only the browser host's C++ tests (scripts/browser-host/test.sh);
 #                                                `--host` is the same. Queued like a package (auto:1).
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
@@ -319,6 +322,18 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
   host_tests=0
   shift
 fi
+# --build (#753): build only, one named package, nothing else.
+build_only=0
+for argument in "$@"; do
+  if [[ "$argument" == --build ]]; then
+    if [[ $host_tests -eq 1 || $# -ne 1 ]]; then
+      echo "test.sh: --build takes one package and no other args (scripts/test.sh <Package> --build)" >&2
+      exit 2
+    fi
+    build_only=1
+    set --
+  fi
+done
 # --enable-code-coverage makes SwiftPM run its own whole-binary JSON export, unbounded: PercolatorUI's passes 5 GB in
 # 3 s (#411). diff-coverage.sh instruments through -Xswiftc flags instead.
 for argument in "$@"; do
@@ -349,17 +364,19 @@ for package in "${packages[@]}"; do
   # One slot per package, so other jobs can interleave between packages.
   rc=0
   limit_for "$package"
-  ios=()
-  [[ $scoped -eq 0 && " ${ios_packages[*]} " == *" $package "* ]] && ios=(--ios)
+  lane_flags=()
+  [[ $scoped -eq 0 && " ${ios_packages[*]} " == *" $package "* ]] && lane_flags=(--ios)
+  [[ $build_only -eq 1 ]] && lane_flags+=(--build-only)
   # Weight from run history (#687, `xcslot history` sugg column), 1 until there are enough runs. A scoped run has its own
   # label: its cost is nothing like a whole run's.
   label="test $package"
   [[ $scoped -eq 1 ]] && label="test $package (scoped)"
+  [[ $build_only -eq 1 ]] && label="build $package"
   # One temp root per package run (tests' TempDir, fake executables): whatever the run leaves there, processes
   # included, is reaped once it ends however it ended (#462). Short: Unix socket paths under it stay < 104 bytes.
   test_root=$(mktemp -d /tmp/pt-XXXXXX)
   env PERCOLATOR_TEST_ROOT="$test_root" ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight auto:1 \
-    --label "$label" -- "$root/scripts/test-package.sh" ${ios[@]+"${ios[@]}"} "$dir" "$@" || rc=$?
+    --label "$label" -- "$root/scripts/test-package.sh" ${lane_flags[@]+"${lane_flags[@]}"} "$dir" "$@" || rc=$?
   "$root/scripts/reap-test-root.sh" "$test_root"
   test_root=""
   if [[ $rc -eq 75 ]]; then

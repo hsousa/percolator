@@ -1,0 +1,1 @@
+INTERNAL: Protocol source/test changes verify with Protocol, Core and Client runs plus build-only UI (test.sh <pkg> --build) and iOS app lanes instead of every package. (#753)

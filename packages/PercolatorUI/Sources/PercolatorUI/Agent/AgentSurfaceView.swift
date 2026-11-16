@@ -59,6 +59,9 @@ public struct AgentSurfaceView: View {
     @State private var composerInsertion: ComposerInsertion?
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
     @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
+    /// Marks `surface.body` of the session switch this surface was built for (#743).
+    @State private var switchMarker = SessionSwitchMarker()
+    @Environment(\.sessionSwitchProbe) private var switchProbe
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
@@ -275,6 +278,7 @@ public struct AgentSurfaceView: View {
     /// The body's session reads, counted as one `view.body` run (#638).
     private func bodyFacts() -> AgentSurfaceFacts {
         Perf.client.emitEvent(Perf.Name.viewBody, "agent.surface")
+        switchMarker.mark(.surfaceBody, on: switchProbe ?? .shared)
         return AgentSurfaceFacts(session: session)
     }
 

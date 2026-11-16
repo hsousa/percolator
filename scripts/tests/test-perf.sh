@@ -92,6 +92,8 @@ run -- --yes
 grep -q -- '^args --ui ' "$work/log"; check "perf: the UI lane" $?
 grep -q -- '-only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testRowSwitchLatencyMeasurement' "$work/log"
 check "perf: the row switch measurement" $?
+grep -q -- '-only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testLargeTranscriptRowSwitchLatencyMeasurement' "$work/log"
+check "perf: the large transcript row switch measurement" $?
 grep -q -- '-only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests/testScrollingOverTableHeavyAnswersHitchMeasurement' "$work/log"
 check "perf: the scroll hitch measurement" $?
 grep -q -- 'SWIFT_OPTIMIZATION_LEVEL=-O .*PERCOLATOR_PERF_BUILD=YES' "$work/log"; check "perf: an optimized build" $?

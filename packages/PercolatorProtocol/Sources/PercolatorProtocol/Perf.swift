@@ -28,6 +28,11 @@ public enum Perf {
         public static let sceneStatePersist: StaticString = "scene.persist"
         /// Sidebar click to the first frame drawn after the transcript shows the selected session.
         public static let sessionSwitch: StaticString = "session.switch"
+        /// From the sidebar click to a point inside the same switch (#743; `SessionSwitchProbe.Phase`): the first body of
+        /// the agent surface built for it, its transcript host made, the transcript's first update with rows.
+        public static let switchSurfaceBody: StaticString = "switch.surface.body"
+        public static let switchTranscriptMake: StaticString = "switch.transcript.make"
+        public static let switchTranscriptFill: StaticString = "switch.transcript.fill"
         /// One terminal output event handled on main (`TerminalSession`, #642). Message: bytes.
         public static let terminalDeliver: StaticString = "terminal.deliver"
         /// One parse batch on a renderer's feed worker, off main. Message: `replay`|`live` and bytes.

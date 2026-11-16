@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The perf numbers of #626 in one command: sidebar row-switch latency (RowSwitchPerfUITests, the app's
-# `session.switch` signpost) and transcript scroll hitches (TranscriptScrollPerfUITests, XCTHitchMetric), on this Mac's
-# screen, in an optimized build. Read docs/internals/perf.md first.
+# The perf numbers of #626 in one command: sidebar row-switch latency (RowSwitchPerfUITests, `session.switch` signpost;
+# one-turn and LargeTranscript conversations, #743) and transcript scroll hitches (TranscriptScrollPerfUITests,
+# XCTHitchMetric), on this Mac's screen, in an optimized build. Read docs/internals/perf.md first.
 #   scripts/perf.sh            idle
 #   scripts/perf.sh --load     under PerfLoad: one busy `yes` per core + a real build running in another session
 #   --yes                      skip the confirmation (the run takes over the screen ~15 min; Percolator Dev must be quit)
@@ -49,6 +49,7 @@ if [[ $load -eq 1 ]]; then export TEST_RUNNER_PERCOLATOR_PERF_LOAD=1; else unset
 rc=0
 PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 "$test_sh" --ui \
   -only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testRowSwitchLatencyMeasurement \
+  -only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testLargeTranscriptRowSwitchLatencyMeasurement \
   -only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests/testScrollingOverTableHeavyAnswersHitchMeasurement \
   -derivedDataPath "$runs/DerivedData" \
   -resultBundlePath "$out.xcresult" \

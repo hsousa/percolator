@@ -25,7 +25,9 @@ struct TranscriptTable: NSViewRepresentable {
 
     func makeCoordinator() -> TranscriptTableCoordinator { TranscriptTableCoordinator() }
 
-    func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
+    func makeNSView(context: Context) -> NSScrollView {
+        context.coordinator.makeScrollView(switchProbe: context.environment.sessionSwitchProbe)
+    }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
@@ -170,7 +172,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     // MARK: Setup
 
-    func makeScrollView() -> NSScrollView {
+    /// `switchProbe` (the environment's, set only by tests) replaces the one given at init, before anything was watched.
+    func makeScrollView(switchProbe: SessionSwitchProbe? = nil) -> NSScrollView {
+        if let switchProbe, switchProbe !== switchWatch.probe { switchWatch = SessionSwitchWatch(probe: switchProbe) }
+        switchWatch.mark(.transcriptMake)
         let tableView = TranscriptTableView()
         tableView.coordinator = self
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("transcript"))
@@ -238,6 +243,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptUpdate, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptUpdate, signpost) }
         counters.updates += 1
+        if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
         let promptID = input.rows.last { if case .prompt = $0 { true } else { false } }?.id
         var follow = false
         var jump = false

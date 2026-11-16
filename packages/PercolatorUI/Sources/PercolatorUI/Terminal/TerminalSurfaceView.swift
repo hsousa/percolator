@@ -60,7 +60,7 @@ public struct TerminalSurfaceView: View {
     }
 }
 
-private struct SwiftTermHost: NSViewRepresentable {
+struct SwiftTermHost: NSViewRepresentable {
     let session: TerminalSession
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
@@ -69,27 +69,46 @@ private struct SwiftTermHost: NSViewRepresentable {
     let fontSize: Double
     let linkHover: TerminalLinkHover
 
-    /// The session the view is bound to, so a different one (the same view reused for another terminal) rebinds it.
+    /// The session the view is bound to, so a different one (the same view reused for another terminal) rebinds it, and
+    /// the renderer this host shows.
     final class Coordinator {
         var session: TerminalSession
+        var renderer: SwiftTermRenderer?
         init(_ session: TerminalSession) { self.session = session }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(session) }
 
-    func makeNSView(context: Context) -> SwiftTermRenderer {
-        let view = SwiftTermRenderer(frame: .zero)
+    /// The session's parked renderer when it has one (a warm terminal shown again keeps its screen: no replay, #635),
+    /// else a new one. A parked renderer may still sit in its old host's container (SwiftUI tears that host down later):
+    /// it leaves it here, so that teardown only drops an empty container.
+    static func renderer(for session: TerminalSession) -> SwiftTermRenderer {
+        guard let parked = session.unpark() as? SwiftTermRenderer else { return SwiftTermRenderer(frame: .zero) }
+        parked.removeFromSuperview()
+        return parked
+    }
+
+    /// A container per host, never the renderer itself: the renderer outlives the host when parked, and a host's
+    /// teardown must not reach a renderer another host shows by then.
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView(frame: .zero)
+        let view = Self.renderer(for: session)
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        context.coordinator.renderer = view
         view.wantsFocus = wantsFocus
         view.onFocusGained = onFocusGained
         view.onOpenLink = onOpenLink
         view.apply(fontFamily: fontFamily, size: fontSize)
         linkHover.lookup = { [weak view] in view?.linkDestination(at: $0) }
         view.onScreenChange = { [linkHover] in linkHover.contentChanged() }
+        container.addSubview(view)
         connect(view, to: session)
-        return view
+        return container
     }
 
-    func updateNSView(_ view: SwiftTermRenderer, context: Context) {
+    func updateNSView(_ container: NSView, context: Context) {
+        guard let view = context.coordinator.renderer else { return }
         view.onFocusGained = onFocusGained
         view.onOpenLink = onOpenLink
         view.apply(fontFamily: fontFamily, size: fontSize)
@@ -102,14 +121,23 @@ private struct SwiftTermHost: NSViewRepresentable {
         session.resize(cols: size.cols, rows: size.rows)
     }
 
-    static func dismantleNSView(_ view: SwiftTermRenderer, coordinator: Coordinator) {
-        coordinator.session.unbind(view)
+    /// Parked, not dropped: a running session keeps the renderer for the next `makeNSView` (its `stop` drops it). Its
+    /// callbacks into this host's window go first (`makeNSView` sets them again), so a parked renderer keeps no window
+    /// alive. A renderer another host took already is left alone.
+    static func dismantleNSView(_ container: NSView, coordinator: Coordinator) {
+        guard let view = coordinator.renderer, view.superview === container else { return }
+        coordinator.renderer = nil
+        view.onFocusGained = nil
+        view.onOpenLink = nil
+        view.onScreenChange = nil
+        coordinator.session.park(view)
     }
 
-    /// Routes the view's keystrokes and size to `session` and binds it, which repaints the view from the session's replay.
+    /// Routes the view's keystrokes and size to `session` and binds it, which paints the view from the session's replay
+    /// (or, for its parked view, what it missed). Weak: a parked view is held by its session.
     private func connect(_ view: SwiftTermRenderer, to session: TerminalSession) {
-        view.onInput = { [session] data in session.send(data) }
-        view.onResize = { [session] cols, rows in session.resize(cols: cols, rows: rows) }
+        view.onInput = { [weak session] data in session?.send(data) }
+        view.onResize = { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) }
         session.bind(view)
     }
 }

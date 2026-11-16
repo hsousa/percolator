@@ -55,7 +55,8 @@ extension TerminalOutputSink {
 
 /// One terminal's output and input as a view model: attaches to the daemon's stream (scrollback replay, then live bytes),
 /// feeds every bound renderer, forwards keystrokes in order and the renderer's size, and resubscribes after an overflow or
-/// a lost connection (a fresh replay repaints from scratch). Share one per terminal (`TerminalSessionRegistry`): a
+/// a lost connection (a fresh replay repaints from scratch). A hidden view parks its renderer (`park`/`unpark`, #635): shown
+/// again it takes only what it missed. Share one per terminal (`TerminalSessionRegistry`): a
 /// connection holds one stream per terminal.
 @MainActor @Observable
 public final class TerminalSession: FollowingSession {
@@ -79,6 +80,8 @@ public final class TerminalSession: FollowingSession {
 
     /// Output kept for a renderer that isn't bound yet, bounded so an unwatched terminal can't grow without limit.
     public static let maxPendingBytes = 16 * 1024 * 1024
+    /// Output kept for a parked renderer (#635): the daemon's scrollback (2 MiB). Past it the replay costs less to parse.
+    public static let maxParkedDeltaBytes = 2 * 1024 * 1024
 
     public let terminalID: TerminalID
     public private(set) var phase: Phase = .connecting
@@ -88,6 +91,7 @@ public final class TerminalSession: FollowingSession {
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let pendingLimit: Int
+    @ObservationIgnored private let parkedDeltaLimit: Int
     @ObservationIgnored private var sinks: [SinkBox] = []
     /// Output since the last replay began that no renderer has taken yet, each chunk marked replay or live.
     @ObservationIgnored private var pending: [(data: Data, replay: Bool)] = []
@@ -95,6 +99,12 @@ public final class TerminalSession: FollowingSession {
     /// True while `pending` holds the whole stream since the last replay began (nothing fed, nothing dropped): a renderer
     /// binding then can paint from it. Otherwise it needs a fresh replay.
     @ObservationIgnored private(set) var pendingIsComplete = false
+    /// The renderer kept while no view shows the terminal (#635), handed back by `unpark()`. It keeps its screen, so
+    /// coming back it needs only what arrived meanwhile, not a replay.
+    @ObservationIgnored private var parked: (any TerminalOutputSink)?
+    /// The renderer `pending` continues: it holds everything since that renderer's last byte (nothing dropped, no replay
+    /// since), so that renderer binding again takes it without a reset. Weak: a freed renderer's address must not match.
+    @ObservationIgnored private weak var deltaOwner: (any TerminalOutputSink)?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var outgoingTask: Task<Void, Never>?
     @ObservationIgnored private let outgoingContinuation: AsyncStream<Outgoing>.Continuation
@@ -109,6 +119,7 @@ public final class TerminalSession: FollowingSession {
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         pendingLimit: Int = TerminalSession.maxPendingBytes,
+        parkedDeltaLimit: Int = TerminalSession.maxParkedDeltaBytes,
         topic: SessionTopic? = nil
     ) {
         hold = TopicHold(topic)
@@ -117,23 +128,33 @@ public final class TerminalSession: FollowingSession {
         self.backoff = backoff
         self.sleep = sleep
         self.pendingLimit = pendingLimit
+        self.parkedDeltaLimit = parkedDeltaLimit
         (outgoingStream, outgoingContinuation) = AsyncStream.makeStream(of: Outgoing.self)
     }
 
     // MARK: Renderers
 
-    /// Adds a renderer. While nothing of the current replay has been painted, it takes what was waiting for it; otherwise
-    /// (another renderer already follows, or one came and went, or the wait buffer overflowed) the session attaches again
-    /// and every renderer repaints from the fresh replay.
+    /// Adds a renderer. While nothing of the current replay has been painted, it takes what was waiting for it; a parked
+    /// renderer coming back takes only what it missed; otherwise (another renderer already follows, or one came and went
+    /// unparked, or the wait buffer overflowed) the session attaches again and every renderer repaints from the fresh replay.
     public func bind(_ sink: any TerminalOutputSink) {
+        let returning = deltaOwner === sink
+        // Another renderer taking the terminal: the parked one is never shown again.
+        parked = nil
         sinks.removeAll { $0.sink == nil || $0.sink === sink }
         sinks.append(SinkBox(sink: sink))
         switch phase {
         case .live, .ended:
-            if pendingIsComplete { flushPending(to: sink) } else { reattach(cause: "bind") }
+            if pendingIsComplete {
+                flushPending(to: sink, reset: true)
+            } else if returning {
+                catchUp(sink)
+            } else {
+                reattach(cause: "bind")
+            }
         case .connecting, .reconnecting, .unavailable:
-            // The next attach repaints every bound renderer; nothing to paint before it.
-            break
+            // The next attach (if any) repaints every bound renderer; a returning one paints what it missed meanwhile.
+            if returning { catchUp(sink) }
         }
     }
 
@@ -141,10 +162,38 @@ public final class TerminalSession: FollowingSession {
         sinks.removeAll { $0.sink == nil || $0.sink === sink }
     }
 
+    /// Unbinds a renderer whose view goes away while the session stays warm, and keeps it (with its screen) for `unpark()`:
+    /// meanwhile output waits in `pending` (bounded), so showing it again parses only that, never a replay (#635). Only the
+    /// last renderer of a running session parks; otherwise this is `unbind`.
+    public func park(_ sink: any TerminalOutputSink) {
+        unbind(sink)
+        guard task != nil, liveSinks.isEmpty else { return }
+        parked = sink
+        // A complete buffer (a replay no renderer took yet) paints any renderer, this one too.
+        guard !pendingIsComplete else { return }
+        clearPending(complete: false)
+        deltaOwner = sink
+    }
+
+    /// The parked renderer, handed back once to show it again; bind it to take what it missed.
+    public func unpark() -> (any TerminalOutputSink)? {
+        defer { parked = nil }
+        return parked
+    }
+
+    /// True while `pending` holds everything the parked (or just unparked) renderer missed (for tests).
+    var pendingContinuesParked: Bool { deltaOwner != nil }
+
     private var liveSinks: [any TerminalOutputSink] { sinks.compactMap(\.sink) }
 
-    private func flushPending(to sink: any TerminalOutputSink) {
-        sink.reset()
+    /// A parked renderer back: what it missed, then its size again (no attach re-sends it; another client may have resized).
+    private func catchUp(_ sink: any TerminalOutputSink) {
+        flushPending(to: sink, reset: false)
+        if let lastSize { outgoingContinuation.yield(.resize(cols: UInt16(lastSize.cols), rows: UInt16(lastSize.rows))) }
+    }
+
+    private func flushPending(to sink: any TerminalOutputSink, reset: Bool) {
+        if reset { sink.reset() }
         for chunk in pending {
             if chunk.replay { sink.feedReplay(chunk.data) } else { sink.feed(chunk.data) }
         }
@@ -155,6 +204,7 @@ public final class TerminalSession: FollowingSession {
         pending.removeAll()
         pendingBytes = 0
         pendingIsComplete = complete
+        deltaOwner = nil
     }
 
     /// A replay begins: renderers clear, and with none bound the wait buffer starts over.
@@ -172,13 +222,15 @@ public final class TerminalSession: FollowingSession {
             }
             return
         }
-        guard pendingIsComplete else {
-            // The buffer can't paint a renderer from scratch any more: the next bind reattaches instead.
+        guard pendingIsComplete || deltaOwner != nil else {
+            // The buffer can paint no renderer any more: the next bind reattaches instead.
             return
         }
-        pending.append((data, replay))
+        // Missed by a parked renderer = history once it is shown: painted, its queries never answered (a program that
+        // asked then is gone or done waiting; the answer would reach today's as typed input).
+        pending.append((data, replay || deltaOwner != nil))
         pendingBytes += data.count
-        if pendingBytes > pendingLimit { clearPending(complete: false) }
+        if pendingBytes > (deltaOwner == nil ? pendingLimit : min(pendingLimit, parkedDeltaLimit)) { clearPending(complete: false) }
     }
 
     // MARK: Lifecycle
@@ -216,6 +268,8 @@ public final class TerminalSession: FollowingSession {
         await running?.value
         task = nil
         outgoingTask = nil
+        parked = nil
+        clearPending(complete: false)
         guard running != nil else { return }
         if let source = provider() { try? await source.detach(terminal: terminalID) }
         await hold.leave()

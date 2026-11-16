@@ -18,6 +18,12 @@ Why: an event-count `AsyncStream` buffer (256) overflowed whenever main stalled;
 - One `.output` event = everything since the last read; replay/live split by `replayLeft` as before.
 - After each output event the loop awaits `waitForRoom()` on every bound sink (default: returns at once). A renderer behind on parsing holds the loop, so the backlog waits merged and bounded in the client buffer, not in renderer memory.
 
+## Warm re-show (#635)
+
+- `SwiftTermHost.dismantleNSView` calls `TerminalSession.park(view)`, never `unbind`: the last renderer of a running session is kept (strong, `parked`) with its screen; `makeNSView` takes it back via `unpark()` (`SwiftTermHost.renderer(for:)`). Renderer callbacks hold the session weakly (no cycle); each host shows the renderer inside its own container NSView (SwiftUI tears an old host down after the new one is made: its teardown must not reach the moved renderer); dismantle parks only a renderer still in its container and clears the window-bound callbacks. `stop()` drops the parked view and the buffer. Cap pinned to Core's scrollback (`TerminalParkedDeltaLimitTests`).
+- While parked, `pending` collects what the view missed (`deltaOwner`, weak: a freed view's address must never match). Its rebind feeds that delta (as replay: queries in it go unanswered) with no reset and no attach, then re-sends `lastSize`; also in `.connecting`/`.reconnecting`/`.unavailable`. Any repaint meanwhile (overflow, reconnect, restart) makes `pending` a complete replay: the rebind resets and paints from it. Past `maxParkedDeltaBytes` (2 MiB = daemon scrollback: the replay then parses less) the delta is dropped and the rebind reattaches.
+- A different renderer binding drops the parked one (reattach as before). Parking with another renderer still bound = `unbind`.
+
 ## Renderer (`PercolatorUI/Terminal/TerminalFeedQueue.swift`, `SwiftTermRenderer`)
 
 - `feed`/`feedReplay`/`reset` enqueue on one serial `DispatchQueue` worker per renderer (`.userInteractive`). Order kept; bytes queued behind the running batch merge with the previous op of the same kind (replay or live; a reset separates).

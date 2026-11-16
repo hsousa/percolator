@@ -44,7 +44,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - File links (#477, `Agent/FileLinks/`): rules pure in `TranscriptFileLinks` (mirror daemon `TouchedPaths`: no `..`, `~` only `~/`, `:line` dropped; code span = extension, known list without `/`). Finished text with a `fileRow` + `\.transcriptFiles` is rewritten to `percolator-file:` links/images (never streaming); each such image = an `.image` block -> `InlineFileImage` at fixed `InlineImageMetrics.thumbnailHeight` (estimator uses it). `TranscriptFiles` = one per surface (`!==`, via `TranscriptTable.Input`); thumbnails `HostScope.transcriptThumbnails` keyed (session, row, path), failures uncached. Viewer = `ImageViewerSheet` from `TranscriptFiles.viewing` (`AgentSurfaceView` `.sheet`; Save… -> `TranscriptFiles.saved` quarantines, #536); ids `image-viewer(-copy|-save|-open-sidebar|-close|-name|-failed)`, `inline-image-<path>`, `inline-image-unavailable`, `tool-picture-<tool>-<n>`.
 
 ## Terminal (`Terminal/`)
-- Parse off main: `TerminalFeedQueue` (#642, `docs/internals/terminal-output.md`).
+- Parse off main (#642), views park (#635): `docs/internals/terminal-output.md`.
 - Never assign SwiftTerm `font` directly after `configure()`: its setter resizes -> soft reset (DECSTR) of a running TUI. Use `setFontKeepingTerminalState` (pinned by `TerminalFontApplyTests`; re-check on SwiftTerm bump). Font via `TerminalFontSetting`.
 - `NerdFontGlyphFallback.table` = exact cmap of bundled `Resources/Fonts/SymbolsNerdFontMono-Regular.ttf` (unmodified, license beside it); `tableMatchesTheBundledFontsCmapExactly`: replacing the font = regenerate the table. Deliberately unclaimed: U+2630, 2665, 26A1, 276C-2771.
 

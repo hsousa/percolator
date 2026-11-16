@@ -43,10 +43,14 @@ public protocol TerminalOutputSink: AnyObject {
     /// Scrollback the daemon replays: history, painted only. A renderer must not answer the queries in it: whatever asked
     /// is long gone, and the answer would land at today's program (a shell prompt) as typed input.
     func feedReplay(_ bytes: Data)
+    /// Returns once the renderer can take more: one that parses off main suspends here while its backlog is past its
+    /// bound, so the session stops reading and a backlog waits (merged, bounded) in the client's stream buffer (#642).
+    func waitForRoom() async
 }
 
 extension TerminalOutputSink {
     public func feedReplay(_ bytes: Data) { feed(bytes) }
+    public func waitForRoom() async {}
 }
 
 /// One terminal's output and input as a view model: attaches to the daemon's stream (scrollback replay, then live bytes),
@@ -126,7 +130,7 @@ public final class TerminalSession: FollowingSession {
         sinks.append(SinkBox(sink: sink))
         switch phase {
         case .live, .ended:
-            if pendingIsComplete { flushPending(to: sink) } else { reattach() }
+            if pendingIsComplete { flushPending(to: sink) } else { reattach(cause: "bind") }
         case .connecting, .reconnecting, .unavailable:
             // The next attach repaints every bound renderer; nothing to paint before it.
             break
@@ -219,7 +223,12 @@ public final class TerminalSession: FollowingSession {
 
     /// Attaches again from a fresh replay: after a restart (the old streams ended with the shell) or when a renderer joins.
     public func reattach() {
+        reattach(cause: "restart")
+    }
+
+    private func reattach(cause: String) {
         guard let running = task else { return }
+        Self.signpostReattach(cause)
         running.cancel()
         phase = .connecting
         failure = nil
@@ -273,10 +282,24 @@ public final class TerminalSession: FollowingSession {
                         received = true
                         switch event {
                         case .output(let data):
+                            // One event = everything that arrived since the last read (merged by the client, #642).
+                            let signpost = Perf.client.beginInterval(Perf.Name.terminalDeliver, id: Perf.client.makeSignpostID(), "\(data.count)")
                             let replayed = Int(min(UInt64(data.count), replayLeft))
                             replayLeft -= UInt64(replayed)
-                            if replayed > 0 { deliver(Data(data.prefix(replayed)), replay: true) }
-                            if replayed < data.count { deliver(Data(data.dropFirst(replayed)), replay: false) }
+                            // Slices only when an event straddles the replay's end (a merged event may be MiBs).
+                            if data.isEmpty {
+                                // Nothing to paint.
+                            } else if replayed == data.count {
+                                deliver(data, replay: true)
+                            } else if replayed == 0 {
+                                deliver(data, replay: false)
+                            } else {
+                                deliver(Data(data.prefix(replayed)), replay: true)
+                                deliver(Data(data.dropFirst(replayed)), replay: false)
+                            }
+                            Perf.client.endInterval(Perf.Name.terminalDeliver, signpost)
+                            // A renderer behind on parsing holds the loop: the backlog stays merged in the stream buffer.
+                            for sink in liveSinks { await sink.waitForRoom() }
                         case .ended(let kind):
                             switch kind {
                             case .exited, .closed:
@@ -284,6 +307,7 @@ public final class TerminalSession: FollowingSession {
                                 return
                             case .overflow, .inputDropped:
                                 // The daemon cut this stream off (or stopped taking input): a fresh attach recovers both.
+                                Self.signpostReattach(kind == .overflow ? "overflow" : "inputDropped")
                                 resubscribe = true
                                 break loop
                             }
@@ -294,7 +318,10 @@ public final class TerminalSession: FollowingSession {
                     // Ended without a notice. Still connected means the client dropped this stream (its reader fell
                     // behind, or the bytes had a gap): attach again at once. A stream that ended without delivering
                     // anything backs off, so a stream that keeps ending at once can't spin.
-                    if received, await source.isConnected(), !Task.isCancelled { continue }
+                    if received, await source.isConnected(), !Task.isCancelled {
+                        Self.signpostReattach("streamEnded")
+                        continue
+                    }
                 } catch is CancellationError {
                     return
                 } catch let error as ProtocolError where error.code == .notSubscribed {
@@ -312,6 +339,13 @@ public final class TerminalSession: FollowingSession {
             attempt += 1
             do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
         }
+    }
+}
+
+extension TerminalSession {
+    /// `terminal.reattach` (#642): the count per cause in a trace is the acceptance number for stream overflows.
+    fileprivate static func signpostReattach(_ cause: String) {
+        Perf.client.emitEvent(Perf.Name.terminalReattach, "\(cause, privacy: .public)")
     }
 }
 

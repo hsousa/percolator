@@ -1,0 +1,1 @@
+FIXED mac: A terminal printing at full speed (a build, a long log) no longer stalls the app or keeps repainting its scrollback. (#642)

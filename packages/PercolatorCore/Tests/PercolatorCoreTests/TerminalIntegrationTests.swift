@@ -168,9 +168,9 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         let (slow, _) = try await rig.connect()
         let session = try await rig.session(fast)
         let info = try await fast.openTerminal(session: session.id, cols: 80, rows: 24)
-        let (_, fastEvents) = try await fast.subscribe(terminal: info.id, capacity: 8192)
-        // One event of room and never read until the end: it falls behind as soon as output arrives.
-        let (_, slowEvents) = try await slow.subscribe(terminal: info.id, capacity: 1)
+        let (_, fastEvents) = try await fast.subscribe(terminal: info.id)
+        // One byte of room and never read until the end: it falls behind as soon as output arrives.
+        let (_, slowEvents) = try await slow.subscribe(terminal: info.id, byteCapacity: 1)
         var reader = StreamReader(fastEvents)
         #expect(await reader.until("READY"))
 

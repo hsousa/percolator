@@ -44,14 +44,26 @@ import SwiftUI
         #expect(renderer.isAccessibilityElement())
     }
 
-    @Test func fedBytesShowOnTheScreenAndResetClearsThemInOrder() {
+    /// The parse runs on the feed worker (#642): the screen shows the bytes once it has drained, reset in order with them.
+    @Test func fedBytesShowOnTheScreenAndResetClearsThemInOrder() async {
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         renderer.feed(Data("hello\r\nworld".utf8))
+        await renderer.drained()
         #expect(screen(renderer).prefix(2) == ["hello", "world"])
         renderer.reset()
         renderer.feed(Data("again".utf8))
+        await renderer.drained()
         #expect(screen(renderer).first == "again")
         #expect(!screen(renderer).contains("world"))
+    }
+
+    /// The session's loop waits on the renderer's room (#642): a small backlog never holds it.
+    @Test func aSmallBacklogLeavesRoom() async {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        renderer.feed(Data("short".utf8))
+        await renderer.waitForRoom()
+        await renderer.drained()
+        #expect(screen(renderer).first == "short")
     }
 
     @Test func keystrokesAndSizeChangesGoToTheSessionOnce() {
@@ -77,6 +89,7 @@ import SwiftUI
         let queries = Data("\u{1B}[c\u{1B}[>0q\u{1B}[?2026$p".utf8)
 
         renderer.feedReplay(queries)
+        await renderer.drained()
         try await Task.sleep(for: .milliseconds(100))
         #expect(input.isEmpty)
 
@@ -94,9 +107,40 @@ import SwiftUI
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         var input: [String] = []
         renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        await renderer.drained()
         try await Task.sleep(for: .milliseconds(100))
         #expect(input.isEmpty)
         #expect(screen(renderer).allSatisfy { $0.isEmpty })
+    }
+
+    /// The replay parse runs on the feed worker while main keeps making mouse and focus reports (#642 review): only what
+    /// the worker's parse sends is dropped while a replay parses; a report from main goes through.
+    @Test func whileAReplayParsesOnlyTheWorkersAnswersAreDropped() async {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        await renderer.drained()
+        var input: [String] = []
+        renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        renderer.replaying.value.withLock { $0 = true }
+        renderer.sendAsTerminal(Array("click".utf8))
+        await SendFromThread(renderer).send("answer")
+        renderer.replaying.value.withLock { $0 = false }
+        for _ in 0 ..< 50 where input.isEmpty { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
+        #expect(input == ["click"])
+    }
+
+    /// Calls the renderer's nonisolated terminal `send` from a plain thread, as the feed worker's parse does.
+    private struct SendFromThread: @unchecked Sendable {
+        let renderer: SwiftTermRenderer
+        init(_ renderer: SwiftTermRenderer) { self.renderer = renderer }
+
+        func send(_ text: String) async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                Thread.detachNewThread {
+                    renderer.sendAsTerminal(Array(text.utf8))
+                    continuation.resume()
+                }
+            }
+        }
     }
 
     /// A replay that turns mouse reporting on and asks for status, cursor and window-size reports sends nothing.
@@ -105,6 +149,7 @@ import SwiftUI
         var input: [String] = []
         renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
         renderer.feedReplay(Data("\u{1B}[?1003h\u{1B}[?1006h\u{1B}[5n\u{1B}[6n\u{1B}[14t\u{1B}[16t".utf8))
+        await renderer.drained()
         try await Task.sleep(for: .milliseconds(100))
         #expect(input.isEmpty)
     }
@@ -159,7 +204,7 @@ import SwiftUI
     /// The pointer over a link shows where it goes (#535): an OSC 8 link's target, not its text, in ASCII; a link found in
     /// plain text too; nothing over plain text or a link the terminal never opens. SwiftTerm makes no link of a raw
     /// non-ASCII OSC 8 target (the spec allows only printable ASCII): nothing shows, and nothing opens on a click either.
-    @Test func overAWebLinkTheDestinationShowsEncoded() {
+    @Test func overAWebLinkTheDestinationShowsEncoded() async {
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         renderer.feed(Data((
             "\u{1B}]8;;https://xn--pple-43d.com/%E2%80%AEx\u{1B}\\apple.com\u{1B}]8;;\u{1B}\\ plain\r\n"
@@ -167,6 +212,7 @@ import SwiftUI
                 + "\u{1B}]8;;file:///etc/passwd\u{1B}\\notes\u{1B}]8;;\u{1B}\\\r\n"
                 + "\u{1B}]8;;https://аpple.com/\u{202E}x\u{1B}\\raw\u{1B}]8;;\u{1B}\\"
         ).utf8))
+        await renderer.drained()
         #expect(renderer.linkDestination(at: point(col: 1, row: 3, in: renderer)) == nil)
         #expect(renderer.linkDestination(at: point(col: 2, row: 0, in: renderer)) == "https://xn--pple-43d.com/%E2%80%AEx")
         #expect(renderer.linkDestination(at: point(col: 12, row: 0, in: renderer)) == nil)
@@ -194,9 +240,10 @@ import SwiftUI
     /// A point past the last column (the strip a pane width leaves beyond whole cells) is no cell: it must not wrap onto
     /// the next row's link.
     @Test(arguments: [640.0, 643.0, 647.0])
-    func pastTheLastColumnIsNoLink(width: Double) {
+    func pastTheLastColumnIsNoLink(width: Double) async {
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: width, height: 400))
         renderer.feed(Data("plain\r\nhttps://example.com/next".utf8))
+        await renderer.drained()
         let row0 = point(col: 0, row: 0, in: renderer)
         #expect(renderer.linkDestination(at: CGPoint(x: width - 0.5, y: row0.y)) == nil)
         #expect(renderer.linkDestination(at: point(col: 3, row: 1, in: renderer)) == "https://example.com/next")

@@ -28,6 +28,13 @@ public enum Perf {
         public static let sceneStatePersist: StaticString = "scene.persist"
         /// Sidebar click to the first frame drawn after the transcript shows the selected session.
         public static let sessionSwitch: StaticString = "session.switch"
+        /// One terminal output event handled on main (`TerminalSession`, #642). Message: bytes.
+        public static let terminalDeliver: StaticString = "terminal.deliver"
+        /// One parse batch on a renderer's feed worker, off main. Message: `replay`|`live` and bytes.
+        public static let terminalParse: StaticString = "terminal.parse"
+        // Client events.
+        /// A terminal attaching again. Message: why (`overflow`, `inputDropped`, `streamEnded`, `bind`, `restart`).
+        public static let terminalReattach: StaticString = "terminal.reattach"
         // Transcript intervals.
         public static let transcriptRows: StaticString = "transcript.rows"
         public static let transcriptUpdate: StaticString = "transcript.update"

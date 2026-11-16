@@ -84,11 +84,12 @@ import Testing
     /// A live font change must not soft-reset (DECSTR) what runs in the terminal: application cursor keys (DECCKM, set
     /// by vim/htop/tmux) survive, so ↑ still sends `ESC O A`. (IRM can't probe it: SwiftTerm's soft reset leaves the
     /// buffers' insert flag set.)
-    @Test func aLiveFontChangeKeepsTerminalModes() {
+    @Test func aLiveFontChangeKeepsTerminalModes() async {
         let view = renderer()
         var input: [String] = []
         view.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
         view.feed(Data("vim\u{1B}[?1h".utf8))
+        await view.drained()
         #expect(screen(view).first == "vim") // parsed before the font changes
         view.sendKeyUp()
         view.apply(fontFamily: nil, size: 20)

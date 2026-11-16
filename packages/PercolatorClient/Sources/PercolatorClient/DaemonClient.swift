@@ -84,8 +84,7 @@ public actor DaemonClient {
             case notice(TerminalNoticeKind)
         }
         let terminal: TerminalID
-        let continuation: AsyncStream<TerminalEvent>.Continuation
-        let capacity: Int
+        let buffer: TerminalEventBuffer
         var watermark: UInt64?
         var held: [Held] = []
         var heldBytes = 0
@@ -129,8 +128,12 @@ public actor DaemonClient {
     /// Queued terminal input bytes before `sendInput` reports backpressure.
     public static let defaultInputByteCapacity = 8 * 1024 * 1024
 
+    /// Unread terminal output a consumer may fall behind by before its stream ends (#642): unread output merges into one
+    /// event, so only bytes count. Past it a fresh replay (<= 2 MiB) costs less than catching up.
+    public static let defaultTerminalByteCapacity = 8 * 1024 * 1024
+
     /// Frames received for a terminal subscribe whose response hasn't arrived yet, before the stream is ended.
-    /// Independent of the consumer's `capacity`: held output is coalesced into one event when it is released.
+    /// Independent of the consumer's `byteCapacity`: held output is coalesced into one event when it is released.
     public static let defaultHeldFrameCapacity = 4096
 
     /// Bytes held for a terminal subscribe whose response hasn't arrived yet, before the stream is ended.
@@ -507,28 +510,33 @@ public actor DaemonClient {
     }
 
     /// Registers a stream, asks the daemon to attach, and returns the subscription (size, replay range, info) plus the output stream.
-    /// The stream ends on `.ended`, `unsubscribe`, connection close or when the consumer falls more than `capacity` events behind
-    /// (resubscribe to resync). Subscribing again to the same terminal replaces the previous stream once the daemon accepts;
-    /// a failed second subscribe leaves the first untouched.
+    /// The stream ends on `.ended`, `unsubscribe`, connection close or when the consumer falls more than `byteCapacity` bytes
+    /// behind (resubscribe to resync). Output the consumer hasn't read yet merges into one event (#642), so a slow reader
+    /// catches up with one large chunk instead of losing the stream. Subscribing again to the same terminal replaces the
+    /// previous stream once the daemon accepts; a failed second subscribe leaves the first untouched.
     ///
     /// Subscribes and unsubscribes for one terminal go to the daemon one at a time, in call order, so the stream the client
     /// follows is always the one the daemon feeds. Output that arrives before the response is held (bounded by
-    /// `defaultHeldFrameCapacity` frames and `defaultHeldByteCapacity` bytes, not by `capacity`) and released as one event.
+    /// `defaultHeldFrameCapacity` frames and `defaultHeldByteCapacity` bytes, not by `byteCapacity`) and released as one event
+    /// past `byteCapacity` if need be.
     /// When the client ends a stream on its own (a gap in the bytes, or the consumer falling behind) it also unsubscribes,
     /// so the daemon stops forwarding to a stream nobody reads.
-    public func subscribe(terminal: TerminalID, capacity: Int = 256) async throws -> (subscription: TerminalSubscription, events: AsyncStream<TerminalEvent>) {
+    public func subscribe(
+        terminal: TerminalID, byteCapacity capacity: Int = DaemonClient.defaultTerminalByteCapacity
+    ) async throws -> (subscription: TerminalSubscription, events: AsyncStream<TerminalEvent>) {
         precondition(capacity > 0, "capacity must be positive")
         if closed { throw ClientError.connectionClosed }
         await acquireGate(terminal)
         defer { releaseGate(terminal) }
         if closed { throw ClientError.connectionClosed }
         try Task.checkCancellation()
-        let (stream, continuation) = AsyncStream.makeStream(of: TerminalEvent.self, bufferingPolicy: .bufferingOldest(capacity))
+        let buffer = TerminalEventBuffer(byteCapacity: capacity)
+        let stream = buffer.events
         var streamID = nextStreamID
         while terminalStreams[streamID] != nil { streamID = Self.nextTerminalStreamID(after: streamID) }  // wrapped onto a live id
         nextStreamID = Self.nextTerminalStreamID(after: streamID)
         // Registered before the request so no data frame sent right after the response can be missed.
-        terminalStreams[streamID] = TerminalStreamState(terminal: terminal, continuation: continuation, capacity: capacity)
+        terminalStreams[streamID] = TerminalStreamState(terminal: terminal, buffer: buffer)
         if currentTerminalStream[terminal] == nil { currentTerminalStream[terminal] = streamID }
         let response: Response
         do {
@@ -541,7 +549,7 @@ public actor DaemonClient {
         case .terminalStream(let subscription):
             guard var state = terminalStreams[streamID] else {
                 // Ended (or unsubscribed, or the client closed) while the response was in flight.
-                continuation.finish()
+                buffer.finish()
                 return (subscription, stream)
             }
             // The daemon now serves this stream; the one it replaced is done.
@@ -644,10 +652,10 @@ public actor DaemonClient {
 
     /// Ends `streamID`'s stream and forgets it (and the terminal's current pointer if it points here). With
     /// `unsubscribeDaemon`, also tells the daemon to stop forwarding: the client ended the stream, the daemon didn't.
-    private func finishTerminalStream(_ streamID: UInt32, unsubscribeDaemon: Bool = false) {
+    private func finishTerminalStream(_ streamID: UInt32, unsubscribeDaemon: Bool = false, discardingQueued: Bool = false) {
         guard let state = terminalStreams.removeValue(forKey: streamID) else { return }
         if currentTerminalStream[state.terminal] == streamID { currentTerminalStream[state.terminal] = nil }
-        state.continuation.finish()
+        state.buffer.finish(discardingQueued: discardingQueued)
         if unsubscribeDaemon { unsubscribeAfterLocalEnd(state.terminal) }
     }
 
@@ -705,12 +713,14 @@ public actor DaemonClient {
         }
     }
 
-    /// Yields output; returns false if the consumer fell behind and the stream ended.
+    /// Yields output (merged with what the consumer hasn't read yet); returns false if the consumer fell more than its
+    /// byte capacity behind (or stopped reading) and the stream ended, its backlog dropped: the resubscribe's replay
+    /// repaints. `bounded: false` = held output, bounded by the held caps instead.
     @discardableResult
-    private func yieldOutput(_ bytes: Data, to streamID: UInt32) -> Bool {
+    private func yieldOutput(_ bytes: Data, to streamID: UInt32, bounded: Bool = true) -> Bool {
         guard let state = terminalStreams[streamID] else { return false }
-        if case .dropped = state.continuation.yield(.output(bytes)) {
-            finishTerminalStream(streamID, unsubscribeDaemon: true)
+        if !state.buffer.push(.output(bytes), bounded: bounded) {
+            finishTerminalStream(streamID, unsubscribeDaemon: true, discardingQueued: true)
             return false
         }
         return true
@@ -732,14 +742,14 @@ public actor DaemonClient {
                     buffered.append(fresh)
                     watermark = next
                 case .broken:
-                    if !buffered.isEmpty { yieldOutput(buffered, to: streamID) }
+                    if !buffered.isEmpty { yieldOutput(buffered, to: streamID, bounded: false) }
                     finishTerminalStream(streamID, unsubscribeDaemon: true)
                     return
                 }
             case let .notice(kind):
                 if !buffered.isEmpty {
                     terminalStreams[streamID]?.watermark = watermark
-                    guard yieldOutput(buffered, to: streamID) else { return }
+                    guard yieldOutput(buffered, to: streamID, bounded: false) else { return }
                     buffered = Data()
                 }
                 deliverTerminalNotice(streamID, kind)
@@ -747,7 +757,7 @@ public actor DaemonClient {
         }
         guard terminalStreams[streamID] != nil else { return }
         terminalStreams[streamID]?.watermark = watermark
-        if !buffered.isEmpty { yieldOutput(buffered, to: streamID) }
+        if !buffered.isEmpty { yieldOutput(buffered, to: streamID, bounded: false) }
     }
 
     private func receiveNotice(_ notice: TerminalNotice) {
@@ -761,13 +771,10 @@ public actor DaemonClient {
 
     private func deliverTerminalNotice(_ streamID: UInt32, _ kind: TerminalNoticeKind) {
         guard let state = terminalStreams[streamID] else { return }
-        let result = state.continuation.yield(.ended(kind))
-        if kind != .inputDropped {
-            // The daemon ended this stream itself.
-            finishTerminalStream(streamID)
-        } else if case .dropped = result {
-            finishTerminalStream(streamID, unsubscribeDaemon: true)
-        }
+        // A notice costs no bytes: refused only by a finished buffer (a cancelled reader), then the next output ends it.
+        state.buffer.push(.ended(kind))
+        // The daemon ended this stream itself.
+        if kind != .inputDropped { finishTerminalStream(streamID) }
     }
 
     public func close() {
@@ -932,7 +939,7 @@ public actor DaemonClient {
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()
         for stream in terminals {
-            stream.continuation.finish()
+            stream.buffer.finish()
         }
         let streams = agentStreams.values
         agentStreams.removeAll()

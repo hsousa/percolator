@@ -25,8 +25,15 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     private var sizeFilter = TerminalSizeFilter()
     private var bellLimiter = TerminalBell()
     /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
-    /// SwiftTerm's nonisolated `send(source: Terminal, …)`, which the parse calls synchronously.
-    private let replaying = Mutex(false)
+    /// SwiftTerm's nonisolated `send(source: Terminal, …)`, which the parse calls synchronously (on the feed worker).
+    let replaying = ReplayFlag()
+    /// Parses off main (#642): bytes and resets in order on one worker, bursts merged. Lazy: it needs SwiftTerm's
+    /// `feedSender`, which exists only after `super.init`.
+    private lazy var feedQueue = makeFeedQueue()
+
+    final class ReplayFlag: Sendable {
+        let value = Mutex(false)
+    }
     /// SwiftTerm's `Terminal` behind this view, for link lookups (`linkDestination(at:)`): the view doesn't expose it, so
     /// `configure` primes it from the one callback that passes it (`send(source: Terminal, …)`, see `capture`).
     private let parser = Mutex(ParserRef())
@@ -43,6 +50,24 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         configure()
+    }
+
+    private func makeFeedQueue() -> TerminalFeedQueue {
+        let sender = feedSender
+        let replaying = replaying
+        return TerminalFeedQueue { op in
+            switch op {
+            case .reset:
+                // RIS, as `resetToInitialState()` sends it, through the same parser feed as the bytes around it.
+                sender.feed(text: "\u{1b}c")
+            case .bytes(let data, replay: false):
+                sender.feed(byteArray: ArraySlice(data))
+            case .bytes(let data, replay: true):
+                replaying.value.withLock { $0 = true }
+                defer { replaying.value.withLock { $0 = false } }
+                sender.feed(byteArray: ArraySlice(data))
+            }
+        }
     }
 
     private func configure() {
@@ -144,30 +169,46 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     // MARK: TerminalOutputSink
 
-    /// RIS through SwiftTerm's parser feed, so it lands in order with the bytes fed around it.
+    /// RIS through the feed worker, so it lands in order with the bytes fed around it.
     func reset() {
-        resetToInitialState()
+        feedQueue.enqueue(.reset)
     }
 
+    /// Queued for the feed worker: the parse runs off main.
     func feed(_ bytes: Data) {
-        feed(byteArray: ArraySlice(bytes))
+        feedQueue.enqueue(.bytes(bytes, replay: false))
     }
 
     /// Paints history without answering it. The scrollback holds every query a program ever sent (DA1, DECRQM, XTVERSION,
     /// window size, kitty graphics): answered again on each replay, the answers would reach whatever runs now (a shell
-    /// prompt) as typed input. The parse is synchronous, so every answer it produces is sent while the flag is up.
+    /// prompt) as typed input. The worker's parse is synchronous, so every answer it produces is sent while the flag is up.
     func feedReplay(_ bytes: Data) {
-        replaying.withLock { $0 = true }
-        defer { replaying.withLock { $0 = false } }
-        feed(byteArray: ArraySlice(bytes))
+        feedQueue.enqueue(.bytes(bytes, replay: true))
+    }
+
+    /// Suspends the session's loop while too much waits to be parsed (`TerminalFeedQueue.room`).
+    func waitForRoom() async {
+        await feedQueue.waitForRoom()
+    }
+
+    /// Returns once everything fed so far is parsed (a test seam: the screen then shows it).
+    func drained() async {
+        await feedQueue.drained()
     }
 
     /// Every byte SwiftTerm's terminal sends to the program (query answers, mouse and focus reports) passes here before it
     /// is posted to the main queue; nothing passes while replaying.
     nonisolated override func send(source: Terminal, data: ArraySlice<UInt8>) {
         parser.withLock { if $0.terminal !== source { $0.terminal = source } }
-        guard !replaying.withLock({ $0 }) else { return }
+        // Only the worker's replay parse is muted: main keeps making mouse and focus reports meanwhile (they must go).
+        guard Thread.isMainThread || !replaying.value.withLock({ $0 }) else { return }
         super.send(source: source, data: data)
+    }
+
+    /// Sends `bytes` as SwiftTerm's `Terminal` does, from the calling thread (a test seam for the replay filter).
+    nonisolated func sendAsTerminal(_ bytes: [UInt8]) {
+        guard let terminal = parser.withLock({ $0.terminal }) else { return }
+        send(source: terminal, data: bytes[...])
     }
 
     // MARK: Accessibility

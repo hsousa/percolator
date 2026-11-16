@@ -125,7 +125,23 @@ final class Counter: @unchecked Sendable {
         })
     }
 
+    /// The stream as bytes and notices: adjacent outputs joined. Unread output merges into one event (#642), so how many
+    /// events a burst arrives in depends on when the reader runs; only the bytes and the notices' places are the contract.
     static func collect(_ events: AsyncStream<TerminalEvent>) async -> [TerminalEvent] {
+        var all: [TerminalEvent] = []
+        for event in await collectRaw(events) {
+            if case .output(let bytes) = event, case .output(var last)? = all.last {
+                last.append(bytes)
+                all[all.count - 1] = .output(last)
+            } else {
+                all.append(event)
+            }
+        }
+        return all
+    }
+
+    /// Every event as delivered.
+    static func collectRaw(_ events: AsyncStream<TerminalEvent>) async -> [TerminalEvent] {
         var all: [TerminalEvent] = []
         for await event in events { all.append(event) }
         return all
@@ -143,7 +159,7 @@ final class Counter: @unchecked Sendable {
         }
         let (subscription, events) = try await client.subscribe(terminal: Self.term)
         #expect(subscription.replayStart == 0 && subscription.replayEnd == 5)
-        #expect(await Self.collect(events) == [Self.out("hello"), Self.out(" world"), .ended(.closed)])
+        #expect(await Self.collect(events) == [Self.out("hello world"), .ended(.closed)])
         await cleanup()
     }
 
@@ -156,7 +172,7 @@ final class Counter: @unchecked Sendable {
             try await TerminalPeer.notice(connection, params.terminalID, stream: params.streamID, .closed)
         }
         let (_, events) = try await client.subscribe(terminal: Self.term)
-        #expect(await Self.collect(events) == [Self.out("de"), Self.out("f"), .ended(.closed)])
+        #expect(await Self.collect(events) == [Self.out("def"), .ended(.closed)])
         await cleanup()
     }
 
@@ -172,7 +188,7 @@ final class Counter: @unchecked Sendable {
             try await TerminalPeer.notice(connection, params.terminalID, stream: params.streamID, .closed)
         }
         let (_, events) = try await client.subscribe(terminal: Self.term)
-        #expect(await Self.collect(events) == [Self.out("ab"), Self.out("c"), .ended(.closed)])
+        #expect(await Self.collect(events) == [Self.out("abc"), .ended(.closed)])
         await cleanup()
     }
 
@@ -210,13 +226,13 @@ final class Counter: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func heldChunksAreCoalescedSoASmallCapacityStillHoldsThem() async throws {
+    func heldChunksAreReleasedAsOneEventEvenPastTheByteCapacity() async throws {
         let (client, _, cleanup) = try await Self.peer { connection, id, params in
             for index in 0 ..< 5 { try await TerminalPeer.send(connection, stream: params.streamID, offset: UInt64(index), "x") }
             try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 5)))
             try await TerminalPeer.notice(connection, params.terminalID, stream: params.streamID, .closed)
         }
-        let (_, events) = try await client.subscribe(terminal: Self.term, capacity: 2)
+        let (_, events) = try await client.subscribe(terminal: Self.term, byteCapacity: 2)
         #expect(await Self.collect(events) == [Self.out("xxxxx"), .ended(.closed)])
         await cleanup()
     }
@@ -287,32 +303,6 @@ final class Counter: @unchecked Sendable {
         }
         let (_, events) = try await client.subscribe(terminal: Self.term)
         #expect(await Self.collect(events) == [.ended(.inputDropped), Self.out("still"), .ended(.overflow)])
-        await cleanup()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func consumerFallingBehindFinishesItsStream() async throws {
-        let subscribed = AsyncStream.makeStream(of: Void.self)
-        let marker = Counter()
-        let (client, _, cleanup) = try await Self.peer { connection, id, params in
-            try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 0)))
-            if params.terminalID == Self.term2 {
-                marker.set(Int(params.streamID))
-                return
-            }
-            // Live output only starts once the client has the response, so none of it is held.
-            for await _ in subscribed.stream { break }
-            for index in 0 ..< 10 { try await TerminalPeer.send(connection, stream: params.streamID, offset: UInt64(index), "\(index)") }
-            // The marker stream is fed after all of the above, so seeing it means the client has processed everything.
-            try await TerminalPeer.send(connection, stream: UInt32(marker.value), offset: 0, "done")
-        }
-        let (_, markerEvents) = try await client.subscribe(terminal: Self.term2)
-        let (_, events) = try await client.subscribe(terminal: Self.term, capacity: 2)
-        subscribed.continuation.yield()
-        var markerIterator = markerEvents.makeAsyncIterator()
-        #expect(await markerIterator.next() == Self.out("done"))
-        // Nothing of the stream was read until now; it was cut short after the two events that fit.
-        #expect(await Self.collect(events) == [Self.out("0"), Self.out("1")])
         await cleanup()
     }
 

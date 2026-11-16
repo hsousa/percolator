@@ -29,6 +29,7 @@ case .shim(let tool, let arguments):
 case .shimsInstall: exit(ShimsCommand.install(environment: environment))
 case .shimsUninstall: exit(ShimsCommand.uninstall(environment: environment))
 case .shimsPath: exit(ShimsCommand.path(environment: environment))
+case .coldState(let command): exit(ColdStateCommand.run(command: command, environment: environment))
 case .version:
     Console.out(CLIParse.version)
     exit(ExitCode.ok)

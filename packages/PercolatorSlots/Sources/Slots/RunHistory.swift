@@ -38,12 +38,14 @@ public struct RunRecord: Codable, Sendable, Equatable {
     public var peakMemoryBytes: UInt64?
     /// `RunQoS` raw value the child was spawned with (#686); nil from older writers.
     public var qos: String?
+    /// The ticket's `cold` (#751); nil = unknown or an older writer, keyed as warm.
+    public var cold: Bool?
 
     public init(
         formatVersion: Int = RunRecord.currentFormatVersion, pool: String, seq: UInt64, pid: Int32, label: String, command: String,
         project: String, worktree: String, weight: Int, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?,
         startedAt: Date? = nil, enqueuedAt: Date, admittedAt: Date?, endedAt: Date, exit: Int32, cpuSeconds: Double?,
-        peakMemoryBytes: UInt64?, qos: String? = nil
+        peakMemoryBytes: UInt64?, qos: String? = nil, cold: Bool? = nil
     ) {
         self.formatVersion = formatVersion
         self.pool = pool
@@ -66,6 +68,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
         self.cpuSeconds = cpuSeconds
         self.peakMemoryBytes = peakMemoryBytes
         self.qos = qos
+        self.cold = cold
     }
 
     /// The record of `ticket` (admitted) ending now.
@@ -77,7 +80,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
             pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, label: ticket.label, command: ticket.command, project: ticket.project,
             worktree: ticket.worktree, weight: ticket.weight, budget: budget, usedAtAdmission: usedAtAdmission, jobs: jobs, cores: cores,
             startedAt: startedAt, enqueuedAt: ticket.enqueuedAt, admittedAt: ticket.admittedAt, endedAt: endedAt, exit: exit, cpuSeconds: cpuSeconds,
-            peakMemoryBytes: peakMemoryBytes, qos: qos
+            peakMemoryBytes: peakMemoryBytes, qos: qos, cold: ticket.cold
         )
     }
 
@@ -92,7 +95,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, pool, seq, pid, label, command, project, worktree, weight, budget, usedAtAdmission, jobs, cores
-        case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes, qos
+        case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes, qos, cold
     }
 
     public init(from decoder: any Decoder) throws {
@@ -119,6 +122,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
         cpuSeconds = optional(.cpuSeconds)
         peakMemoryBytes = optional(.peakMemoryBytes)
         qos = optional(.qos)
+        cold = optional(.cold)
     }
 }
 
@@ -240,7 +244,7 @@ public struct RunHistory: Sendable {
         let rows = records.map { record in
             [
                 record.endedAt.formatted(style), record.pool, WaitMessage.place(project: record.project, worktree: record.worktree),
-                record.label, "\(record.weight)/\(record.budget.map(String.init) ?? "?")",
+                Ticket.displayLabel(record.label, cold: record.cold), "\(record.weight)/\(record.budget.map(String.init) ?? "?")",
                 suggestions[WeightSuggestion.Key(record)].map(String.init) ?? "-", WaitMessage.elapsed(record.waitSeconds),
                 WaitMessage.elapsed(record.runSeconds), "\(record.exit)", record.cpuSeconds.map { WaitMessage.elapsed($0) } ?? "?",
                 record.peakMemoryBytes.map(memory) ?? "?",

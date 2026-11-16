@@ -13,6 +13,9 @@ struct RunCommand {
     var unqueuedOnRefusal: ShimTool?
 
     func execute() async -> Int32 {
+        // XCSLOT_BUILD_DIR names this ticket's build folder only (#751): read (`cold`), then gone for every child, exec'd
+        // ones included, so a nested ticket detects from its own command.
+        unsetenv(BuildState.folderVariable)
         if environment["XCSLOT_DISABLE"] == "1" { return ChildProcess.exec(options.command, mask: dispositions.inheritedMask) }
         let nesting = Nesting.decide(pool: options.pool, environment: environment)
         if case .refuse(let message) = nesting, unqueuedOnRefusal == nil {
@@ -36,8 +39,13 @@ struct RunCommand {
         let start = ContinuousClock.now
         let startedAt = Date()
         let deadline = start + (options.maxWait ?? CLIParse.defaultMaxWait)
-        // Once per run: a device yield re-enqueues with the same weight.
-        let weight = queued ? resolvedWeight(store: store, identity: identity) : options.weight
+        // Before the child starts (it creates the build folder). Once per run, like the weight: a device yield re-enqueues
+        // with both.
+        let cold = queued ? BuildState.detect(
+            command: options.command, environment: environment, cwd: Paths.currentDirectory.path,
+            derivedDataRoot: DerivedData.root(environment: environment)
+        ) : nil
+        let weight = queued ? resolvedWeight(store: store, identity: identity, cold: cold) : options.weight
         while true {
             let lease: DeviceLease?
             switch await leaseDevices(udids, store: store, identity: identity, deadline: deadline) {
@@ -46,7 +54,7 @@ struct RunCommand {
             }
             guard queued else { return runUnqueued(lease) }
             if let status = await runQueued(
-                store: store, identity: identity, weight: weight, lease: lease, start: start, startedAt: startedAt, deadline: deadline
+                store: store, identity: identity, weight: weight, cold: cold, lease: lease, start: start, startedAt: startedAt, deadline: deadline
             ) { return status }
             // Yielded: a nested run holding a slot waits for our device while we wait for a slot. Start over.
         }
@@ -54,7 +62,7 @@ struct RunCommand {
 
     /// Enqueue, wait, run. nil = yielded the device lease (ticket and lease released; the caller leases again).
     private func runQueued(
-        store: SlotStore, identity: WorkspaceIdentity, weight: Int, lease: DeviceLease?, start: ContinuousClock.Instant,
+        store: SlotStore, identity: WorkspaceIdentity, weight: Int, cold: Bool?, lease: DeviceLease?, start: ContinuousClock.Instant,
         startedAt: Date, deadline: ContinuousClock.Instant
     ) async -> Int32? {
         let held: HeldTicket
@@ -63,7 +71,7 @@ struct RunCommand {
                 pool: options.pool, weight: weight, identity: identity,
                 label: label, command: options.command,
                 maxRun: options.maxRun.flatMap { $0 > .zero ? Int($0.components.seconds) : nil },
-                maxIdle: options.maxIdle.flatMap { $0 > .zero ? Int($0.components.seconds) : nil }, grace: reapGrace
+                maxIdle: options.maxIdle.flatMap { $0 > .zero ? Int($0.components.seconds) : nil }, cold: cold, grace: reapGrace
             )
         } catch {
             return failOpen(error, lease: lease)
@@ -233,6 +241,7 @@ struct RunCommand {
     private func runUnqueued(_ lease: DeviceLease?) -> Int32 {
         guard let lease else { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
         var child = environment
+        child[BuildState.folderVariable] = nil
         child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
         let terminal = Terminal.open()
         let suspended = isatty(0) == 1 && terminal?.isForeground == true
@@ -262,10 +271,10 @@ struct RunCommand {
 
     private var label: String { options.label ?? Self.defaultLabel(options.command) }
 
-    /// `--weight N` as given; `auto[:N]`: this pool + project + label's history suggestion, else N.
-    private func resolvedWeight(store: SlotStore, identity: WorkspaceIdentity) -> Int {
+    /// `--weight N` as given; `auto[:N]`: this pool + project + label + cold's history suggestion, else N.
+    private func resolvedWeight(store: SlotStore, identity: WorkspaceIdentity, cold: Bool?) -> Int {
         guard options.autoWeight else { return options.weight }
-        let key = WeightSuggestion.Key(pool: options.pool, project: identity.project, label: label)
+        let key = WeightSuggestion.Key(pool: options.pool, project: identity.project, label: label, cold: cold ?? false)
         return WeightSuggestion.suggest(
             store.history.records(), for: key, cores: ProcessInfo.processInfo.activeProcessorCount,
             budget: store.budget(pool: options.pool, environment: environment)
@@ -335,6 +344,7 @@ struct RunCommand {
 
     private func childEnvironment(ticket: Ticket, jobs: Int, lease: DeviceLease?, timeline: TimelineRecorder?) -> [String: String] {
         var child = environment
+        child[BuildState.folderVariable] = nil
         // Without a timeline of our own, a nested run's parent is our ticket, never an outer run's timeline.
         child[Timeline.idVariable] = timeline?.id
         if let lease {

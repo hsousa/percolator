@@ -81,6 +81,6 @@ enum StatusCommand {
         if state == "running", let idle = WaitMessage.runningIdle(ticket, now: now) {
             age += " " + idle
         }
-        return [state, WaitMessage.place(ticket), ticket.label, "\(ticket.weight)", age]
+        return [state, WaitMessage.place(ticket), ticket.displayLabel, "\(ticket.weight)", age]
     }
 }

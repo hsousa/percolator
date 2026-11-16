@@ -13,14 +13,19 @@ public enum WeightSuggestion {
         public var pool: String
         public var project: String
         public var label: String
+        /// #751: a cold run (`BuildState`) costs several times a warm one. Unknown (nil) counts as warm.
+        public var cold: Bool
 
-        public init(pool: String, project: String, label: String) {
+        public init(pool: String, project: String, label: String, cold: Bool = false) {
             self.pool = pool
             self.project = project
             self.label = label
+            self.cold = cold
         }
 
-        public init(_ record: RunRecord) { self.init(pool: record.pool, project: record.project, label: record.label) }
+        public init(_ record: RunRecord) {
+            self.init(pool: record.pool, project: record.project, label: record.label, cold: record.cold ?? false)
+        }
     }
 
     /// Cores `record` kept busy on average; nil when it can't say: no CPU figure or admission time, too short, killed

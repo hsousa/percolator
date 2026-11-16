@@ -67,6 +67,8 @@ public enum CLICommand: Sendable, Equatable {
     case shimsInstall
     case shimsUninstall
     case shimsPath
+    /// `cold-state [--] cmd args…` (hidden, #751): the build state `run` would detect for the command.
+    case coldState(command: [String])
 }
 
 public enum CLIParse {
@@ -106,6 +108,11 @@ public enum CLIParse {
         case "sim": return try parseSim(&rest)
         case "shim": return try parseShim(&rest)
         case "shims": return try parseShims(&rest)
+        case "cold-state":
+            var command = rest.remaining()
+            if command.first == "--" { command.removeFirst() }
+            guard !command.isEmpty else { throw UsageError("cold-state: missing command") }
+            return .coldState(command: command)
         case "--version", "version":
             try rest.expectEnd(verb)
             return .version
@@ -446,7 +453,7 @@ public enum WaitMessage {
     /// `project/worktree-basename "label" age [weight]`.
     static func describe(_ ticket: Ticket, now: Date) -> String {
         let since = ticket.admittedAt ?? ticket.enqueuedAt
-        return "\(place(ticket)) \"\(ticket.label)\" \(age(now.timeIntervalSince(since))) [\(ticket.weight)]"
+        return "\(place(ticket)) \"\(ticket.displayLabel)\" \(age(now.timeIntervalSince(since))) [\(ticket.weight)]"
     }
 
     /// `project/worktree-basename`, `?` when neither is known.

@@ -49,6 +49,8 @@ export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
 # split_test_args, has_test_scope (#684).
 source "$root/scripts/test-args.sh"
+# A build folder for xcslot's cold detection (#751) is set per package lane only; an inherited one never applies here.
+unset XCSLOT_BUILD_DIR
 "$root/scripts/remove-stale-pbxproj.sh" "$root"
 # A test.sh stopped mid-package (Ctrl-C, TERM) still reaps that package run's temp root (#462).
 test_root=""
@@ -347,8 +349,13 @@ done
 # A run scoped by --filter/--skip is partial: one slot even for PercolatorCore, no iOS build. Other args (diff-coverage's
 # build flags and scratch path, the verify step, #604) keep it whole.
 scoped=0
+# The caller's --scratch-path (diff-coverage's .build/coverage), else each package's .build: XCSLOT_BUILD_DIR below.
+scratch_path="" previous=""
 for argument in "$@"; do
   case "$argument" in --filter|--filter=*|--skip|--skip=*) scoped=1 ;; esac
+  [[ "$previous" == --scratch-path ]] && scratch_path=$argument
+  [[ "$argument" == --scratch-path=* ]] && scratch_path=${argument#--scratch-path=}
+  previous=$argument
 done
 # An invalid cap refuses the whole run before anything is queued.
 for package in "${packages[@]}"; do limit_for "$package"; done
@@ -375,7 +382,9 @@ for package in "${packages[@]}"; do
   # One temp root per package run (tests' TempDir, fake executables): whatever the run leaves there, processes
   # included, is reaped once it ends however it ended (#462). Short: Unix socket paths under it stay < 104 bytes.
   test_root=$(mktemp -d /tmp/pt-XXXXXX)
-  env PERCOLATOR_TEST_ROOT="$test_root" ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight auto:1 \
+  # The ticket runs a script, not a bare `swift test`: name its scratch path for xcslot's cold detection (#751).
+  env PERCOLATOR_TEST_ROOT="$test_root" XCSLOT_BUILD_DIR="${scratch_path:-$dir/.build}" ${limits[@]+"${limits[@]}"} \
+    "$root/scripts/xcslot" run --weight auto:1 \
     --label "$label" -- "$root/scripts/test-package.sh" ${lane_flags[@]+"${lane_flags[@]}"} "$dir" "$@" || rc=$?
   "$root/scripts/reap-test-root.sh" "$test_root"
   test_root=""

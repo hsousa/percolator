@@ -27,11 +27,14 @@ public struct Ticket: Codable, Sendable, Equatable {
     /// Last activity a holder reported: the ticket file's mtime (`HeldTicket.touchActivity`), filled in by the scan for
     /// admitted tickets. Never written by enqueue.
     public var lastActivityAt: Date?
+    /// Whether the run's build folder held no build yet at enqueue (`BuildState`, #751); nil = unknown (an unparsed
+    /// command, an older writer). Its own `WeightSuggestion.Key`.
+    public var cold: Bool?
 
     public init(
         formatVersion: Int = Ticket.currentFormatVersion, seq: UInt64, pid: Int32, pool: String, weight: Int,
         project: String, worktree: String, label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil,
-        maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil
+        maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil
     ) {
         self.formatVersion = formatVersion
         self.seq = seq
@@ -47,7 +50,13 @@ public struct Ticket: Codable, Sendable, Equatable {
         self.maxRun = maxRun.flatMap { $0 > 0 ? $0 : nil }
         self.maxIdle = maxIdle.flatMap { $0 > 0 ? $0 : nil }
         self.lastActivityAt = lastActivityAt
+        self.cold = cold
     }
+
+    /// The label as `status` and wait lines show it: `<label> (cold)` for a cold run.
+    public var displayLabel: String { Self.displayLabel(label, cold: cold) }
+
+    public static func displayLabel(_ label: String, cold: Bool?) -> String { cold == true ? "\(label) (cold)" : label }
 
     /// `argv` joined by spaces and truncated to `maxCommandLength`.
     public static func commandLine(_ argv: [String]) -> String {
@@ -55,7 +64,7 @@ public struct Ticket: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt, maxRun, maxIdle, lastActivityAt
+        case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt, maxRun, maxIdle, lastActivityAt, cold
     }
 
     public init(from decoder: any Decoder) throws {
@@ -74,6 +83,7 @@ public struct Ticket: Codable, Sendable, Equatable {
         maxRun = ((try? c.decodeIfPresent(Int.self, forKey: .maxRun)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
         maxIdle = ((try? c.decodeIfPresent(Int.self, forKey: .maxIdle)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
         lastActivityAt = (try? c.decodeIfPresent(Date.self, forKey: .lastActivityAt)) ?? nil
+        cold = (try? c.decodeIfPresent(Bool.self, forKey: .cold)) ?? nil
     }
 
     /// Whether this ticket's worktree is `root` or inside it (path-component prefix: `/a/wt` contains `/a/wt/x`, not `/a/wt2`).

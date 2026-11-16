@@ -80,6 +80,11 @@ while IFS= read -r path; do
     packages/PercolatorProtocol/Sources/*|packages/PercolatorProtocol/Tests/*)
       add PercolatorProtocol PercolatorCore PercolatorClient; build_ui=1 build_ios=1 ;;
     packages/PercolatorProtocol/*|.swiftlint.yml) lane_all=1 lane_mac=1 lane_ios=1 ;;
+    # xcslot's cold detection (#751): its live check against real Xcode too.
+    packages/PercolatorSlots/Sources/Slots/BuildState.swift|packages/PercolatorSlots/Sources/xcslot/ColdStateCommand.swift)
+      add PercolatorSlots PercolatorCore
+      cold="scripts/tests/test-xcslot-cold.sh"
+      [[ ! -f "$root/$cold" || "$script_tests" == *" $cold "* ]] || script_tests="$script_tests$cold " ;;
     packages/PercolatorSlots/*) add PercolatorSlots PercolatorCore ;;
     packages/PercolatorCore/*) add PercolatorCore ;;
     # Core depends on Client (PercolatorMCPKit, PercolatorUIHarnessKit, Core tests).

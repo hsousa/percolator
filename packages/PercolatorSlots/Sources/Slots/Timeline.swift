@@ -86,10 +86,13 @@ public struct TimelineMeta: Codable, Sendable, Equatable {
     public var enqueuedAt: Date?
     /// The enclosing run (`Timeline.parent`).
     public var parent: String?
+    /// The ticket's `cold` (#751), for a reader to show; nil = unknown or an older writer.
+    public var cold: Bool?
 
     public init(
         formatVersion: Int = TimelineMeta.currentFormatVersion, pool: String, seq: UInt64, pid: Int32, label: String, command: String,
-        project: String, worktree: String, weight: Int, maxRun: Int?, maxIdle: Int?, startedAt: Date?, enqueuedAt: Date?, parent: String?
+        project: String, worktree: String, weight: Int, maxRun: Int?, maxIdle: Int?, startedAt: Date?, enqueuedAt: Date?, parent: String?,
+        cold: Bool? = nil
     ) {
         self.formatVersion = formatVersion
         self.pool = pool
@@ -105,18 +108,19 @@ public struct TimelineMeta: Codable, Sendable, Equatable {
         self.startedAt = startedAt
         self.enqueuedAt = enqueuedAt
         self.parent = parent
+        self.cold = cold
     }
 
     public init(ticket: Ticket, startedAt: Date?, parent: String?) {
         self.init(
             pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, label: ticket.label, command: ticket.command, project: ticket.project,
             worktree: ticket.worktree, weight: ticket.weight, maxRun: ticket.maxRun, maxIdle: ticket.maxIdle, startedAt: startedAt,
-            enqueuedAt: ticket.enqueuedAt, parent: parent
+            enqueuedAt: ticket.enqueuedAt, parent: parent, cold: ticket.cold
         )
     }
 
     enum CodingKeys: String, CodingKey {
-        case formatVersion, pool, seq, pid, label, command, project, worktree, weight, maxRun, maxIdle, startedAt, enqueuedAt, parent
+        case formatVersion, pool, seq, pid, label, command, project, worktree, weight, maxRun, maxIdle, startedAt, enqueuedAt, parent, cold
     }
 
     public init(from decoder: any Decoder) throws {
@@ -136,6 +140,7 @@ public struct TimelineMeta: Codable, Sendable, Equatable {
         startedAt = optional(.startedAt)
         enqueuedAt = optional(.enqueuedAt)
         parent = optional(.parent)
+        cold = optional(.cold)
     }
 }
 

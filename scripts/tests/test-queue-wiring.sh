@@ -24,6 +24,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   if [[ "${args[i]}" == -- ]]; then cmd=("${args[@]:i+1}"); break; fi
 done
 echo "limit $label ${XCSLOT_MAX_RUN-unset}" >> "$STUB_LOG"
+echo "builddir $label ${XCSLOT_BUILD_DIR-unset}" >> "$STUB_LOG"
 [[ -n "${FAKE_RC75_LABEL:-}" && "$label" == "$FAKE_RC75_LABEL" ]] && exit 75
 if [[ -n "${FAKE_RC124_LABEL:-}" && "$label" == "$FAKE_RC124_LABEL" ]]; then
   if [[ "${FAKE_REPORT:-}" != none ]]; then
@@ -197,6 +198,17 @@ logged "^swift test --package-path $root/packages/PercolatorClient -j 5 --scratc
 check "a package lane passes the ticket's XCSLOT_JOBS to swift test and the iOS build" $?
 run env XCSLOT_JOBS=lots "$test_sh" PercolatorSlots
 logged "^swift test --package-path $root/packages/PercolatorSlots\$"; check "an unusable XCSLOT_JOBS adds no flag" $?
+# #751: a package lane's ticket wraps test-package.sh, so it names the scratch path for xcslot's cold detection.
+run env "$test_sh"
+logged "^builddir test PercolatorCore $root/packages/PercolatorCore/.build\$" \
+  && logged "^builddir test ProjectFormatCheck $root/tools/ProjectFormatCheck/.build\$" && logged '^builddir test BrowserHost unset$'
+check "package lanes pass XCSLOT_BUILD_DIR = <pkg>/.build (BrowserHost none)" $?
+run env "$test_sh" PercolatorUI --scratch-path s -Xswiftc -g
+logged '^builddir test PercolatorUI s$'; check "a package lane's --scratch-path is its XCSLOT_BUILD_DIR" $?
+run env "$test_sh" PercolatorUI --filter X --scratch-path=/cov
+logged '^builddir test PercolatorUI (scoped) /cov$'; check "a package lane's --scratch-path=… is its XCSLOT_BUILD_DIR" $?
+run env XCSLOT_BUILD_DIR=/inherited "$test_sh" --mac
+logged '^builddir test --mac unset$'; check "bare xcodebuild lanes pass no XCSLOT_BUILD_DIR (xcslot reads the command), an inherited one dropped" $?
 
 run env STUB_XCODEBUILD_FAIL_SCHEME=PercolatorClient "$test_sh"
 check "a failing iOS build makes the run exit 1" $((status == 1 ? 0 : 1))

@@ -58,6 +58,11 @@ expect "Protocol + iOS app: --ios absorbs build:--ios" \
   packages/PercolatorProtocol/Sources/P/W.swift apps/ios/A.swift
 expect "all absorbs the build lanes" "all --mac --ios" packages/PercolatorProtocol/Sources/P/W.swift .swiftlint.yml
 expect "Slots -> Slots + Core" "PercolatorSlots PercolatorCore $g" packages/PercolatorSlots/Sources/Slots/S.swift
+touch "$repo/scripts/tests/test-xcslot-cold.sh"
+expect "Slots cold detection -> Slots + Core + its live check" "PercolatorSlots PercolatorCore $g scripts/tests/test-xcslot-cold.sh" \
+  packages/PercolatorSlots/Sources/Slots/BuildState.swift packages/PercolatorSlots/Sources/xcslot/ColdStateCommand.swift
+expect "other Slots sources -> no live check" "PercolatorSlots PercolatorCore $g" packages/PercolatorSlots/Sources/Slots/Ticket.swift
+rm "$repo/scripts/tests/test-xcslot-cold.sh"
 expect "Core -> Core" "PercolatorCore $g" packages/PercolatorCore/Sources/PercolatorCore/C.swift
 expect "Core tests -> Core" "PercolatorCore $g" packages/PercolatorCore/Tests/PercolatorCoreTests/CTests.swift
 expect "Client -> Client + Core (MCP/harness kits, Core tests) + UI + apps" "PercolatorCore PercolatorClient PercolatorUI $g --mac --ios" packages/PercolatorClient/Package.swift

@@ -24,6 +24,21 @@ enum TranscriptType {
     /// Between an expanded thought's lines (13/19 on macOS).
     static let thinkingLineSpacing = 3.0
 
+    // A thought's text styles as point sizes for the drawn rows (ADR 0014), scaled with the body size: macOS `.body` 13,
+    // `.callout` 12, `.caption2` 10 beside 14 pt prose; iOS `.callout` 16, `.caption2` 11 beside `.body` 17.
+    #if os(macOS)
+    private static let thinkingRatios = (thought: 13.0, label: 12.0, chevron: 10.0)
+    #else
+    private static let thinkingRatios = (thought: 16.0, label: 16.0, chevron: 11.0)
+    #endif
+
+    /// An expanded thought's text (`thinking`).
+    static func thinkingSize(bodySize: Double) -> Double { bodySize * thinkingRatios.thought / defaultBodySize }
+    /// A thought's `Thinking…`/`Thought` label (`.callout`).
+    static func thinkingLabelSize(bodySize: Double) -> Double { bodySize * thinkingRatios.label / defaultBodySize }
+    /// A thought's disclosure chevron (`.caption2`).
+    static func thinkingChevronSize(bodySize: Double) -> Double { bodySize * thinkingRatios.chevron / defaultBodySize }
+
     /// Body sizes past this add no more line spacing or gap (iOS's largest non-accessibility body).
     static let maxSpacingBodySize = 23.0
     /// Extra space between prose lines at the design size: 14 pt text on 22 pt lines.

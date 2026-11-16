@@ -307,6 +307,8 @@ import Testing
         var typeAheadLink: ComposerTypeAheadLink?
         /// The agent's layout store (ADR 0014); nil: the table keeps its own.
         var layouts: TranscriptLayoutSource?
+        /// File links and inline images (#477); nil: none.
+        var files: TranscriptFiles?
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
             self.rows = rows
@@ -336,6 +338,7 @@ import Testing
                 .environment(\.linkPreviewer, model.linkPreviewer)
                 .environment(\.composerTypeAheadLink, model.typeAheadLink)
                 .environment(\.transcriptLayouts, model.layouts)
+                .environment(\.transcriptFiles, model.files)
                 .frame(width: model.width, height: model.height)
                 .frame(width: 764, height: 502, alignment: .top)
         }

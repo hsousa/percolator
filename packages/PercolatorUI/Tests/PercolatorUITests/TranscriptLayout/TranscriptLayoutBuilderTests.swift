@@ -68,8 +68,7 @@ import Testing
         #expect(Self.layout("text\n\n```\ncode\n```") == nil, "code blocks keep the SwiftUI cell until #737")
         let prompt = TranscriptRow.prompt(UserMessage(id: "p", text: "hi", parentToolUseID: nil))
         #expect(TranscriptLayoutBuilder.layout(prompt, version: 1, context: Self.context, pieces: pieces) == nil)
-        let thinking = TranscriptRow.thinking(id: "t", text: "hm", isStreaming: false)
-        #expect(TranscriptLayoutBuilder.layout(thinking, version: 1, context: Self.context, pieces: pieces) == nil)
+        #expect(Self.layout("text\n\n| a |\n| - |\n| 1 |") == nil, "tables keep the SwiftUI cell until #737")
     }
 
     @Test func aGrownReplyLaysOutOnlyItsNewPieces() {

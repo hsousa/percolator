@@ -16,10 +16,7 @@ struct InlineFileImage: View {
         case unavailable
     }
 
-    private var name: String {
-        if let caption, !caption.isEmpty { return caption }
-        return path.map { ($0 as NSString).lastPathComponent } ?? ""
-    }
+    private var name: String { InlineImageSlot.name(path: path, caption: caption) }
 
     var body: some View {
         Group {

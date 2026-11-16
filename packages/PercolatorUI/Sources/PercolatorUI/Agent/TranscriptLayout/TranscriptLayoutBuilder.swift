@@ -40,40 +40,131 @@ final class TranscriptPieceCache: Sendable {
 }
 
 /// Row -> layout (ADR 0014), off main. nil = the row isn't custom drawn yet: its SwiftUI cell draws it (#729 moves kinds
-/// over one sub-issue at a time; a reply with anything but prose waits for #737).
+/// over one sub-issue at a time; a reply with code or a table waits for #737).
 enum TranscriptLayoutBuilder {
     static func layout(_ row: TranscriptRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                        markdown: MarkdownBlockCache = .shared) -> RowLayout? {
-        guard case .text(let id, let text, let isStreaming, _, _) = row else { return nil }
+        switch row {
+        case .text(let id, let text, let isStreaming, _, _):
+            reply(id: id, text: text, isStreaming: isStreaming, version: version, context: context, pieces: pieces,
+                  markdown: markdown)
+        case .thinking(let id, let text, let isStreaming):
+            ThinkingLayout.make(id: id, text: text, isStreaming: isStreaming, version: version, context: context)
+        default: nil
+        }
+    }
+
+    /// An agent reply: its blocks `Spacing.m` apart (`AgentMarkdownBlocks`) between the row's insets, plus the room for
+    /// its action strip.
+    private static func reply(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext,
+                              pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout? {
         // A streaming reply's text changes every chunk: its parses would flood the shared cache (#553). Its unfinished end
         // is closed as the streaming render closes it. Whole text per chunk for now: #738 parses only the tail.
         let blocks = isStreaming
             ? AgentMarkdown.parse(MarkdownTail.close(text), imageScheme: nil)
             : markdown.cached(text, linkingFiles: context.linkingFiles) ?? markdown.parse(text, linkingFiles: context.linkingFiles)
-        var proseBlocks: [[ProseRow]] = []
+        // Every block drawn, or the row stays hosted: checked before any piece is laid out (or cached) for it.
+        var drawn: [DrawnBlock] = []
         for block in blocks {
-            guard case .prose(let rows) = block else { return nil }
-            proseBlocks.append(rows)
+            guard let block = DrawnBlock(block) else { return nil }
+            drawn.append(block)
         }
         let inset = TranscriptRowInsets.standard
         var y = inset
         var placed: [RowLayout.PlacedPiece] = []
         var keys: [TranscriptPieceCache.Key] = []
-        for (blockIndex, rows) in proseBlocks.enumerated() {
+        for (blockIndex, block) in drawn.enumerated() {
             if blockIndex > 0 { y += Double(Spacing.m) }
-            for index in rows.indices {
-                let space = ProseRows.space(above: index, in: rows, bodySize: context.bodySize)
-                y += space
-                let key = TranscriptPieceCache.Key(row: rows[index], width: context.width, bodySize: context.bodySize)
-                let piece = pieces.piece(key) { ProsePieceLayout.make(rows[index], context: context) }
-                keys.append(key)
-                placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y),
-                                    quoteBarAbove: ProseRows.barJoinsAbove(index, in: rows) ? space : 0))
+            switch block {
+            case .prose(let rows):
+                for index in rows.indices {
+                    let space = ProseRows.space(above: index, in: rows, bodySize: context.bodySize)
+                    y += space
+                    let key = TranscriptPieceCache.Key(row: rows[index], width: context.width, bodySize: context.bodySize)
+                    let piece = pieces.piece(key) { ProsePieceLayout.make(rows[index], context: context) }
+                    keys.append(key)
+                    placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y),
+                                        quoteBarAbove: ProseRows.barJoinsAbove(index, in: rows) ? space : 0))
+                    y += piece.height
+                }
+            case .rule:
+                let piece = PieceLayout(texts: [], quoteBar: nil, height: ruleThickness,
+                                        decorations: [.rule(CGRect(x: 0, y: 0, width: context.width, height: ruleThickness))])
+                placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
                 y += piece.height
+            case .image(let path, let caption):
+                let height = InlineImageMetrics.thumbnailHeight
+                let slot = InlineImageSlot(rect: CGRect(x: 0, y: 0, width: context.width, height: height), path: path,
+                                           caption: caption)
+                let piece = PieceLayout(texts: [], quoteBar: nil, height: height, decorations: [.image(slot)])
+                placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
+                y += height
             }
         }
         return RowLayout(id: id, version: version, context: context, pieces: placed, height: y + inset + context.actionStrip,
                          pieceKeys: keys)
+    }
+
+    /// A thematic break's line (`Divider`'s thickness).
+    static let ruleThickness = 1.0
+
+    /// The reply blocks drawn so far; code and tables join with #737.
+    private enum DrawnBlock {
+        case prose([ProseRow])
+        case rule
+        case image(path: String?, caption: String?)
+
+        init?(_ block: AgentMarkdownBlock) {
+            switch block {
+            case .prose(let rows): self = .prose(rows)
+            case .rule: self = .rule
+            case .image(let path, let caption): self = .image(path: path, caption: caption)
+            case .code, .table: return nil
+            }
+        }
+    }
+}
+
+/// A thought (`ThinkingLine`): its `Thinking…`/`Thought` label and, when it has text, a chevron (together the toggle)
+/// and the thought under them, `Spacing.l` in behind a 2 pt bar, wrapped at the row's width. Both states laid out:
+/// collapsed is the label between compact insets.
+enum ThinkingLayout {
+    static let barWidth = 2.0
+
+    static func make(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        let inset = TranscriptRowInsets.compact
+        let labelString = isStreaming
+            ? String(localized: "Thinking…", bundle: .module) : String(localized: "Thought", bundle: .module)
+        let labelFont = TranscriptFonts.system(size: TranscriptType.thinkingLabelSize(bodySize: context.bodySize))
+        let label = TextLayout(TranscriptText.plain(labelString, font: labelFont, role: .secondary), x: 0,
+                               width: .greatestFiniteMagnitude, lineSpacing: 0)
+        let labelWidth = label.lines.first?.width ?? 0
+        guard !text.isEmpty else {
+            let piece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .body)], quoteBar: nil, height: label.height)
+            return RowLayout(id: id, version: version, context: context,
+                             pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
+                             height: inset + label.height + inset)
+        }
+        let chevronSize = TranscriptType.thinkingChevronSize(bodySize: context.bodySize)
+        let chevron = CGRect(x: labelWidth + Double(Spacing.s), y: (label.height - chevronSize) / 2, width: chevronSize,
+                             height: chevronSize)
+        let labelPiece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .body)], quoteBar: nil,
+                                     height: label.height, decorations: [.chevron(chevron)])
+        let thoughtFont = TranscriptFonts.system(size: TranscriptType.thinkingSize(bodySize: context.bodySize))
+        let indent = Double(Spacing.l)
+        let thought = TextLayout(TranscriptText.plain(text, font: thoughtFont, role: .secondary), x: 0,
+                                 width: context.width - indent, lineSpacing: TranscriptType.thinkingLineSpacing)
+        let body = PieceLayout(texts: [.init(layout: thought, origin: CGPoint(x: indent, y: 0), role: .body)], quoteBar: nil,
+                               height: thought.height,
+                               decorations: [.thoughtBar(CGRect(x: 0, y: 0, width: barWidth, height: thought.height))])
+        let bodyY = inset + label.height + Double(Spacing.s)
+        let toggle = CGRect(x: 0, y: inset, width: chevron.maxX, height: max(label.height, chevron.maxY))
+        return RowLayout(
+            id: id, version: version, context: context,
+            pieces: [.init(layout: labelPiece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0),
+                     .init(layout: body, origin: CGPoint(x: 0, y: bodyY), quoteBarAbove: 0, expandedOnly: true)],
+            height: bodyY + thought.height + inset, collapsedHeight: inset + label.height + inset, toggle: toggle
+        )
     }
 }
 

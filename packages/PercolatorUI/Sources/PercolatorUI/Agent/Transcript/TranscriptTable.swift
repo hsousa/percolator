@@ -110,7 +110,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var providerInfo: ProviderInfo?
     private var linkPreviewer: LinkPreviewer?
     private var transcriptAttachments: TranscriptAttachments?
-    private var transcriptFiles: TranscriptFiles?
+    private(set) var transcriptFiles: TranscriptFiles?
     private var isLoadingOlder = false
     var linksFiles: Bool { transcriptFiles != nil }
 
@@ -443,7 +443,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let item = items[index]
         if case .bottom = item { return Self.edgeInset }
         switch kind(ofItem: index) {
-        case .drawn(let layout), .waiting(.some(let layout)): return layout.height
+        case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expanded: isExpanded(item.id))
         case .waiting(.none), .hosted: break
         }
         let width = width
@@ -611,6 +611,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(key) }
         guard let owner, let index = indexByID[owner.id] else { return }
         if cell(forItem: index) == nil { cache.invalidate(id: owner.id) }
+        refreshDrawnCells(IndexSet(integer: index + 1), turning: !reduceMotion)  // drawn: other state now, height in the pass
         expansions[owner.id] = Date()
         scheduleHeightPass(for: owner.id)
     }
@@ -685,9 +686,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     // MARK: Cells
 
-    private func cell(forItem index: Int) -> TranscriptCell? {
-        tableView?.view(atColumn: 0, row: index + 1, makeIfNecessary: false) as? TranscriptCell
-    }
+    private func cell(forItem index: Int) -> TranscriptCell? { tableView?.view(atColumn: 0, row: index + 1, makeIfNecessary: false) as? TranscriptCell }
 
     private func content(for index: Int) -> TranscriptCellContent {
         let item = items[index]

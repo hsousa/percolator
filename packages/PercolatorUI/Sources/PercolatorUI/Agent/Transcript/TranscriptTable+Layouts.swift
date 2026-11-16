@@ -151,8 +151,8 @@ extension TranscriptTableCoordinator {
     }
 
     /// Shown cells take their rows' current kind: a drawn cell its layout; a cell of the wrong kind is replaced.
-    /// `only`: these table rows, else every shown row.
-    func refreshDrawnCells(_ only: IndexSet? = nil) {
+    /// `only`: these table rows, else every shown row. `turning`: an expansion just changed (its chevron animates).
+    func refreshDrawnCells(_ only: IndexSet? = nil, turning: Bool = false) {
         guard let tableView else { return }
         var replace = IndexSet()
         tableView.enumerateAvailableRowViews { rowView, row in
@@ -160,7 +160,12 @@ extension TranscriptTableCoordinator {
             let view = rowView.view(atColumn: 0)
             switch kind(ofItem: row - 1) {
             case .drawn(let layout), .waiting(.some(let layout)):
-                if let cell = view as? TranscriptDrawnCell { cell.show(layout) } else { replace.insert(row) }
+                if let cell = view as? TranscriptDrawnCell {
+                    cell.files = transcriptFiles
+                    cell.show(layout, expanded: isExpanded(layout.id), animated: turning)
+                } else {
+                    replace.insert(row)
+                }
             case .waiting(.none):
                 if !(view is TranscriptPlaceholderCell) { replace.insert(row) }
             case .hosted:
@@ -184,9 +189,14 @@ extension TranscriptTableCoordinator {
                 counters.drawnCellsMade += 1
                 return TranscriptDrawnCell(frame: .zero)
             }()
-        cell.show(layout)
+        cell.files = transcriptFiles
+        cell.onToggle = { [weak self] id in self?.rowState.toggle(id, default: false) }
+        cell.show(layout, expanded: isExpanded(id))
         return cell
     }
+
+    /// Whether a drawn row shows expanded (`TranscriptRowState`; thoughts start collapsed).
+    func isExpanded(_ id: String) -> Bool { rowState.isExpanded(id, default: false) }
 
     /// Forgets layouts and kinds of rows that are gone, here and in the agent's store (unless another window shows them).
     func pruneLayouts(keeping ids: Set<String>) {

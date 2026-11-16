@@ -156,7 +156,7 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
 
     @Test(.timeLimit(.minutes(1)))
     func aSpawnFailureRemovesTheTerminalFromTheSessionAndTheHub() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(upsertWindow: .zero)  // the exact upserts a terminal publishes (#630)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let broken = TerminalSupervisor(
@@ -241,7 +241,7 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
 
     @Test(.timeLimit(.minutes(1)))
     func closeKillsTheGroupRemovesTheTerminalAndRecordsNoExit() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(upsertWindow: .zero)  // the exact upserts a terminal publishes (#630)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let info = try await f.manager.openTerminal(openParams(session))
@@ -475,7 +475,7 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
 
     @Test(.timeLimit(.minutes(3)))
     func closeRacingANaturalExitChangesStateOnceAndNeverResurrectsTheTerminal() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(upsertWindow: .zero)  // the exact upserts a terminal publishes (#630)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         for _ in 0 ..< 25 {

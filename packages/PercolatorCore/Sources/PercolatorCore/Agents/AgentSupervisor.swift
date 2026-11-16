@@ -1027,12 +1027,16 @@ actor AgentSupervisor {
         }
         let knownWindow = remembered
         do {
+            if let used {
+                try await store.updateAgentContext(sessionID, agent: agentID) { agent in
+                    guard agent.conversationID == conversationID else { return nil }
+                    return ContextUsage(usedTokens: used, windowTokens: agent.context?.windowTokens ?? knownWindow)
+                }
+            }
+            guard !settings.isEmpty else { return }
             try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
                       session.agents[index].conversationID == conversationID else { return }
-                if let used {
-                    session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: session.agents[index].context?.windowTokens ?? knownWindow)
-                }
                 if replacingEffective, !settings.isEmpty {
                     session.agents[index].effective = settings.over(session.agents[index].effective)
                 } else if session.agents[index].effective == nil, !settings.isEmpty {
@@ -1147,18 +1151,23 @@ extension AgentSupervisor {
             // Read after the awaits above, so a window set meanwhile is not replaced by the cached one.
             let pendingWindow = pendingWindows[agentID] ?? cached
             do {
-                let stored = try await store.updateSession(sessionID) { session in
-                    guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                    let context = session.agents[index].context
-                    switch update {
-                    case .contextUsage(let used):
-                        session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: context?.windowTokens ?? pendingWindow)
-                    case let .contextWindow(window, _):
-                        // No usage yet: the gauge shows nothing rather than 0%, and the next usage report takes the window.
-                        guard let context else { return }
-                        session.agents[index].context = ContextUsage(usedTokens: context.usedTokens, windowTokens: window)
-                    case .effective(let reported): session.agents[index].effective = reported.over(session.agents[index].effective)
-                    default: break
+                let stored: Session
+                switch update {
+                case .contextUsage(let used):
+                    // `agent.context`, never a whole-session upsert (#630): it ticks with every reply.
+                    stored = try await store.updateAgentContext(sessionID, agent: agentID) { agent in
+                        ContextUsage(usedTokens: used, windowTokens: agent.context?.windowTokens ?? pendingWindow)
+                    }
+                case let .contextWindow(window, _):
+                    // No usage yet: the gauge shows nothing rather than 0%, and the next usage report takes the window.
+                    stored = try await store.updateAgentContext(sessionID, agent: agentID) { agent in
+                        agent.context.map { ContextUsage(usedTokens: $0.usedTokens, windowTokens: window) }
+                    }
+                default:
+                    stored = try await store.updateSession(sessionID) { session in
+                        guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
+                              case .effective(let reported) = update else { return }
+                        session.agents[index].effective = reported.over(session.agents[index].effective)
                     }
                 }
                 if case let .contextWindow(window, _) = update {

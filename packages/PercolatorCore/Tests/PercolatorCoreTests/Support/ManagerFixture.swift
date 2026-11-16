@@ -45,7 +45,8 @@ struct ManagerFixture {
         knownEnvironment: AgentSupervisor.KnownEnvironmentProvider? = nil,
         cleaner: (any WorktreeArtifactCleaning)? = nil,
         attachmentPrepareHook: (@Sendable () -> Void)? = nil,
-        mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil
+        mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil,
+        upsertWindow: Duration = StateStore.defaultUpsertWindow
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -54,7 +55,7 @@ struct ManagerFixture {
         let claudeHome = temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
         try writeConfig(paths: paths, fake: fake, claudeHome: claudeHome)
         let hub = EventHub()
-        let store = StateStore(paths: paths, hub: hub)
+        let store = StateStore(paths: paths, hub: hub, upsertWindow: upsertWindow)
         let home = temp.url.path
         let accounts = AccountStore(
             root: paths.accountsRoot, sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"),

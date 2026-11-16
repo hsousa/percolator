@@ -369,7 +369,8 @@ import PercolatorProtocol
         let paths = PercolatorPaths(root: temp.url)
         try paths.createDirectories()
         let hub = EventHub()
-        return (temp, paths, hub, StateStore(paths: paths, hub: hub))
+        // These suites count publishes per change; coalescing has its own (`StateStoreUpsertTests`, #630).
+        return (temp, paths, hub, StateStore(paths: paths, hub: hub, upsertWindow: .zero))
     }
 
     func makeProject(_ local: String) -> Project {

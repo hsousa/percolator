@@ -808,6 +808,21 @@ public struct ProjectRemoved: Codable, Hashable, Sendable {
     public init(projectID: ProjectID) { self.projectID = projectID }
 }
 
+/// The `agent.context` event (#630): an agent's context usage changed. Sent in place of `session.upserted` for that
+/// change (several per second while a turn streams); the stored `Agent.context` carries the same value from the next
+/// upsert or Welcome on. Added in 101.
+public struct AgentContext: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var agentID: AgentID
+    public var context: ContextUsage
+
+    public init(sessionID: SessionID, agentID: AgentID, context: ContextUsage) {
+        self.sessionID = sessionID
+        self.agentID = agentID
+        self.context = context
+    }
+}
+
 /// The `session.removed` event (#667): a session shown as `.creating` whose workspace couldn't be made is gone (a
 /// `sidebar` event follows when the layout changed). Added in 100.
 public struct SessionRemoved: Codable, Hashable, Sendable {

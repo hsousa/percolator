@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -41,6 +42,26 @@ import Testing
         fiveHour: UsageWindow? = nil, sevenDay: UsageWindow? = nil, updatedAt: Date = now, plan: String? = nil
     ) -> AccountUsage {
         AccountUsage(fiveHour: fiveHour, sevenDay: sevenDay, updatedAt: updatedAt, plan: plan)
+    }
+
+    // MARK: Values the bar reads itself (#630)
+
+    @Test func readValuesReplaceTheHostsOnlyWhenGiven() {
+        let stale = ContextUsage(usedTokens: 10, windowTokens: 100)
+        let input = StatusBarModel.Input(
+            agent: Self.agent(context: stale), projectDefaults: nil, catalog: Self.catalog, usage: nil, accountName: "Personal",
+            limitActive: false, slot: SlotStatus(job: SlotJob(
+                id: "xcode:1", pool: "xcode", weight: 1, state: .running, position: nil, project: "p", worktree: "/w/a",
+                sessionID: nil, label: "build", command: "xcodebuild", enqueuedAt: Self.now, admittedAt: Self.now
+            ), phase: .running(since: Self.now)))
+        #expect(input.reading() == input, "nothing read: the host's values stand")
+
+        let current = ContextUsage(usedTokens: 50, windowTokens: 100)
+        let read = input.reading(slot: .some(nil), context: .some(current))
+        #expect(read.agent.context == current, "`agent.context` is newer than the session's agent")
+        #expect(read.slot == nil, "a read nil clears")
+        #expect(StatusBarModel(read, now: Self.now).gaugeText == "50%")
+        #expect(input.reading(context: .some(nil)).agent.context == nil)
     }
 
     // MARK: Labels

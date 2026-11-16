@@ -81,9 +81,38 @@ public actor StateStore {
     /// The effective layout as last published or loaded, to tell whether a change moved anything.
     private var lastPublished = SidebarLayout.empty
 
-    public init(paths: PercolatorPaths, hub: EventHub) {
+    /// How long a context-only change (`updateAgentContext`) may stay unwritten: one deferred write per project, unless
+    /// a save of the project's sessions takes it first (#630).
+    public static let contextSaveDelay: Duration = .seconds(5)
+    /// Projects whose sessions file lacks a context change memory holds.
+    private var unsavedContexts: Set<ProjectID> = []
+    /// Deferred context writes done, and deferred checks run (tests wait on them).
+    private(set) var contextSaves = 0
+    private(set) var contextSaveChecks = 0
+    /// How long a session's quiet changes are held after one of its upserts goes out (#630). A store made with `.zero`
+    /// publishes every upsert at once (tests that count publishes).
+    public static let defaultUpsertWindow: Duration = .milliseconds(75)
+    private let clock: any Clock<Duration>
+    private let upsertWindow: Duration
+    /// Per session with an open window: its last published upsert in `edge(of:)` terms, and the newest upsert held
+    /// since (nil: none).
+    private var upsertWindows: [SessionID: UpsertWindow] = [:]
+    /// Window ends handled so far (tests wait on it).
+    private(set) var upsertWindowEnds = 0
+
+    private struct UpsertWindow {
+        var edge: Session
+        var held: Session?
+    }
+
+    public init(
+        paths: PercolatorPaths, hub: EventHub, clock: any Clock<Duration> = ContinuousClock(),
+        upsertWindow: Duration = StateStore.defaultUpsertWindow
+    ) {
         self.paths = paths
         self.hub = hub
+        self.clock = clock
+        self.upsertWindow = upsertWindow
     }
 
     /// Loads every readable project. Unreadable files are quarantined and files from a newer schema are
@@ -247,7 +276,7 @@ public actor StateStore {
         let effective = sidebar
         guard effective != lastPublished else { return }
         lastPublished = effective
-        hub.publish(.sidebar(effective))
+        publish(.sidebar(effective))
     }
 
     public func project(_ id: ProjectID) -> Project? {
@@ -320,6 +349,7 @@ public actor StateStore {
             return stored
         }
         try write(SessionsFile(version: Self.schemaVersion, sessions: stored), to: sessionsFile(project))
+        unsavedContexts.remove(project)
     }
 
     /// Sets the session's derived git summary in memory and publishes the session when it changed (returning it; nil
@@ -343,7 +373,7 @@ public actor StateStore {
         guard var project = projectsByID[id], project.settings != settings else { return false }
         project.settings = settings
         projectsByID[id] = project
-        hub.publish(.projectUpserted(project))
+        publish(.projectUpserted(project))
         return true
     }
 
@@ -356,7 +386,7 @@ public actor StateStore {
         }
         let project = make()
         try save(project)
-        hub.publish(.projectUpserted(project))
+        publish(.projectUpserted(project))
         publishSidebarIfChanged()
         return project
     }
@@ -371,7 +401,7 @@ public actor StateStore {
         updated.settings = current.settings
         guard updated != current else { return current }
         try save(updated)
-        hub.publish(.projectUpserted(updated))
+        publish(.projectUpserted(updated))
         publishSidebarIfChanged()
         return updated
     }
@@ -407,7 +437,8 @@ public actor StateStore {
                 Self.logger.error("Couldn't save the sidebar layout: \(error.localizedDescription, privacy: .public)")
             }
         }
-        hub.publish(.projectRemoved(ProjectRemoved(projectID: id)))
+        publish(.projectRemoved(ProjectRemoved(projectID: id)))
+        upsertWindows = upsertWindows.filter { $0.value.edge.projectID != id }
         publishSidebarIfChanged()
     }
 
@@ -440,7 +471,7 @@ public actor StateStore {
         updated.settings = settings
         guard persisted || settings != current.settings else { return false }
         projectsByID[id] = updated
-        hub.publish(.projectUpserted(updated))
+        publish(.projectUpserted(updated))
         if persisted { publishSidebarIfChanged() }
         return true
     }
@@ -468,7 +499,8 @@ public actor StateStore {
             Self.logger.error("Couldn't save removing session \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
         sessionsByID[id] = nil
-        hub.publish(.sessionRemoved(SessionRemoved(sessionID: id, projectID: session.projectID)))
+        publish(.sessionRemoved(SessionRemoved(sessionID: id, projectID: session.projectID)))
+        upsertWindows[id] = nil
         publishSidebarIfChanged()
     }
 
@@ -486,6 +518,45 @@ public actor StateStore {
         try save(updated)
         publishUpsert(updated, cause: "\(fileID) \(function)")
         return updated
+    }
+
+    /// Sets one agent's context usage (#630) to what `usage` makes of the stored agent and publishes `agent.context`
+    /// instead of `session.upserted`: it ticks with every reply. Written by the project's next save, at the latest
+    /// `contextSaveDelay` later (one deferred write however many ticks); its next upsert and every Welcome carry it. Nil, an equal value, an archived session or an agent it doesn't have:
+    /// nothing happens.
+    @discardableResult
+    public func updateAgentContext(
+        _ id: SessionID, agent agentID: AgentID, _ usage: (Agent) -> ContextUsage?
+    ) throws -> Session {
+        guard var session = sessionsByID[id] else { throw StateError.unknownSession(id) }
+        guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return session }
+        guard let next = usage(session.agents[index]), next != session.agents[index].context else { return session }
+        session.agents[index].context = next
+        sessionsByID[id] = session
+        if unsavedContexts.insert(session.projectID).inserted { scheduleContextSave(session.projectID) }
+        publish(.agentContext(AgentContext(sessionID: id, agentID: agentID, context: next)))
+        return session
+    }
+
+    private func scheduleContextSave(_ project: ProjectID) {
+        let (clock, delay) = (clock, Self.contextSaveDelay)
+        Task { [weak self] in
+            try? await clock.sleep(for: delay)
+            await self?.saveContexts(of: project)
+        }
+    }
+
+    /// Writes the project's sessions file if a context change is still unwritten (any save in between wrote it).
+    private func saveContexts(of project: ProjectID) {
+        defer { contextSaveChecks += 1 }
+        guard unsavedContexts.remove(project) != nil, projectsByID[project] != nil else { return }
+        do {
+            try writeSessions(sessions(in: project), of: project)
+            contextSaves += 1
+        } catch {
+            // The next context change schedules another try.
+            Self.logger.error("Couldn't save context usage in \(project, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Applies layout operations in order on top of the session's effective layout, then persists and publishes the
@@ -528,7 +599,7 @@ public actor StateStore {
             throw ProtocolError(code: .notFound, message: "\(surface.id) isn't open in \(current.name)")
         }
         let revealed = layout.isCollapsed(region) ? try applyLayout([.setCollapsed(region, false)], to: id) : current
-        hub.publish(.layoutRevealed(LayoutRevealParams(sessionID: id, surface: surface)))
+        publish(.layoutRevealed(LayoutRevealParams(sessionID: id, surface: surface)))
         return revealed
     }
 
@@ -605,7 +676,7 @@ public actor StateStore {
         session.browserTabs = tabs
         sessionsByID[session.id] = session
         let state = BrowserTabState(sessionID: session.id, tab: tabs[index])
-        hub.publish(.browserTabState(state))
+        publish(.browserTabState(state))
         return state
     }
 
@@ -676,7 +747,7 @@ public actor StateStore {
             for provider in Set(before.keys).union(defaultAccountIDs.keys).sorted() where before[provider] != defaultAccountIDs[provider] {
                 // Claude's event keeps its original shape (no provider), another provider's names it.
                 let named: ProviderID? = provider == .claude ? nil : provider
-                hub.publish(.accountsDefault(DefaultAccount(accountID: defaultAccountIDs[provider], provider: named)))
+                publish(.accountsDefault(DefaultAccount(accountID: defaultAccountIDs[provider], provider: named)))
             }
         }
         storedAccounts = accounts
@@ -700,7 +771,7 @@ public actor StateStore {
         let merged = systemAccounts + storedAccounts
         guard merged != accounts else { return }
         accounts = merged
-        hub.publish(.accountsUpdated(merged))
+        publish(.accountsUpdated(merged))
     }
 
     /// Seeds the host cache's mirror at startup, without events (`HostCacheStore.load`).
@@ -714,13 +785,13 @@ public actor StateStore {
     /// Sets one account's usage and publishes the whole map (`HostCacheStore` owns and persists it).
     func setUsage(account: AccountID, _ value: AccountUsage) {
         usage[account] = value
-        hub.publish(.usageUpdated(usage))
+        publish(.usageUpdated(usage))
     }
 
     /// Drops a removed account's usage and publishes the map, unless it had none.
     func removeUsage(account: AccountID) {
         guard usage.removeValue(forKey: account) != nil else { return }
-        hub.publish(.usageUpdated(usage))
+        publish(.usageUpdated(usage))
     }
 
     /// Replaces `provider`'s model catalog and publishes it (`modelCatalog {provider, models}`), only when it changed;
@@ -728,7 +799,7 @@ public actor StateStore {
     func setModelCatalog(provider: ProviderID, _ models: [ModelInfo]) {
         guard models != modelCatalogs[provider] ?? [] else { return }
         modelCatalogs[provider] = models.isEmpty ? nil : models
-        hub.publish(.modelCatalogUpdated(provider: provider, models: models))
+        publish(.modelCatalogUpdated(provider: provider, models: models))
     }
 
     /// Seeds the provider list at startup, before any client connects, without an event (as `restoreHostCache` does).
@@ -745,7 +816,7 @@ public actor StateStore {
     func setFullDiskAccess(_ value: Bool) {
         guard value != fullDiskAccess else { return }
         fullDiskAccess = value
-        hub.publish(.hostAccessUpdated(HostAccess(fullDiskAccess: value)))
+        publish(.hostAccessUpdated(HostAccess(fullDiskAccess: value)))
     }
 
     /// Seeds the host's settings at startup without an event.
@@ -757,21 +828,21 @@ public actor StateStore {
     func setHostSettings(_ value: HostSettings) {
         guard value != hostSettings else { return }
         hostSettings = value
-        hub.publish(.hostSettingsUpdated(value))
+        publish(.hostSettingsUpdated(value))
     }
 
     /// Records the drain (nil: none) and publishes `daemon.drain`, only when it changed.
     func setDrain(_ value: DaemonDrain?) {
         guard value != drain else { return }
         drain = value
-        hub.publish(.daemonDrain(DaemonDrainEvent(drain: value)))
+        publish(.daemonDrain(DaemonDrainEvent(drain: value)))
     }
 
     /// Replaces the provider list and publishes it (`providers`), only when it changed.
     func setProviders(_ infos: [ProviderInfo]) {
         guard infos != providers else { return }
         providers = infos
-        hub.publish(.providersUpdated(infos))
+        publish(.providersUpdated(infos))
     }
 
     /// Replaces `provider`'s host slash commands and publishes them (`slashCommands {provider, names}`), only when they
@@ -779,7 +850,7 @@ public actor StateStore {
     func setSlashCommands(provider: ProviderID, _ names: [String]) {
         guard names != slashCommands[provider] ?? [] else { return }
         slashCommands[provider] = names.isEmpty ? nil : names
-        hub.publish(.slashCommandsUpdated(provider: provider, names: names, details: slashCommandDetails[provider] ?? []))
+        publish(.slashCommandsUpdated(provider: provider, names: names, details: slashCommandDetails[provider] ?? []))
     }
 
     /// Merges `provider`'s slash command descriptions and hints by name: incoming (sanitized) replace stored ones of the
@@ -798,7 +869,7 @@ public actor StateStore {
         guard Dictionary(uniqueKeysWithValues: merged.map { ($0.name, $0) })
             != Dictionary(uniqueKeysWithValues: stored.map { ($0.name, $0) }) else { return }
         slashCommandDetails[provider] = merged.isEmpty ? nil : merged
-        hub.publish(.slashCommandsUpdated(provider: provider, names: slashCommands[provider] ?? [], details: merged))
+        publish(.slashCommandsUpdated(provider: provider, names: slashCommands[provider] ?? [], details: merged))
     }
 
     /// Publishes the paired-device list (`DeviceStore` owns it; it is not in snapshots, clients ask with `device.list`).
@@ -807,14 +878,14 @@ public actor StateStore {
     func setDevices(_ devices: [Device], revision: Int) {
         guard revision > devicesRevision else { return }
         devicesRevision = revision
-        hub.publish(.devicesUpdated(devices))
+        publish(.devicesUpdated(devices))
     }
 
     /// Publishes an event that carries no state (`account.loginNeedsCode`, `account.loginResult`). Nothing in a snapshot
     /// changes, so it needs none of a state event's watermark care, but publishing it here keeps `StateStore` the only
     /// `EventHub` publisher.
     public func publishNotice(_ event: Event) {
-        hub.publish(event)
+        publish(event)
     }
 
     /// Snapshot plus the seq of the last event it reflects (and the epoch that seq belongs to), read in one actor turn.
@@ -830,14 +901,97 @@ public actor StateStore {
         paths.projectDirectory(id).appending(path: "sessions.json")
     }
 
-    /// Publishes `session.upserted`, marked with its cause in the perf trace (#626): the `StateStore` method, or for
-    /// `updateSession` its caller.
+    /// Publishes `session.upserted`, coalesced per session (#630): an upsert goes out at once unless the session's
+    /// window is open (`upsertWindow` after its previous one) and it changes only quiet fields (`edge(of:)`): then it is
+    /// held, the newest replacing an older one, until the window ends (which opens the next) or any other event goes out
+    /// (`publish`). Marked with its cause in the perf trace (#626): the `StateStore` method, or for `updateSession` its
+    /// caller; a held upsert as `held` when it goes out.
     private func publishUpsert(_ session: Session, cause: @autoclosure () -> String) {
+        guard upsertWindow > .zero else { return emitUpsert(session, cause: cause()) }
+        let edge = Self.edge(of: session)
+        if let window = upsertWindows[session.id] {
+            guard window.edge != edge else {
+                upsertWindows[session.id]?.held = session
+                return
+            }
+        } else {
+            startUpsertWindow(session.id)
+        }
+        upsertWindows[session.id] = UpsertWindow(edge: edge, held: nil)
+        emitUpsert(session, cause: cause())
+    }
+
+    private func emitUpsert(_ session: Session, cause: @autoclosure () -> String) {
         if Perf.daemon.isEnabled {
             let cause = cause()
             Perf.daemon.emitEvent(Perf.Name.sessionUpserted, "\(cause, privacy: .public)")
         }
         hub.publish(.sessionUpserted(session))
+    }
+
+    /// Every event but `session.upserted` goes out here: the held upserts of the sessions it is about first, so it never
+    /// overtakes their state. Host-wide events and another session's leave a held upsert waiting for its window.
+    private func publish(_ event: Event) {
+        if upsertWindows.values.contains(where: { $0.held != nil }) {
+            for id in Self.sessions(concernedBy: event, in: upsertWindows) { flushHeldUpsert(id) }
+        }
+        hub.publish(event)
+    }
+
+    /// The sessions an event is about (the `upsertWindows` ones of a removed project).
+    private static func sessions(concernedBy event: Event, in windows: [SessionID: UpsertWindow]) -> [SessionID] {
+        switch event {
+        case .agentContext(let update): [update.sessionID]
+        case .sessionRemoved(let removed): [removed.sessionID]
+        case .browserTabState(let state): [state.sessionID]
+        case .layoutRevealed(let reveal): [reveal.sessionID]
+        case .projectRemoved(let removed): windows.filter { $0.value.edge.projectID == removed.projectID }.map(\.key)
+        default: []
+        }
+    }
+
+    private func flushHeldUpsert(_ id: SessionID) {
+        guard let held = upsertWindows[id]?.held else { return }
+        upsertWindows[id] = UpsertWindow(edge: Self.edge(of: held), held: nil)
+        emitUpsert(held, cause: "held")
+    }
+
+    private func startUpsertWindow(_ id: SessionID) {
+        let (clock, window) = (clock, upsertWindow)
+        Task { [weak self] in
+            try? await clock.sleep(for: window)
+            await self?.endUpsertWindow(id)
+        }
+    }
+
+    /// Publishes what the window held and opens the next; a window that held nothing closes.
+    private func endUpsertWindow(_ id: SessionID) {
+        defer { upsertWindowEnds += 1 }
+        guard let window = upsertWindows[id] else { return }
+        guard let held = window.held else {
+            upsertWindows[id] = nil
+            return
+        }
+        upsertWindows[id] = UpsertWindow(edge: Self.edge(of: held), held: nil)
+        emitUpsert(held, cause: "held")
+        startUpsertWindow(id)
+    }
+
+    /// The session without its quiet fields. A change to anything left (status, unread, agents but their context,
+    /// layout, name, account, workspace…) is what notifications, services and a person's clicks wait on: never held.
+    /// Quiet: activity time, git, terminals, browser/simulator/preview tabs (opening or closing one changes the layout),
+    /// the retitle countdown, context usage (`agent.context`).
+    static func edge(of session: Session) -> Session {
+        var edge = session
+        edge.lastActivityAt = .distantPast
+        edge.git = nil
+        edge.terminals = []
+        edge.browserTabs = nil
+        edge.simulatorTabs = nil
+        edge.previewTabs = nil
+        edge.retitle = nil
+        for index in edge.agents.indices { edge.agents[index].context = nil }
+        return edge
     }
 
     private func write(_ value: some Encodable, to url: URL, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws {

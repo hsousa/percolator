@@ -1,0 +1,1 @@
+IMPROVED: Agents replying no longer resend their whole session to every window several times a second: the context gauge updates on its own, quick bursts of session changes are merged, and each update is encoded once for all connected devices. (#630)

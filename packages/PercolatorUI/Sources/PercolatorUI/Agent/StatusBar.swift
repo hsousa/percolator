@@ -15,6 +15,8 @@ struct StatusBar: View {
     let input: StatusBarModel.Input
     /// Read here, not by the host: replaces `input.slot`, so a machine-wide queue push re-runs only this view.
     var slot: (@MainActor () -> SlotStatus?)?
+    /// Read here too (#630): replaces `input.agent.context`, so an `agent.context` tick re-runs only this view.
+    var context: (@MainActor () -> ContextUsage?)?
     let onPick: (AgentSettings) async -> Void
     @State private var pending: Field?
     @State private var showsUsage = false
@@ -22,8 +24,7 @@ struct StatusBar: View {
 
     var body: some View {
         Perf.client.emitEvent(Perf.Name.viewBody, "statusbar")
-        var input = input
-        if let slot { input.slot = slot() }
+        let input = input.reading(slot: slot.map { $0() }, context: context.map { $0() })
         return TimelineView(.periodic(from: .now, by: 30)) { [input] context in
             content(StatusBarModel(input, now: context.date))
         }

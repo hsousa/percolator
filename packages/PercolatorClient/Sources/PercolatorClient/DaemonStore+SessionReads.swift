@@ -37,6 +37,12 @@ extension DaemonStore {
     // Narrow reads (#636): each wakes its readers only when its own value changes (`applySessions`), never on a change
     // that leaves it alone (a context-usage tick wakes none of them).
 
+    /// An agent's context usage (#630), current with `agent.context` (its session's `Agent.context` may lag); wakes only
+    /// when this agent's value changes. Nil: none reported, or no session has the agent.
+    public func context(ofAgent id: AgentID) -> ContextUsage? {
+        agentContexts[id]
+    }
+
     /// Which sessions exist; wakes only when one is added or removed.
     public var sessionIDs: Set<SessionID> {
         access(keyPath: \.sessionIDs)

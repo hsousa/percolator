@@ -170,6 +170,9 @@ public final class DaemonStore {
     @ObservationIgnored private(set) var sessionOrder = SessionOrder()
     /// Sessions the write path has compared so far: one per upsert, whatever the fleet's size (#627; tests only).
     @ObservationIgnored private(set) var sessionsDiffed = 0
+    /// Each agent's context usage (#630): from its session's upserts and Welcome, then `agent.context`, which moves only
+    /// this (a session's stored `Agent.context` lags behind it until the next upsert). Read via `context(ofAgent:)`.
+    @ObservationIgnored let agentContexts = ObservedCells<AgentID, ContextUsage?>(empty: nil)
     /// Running and waiting counts; changes only when a count does.
     public private(set) var attention = AttentionCounts()
     /// Sessions not archived; changes only when the count does (#636).
@@ -357,6 +360,7 @@ public final class DaemonStore {
         if resort { sessionOrder = SessionOrder(sorting: sessionStore.values) }
         projections.apply(pending)
         announce(false)
+        applyAgentContexts(changed)
         let counts = AttentionCounts(running: running, waiting: waiting)
         if counts != attention { attention = counts }
         if live != liveSessionCount { liveSessionCount = live }
@@ -615,6 +619,7 @@ public final class DaemonStore {
         case .accountsDefault(let value): defaultAccountIDs[value.provider ?? .claude] = value.accountID
         case .sessionUpserted(let session): setSession(session)
         case .sessionRemoved(let removed): applySessions([removed.sessionID: Session?.none])
+        case .agentContext(let update): applyAgentContext(update)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models
         case .slashCommandsUpdated(let provider, let names, let details):
@@ -657,15 +662,6 @@ public final class DaemonStore {
             guard !notice.restart else { break }
             stopAnnounced = true
             connection = .stopped
-        }
-    }
-
-    private func upsert(_ project: Project) {
-        if let index = projects.firstIndex(where: { $0.id == project.id }) {
-            projects[index] = project
-        } else {
-            // The daemon places it with a following `sidebar` event.
-            projects.append(project)
         }
     }
 
@@ -1156,5 +1152,33 @@ public final class DaemonStore {
             setSession(session)
             break
         }
+    }
+}
+
+// Event helpers outside the class body (SwiftLint `type_body_length`); same file, so they reach its private state.
+extension DaemonStore {
+    private func upsert(_ project: Project) {
+        if let index = projects.firstIndex(where: { $0.id == project.id }) {
+            projects[index] = project
+        } else {
+            // The daemon places it with a following `sidebar` event.
+            projects.append(project)
+        }
+    }
+
+    /// `agentContexts` after a sessions write (#630): each changed session's agents take its value; agents it lost, nil.
+    private func applyAgentContexts(_ changed: [(old: Session?, new: Session?)]) {
+        for change in changed {
+            for agent in change.old?.agents ?? [] where change.new?.agents.contains(where: { $0.id == agent.id }) != true {
+                agentContexts.set(agent.id, nil)
+            }
+            for agent in change.new?.agents ?? [] { agentContexts.set(agent.id, agent.context) }
+        }
+    }
+
+    /// `agent.context` (#630): moves only that agent's cell; an agent no mirrored session has is ignored.
+    private func applyAgentContext(_ update: AgentContext) {
+        guard sessionStore[update.sessionID]?.agents.contains(where: { $0.id == update.agentID }) == true else { return }
+        agentContexts.set(update.agentID, update.context)
     }
 }

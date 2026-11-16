@@ -77,15 +77,29 @@ extension DaemonServer {
         }
     }
 
-    /// A hub event as this connection gets it: a remote one with `devices` marked for its device, remote and scoped
-    /// (tool) ones without `contextID`.
-    static func asSeen(_ event: Event, remote: Bool, scoped: Bool, deviceID: () -> String?) -> Event {
-        var event = event
-        if remote, case .devicesUpdated(let devices) = event { event = .devicesUpdated(markCurrent(devices, deviceID: deviceID())) }
-        return remote || scoped ? withoutBrowserContext(event) : event
+    /// The frame a connection sends for a hub event (#630), nil when it gets none: a remote one gets `devices` marked for
+    /// its device; remote, scoped (tool) and unverified local ones get no `contextID`, the last no `browser.viewer`
+    /// either; the invitation goes when withheld. A form every connection of
+    /// its kind shares comes from `shared` (encoded once); only a per-connection one (a device's own `devices` list, an
+    /// invitation removed) is encoded here. `unverifiedLocal` matters only for `showsBrowserPage` events,
+    /// `hidesInvitation` only for one `withoutInvitation` strips (callers ask the async gates for those alone).
+    static func eventFrame(
+        _ shared: SharedEvent, remote: Bool, scoped: Bool, unverifiedLocal: Bool, hidesInvitation: Bool, deviceID: () -> String?
+    ) throws -> Frame? {
+        let event = shared.sequenced.event
+        let unverifiedPage = unverifiedLocal && showsBrowserPage(event)
+        if unverifiedPage, case .browserViewer = event { return nil }
+        var own: Event?
+        if remote, case .devicesUpdated(let devices) = event { own = .devicesUpdated(markCurrent(devices, deviceID: deviceID())) }
+        if hidesInvitation, let stripped = withoutInvitation(own ?? event) { own = stripped }
+        let stripsContext = remote || scoped || unverifiedPage
+        guard let own else { return try shared.frame(stripsContext ? .withoutBrowserContext : .full) }
+        let seen = SequencedEvent(seq: shared.sequenced.seq, event: stripsContext ? withoutBrowserContext(own) : own)
+        return try Envelope.event(seen).frame()
     }
 
-    /// A request's answer as this connection gets it (same rules as `asSeen(_ event:)`).
+    /// A request's answer as this connection gets it: a remote one's `devices` marked for its device, remote and scoped
+    /// (tool) ones without `contextID`.
     static func asSeen(_ response: Response, remote: Bool, scoped: Bool, deviceID: () -> String?) -> Response {
         var response = response
         if remote, case .devices(let devices) = response { response = .devices(markCurrent(devices, deviceID: deviceID())) }

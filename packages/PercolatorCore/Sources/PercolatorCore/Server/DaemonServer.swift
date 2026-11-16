@@ -532,7 +532,7 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         // Subscribe before the snapshot is taken so no event can fall in the gap;
                         // events the snapshot already reflects (seq <= watermark) are skipped below.
-                        let subscription = hub.subscribe()
+                        let subscription = hub.subscribeShared()
                         var response = await handler.handle(request)
                         if kind.isRemote, case var .welcome(welcome) = response {
                             welcome.routes = await served.remote?.advertisedRoutes()
@@ -585,28 +585,29 @@ public final class DaemonServer: @unchecked Sendable {
                                         return
                                     }
                                 }
-                                for await event in subscription where event.seq > welcome.seq {
+                                for await shared in subscription where shared.sequenced.seq > welcome.seq {
+                                    let event = shared.sequenced.event
                                     // The stopping notice is for people at the host only.
-                                    if kind.isRemote, Self.isLocalOnly(event.event) { continue }
+                                    if kind.isRemote, Self.isLocalOnly(event) { continue }
                                     if let scope {
-                                        guard scope.admits(event.event) else { continue }
+                                        guard scope.admits(event) else { continue }
                                         // Revoked: stop (the connection is cancelled below).
                                         guard await tokens?.scope(for: token ?? "") == scope else { break }
                                     }
-                                    var event = event
-                                    event.event = Self.asSeen(event.event, remote: kind.isRemote, scoped: scope != nil, deviceID: served.deviceID)
-                                    if Self.showsBrowserPage(event.event), await Self.isUnverifiedLocal(
-                                        remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons
-                                    ) {
-                                        if case .browserViewer = event.event { continue }
-                                        event.event = Self.withoutBrowserContext(event.event)
-                                    }
-                                    if let stripped = Self.withoutInvitation(event.event),
-                                       await Self.hidesInvitation(remote: kind.isRemote, scoped: scope != nil, connection: connectionID, persons: served.persons) {
-                                        event.event = stripped
-                                    }
+                                    let scoped = scope != nil
+                                    let unverified = Self.showsBrowserPage(event) ? await Self.isUnverifiedLocal(
+                                        remote: kind.isRemote, scoped: scoped, connection: connectionID, persons: served.persons
+                                    ) : false
+                                    let hidesInvitation = Self.withoutInvitation(event) != nil ? await Self.hidesInvitation(
+                                        remote: kind.isRemote, scoped: scoped, connection: connectionID, persons: served.persons
+                                    ) : false
                                     do {
-                                        try await connection.send(Envelope.event(event).frame())
+                                        // One encode per event and form, shared by every connection (#630).
+                                        guard let frame = try Self.eventFrame(
+                                            shared, remote: kind.isRemote, scoped: scoped, unverifiedLocal: unverified,
+                                            hidesInvitation: hidesInvitation, deviceID: served.deviceID
+                                        ) else { continue }
+                                        try await connection.send(frame)
                                     } catch {
                                         connection.cancel()
                                         return

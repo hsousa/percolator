@@ -34,7 +34,7 @@ Subsystem `dev.percolator.perf`, `Perf` in PercolatorProtocol (names pinned by `
 | transcript | `markdown.parse` | interval | `MarkdownBlockCache.parse` (one finished text, #629) | `main` (a transcript's first fill only; during a scroll = a bug) or `background` |
 | daemon | `request` | interval | `DaemonServer` per general request: read → response sent, incl. the in-flight cap wait and the person-only gate (an approval wait shows as minutes); not hello/sub/terminal/stream requests | method |
 | daemon | `state.write` | interval | `StateStore.write` | |
-| daemon | `session.upserted` | event | `StateStore.publishUpsert` | cause: `StateStore` method, or `updateSession`'s caller `<fileID> <function>` |
+| daemon | `session.upserted` | event | `StateStore.publishUpsert` | cause: `StateStore` method, or `updateSession`'s caller `<fileID> <function>`; `held` = a coalesced upsert going out (#630) |
 | daemon | `git.spawn` | event | `ProcessRunner.spawn` after `Process.run` of a `git` executable (past `GitGate`; cancelled commands never count) | subcommand (`Git.subcommand`, past global options and their values) |
 | daemon | `agent.frame` | event | `ConversationHub.publish` (each agent stream event) | |
 

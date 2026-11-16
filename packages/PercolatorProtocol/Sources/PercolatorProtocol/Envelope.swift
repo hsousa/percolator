@@ -901,6 +901,8 @@ public enum Event: Sendable, Equatable {
     case sessionUpserted(Session)
     /// A session shown as `.creating` is gone: its workspace couldn't be made (#667). Added in 100.
     case sessionRemoved(SessionRemoved)
+    /// One agent's context usage (#630): applied to that agent, never a whole-session upsert. Added in 101.
+    case agentContext(AgentContext)
     /// The full account list, sent whenever any account changes.
     case accountsUpdated([Account])
     /// Every account's latest usage windows (host-wide, keyed by account id). Carries no state.
@@ -962,6 +964,7 @@ public enum Event: Sendable, Equatable {
         case .accountsDefault: "accounts.default"
         case .sessionUpserted: "session.upserted"
         case .sessionRemoved: "session.removed"
+        case .agentContext: "agent.context"
         case .accountsUpdated: "accounts"
         case .usageUpdated: "usage"
         case .modelCatalogUpdated: "modelCatalog"
@@ -996,6 +999,7 @@ public enum Event: Sendable, Equatable {
         case .accountsDefault(let value): try container.encode(value, forKey: key)
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
         case .sessionRemoved(let removed): try container.encode(removed, forKey: key)
+        case .agentContext(let context): try container.encode(context, forKey: key)
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         case .usageUpdated(let usage): try container.encode(usage, forKey: key)
         case .modelCatalogUpdated(let provider, let models): try container.encode(ProviderModels(provider: provider, models: models), forKey: key)
@@ -1031,6 +1035,7 @@ public enum Event: Sendable, Equatable {
         case "accounts.default": .accountsDefault(try container.decode(DefaultAccount.self, forKey: key))
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
         case "session.removed": .sessionRemoved(try container.decode(SessionRemoved.self, forKey: key))
+        case "agent.context": .agentContext(try container.decode(AgentContext.self, forKey: key))
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
         case "usage": .usageUpdated(try container.decode([AccountID: AccountUsage].self, forKey: key))
         case "modelCatalog": try container.decode(ProviderModels.self, forKey: key).event

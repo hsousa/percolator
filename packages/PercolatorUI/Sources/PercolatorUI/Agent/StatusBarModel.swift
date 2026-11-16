@@ -36,6 +36,15 @@ public struct StatusBarModel: Equatable, Sendable {
             self.accountName = accountName
             self.limitActive = limitActive
         }
+
+        /// The input with the values the bar reads itself (`StatusBar`): a given value (nil too) replaces the host's;
+        /// none keeps it. `context` (#630) is current with `agent.context`, which `agent` lags behind.
+        func reading(slot: SlotStatus?? = .none, context: ContextUsage?? = .none) -> Self {
+            var input = self
+            if case .some(let slot) = slot { input.slot = slot }
+            if case .some(let context) = context { input.agent.context = context }
+            return input
+        }
     }
 
     /// The gauge's colour: warning at 80 %, critical at 95 % or while a limit is in force.

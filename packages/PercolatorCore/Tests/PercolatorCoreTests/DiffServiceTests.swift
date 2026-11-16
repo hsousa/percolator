@@ -165,6 +165,27 @@ private struct Rig {
         #expect(update.files.map(\.path) == ["README.md"])
     }
 
+    /// Writes under an ignored folder (build output) recompute nothing; a real edit afterwards is still pushed (#645).
+    @Test(.timeLimit(.minutes(1)))
+    func ignoredBuildOutputIsDroppedAndARealEditStillPushes() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        try GitFixture.write("out/\n", to: ".gitignore", in: rig.f.repo)
+        let (_, events) = try await rig.service.subscribe(session.id)
+        var iterator = events.makeAsyncIterator()
+
+        try GitFixture.write("object\n", to: "out/a.o", in: rig.f.repo)
+        rig.watching.fire(path: rig.f.repo.path + "/out/a.o")
+        #expect(await eventually { await rig.service.droppedCount() == 1 })
+        try GitFixture.write("changed\n", to: "README.md", in: rig.f.repo)
+        rig.watching.fire(path: rig.f.repo.path + "/README.md")
+
+        let update = try #require(await iterator.next())
+        #expect(update.revision == 2)
+        #expect(update.files.map(\.path).sorted() == [".gitignore", "README.md"])
+    }
+
     /// FSEvents refused the workspace (#253): the session is polled, so a change still reaches the subscriber.
     @Test(.timeLimit(.minutes(1)))
     func aRefusedWatchIsPolledAndAChangeIsStillPushed() async throws {

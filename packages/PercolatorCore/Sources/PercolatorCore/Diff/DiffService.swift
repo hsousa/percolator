@@ -18,6 +18,8 @@ actor DiffService: DiffSubscribing {
         let workspace: URL
         let isWorktree: Bool
         let baseRef: String
+        /// Drops batches that only touch ignored paths (build output, #645).
+        let filter: IgnoreFilter
         var latest: DiffSummary
         var subscribers: [UUID: AsyncStream<DiffSummary>.Continuation] = [:]
         var token: UUID?
@@ -25,8 +27,9 @@ actor DiffService: DiffSubscribing {
         var refreshing = false
         var dirty = false
 
-        init(workspace: URL, isWorktree: Bool, baseRef: String, latest: DiffSummary) {
+        init(workspace: URL, isWorktree: Bool, baseRef: String, latest: DiffSummary, filter: IgnoreFilter) {
             self.workspace = workspace
+            self.filter = filter
             self.isWorktree = isWorktree
             self.baseRef = baseRef
             self.latest = latest
@@ -51,6 +54,8 @@ actor DiffService: DiffSubscribing {
     private var forgotten: Set<SessionID> = []
     /// Test seam: runs in `subscribe` after its computations, right before it checks for and makes the watch.
     private var beforeWatch: (@Sendable () async -> Void)?
+    /// Watcher batches dropped as ignored-only (for tests).
+    private var dropped = 0
 
     init(
         store: StateStore, configs: ProjectConfigs, computer: DiffComputer = DiffComputer(),
@@ -78,10 +83,13 @@ actor DiffService: DiffSubscribing {
             guard !forgotten.contains(sessionID) else { throw ProtocolError(code: .notFound, message: "No such session \(sessionID)") }
             if watches[sessionID] == nil, !shuttingDown {
                 let summary = DiffSummary(sessionID: sessionID, revision: 1, base: base.label, files: files, truncated: truncated)
-                let watch = Watch(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary)
+                let watch = Watch(
+                    workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary,
+                    filter: IgnoreFilter(root: context.workspace, git: computer.git)
+                )
                 watches[sessionID] = watch
-                watch.token = sessionWatches.acquire(sessionID, root: context.workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] _ in
-                    Task { await self?.changed(sessionID) }
+                watch.token = sessionWatches.acquire(sessionID, root: context.workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] events in
+                    Task { await self?.changed(sessionID, events) }
                 }
             }
         }
@@ -126,12 +134,28 @@ actor DiffService: DiffSubscribing {
     /// Number of sessions with a live watcher (for tests).
     func watchCount() -> Int { watches.count }
 
+    /// Watcher batches dropped because they touched only ignored paths (for tests).
+    func droppedCount() -> Int { dropped }
+
     func shutdown() {
         shuttingDown = true
         for sessionID in Array(watches.keys) { end(sessionID) }
     }
 
     // MARK: Refresh
+
+    /// A watcher batch: dropped when it only touches ignored paths, else marks the diff changed.
+    private func changed(_ sessionID: SessionID, _ events: FileEvents) async {
+        guard let watch = watches[sessionID] else { return }
+        var relevant = watch.filter.cachedVerdict(events)
+        if relevant == nil { relevant = await watch.filter.isRelevant(events) }
+        guard relevant == true else {
+            dropped += 1
+            return
+        }
+        guard watches[sessionID] === watch else { return }
+        changed(sessionID)
+    }
 
     private func changed(_ sessionID: SessionID) {
         guard let watch = watches[sessionID] else { return }

@@ -60,6 +60,12 @@ private final class RecordingRunner: CommandRunning {
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult {
+        try await run(executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout, input: nil)
+    }
+
+    func run(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?, input: Data?
+    ) async throws -> CommandResult {
         let directory = currentDirectory?.standardizedFileURL.path
         let (index, fail, hook) = state.withLock { state in
             state.calls.append(arguments)
@@ -77,7 +83,9 @@ private final class RecordingRunner: CommandRunning {
         hook?(arguments, directory)
         if delay > .zero { try await Task.sleep(for: delay) }
         if fail { throw Flake() }
-        return try await base.run(executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout)
+        return try await base.run(
+            executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout, input: input
+        )
     }
 }
 
@@ -137,14 +145,14 @@ private struct Rig {
 
     static func make(
         watching custom: (any FileWatching)? = nil, pollInterval: Duration = .seconds(30), delay: Duration = .zero,
-        maxConcurrent: Int = 2, clock: any Clock<Duration> = ContinuousClock()
+        maxConcurrent: Int = 2, maxBackoff: Duration = .seconds(4), clock: any Clock<Duration> = ContinuousClock()
     ) async throws -> Rig {
         let f = try await ManagerFixture.make()
         let watching = FakeWatching()
         let runner = RecordingRunner(delay: delay)
         let service = GitStatusService(
             store: f.store, hub: f.hub, git: Git(runner: runner), watching: custom ?? watching, debounce: .milliseconds(50),
-            pollInterval: pollInterval, maxConcurrent: maxConcurrent, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()), clock: clock
+            maxBackoff: maxBackoff, pollInterval: pollInterval, maxConcurrent: maxConcurrent, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()), clock: clock
         )
         return Rig(f: f, watching: watching, runner: runner, service: service)
     }
@@ -247,13 +255,77 @@ private struct Rig {
         await rig.service.stop()
     }
 
-    /// Continuous churn (a build writing ignored files) must not run git back to back: a change during a run re-arms
-    /// the debounce, so a session's runs start at least `debounce` (50 ms) after its previous run ended. On a manual clock
-    /// (#472): a wall-clock churn window fit too few git runs under load to show any gap.
+    /// Continuous churn that changes nothing must not run git back to back: a change during a run re-arms the wait, a
+    /// debounce (50 ms) after the first change, then doubled per run in a row that published nothing (#645). On a manual
+    /// clock (#472): a wall-clock churn window fit too few git runs under load to show any gap.
     @Test(.timeLimit(.minutes(1)))
-    func churnDuringARunWaitsADebounceBeforeTheNextRun() async throws {
+    func unchangedChurnBacksOffUpToTheCap() async throws {
+        try await churn(waits: [50, 100, 150, 150], maxBackoff: .milliseconds(150), changing: false)
+    }
+
+    /// Churn whose runs keep publishing (a real edit each time) keeps the plain debounce: no backoff.
+    @Test(.timeLimit(.minutes(1)))
+    func changingChurnKeepsTheDebounce() async throws {
+        try await churn(waits: [50, 50, 50], maxBackoff: .seconds(4), changing: true)
+    }
+
+    @Test func backoffDoublesPerUnchangedRunUpToItsCap() {
+        let base = Duration.milliseconds(500)
+        #expect(GitStatusService.backoff(debounce: base, unchanged: 0, max: .seconds(4)) == base)
+        #expect(GitStatusService.backoff(debounce: base, unchanged: 1, max: .seconds(4)) == .seconds(1))
+        #expect(GitStatusService.backoff(debounce: base, unchanged: 3, max: .seconds(4)) == .seconds(4))
+        #expect(GitStatusService.backoff(debounce: base, unchanged: 1_000, max: .seconds(4)) == .seconds(4))
+    }
+
+    /// Build output under an ignored folder runs no git status at all; a source edit afterwards still publishes one
+    /// debounce after its change (#645).
+    @Test(.timeLimit(.minutes(1)))
+    func ignoredBuildOutputRunsNoStatusAndAnEditStillPublishesPromptly() async throws {
         let clock = ManualClock()
         let rig = try await Rig.make(clock: clock)
+        defer { rig.f.temp.remove() }
+        let (session, path) = try await rig.worktree(baseRef: "main")
+        try GitFixture.write("build-out/\n", to: ".gitignore", in: path)
+        await rig.service.start()
+        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        #expect(await waitFor {
+            for id in live where await rig.git(id) == nil { return false }
+            return true
+        })
+        let before = try #require(await rig.git(session.id))
+        let directory = path.standardizedFileURL.path
+        let root = path.canonicalized.path
+        let statusRuns: @Sendable () -> Int = {
+            rig.runner.records.filter { $0.directory == directory && $0.arguments.contains("status") }.count
+        }
+        let runs = statusRuns()
+
+        rig.watching.fire([root + "/build-out/debug/a.o", root + "/build-out/debug/b.o"], in: path)
+        #expect(await waitFor { await rig.service.droppedCount() == 1 })
+        let calls = rig.runner.calls.count
+        // Known now: dropped without git.
+        rig.watching.fire([root + "/build-out/release/c.o"], in: path)
+        #expect(await waitFor { await rig.service.droppedCount() == 2 })
+        #expect(rig.runner.calls.count == calls)
+        #expect(clock.sleeperCount == 0)
+        #expect(statusRuns() == runs)
+
+        try GitFixture.write("hello\nmore\n", to: "README.md", in: path)
+        rig.watching.fire([root + "/README.md"], in: path)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(49))
+        #expect(clock.sleeperCount == 1)
+        #expect(statusRuns() == runs)
+        clock.advance(by: .milliseconds(1))
+        #expect(await waitFor { (await rig.git(session.id)?.additions ?? 0) > before.additions })
+        await rig.service.stop()
+    }
+
+    /// Fires a change in a worktree, then one during every status run there; expects each run `waits[i]` ms after the
+    /// previous one (`changing`: each run first edits README.md, so it publishes).
+    private func churn(waits: [Int], maxBackoff: Duration, changing: Bool) async throws {
+        let clock = ManualClock()
+        let rig = try await Rig.make(maxBackoff: maxBackoff, clock: clock)
         defer { rig.f.temp.remove() }
         let (_, path) = try await rig.worktree(baseRef: "main")
         await rig.service.start()
@@ -269,16 +341,26 @@ private struct Rig {
             rig.runner.records.filter { $0.directory == directory && $0.arguments.contains("status") && $0.end != nil }.count
         }
         // Continuous churn in the worktree alone: every status run there sees a change while it runs.
+        let edits = Mutex(0)
         rig.runner.setDuringRun { arguments, folder in
-            if folder == directory, arguments.contains("status") { rig.watching.fire(in: path) }
+            guard folder == directory, arguments.contains("status") else { return }
+            if changing {
+                let lines = edits.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                try? GitFixture.write("hello\n" + String(repeating: "more\n", count: lines), to: "README.md", in: path)
+            }
+            rig.watching.fire(in: path)
         }
         var runs = statusRuns()
         rig.watching.fire(in: path)
-        for round in 1...3 {
+        for (round, wait) in waits.enumerated() {
             await clock.waitForSleepers(1)
             #expect(clock.sleeperCount == 1, "round \(round)")
-            #expect(statusRuns() == runs, "round \(round): no run before the debounce")
-            clock.advance(by: .milliseconds(49))
+            #expect(statusRuns() == runs, "round \(round): no run before the wait")
+            clock.advance(by: .milliseconds(wait - 1))
+            #expect(clock.sleeperCount == 1, "round \(round): still waiting 1 ms early")
             #expect(statusRuns() == runs, "round \(round): not 1 ms early")
             clock.advance(by: .milliseconds(1))
             let next = runs + 1

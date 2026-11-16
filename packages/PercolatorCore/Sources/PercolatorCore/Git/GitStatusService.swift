@@ -22,6 +22,8 @@ actor GitStatusService {
 
     private final class Watch {
         var handle: (any FileWatchHandle)?
+        /// Drops batches that only touch ignored paths (build output, #645).
+        var filter: IgnoreFilter?
         var debounce: Task<Void, Never>?
         var poll: Task<Void, Never>?
         /// The first refresh after the watch started.
@@ -42,6 +44,8 @@ actor GitStatusService {
     private let computer: DiffComputer
     private let watching: any FileWatching
     private let debounce: Duration
+    /// Longest wait between reruns while changes keep coming but refreshes keep finding nothing new (#645).
+    private let maxBackoff: Duration
     private let pollInterval: Duration
     /// Times the debounce and the poll (tests inject a `ManualClock`).
     private let clock: any Clock<Duration>
@@ -52,12 +56,14 @@ actor GitStatusService {
     /// Per session: the newest computation started and the newest one applied, so a slow older run never overwrites a newer one.
     private var started: [SessionID: UInt64] = [:]
     private var applied: [SessionID: UInt64] = [:]
+    /// Watcher batches dropped as ignored-only (for tests).
+    private var dropped = 0
 
     /// `configs` supplies the configured base for a worktree that stored none (nil: `HEAD`), as `DiffService` uses it.
     init(
         store: StateStore, hub: EventHub, git: Git = Git(), watching: any FileWatching = FSEventsWatching(),
-        debounce: Duration = .milliseconds(500), pollInterval: Duration = .seconds(30), maxConcurrent: Int = 2,
-        configs: ProjectConfigs? = nil, clock: any Clock<Duration> = ContinuousClock()
+        debounce: Duration = .milliseconds(500), maxBackoff: Duration = .seconds(4), pollInterval: Duration = .seconds(30),
+        maxConcurrent: Int = 2, configs: ProjectConfigs? = nil, clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.store = store
         self.hub = hub
@@ -65,6 +71,7 @@ actor GitStatusService {
         self.computer = DiffComputer(git: Git(executable: git.executable, runner: gated, timeout: min(git.timeout, .seconds(30))))
         self.watching = watching
         self.debounce = debounce
+        self.maxBackoff = max(debounce, maxBackoff)
         self.pollInterval = pollInterval
         self.clock = clock
         self.configs = configs
@@ -99,6 +106,9 @@ actor GitStatusService {
 
     /// Number of sessions watched (for tests).
     func watchCount() -> Int { watches.count }
+
+    /// Watcher batches dropped because they touched only ignored paths (for tests).
+    func droppedCount() -> Int { dropped }
 
     /// Scans, then follows `.sessionUpserted`. A subscription the hub ended (overflow) is replaced and rescanned.
     private func follow(_ first: AsyncStream<SequencedEvent>) async {
@@ -141,9 +151,10 @@ actor GitStatusService {
         // A change reported while the watch is being created is covered by the first refresh below: dropped here, not hopped
         // through a `Task` that the scheduler may run after that refresh finished (a needless second run, #337).
         let creating = Mutex(true)
-        let handle = watching.watch(workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] _ in
+        watch.filter = IgnoreFilter(root: workspace, git: computer.git)
+        let handle = watching.watch(workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] events in
             guard !creating.withLock({ $0 }) else { return }
-            Task { await self?.changed(id) }
+            Task { await self?.changed(id, events) }
         }
         creating.withLock { $0 = false }
         watch.handle = handle
@@ -166,6 +177,21 @@ actor GitStatusService {
     }
 
     // MARK: Refresh
+
+    /// A watcher batch: dropped when it only touches ignored paths, else marks the session changed.
+    private func changed(_ id: SessionID, _ events: FileEvents) async {
+        guard let watch = watches[id] else { return }
+        if let filter = watch.filter {
+            var relevant = filter.cachedVerdict(events)
+            if relevant == nil { relevant = await filter.isRelevant(events) }
+            guard relevant == true else {
+                dropped += 1
+                return
+            }
+            guard watches[id] === watch else { return }
+        }
+        changed(id)
+    }
 
     private func changed(_ id: SessionID) {
         guard let watch = watches[id] else { return }
@@ -203,31 +229,42 @@ actor GitStatusService {
         }
         watch.refreshing = true
         defer { watch.refreshing = false }
+        var unchanged = 0
         while true {
             watch.dirty = false
-            await refresh(id)
+            unchanged = await refresh(id) ? 0 : unchanged + 1
             guard watch.dirty, watches[id] === watch, !Task.isCancelled else { return }
-            // Changes arrived during the run: wait a debounce before the next one (still `refreshing`, so further
-            // changes only mark it dirty), so continuous churn runs git at most once per debounce, never back to back.
-            try? await clock.sleep(for: debounce)
+            // Changes arrived during the run: wait before the next one (still `refreshing`, so further changes only mark
+            // it dirty), so continuous churn runs git at most once per debounce, never back to back; doubled per run in a
+            // row that published nothing, up to `maxBackoff` (#645).
+            try? await clock.sleep(for: Self.backoff(debounce: debounce, unchanged: unchanged, max: maxBackoff))
             guard watches[id] === watch, !Task.isCancelled else { return }
         }
     }
 
-    /// Recomputes the session's summary now and publishes it if it changed (also the test seam).
-    func refresh(_ id: SessionID) async {
+    /// The wait before a rerun after `unchanged` runs in a row that published nothing: `debounce` doubled per such run,
+    /// at most `max`.
+    nonisolated static func backoff(debounce: Duration, unchanged: Int, max: Duration) -> Duration {
+        var wait = debounce
+        for _ in 0..<Swift.max(0, unchanged) where wait < max { wait *= 2 }
+        return Swift.min(wait, max)
+    }
+
+    /// Recomputes the session's summary now and publishes it if it changed (also the test seam). True when it published.
+    @discardableResult
+    func refresh(_ id: SessionID) async -> Bool {
         guard !stopped, let session = await store.session(id), Self.isLive(session.status),
-              let project = await store.project(session.projectID) else { return }
+              let project = await store.project(session.projectID) else { return false }
         let ticket = (started[id] ?? 0) + 1
         started[id] = ticket
         // A transient failure (git failed or timed out) keeps the last published summary.
-        guard case let .value(summary) = await compute(session, in: project) else { return }
-        guard !stopped, !Task.isCancelled, ticket > (applied[id] ?? 0) else { return }
+        guard case let .value(summary) = await compute(session, in: project) else { return false }
+        guard !stopped, !Task.isCancelled, ticket > (applied[id] ?? 0) else { return false }
         // Archived meanwhile: its upsert clears git; don't bring it back.
-        guard let current = await store.session(id), Self.isLive(current.status) else { return }
-        guard ticket > (applied[id] ?? 0) else { return }
+        guard let current = await store.session(id), Self.isLive(current.status) else { return false }
+        guard ticket > (applied[id] ?? 0) else { return false }
         applied[id] = ticket
-        _ = try? await store.setGit(id, summary)
+        return ((try? await store.setGit(id, summary)) ?? nil) != nil
     }
 
     private enum Outcome {

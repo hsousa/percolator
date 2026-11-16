@@ -343,6 +343,18 @@ final class FactoryCalls: @unchecked Sendable {
         #expect(await attach.ingested.isEmpty)
     }
 
+    /// A caller cancelled before the temp dir exists gets `CancellationError`, not a capture failure, and simctl never runs.
+    @Test func aCancelledScreenshotIsACancellation() async throws {
+        let simctl = FakeSimctl(responses: [Self.png])
+        let service = make(simctl: simctl)
+        let caller = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+        }
+        await #expect(throws: CancellationError.self) { try await untilCancelled(caller) }
+        #expect(simctl.calls.isEmpty)
+    }
+
     @Test func aFailedScreenshotLeavesNoTempDirectory() async throws {
         let simctl = FakeSimctl(failures: [SimctlError.timedOut])
         await #expect(throws: ProtocolError.self) {

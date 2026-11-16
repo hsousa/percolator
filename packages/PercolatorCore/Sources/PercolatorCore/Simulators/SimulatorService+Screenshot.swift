@@ -14,7 +14,20 @@ extension SimulatorService {
         try validator(params.udid)
         let display = folds[params.udid]?.screenshotDisplay ?? "primary"
         let directory = try await Self.makePrivateDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let shot = try await screenshot(params, display: display, into: directory, keepsFullCapture: keepsFullCapture)
+            await Self.removeDirectory(directory)
+            return shot
+        } catch {
+            await Self.removeDirectory(directory)
+            throw error
+        }
+    }
+
+    /// The capture in `directory` (removed by the caller, on `BlockingIO`, whatever happens).
+    private func screenshot(
+        _ params: SimulatorScreenshotParams, display: String, into directory: URL, keepsFullCapture: Bool
+    ) async throws -> SimulatorScreenshot {
         let target = directory.appending(path: "screenshot.png")
         let arguments = ["io", params.udid, "screenshot", "--type=png", "--display=\(display)", target.path]
         do { _ = try await simctl.run(arguments) } catch is CancellationError {
@@ -64,42 +77,55 @@ extension SimulatorService {
     static let maxCaptureBytes = SimulatorFullCapture.maxSize
 
     /// A fresh `percolator-sim-shot-<uuid>` directory in the temp dir, mode 0700 (created with it: never world-readable).
-    @concurrent private static func makePrivateDirectory() async throws -> URL {
+    /// File work here runs on `BlockingIO`.
+    private static func makePrivateDirectory() async throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-sim-shot-\(UUID().uuidString)")
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try await BlockingIO.run {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
         }
         return directory
     }
 
+    static func removeDirectory(_ directory: URL) async {
+        await BlockingIO.runToCompletion { try? FileManager.default.removeItem(at: directory) }
+    }
+
     /// The capture file's bytes; empty when simctl left none (refused as not a PNG). Over `maxCaptureBytes` → too large.
-    @concurrent private static func readCapture(_ file: URL) async throws -> Data {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
-        defer { try? handle.close() }
-        let data = (try? handle.read(upToCount: maxCaptureBytes + 1)) ?? nil
-        guard let data else { return Data() }
-        guard data.count <= maxCaptureBytes else {
-            throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
+    private static func readCapture(_ file: URL) async throws -> Data {
+        try await BlockingIO.run {
+            guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
+            defer { try? handle.close() }
+            let data = (try? handle.read(upToCount: maxCaptureBytes + 1)) ?? nil
+            guard let data else { return Data() }
+            guard data.count <= maxCaptureBytes else {
+                throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
+            }
+            return data
         }
-        return data
     }
 
     /// The PNG sent back in the response: `png` itself up to `AttachmentLimits.maxReadBytes`, else a smaller PNG re-encoded
     /// by `ImageNormalizer` (so base64-in-JSON stays under the 16 MiB frame limit). The attachment keeps full resolution.
-    @concurrent private static func inlineCopy(of png: Data) async throws -> Data {
+    private static func inlineCopy(of png: Data) async throws -> Data {
         let cap = Int(AttachmentLimits.maxReadBytes)
         if png.count <= cap { return png }
-        let file = FileManager.default.temporaryDirectory.appending(path: "sim-shot-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        guard (try? png.write(to: file)) != nil,
-              let encoded = ImageNormalizer.encode(file, limits: .init(maxEncodedBytes: cap, maxLongEdge: 4096, allowJPEG: false)),
-              encoded.mediaType == "image/png", encoded.data.count <= cap else {
-            throw ProtocolError(code: .simulatorUnavailable, message: "The screenshot was too large to return")
+        return try await BlockingIO.run {
+            let file = FileManager.default.temporaryDirectory.appending(path: "sim-shot-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard (try? png.write(to: file)) != nil,
+                  let encoded = ImageNormalizer.encode(file, limits: .init(maxEncodedBytes: cap, maxLongEdge: 4096, allowJPEG: false)),
+                  encoded.mediaType == "image/png", encoded.data.count <= cap else {
+                throw ProtocolError(code: .simulatorUnavailable, message: "The screenshot was too large to return")
+            }
+            return encoded.data
         }
-        return encoded.data
     }
 
     /// `yyyy-MM-dd 'at' HH.mm.ss` in the local time zone.

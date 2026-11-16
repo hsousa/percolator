@@ -22,6 +22,12 @@ struct KnownEnvironment: Sendable {
 /// launchd starts the daemon with an almost empty environment, and a daemon started from a terminal
 /// (or from inside Claude Code) has one that shouldn't leak into agents, so neither is used.
 actor ShellEnvironment {
+    /// Its executor (#761): every freshness check stats the startup files, `known()` included (synchronous), so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.shell-environment"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     static let marker = "__PERCOLATOR_ENV__"
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "environment")
 

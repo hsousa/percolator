@@ -5,6 +5,12 @@ import PercolatorProtocol
 /// complete line decodes to (with `makeDecoder`, a fresh one per file). Polls (a few times a second) instead of watching:
 /// the file is one Claude owns, and a poll is trivially testable.
 actor TranscriptTail: HistoryMirror {
+    /// Its executor (#761): every poll stats and reads the transcript, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.transcript-tail"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private let locate: @Sendable () -> URL?
     private let interval: Duration
     private let publish: @Sendable (AgentEvent) -> Void

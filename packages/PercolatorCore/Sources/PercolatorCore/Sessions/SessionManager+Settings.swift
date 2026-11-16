@@ -92,7 +92,9 @@ extension SessionManager {
         }
         let entry = project.settings?[.icon]
         let directory = root.appending(path: IconImageStore.directoryName).path
-        let iconLeft = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).contains(where: IconImageStore.isIconName)
+        let iconLeft = await BlockingIO.runToCompletion {
+            ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).contains(where: IconImageStore.isIconName)
+        }
         do {
             if let path = importedPath(entry?.user) {
                 try await GitExclude.ensureIconExcluded(root: root, path: path)

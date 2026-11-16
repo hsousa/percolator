@@ -17,6 +17,14 @@ enum BlockingIO {
         try await run(timeout: nil, work)
     }
 
+    /// `work` on the I/O queue, run and awaited even for a cancelled caller (#761): cleanup that must happen (a removal)
+    /// or a read whose absence would be taken for "nothing there".
+    static func runToCompletion<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
+    }
+
     /// `run`, also giving up with `ProtocolError(.internalError, timeout.message)` once `timeout.clock` passes
     /// `timeout.seconds` (`Deadline`).
     static func run<T: Sendable>(

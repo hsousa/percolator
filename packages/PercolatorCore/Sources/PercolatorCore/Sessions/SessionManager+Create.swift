@@ -490,8 +490,10 @@ extension SessionManager {
         // Only for a worktree Percolator branched: prune is repository-wide, and an existing branch's failed checkout
         // registered nothing, so it must not prune other stale registrations (`remove` deregistered an inserted one).
         if branch != nil { try? await worktrees.prune(repository: repository) }
-        if let contents = try? FileManager.default.contentsOfDirectory(atPath: path.path), contents.isEmpty {
-            try? FileManager.default.removeItem(at: path)
+        await BlockingIO.runToCompletion {
+            if let contents = try? FileManager.default.contentsOfDirectory(atPath: path.path), contents.isEmpty {
+                try? FileManager.default.removeItem(at: path)
+            }
         }
         if let branch {
             try? await worktrees.deleteBranch(repository: repository, branch: branch, force: true)

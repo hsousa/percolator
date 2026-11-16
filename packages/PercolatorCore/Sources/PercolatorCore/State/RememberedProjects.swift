@@ -7,6 +7,12 @@ import PercolatorProtocol
 /// Reads are tolerant (an unreadable or wrongly shaped file is empty, one malformed entry is dropped alone); a file of a
 /// newer `version` is ignored and never overwritten; write failures are logged, never thrown.
 actor RememberedProjects {
+    /// Its executor (#761): every change rewrites the file synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.remembered-projects"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     static let logger = Logger(subsystem: "dev.percolator.daemon", category: "remembered-projects")
     static let version = 1
     fileprivate static let maxText = 1024

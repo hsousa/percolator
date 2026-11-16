@@ -7,6 +7,12 @@ import PercolatorProtocol
 /// that shares everything but the login with the person's own `~/.claude`. Account ids are one namespace across providers.
 /// A provider's default account is the person's own login (`~/.claude`) and is never stored here.
 actor AccountStore {
+    /// Its executor (#761): account create, rename, remove and default changes write `accounts.json` and lay out account directories synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.accounts"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     /// Never linked into an account's config directory: they hold the login and its refresh lock.
     static let neverShared = [".credentials.json", ".oauth_refresh.lock"]
     private static let schemaVersion = 1

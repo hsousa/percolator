@@ -4,6 +4,12 @@ import PercolatorProtocol
 
 /// The devices paired with this Mac (`<home>/remote/devices.json`, 0600).
 actor DeviceStore {
+    /// Its executor (#761): pairing, removal and touches rewrite the file synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.devices"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private static let schemaVersion = 1
     private static let touchInterval: TimeInterval = 60
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "devices")

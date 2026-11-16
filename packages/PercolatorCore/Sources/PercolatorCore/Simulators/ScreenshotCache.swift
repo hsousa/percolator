@@ -5,6 +5,12 @@ import PercolatorProtocol
 /// Full-resolution simulator captures the daemon keeps after returning a downscaled inline copy (#312), read back in
 /// chunks with `simulator.screenshot.read`. Files live in a private 0700 directory (0600 each), newest 4 / 256 MiB.
 actor ScreenshotCache {
+    /// Its executor (#761): adopting, evicting and reading captures are file moves, removals and reads, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.screenshot-cache"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     static let maxEntries = 4
     static let maxBytes = 256 << 20
     /// Leftover directories of a crashed daemon are swept once they are older than this.
@@ -86,13 +92,16 @@ actor ScreenshotCache {
         }
     }
 
-    @concurrent private static func readBytes(_ url: URL, offset: Int, count: Int) async -> Data? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        do {
-            try handle.seek(toOffset: UInt64(offset))
-            return try handle.read(upToCount: count) ?? Data()
-        } catch { return nil }
+    /// On `BlockingIO`, so a read never holds the cache's queue (nil also for a cancelled caller).
+    private static func readBytes(_ url: URL, offset: Int, count: Int) async -> Data? {
+        (try? await BlockingIO.run { () -> Data? in
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            do {
+                try handle.seek(toOffset: UInt64(offset))
+                return try handle.read(upToCount: count) ?? Data()
+            } catch { return nil }
+        }) ?? nil
     }
 
     /// Parents already swept by this process: the temp dir can hold 100k+ entries, so listing it per cache would stall.

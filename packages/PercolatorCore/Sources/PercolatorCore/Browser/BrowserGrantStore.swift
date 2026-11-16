@@ -8,6 +8,12 @@ import PercolatorProtocol
 /// dropped alone and logged); a file of a newer `version`, malformed or wrong-shape JSON, an unreadable or oversized file reads as empty and is
 /// never overwritten (decisions made meanwhile live in an in-memory overlay for the run); write failures are logged, never thrown.
 actor BrowserGrantStore {
+    /// Its executor (#761): every grant change rewrites the file synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.browser-grants"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     static let logger = Logger(subsystem: "dev.percolator.daemon", category: "browser-grants")
     static let version = 1
     static let maxFileBytes = 4 * 1024 * 1024

@@ -501,7 +501,9 @@ actor TerminalSupervisor: TerminalAttaching {
             }
             try await typed { try await store.updateSession(session.id) { $0.terminals.removeAll { $0.id == id } } }
             hub.remove(id)
-            scrollbackStore(session.projectID)?.remove(id)
+            if let scrollback = scrollbackStore(session.projectID) {
+                await BlockingIO.runToCompletion { scrollback.remove(id) }
+            }
             return
         }
         try await teardown(id)
@@ -556,7 +558,8 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         await entry.process?.terminate()
         await entry.watcher?.value
-        // No suspension from here: a flush can't run between the entry going and the file going, so removal wins.
+        // The entry goes before the file: no later flush picks the terminal up, and a write already running sees it gone
+        // when it lands and removes the file again (`write`), so removal wins.
         hub.remove(id)
         entries[id] = nil
         flushed[id] = nil
@@ -564,7 +567,9 @@ actor TerminalSupervisor: TerminalAttaching {
         dirtySince[id] = nil
         alerts.limiter.forget(id)
         typists.forget(id)
-        entry.scrollback?.remove(id)
+        if let scrollback = entry.scrollback {
+            await BlockingIO.runToCompletion { scrollback.remove(id) }
+        }
         if let failure { throw Self.protocolError(failure) }
     }
 
@@ -744,7 +749,9 @@ extension TerminalSupervisor {
         for (id, endOffset) in done {
             guard let entry = entries[id], !entry.closing else {
                 // Closed while the write ran: removal wins.
-                jobs.first { $0.id == id }?.store.remove(id)
+                if let store = jobs.first(where: { $0.id == id })?.store {
+                    await BlockingIO.runToCompletion { store.remove(id) }
+                }
                 continue
             }
             flushed[id] = max(flushed[id] ?? 0, endOffset)

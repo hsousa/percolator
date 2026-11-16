@@ -13,6 +13,12 @@ struct AttachmentLocation: Hashable, Sendable {
 /// Every agent's uploaded attachments (`Agents/Attachments/AGENTS.md`). One actor for the daemon, so commits, `markSent`
 /// and sweeps of one agent's `index.json` never interleave; hashing and classification happen before `commit`, off it.
 actor AttachmentStore {
+    /// Its executor (#761): commits, index read-modify-writes and sweeps touch files synchronously (an index write never interleaves with another), so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// (`BlockingIO`).
+    static let queueLabel = "dev.percolator.daemon.attachments"
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     static let unsentLifetime: TimeInterval = 7 * 24 * 3600
     static let sweepInterval: Duration = .seconds(24 * 3600)
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "attachments")
@@ -292,39 +298,43 @@ actor AttachmentStore {
 
     /// Copies `source`'s store into `destination`'s, a fork's new agent (#147): `index.json` and every `<sha>/` dir (a
     /// `.converted-v1.png` sibling included), cloned on APFS by `FileManager`; `.uploads/` and `index.json.corrupt` are
-    /// skipped. Off the actor: it reads `source` as files (an index write is an atomic rename) and writes only `destination`,
-    /// a new agent's dir nothing reads yet. False when the source has nothing to copy. A failure throws, leaving a partial
-    /// copy for the caller to remove (`removeStore`).
-    @concurrent static func copyStore(from source: AttachmentLocation, to destination: AttachmentLocation) async throws -> Bool {
-        let manager = FileManager.default
-        let items = ((try? manager.contentsOfDirectory(atPath: source.directory.path)) ?? [])
-            .filter { $0 != ".uploads" && $0 != AttachmentIndex.corruptFileName }
-        guard !items.isEmpty else { return false }
-        try makeAgentDirectory(destination)
-        for item in items {
-            try manager.copyItem(at: source.directory.appending(path: item), to: destination.directory.appending(path: item))
+    /// skipped. Off the actor, on `BlockingIO`: it reads `source` as files (an index write is an atomic rename) and writes
+    /// only `destination`, a new agent's dir nothing reads yet. False when the source has nothing to copy. A failure throws,
+    /// leaving a partial copy for the caller to remove (`removeStore`).
+    static func copyStore(from source: AttachmentLocation, to destination: AttachmentLocation) async throws -> Bool {
+        try await BlockingIO.run {
+            let manager = FileManager.default
+            let items = ((try? manager.contentsOfDirectory(atPath: source.directory.path)) ?? [])
+                .filter { $0 != ".uploads" && $0 != AttachmentIndex.corruptFileName }
+            guard !items.isEmpty else { return false }
+            try makeAgentDirectory(destination)
+            for item in items {
+                try manager.copyItem(at: source.directory.appending(path: item), to: destination.directory.appending(path: item))
+            }
+            return true
         }
-        return true
     }
 
     /// Rewrites `source`'s store paths in a fork's transcript (`[File #n: …]`, an unsendable `[Image #n: …]`) to
     /// `destination`'s (#147), plain and with JSON-escaped slashes, so its rebuild resolves them against its own copy and
-    /// the agent reads that copy. Atomic, permissions kept; untouched when no path matches.
-    @concurrent static func repointPaths(in file: URL, from source: AttachmentLocation, to destination: AttachmentLocation) async throws {
-        let manager = FileManager.default
-        var data = try Data(contentsOf: file)
-        let original = data
-        for escaped in [false, true] {
-            func prefix(_ location: AttachmentLocation) -> Data {
-                let path = location.directory.path + "/"
-                return Data((escaped ? path.replacingOccurrences(of: "/", with: "\\/") : path).utf8)
+    /// the agent reads that copy. Atomic, permissions kept; untouched when no path matches. On `BlockingIO`.
+    static func repointPaths(in file: URL, from source: AttachmentLocation, to destination: AttachmentLocation) async throws {
+        try await BlockingIO.run {
+            let manager = FileManager.default
+            var data = try Data(contentsOf: file)
+            let original = data
+            for escaped in [false, true] {
+                func prefix(_ location: AttachmentLocation) -> Data {
+                    let path = location.directory.path + "/"
+                    return Data((escaped ? path.replacingOccurrences(of: "/", with: "\\/") : path).utf8)
+                }
+                data.replace(prefix(source), with: prefix(destination))
             }
-            data.replace(prefix(source), with: prefix(destination))
+            guard data != original else { return }
+            let permissions = try manager.attributesOfItem(atPath: file.path)[.posixPermissions]
+            try data.write(to: file, options: .atomic)
+            if let permissions { try manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path) }
         }
-        guard data != original else { return }
-        let permissions = try manager.attributesOfItem(atPath: file.path)[.posixPermissions]
-        try data.write(to: file, options: .atomic)
-        if let permissions { try manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path) }
     }
 
     /// Removes an agent's whole store directory (a fork's copy when the fork fails, #147); nothing when there is none.

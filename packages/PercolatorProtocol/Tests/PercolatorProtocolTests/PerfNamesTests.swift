@@ -16,7 +16,7 @@ import Testing
             Perf.Name.terminalDeliver, Perf.Name.terminalParse, Perf.Name.terminalReattach, Perf.Name.viewBody,
             Perf.Name.transcriptRows, Perf.Name.transcriptUpdate, Perf.Name.transcriptMeasure, Perf.Name.markdownParse,
             Perf.Name.request, Perf.Name.stateWrite, Perf.Name.sessionUpserted, Perf.Name.gitSpawn, Perf.Name.agentFrame,
-            Perf.Name.agentSend,
+            Perf.Name.agentSend, Perf.Name.agentSubscribe, Perf.Name.historyRebuild,
         ]
         #expect(names.map { "\($0)" } == [
             "store.apply", "agent.publish", "scene.persist", "session.switch",
@@ -24,7 +24,7 @@ import Testing
             "terminal.deliver", "terminal.parse", "terminal.reattach", "view.body",
             "transcript.rows", "transcript.update", "transcript.measure", "markdown.parse",
             "request", "state.write", "session.upserted", "git.spawn", "agent.frame",
-            "agent.send",
+            "agent.send", "agent.subscribe", "history.rebuild",
         ])
     }
 

@@ -52,7 +52,7 @@ enum ClaudeTranscriptFork {
         return lines
     }
 
-    private static func object(_ line: Data) -> [String: Any]? {
+    static func object(_ line: Data) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
     }
 

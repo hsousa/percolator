@@ -42,10 +42,11 @@ import PercolatorProtocol
         let (snapshot, _) = try await f.agents.subscribe(agent)
         #expect(snapshot.hasMore)
         #expect(snapshot.firstIndex > 0)
-        #expect(snapshot.firstIndex + snapshot.conversation.items.count == 2 * turns)
         let frame = try Envelope.response(id: 1, .conversation(snapshot)).frame()
         #expect(FrameCodec.fits(frame))
-        #expect(frame.payload.count <= ConversationWindow.byteBudget + 64 * 1024)
+        #expect(frame.payload.count <= ConversationWindow.snapshotByteBudget + 64 * 1024)
+        // Past the recent-first read (4 MiB): the older part isn't loaded until a page reaches it.
+        #expect(f.agents.hub.older(agent) != nil)
 
         var items = snapshot.conversation.items
         var before = snapshot.firstIndex
@@ -58,8 +59,12 @@ import PercolatorProtocol
             before = page.firstIndex
             more = page.hasMore
         }
-        #expect(before == 0)
         let full = await f.agents.conversation(of: agent)
+        #expect(full.items.count == 2 * turns)
+        // The older part took the indices below the recent part's 0.
+        #expect(full.baseIndex < 0)
+        #expect(before == full.baseIndex)
+        #expect(snapshot.firstIndex + snapshot.conversation.items.count == full.baseIndex + full.items.count)
         #expect(items == full.items)
         guard case let .user(first)? = items.first else { Issue.record("expected the first prompt"); return }
         #expect(first.text == "prompt 0")
@@ -71,16 +76,18 @@ import PercolatorProtocol
         let entered = Mutex(false)
         /// Set when nobody released the cut in time: the actor was stuck behind it. Bounded so a regression fails instead of hanging.
         let timedOut = Mutex(false)
-        func cut(_ conversation: Conversation) -> (conversation: Conversation, hasMore: Bool) {
+        func cut(_ conversation: Conversation, _ context: ConversationWindow.Context) -> (conversation: Conversation, hasMore: Bool) {
             entered.withLock { $0 = true }
             if released.wait(timeout: .now() + .seconds(5)) == .timedOut { timedOut.withLock { $0 = true } }
-            return ConversationWindow.latest(of: conversation)
+            return ConversationWindow.latest(of: conversation, context: context)
         }
         func release() { released.signal() }
-        func pageCut(_ conversation: Conversation, _ agent: AgentID, _ before: Int, _ limit: Int?) -> AgentHistoryPage {
+        func pageCut(
+            _ conversation: Conversation, _ agent: AgentID, _ before: Int, _ limit: Int?, _ context: ConversationWindow.Context
+        ) -> AgentHistoryPage {
             entered.withLock { $0 = true }
             if released.wait(timeout: .now() + .seconds(5)) == .timedOut { timedOut.withLock { $0 = true } }
-            return ConversationWindow.page(of: conversation, agent: agent, before: before, limit: limit)
+            return ConversationWindow.page(of: conversation, agent: agent, before: before, limit: limit, context: context)
         }
     }
 

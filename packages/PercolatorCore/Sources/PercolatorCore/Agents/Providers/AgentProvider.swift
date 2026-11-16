@@ -64,6 +64,16 @@ struct RebuiltHistory: Hashable, Sendable {
     /// Whether the records carry the turn results themselves; false: they come from the agent's `TurnLog`, merged by
     /// timestamp (Claude never writes its `result` line to the transcript).
     var hasTurnResults: Bool
+    /// History before `records` that a recent-first read (`AgentProvider.rebuildRecentHistory`) left for
+    /// `rebuildOlderHistory`; nil when the records start at the beginning (or the budget's edge).
+    var older: OlderHistory?
+}
+
+/// Where the part of a history a recent-first read left out lies: a byte range of the provider's history file, meaningful
+/// only to the provider that made it.
+struct OlderHistory: Hashable, Sendable {
+    var start: UInt64
+    var end: UInt64
 }
 
 /// Follows a conversation's history while the agent's TUI runs in a terminal, publishing what it adds. `start()` follows
@@ -137,6 +147,12 @@ protocol AgentProvider: Sendable {
     /// `conversationID`'s history, at most about `byteBudget` bytes of it from the end (older history is left out); nil
     /// when there is none (or the id is invalid). The supervisor passes `historyByteBudget`.
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory?
+    /// Like `rebuildHistory`, but only about the last `recentBytes` of it when that starts at a turn (#648): what a first
+    /// view shows, while `older` names the rest (within `byteBudget`) for `rebuildOlderHistory`. Default: the whole
+    /// `rebuildHistory`.
+    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory?
+    /// The part of the history `older` names, decoded on its own; nil when it can't be read as it was (gone, shortened).
+    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory?
     /// A mirror of `conversationID`'s history for a hand-off, polling every `interval` and publishing each event it reads.
     /// Acquires nothing: it may be dropped unstarted (see `HistoryMirror`).
     func makeMirror(
@@ -242,6 +258,12 @@ extension AgentProvider {
 
     /// One conversation window, unless the provider keeps more history than a client is ever sent.
     var historyByteBudget: Int { ConversationWindow.byteBudget }
+
+    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory? {
+        await rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
+    }
+
+    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory? { nil }
 
     func forkConversation(
         from sources: [ConversationForkSource], messageID: String, into destination: ConversationForkDestination, context: HistoryContext

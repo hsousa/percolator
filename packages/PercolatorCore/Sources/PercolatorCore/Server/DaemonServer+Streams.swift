@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PercolatorProtocol
 import Synchronization
 
@@ -74,6 +75,13 @@ extension DaemonServer {
         defer { subscribed.open() }
         await withTaskCancellationHandler {
             let subscription: (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
+            // Ended once the snapshot is sent (or the subscribe failed or was superseded).
+            var signpost: OSSignpostIntervalState? = Perf.daemon.beginInterval(Perf.Name.agentSubscribe, id: Perf.daemon.makeSignpostID())
+            func endSignpost() {
+                if let state = signpost { Perf.daemon.endInterval(Perf.Name.agentSubscribe, state) }
+                signpost = nil
+            }
+            defer { endSignpost() }
             do {
                 subscription = try await conversations.subscribe(agent)
             } catch {
@@ -81,6 +89,7 @@ extension DaemonServer {
                 subscribed.open()
                 let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
                 do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }
+                endSignpost()
                 // Repeated failing resubscribes chain stand-ins, each awaiting the one before, down to the live stream.
                 await previous?.task.value
                 return
@@ -99,6 +108,7 @@ extension DaemonServer {
                 connection.cancel()
                 return
             }
+            endSignpost()
             // Superseded while subscribing: the snapshot answered the request, but a newer request owns the agent now.
             guard !Task.isCancelled else { return }
             await forward(subscription.events, of: agent, after: subscription.snapshot.seq, on: connection)

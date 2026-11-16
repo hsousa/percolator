@@ -12,8 +12,9 @@ import Synchronization
 /// Seq assignment, fold and fan-out, and a subscribe's snapshot plus registration, all happen under `channels`' lock.
 /// A consumer can go away during a delivery made under that lock, so ending only flags its `HubSubscriber`; see there.
 ///
-/// Bounds: a snapshot or history page carries at most `ConversationWindow.byteBudget` of items, and a channel nobody
-/// follows is dropped (`evict`) and rebuilt from the transcript on its next use.
+/// Bounds: a snapshot carries at most `ConversationWindow.snapshotByteBudget` of items and a history page
+/// `ConversationWindow.byteBudget`, and a channel nobody follows is dropped (`evict`) and rebuilt from the transcript on
+/// its next use (recent part first, the rest on demand: `Older`).
 final class ConversationHub: Sendable {
     /// Events a subscriber may have queued before it is considered too slow and cut off.
     static let defaultCapacity = 4096
@@ -21,10 +22,21 @@ final class ConversationHub: Sendable {
     /// Hands every channel its own `generation`, hub-wide (a dropped and recreated channel never repeats one).
     private static let generations = Atomic<UInt64>(0)
 
+    /// The part of an agent's history a recent-first load (#648) left out: the provider's `OlderHistory`, read on demand.
+    struct Older: Hashable, Sendable {
+        var history: OlderHistory
+        /// Turn results recorded before this belong to the older part (the loaded part's merge left them out); nil when
+        /// the loaded part has no timed record.
+        var turnsBefore: Date?
+    }
+
     private struct Channel {
         /// Unique per channel: a conversation evicted, removed (archive, clear) and rebuilt comes back under another one.
         let generation = ConversationHub.generations.add(1, ordering: .relaxed).newValue
+        let sizes: ItemSizes
         var conversation = Conversation()
+        /// History older than `conversation` that isn't loaded yet; snapshots and pages say `hasMore` while it is set.
+        var older: Older?
         var seq: UInt64 = 0
         /// Set once an event is published or a transcript seeded; a bare subscription doesn't count.
         var loaded = false
@@ -61,6 +73,8 @@ final class ConversationHub: Sendable {
 
         /// Drops ended subscribers. Losing a follower counts as a use, so the idle clock restarts when the last one
         /// leaves: an agent watched for longer than the timeout isn't evicted the moment its view closes.
+        var context: ConversationWindow.Context { ConversationWindow.Context(sizes: sizes, hasOlder: older != nil) }
+
         mutating func pruneEnded() {
             let before = subscribers.count
             subscribers = subscribers.filter { !$0.value.isEnded }
@@ -69,7 +83,7 @@ final class ConversationHub: Sendable {
     }
 
     /// Cuts a conversation into a window; `ConversationWindow.latest` unless a test holds it up.
-    typealias WindowCut = @Sendable (Conversation) -> (conversation: Conversation, hasMore: Bool)
+    typealias WindowCut = @Sendable (Conversation, ConversationWindow.Context) -> (conversation: Conversation, hasMore: Bool)
 
     /// A subscription before its snapshot is cut: the stream is live and `conversation` is a copy taken at `seq`, so
     /// `snapshot()` matches the stream exactly. Cutting JSON-encodes up to `ConversationWindow.byteBudget` of items, so
@@ -79,10 +93,11 @@ final class ConversationHub: Sendable {
         let conversation: Conversation
         let seq: UInt64
         let events: AsyncStream<AgentStreamEvent>
+        fileprivate let context: ConversationWindow.Context
         fileprivate let cut: WindowCut
 
         func snapshot() -> ConversationSnapshot {
-            let window = cut(conversation)
+            let window = cut(conversation, context)
             return ConversationSnapshot(agentID: agentID, conversation: window.conversation, seq: seq, hasMore: window.hasMore)
         }
     }
@@ -93,26 +108,34 @@ final class ConversationHub: Sendable {
         let conversation: Conversation
         let before: Int
         let limit: Int?
+        let context: ConversationWindow.Context
         fileprivate let cut: PageCut
 
         func page() -> AgentHistoryPage {
-            cut(conversation, agentID, before, limit)
+            cut(conversation, agentID, before, limit, context)
         }
     }
 
     private let channels = Mutex<[AgentID: Channel]>([:])
-    typealias PageCut = @Sendable (Conversation, AgentID, Int, Int?) -> AgentHistoryPage
+    typealias PageCut = @Sendable (Conversation, AgentID, Int, Int?, ConversationWindow.Context) -> AgentHistoryPage
 
     private let cut: WindowCut
     private let pageCut: PageCut
+    private let measure: ItemSizes.Measure
 
-    /// The cuts are injectable so a test can hold one up.
+    /// The cuts are injectable so a test can hold one up, the measure so a test can count it.
     init(
-        cut: @escaping WindowCut = { ConversationWindow.latest(of: $0) },
-        pageCut: @escaping PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) }
+        cut: @escaping WindowCut = { ConversationWindow.latest(of: $0, context: $1) },
+        pageCut: @escaping PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3, context: $4) },
+        measure: @escaping ItemSizes.Measure = { ConversationWindow.measure($0, results: $1) }
     ) {
         self.cut = cut
         self.pageCut = pageCut
+        self.measure = measure
+    }
+
+    private func makeChannel() -> Channel {
+        Channel(sizes: ItemSizes(measure: measure))
     }
 
     /// Whether `agent` has state (an event was published or a transcript seeded) until evicted (`evictIdleConversations`).
@@ -120,14 +143,43 @@ final class ConversationHub: Sendable {
         channels.withLock { $0[agent]?.loaded ?? false }
     }
 
-    /// Starts `agent` from `conversation` (e.g. rebuilt from its transcript) unless it already has state.
-    /// Call before anyone subscribes: subscribers aren't told about seeded content.
-    func seed(_ agent: AgentID, with conversation: Conversation) {
+    /// Starts `agent` from `conversation` (e.g. rebuilt from its transcript) unless it already has state; `older` names
+    /// history before it that isn't loaded (`prependOlder`). Call before anyone subscribes: subscribers aren't told about
+    /// seeded content.
+    func seed(_ agent: AgentID, with conversation: Conversation, older: Older? = nil) {
         channels.withLock { channels in
             guard !(channels[agent]?.loaded ?? false) else { return }
-            channels[agent, default: Channel()].conversation = conversation
-            channels[agent, default: Channel()].loaded = true
-            channels[agent, default: Channel()].lastUsed = .now
+            channels[agent, default: makeChannel()].conversation = conversation
+            channels[agent, default: makeChannel()].older = older
+            channels[agent, default: makeChannel()].loaded = true
+            channels[agent, default: makeChannel()].lastUsed = .now
+        }
+    }
+
+    /// The agent's history not loaded yet, with its channel's generation; nil when all of it is.
+    func older(_ agent: AgentID) -> (generation: UInt64, older: Older)? {
+        channels.withLock { channels in channels[agent].flatMap { channel in channel.older.map { (channel.generation, $0) } } }
+    }
+
+    /// Puts `conversation` (the history `older` named, rebuilt) before the agent's items: their absolute indices stay,
+    /// the older ones take the indices below (negative for a channel seeded at 0), and its tool results and info fill in
+    /// what the channel lacks. Followers aren't told: they page older items in. Only while the channel is the one
+    /// `generation` names and still waits for exactly `older` (an eviction, clear, archive or another load got there
+    /// first); true if prepended. An empty `conversation` just marks the older part gone (unreadable history).
+    @discardableResult
+    func prependOlder(_ agent: AgentID, generation: UInt64, older: Older, conversation: Conversation) -> Bool {
+        channels.withLock { channels in
+            guard var channel = channels[agent], channel.generation == generation, channel.older == older else { return false }
+            // Taken out so the edit below doesn't copy the items.
+            channels[agent] = nil
+            channel.conversation.items.insert(contentsOf: conversation.items, at: 0)
+            channel.conversation.baseIndex -= conversation.items.count
+            channel.conversation.toolResults.merge(conversation.toolResults) { current, _ in current }
+            if channel.conversation.info == nil { channel.conversation.info = conversation.info }
+            channel.older = nil
+            channel.lastUsed = .now
+            channels[agent] = channel
+            return true
         }
     }
 
@@ -148,7 +200,7 @@ final class ConversationHub: Sendable {
     func publish(_ event: AgentEvent, for agent: AgentID) {
         Perf.daemon.emitEvent(Perf.Name.agentFrame)
         // Mutated in place through the dictionary so the conversation isn't copied per event.
-        let overflowed = channels.withLock { $0[agent, default: Channel()].append(event, agent: agent) }
+        let overflowed = channels.withLock { $0[agent, default: makeChannel()].append(event, agent: agent) }
         // Outside the lock: nothing needs it, and finishing resumes a waiting consumer.
         for subscriber in overflowed {
             subscriber.finish()
@@ -166,14 +218,14 @@ final class ConversationHub: Sendable {
     func attach(_ agent: AgentID, capacity: Int = ConversationHub.defaultCapacity) -> Attachment {
         precondition(capacity > 0, "capacity must be positive")
         let (subscriber, stream) = HubSubscriber<AgentStreamEvent>.make(capacity: capacity, merge: Self.mergeDelta)
-        let (conversation, seq) = channels.withLock { channels in
-            channels[agent, default: Channel()].pruneEnded()
-            channels[agent, default: Channel()].subscribers[UUID()] = subscriber
-            channels[agent, default: Channel()].lastUsed = .now
-            let channel = channels[agent, default: Channel()]
-            return (channel.conversation, channel.seq)
+        let (conversation, seq, context) = channels.withLock { channels in
+            channels[agent, default: makeChannel()].pruneEnded()
+            channels[agent, default: makeChannel()].subscribers[UUID()] = subscriber
+            channels[agent, default: makeChannel()].lastUsed = .now
+            let channel = channels[agent, default: makeChannel()]
+            return (channel.conversation, channel.seq, channel.context)
         }
-        return Attachment(agentID: agent, conversation: conversation, seq: seq, events: stream, cut: cut)
+        return Attachment(agentID: agent, conversation: conversation, seq: seq, events: stream, context: context, cut: cut)
     }
 
     /// UTF-8 bytes of text a merged delta may reach; past it the next delta is queued apart, so a slow consumer's frames
@@ -209,11 +261,11 @@ final class ConversationHub: Sendable {
 
     /// Copies the conversation for a page without cutting it.
     func pendingPage(_ agent: AgentID, before: Int, limit: Int?) -> PendingPage {
-        let conversation = channels.withLock { channels -> Conversation in
+        let (conversation, context) = channels.withLock { channels -> (Conversation, ConversationWindow.Context) in
             channels[agent]?.lastUsed = .now
-            return channels[agent]?.conversation ?? Conversation()
+            return (channels[agent]?.conversation ?? Conversation(), channels[agent]?.context ?? ConversationWindow.Context())
         }
-        return PendingPage(agentID: agent, conversation: conversation, before: before, limit: limit, cut: pageCut)
+        return PendingPage(agentID: agent, conversation: conversation, before: before, limit: limit, context: context, cut: pageCut)
     }
 
     /// Marks the channel as used now, so eviction leaves it alone for another timeout.

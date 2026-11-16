@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -137,6 +138,85 @@ import PercolatorProtocol
         let high = ConversationWindow.page(of: conversation, agent: Self.agent, before: Int.max, limit: nil)
         #expect(high.items == conversation.items)
         #expect(high.firstIndex == -5)
+    }
+
+    /// #648: opening a session sends a quarter of what a page holds.
+    @Test func theSnapshotHoldsLessThanAPage() throws {
+        var full = Conversation()
+        let filler = String(repeating: "x", count: 10_000)
+        for index in 0 ..< 300 {
+            full.items.append(.user(UserMessage(id: "u\(index)", text: filler, parentToolUseID: nil)))
+        }
+        let size = try Self.size(full.items[0])
+        let snapshot = ConversationWindow.latest(of: full)
+        #expect(snapshot.hasMore)
+        #expect(snapshot.conversation.items.count == ConversationWindow.snapshotByteBudget / size)
+        let page = ConversationWindow.page(of: full, agent: Self.agent, before: .max, limit: ConversationWindow.maxPageLimit)
+        #expect(page.items.count == 300)
+        #expect(ConversationWindow.snapshotByteBudget * 4 == ConversationWindow.byteBudget)
+    }
+
+    /// Older history not loaded yet (`ConversationHub.Older`) is still more to page in.
+    @Test func olderHistoryNotLoadedYetIsMore() {
+        let full = Self.conversation(4)
+        let older = ConversationWindow.Context(hasOlder: true)
+        let window = ConversationWindow.latest(of: full, context: older)
+        #expect(window.conversation.items == full.items)
+        #expect(window.hasMore)
+        let first = ConversationWindow.page(of: full, agent: Self.agent, before: 2, limit: 5, context: older)
+        #expect(first.firstIndex == 0)
+        #expect(first.hasMore)
+    }
+
+    /// Counts the measures an `ItemSizes` makes.
+    final class MeasureCount: Sendable {
+        let count = Mutex(0)
+        var value: Int { count.withLock { $0 } }
+        func sizes() -> ItemSizes {
+            ItemSizes { [self] item, results in
+                count.withLock { $0 += 1 }
+                return ConversationWindow.measure(item, results: results)
+            }
+        }
+    }
+
+    @Test func measuredSizesAreReusedWhileTheItemAndItsResultsAreUnchanged() throws {
+        let measures = MeasureCount()
+        let context = ConversationWindow.Context(sizes: measures.sizes())
+        var full = Self.conversation(10)
+        let budget = try (6 ..< 10).reduce(0) { total, index in
+            let results = ConversationWindow.toolUseIDs(in: full.items[index]).compactMap { full.toolResults[$0] }
+            return total + (try Self.size(full.items[index], results: results))
+        }
+        let window = ConversationWindow.latest(of: full, budget: budget, context: context)
+        // The same cut as measuring every time: the four that fit, and the fifth that didn't.
+        #expect(window == ConversationWindow.latest(of: full, budget: budget))
+        #expect(measures.value == 5)
+        _ = ConversationWindow.latest(of: full, budget: budget, context: context)
+        _ = ConversationWindow.page(of: full, agent: Self.agent, before: 10, limit: 3, context: context)
+        #expect(measures.value == 5)
+
+        // A prompt edited in place and a tool result that changed are measured again; nothing else is.
+        full.items[8] = .user(UserMessage(id: "u8", text: "shorter", parentToolUseID: nil))
+        full.toolResults["t9"] = ToolResult(toolUseID: "t9", content: "longer output", isError: false, truncated: false)
+        let page = ConversationWindow.page(of: full, agent: Self.agent, before: 10, limit: 4, context: context)
+        #expect(page == ConversationWindow.page(of: full, agent: Self.agent, before: 10, limit: 4))
+        #expect(measures.value == 7)
+    }
+
+    /// Sizes are kept by absolute index: older items put before (a lower base) don't shift the newer ones' entries.
+    @Test func measuredSizesSurviveOlderItemsPutBefore() {
+        let measures = MeasureCount()
+        let context = ConversationWindow.Context(sizes: measures.sizes())
+        let full = Self.conversation(10)
+        var newer = full
+        newer.items = Array(full.items[6...])
+        newer.toolResults = full.toolResults.filter { ["t7", "t9"].contains($0.key) }
+        newer.baseIndex = 6
+        _ = ConversationWindow.latest(of: newer, context: context)
+        #expect(measures.value == 4)
+        _ = ConversationWindow.latest(of: full, context: context)
+        #expect(measures.value == 10)
     }
 
     @Test func theWindowKeepsTheTasks() {

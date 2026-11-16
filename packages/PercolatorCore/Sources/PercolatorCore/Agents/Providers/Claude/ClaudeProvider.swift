@@ -135,6 +135,25 @@ struct ClaudeProvider: AgentProvider {
         return ClaudeTranscripts.history(from: ClaudeTranscripts.readTail(of: url, limit: byteBudget))
     }
 
+    /// `ClaudeTranscripts.readRecent`'s newest part, decoded; its `older` range for `rebuildOlderHistory`.
+    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory? {
+        guard let url = ClaudeTranscripts.find(sessionID: conversationID, workspace: context.workspace, environment: context.environment) else {
+            return nil
+        }
+        let (recent, older) = ClaudeTranscripts.readRecent(of: url, limit: byteBudget, recent: recentBytes)
+        var history = ClaudeTranscripts.history(from: recent)
+        history.older = older
+        return history
+    }
+
+    /// The lines `older` names (`ClaudeTranscripts.readOlder`), decoded with a fresh decoder: the range starts at a real
+    /// prompt's turn boundary on the newer side, so nothing the newer part decoded depends on it.
+    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory? {
+        guard let url = ClaudeTranscripts.find(sessionID: conversationID, workspace: context.workspace, environment: context.environment),
+              let lines = ClaudeTranscripts.readOlder(of: url, older) else { return nil }
+        return ClaudeTranscripts.history(from: lines)
+    }
+
     /// A `TranscriptTail` over the transcript `ClaudeTranscripts.find` finds (looked up again on every poll: the TUI may
     /// create it after the hand-off starts).
     /// What Claude read before the budget was per provider.

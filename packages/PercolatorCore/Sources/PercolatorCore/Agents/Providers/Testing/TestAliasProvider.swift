@@ -87,6 +87,14 @@ struct TestAliasProvider: AgentProvider {
         await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
     }
 
+    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory? {
+        await claude.rebuildRecentHistory(conversationID: conversationID, context: context, byteBudget: byteBudget, recentBytes: recentBytes)
+    }
+
+    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory? {
+        await claude.rebuildOlderHistory(conversationID: conversationID, context: context, older: older)
+    }
+
     func makeMirror(
         conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
     ) async -> any HistoryMirror {

@@ -105,6 +105,12 @@ actor AgentSupervisor {
     /// Per agent: the MCP grant of its hand-off TUI (one TUI per agent at a time), released when the hand-off ends
     /// (`stopMirroring`), on `forget` and at shutdown.
     private var handoffGrants: [AgentID: McpGrant] = [:]
+    /// History bytes a conversation load decodes first (#648, `AgentProvider.rebuildRecentHistory`); the rest loads when
+    /// a page or the read scope needs it (`loadOlder`).
+    static let defaultRecentHistoryBytes = 4 * 1024 * 1024
+    let recentHistoryBytes: Int
+    /// Per agent: the load of its older history in flight, so racing pages share one.
+    private var olderLoads: [AgentID: Task<Void, Never>] = [:]
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
@@ -115,8 +121,10 @@ actor AgentSupervisor {
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
         knownEnvironment: KnownEnvironmentProvider? = nil, attachments: AttachmentStore? = nil,
         attachmentPrepareHook: (@Sendable () -> Void)? = nil, mcp: McpServerSetup? = nil,
-        invalidateEnvironment: @escaping @Sendable () async -> Void = {}
+        invalidateEnvironment: @escaping @Sendable () async -> Void = {},
+        recentHistoryBytes: Int = AgentSupervisor.defaultRecentHistoryBytes
     ) {
+        self.recentHistoryBytes = recentHistoryBytes
         self.invalidateEnvironment = invalidateEnvironment
         self.attachmentPrepareHook = attachmentPrepareHook
         self.attachmentStore = attachments
@@ -499,9 +507,43 @@ actor AgentSupervisor {
         return (attachment.snapshot(), attachment.events)
     }
 
-    /// The page of the agent's conversation just before absolute index `before`; cut off the actor like `subscribe`.
+    /// The page of the agent's conversation just before absolute index `before`; cut off the actor like `subscribe`. A page
+    /// reaching the start of a recent-first load (#648) loads the older history first (`loadOlder`) and is cut again.
     nonisolated func history(_ agentID: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
-        try await pendingHistory(agentID, before: before, limit: limit).page()
+        let pending = try await pendingHistory(agentID, before: before, limit: limit)
+        let page = pending.page()
+        guard pending.context.hasOlder, page.firstIndex <= pending.conversation.baseIndex else { return page }
+        await loadOlder(agentID)
+        return try await pendingHistory(agentID, before: before, limit: limit).page()
+    }
+
+    /// Loads the agent's older history a recent-first load left out (`ConversationHub.Older`) and puts it before the
+    /// conversation; nothing when there is none. Racing calls share one load. A conversation evicted, cleared or archived
+    /// meanwhile isn't touched (`prependOlder` checks the channel generation). History the provider can no longer read
+    /// ends the older part empty, so pages stop saying `hasMore`.
+    func loadOlder(_ agentID: AgentID) async {
+        if let load = olderLoads[agentID] { return await load.value }
+        guard let (generation, older) = hub.older(agentID) else { return }
+        let load = Task { await self.performOlderLoad(agentID, generation: generation, older: older) }
+        olderLoads[agentID] = load
+        await load.value
+        olderLoads[agentID] = nil
+    }
+
+    private func performOlderLoad(_ agentID: AgentID, generation: UInt64, older: ConversationHub.Older) async {
+        guard let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
+              let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.conversationID,
+              let provider = provider(for: agent) else {
+            hub.prependOlder(agentID, generation: generation, older: older, conversation: Conversation())
+            return
+        }
+        let config = await configs.config(for: project)
+        let history = await historyContext(for: agent, in: session, project: project, config: config)
+        let conversation = await Self.rebuildOlderConversation(
+            agent: agentID, conversationID: conversationID, provider: provider, older: older, history: history,
+            turnLog: turnLog(for: session), attachments: await attachmentResolver(for: agentID, in: session)
+        )
+        hub.prependOlder(agentID, generation: generation, older: older, conversation: conversation)
     }
 
     /// Loads the agent and registers a subscriber, leaving the cut to the caller.
@@ -952,7 +994,7 @@ actor AgentSupervisor {
         }
         var rebuilt = await Self.rebuildConversation(
             agent: agent.id, conversationID: agent.conversationID, provider: provider(for: agent), history: history, turnLog: turnLog(for: session),
-            attachments: await attachmentResolver(for: agent.id, in: session)
+            attachments: await attachmentResolver(for: agent.id, in: session), recentBytes: recentHistoryBytes
         )
         await afterRebuild?()
         // No suspension between this check and `hub.seed`: a clear can't slip in between.
@@ -963,7 +1005,7 @@ actor AgentSupervisor {
         rebuilt.conversation.tasks = book(for: agent.id, in: session).tasks
         let queued = queue(of: agent.id, in: session)
         rebuilt.conversation.queue = queued.isEmpty ? nil : queued
-        hub.seed(agent.id, with: rebuilt.conversation)
+        hub.seed(agent.id, with: rebuilt.conversation, older: rebuilt.older)
         await seedStatus(
             from: rebuilt, agent: agent.id, session: session.id, conversationID: agent.conversationID, replacingEffective: replacingEffective)
     }
@@ -1541,8 +1583,8 @@ extension AgentSupervisor {
     // MARK: Touched paths (ADR 0004)
 
     /// Every absolute path `sessionID`'s agents touched (`TouchedPaths`), from each agent's conversation as the hub holds it
-    /// (loaded first when evicted). Empty for an unknown or archived session. Each agent's index rescans only what changed
-    /// (`TouchedPathIndex`); the scan runs off the actor.
+    /// (loaded first when evicted, older history included). Empty for an unknown or archived session. Each agent's index
+    /// rescans only what changed (`TouchedPathIndex`); the scan runs off the actor.
     func touchedPaths(in sessionID: SessionID) async -> Set<String> {
         guard let session = await store.session(sessionID), session.status != .archived else { return [] }
         var all = Set<String>()
@@ -1550,6 +1592,8 @@ extension AgentSupervisor {
             // Only an evicted conversation is loaded: `ensureLoaded` on a loaded one would `touch` it, so a preview's
             // reads (every chunk) would keep the session's conversations from ever being evicted.
             if !hub.isLoaded(agent.id) { try? await ensureLoaded(agent.id) }
+            // The scope is every path the agent touched, so the history a recent-first load left out loads too.
+            await loadOlder(agent.id)
             guard let state = hub.generationAndConversation(agent.id) else { continue }
             let index = await Self.index(touchedIndexes[agent.id] ?? TouchedPathIndex(), state: state, provider: provider(for: agent), home: touchedHome)
             all.formUnion(index.paths)

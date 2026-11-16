@@ -7,25 +7,55 @@ extension AgentSupervisor {
     struct RebuiltConversation {
         var conversation: Conversation
         var contextUsage: Int?
+        /// History before `conversation` the provider left out of a recent-first read (#648).
+        var older: ConversationHub.Older?
     }
 
-    /// Reads the history through the agent's provider; turn results it doesn't carry come from the agent's `TurnLog`. No
-    /// provider (an unregistered one), no conversation id or no history is an empty conversation.
+    /// Reads the newest `recentBytes` or so of the history through the agent's provider (`rebuildRecentHistory`); turn
+    /// results it doesn't carry come from the agent's `TurnLog`. No provider (an unregistered one), no conversation id or
+    /// no history is an empty conversation.
     @concurrent
     static func rebuildConversation(
         agent: AgentID, conversationID: String?, provider: (any AgentProvider)?, history: HistoryContext, turnLog: TurnLog?,
-        attachments: AttachmentResolver?
+        attachments: AttachmentResolver?, recentBytes: Int
     ) async -> RebuiltConversation {
+        let signpost = Perf.daemon.beginInterval(Perf.Name.historyRebuild, id: Perf.daemon.makeSignpostID(), "recent")
+        defer { Perf.daemon.endInterval(Perf.Name.historyRebuild, signpost) }
         guard let id = conversationID, let provider,
-              var rebuilt = await provider.rebuildHistory(conversationID: id, context: history, byteBudget: provider.historyByteBudget) else {
+              var rebuilt = await provider.rebuildRecentHistory(
+                  conversationID: id, context: history, byteBudget: provider.historyByteBudget, recentBytes: recentBytes
+              ) else {
             return RebuiltConversation(conversation: Conversation())
         }
         if let attachments { rebuilt = attachments.resolve(rebuilt) }
         // This check is the one that counts: `rebuild` merges the log's results only into a history that has none of its own.
-        return rebuild(
+        var result = rebuild(
             rebuilt, turns: rebuilt.hasTurnResults ? [] : turnLog?.read(agent) ?? [],
             idleCompactions: turnLog?.readIdleCompactions(agent).map(\.compaction) ?? []
         )
+        // The merge left out results older than every timed record: those belong to the older part.
+        result.older = rebuilt.older.map { ConversationHub.Older(history: $0, turnsBefore: rebuilt.records.compactMap(\.timestamp).min()) }
+        return result
+    }
+
+    /// The part of the history `older` names, rebuilt on its own: the turn results recorded before `older.turnsBefore`
+    /// (none without it), the idle compactions whose notices it holds. Empty when the provider can't read it any more.
+    @concurrent
+    static func rebuildOlderConversation(
+        agent: AgentID, conversationID: String, provider: any AgentProvider, older: ConversationHub.Older, history: HistoryContext,
+        turnLog: TurnLog?, attachments: AttachmentResolver?
+    ) async -> Conversation {
+        let signpost = Perf.daemon.beginInterval(Perf.Name.historyRebuild, id: Perf.daemon.makeSignpostID(), "older")
+        defer { Perf.daemon.endInterval(Perf.Name.historyRebuild, signpost) }
+        guard var rebuilt = await provider.rebuildOlderHistory(conversationID: conversationID, context: history, older: older.history) else {
+            return Conversation()
+        }
+        if let attachments { rebuilt = attachments.resolve(rebuilt) }
+        var turns: [TurnLog.Entry] = []
+        if !rebuilt.hasTurnResults, let before = older.turnsBefore {
+            turns = (turnLog?.read(agent) ?? []).filter { $0.at < before }
+        }
+        return rebuild(rebuilt, turns: turns, idleCompactions: turnLog?.readIdleCompactions(agent).map(\.compaction) ?? []).conversation
     }
 
     static func rebuildConversation(_ history: RebuiltHistory, turns: [TurnLog.Entry]) -> Conversation {

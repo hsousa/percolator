@@ -81,6 +81,19 @@ import Testing
         #expect(index.paths.isEmpty)
     }
 
+    /// #648: older history put before the items lowers the base; the index scans it all again (positions moved).
+    @Test func anIndexRestartsWhenOlderItemsArePutBefore() {
+        let tool: (ToolUse) -> [String] = { _ in [] }
+        var conversation = Conversation(items: (0 ..< 20).map { Self.assistant("n\($0)", [.text("`/tmp/new\($0)`")]) })
+        var index = TouchedPathIndex()
+        index.update(with: conversation, generation: 1, home: Self.home, tool: tool)
+        conversation.items.insert(Self.assistant("old", [.text("`/tmp/old`")]), at: 0)
+        conversation.baseIndex = -1
+        index.update(with: conversation, generation: 1, home: Self.home, tool: tool)
+        #expect(index.paths.contains("/tmp/old"))
+        #expect(index.paths.count == 21)
+    }
+
     @Test func anOlderItemWhoseToolCallIsStillOpenIsRescannedWhenItsInputArrives() {
         let read: (ToolUse) -> [String] = { $0.input["file_path"]?.stringValue.map { [$0] } ?? [] }
         func call(_ input: [String: JSONValue]) -> ConversationItem {

@@ -1,0 +1,1 @@
+INTERNAL: Cold session opens decode the newest transcript part first and send a smaller first window. (#648)

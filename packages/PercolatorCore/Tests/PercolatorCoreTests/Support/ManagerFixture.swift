@@ -37,8 +37,9 @@ struct ManagerFixture {
         flushClock: any Clock<Duration> = ContinuousClock(),
         conversationIdleTimeout: Duration = .seconds(600),
         transcriptPollInterval: Duration = .milliseconds(20),
-        conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0) },
-        pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) },
+        conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0, context: $1) },
+        pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3, context: $4) },
+        recentHistoryBytes: Int = AgentSupervisor.defaultRecentHistoryBytes,
         hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default,
         accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
@@ -81,7 +82,8 @@ struct ManagerFixture {
             knownEnvironment: knownEnvironment,
             attachments: attachmentStore,
             attachmentPrepareHook: attachmentPrepareHook,
-            mcp: mcp.map { McpServerSetup(tokens: $0.tokens, command: $0.command, socket: Self.socket(in: temp), configRoot: paths.mcpRoot) }
+            mcp: mcp.map { McpServerSetup(tokens: $0.tokens, command: $0.command, socket: Self.socket(in: temp), configRoot: paths.mcpRoot) },
+            recentHistoryBytes: recentHistoryBytes
         )
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)

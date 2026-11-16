@@ -73,11 +73,13 @@ enum TouchedPaths {
 /// One agent's touched paths, kept up to date by rescanning only what may have changed since the last scan: the last
 /// `rescanTail` items (streaming), and every earlier item still holding a tool call without its result (`open`: a
 /// parallel subagent's call may get its input after many other items). A new hub `generation` (the conversation was
-/// reloaded) or fewer items than scanned (cleared) starts over.
+/// reloaded), another base index (older history put before the items, #648) or fewer items than scanned (cleared) starts
+/// over.
 struct TouchedPathIndex: Sendable {
     static let rescanTail = 8
 
     private(set) var generation: UInt64?
+    private(set) var baseIndex = 0
     private(set) var scanned = 0
     private(set) var paths: Set<String> = []
     /// Indices of items whose tool calls haven't all got a result yet.
@@ -85,8 +87,9 @@ struct TouchedPathIndex: Sendable {
 
     mutating func update(with conversation: Conversation, generation: UInt64, home: String, tool: (ToolUse) -> [String]) {
         let items = conversation.items
-        if generation != self.generation || items.count < scanned {
+        if generation != self.generation || conversation.baseIndex != baseIndex || items.count < scanned {
             self.generation = generation
+            baseIndex = conversation.baseIndex
             scanned = 0
             paths = []
             open = []

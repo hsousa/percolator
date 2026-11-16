@@ -51,6 +51,10 @@ public enum Perf {
         // Daemon intervals.
         public static let request: StaticString = "request"
         public static let stateWrite: StaticString = "state.write"
+        /// One `agent.subscribe` (#648): loading the conversation (a rebuild when it isn't in memory) to its snapshot sent.
+        public static let agentSubscribe: StaticString = "agent.subscribe"
+        /// A conversation rebuilt from its history. Message: `recent` (a load's first part) or `older` (the rest, on demand).
+        public static let historyRebuild: StaticString = "history.rebuild"
         // Daemon events.
         /// Message: the upsert's cause (the `StateStore` caller).
         public static let sessionUpserted: StaticString = "session.upserted"

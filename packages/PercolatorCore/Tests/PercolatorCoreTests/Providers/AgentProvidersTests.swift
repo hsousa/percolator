@@ -122,4 +122,28 @@ private struct MarkedProvider: AgentProvider {
         await TestAliasProvider("alias", loginScratch: temp.url.appending(path: "scratch")).relocateConversation(id, context: context)
         #expect(FileManager.default.fileExists(atPath: target.path))
     }
+
+    /// #648: a provider without a recent-first read has no older part to give; the test alias reads as Claude.
+    @Test func olderHistoryDefaultsToNoneAndTheAliasReadsItAsClaude() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let id = "00000000-0000-4000-8000-000000000001"
+        let workspace = temp.url.appending(path: "w", directoryHint: .isDirectory)
+        let folder = temp.url.appending(path: "config/projects", directoryHint: .isDirectory)
+            .appending(path: ClaudeTranscripts.folderName(forWorkspace: workspace), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try RecentFirstLoadTests.transcript(0 ..< 4).write(to: folder.appending(path: "\(id).jsonl"))
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.appending(path: "config").path]
+        let context = HistoryContext(workspace: workspace, environment: environment, config: ResolvedConfig(PercolatorConfig()), registry: ProcessGroupRegistry(), binary: nil)
+        let older = OlderHistory(start: 0, end: UInt64(RecentFirstLoadTests.transcript(0 ..< 2).count))
+
+        #expect(await MarkedProvider(id: "x", marker: "m").rebuildOlderHistory(conversationID: id, context: context, older: older) == nil)
+        let alias = TestAliasProvider("alias", loginScratch: temp.url.appending(path: "scratch"))
+        let recent = try #require(await alias.rebuildRecentHistory(
+            conversationID: id, context: context, byteBudget: 1 << 20, recentBytes: RecentFirstLoadTests.transcript(2 ..< 4).count
+        ))
+        #expect(recent.older == older)
+        let rebuilt = try #require(await alias.rebuildOlderHistory(conversationID: id, context: context, older: older))
+        #expect(rebuilt == ClaudeTranscripts.history(from: RecentFirstLoadTests.transcript(0 ..< 2)))
+    }
 }

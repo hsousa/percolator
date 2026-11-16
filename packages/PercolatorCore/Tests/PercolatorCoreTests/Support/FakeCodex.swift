@@ -328,7 +328,10 @@ struct FakeCodex {
     /// Every line written to the fake's stdin so far, across launches.
     func stdinLines() -> [String] {
         guard let log = try? String(contentsOf: directory.appending(path: "stdin.log"), encoding: .utf8) else { return [] }
-        return log.split(separator: "\n").map(String.init)
+        // Whole lines only: a long line the fake is still writing must not count (or match) as a line yet.
+        var lines = log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        lines.removeLast()
+        return lines.filter { !$0.isEmpty }
     }
 
     /// The stdin lines decoded, across launches (unparseable lines skipped).

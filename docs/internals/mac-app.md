@@ -32,8 +32,13 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 - Origin = the host's `lastGoodURL ?? url` cut to `scheme://host[:port]` (a route may carry a token in user/path/query).
 - Switch: `FileQuarantineSetting` (`quarantineOffHosts`, ids switched off; on by default) in this Mac's defaults, never a host setting (a host could switch off its own). Hosts > Edit… `hosts-edit-quarantine`, written only by a successful Save; Remove forgets it (re-adding starts on).
 
+## Simulator full-resolution screenshot (#312)
+
+- `isLocal`: reads `full.path` once via `readFile` (default `LocalFullScreenshotReader`: `@concurrent`, `O_NONBLOCK|O_NOFOLLOW`, regular file of exactly `full.size` in 1...`SimulatorFullCapture.maxSize`, reads <= size+1 bytes, else throws).
+- Remote, empty `path` or one failed read -> `fullScreenshot` (Client chunks). Failure keeps the inline image, `fullState = .failed`. Option-click and Attach stay inline.
+
 ## Scene state persistence (#631)
-- `SceneSideEffects` watches `scene.state` by value -> `WindowStateStore.save`; each change restarts a 500 ms debounce (injected clock). Encode + atomic `windows.json` write run on `WindowStateWriter`'s serial queue; the encoded string comes back to the window's `@SceneStorage` (a write's strings only if no newer write's were delivered). Never encode `ClientSceneState` or touch the file on the main thread per change.
+- `ScenePersistence` (#632: the only body reading whole `scene.state`) watches it by value -> `WindowStateStore.save`; each change restarts a 500 ms debounce (injected clock). Encode + atomic `windows.json` write run on `WindowStateWriter`'s serial queue; the encoded string comes back to the window's `@SceneStorage` (a write's strings only if no newer write's were delivered). Never encode `ClientSceneState` or touch the file on the main thread per change.
 - Flush: `NSApplication.willResignActive` -> `flush()` (background); `willTerminate` -> `flushNow()` (`queue.sync`, behind queued writes, also when nothing is pending). `resolve` (and a re-run `.task` with an id) prefers the copy over `@SceneStorage`: `@SceneStorage` gets each string only after its write, so it can lag by the last change; the copy never does. A failed write deletes the copy (it would win while stale). Loaded entries are decoded once at launch so an unchanged restore writes nothing. A crash loses at most the last debounce window.
 
 ## Project (ADR 0011)

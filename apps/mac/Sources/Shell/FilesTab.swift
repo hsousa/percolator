@@ -58,8 +58,8 @@ struct FilesTab: View {
     /// This window's tree over the shared session, restored from and saved to the window's `ClientSceneState.files`.
     static func makeModel(files: FilesSession, scene: SceneModel, session: SessionID) -> FileTreeModel {
         FileTreeModel(
-            files: files, state: scene.state.filesState(for: session),
-            onStateChange: { [scene] state in scene.state.setFilesState(state, for: session) }
+            files: files, state: scene.filesState(for: session),
+            onStateChange: { [scene] state in scene.setFilesState(state, for: session) }
         )
     }
 

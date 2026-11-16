@@ -92,7 +92,7 @@ private struct AgentTab: View {
                     wantsFocus: wantsFocus ?? false,
                     hasSurfaceFocus: scene.hasFocus(.agent(agentID), in: session),
                     onFocusGained: { [scene, session] in scene.setFocus(.agent(agentID), in: session) },
-                    draft: scene.state.draft(for: agentID),
+                    draft: scene.unobservedState.draft(for: agentID),  // the composer's initial text only (#632)
                     onDraftChange: { [scene] in scene.setDraft($0, for: agentID) },
                     limitAccountName: LimitBannerModel.accountName(for: activity.limit, in: host.store.accounts),
                     accountChoices: LimitBannerModel.switchChoices(

@@ -23,7 +23,7 @@ struct SessionWorkspaceView: View {
 
     var body: some View {
         let layout = session.effectiveLayout
-        let selection = scene.state.selection(in: session)
+        let selection = scene.selection(in: session)
         GeometryReader { row in
             HStack(spacing: 0) {
                 GeometryReader { proxy in
@@ -179,7 +179,7 @@ struct SessionWorkspaceView: View {
         TabDrop.drop(items.map(\.id), on: .toggle(region), before: nil, session: session, scene: scene, actions: actions)
     }
 
-    private var tasksAgent: AgentID? { session.tasksAgent(selection: scene.state.selection(in: session)) }
+    private var tasksAgent: AgentID? { session.tasksAgent(selection: scene.selection(in: session)) }
 
     /// The Tasks entry is offered only when the tasks agent's provider has background tasks (no agent: as before, a
     /// disabled entry).

@@ -8,7 +8,7 @@ import PercolatorUI
 @MainActor enum ComposerDraftHost {
     static func make(agent: AgentID, scene: SceneModel, host: HostScope) -> ComposerDraft {
         ComposerDraft(
-            text: scene.state.draft(for: agent), attachments: scene.state.draftAttachments(for: agent),
+            text: scene.unobservedState.draft(for: agent), attachments: scene.unobservedState.draftAttachments(for: agent),
             uploads: host.attachmentUploads.uploads(for: agent),
             hooks: hooks(agent: agent, scene: scene, sessions: host.agentSessions, store: host.store))
     }

@@ -12,25 +12,93 @@ final class SceneModel {
     let id = UUID()
     /// What `WindowStateStore` and `@SceneStorage` know this window by; survives a relaunch (`id` does not).
     var windowID: UUID?
-    var state = ClientSceneState() {
-        didSet {
-            let collapsed = state.collapsedGroupIDs
-            if collapsed != collapsedGroupIDs { collapsedGroupIDs = collapsed }
-            guard state.selectedSession != oldValue.selectedSession else { return }
-            if let old = oldValue.selectedSession { selection.set(old, false) }
-            if let new = state.selectedSession { selection.set(new, true) }
+    /// What this window restores on relaunch. Only persistence reads it whole (`RootView`'s `ScenePersistence`): a read
+    /// observes every write. Views read the projections below, so a write wakes only readers of the part it changed
+    /// (#632). An equal write changes nothing and wakes no one.
+    var state: ClientSceneState {
+        get {
+            access(keyPath: \.state)
+            return stored
+        }
+        set {
+            let old = stored
+            guard newValue != old else { return }
+            withMutation(keyPath: \.state) { stored = newValue }
+            project(from: old)
         }
     }
+    @ObservationIgnored private var stored = ClientSceneState()
+    /// `state` without observing it: for what a view takes once (a composer's initial text), so later writes wake no one.
+    var unobservedState: ClientSceneState { stored }
+
     /// `state.collapsedGroupIDs`, kept apart so what builds a `SidebarModel` (the List body, the quick-switch list)
     /// isn't woken by every other `state` write, a selection change above all (#633).
     private(set) var collapsedGroupIDs: Set<GroupID> = []
+    /// `state.selectedSession` and `.selectedHost`, kept apart like `collapsedGroupIDs` (#632).
+    private var shownSession: SessionID?
+    private var shownHost: HostRef?
+    /// The simulator tabs' "Show device frame" switch (`state.simulatorShowsFrame`), kept apart (#632).
+    private(set) var simulatorShowsFrame = true
     /// One observable flag per session (#633): a selection change re-runs only the deselected and selected rows.
-    @ObservationIgnored private let selection = ObservedCells<SessionID, Bool>(empty: false)
+    @ObservationIgnored private let selectedFlags = ObservedCells<SessionID, Bool>(empty: false)
+    /// `state`'s per-session and per-agent entries, one cell per key (#632): a tab choice, focus change, draft edit or
+    /// Files change wakes only readers of that session or agent. Keyed like `ClientSceneState`'s dictionaries.
+    @ObservationIgnored private let tabSelections = ObservedCells<String, SurfaceSelection?>(empty: nil)
+    @ObservationIgnored private let focuses = ObservedCells<String, Surface?>(empty: nil)
+    @ObservationIgnored private let drafts = ObservedCells<String, String?>(empty: nil)
+    @ObservationIgnored private let attachments = ObservedCells<String, ComposerAttachments?>(empty: nil)
+    @ObservationIgnored private let files = ObservedCells<String, FilesViewState?>(empty: nil)
+
+    /// Pushes what changed since `old` into the projections; an unchanged part writes nothing. Each step reads `stored`
+    /// afresh: a write made by an observer of an earlier cell (synchronously, inside this) is newer than this one's.
+    private func project(from old: ClientSceneState) {
+        if collapsedGroupIDs != stored.collapsedGroupIDs { collapsedGroupIDs = stored.collapsedGroupIDs }
+        if shownHost != stored.selectedHost { shownHost = stored.selectedHost }
+        if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
+        Self.update(tabSelections, from: old.selections, to: stored.selections)
+        Self.update(focuses, from: old.focus, to: stored.focus)
+        Self.update(drafts, from: old.drafts, to: stored.drafts)
+        Self.update(attachments, from: old.draftAttachments, to: stored.draftAttachments)
+        Self.update(files, from: old.files, to: stored.files)
+        guard shownSession != stored.selectedSession else { return }
+        if let previous = shownSession { selectedFlags.set(previous, false) }
+        shownSession = stored.selectedSession
+        if let new = stored.selectedSession { selectedFlags.set(new, true) }
+    }
+
+    private static func update<Value: Equatable>(
+        _ cells: ObservedCells<String, Value?>, from old: [String: Value], to new: [String: Value]
+    ) {
+        guard old != new else { return }
+        for (key, value) in new where old[key] != value { cells.set(key, value) }
+        for key in old.keys where new[key] == nil { cells.set(key, nil) }
+    }
 
     /// Whether `session` is this window's selection. Reads its own flag only (not `state`), so a row reading it is
     /// woken by its own selection changing, never by another row's or by other window state.
     func isSelected(_ session: SessionID) -> Bool {
-        selection[session]
+        selectedFlags[session]
+    }
+
+    /// `session`'s tab selection per region, resolved against its layout (`ClientSceneState.selection(in:)`); reads
+    /// that session's cell only.
+    func selection(in session: Session) -> SurfaceSelection {
+        (tabSelections[session.id.description] ?? SurfaceSelection()).resolved(in: session.effectiveLayout)
+    }
+
+    /// The agent's unsent composer text (`ClientSceneState.draft(for:)`); reads that agent's cell only.
+    func draft(for agent: AgentID) -> String { drafts[agent.description] ?? "" }
+
+    /// The agent's unsent composer attachments (`ClientSceneState.draftAttachments(for:)`); that agent's cell only.
+    func draftAttachments(for agent: AgentID) -> ComposerAttachments {
+        attachments[agent.description] ?? ComposerAttachments()
+    }
+
+    /// `session`'s Files tab state (`ClientSceneState.filesState(for:)`); reads that session's cell only.
+    func filesState(for session: SessionID) -> FilesViewState { files[session.description] ?? FilesViewState() }
+
+    func setFilesState(_ value: FilesViewState, for session: SessionID) {
+        state.setFilesState(value, for: session)
     }
     var errorMessage: String?
     /// A hand-off was refused because the agent is working: asks whether to interrupt it.
@@ -361,10 +429,10 @@ final class SceneModel {
     }
 
     var selectedSessionID: SessionID? {
-        get { state.selectedSession }
+        get { shownSession }
         set {
             // Every switch to another session is timed (#626); the transcript it shows ends it.
-            if newValue != nil, newValue != state.selectedSession { SessionSwitchProbe.shared.begin() }
+            if newValue != nil, newValue != shownSession { SessionSwitchProbe.shared.begin() }
             state.selectedSession = newValue
         }
     }
@@ -389,7 +457,7 @@ final class SceneModel {
     // MARK: Host
 
     /// The host this window shows: This Mac unless it selected a remote.
-    var selectedHost: HostRef { state.selectedHost ?? .local }
+    var selectedHost: HostRef { shownHost ?? .local }
 
     /// Shows `ref`'s projects and sessions; another host than the current one clears the selected session.
     func selectHost(_ ref: HostRef) {
@@ -457,24 +525,20 @@ final class SceneModel {
     /// A selected host that is no longer known (removed) falls back to This Mac with nothing selected.
     func reconcile(withHosts hosts: Set<HostRef>) {
         let before = selectedHost
-        let reconciled = state.reconciled(withHosts: hosts)
-        if reconciled != state { state = reconciled }
+        state = state.reconciled(withHosts: hosts)
         if selectedHost != before { clearHostState() }
     }
 
     /// Expands the sidebar group of `session`'s project when it is collapsed (no-op, and no state change, otherwise).
     /// `layout` is the shown host's `DaemonStore.sidebar`.
     func expandGroup(containing session: Session, in layout: SidebarLayout, projects: [Project]) {
-        var next = state
-        next.expandGroup(containing: session, in: layout, projects: projects)
-        guard next.collapsedGroups != state.collapsedGroups else { return }
-        state = next  // the sidebar animates the change (`SidebarAnimationKey`)
+        // The sidebar animates the change (`SidebarAnimationKey`).
+        state.expandGroup(containing: session, in: layout, projects: projects)
     }
 
     /// Drops the shown host's collapse keys of groups no longer in `groups` (the shown host's layout, while connected).
     func reconcile(withGroups groups: [GroupID]) {
-        let next = state.reconciled(withGroups: groups)
-        if next != state { state = next }
+        state = state.reconciled(withGroups: groups)
     }
 
     /// The selected session was archived: nothing is selected any more.
@@ -486,19 +550,19 @@ final class SceneModel {
 
     /// Keeps the agent's unsent composer text; restored with the window and when the agent's tab comes back.
     func setDraft(_ text: String, for agent: AgentID) {
-        guard state.draft(for: agent) != text else { return }
+        guard draft(for: agent) != text else { return }
         state.setDraft(text, for: agent)
     }
 
     /// Keeps the agent's composer attachments (#130) beside its draft text; only ready ones are written out.
     func setDraftAttachments(_ value: ComposerAttachments, for agent: AgentID) {
-        guard state.draftAttachments(for: agent) != value else { return }
+        guard draftAttachments(for: agent) != value else { return }
         state.setDraftAttachments(value, for: agent)
     }
 
     /// The simulator tabs' "Show device frame" toggle (#351): per window, restored with it (`ClientSceneState`).
     func setSimulatorShowsFrame(_ shows: Bool) {
-        guard state.simulatorShowsFrame != shows else { return }
+        guard simulatorShowsFrame != shows else { return }
         state.simulatorShowsFrame = shows
     }
 
@@ -634,7 +698,7 @@ final class SceneModel {
     func cycleMainTab(_ step: Int, in session: Session) {
         let tabs = session.effectiveLayout.main
         guard !tabs.isEmpty else { return }
-        let current = state.selection(in: session).main.flatMap { tabs.firstIndex(of: $0) } ?? 0
+        let current = selection(in: session).main.flatMap { tabs.firstIndex(of: $0) } ?? 0
         select(tabs[(current + step + tabs.count) % tabs.count], in: session)
     }
 
@@ -655,8 +719,9 @@ final class SceneModel {
     /// a region that isn't collapsed), else the main region's selection.
     func focusedSurface(in session: Session) -> Surface? {
         let layout = session.effectiveLayout
-        let selection = state.selection(in: session)
-        if let remembered = state.focus(in: session), let region = layout.region(of: remembered),
+        let selection = selection(in: session)
+        // The remembered focus only while still open in the layout (`ClientSceneState.focus(in:)`): its cell only.
+        if let remembered = focuses[session.id.description], let region = layout.region(of: remembered),
            !layout.isCollapsed(region), selection[region] == remembered {
             return remembered
         }

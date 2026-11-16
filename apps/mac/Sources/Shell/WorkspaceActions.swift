@@ -104,7 +104,7 @@ struct WorkspaceActions {
     /// A preview's Reveal in Files Tab: `path` (workspace-relative) selected in this window's Files tab with its folders
     /// expanded, opening the tab (or focusing it). An open tab picks it up through `scene.filesReveals`.
     func revealInFiles(_ path: String, in session: Session) async {
-        scene.state.setFilesState(scene.state.filesState(for: session.id).revealing(path), for: session.id)
+        scene.setFilesState(scene.filesState(for: session.id).revealing(path), for: session.id)
         scene.filesReveals[session.id] = path
         await openFiles(in: session)
     }
@@ -127,7 +127,7 @@ struct WorkspaceActions {
         let surface = Surface.agent(agent)
         let layout = session.effectiveLayout
         guard let region = layout.region(of: surface) else { return }
-        if !layout.isCollapsed(region), scene.state.selection(in: session)[region] == surface { return }
+        if !layout.isCollapsed(region), scene.selection(in: session)[region] == surface { return }
         await show(surface, in: session)
     }
 

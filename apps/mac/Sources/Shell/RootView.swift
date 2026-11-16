@@ -278,13 +278,29 @@ struct RootView: View {
     }
 }
 
-/// `onChange` side effects in their own view, so the dependencies they read don't re-run `RootView`'s body.
-private struct SceneSideEffects: View {
+/// Saves the window's state on every change. The only reader of the whole `scene.state` (#632): its body re-runs on any
+/// state write, so it reads nothing else.
+private struct ScenePersistence: View {
     let scene: SceneModel
     let app: AppModel
-    let host: HostScope
     @Binding var storedState: String
-    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        Color.clear
+            // Compared by value; encoding and the file write happen off the main thread, debounced (#631), and the
+            // encoded string comes back for `@SceneStorage`.
+            .onChange(of: scene.state) { _, state in
+                guard let id = scene.windowID else { return }
+                app.windows.save(state, for: id) { [$storedState] encoded in $storedState.wrappedValue = encoded }
+            }
+    }
+}
+
+/// Side effects of the shown host's sidebar (#632): its body builds a `SidebarModel` for the quick-switch list, so it
+/// re-runs only when the sidebar's rows or the collapsed groups change, never on other window or store writes.
+private struct SidebarSideEffects: View {
+    let scene: SceneModel
+    let host: HostScope
 
     private var quickSwitch: [SidebarModel.QuickSwitchItem] {
         let store = host.store
@@ -294,10 +310,24 @@ private struct SceneSideEffects: View {
         ).quickSwitch
     }
 
-    /// The shown host's sidebar groups (`DaemonStore.sidebar`), in layout order.
-    private var groupIDs: [GroupID] {
-        host.store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.id } else { nil } }
+    var body: some View {
+        Color.clear
+            .background { SelectionExpander(scene: scene, host: host) }
+            // The Session menu follows `scene.quickSwitch` only, set when the items change.
+            .onChange(of: quickSwitch, initial: true) { _, items in scene.setQuickSwitch(items) }
+            // A group deleted here or by another client: its collapse key goes (only from a connected layout).
+            .onChange(of: host.store.sidebar.groupIDs) { _, groups in
+                guard case .connected = host.store.connection else { return }
+                scene.reconcile(withGroups: groups)
+            }
     }
+}
+
+/// A session that gets selected (a click, a notification, a restore, a new session) is never left hidden inside a
+/// collapsed group: its group expands. Its own view: it reads the selected session, which every upsert of it wakes.
+private struct SelectionExpander: View {
+    let scene: SceneModel
+    let host: HostScope
 
     /// The selected session once its project is known: changes when the selection does or when it first resolves
     /// (a restored selection before the connect), never when a group is collapsed by hand.
@@ -313,20 +343,26 @@ private struct SceneSideEffects: View {
 
     var body: some View {
         Color.clear
-            // Compared by value; encoding and the file write happen off the main thread, debounced (#631), and the
-            // encoded string comes back for `@SceneStorage`.
-            .onChange(of: scene.state) { _, state in
-                guard let id = scene.windowID else { return }
-                app.windows.save(state, for: id) { [$storedState] encoded in $storedState.wrappedValue = encoded }
-            }
-            // Reads the sidebar's rows, so it lives here: the Session menu follows `scene.quickSwitch` only.
-            .onChange(of: quickSwitch, initial: true) { _, items in scene.setQuickSwitch(items) }
-            // A session that gets selected (a click, a notification, a restore, a new session) is never left hidden inside
-            // a collapsed group: its group expands.
             .onChange(of: selectionAnchor, initial: true) { _, anchor in
                 guard anchor.resolved, let id = anchor.session, let session = host.store.session(id) else { return }
                 scene.expandGroup(containing: session, in: host.store.sidebar, projects: host.store.projects)
             }
+    }
+}
+
+/// `onChange` side effects in their own view, so the dependencies they read don't re-run `RootView`'s body. The
+/// whole-state save and the sidebar's effects are separate views (`ScenePersistence`, `SidebarSideEffects`, #632).
+private struct SceneSideEffects: View {
+    let scene: SceneModel
+    let app: AppModel
+    let host: HostScope
+    @Binding var storedState: String
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        Color.clear
+            .background { ScenePersistence(scene: scene, app: app, storedState: $storedState) }
+            .background { SidebarSideEffects(scene: scene, host: host) }
             // A removed selected host falls back to This Mac (nothing selected).
             .onChange(of: app.knownHostRefs) { _, known in scene.reconcile(withHosts: known) }
             // Keyed on the store too: switching between two connected hosts reconciles the new host's sessions and
@@ -334,14 +370,9 @@ private struct SceneSideEffects: View {
             .onChange(of: ShownStore(host.store), initial: true) { _, shown in
                 if case .connected = shown.connection {
                     scene.reconcile(with: host.store.sessions)
-                    scene.reconcile(withGroups: groupIDs)
+                    scene.reconcile(withGroups: host.store.sidebar.groupIDs)
                     Task { await host.trust.refreshAll() }
                 }
-            }
-            // A group deleted here or by another client: its collapse key goes (only from a connected layout).
-            .onChange(of: groupIDs) { _, groups in
-                guard case .connected = host.store.connection else { return }
-                scene.reconcile(withGroups: groups)
             }
             // A project removed here or by another window/client: drop what this window still holds for it, reconcile.
             .onChange(of: StoreMembership(host.store)) { _, membership in
@@ -581,5 +612,12 @@ private struct ArchiveRefusalAlert: ViewModifier {
         } message: { pending in
             Text(pending.refusal.message)
         }
+    }
+}
+
+private extension SidebarLayout {
+    /// The layout's groups, in layout order.
+    var groupIDs: [GroupID] {
+        entries.compactMap { if case .group(let group) = $0 { group.id } else { nil } }
     }
 }

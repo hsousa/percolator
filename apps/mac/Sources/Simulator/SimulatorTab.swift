@@ -44,7 +44,7 @@ private struct SimulatorTabContent: View {
             Color.clear
             if let controller, let lease = controller.lease, let stream = controller.stream {
                 SimulatorSurface(session: lease.session, stream: stream, decoder: controller.decoder, toast: controller.toast,
-                                 isLocalHost: controller.isLocal, showsFrame: scene.state.simulatorShowsFrame,
+                                 isLocalHost: controller.isLocal, showsFrame: scene.simulatorShowsFrame,
                                  frameImage: { [controller] frame in await controller.frameImage(for: frame) },
                                  actions: controller.actions)
                     .id(lease.session.key)

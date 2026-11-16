@@ -132,7 +132,8 @@ extension DaemonServer {
         }
     }
 
-    /// Sends one agent's events until its stream ends. An event too big for a frame goes out as `truncated` (same seq).
+    /// Sends one agent's events until its stream ends. Deltas published while a send is in flight arrive merged
+    /// (`ConversationHub.mergeDelta`). An event too big for a frame goes out as `truncated` (same seq).
     /// A stream the hub ended (the client fell behind, or the agent was removed) ends with `streamDropped`, and only this
     /// agent's stream ends. A transport failure drops the connection.
     static func forward(_ events: AsyncStream<AgentStreamEvent>, of agent: AgentID, after seq: UInt64, on connection: any FrameTransport) async {
@@ -140,6 +141,7 @@ extension DaemonServer {
         do {
             for await event in events {
                 try await connection.send(streamFrame(event, maxPayloadLength: connection.maxPayloadLength))
+                Perf.daemon.emitEvent(Perf.Name.agentSend)
                 last = event.seq
             }
             // Cancelled: replaced, unsubscribed or torn down; the request that did it answers for it.

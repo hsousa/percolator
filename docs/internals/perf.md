@@ -38,6 +38,7 @@ Subsystem `dev.percolator.perf`, `Perf` in PercolatorProtocol (names pinned by `
 | daemon | `session.upserted` | event | `StateStore.publishUpsert` | cause: `StateStore` method, or `updateSession`'s caller `<fileID> <function>`; `held` = a coalesced upsert going out (#630) |
 | daemon | `git.spawn` | event | `ProcessRunner.spawn` after `Process.run` of a `git` executable (past `GitGate`; cancelled commands never count) | subcommand (`Git.subcommand`, past global options and their values) |
 | daemon | `agent.frame` | event | `ConversationHub.publish` (each agent stream event) | |
+| daemon | `agent.send` | event | `DaemonServer.forward` per stream frame sent to a connection; deltas merged behind a busy socket count once (#647), so for one agent with one follower, `agent.send` / `agent.frame` = frames per published event (both are unfiltered by agent: measure with a single streaming agent; N followers send N× the frames) | |
 
 Rates (upserts/s by cause, git spawns/min, frames/s): count events in a trace, e.g. `xcrun xctrace record --template 'Logging' --attach percolatord --time-limit 60s --output x.trace` then `xcrun xctrace export --input x.trace --xpath '/trace-toc/run/data/table[@schema="os-signpost"]'`, or Instruments' os_signpost instrument filtered on the subsystem. Session switch / scroll in Instruments: the same subsystem on the app process.
 

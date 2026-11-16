@@ -3,6 +3,36 @@ import Testing
 @testable import PercolatorProtocol
 
 @Suite(.timeLimit(.minutes(1))) struct FrameTests {
+    /// #647: `frame()`/`init(frame:)` share one encoder and decoder; concurrent use matches a fresh `PercolatorJSON` coder.
+    @Test func sharedFrameCodersMatchFreshOnesUnderConcurrency() async throws {
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let envelopes = (0 ..< 64).map { n in
+            Envelope.stream(AgentStreamEvent(agentID: agent, seq: UInt64(n), event: .blockDelta(
+                BlockDelta(messageID: "m\(n)", index: n, kind: .text, text: String(repeating: "é/", count: n)))))
+        }
+        let expected = try envelopes.map { try PercolatorJSON.encoder().encode($0) }
+        let payloads = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+            for (offset, envelope) in envelopes.enumerated() {
+                group.addTask { (offset, try envelope.frame().payload) }
+            }
+            var payloads = [Data](repeating: Data(), count: envelopes.count)
+            for try await (offset, payload) in group { payloads[offset] = payload }
+            return payloads
+        }
+        #expect(payloads == expected)
+        let decoded = try await withThrowingTaskGroup(of: (Int, Envelope, EnvelopeHeader?).self) { group in
+            for (offset, payload) in expected.enumerated() {
+                let frame = Frame(kind: .control, payload: payload)
+                group.addTask { (offset, try Envelope(frame: frame), EnvelopeHeader(frame: frame)) }
+            }
+            var decoded = [(Envelope, EnvelopeHeader?)?](repeating: nil, count: expected.count)
+            for try await (offset, envelope, header) in group { decoded[offset] = (envelope, header) }
+            return decoded
+        }
+        #expect(decoded.map { $0?.0 } == envelopes)
+        #expect(decoded.allSatisfy { $0?.1?.type == "stream" && $0?.1?.id == nil })
+    }
+
     @Test func encodesLengthKindAndPayload() throws {
         let data = try FrameCodec.encode(Frame(kind: .data, payload: Data([0xAA, 0xBB])))
         #expect(Array(data) == [0x00, 0x00, 0x00, 0x03, 0x01, 0xAA, 0xBB])

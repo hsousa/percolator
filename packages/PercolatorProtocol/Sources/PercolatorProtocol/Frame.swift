@@ -86,13 +86,18 @@ public struct FrameDecoder: Sendable {
 }
 
 extension Envelope {
+    /// One encoder and one decoder for every frame (#647), not a fresh configured one per streamed delta. Both are
+    /// `Sendable` and keep no state between calls.
+    private static let frameEncoder = PercolatorJSON.encoder()
+    static let frameDecoder = PercolatorJSON.decoder()
+
     public func frame() throws -> Frame {
-        Frame(kind: .control, payload: try PercolatorJSON.encoder().encode(self))
+        Frame(kind: .control, payload: try Self.frameEncoder.encode(self))
     }
 
     public init(frame: Frame) throws {
         guard frame.kind == .control else { throw FrameError.unexpectedKind(frame.kind) }
-        self = try PercolatorJSON.decoder().decode(Envelope.self, from: frame.payload)
+        self = try Self.frameDecoder.decode(Envelope.self, from: frame.payload)
     }
 }
 
@@ -104,7 +109,7 @@ public struct EnvelopeHeader: Sendable, Equatable, Decodable {
 
     public init?(frame: Frame) {
         guard frame.kind == .control,
-              let header = try? PercolatorJSON.decoder().decode(EnvelopeHeader.self, from: frame.payload) else { return nil }
+              let header = try? Envelope.frameDecoder.decode(EnvelopeHeader.self, from: frame.payload) else { return nil }
         self = header
     }
 

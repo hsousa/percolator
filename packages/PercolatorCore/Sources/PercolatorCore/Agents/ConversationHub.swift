@@ -165,7 +165,7 @@ final class ConversationHub: Sendable {
     /// Registers a subscriber and copies the conversation at the same instant, without cutting it.
     func attach(_ agent: AgentID, capacity: Int = ConversationHub.defaultCapacity) -> Attachment {
         precondition(capacity > 0, "capacity must be positive")
-        let (subscriber, stream) = HubSubscriber<AgentStreamEvent>.make(capacity: capacity)
+        let (subscriber, stream) = HubSubscriber<AgentStreamEvent>.make(capacity: capacity, merge: Self.mergeDelta)
         let (conversation, seq) = channels.withLock { channels in
             channels[agent, default: Channel()].pruneEnded()
             channels[agent, default: Channel()].subscribers[UUID()] = subscriber
@@ -174,6 +174,25 @@ final class ConversationHub: Sendable {
             return (channel.conversation, channel.seq)
         }
         return Attachment(agentID: agent, conversation: conversation, seq: seq, events: stream, cut: cut)
+    }
+
+    /// UTF-8 bytes of text a merged delta may reach; past it the next delta is queued apart, so a slow consumer's frames
+    /// stay small and a merge copies little under the lock.
+    static let maxMergedDeltaBytes = 64 * 1024
+
+    /// A subscriber's merge rule (#647; a subscriber holds one agent): a delta queued behind a busy consumer joins the previous one when both stream
+    /// the same block (message, index, kind) and the text stays within `maxMergedDeltaBytes`. The merged event takes the
+    /// newer seq (clients only drop seqs at or below the last seen) and folds to the same conversation as the two.
+    static func mergeDelta(_ queued: inout AgentStreamEvent, with incoming: AgentStreamEvent) -> Bool {
+        guard case var .blockDelta(head) = queued.event, case let .blockDelta(next) = incoming.event,
+              head.messageID == next.messageID, head.index == next.index, head.kind == next.kind,
+              head.text.utf8.count + next.text.utf8.count <= maxMergedDeltaBytes else { return false }
+        // Drop the queued copy so the text is referenced once and grows in place.
+        queued.event = .conversationCleared
+        head.text += next.text
+        queued.event = .blockDelta(head)
+        queued.seq = incoming.seq
+        return true
     }
 
     func subscriberCount(_ agent: AgentID) -> Int {

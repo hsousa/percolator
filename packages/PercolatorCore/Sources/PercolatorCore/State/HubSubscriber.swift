@@ -16,7 +16,9 @@ enum HubBarrier: Equatable {
 ///
 /// The queue is ours, not the stream's, so it can be rewritten on overflow (#650): with `Coalescing`, a full queue drops
 /// every element a newer one with the same key supersedes (unless a barrier lies between them) and stays connected if
-/// that leaves `capacity / 16` (at least 1) free, so a nearly full queue isn't rescanned on every delivery.
+/// that leaves `capacity / 16` (at least 1) free, so a nearly full queue isn't rescanned on every delivery. With `Merge`,
+/// an element delivered while the consumer isn't parked may fold into the newest unread one instead of queueing (#647);
+/// `capacity` counts deliveries either way (a merged element weighs as many as it holds).
 final class HubSubscriber<Element: Sendable>: Sendable {
     enum Delivery: Equatable {
         case delivered
@@ -34,28 +36,57 @@ final class HubSubscriber<Element: Sendable>: Sendable {
     }
 
     private struct Queue {
-        var elements: [Element] = []
-        /// Index of the oldest unread element; the read prefix is dropped once it outgrows the rest.
+        /// A queued element and how many deliveries it stands for (more than 1 once others merged into it).
+        struct Slot {
+            var element: Element
+            var weight = 1
+        }
+
+        var slots: [Slot] = []
+        /// Index of the oldest unread slot; the read prefix is dropped once it outgrows the rest.
         var head = 0
+        /// Deliveries the unread slots stand for: what `capacity` bounds, so merging never lets a consumer fall further
+        /// behind than without it.
+        var weight = 0
         /// The consumer, parked in `next()` on an empty queue.
         var waiter: CheckedContinuation<Element?, Never>?
         /// No more deliveries; `next()` drains what is queued, then returns nil.
         var finished = false
 
-        var count: Int { elements.count - head }
+        var isEmpty: Bool { head == slots.count }
+
+        mutating func append(_ element: Element) {
+            slots.append(Slot(element: element))
+            weight += 1
+        }
+
+        /// Runs `merge` on the newest unread element; on true, `incoming` counts toward its weight.
+        mutating func mergeIntoNewest(_ incoming: Element, with merge: Merge) -> Bool {
+            guard !isEmpty, merge(&slots[slots.count - 1].element, incoming) else { return false }
+            slots[slots.count - 1].weight += 1
+            weight += 1
+            return true
+        }
+
+        mutating func removeAll() {
+            slots = []
+            head = 0
+            weight = 0
+        }
 
         mutating func popFirst() -> Element? {
-            guard head < elements.count else { return nil }
-            let element = elements[head]
+            guard head < slots.count else { return nil }
+            let slot = slots[head]
             head += 1
-            if head == elements.count {
-                elements.removeAll(keepingCapacity: true)
+            weight -= slot.weight
+            if head == slots.count {
+                slots.removeAll(keepingCapacity: true)
                 head = 0
-            } else if head > elements.count / 2 {
-                elements.removeFirst(head)
+            } else if head > slots.count / 2 {
+                slots.removeFirst(head)
                 head = 0
             }
-            return element
+            return slot.element
         }
 
         /// Drops every queued element a later one (or `incoming`) supersedes with no barrier between them, keeping the
@@ -64,32 +95,40 @@ final class HubSubscriber<Element: Sendable>: Sendable {
             // Keys of a later kept element with no barrier since: an older element with one of them is redundant.
             var superseded = Set<AnyHashable>()
             if let incomingKey = rules.key(incoming) { superseded.insert(incomingKey) }
-            var kept: [Element] = []
-            kept.reserveCapacity(count)
-            for element in elements[head...].reversed() {
-                if let key = rules.key(element), !superseded.insert(key).inserted { continue }
-                kept.append(element)
-                switch rules.barrier(element) {
+            var kept: [Slot] = []
+            kept.reserveCapacity(slots.count - head)
+            var keptWeight = 0
+            for slot in slots[head...].reversed() {
+                if let key = rules.key(slot.element), !superseded.insert(key).inserted { continue }
+                kept.append(slot)
+                keptWeight += slot.weight
+                switch rules.barrier(slot.element) {
                 case .none: break
                 case let .keys(keys): superseded.subtract(keys)
                 case .all: superseded.removeAll()
                 }
             }
-            guard kept.count <= capacity - room else { return false }
-            elements = kept.reversed()
+            guard keptWeight <= capacity - room else { return false }
+            slots = kept.reversed()
             head = 0
+            weight = keptWeight
             return true
         }
     }
 
+    /// Folds `incoming` into `queued` (the newest unread element) and returns true, or returns false to queue it apart.
+    typealias Merge = @Sendable (_ queued: inout Element, _ incoming: Element) -> Bool
+
     private let capacity: Int
     private let coalescing: Coalescing?
+    private let merge: Merge?
     private let queue = Mutex(Queue())
     private let ended = Atomic<Bool>(false)
 
-    private init(capacity: Int, coalescing: Coalescing?) {
+    private init(capacity: Int, coalescing: Coalescing?, merge: Merge?) {
         self.capacity = capacity
         self.coalescing = coalescing
+        self.merge = merge
     }
 
     var isEnded: Bool { ended.load(ordering: .acquiring) }
@@ -102,13 +141,18 @@ final class HubSubscriber<Element: Sendable>: Sendable {
                 queue.waiter = nil
                 return (.delivered, waiter)
             }
-            if queue.count >= capacity {
+            // The consumer is busy: fold into the newest unread element when the rule allows (#647). It still counts toward
+            // `capacity`, so a stuck consumer is cut off after as many deliveries as without merging.
+            if queue.weight < capacity, let merge, queue.mergeIntoNewest(element, with: merge) {
+                return (.delivered, nil)
+            }
+            if queue.weight >= capacity {
                 guard let coalescing,
                       queue.coalesce(before: element, capacity: capacity, room: max(1, capacity / 16), rules: coalescing) else {
                     return (.overflowed, nil)
                 }
             }
-            queue.elements.append(element)
+            queue.append(element)
             return (.delivered, nil)
         }
         waiter?.resume(returning: element)
@@ -129,8 +173,7 @@ final class HubSubscriber<Element: Sendable>: Sendable {
         ended.store(true, ordering: .releasing)
         let waiter = queue.withLock { queue in
             queue.finished = true
-            queue.elements = []
-            queue.head = 0
+            queue.removeAll()
             return queue.waiter.take()
         }
         waiter?.resume(returning: nil)
@@ -162,9 +205,9 @@ final class HubSubscriber<Element: Sendable>: Sendable {
 
     /// A subscriber queueing at most `capacity` elements, ended when its stream is released or its consumer cancelled.
     static func make(
-        capacity: Int, coalescing: Coalescing? = nil
+        capacity: Int, coalescing: Coalescing? = nil, merge: Merge? = nil
     ) -> (subscriber: HubSubscriber<Element>, stream: AsyncStream<Element>) {
-        let subscriber = HubSubscriber(capacity: capacity, coalescing: coalescing)
+        let subscriber = HubSubscriber(capacity: capacity, coalescing: coalescing, merge: merge)
         let lifetime = Lifetime(subscriber)
         let stream = AsyncStream<Element>(
             unfolding: { await lifetime.subscriber.next() }, onCancel: { lifetime.subscriber.end() })

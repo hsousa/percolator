@@ -57,5 +57,7 @@ public enum Perf {
         /// Message: the git subcommand.
         public static let gitSpawn: StaticString = "git.spawn"
         public static let agentFrame: StaticString = "agent.frame"
+        /// One agent stream frame sent to a connection (merged deltas count once, #647).
+        public static let agentSend: StaticString = "agent.send"
     }
 }

@@ -1,0 +1,1 @@
+IMPROVED: Streaming replies send fewer, larger updates when the connection is busy, cutting daemon CPU and network traffic. (#647)

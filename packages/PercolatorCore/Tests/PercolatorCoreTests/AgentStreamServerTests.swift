@@ -242,6 +242,36 @@ final class StalledPeer: @unchecked Sendable {
         guard case .response(2, .project(_))? = try await client.next() else { Issue.record("expected the connection to stay"); return }
     }
 
+    /// #647: deltas queued while the forwarder is busy go out merged; the client folds them to the hub's text.
+    @Test(.timeLimit(.minutes(1)))
+    func queuedDeltasGoOutMergedAndFoldToTheSameText() async throws {
+        let hub = ConversationHub()
+        let (snapshot, events) = hub.subscribe(Self.agent)
+        let published = ConversationDeltaMergeTests.publishLongReply(to: hub)
+        let expected = hub.conversation(Self.agent)
+        hub.remove(Self.agent)
+        let conversations = ScriptedConversations()
+        await conversations.enqueue(.stream(snapshot, events))
+        let rig = try await StreamServerRig.start(conversations: conversations)
+        defer { rig.temp.remove() }
+        defer { await rig.server.stop() }
+        var client = try await EnvelopeClient.connect(to: rig.socket)
+        defer { client.connection.cancel() }
+
+        try await client.send(1, .agentSubscribe(Self.target))
+        guard case .response(1, .conversation(let answer))? = try await client.next() else { Issue.record("expected the snapshot"); return }
+        var conversation = answer.conversation
+        var frames = 0
+        while case let .stream(event)? = try await client.next() {
+            if case .streamDropped = event.event { break }
+            conversation.apply(event.event)
+            frames += 1
+        }
+        #expect(conversation == expected)
+        #expect(published > 3000)
+        #expect(frames == 5)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anOversizedEventIsReplacedByTruncated() async throws {
         let conversations = ScriptedConversations()

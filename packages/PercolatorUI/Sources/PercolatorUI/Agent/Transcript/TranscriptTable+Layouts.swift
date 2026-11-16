@@ -65,9 +65,9 @@ extension TranscriptTableCoordinator {
     /// store), newest first.
     func requestLayouts(_ indices: IndexSet?) {
         if indices == nil { noteAllRequested() }
-        let rows: [TranscriptRow] = (indices.map(Array.init) ?? Array(items.indices)).compactMap { index in
+        let rows: [(TranscriptRow, Int)] = (indices.map(Array.init) ?? Array(items.indices)).compactMap { index in
             guard index < items.count, case .row(let row) = items[index] else { return nil }
-            return row
+            return (row, versions[index])
         }
         guard !rows.isEmpty else { return }
         counters.layoutRequests += rows.count
@@ -188,8 +188,9 @@ extension TranscriptTableCoordinator {
         return cell
     }
 
-    /// Forgets layouts and kinds of rows that are gone.
+    /// Forgets layouts and kinds of rows that are gone, here and in the agent's store (unless another window shows them).
     func pruneLayouts(keeping ids: Set<String>) {
+        readableLayoutStore?.retain(ids: ids, for: self)
         layouts.drawn = layouts.drawn.filter { ids.contains($0.key) }
         layouts.hosted.formIntersection(ids)
         layouts.pendingLandings.formIntersection(ids)

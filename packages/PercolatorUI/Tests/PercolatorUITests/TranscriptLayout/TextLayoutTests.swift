@@ -120,4 +120,74 @@ import Testing
         let boldFont = string.attribute(.init(kCTFontAttributeName as String), at: bold.location, effectiveRange: nil) as! CTFont  // swiftlint:disable:this force_cast
         #expect(CTFontGetSymbolicTraits(boldFont).contains(.traitBold))
     }
+
+    static func prose(_ markdown: String) throws -> NSAttributedString {
+        let blocks = AgentMarkdown.parse(markdown, imageScheme: nil)
+        guard case .prose(let rows)? = blocks.first else { throw ProseMissing() }
+        return TranscriptText.attributed(rows[0].text, fonts: fonts)
+    }
+
+    struct ProseMissing: Error {}
+
+    static func font(_ string: NSAttributedString, at text: String) -> CTFont {
+        let range = (string.string as NSString).range(of: text)
+        return string.attribute(TranscriptText.fontKey, at: range.location, effectiveRange: nil) as! CTFont  // swiftlint:disable:this force_cast
+    }
+
+    /// Emphasis inside a heading or a code span keeps its trait, as the SwiftUI `Text` draws it.
+    @Test func emphasisInsideHeadingsAndCodeKeepsItsTraits() throws {
+        let heading = try Self.prose("# Title *v2*")
+        let italic = Self.font(heading, at: "v2")
+        #expect(CTFontGetSymbolicTraits(italic).contains(.traitItalic))
+        #expect(Double(CTFontGetSize(italic)) == TranscriptType.headingSize(level: 1, bodySize: 14))
+        let code = try Self.prose("run **`make`** now")
+        let boldCode = Self.font(code, at: "make")
+        #expect(CTFontGetSymbolicTraits(boldCode).contains(.traitBold))
+        #expect(CTFontGetSymbolicTraits(boldCode).contains(.traitMonoSpace))
+    }
+
+    /// Strikethrough draws a line through its runs (CoreText draws none itself): one rect per run, across its x span,
+    /// between the baseline and the line top.
+    @Test func strikethroughRunsGetAStrike() throws {
+        let layout = TextLayout(try Self.prose("keep ~~gone~~ kept"), x: 10, width: 600, lineSpacing: 5)
+        try #require(layout.strikes.count == 1)
+        let strike = layout.strikes[0], line = layout.lines[0]
+        let gone = (layout.string.string as NSString).range(of: "gone")
+        let start = 10 + CTLineGetOffsetForStringIndex(line.line, gone.location, nil)
+        let end = 10 + CTLineGetOffsetForStringIndex(line.line, NSMaxRange(gone), nil)
+        #expect(abs(strike.rect.minX - start) < 0.5 && abs(strike.rect.maxX - end) < 0.5)
+        #expect(strike.rect.minY > line.top && strike.rect.maxY < line.origin.y)
+        #expect(strike.rect.height > 0)
+        #expect(strike.role == .primary)
+        #expect(TextLayout(Self.plain("plain"), x: 0, width: 600, lineSpacing: 5).strikes.isEmpty)
+    }
+
+    /// A link over runs of different fonts (a code span inside it) on one line is still one link.
+    @Test func aLinkOverMixedFontsOnOneLineIsOneLink() throws {
+        let layout = TextLayout(try Self.prose("see [the `make` docs](https://example.com) now"), x: 0, width: 600, lineSpacing: 5)
+        try #require(layout.links.count == 1)
+        #expect((layout.string.string as NSString).substring(with: layout.links[0].range).contains("docs"))
+    }
+
+    /// A link wrapped over two lines is one link per line (each its own rect).
+    @Test func aWrappedLinkIsOneLinkPerLine() throws {
+        let url = try #require(URL(string: "https://example.com"))
+        var link = AttributedString(Self.long)
+        link.link = url
+        let layout = TextLayout(TranscriptText.attributed(link, fonts: Self.fonts), x: 0, width: 200, lineSpacing: 5)
+        #expect(layout.links.count == layout.lines.count)
+    }
+
+    /// A point in the spacing between two lines goes to the nearer one; a point right of a line ending in a hard break
+    /// stays before the break.
+    @Test func indexInTheGapGoesToTheNearerLineAndStopsBeforeABreak() throws {
+        let layout = TextLayout(Self.plain(Self.long), x: 0, width: 200, lineSpacing: 10)
+        try #require(layout.lines.count > 1)
+        let first = layout.lines[0], second = layout.lines[1]
+        #expect(layout.index(at: CGPoint(x: 0, y: first.bottom + 1)) == first.range.location, "just under line 1: line 1")
+        #expect(layout.index(at: CGPoint(x: 0, y: second.top - 1)) == second.range.location, "just over line 2: line 2")
+        let broken = TextLayout(Self.plain("one\ntwo"), x: 0, width: 400, lineSpacing: 0)
+        #expect(broken.index(at: CGPoint(x: 300, y: broken.lines[0].origin.y)) == 3, "before the newline, not past it")
+        #expect(broken.index(at: CGPoint(x: 300, y: broken.lines[1].origin.y)) == 7)
+    }
 }

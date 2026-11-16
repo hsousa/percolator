@@ -14,6 +14,8 @@ extension NSAttributedString.Key {
     static let transcriptChip = NSAttributedString.Key("percolator.transcript.chip")
     /// A link run's destination (`URL`).
     static let transcriptLink = NSAttributedString.Key("percolator.transcript.link")
+    /// A strikethrough run: `TextLayout` records a strike over it (CoreText draws none).
+    static let transcriptStrike = NSAttributedString.Key("percolator.transcript.strike")
 }
 
 /// The transcript's CoreText fonts at one body size (#660 `TranscriptType` scale). CTFonts are immutable and safe to
@@ -82,7 +84,8 @@ enum TranscriptText {
     static let contextColorKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
 
     /// Code spans mono at the inline code size (a heading's size and semibold inside one), tagged chip; links tagged with
-    /// their destination; headings sized and semibold; strong/emphasis bold/italic; gap lines sized for their gap.
+    /// their destination; headings sized and semibold; strong/emphasis bold/italic over any of those; strikethrough
+    /// tagged; gap lines sized for their gap.
     static func attributed(_ prose: AttributedString, fonts: TranscriptFonts, role: TextRole = .primary) -> NSAttributedString {
         let out = NSMutableAttributedString()
         for run in prose.runs {
@@ -103,9 +106,17 @@ enum TranscriptText {
                 runRole = .code
             } else if let level = run[HeadingKey.self] {
                 font = fonts.heading(level)
-            } else if let intent = run.inlinePresentationIntent {
+            }
+            // Emphasis over whatever font the run took (a heading, a code span), as SwiftUI `Text` applies the intent.
+            if run[GapKey.self] == nil, let intent = run.inlinePresentationIntent {
                 let strong = intent.contains(.stronglyEmphasized), emphasized = intent.contains(.emphasized)
-                font = strong && emphasized ? fonts.boldItalic : strong ? fonts.bold : emphasized ? fonts.italic : fonts.body
+                if font === fonts.body {
+                    font = strong && emphasized ? fonts.boldItalic : strong ? fonts.bold : emphasized ? fonts.italic : font
+                } else {
+                    let traits: CTFontSymbolicTraits = [strong ? .traitBold : [], emphasized ? .traitItalic : []]
+                    if !traits.isEmpty { font = TranscriptFonts.traits(font, traits) }
+                }
+                if intent.contains(.strikethrough) { attributes[.transcriptStrike] = true }
             }
             if let link = run.link {
                 attributes[.transcriptLink] = link

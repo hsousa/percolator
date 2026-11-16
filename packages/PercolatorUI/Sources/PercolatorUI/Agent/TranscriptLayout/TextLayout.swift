@@ -36,8 +36,16 @@ final class TextLayout: @unchecked Sendable {
         let range: NSRange
     }
 
+    /// A line through a strikethrough run, drawn in its run's role colour.
+    struct Strike: Equatable, Sendable {
+        let rect: CGRect
+        let role: TextRole
+    }
+
     let string: NSAttributedString
     let lines: [Line]
+    /// One per strikethrough run, at half the run font's x-height, its underline thickness.
+    let strikes: [Strike]
     /// Inline code chips: one per span per line, padded `ChipRects.verticalPadding` above and below.
     let chips: [CGRect]
     let links: [Link]
@@ -52,6 +60,7 @@ final class TextLayout: @unchecked Sendable {
         var lines: [Line] = []
         var chips: [CGRect] = []
         var links: [Link] = []
+        var strikes: [Strike] = []
         let typesetter = CTTypesetterCreateWithAttributedString(string)
         var start = 0
         var top = 0.0
@@ -65,6 +74,8 @@ final class TextLayout: @unchecked Sendable {
             let origin = CGPoint(x: x, y: top + ascent)
             var runs: [Run] = []
             var chipRuns: [(CGRect, Bool)] = []
+            // Links merge only within a line (a wrapped link is one per line), whatever fonts its runs use.
+            let lineLinks = links.count
             for ctRun in CTLineGetGlyphRuns(ctLine) as? [CTRun] ?? [] {
                 let cfRange = CTRunGetStringRange(ctRun)
                 let runRange = NSRange(location: cfRange.location, length: cfRange.length)
@@ -73,9 +84,12 @@ final class TextLayout: @unchecked Sendable {
                 runs.append(Run(range: runRange, role: role))
                 let rect = Self.rect(of: ctRun, range: cfRange, in: ctLine, origin: origin)
                 chipRuns.append((rect, attributes[NSAttributedString.Key.transcriptChip] as? Bool == true))
+                if attributes[NSAttributedString.Key.transcriptStrike] as? Bool == true {
+                    strikes.append(Self.strike(over: rect, run: ctRun, attributes: attributes, baseline: origin.y, role: role))
+                }
                 if let url = attributes[NSAttributedString.Key.transcriptLink] as? URL {
-                    if let last = links.last, last.url == url, NSMaxRange(last.range) == runRange.location,
-                       abs(last.rect.midY - rect.midY) < 0.5 {
+                    if links.count > lineLinks, let last = links.last, last.url == url,
+                       NSMaxRange(last.range) == runRange.location {
                         links[links.count - 1] = Link(rect: last.rect.union(rect), url: url,
                                                       range: NSUnionRange(last.range, runRange))
                     } else {
@@ -92,7 +106,17 @@ final class TextLayout: @unchecked Sendable {
         self.lines = lines
         self.chips = chips
         self.links = links
+        self.strikes = strikes
         height = lines.last?.bottom ?? 0
+    }
+
+    private static func strike(over rect: CGRect, run: CTRun, attributes: NSDictionary, baseline: Double,
+                               role: TextRole) -> Strike {
+        // The run's own font: CoreText gives every run one (a fallback run the font it drew with).
+        let font = attributes[kCTFontAttributeName as String] as! CTFont  // swiftlint:disable:this force_cast
+        let thickness = max(CTFontGetUnderlineThickness(font), 1)
+        let y = baseline - CTFontGetXHeight(font) / 2 - thickness / 2
+        return Strike(rect: CGRect(x: rect.minX, y: y, width: rect.width, height: thickness), role: role)
     }
 
     /// A run's typographic box: its x span on the line, its own ascent and descent about the baseline.
@@ -108,15 +132,19 @@ final class TextLayout: @unchecked Sendable {
     func link(at point: CGPoint) -> URL? { links.first { $0.rect.contains(point) }?.url }
 
     /// The UTF-16 caret index nearest `point`: above the text = 0, below = the end, else on the line whose band holds
-    /// it (the nearest line between two).
+    /// it (the nearer line in the spacing between two), never past a line's hard break.
     func index(at point: CGPoint) -> Int {
         guard let first = lines.first, let last = lines.last else { return 0 }
         if point.y < first.top { return 0 }
         if point.y >= last.bottom { return length }
-        let line = lines.first { point.y < $0.bottom } ?? last
+        let next = lines.firstIndex { point.y < $0.bottom } ?? lines.count - 1
+        var line = lines[next]
+        if next > 0, point.y < line.top, point.y - lines[next - 1].bottom < line.top - point.y { line = lines[next - 1] }
+        var end = NSMaxRange(line.range)
+        if end > line.range.location, (string.string as NSString).character(at: end - 1) == 0x0A { end -= 1 }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
         guard index != kCFNotFound else { return line.range.location }
-        return min(max(index, line.range.location), NSMaxRange(line.range))
+        return min(max(index, line.range.location), end)
     }
 
     /// Highlight rects for `range`: one per line it touches, each the line's full band.

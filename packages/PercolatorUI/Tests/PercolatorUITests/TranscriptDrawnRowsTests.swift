@@ -170,6 +170,22 @@ import Testing
         await probe.expectPinnedAndDrawn()
     }
 
+    /// Rows gone from the transcript leave the agent's store too (its layouts don't outlive them), the rest stay.
+    @Test func aRemovedRowsLayoutLeavesTheStore() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let all = Self.proseRows(20)
+        let probe = await Probe(Self.model(all, stores: stores))
+        await Self.settleLaidOut(probe, store)
+        let context = try Self.coordinator(probe).layoutContext
+        try #require(store.layout(for: all[19], in: context) != nil)
+        let rows = Array(all.dropLast(5))
+        probe.model.rows = rows
+        await Self.settleLaidOut(probe, store)
+        #expect(all.suffix(5).allSatisfy { store.layout(for: $0, in: context) == nil })
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+    }
+
     // MARK: Streaming
 
     @Test func aStreamedChunkKeepsThePreviousLayoutUntilItsOwnLands() async throws {
@@ -239,6 +255,25 @@ import Testing
             let color = try #require(rep.colorAt(x: Int(point.x), y: Int(point.y)))
             #expect(color.alphaComponent > 0, "no bar drawn at \(point)")
         }
+    }
+
+    /// A strikethrough run's strike is filled by the cell: over the spaces inside it (no glyph there) the pixel is drawn.
+    @Test func aDrawnStrikethroughDrawsItsStrike() throws {
+        let row = TranscriptRow.text(id: "strike", text: "~~a          b~~", isStreaming: false)
+        let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
+        let layout = try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+        let piece = try #require(layout.pieces.first)
+        let text = try #require(piece.layout.texts.first)
+        let strike = try #require(text.layout.strikes.first)
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
+        cell.show(layout)
+        let rep = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+        cell.cacheDisplay(in: cell.bounds, to: rep)
+        let scale = Double(rep.pixelsWide) / 760
+        let x = TranscriptDrawnCell.contentX(width: 760) + piece.origin.x + text.origin.x + strike.rect.midX
+        let y = piece.origin.y + text.origin.y + strike.rect.midY
+        let color = try #require(rep.colorAt(x: Int(x * scale), y: Int(y * scale)))
+        #expect(color.alphaComponent > 0, "no strike drawn at \(x), \(y)")
     }
 
     // MARK: Width

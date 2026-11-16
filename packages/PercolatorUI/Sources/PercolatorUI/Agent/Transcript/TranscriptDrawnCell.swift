@@ -79,6 +79,10 @@ final class TranscriptDrawnCell: NSView {
                 CTRunDraw(run, context, CFRange(location: 0, length: 0))
             }
         }
+        for strike in layout.strikes {
+            context.setFillColor(color(marker ? .secondary : strike.role).cgColor)
+            context.fill(strike.rect.offsetBy(dx: origin.x, dy: origin.y))
+        }
     }
 
     static func color(_ role: TextRole) -> NSColor {

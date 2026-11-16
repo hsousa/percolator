@@ -27,6 +27,11 @@ import PercolatorProtocol
         let version: Int
     }
 
+    private struct JobKey: Hashable {
+        let slot: Slot
+        let version: Int
+    }
+
     private struct Entry {
         let version: Int
         let layout: RowLayout?
@@ -50,7 +55,15 @@ import PercolatorProtocol
     }
     /// Each live requester's current context: never evicted.
     private var holders: [ObjectIdentifier: Holder] = [:]
+    private struct Shown {
+        weak var owner: AnyObject?
+        let ids: Set<String>
+    }
+    /// The rows each live requester last said it shows (`retain(ids:for:)`).
+    private var shown: [ObjectIdentifier: Shown] = [:]
     private var running = 0
+    /// Builds started and not finished.
+    private var inFlight = Set<JobKey>()
     private var sweepAt = minSweepCount
     private(set) var isClosed = false
 
@@ -103,32 +116,55 @@ import PercolatorProtocol
     /// is told once per landing, through its newest callback: two windows asking for one row both learn it landed.
     func request(_ rows: [TranscriptRow], in context: TranscriptLayoutContext, for requester: AnyObject? = nil,
                  landed: @escaping @MainActor (String) -> Void) {
+        request(rows.map { ($0, Self.version($0)) }, in: context, for: requester, landed: landed)
+    }
+
+    /// `request` with each row's `TranscriptItem.contentVersion`, which a host already holds: nothing hashed on main.
+    func request(_ rows: [(TranscriptRow, Int)], in context: TranscriptLayoutContext, for requester: AnyObject? = nil,
+                 landed: @escaping @MainActor (String) -> Void) {
         guard !isClosed else { return }
         let key = requester.map(ObjectIdentifier.init) ?? ObjectIdentifier(Self.self)
         use(context, by: requester)
         var jobs: [Job] = []
-        for row in rows.reversed() {
+        // Slots whose queued job (an older or newer version) no longer serves what is wanted.
+        var superseded = Set<Slot>()
+        for (row, version) in rows.reversed() {
             let slot = Slot(id: row.id, context: context)
-            let version = Self.version(row)
             if entries[slot]?.version == version {
                 // Back to what is laid out: a newer version still laying out must not land over it, unless another
                 // requester (a window a step ahead) still waits for it.
                 self.landed[slot]?[key] = nil
                 if self.landed[slot]?.isEmpty ?? true {
                     self.landed[slot] = nil
-                    wanted[slot] = nil
+                    if wanted.removeValue(forKey: slot) != nil { superseded.insert(slot) }
                 }
                 continue
             }
             self.landed[slot, default: [:]][key] = landed
             if wanted[slot] == version { continue }  // queued or laying out already
+            if wanted[slot] != nil { superseded.insert(slot) }
             wanted[slot] = version
+            // Still laying out at this version (asked, superseded, asked again): that build lands it.
+            if inFlight.contains(JobKey(slot: slot, version: version)) { continue }
             jobs.append(Job(row: row, slot: slot, version: version))
         }
+        let replaced = superseded.union(jobs.map(\.slot))
+        if !replaced.isEmpty { queue.removeAll { replaced.contains($0.slot) } }
         guard !jobs.isEmpty else { return }
-        let slots = Set(jobs.map(\.slot))
-        queue = jobs + queue.filter { !slots.contains($0.slot) }
+        queue = jobs + queue
         pump()
+    }
+
+    /// `requester` (a window's transcript) now shows only `ids`: rows no live requester shows go, their layouts and what
+    /// they still have queued (two windows on one agent may show different rows: one has loaded earlier ones).
+    func retain(ids: Set<String>, for requester: AnyObject) {
+        shown = shown.filter { $0.value.owner != nil }
+        shown[ObjectIdentifier(requester)] = Shown(owner: requester, ids: ids)
+        let keep = shown.values.reduce(into: Set<String>()) { $0.formUnion($1.ids) }
+        entries = entries.filter { keep.contains($0.key.id) }
+        wanted = wanted.filter { keep.contains($0.key.id) }
+        landed = landed.filter { keep.contains($0.key.id) }
+        queue.removeAll { !keep.contains($0.slot.id) }
     }
 
     /// Stops laying out and forgets everything (the agent's session stopped): nothing lands after this.
@@ -140,6 +176,7 @@ import PercolatorProtocol
         entries.removeAll()
         contexts.removeAll()
         holders.removeAll()
+        shown.removeAll()
         pieces.retain([])
     }
 
@@ -168,6 +205,7 @@ import PercolatorProtocol
         while running < maxConcurrent, !holdsBuilds, !isClosed, !queue.isEmpty {
             let job = queue.removeFirst()
             running += 1
+            inFlight.insert(JobKey(slot: job.slot, version: job.version))
             let build = build, pieces = pieces
             Task { [weak self] in
                 let layout = await Self.run(build, job, pieces)
@@ -182,6 +220,7 @@ import PercolatorProtocol
 
     private func finished(_ job: Job, _ layout: RowLayout?) {
         running -= 1
+        inFlight.remove(JobKey(slot: job.slot, version: job.version))
         rowBuilds += 1
         if !isClosed, wanted[job.slot] == job.version {  // else stale: a newer version was asked for, or none
             wanted[job.slot] = nil

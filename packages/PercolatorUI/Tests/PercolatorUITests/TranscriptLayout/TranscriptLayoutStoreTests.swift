@@ -288,6 +288,107 @@ import Testing
         #expect(landed == ["r"], "only the first landing")
     }
 
+    /// Back to the laid-out version while a newer one is still queued: the queued build never runs.
+    @Test func aQueuedBuildSupersededByTheLaidOutVersionNeverRuns() async {
+        let recorder = Recorder()
+        let store = TranscriptLayoutStore(maxConcurrent: 1, build: recorder.build)
+        let old = TranscriptRow.text(id: "r", text: "old", isStreaming: true)
+        let new = TranscriptRow.text(id: "r", text: "old and new", isStreaming: true)
+        store.request([old], in: Self.context) { _ in }
+        #expect(await waitUntil { store.isIdle })
+        store.holdsBuilds = true
+        store.request([new], in: Self.context) { _ in }
+        store.request([old], in: Self.context) { _ in }
+        #expect(store.isIdle, "nothing left queued")
+        store.holdsBuilds = false
+        #expect(await waitUntil { store.isIdle })
+        #expect(recorder.order == ["r"], "only the first build")
+        #expect(store.layout(for: old, in: Self.context) != nil)
+    }
+
+    /// A version asked again while it still lays out (a newer one asked in between): its running build lands, no second
+    /// build of it is queued, and the newer queued one never runs.
+    @Test func aVersionAskedAgainWhileLayingOutBuildsOnce() async {
+        let gate = Gate()
+        let built = Mutex<[String]>([])
+        let store = TranscriptLayoutStore(maxConcurrent: 1) { row, version, context, _ in
+            built.withLock { $0.append(row.id) }
+            await gate.wait()
+            return Self.layout(row, version, context)
+        }
+        let first = TranscriptRow.text(id: "r", text: "one", isStreaming: true)
+        let second = TranscriptRow.text(id: "r", text: "one two", isStreaming: true)
+        var landed: [String] = []
+        store.request([first], in: Self.context) { landed.append($0) }
+        #expect(await waitUntil { gate.waiting == 1 })
+        store.request([second], in: Self.context) { landed.append($0) }
+        store.request([first], in: Self.context) { landed.append($0) }
+        gate.open()
+        #expect(await waitUntil { store.isIdle })
+        #expect(built.withLock { $0 }.count == 1, "the running build serves the re-ask")
+        #expect(store.layout(for: first, in: Self.context) != nil)
+        #expect(landed == ["r"])
+    }
+
+    /// A host that already holds each row's version passes it: the store lays out at that version, hashing nothing.
+    @Test func aRequestWithVersionsLaysOutAtThem() async {
+        let store = TranscriptLayoutStore(build: Recorder().build)
+        let rows = Self.rows(2)
+        store.request(rows.enumerated().map { ($1, 100 + $0) }, in: Self.context) { _ in }
+        #expect(await waitUntil { store.isIdle })
+        #expect(store.layout(id: "r0", version: 100, in: Self.context) != nil)
+        #expect(store.layout(id: "r1", version: 101, in: Self.context) != nil)
+    }
+
+    /// Rows gone from the transcript (a rewind, a replaced streaming row) are let go, with what they queued.
+    @Test func retainLetsGoOfRowsNoLongerShown() async {
+        let recorder = Recorder()
+        let store = TranscriptLayoutStore(maxConcurrent: 1, build: recorder.build)
+        let rows = Self.rows(3)
+        store.request(Array(rows.prefix(2)), in: Self.context) { _ in }
+        #expect(await waitUntil { store.isIdle })
+        store.holdsBuilds = true
+        store.request([rows[2]], in: Self.context) { _ in }
+        final class Window {}
+        let window = Window()
+        store.retain(ids: ["r0"], for: window)
+        #expect(store.isIdle, "the gone row's queued build is dropped")
+        store.holdsBuilds = false
+        #expect(await waitUntil { store.isIdle })
+        #expect(store.layout(for: rows[0], in: Self.context) != nil)
+        #expect(store.layout(for: rows[1], in: Self.context) == nil)
+        #expect(store.layout(for: rows[2], in: Self.context) == nil)
+        #expect(recorder.order == ["r1", "r0"])
+        withExtendedLifetime(window) {}
+    }
+
+    /// Two windows on one agent showing different rows (one loaded earlier ones): a row goes only when neither shows it,
+    /// and a gone window's rows stop counting.
+    @Test func retainKeepsRowsAnotherWindowShows() async {
+        let store = TranscriptLayoutStore(build: Recorder().build)
+        let rows = Self.rows(3)
+        store.request(rows, in: Self.context) { _ in }
+        #expect(await waitUntil { store.isIdle })
+        final class Window {}
+        let older = Window()
+        store.retain(ids: ["r0", "r1", "r2"], for: older)
+        do {
+            let newer = Window()
+            store.retain(ids: ["r2"], for: newer)
+            #expect(rows.allSatisfy { store.layout(for: $0, in: Self.context) != nil }, "the older window still shows them")
+            store.retain(ids: ["r1", "r2"], for: older)
+            #expect(store.layout(for: rows[0], in: Self.context) == nil)
+            #expect(store.layout(for: rows[1], in: Self.context) != nil)
+            withExtendedLifetime(newer) {}
+        }
+        let third = Window()
+        store.retain(ids: ["r2"], for: third)
+        store.retain(ids: ["r2"], for: older)
+        #expect(store.layout(for: rows[1], in: Self.context) == nil)
+        #expect(store.layout(for: rows[2], in: Self.context) != nil)
+        withExtendedLifetime((older, third)) {}
+    }
+
     @Test func aRowNotCustomDrawnIsCachedAsNoLayout() async {
         let store = TranscriptLayoutStore()
         let prompt = TranscriptRow.prompt(UserMessage(id: "p", text: "hi", parentToolUseID: nil))

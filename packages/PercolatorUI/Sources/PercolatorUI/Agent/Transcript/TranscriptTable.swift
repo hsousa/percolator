@@ -953,8 +953,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// The Load earlier button: stop following, load the older page, and keep the row that was first at the top.
     /// Returns the load (tests wait for it).
-    @discardableResult
-    func loadEarlier() -> Task<Void, Never>? {
+    @discardableResult func loadEarlier() -> Task<Void, Never>? {
         guard let loadOlder else { return nil }
         scroller.release()
         publishPin()
@@ -976,9 +975,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     // MARK: Test hooks
 
-    // The package tests drive the table on screen and need to see what it did and force what the system decides
-    // (Reduce Motion, live resize); nothing in the app reads or sets these.
-
+    // Package tests only: see what the table did, force what the system decides (Reduce Motion, live resize).
     var counters = Counters()
 
     /// Replaces the environment's Reduce Motion when set (the system setting must not decide a test).

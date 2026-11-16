@@ -105,6 +105,15 @@ extension WorktreesConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         case .directory, .baseRef, .branchPrefix: .value
+        case .reuse: WorktreeReuseConfig.schema
+        }
+    }
+}
+
+extension WorktreeReuseConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .enabled, .maxFree, .idleDays, .wipe: .value
         }
     }
 }

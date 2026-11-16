@@ -71,8 +71,52 @@ public struct WorktreesConfig: Codable, Sendable, Equatable {
     public var directory: String?
     public var baseRef: String?
     public var branchPrefix: String?
+    /// The worktree pool (#748, ADR 0015): `true`/`false` or a table.
+    public var reuse: WorktreeReuseConfig?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case directory, baseRef, branchPrefix }
+    enum CodingKeys: String, CodingKey, CaseIterable { case directory, baseRef, branchPrefix, reuse }
+}
+
+/// `worktrees.reuse`: a bool (`enabled` only) or `{enabled, maxFree, idleDays, wipe}`. Always encoded as a table.
+public struct WorktreeReuseConfig: Codable, Sendable, Equatable {
+    public var enabled: Bool?
+    /// Free slots kept per project; the least recently released over it are pruned at release.
+    public var maxFree: Int?
+    /// A free slot unused this many days is pruned (startup and daily).
+    public var idleDays: Int?
+    /// Git pathspecs of ignored files deleted when a slot is recycled (`git clean -X`), e.g. `*.profraw`.
+    public var wipe: [String]?
+
+    public init(enabled: Bool? = nil, maxFree: Int? = nil, idleDays: Int? = nil, wipe: [String]? = nil) {
+        self.enabled = enabled
+        self.maxFree = maxFree
+        self.idleDays = idleDays
+        self.wipe = wipe
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, maxFree, idleDays, wipe }
+
+    public init(from decoder: any Decoder) throws {
+        if let flag = try? decoder.singleValueContainer().decode(Bool.self) {
+            self.init(enabled: flag)
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            enabled: try container.decodeIfPresent(Bool.self, forKey: .enabled),
+            maxFree: try container.decodeIfPresent(Int.self, forKey: .maxFree),
+            idleDays: try container.decodeIfPresent(Int.self, forKey: .idleDays),
+            wipe: try container.decodeIfPresent([String].self, forKey: .wipe)
+        )
+    }
+
+    /// Per field, `overlay` wins.
+    func merging(_ overlay: WorktreeReuseConfig?) -> WorktreeReuseConfig {
+        WorktreeReuseConfig(
+            enabled: overlay?.enabled ?? enabled, maxFree: overlay?.maxFree ?? maxFree,
+            idleDays: overlay?.idleDays ?? idleDays, wipe: overlay?.wipe ?? wipe
+        )
+    }
 }
 
 public struct AgentConfig: Codable, Sendable, Equatable {
@@ -289,7 +333,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             worktrees: WorktreesConfig(
                 directory: overlay.worktrees?.directory ?? worktrees?.directory,
                 baseRef: overlay.worktrees?.baseRef ?? worktrees?.baseRef,
-                branchPrefix: overlay.worktrees?.branchPrefix ?? worktrees?.branchPrefix
+                branchPrefix: overlay.worktrees?.branchPrefix ?? worktrees?.branchPrefix,
+                reuse: (worktrees?.reuse ?? WorktreeReuseConfig()).merging(overlay.worktrees?.reuse)
             ),
             agent: AgentConfig(
                 model: overlay.agent?.model ?? agent?.model,

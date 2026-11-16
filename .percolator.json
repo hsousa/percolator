@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  // Pooled worktrees (#748) keep ignored files across sessions; a stray profraw outside `.build` fails diff-coverage (#468).
+  "worktrees": {"reuse": {"wipe": ["*.profraw"]}}
+}

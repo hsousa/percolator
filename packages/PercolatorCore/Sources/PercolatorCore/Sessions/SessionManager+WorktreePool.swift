@@ -1,0 +1,371 @@
+import Foundation
+import PercolatorProtocol
+
+/// How a planned worktree uses the pool (#748): nil in a plan = a per-session folder (reuse off).
+struct SlotUse: Sendable {
+    /// True: an existing free slot is switched over (`recycleSlot`); false: a new `wt-NN` gets `git worktree add`.
+    var recycle: Bool
+    /// The slot's `releasedAt` before this create reserved it, restored when the create gives it back untouched.
+    var previousReleasedAt: Date?
+    /// `worktrees.reuse.wipe`.
+    var wipe: [String]
+}
+
+/// The worktree pool (#748, ADR 0015): stable `wt-NN` folders reused across sessions so build caches stay warm.
+/// State per project in `worktree-pool.json`; held = `releasedAt == nil`. All pool mutations run on the actor without an
+/// await between reading and writing the slot list, and the file is written synchronously, so writes never reorder.
+extension SessionManager {
+    static let poolMaintenanceInterval: Duration = .seconds(24 * 60 * 60)
+
+    private func poolFile(_ project: ProjectID) -> URL {
+        WorktreePoolFile.url(in: paths.projectDirectory(project))
+    }
+
+    /// The project's slots (loaded from disk once).
+    func poolSlots(_ project: ProjectID) -> [WorktreePoolSlot] {
+        if let slots = worktreePools[project] { return slots }
+        let slots = WorktreePoolFile.load(poolFile(project))
+        worktreePools[project] = slots
+        return slots
+    }
+
+    /// Replaces the project's slots in memory and on disk. A failed write is logged: memory stays authoritative, and the
+    /// next start reconciles the file against git.
+    func setPoolSlots(_ slots: [WorktreePoolSlot], for project: ProjectID) {
+        guard slots != poolSlots(project) else { return }
+        worktreePools[project] = slots
+        do {
+            try WorktreePoolFile.save(slots, to: poolFile(project))
+        } catch {
+            Self.logger.error("Couldn't save the worktree pool of \(project, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private func updatePool(_ project: ProjectID, _ change: (inout [WorktreePoolSlot]) -> Void) {
+        var slots = poolSlots(project)
+        change(&slots)
+        setPoolSlots(slots, for: project)
+    }
+
+    /// The pool slot at `path` (canonical compare), if any.
+    func poolSlot(at path: String, in project: ProjectID) -> WorktreePoolSlot? {
+        let target = URL(fileURLWithPath: path, isDirectory: true).canonicalized.path
+        return poolSlots(project).first { $0.path == target }
+    }
+
+    /// Canonical workspace paths of the project's sessions that aren't archived (`.creating` included).
+    private func livePaths(in project: ProjectID) async -> Set<String> {
+        var result = Set<String>()
+        for session in await store.snapshot.sessions where session.projectID == project && session.status != .archived {
+            if case let .worktree(path, _, _, _) = session.workspace {
+                result.insert(URL(fileURLWithPath: path, isDirectory: true).canonicalized.path)
+            }
+        }
+        return result
+    }
+
+    /// The slot a new worktree goes to: the most recently released free slot still on disk, else the lowest unused
+    /// `wt-NN` under `root`. `reserve` marks it held (callers hold the project's create slot); false only peeks (preview).
+    func pickSlot(
+        project: ProjectID, root: URL, registered: [WorktreeInfo], reserve: Bool, wipe: [String], freshOnly: Bool = false
+    ) async -> (directory: URL, use: SlotUse) {
+        let live = await livePaths(in: project)
+        // No await from here: the choice and the reservation are one step.
+        let slots = poolSlots(project)
+        // A git-locked slot can't be recycled (nor pruned): skipped until someone unlocks it.
+        let locked = Set(registered.filter(\.isLocked).map { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path })
+        let free = slots.filter { $0.isFree && !live.contains($0.path) && !locked.contains($0.path) && FileManager.default.fileExists(atPath: $0.path) }
+            .sorted { ($0.releasedAt ?? .distantPast, $1.path) > ($1.releasedAt ?? .distantPast, $0.path) }
+        if !freshOnly, let slot = free.first {
+            if reserve { updatePool(project) { $0 = $0.map { $0.path == slot.path ? WorktreePoolSlot(path: $0.path, releasedAt: nil) : $0 } } }
+            return (URL(fileURLWithPath: slot.path, isDirectory: true), SlotUse(recycle: true, previousReleasedAt: slot.releasedAt, wipe: wipe))
+        }
+        let taken = Set(slots.map(\.path)).union(retiredSlotPaths)
+            .union(registered.map { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path })
+        var number = 1
+        var directory = root.appending(path: WorktreePoolFile.slotName(number), directoryHint: .isDirectory)
+        while FileManager.default.fileExists(atPath: directory.path) || taken.contains(directory.canonicalized.path) {
+            number += 1
+            directory = root.appending(path: WorktreePoolFile.slotName(number), directoryHint: .isDirectory)
+        }
+        if reserve {
+            let path = directory.canonicalized.path
+            updatePool(project) { $0.append(WorktreePoolSlot(path: path, releasedAt: nil)) }
+        }
+        return (directory, SlotUse(recycle: false, previousReleasedAt: nil, wipe: wipe))
+    }
+
+    /// A create that reserved `directory` and never touched it gives it back as it was.
+    func unreserveSlot(_ directory: URL, use: SlotUse, in project: ProjectID) {
+        let path = directory.canonicalized.path
+        updatePool(project) { slots in
+            if use.recycle {
+                slots = slots.map { $0.path == path ? WorktreePoolSlot(path: path, releasedAt: use.previousReleasedAt ?? now()) : $0 }
+            } else {
+                slots.removeAll { $0.path == path }
+            }
+        }
+    }
+
+    /// Forgets the slot at `path` in whichever project's pool holds it (its folder is gone or going).
+    func dropPoolSlot(at path: String) async {
+        let target = URL(fileURLWithPath: path, isDirectory: true).canonicalized.path
+        for project in await store.projects where poolSlots(project.id).contains(where: { $0.path == target }) {
+            retiredSlotPaths.insert(target)
+            updatePool(project.id) { $0.removeAll { $0.path == target } }
+        }
+    }
+
+    /// Switches the free slot `directory` over to the planned branch: `.newWorktree` -> `switch -c <branch> <commit>`
+    /// (`commit` already resolved in the main checkout), `.existingBranch` -> `switch <branch>`; then `reset --hard`,
+    /// `clean -fd` (ignored files are the cache), and the `wipe` pathspecs among the ignored files.
+    func recycleSlot(_ directory: URL, newBranch: String?, commit: String?, existingBranch: String?, wipe: [String]) async throws {
+        try await worktrees.discardChanges(in: directory)
+        if let newBranch, let commit {
+            try await worktrees.switchToNewBranch(newBranch, at: commit, in: directory)
+        } else if let existingBranch {
+            try await worktrees.switchToBranch(existingBranch, in: directory)
+        }
+        try await worktrees.discardChanges(in: directory)
+        try await worktrees.deleteIgnored(matching: wipe, in: directory)
+    }
+
+    /// Makes the reserved slot `directory` the new worktree and returns where it ended up. A recycled slot that fails any
+    /// git step is trashed and a new `wt-NN` is made instead. A `baseRef` that doesn't resolve fails the create with the
+    /// slot given back untouched; so does an existing branch checked out elsewhere meanwhile.
+    func makeSlot(
+        _ directory: URL, use: SlotUse, project: Project, newBranch: String?, baseRef: String?, existingBranch: String?
+    ) async throws -> URL {
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        var target = directory
+        var targetUse = use
+        if use.recycle {
+            do {
+                // In the main checkout: inside the slot `HEAD` would be the previous session's commit.
+                var commit: String?
+                if let baseRef { commit = try await worktrees.resolveCommit(baseRef, repository: repository) }
+                do {
+                    try await recycleSlot(directory, newBranch: newBranch, commit: commit, existingBranch: existingBranch, wipe: use.wipe)
+                    return directory
+                } catch let error as GitError where existingBranch != nil && WorktreeService.isAlreadyCheckedOut(error) {
+                    throw error
+                } catch {
+                    Self.logger.notice("Couldn't recycle \(directory.path, privacy: .public): \(String(describing: error), privacy: .public)")
+                    let slot = WorktreePoolSlot(path: directory.canonicalized.path, releasedAt: nil)
+                    // Locked: back in the pool, given back free rather than held by a create that moved on.
+                    if await !trashSlot(slot, project: project, reason: "Couldn't recycle") { unreserveSlot(directory, use: use, in: project.id) }
+                }
+            } catch {
+                unreserveSlot(directory, use: use, in: project.id)
+                throw Self.checkoutError(error, branch: existingBranch)
+            }
+            let root = directory.deletingLastPathComponent()
+            let registered = (try? await worktrees.list(repository: repository)) ?? []
+            (target, targetUse) = await pickSlot(project: project.id, root: root, registered: registered, reserve: true, wipe: use.wipe, freshOnly: true)
+        }
+        do {
+            if let newBranch, let baseRef {
+                try await worktrees.add(repository: repository, path: target, branch: newBranch, baseRef: baseRef)
+            } else if let existingBranch {
+                try await worktrees.addExisting(repository: repository, path: target, branch: existingBranch)
+            }
+        } catch {
+            await removeOrphanedWorktree(repository: repository, path: target, branch: nil)
+            unreserveSlot(target, use: targetUse, in: project.id)
+            throw Self.checkoutError(error, branch: existingBranch)
+        }
+        return target
+    }
+
+    /// A checkout failure as the create reports it: `branchCheckedOut` for an existing branch another worktree holds.
+    static func checkoutError(_ error: any Error, branch: String?) -> ProtocolError {
+        if let error = error as? ProtocolError { return error }
+        if let error = error as? GitError {
+            if let branch, WorktreeService.isAlreadyCheckedOut(error) {
+                return ProtocolError(code: .branchCheckedOut, message: "\(branch) is already checked out in another worktree")
+            }
+            return ProtocolError(code: .gitFailed, message: error.description)
+        }
+        return ProtocolError(code: .gitFailed, message: error.localizedDescription)
+    }
+
+    /// Moves a slot out of the pool into the trash and queues its cleanup (#606: prune, trash delete, artifacts). Its
+    /// branch, if any, is kept. `onlyIfFree`: skipped (false) unless the pool still lists it free right now (prune works
+    /// from a list read before its awaits; a create may have reserved it since). A git-locked slot goes back into the
+    /// pool as it was (false). The slot leaves the pool before any await, so nothing can pick it meanwhile.
+    @discardableResult
+    func trashSlot(_ slot: WorktreePoolSlot, project: Project, reason: String, onlyIfFree: Bool = false) async -> Bool {
+        let folder = URL(fileURLWithPath: slot.path, isDirectory: true)
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        let current = poolSlots(project.id).first { $0.path == slot.path }
+        if onlyIfFree, current?.isFree != true { return false }
+        updatePool(project.id) { $0.removeAll { $0.path == slot.path } }
+        retiredSlotPaths.insert(slot.path)
+        guard FileManager.default.fileExists(atPath: slot.path) else {
+            scheduleWorktreeCleanup(cleanup(of: slot, repository: repository, trashed: nil, reason: reason), in: project.id)
+            return true
+        }
+        let listed = try? await worktrees.list(repository: repository)
+        if listed?.contains(where: { $0.isLocked && URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path == slot.path }) == true {
+            Self.logger.notice("Worktree \(slot.path, privacy: .public) is locked; left in the pool")
+            if let current {
+                retiredSlotPaths.remove(slot.path)
+                updatePool(project.id) { $0.append(current) }
+            }
+            return false
+        }
+        do {
+            let trashed = try worktreeTrash.trash(folder, label: slot.name)
+            scheduleWorktreeCleanup(cleanup(of: slot, repository: repository, trashed: trashed, reason: reason), in: project.id)
+        } catch {
+            Self.logger.notice("Couldn't trash \(slot.path, privacy: .public), removing it in place: \(String(describing: error), privacy: .public)")
+            do {
+                try await worktrees.remove(repository: repository, path: folder, force: true)
+                cleanArtifacts(ofRemovedWorktree: slot.path)
+            } catch {
+                Self.logger.error("Couldn't remove \(slot.path, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
+        }
+        return true
+    }
+
+    private func cleanup(of slot: WorktreePoolSlot, repository: URL, trashed: URL?, reason: String) -> WorktreeCleanup {
+        WorktreeCleanup(
+            repository: repository, trashed: trashed, originalPath: slot.path, branch: nil, verifiedTip: nil, force: false,
+            subject: "\(reason) worktree \(slot.name)", agentID: nil
+        )
+    }
+
+    /// Prunes the project's free slots: idle longer than `idleDays`, then the least recently released over `maxFree`.
+    func pruneSlots(of project: Project) async {
+        let config = await configs.config(for: project)
+        let live = await livePaths(in: project.id)
+        let cutoff = now().addingTimeInterval(-Double(config.worktreeReuse.idleDays) * 86_400)
+        let free = poolSlots(project.id).filter { $0.isFree && !live.contains($0.path) }
+            .sorted { ($0.releasedAt ?? .distantPast, $1.path) > ($1.releasedAt ?? .distantPast, $0.path) }
+        for (index, slot) in free.enumerated() {
+            if let releasedAt = slot.releasedAt, releasedAt < cutoff {
+                await trashSlot(slot, project: project, reason: "Pruned idle", onlyIfFree: true)
+            } else if index >= config.worktreeReuse.maxFree {
+                await trashSlot(slot, project: project, reason: "Pruned surplus", onlyIfFree: true)
+            }
+        }
+    }
+
+    /// Project removal: every free slot goes to the trash.
+    func trashFreeSlots(of project: Project) async {
+        let live = await livePaths(in: project.id)
+        for slot in poolSlots(project.id) where slot.isFree && !live.contains(slot.path) {
+            await trashSlot(slot, project: project, reason: "Removed \(project.name)'s", onlyIfFree: true)
+        }
+    }
+
+    /// Idle pruning for every git project (startup and daily).
+    public func pruneWorktreePools() async {
+        for project in await store.projects where project.isGitRepository && !removingProjects.contains(project.id) {
+            await pruneSlots(of: project)
+        }
+    }
+
+    /// Startup, before serving: each git project's pool against `git worktree list` and the sessions. Held = a non-archived
+    /// session works in it. A slot whose folder is gone or that git no longer lists is dropped from the pool (its folder,
+    /// if any, left alone: it may be someone's work); a registered `wt-NN` in the project's worktree folder the pool
+    /// doesn't know is adopted. Nobody's slot with uncommitted changes (an archived session kept it, an adopter left it)
+    /// is never made free: a recycle would discard them. It leaves the pool, its folder untouched.
+    public func reconcileWorktreePools() async {
+        for project in await store.projects where project.isGitRepository {
+            let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+            guard let registered = try? await worktrees.list(repository: repository) else { continue }
+            let config = await configs.config(for: project)
+            let root = (try? await worktreeRoot(for: project, config: config))?.canonicalized.path
+            let live = await livePaths(in: project.id)
+            let listed = Set(registered.map { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path })
+            let known = Set(poolSlots(project.id).map(\.path))
+            let candidates = listed.filter { path in
+                let url = URL(fileURLWithPath: path, isDirectory: true)
+                return known.contains(path) || (url.deletingLastPathComponent().path == root && WorktreePoolFile.isSlotName(url.lastPathComponent))
+            }
+            var dirty = Set<String>()
+            for path in candidates.sorted() where !live.contains(path) && FileManager.default.fileExists(atPath: path) {
+                // Unreadable counts as dirty: never free what can't be checked.
+                let changed = (try? await worktrees.hasUncommittedChanges(URL(fileURLWithPath: path, isDirectory: true))) ?? true
+                if changed { dirty.insert(path) }
+            }
+            // No await from here to the write.
+            var slots = poolSlots(project.id)
+            let missing = slots.contains { !FileManager.default.fileExists(atPath: $0.path) }
+            slots.removeAll { !listed.contains($0.path) || !FileManager.default.fileExists(atPath: $0.path) || dirty.contains($0.path) }
+            for path in candidates.sorted() where !slots.contains(where: { $0.path == path }) && !known.contains(path) && !dirty.contains(path) {
+                guard FileManager.default.fileExists(atPath: path) else { continue }
+                slots.append(WorktreePoolSlot(path: path, releasedAt: nil))
+            }
+            let timestamp = now()
+            slots = slots.map { slot in
+                if live.contains(slot.path) { return WorktreePoolSlot(path: slot.path, releasedAt: nil) }
+                return WorktreePoolSlot(path: slot.path, releasedAt: slot.releasedAt ?? timestamp)
+            }
+            setPoolSlots(slots, for: project.id)
+            // A folder removed outside Percolator leaves git's record: forget it, so its path can be a slot again.
+            if missing { try? await worktrees.prune(repository: repository) }
+        }
+    }
+
+    /// True when `session` (archived) owned a pool slot that has gone back to the pool: it is free, another live session
+    /// owns it (a recycle, possibly onto the same kept branch), the session has no branch, or the slot is on another
+    /// branch. False for a slot it still has (another live session adopted it and kept it on the branch) or no slot.
+    func slotReleased(by session: Session) async -> Bool {
+        guard case let .worktree(path, branch, _, true) = session.workspace, let slot = poolSlot(at: path, in: session.projectID) else {
+            return false
+        }
+        if slot.isFree || branch == nil { return true }
+        let ownedElsewhere = await store.snapshot.sessions.contains { other in
+            guard other.id != session.id, other.projectID == session.projectID, other.status != .archived,
+                  case let .worktree(otherPath, _, _, true) = other.workspace else { return false }
+            return URL(fileURLWithPath: otherPath, isDirectory: true).canonicalized.path == slot.path
+        }
+        if ownedElsewhere { return true }
+        return (try? await worktrees.currentBranch(worktree: URL(fileURLWithPath: slot.path, isDirectory: true))) != branch
+    }
+
+    /// Marks the slot at `path` free as of now (archive, once committed).
+    func markSlotReleased(_ path: String, in project: ProjectID) {
+        let target = URL(fileURLWithPath: path, isDirectory: true).canonicalized.path
+        let timestamp = now()
+        updatePool(project) { $0 = $0.map { $0.path == target ? WorktreePoolSlot(path: target, releasedAt: timestamp) : $0 } }
+    }
+
+    /// Archive of a session in a pool slot, before the commit: the slot is detached from its branch (`markSlotReleased`
+    /// frees it after the commit); a merged owned branch is deleted in the background (returned cleanup, `verifiedTip` =
+    /// the tip found merged), an unmerged one kept. `force` first discards uncommitted changes. `released` false: the slot
+    /// couldn't be detached, the caller trashes it instead.
+    func releaseSlot(
+        of session: Session, project: Project, worktree: URL, branch: String?, baseRef: String?, force: Bool
+    ) async throws -> (released: Bool, cleanup: WorktreeCleanup?) {
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        let owned = try await ownedBranch(repository: repository, branch: branch, baseRef: baseRef)
+        var tip: String?
+        if let owned { tip = try await worktrees.mergedTip(repository: repository, branch: owned, baseRef: baseRef ?? "HEAD") }
+        var cleanup: WorktreeCleanup?
+        if let owned, let tip {
+            cleanup = WorktreeCleanup(
+                repository: repository, trashed: nil, originalPath: worktree.canonicalized.path, branch: owned, verifiedTip: tip,
+                force: false, subject: "Archived \(session.name)", agentID: session.agents.first?.id
+            )
+        }
+        do {
+            if force { try await worktrees.discardChanges(in: worktree) }
+            try await worktrees.detach(worktree)
+        } catch {
+            Self.logger.notice("Couldn't release \(worktree.path, privacy: .public) to the pool: \(String(describing: error), privacy: .public)")
+            return (false, cleanup)
+        }
+        return (true, cleanup)
+    }
+
+    /// Idle pruning now (startup, off the serving path) and then daily until cancelled (the Daemon owns the task).
+    func runPoolMaintenance(clock: any Clock<Duration>) async {
+        await pruneWorktreePools()
+        // A cancelled sleep throws: the loop ends.
+        while (try? await clock.sleep(for: Self.poolMaintenanceInterval)) != nil { await pruneWorktreePools() }
+    }
+}

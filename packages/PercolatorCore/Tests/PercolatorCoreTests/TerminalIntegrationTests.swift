@@ -66,6 +66,9 @@ private struct Rig {
         let registry = ProcessGroupRegistry()
         let home = temp.url.path
         let path = try StubClaude.path(in: temp.url)
+        // Per-session worktrees (#748 pool off): archive tests check the folder is removed.
+        try paths.createDirectories()
+        try #"{"worktrees": {"reuse": false}}"#.write(to: paths.configFile, atomically: true, encoding: .utf8)
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { CoverageEnvironment.adding(to: ["PATH": path, "HOME": home]) },
             terminalShell: shell.executable, registry: registry, protocolVersion: protocolVersion

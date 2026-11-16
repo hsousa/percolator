@@ -18,6 +18,9 @@ import Testing
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let path = try StubClaude.path(in: temp.url)
         let home = temp.url.path, xcslotPath = xcslot.path, xcrunPath = xcrun.path
+        // Per-session worktrees (#748 pool off): only a removed worktree's simulators are cleaned.
+        try paths.createDirectories()
+        try #"{"worktrees": {"reuse": false}}"#.write(to: paths.configFile, atomically: true, encoding: .utf8)
         let daemon = try await Daemon(paths: paths, version: "test", environment: {
             ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslotPath, "XCSLOT_XCRUN": xcrunPath]
         })

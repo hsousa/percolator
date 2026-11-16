@@ -151,7 +151,10 @@ import Testing
                 retitleTurns: 5
             )
         ),
-        worktrees: WorktreesConfig(directory: "~/w", baseRef: "main", branchPrefix: "p/"),
+        worktrees: WorktreesConfig(
+            directory: "~/w", baseRef: "main", branchPrefix: "p/",
+            reuse: WorktreeReuseConfig(enabled: true, maxFree: 2, idleDays: 3, wipe: ["*.profraw"])
+        ),
         agent: AgentConfig(
             model: "m", effort: "high", permissionMode: "plan", appendSystemPrompt: "x", env: ["ANY": "1"], idleTimeoutSeconds: 60,
             idleCompaction: false

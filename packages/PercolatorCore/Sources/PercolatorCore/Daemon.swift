@@ -148,6 +148,8 @@ public final class Daemon: Sendable {
     /// Internal for tests. Uploaded attachments (`Agents/Attachments/AGENTS.md`).
     let attachmentStore: AttachmentStore
     private let attachmentSweeper = Mutex<Task<Void, Never>?>(nil)
+    /// Daily idle pruning of the worktree pools (#748).
+    private let worktreePoolSweeper = Mutex<Task<Void, Never>?>(nil)
     private let shutdownRequests: ShutdownRequests
     /// "Restart when idle" (#494): the handler's, ended by `stop`.
     private let drainer: DaemonDrainer
@@ -755,6 +757,8 @@ public final class Daemon: Sendable {
             try await manager.reconcile()
             // Before serving, so only a previous daemon's trash is swept; the deletion itself runs in the background (#606).
             await manager.startWorktreeTrashSweep()
+            // Before serving, so no create picks a slot the pool file and git disagree on (#748); pruning: `startWorktreePoolSweep`.
+            await manager.reconcileWorktreePools()
             // Every project has a home session; this backfills older state and a lost home.
             await manager.ensureHomes()
             // Before the refresh: an edit of a project's config file from here on reaches its settings.
@@ -792,6 +796,7 @@ public final class Daemon: Sendable {
             await startHook.withLock { $0 }?(.beforeAttachmentSweep)
             #endif
             try unlessStopped { startAttachmentSweep() }
+            try unlessStopped { startWorktreePoolSweep() }
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
             // notifier before this started it is caught by the check below, whose catch stops it again.
             await notifier.start()
@@ -860,6 +865,13 @@ public final class Daemon: Sendable {
             }
         }
         sweeper.withLock { $0?.cancel(); $0 = task }
+    }
+
+    /// Prunes idle worktree pool slots once right away, then daily.
+    private func startWorktreePoolSweep() {
+        let manager = manager
+        let task = Task { await manager.runPoolMaintenance(clock: ContinuousClock()) }
+        worktreePoolSweeper.withLock { $0?.cancel(); $0 = task }
     }
 
     /// Sweeps expired attachments every `AttachmentStore.sweepInterval` (the startup sweep runs in `start`).
@@ -944,6 +956,7 @@ public final class Daemon: Sendable {
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }
         attachmentSweeper.withLock { $0?.cancel(); $0 = nil }
+        worktreePoolSweeper.withLock { $0?.cancel(); $0 = nil }
         // After every session writer above stopped, before the lock goes: the write-behind session changes (#646) reach disk
         // and the store writes nothing more (another daemon may own the home next).
         if holdsLock { await manager.store.close() }
@@ -962,6 +975,7 @@ public final class Daemon: Sendable {
         if heartbeat.withLock({ $0 != nil }) { names.append("heartbeat") }
         if sweeper.withLock({ $0 != nil }) { names.append("conversationSweep") }
         if attachmentSweeper.withLock({ $0 != nil }) { names.append("attachmentSweep") }
+        if worktreePoolSweeper.withLock({ $0 != nil }) { names.append("worktreePoolSweep") }
         return names
     }
     #endif

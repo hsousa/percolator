@@ -31,10 +31,10 @@ extension SessionManager {
         let config = await configs.config(for: project)
         let naming = Self.namingPlan(name: params.name, prompt: params.prompt, autoName: nil, workspace: params.workspace, config: config)
         var preview: WorkspacePreview
-        switch try await planWorkspace(project: project, slug: naming?.slug ?? Slug.make(""), request: params.workspace, config: config) {
+        switch try await planWorkspace(project: project, slug: naming?.slug ?? Slug.make(""), request: params.workspace, config: config, reserve: false) {
         case .root:
             preview = WorkspacePreview(kind: .root)
-        case let .newWorktree(directory, branch, _), let .existingBranch(directory, branch):
+        case let .newWorktree(directory, branch, _, _), let .existingBranch(directory, branch, _):
             preview = WorkspacePreview(kind: .worktree, branch: branch, directoryName: directory.lastPathComponent)
         case let .existingWorktree(path, branch):
             preview = WorkspacePreview(kind: .worktree, branch: branch, directoryName: URL(fileURLWithPath: path).lastPathComponent)
@@ -86,10 +86,19 @@ extension SessionManager {
     /// Where a new session's workspace will be, decided but not made.
     private enum WorkspacePlan {
         case root
-        case newWorktree(directory: URL, branch: String, baseRef: String)
+        /// `slot`: a pool slot (#748) reserved for it; nil = a per-session folder (`worktrees.reuse` off).
+        case newWorktree(directory: URL, branch: String, baseRef: String, slot: SlotUse?)
         /// A new worktree at `directory` on the person's existing local `branch`.
-        case existingBranch(directory: URL, branch: String)
+        case existingBranch(directory: URL, branch: String, slot: SlotUse?)
         case existingWorktree(path: String, branch: String?)
+
+        /// The pool slot the plan reserved, to give back when the create fails before touching it.
+        var reservedSlot: (directory: URL, use: SlotUse)? {
+            switch self {
+            case let .newWorktree(directory, _, _, slot?), let .existingBranch(directory, _, slot?): (directory, slot)
+            default: nil
+            }
+        }
 
         /// Making it runs a checkout (`git worktree add`): the slow step a `.creating` session covers (#667).
         var needsCheckout: Bool {
@@ -102,9 +111,14 @@ extension SessionManager {
 
     /// The default (`useRoot` / `request`) and the worktree branch/directory selection (slug, collision suffix,
     /// explicit or existing branch), shared by `createSession` and `previewWorkspace`. Creates nothing.
-    private func planWorkspace(project: Project, slug: String, request: WorkspaceRequest?, config: ResolvedConfig) async throws -> WorkspacePlan {
+    /// `reserve`: a pool slot picked for the plan is marked held (create; the caller holds the project's create slot);
+    /// false only peeks (preview).
+    private func planWorkspace(
+        project: Project, slug: String, request: WorkspaceRequest?, config: ResolvedConfig, reserve: Bool
+    ) async throws -> WorkspacePlan {
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
         let useRoot = config.defaultWorkspace == .root || !project.isGitRepository
+        let pooled = config.worktreeReuse.enabled
         switch request ?? (useRoot ? .root : .newWorktree(branch: nil, baseRef: nil)) {
         case .root:
             return .root
@@ -115,6 +129,35 @@ extension SessionManager {
             }
             let base = baseRef ?? config.baseRef
             let worktreeRoot = try await worktreeRoot(for: project, config: config)
+            if pooled {
+                // A slot's folder is never named after the session: only the branch can collide.
+                let branchName: String
+                if let branch {
+                    if let violation = BranchNameRules.violation(branch) {
+                        throw ProtocolError(code: .invalidBranchName, message: "Invalid branch name \"\(branch)\": \(violation)")
+                    }
+                    // Checked here, not left to `switch -c`: a refusal there would read as a broken slot.
+                    if try await mappingGitErrors({ try await worktrees.branchExists(repository: projectURL, branch: branch) }) {
+                        throw ProtocolError(code: .branchExists, message: "A branch named \(branch) already exists")
+                    }
+                    branchName = branch
+                } else {
+                    var suffix = 1
+                    var candidate = config.branchPrefix + slug
+                    // A branch name git can't check is left to `checkBranchNameWithGit` below, which reports it.
+                    while (try? await worktrees.branchExists(repository: projectURL, branch: candidate)) == true {
+                        suffix += 1
+                        candidate = config.branchPrefix + "\(slug)-\(suffix)"
+                    }
+                    branchName = candidate
+                }
+                try await checkBranchNameWithGit(branchName, repository: projectURL)
+                let registered = try await mappingGitErrors { try await worktrees.list(repository: projectURL) }
+                let slot = await pickSlot(
+                    project: project.id, root: worktreeRoot, registered: registered, reserve: reserve, wipe: config.worktreeReuse.wipe
+                )
+                return .newWorktree(directory: slot.directory, branch: branchName, baseRef: base, slot: slot.use)
+            }
             let branchName: String
             let directory: URL
             if let branch {
@@ -145,7 +188,7 @@ extension SessionManager {
                 }
             }
             try await checkBranchNameWithGit(branchName, repository: projectURL)
-            return .newWorktree(directory: directory, branch: branchName, baseRef: base)
+            return .newWorktree(directory: directory, branch: branchName, baseRef: base, slot: nil)
 
         case let .existingBranch(branch):
             guard project.isGitRepository else {
@@ -163,8 +206,14 @@ extension SessionManager {
             // for it. A path git still has registered (a stale worktree whose folder is gone) is taken too, so a failed
             // checkout's cleanup can never remove or prune someone else's registration.
             let worktreeRoot = try await worktreeRoot(for: project, config: config)
+            if pooled {
+                let slot = await pickSlot(
+                    project: project.id, root: worktreeRoot, registered: registered, reserve: reserve, wipe: config.worktreeReuse.wipe
+                )
+                return .existingBranch(directory: slot.directory, branch: branch, slot: slot.use)
+            }
             let directory = try freeWorktreeDirectory(in: worktreeRoot, base: Slug.make(branch), registered: registered)
-            return .existingBranch(directory: directory, branch: branch)
+            return .existingBranch(directory: directory, branch: branch, slot: nil)
 
         case let .existingWorktree(path):
             guard project.isGitRepository else {
@@ -221,7 +270,7 @@ extension SessionManager {
         await beginCreate(in: project.id)
         var holdsCreate = true
         defer { if holdsCreate { endCreate(in: project.id) } }
-        let plan = try await planWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config)
+        let plan = try await planWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config, reserve: true)
 
         let timestamp = now()
         let agent = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
@@ -243,7 +292,12 @@ extension SessionManager {
         try await beginOperation(on: session.id)
         var holdsOperation = true
         defer { if holdsOperation { endOperation(on: session.id) } }
-        try await store.insert(session)
+        do {
+            try await store.insert(session)
+        } catch {
+            if let reserved = plan.reservedSlot { unreserveSlot(reserved.directory, use: reserved.use, in: project.id) }
+            throw error
+        }
         let workspace: Workspace
         do {
             workspace = try await makeWorkspace(plan, project: project)
@@ -322,7 +376,7 @@ extension SessionManager {
     func makeWorkspace(project: Project, slug: String, request: WorkspaceRequest?, config: ResolvedConfig) async throws -> Workspace {
         await beginCreate(in: project.id)
         defer { endCreate(in: project.id) }
-        return try await makeWorkspace(planWorkspace(project: project, slug: slug, request: request, config: config), project: project)
+        return try await makeWorkspace(planWorkspace(project: project, slug: slug, request: request, config: config, reserve: true), project: project)
     }
 
     /// Drops a session stored as `.creating` whose workspace couldn't be made. Best effort: the create is already failing,
@@ -339,9 +393,9 @@ extension SessionManager {
     private static func plannedWorkspace(_ plan: WorkspacePlan) -> Workspace {
         switch plan {
         case .root: .root
-        case let .newWorktree(directory, branch, baseRef): .worktree(path: directory.canonicalized.path, branch: branch, baseRef: baseRef, owned: true)
+        case let .newWorktree(directory, branch, baseRef, _): .worktree(path: directory.canonicalized.path, branch: branch, baseRef: baseRef, owned: true)
         // Owned with a nil baseRef: Percolator makes the worktree, but the branch is the person's (archive keeps it).
-        case let .existingBranch(directory, branch): .worktree(path: directory.canonicalized.path, branch: branch, baseRef: nil, owned: true)
+        case let .existingBranch(directory, branch, _): .worktree(path: directory.canonicalized.path, branch: branch, baseRef: nil, owned: true)
         case let .existingWorktree(path, branch): .worktree(path: path, branch: branch, baseRef: nil, owned: false)
         }
     }
@@ -353,13 +407,21 @@ extension SessionManager {
         switch plan {
         case .root, .existingWorktree:
             break
-        case let .newWorktree(directory, branchName, base):
+        case let .newWorktree(directory, branchName, base, slot):
             await beforeWorktreeAdd?(directory)
+            if let slot {
+                let made = try await makeSlot(directory, use: slot, project: project, newBranch: branchName, baseRef: base, existingBranch: nil)
+                return .worktree(path: made.canonicalized.path, branch: branchName, baseRef: base, owned: true)
+            }
             try await mappingGitErrors {
                 try await worktrees.add(repository: projectURL, path: directory, branch: branchName, baseRef: base)
             }
-        case let .existingBranch(directory, branch):
+        case let .existingBranch(directory, branch, slot):
             await beforeWorktreeAdd?(directory)
+            if let slot {
+                let made = try await makeSlot(directory, use: slot, project: project, newBranch: nil, baseRef: nil, existingBranch: branch)
+                return .worktree(path: made.canonicalized.path, branch: branch, baseRef: nil, owned: true)
+            }
             do {
                 try await worktrees.addExisting(repository: projectURL, path: directory, branch: branch)
             } catch {
@@ -411,5 +473,7 @@ extension SessionManager {
         if let branch {
             try? await worktrees.deleteBranch(repository: repository, branch: branch, force: true)
         }
+        // A pool slot removed here is out of the pool (#748).
+        await dropPoolSlot(at: path.path)
     }
 }

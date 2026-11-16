@@ -120,9 +120,13 @@ extension SessionManager {
             }
             let head = try await mappingGitErrors { try await worktrees.headCommit(of: sourceURL) }
             let config = await configs.config(for: project)
-            let root = try await worktreeRoot(for: project, config: config)
-            let registered = try await mappingGitErrors { try await worktrees.list(repository: projectURL) }
-            let slug = try freeWorktreeDirectory(in: root, base: Slug.make(name), registered: registered).lastPathComponent
+            // Pooled (#748) the folder is a slot: the slug only names the branch, which is given here anyway.
+            var slug = Slug.make(name)
+            if !config.worktreeReuse.enabled {
+                let root = try await worktreeRoot(for: project, config: config)
+                let registered = try await mappingGitErrors { try await worktrees.list(repository: projectURL) }
+                slug = try freeWorktreeDirectory(in: root, base: slug, registered: registered).lastPathComponent
+            }
             let workspace = try await makeWorkspace(
                 project: project, slug: slug, request: .newWorktree(branch: branch, baseRef: head), config: config
             )

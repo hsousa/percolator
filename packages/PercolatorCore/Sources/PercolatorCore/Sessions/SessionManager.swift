@@ -93,6 +93,11 @@ public actor SessionManager {
     /// Per project, the newest background cleanup (prune, branch delete, trash deletion); each waits for the one before.
     var worktreeCleanups: [ProjectID: (token: UInt64, task: Task<Void, Never>)] = [:]
     var nextCleanupToken: UInt64 = 0
+    /// Per project, the worktree pool's slots (#748), loaded lazily from `worktree-pool.json` (`+WorktreePool`).
+    var worktreePools: [ProjectID: [WorktreePoolSlot]] = [:]
+    /// Slot paths removed from a pool since start: never a new slot's path again this run, since their background
+    /// cleanup deletes DerivedData and simulators by path and would hit the new slot's.
+    var retiredSlotPaths: Set<String> = []
     /// Test seam: runs in `removeProject` right before it waits for the project's pending cleanups.
     var beforeWorktreeCleanupWait: (@Sendable () async -> Void)?
 
@@ -455,20 +460,28 @@ public actor SessionManager {
         // (the folder is gone either way).
         var pendingCleanup: WorktreeCleanup?
         defer { if let pendingCleanup { scheduleWorktreeCleanup(pendingCleanup, in: session.projectID) } }
-        if params.removeWorktree, case let .worktree(path, storedBranch, baseRef, owned) = session.workspace, owned {
+        // A pool slot (#748) is released whatever `removeWorktree` says; with reuse off it is removed like any worktree.
+        var slotPath: String?
+        if case let .worktree(path, _, _, true) = session.workspace, poolSlot(at: path, in: session.projectID) != nil { slotPath = path }
+        let releasing = if slotPath != nil { await configs.config(for: project).worktreeReuse.enabled } else { false }
+        var released: String?
+        if releasing, let slotPath, case let .worktree(_, storedBranch, baseRef, _) = session.workspace,
+           await sharingSession(slotPath, by: session) == nil {
+            released = try await releaseArchivedSlot(
+                of: session, project: project, path: slotPath, branch: storedBranch, baseRef: baseRef, force: params.force,
+                cleanup: &pendingCleanup
+            )
+        } else if releasing {
+            // Another live session works in the slot: it stays held by that session; nothing is removed.
+            await agents.stop(agentIDs)
+        } else if params.removeWorktree, case let .worktree(path, storedBranch, baseRef, owned) = session.workspace, owned {
             // Owned with a nil baseRef is a worktree whose branch isn't ours (an existing branch's, or one the worktree
             // switched to): the worktree goes, the branch is the person's. With no branch (detached HEAD) only the
             // worktree goes.
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
             // Another live session working in this worktree (it adopted it) would lose its workspace; not even `force` overrides that.
-            let target = worktree.canonicalized.path
-            let sharing = await store.snapshot.sessions.first { other in
-                guard other.id != session.id, other.projectID == session.projectID, other.status != .archived,
-                      case let .worktree(otherPath, _, _, _) = other.workspace else { return false }
-                return URL(fileURLWithPath: otherPath, isDirectory: true).canonicalized.path == target
-            }
-            if let sharing {
+            if let sharing = await sharingSession(path, by: session) {
                 throw ProtocolError(
                     code: .invalidRequest,
                     message: "\(sharing.name) is also working in \(session.name)'s worktree; archive it first or keep the worktree."
@@ -525,11 +538,64 @@ public actor SessionManager {
                 $0.agents[index].runningTasks = nil
             }
         }
+        // Only once committed is the slot free to take; the pool's cap applies from here.
+        if let released {
+            markSlotReleased(released, in: session.projectID)
+            await pruneSlots(of: project)
+        } else if let slotPath, !releasing {
+            // Reuse off: the folder (removed above, or kept for the session) is no pool slot any more.
+            await dropPoolSlot(at: slotPath)
+        }
         // Only now that the archive is committed do the terminals go: a refusal or failure above leaves them listed.
         await stopTerminals(of: session.id)
         // Only once committed: a refused or failed archive keeps the agents' conversations and runners.
         await agents.forget(agentIDs)
         return try await store.updateSession(archived.id) { _ in }
+    }
+
+    /// Another non-archived session of the project working in `path` (it adopted the worktree), if any.
+    func sharingSession(_ path: String, by session: Session) async -> Session? {
+        let target = URL(fileURLWithPath: path, isDirectory: true).canonicalized.path
+        return await store.snapshot.sessions.first { other in
+            guard other.id != session.id, other.projectID == session.projectID, other.status != .archived,
+                  case let .worktree(otherPath, _, _, _) = other.workspace else { return false }
+            return URL(fileURLWithPath: otherPath, isDirectory: true).canonicalized.path == target
+        }
+    }
+
+    /// Archive's half of a pool slot release (#748), before the commit: uncommitted changes refuse (`workspaceDirty`)
+    /// unless `force`; an unmerged branch never refuses (it is kept). Stops the work, detaches the slot (`releaseSlot`) and
+    /// returns its path for `markSlotReleased` after the commit. A slot that can't be detached leaves the pool and is
+    /// trashed like a per-session worktree (merged owned branch deleted, any other kept); nil then.
+    private func releaseArchivedSlot(
+        of session: Session, project: Project, path: String, branch storedBranch: String?, baseRef: String?, force: Bool,
+        cleanup: inout WorktreeCleanup?
+    ) async throws -> String? {
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        let worktree = URL(fileURLWithPath: path, isDirectory: true)
+        let agentIDs = session.agents.map(\.id)
+        return try await mappingGitErrors {
+            if !force, try await worktreeState(repository: repository, worktree: worktree, branch: nil, baseRef: nil) == .dirty {
+                throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
+            }
+            await agents.stop(agentIDs)
+            await haltTerminals(of: session.id)
+            await afterStop?()
+            if !force, try await worktreeState(repository: repository, worktree: worktree, branch: nil, baseRef: nil) == .dirty {
+                throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
+            }
+            let result = try await releaseSlot(of: session, project: project, worktree: worktree, branch: storedBranch, baseRef: baseRef, force: force)
+            if result.released {
+                cleanup = result.cleanup
+                return path
+            }
+            await dropPoolSlot(at: path)
+            let merged = result.cleanup
+            cleanup = try await takeArchivedWorktree(
+                of: session, repository: repository, worktree: worktree, branch: merged?.branch, verifiedTip: merged?.verifiedTip, force: force
+            )
+            return nil
+        }
     }
 
     /// Brings an archived session back as idle and seen. Its agents start on the next prompt (archive forgot them).
@@ -550,6 +616,11 @@ public actor SessionManager {
         }
         if case let .worktree(path, _, _, owned) = session.workspace, owned, !FileManager.default.fileExists(atPath: path) {
             throw ProtocolError(code: .worktreeMissing, message: "\(session.name)'s worktree was removed, so it can't be restored.")
+        }
+        // A released pool slot (#748) is free or another session's now: only one still on this session's branch (another
+        // live session kept it) comes back. Checking the branch out again is #749.
+        if await slotReleased(by: session) {
+            throw ProtocolError(code: .worktreeMissing, message: "\(session.name)'s worktree went back to the pool, so it can't be restored.")
         }
         // The registry, not `account(_:)`: an account mid-removal whose removal then fails must keep its pin.
         let stalePin: Bool

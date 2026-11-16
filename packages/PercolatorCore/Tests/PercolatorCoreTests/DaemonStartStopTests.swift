@@ -53,12 +53,12 @@ import Testing
     private func isStopped(_ error: (any Error)?) -> Bool { error as? DaemonError == .stopped }
 
     /// What an unstopped `start` has installed on reaching each step, in order: the observer and the heartbeat and
-    /// conversation sweep before the restore, the attachment sweep after it.
+    /// conversation sweep before the restore, the attachment and worktree pool sweeps after it.
     private static let installed: [Reached] = [
         Reached(step: .beforeObserve, observed: false, timers: []),
         Reached(step: .beforeAttachmentSweep, observed: true, timers: ["heartbeat", "conversationSweep"]),
-        Reached(step: .beforeServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep"]),
-        Reached(step: .afterServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep"])
+        Reached(step: .beforeServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep"]),
+        Reached(step: .afterServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep"])
     ]
 
     /// The steps up to and including `step`, each with what was installed on reaching it.
@@ -100,7 +100,7 @@ import Testing
         defer { rig.temp.remove() }
         try await rig.daemon.start()
         #expect(rig.registry.isObservedForTesting)
-        #expect(rig.daemon.timersForTesting == ["heartbeat", "conversationSweep", "attachmentSweep"])
+        #expect(rig.daemon.timersForTesting == ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep"])
         await rig.daemon.stop()
         await rig.daemon.stop()
         #expect(!rig.registry.isObservedForTesting)

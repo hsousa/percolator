@@ -1,0 +1,34 @@
+# Worktree pool (#748, ADR 0015)
+
+Code: `Sessions/SessionManager+WorktreePool.swift`, `Sessions/WorktreePool.swift`; callers in `+Create` (plan/make), `SessionManager.swift` (archive, unarchive), `+Remove`, `Daemon.start`.
+
+## State
+- `worktreePools[project]` = slots `{path (canonical), releasedAt?}`, lazily read from `<home>/projects/<id>/worktree-pool.json`. Held = `releasedAt == nil`. Every mutation is synchronous on the actor (read list, change, write file); no await between choosing and writing, so concurrent creates/archives/prunes never interleave a write.
+- `retiredSlotPaths`: slot paths trashed/dropped this run. Never a new slot's path again until restart: the trashed copy's cleanup deletes DerivedData/simulators by original path.
+- File decode (`WorktreePoolFile.load`): >1 MiB, unreadable or non-object -> empty; malformed/relative entries dropped alone; duplicates: first wins; `version` ignored on read. Reconcile rebuilds from git anyway.
+
+## Create
+1. `planWorkspace(reserve:)` (inside the per-project create slot): branch chosen (explicit: `branchExists` -> `branchExists` error; derived: suffix loop on branch only), `checkBranchNameWithGit`, then `pickSlot`: most recently released free slot that exists and no live session uses, never a git-locked one; else lowest `wt-NN` not on disk, not registered, not in the pool, not retired. `reserve` marks it held (new slot appended held). Preview peeks (`reserve: false`).
+2. Session inserted `.creating` with the slot path. Insert failure -> `unreserveSlot`.
+3. `makeSlot`: recycled slot -> `resolveCommit(baseRef)` in the main checkout (failure: slot given back with its old `releasedAt`, `gitFailed`), then `recycleSlot` = `reset --hard` + `clean -fd`, `switch --discard-changes -c <branch> <sha>` / `switch --no-guess <branch>`, `reset --hard` + `clean -fd`, `deleteIgnored(wipe)`. `.existingBranch` held elsewhere -> given back, `branchCheckedOut`. Any other failure -> `trashSlot` ("Couldn't recycle"; locked meanwhile -> given back free) and a fresh `wt-NN` (`freshOnly`) via `worktree add` with the `baseRef` name (same as legacy). Fresh add failure -> `removeOrphanedWorktree` + unreserve.
+4. Recycled branches start at a sha: no upstream set (legacy `worktree add -b <b> <remote ref>` sets one).
+- Wipe: `ls-files -z -o -i --exclude-standard -- <specs>` then `removeItem` per file. Never `git clean -X <spec>`: it removes a whole ignored folder holding a match (`.build/` for `*.profraw`). Nested repos (`dir/`) skipped.
+- Fork `.newWorktree` goes through the same plan/make (baseRef = source HEAD sha), then `copyWorkingState`; a failed copy removes the slot (`removeOrphanedWorktree` -> `dropPoolSlot`).
+
+## Archive (release)
+- Applies when the owned workspace path is a pool slot and `worktrees.reuse` is on; `removeWorktree` ignored. Another live session in the slot -> agents stopped, nothing released (slot stays held; reconcile frees it once nobody live uses it).
+- `releaseArchivedSlot`: dirty -> `workspaceDirty` unless `force` (checked before and after stopping agents/terminals); never `branchUnmerged`. `releaseSlot`: owned branch's `mergedTip` read first; `force` -> `discardChanges`; `switch --detach`. Merged -> background `WorktreeCleanup(trashed: nil, branch, verifiedTip)` deletes it; unmerged kept.
+- Detach failure -> `dropPoolSlot` + `takeArchivedWorktree` (trash, merged branch only).
+- After the commit: `markSlotReleased` (releasedAt = now), then `pruneSlots`.
+- Reuse off + slot path -> legacy archive path (`removeWorktree` honoured), slot dropped from the pool after the commit (kept folder = the session's again).
+- `slotReleased(by:)` (unarchive -> `worktreeMissing`; project removal skips the archived session): slot free, another live session owns it (recycled, maybe onto the same kept branch), session has no branch, or the slot's HEAD branch differs. Re-checkout is #749.
+
+## Prune
+- `pruneSlots(project)`: free slots not live, newest first; idle (`releasedAt` older than `idleDays`) or index >= `maxFree` -> `trashSlot(onlyIfFree:)` (the list is read before the awaits; a create may reserve a slot meanwhile). Runs after each release and in `runPoolMaintenance` (Daemon `worktreePoolSweeper`: once at start, off the serving path, then daily; cancelled on stop).
+- `trashSlot`: leaves the pool and is retired before any await; folder gone -> cleanup without trash; git-locked -> put back as it was (false); else `worktreeTrash.trash(label: wt-NN)`, `WorktreeCleanup(branch: nil, agentID: nil)`; rename failure -> `git worktree remove --force` in place.
+
+## Reconcile (startup, `Daemon.start` after `reconcile` + trash sweep, before serving)
+Per git project with a readable `git worktree list`: drop slots whose folder is missing (then `worktree prune`) or that git doesn't list (folder left alone: may be a live session's work); `git status` every non-live candidate (pool slots + unknown registered `wt-NN` directly under the project's worktree folder): dirty or unreadable -> dropped/not adopted (a recycle would discard it); unknown clean `wt-NN` adopted; then held iff a non-archived session's workspace is the path, else free (`releasedAt` kept, or now).
+
+## Project removal
+Archived sessions whose slot was released (`slotReleased`) are skipped by `removeOwnedWorktrees`; slot paths it removes are retired; free slots are trashed whatever `removeWorktrees` says; `worktreePools[id]` dropped after the commit.

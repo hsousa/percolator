@@ -78,6 +78,8 @@ extension SessionManager {
             await namer?.cancel(session: session.id)
         }
         let kept = removeWorktrees ? await removeOwnedWorktrees(of: sessions, in: project) : []
+        // Free pool slots (#748) hold no one's work: they go with the project whatever `removeWorktrees` says.
+        await trashFreeSlots(of: project)
         if let hook = beforeProjectCommit { await hook() }
         // Remembered from the project as it is now (trust, name or default may have changed while the removal waited) and
         // before the commit: an add landing right after the commit finds the entry. A failed commit forgets it again (#250).
@@ -98,6 +100,7 @@ extension SessionManager {
             await rememberedProjects.forget(path: current.path, caseInsensitive: caseInsensitive)
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
+        worktreePools[id] = nil
         await configWatcher?.unwatch(id)
         await projectSettings.forget(id)
         IconThumbnailCache(root: paths.iconCacheRoot).removeProject(id)
@@ -118,9 +121,13 @@ extension SessionManager {
         for session in sessions {
             guard case let .worktree(path, storedBranch, baseRef, owned) = session.workspace, owned,
                   FileManager.default.fileExists(atPath: path) else { continue }
+            // An archived session whose pool slot went back to the pool doesn't own it any more (#748).
+            if session.status == .archived, await slotReleased(by: session) { continue }
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
             let canonical = worktree.canonicalized.path
             guard seen.insert(canonical).inserted else { continue }
+            // Its cleanup deletes artifacts by path: a later slot must not get it (#748).
+            if poolSlot(at: path, in: project.id) != nil { retiredSlotPaths.insert(canonical) }
             do {
                 let branch = try await ownedBranch(repository: repository, branch: storedBranch, baseRef: baseRef)
                 switch try await worktreeState(repository: repository, worktree: worktree, branch: branch, baseRef: baseRef) {

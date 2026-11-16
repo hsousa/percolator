@@ -189,6 +189,51 @@ public struct WorktreeService: Sendable {
         }
     }
 
+    /// `ref` resolved to a full commit sha in `repository` (so `HEAD` is the main checkout's, not a slot's own).
+    public func resolveCommit(_ ref: String, repository: URL) async throws -> String {
+        try await read(["rev-parse", "--verify", "--end-of-options", "\(ref)^{commit}"], in: repository)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Drops every change in `worktree`: tracked edits (`reset --hard`) and untracked files and folders (`clean -fd`).
+    /// Ignored files stay (a pooled slot's build caches, #748).
+    public func discardChanges(in worktree: URL) async throws {
+        try await git.run(["reset", "--hard", "--quiet"], in: worktree)
+        try await git.run(["clean", "-f", "-d", "--quiet"], in: worktree)
+    }
+
+    /// Checks out a new branch `branch` at `commit` in the existing worktree `worktree`.
+    public func switchToNewBranch(_ branch: String, at commit: String, in worktree: URL) async throws {
+        try await git.run(["switch", "--quiet", "--discard-changes", "-c", branch, "--end-of-options", commit], in: worktree, timeout: .seconds(600))
+    }
+
+    /// Checks out the existing local `branch` in `worktree`; `isAlreadyCheckedOut` when another worktree holds it.
+    public func switchToBranch(_ branch: String, in worktree: URL) async throws {
+        try await git.run(["switch", "--quiet", "--discard-changes", "--no-guess", "--end-of-options", branch], in: worktree, timeout: .seconds(600))
+    }
+
+    /// Detaches `worktree`'s HEAD (files untouched), so its branch can be checked out or deleted elsewhere.
+    public func detach(_ worktree: URL) async throws {
+        try await git.run(["switch", "--quiet", "--detach"], in: worktree)
+    }
+
+    /// Deletes the ignored files in `worktree` matching any of `pathspecs` (git pathspecs, relative to it); returns how many.
+    /// Lists files one by one (`ls-files -o -i`): `git clean -X` with a pathspec removes a whole ignored folder holding a
+    /// match (`.build/` for `*.profraw`), the cache the pool keeps. Nested repositories (trailing `/`) are left alone.
+    @discardableResult
+    public func deleteIgnored(matching pathspecs: [String], in worktree: URL) async throws -> Int {
+        guard !pathspecs.isEmpty else { return 0 }
+        let listing = try await read(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"] + pathspecs, in: worktree)
+        var removed = 0
+        for path in listing.split(separator: "\0").map(String.init) where !path.hasSuffix("/") {
+            let target = worktree.appending(path: path)
+            // `removeItem` on the listed path itself: a symlink goes, never what it points at.
+            try FileManager.default.removeItem(at: target)
+            removed += 1
+        }
+        return removed
+    }
+
     public func hasUncommittedChanges(_ worktree: URL) async throws -> Bool {
         !(try await read(["status", "--porcelain"], in: worktree)).isEmpty
     }

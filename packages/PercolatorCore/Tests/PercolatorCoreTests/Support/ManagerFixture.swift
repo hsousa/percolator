@@ -46,14 +46,15 @@ struct ManagerFixture {
         cleaner: (any WorktreeArtifactCleaning)? = nil,
         attachmentPrepareHook: (@Sendable () -> Void)? = nil,
         mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil,
-        upsertWindow: Duration = StateStore.defaultUpsertWindow
+        upsertWindow: Duration = StateStore.defaultUpsertWindow,
+        worktreeReuse: Bool = false
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
         let fake = try FakeClaude.make(in: temp.url)
         let claudeHome = temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
-        try writeConfig(paths: paths, fake: fake, claudeHome: claudeHome)
+        try writeConfig(paths: paths, fake: fake, claudeHome: claudeHome, worktreeReuse: worktreeReuse)
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub, upsertWindow: upsertWindow)
         let home = temp.url.path
@@ -105,12 +106,18 @@ struct ManagerFixture {
         )
     }
 
-    /// A global config that points agents at the fake `claude` (global config is a trusted layer).
-    static func writeConfig(paths: PercolatorPaths, fake: FakeClaude, claudeHome: URL, binaryPath: String? = nil, worktreesDirectory: String? = nil) throws {
-        let worktrees = worktreesDirectory.map { #""worktrees": {"directory": "\#($0)"},"# } ?? ""
+    /// A global config that points agents at the fake `claude` (global config is a trusted layer). The worktree pool
+    /// (#748) is off unless `worktreeReuse`: most tests check per-session folders.
+    static func writeConfig(
+        paths: PercolatorPaths, fake: FakeClaude, claudeHome: URL, binaryPath: String? = nil, worktreesDirectory: String? = nil,
+        worktreeReuse: Bool = false
+    ) throws {
+        // The text starts `{"claude":` without a directory: tests splice keys in there.
+        let leading = worktreesDirectory.map { #""worktrees": {"directory": "\#($0)", "reuse": \#(worktreeReuse)},"# } ?? ""
+        let trailing = worktreesDirectory == nil ? #", "worktrees": {"reuse": \#(worktreeReuse)}"# : ""
         let json = #"""
-        {\#(worktrees)"claude": {"binaryPath": "\#(binaryPath ?? fake.executable.path)"},
-         "env": {"FAKE_CLAUDE_DIR": "\#(fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(claudeHome.path)"}}
+        {\#(leading)"claude": {"binaryPath": "\#(binaryPath ?? fake.executable.path)"},
+         "env": {"FAKE_CLAUDE_DIR": "\#(fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(claudeHome.path)"}\#(trailing)}
         """#
         try json.write(to: paths.configFile, atomically: true, encoding: .utf8)
     }

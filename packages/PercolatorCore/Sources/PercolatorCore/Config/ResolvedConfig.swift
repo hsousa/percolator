@@ -48,12 +48,41 @@ public struct ResolvedAutoName: Sendable, Equatable {
     public static let builtInReferences = [builtInReference]
 }
 
+/// `worktrees.reuse` with defaults applied (#748, ADR 0015).
+public struct ResolvedWorktreeReuse: Sendable, Equatable {
+    public var enabled: Bool
+    /// >= 0.
+    public var maxFree: Int
+    /// >= 1.
+    public var idleDays: Int
+    /// Non-blank pathspecs.
+    public var wipe: [String]
+
+    public static let defaultMaxFree = 4
+    public static let defaultIdleDays = 7
+
+    init(enabled: Bool, maxFree: Int, idleDays: Int, wipe: [String]) {
+        self.enabled = enabled
+        self.maxFree = maxFree
+        self.idleDays = idleDays
+        self.wipe = wipe
+    }
+
+    init(_ config: WorktreeReuseConfig?) {
+        enabled = config?.enabled ?? true
+        maxFree = max(config?.maxFree ?? Self.defaultMaxFree, 0)
+        idleDays = max(config?.idleDays ?? Self.defaultIdleDays, 1)
+        wipe = (config?.wipe ?? []).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+}
+
 /// Config with every default applied. Produced by `ConfigLoader`.
 public struct ResolvedConfig: Sendable, Equatable {
     public var defaultWorkspace: WorkspaceKind
     public var worktreeDirectoryTemplate: String?
     public var baseRef: String
     public var branchPrefix: String
+    public var worktreeReuse: ResolvedWorktreeReuse
     public var agentModel: String?
     /// `agent.effort`; nil is the CLI's own default.
     public var agentEffort: String?
@@ -97,6 +126,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         worktreeDirectoryTemplate = config.worktrees?.directory
         baseRef = config.worktrees?.baseRef ?? "HEAD"
         branchPrefix = config.worktrees?.branchPrefix ?? ""
+        worktreeReuse = ResolvedWorktreeReuse(config.worktrees?.reuse)
         agentModel = config.agent?.model
         agentEffort = config.agent?.effort
         permissionMode = config.agent?.permissionMode

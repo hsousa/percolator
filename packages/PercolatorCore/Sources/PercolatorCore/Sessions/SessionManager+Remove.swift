@@ -79,7 +79,8 @@ extension SessionManager {
         }
         let kept = removeWorktrees ? await removeOwnedWorktrees(of: sessions, in: project) : []
         // Free pool slots (#748) hold no one's work: they go with the project whatever `removeWorktrees` says.
-        await trashFreeSlots(of: project)
+        // No refusal: it never throws.
+        try? await trashFreeSlots(of: project, reason: "Removed \(project.name)'s")
         if let hook = beforeProjectCommit { await hook() }
         // Remembered from the project as it is now (trust, name or default may have changed while the removal waited) and
         // before the commit: an add landing right after the commit finds the entry. A failed commit forgets it again (#250).

@@ -17,6 +17,9 @@ public enum Request: Sendable, Equatable {
     case projectImportIcon(ImportProjectIconParams)
     /// `project.iconCandidates`: images in the project that could be its icon; answered with `.projectIconCandidates`. Added in 52 (#133).
     case projectIconCandidates(ProjectIconCandidatesParams)
+    /// `project.emptyWorktreePool`: trashes every free slot of the project's worktree pool (held ones stay); answered
+    /// `.worktreePool` with the counts after. Added in 103 (#750).
+    case projectEmptyWorktreePool(ProjectTarget)
     /// `project.remove`: answered with `.projectRemoved`. Added in 42 (#242).
     case projectRemove(ProjectRemoveParams)
     /// `sidebar.apply`: an atomic batch of sidebar ops; answered with `.sidebarLayout`. Added in 66 (#304).
@@ -246,6 +249,7 @@ public enum Request: Sendable, Equatable {
         case .projectIconImage: "project.iconImage"
         case .projectImportIcon: "project.importIcon"
         case .projectIconCandidates: "project.iconCandidates"
+        case .projectEmptyWorktreePool: "project.emptyWorktreePool"
         case .linkPreview: "link.preview"
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
@@ -397,6 +401,7 @@ public enum Request: Sendable, Equatable {
         case .projectIconImage(let params): try container.encode(params, forKey: key)
         case .projectImportIcon(let params): try container.encode(params, forKey: key)
         case .projectIconCandidates(let params): try container.encode(params, forKey: key)
+        case .projectEmptyWorktreePool(let params): try container.encode(params, forKey: key)
         case .linkPreview(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .layoutReveal(let params): try container.encode(params, forKey: key)
@@ -523,6 +528,7 @@ public enum Request: Sendable, Equatable {
         case "project.iconImage": .projectIconImage(try container.decode(ProjectIconImageParams.self, forKey: key))
         case "project.importIcon": .projectImportIcon(try container.decode(ImportProjectIconParams.self, forKey: key))
         case "project.iconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidatesParams.self, forKey: key))
+        case "project.emptyWorktreePool": .projectEmptyWorktreePool(try container.decode(ProjectTarget.self, forKey: key))
         case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "layout.reveal": .layoutReveal(try container.decode(LayoutRevealParams.self, forKey: key))
@@ -678,6 +684,8 @@ public enum Response: Sendable, Equatable {
     case projectIconImported(ImportProjectIconResult)
     /// `project.iconCandidates`'s answer. Added in 52 (#133).
     case projectIconCandidates(ProjectIconCandidates)
+    /// `project.emptyWorktreePool`'s answer. Added in 103 (#750).
+    case worktreePool(WorktreePoolCounts)
     /// host.browse's answer. Added in 42 (#208).
     case hostDirectory(HostDirectory)
     /// `link.preview`'s answer. Added in 43 (#228).
@@ -779,6 +787,7 @@ public enum Response: Sendable, Equatable {
         case .projectIconImage(let value): try put("projectIconImage", value)
         case .projectIconImported(let value): try put("projectIconImported", value)
         case .projectIconCandidates(let value): try put("projectIconCandidates", value)
+        case .worktreePool(let value): try put("worktreePool", value)
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
@@ -846,6 +855,7 @@ public enum Response: Sendable, Equatable {
         case "projectIconImage": .projectIconImage(try container.decode(ProjectIconImage.self, forKey: key))
         case "projectIconImported": .projectIconImported(try container.decode(ImportProjectIconResult.self, forKey: key))
         case "projectIconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidates.self, forKey: key))
+        case "worktreePool": .worktreePool(try container.decode(WorktreePoolCounts.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))

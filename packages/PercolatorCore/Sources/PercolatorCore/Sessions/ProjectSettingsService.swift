@@ -123,7 +123,8 @@ actor ProjectSettingsService {
         var issues: [ConfigIssue] = []
         fallback.icon = ConfigLoader.validatedIcon(fallback.icon, repositoryRoot: root, file: ConfigLoader.userSettingsSource, issues: &issues)
         var entries: [ProjectSettingKey: ProjectSettingEntry] = [:]
-        for key in ProjectSettingKey.allCases {
+        // The worktree pool's keys exist only in git projects (#750).
+        for key in ProjectSettingKey.allCases where project.isGitRepository || !key.isWorktreePoolKey {
             // The local file wins over the fallback (`userSettings`); outside git only the latter exists.
             let local = project.isGitRepository ? read.layers.local?.settingValue(key) : nil
             var user = Self.normalized(local ?? fallback[key], key)
@@ -141,6 +142,7 @@ actor ProjectSettingsService {
             }
             var inherited = Self.normalized(read.layers.global?.settingValue(key), key)
             if key == .tint, inherited == nil { inherited = .string(TintHex.builtInDefault) }
+            if inherited == nil { inherited = Self.builtInPoolDefault(key) }
             let entry = ProjectSettingEntry(
                 user: user, userApplied: userApplied, shared: shared, sharedApplied: applied, inherited: inherited)
             if entry != ProjectSettingEntry() { entries[key] = entry }
@@ -181,11 +183,29 @@ actor ProjectSettingsService {
         issueLog.report(configs.loader.readLayers(repositoryRoot: nil).globalIssues, source: ConfigIssueLog.globalSource)
     }
 
+    /// The pool's built-in values (`ResolvedWorktreeReuse`), shown as inherited like the built-in tint (#750).
+    private static func builtInPoolDefault(_ key: ProjectSettingKey) -> ProjectSettingValue? {
+        switch key {
+        case .reuseWorktrees: .bool(true)
+        case .poolMaxFree: .int(ResolvedWorktreeReuse.defaultMaxFree)
+        case .poolIdleDays: .int(ResolvedWorktreeReuse.defaultIdleDays)
+        case .poolWipe: .strings([])
+        default: nil
+        }
+    }
+
     /// Tints as `#RRGGBB` uppercased; a tint that isn't one reads as unset (the merged config ignores nothing, but the
     /// clients can't show it).
+    /// Pool values as `ResolvedWorktreeReuse` applies them (#750: a hand-edited `maxFree: -2` shows 0, blank wipe
+    /// patterns are dropped), so Settings shows what the pool does.
     private static func normalized(_ value: ProjectSettingValue?, _ key: ProjectSettingKey) -> ProjectSettingValue? {
-        guard key == .tint else { return value }
-        return value?.stringValue.flatMap(TintHex.normalized).map { .string($0) }
+        switch key {
+        case .tint: value?.stringValue.flatMap(TintHex.normalized).map { .string($0) }
+        case .poolMaxFree: value?.intValue.map { .int(max($0, 0)) }
+        case .poolIdleDays: value?.intValue.map { .int(max($0, 1)) }
+        case .poolWipe: value?.stringsValue.map { .strings($0.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) }
+        default: value
+        }
     }
 }
 
@@ -199,6 +219,10 @@ extension PercolatorConfig {
         case .effort: agent?.effort.map { .string($0) }
         case .permissionMode: agent?.permissionMode.map { .string($0) }
         case .imageSize: attachments?.imageSize.map { .string($0) }
+        case .reuseWorktrees: worktrees?.reuse?.enabled.map { .bool($0) }
+        case .poolMaxFree: worktrees?.reuse?.maxFree.map { .int($0) }
+        case .poolIdleDays: worktrees?.reuse?.idleDays.map { .int($0) }
+        case .poolWipe: worktrees?.reuse?.wipe.map { .strings($0) }
         }
     }
 }

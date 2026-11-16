@@ -107,6 +107,8 @@
 /// 100: event `session.removed` (`SessionRemoved`): a session inserted as `.creating` whose workspace couldn't be made (#667)
 /// 101: event `agent.context` (`AgentContext`): one agent's context usage, no longer a `session.upserted` (#630)
 /// 102: `session.visible` (`SessionVisibleParams`) -> `.accepted`: the sessions a connection shows (#728)
+/// 103: `project.emptyWorktreePool` (`ProjectTarget`) -> `worktreePool` (`WorktreePoolCounts`), `Project.worktreePool`,
+///     `ProjectSettingKey` `worktrees.reuse.enabled|maxFree|idleDays|wipe`, `ProjectSettingValue` bool/int/strings (#750)
 public enum ProtocolVersion {
-    public static let current = 102
+    public static let current = 103
 }

@@ -39,6 +39,39 @@ extension SessionManager {
         } catch {
             Self.logger.error("Couldn't save the worktree pool of \(project, privacy: .public): \(String(describing: error), privacy: .public)")
         }
+        schedulePoolCountsPublish(project)
+    }
+
+    /// The project's pool counts (#750) from memory.
+    func poolCounts(_ project: ProjectID) -> WorktreePoolCounts {
+        let slots = poolSlots(project)
+        let free = slots.count(where: \.isFree)
+        return WorktreePoolCounts(free: free, held: slots.count - free)
+    }
+
+    /// Publishes the project's counts on `Project.worktreePool` (#750) without an await here, so pool mutations stay
+    /// synchronous. The publishes run one after another and each reads the counts when it runs, so the last one is
+    /// the newest whatever order the mutations' tasks would otherwise run in.
+    func schedulePoolCountsPublish(_ project: ProjectID) {
+        let previous = poolCountsTail
+        poolCountsTail = Task { [weak self] in
+            await previous?.value
+            await self?.publishPoolCounts(project)
+        }
+    }
+
+    /// Only a pool in memory: a removed project's (dropped from `worktreePools`) isn't loaded again.
+    private func publishPoolCounts(_ project: ProjectID) async {
+        guard worktreePools[project] != nil else { return }
+        await store.setWorktreePool(project, poolCounts(project))
+    }
+
+    /// A removal of the project under way, as `removeProject` marks it (tests).
+    func markRemovingForTesting(_ project: ProjectID) { removingProjects.insert(project) }
+
+    /// Waits for the count publishes scheduled so far (tests).
+    func poolCountsPublished(_ project: ProjectID) async {
+        await poolCountsTail?.value
     }
 
     private func updatePool(_ project: ProjectID, _ change: (inout [WorktreePoolSlot]) -> Void) {
@@ -252,12 +285,38 @@ extension SessionManager {
         }
     }
 
-    /// Project removal: every free slot goes to the trash.
-    func trashFreeSlots(of project: Project) async {
+    /// Every free slot nobody live uses goes to the trash (project removal, Empty Pool #750). `refusal`, checked before
+    /// each slot, stops it with that error.
+    func trashFreeSlots(of project: Project, reason: String, refusal: () -> ProtocolError? = { nil }) async throws {
         let live = await livePaths(in: project.id)
         for slot in poolSlots(project.id) where slot.isFree && !live.contains(slot.path) {
-            await trashSlot(slot, project: project, reason: "Removed \(project.name)'s", onlyIfFree: true)
+            if let error = refusal() { throw error }
+            await trashSlot(slot, project: project, reason: reason, onlyIfFree: true)
         }
+    }
+
+    /// `project.emptyWorktreePool` (#750): every free slot nobody live uses goes to the trash (#606 cleanup); held slots
+    /// stay, a git-locked one stays free. Answers the counts after.
+    public func emptyWorktreePool(_ id: ProjectID) async throws -> WorktreePoolCounts {
+        func gone() -> ProtocolError { ProtocolError(code: .notFound, message: "No such project \(id)") }
+        guard let project = await store.project(id) else { throw gone() }
+        guard project.isGitRepository else {
+            throw ProtocolError(code: .invalidRequest, message: "\(project.name) isn't a git repository, so it has no worktree pool")
+        }
+        // A removal starting meanwhile owns the pool (and drops it): checked before each slot and before reading counts,
+        // so the pool is never loaded again for a removed project.
+        try await trashFreeSlots(of: project, reason: "Emptied") { self.removingProjects.contains(id) ? gone() : nil }
+        guard !removingProjects.contains(id) else { throw gone() }
+        return poolCounts(id)
+    }
+
+    /// After a settings refresh (#750): when the resolved cap or idle time moved, the project's free slots are pruned at
+    /// once (a wipe or on/off change prunes nothing).
+    func pruneIfPoolConfigChanged(_ id: ProjectID, previous: ResolvedConfig?) async {
+        guard let current = await projectSettings.lastConfig(id)?.worktreeReuse,
+              current.maxFree != previous?.worktreeReuse.maxFree || current.idleDays != previous?.worktreeReuse.idleDays,
+              !removingProjects.contains(id), let project = await store.project(id), project.isGitRepository else { return }
+        await pruneSlots(of: project)
     }
 
     /// Idle pruning for every git project (startup and daily).
@@ -305,6 +364,8 @@ extension SessionManager {
                 return WorktreePoolSlot(path: slot.path, releasedAt: slot.releasedAt ?? timestamp)
             }
             setPoolSlots(slots, for: project.id)
+            // Unchanged slots publish nothing in `setPoolSlots`: every project's counts show from startup on (#750).
+            schedulePoolCountsPublish(project.id)
             // A folder removed outside Percolator leaves git's record: forget it, so its path can be a slot again.
             if missing { try? await worktrees.prune(repository: repository) }
         }

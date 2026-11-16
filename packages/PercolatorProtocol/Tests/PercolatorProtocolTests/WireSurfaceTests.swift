@@ -32,6 +32,7 @@ import Testing
         case .projectIconImage: "project.iconImage"
         case .projectImportIcon: "project.importIcon"
         case .projectIconCandidates: "project.iconCandidates"
+        case .projectEmptyWorktreePool: "project.emptyWorktreePool"
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
@@ -186,6 +187,7 @@ import Testing
         case .projectIconImage: "projectIconImage"
         case .projectIconImported: "projectIconImported"
         case .projectIconCandidates: "projectIconCandidates"
+        case .worktreePool: "worktreePool"
         case .hostDirectory: "hostDirectory"
         case .linkPreview: "linkPreview"
         case .browserTab: "browserTab"
@@ -420,6 +422,7 @@ import Testing
         100: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         101: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         102: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        103: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -480,6 +483,7 @@ import Testing
         100: ["mac", "ios", "cli", "test", "tool"],
         101: ["mac", "ios", "cli", "test", "tool"],
         102: ["mac", "ios", "cli", "test", "tool"],
+        103: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -537,6 +541,7 @@ import Testing
         100: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         101: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         102: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        103: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -567,6 +572,7 @@ import Testing
             .projectIconImage(ProjectIconImageParams(projectID: project.id)),
             .projectImportIcon(ImportProjectIconParams(projectID: project.id, data: Data(), ext: "png")),
             .projectIconCandidates(ProjectIconCandidatesParams(projectID: project.id)),
+            .projectEmptyWorktreePool(ProjectTarget(projectID: project.id)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
@@ -716,6 +722,7 @@ import Testing
             .projectIconImage(ProjectIconImage(data: Data(), type: "png", token: "t")),
             .projectIconImported(ImportProjectIconResult(path: "icon.png")),
             .projectIconCandidates(ProjectIconCandidates(candidates: [IconCandidate(path: "a.png", kind: .file, token: "t")])),
+            .worktreePool(WorktreePoolCounts(free: 1, held: 2)),
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .browserTab(browserTab),
@@ -956,6 +963,7 @@ import Testing
         100: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         101: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         102: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        103: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1084,5 +1092,6 @@ extension WireSurfaceTests {
         100: [64, 96, 96],
         101: [64, 96, 96],
         102: [64, 96, 96],
+        103: [64, 96, 96],
     ]
 }

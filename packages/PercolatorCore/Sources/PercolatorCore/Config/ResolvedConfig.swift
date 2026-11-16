@@ -58,8 +58,8 @@ public struct ResolvedWorktreeReuse: Sendable, Equatable {
     /// Non-blank pathspecs.
     public var wipe: [String]
 
-    public static let defaultMaxFree = 4
-    public static let defaultIdleDays = 7
+    public static let defaultMaxFree = WorktreePoolRules.defaultMaxFree
+    public static let defaultIdleDays = WorktreePoolRules.defaultIdleDays
 
     init(enabled: Bool, maxFree: Int, idleDays: Int, wipe: [String]) {
         self.enabled = enabled

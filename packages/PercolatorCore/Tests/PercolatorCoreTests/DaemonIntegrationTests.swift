@@ -83,10 +83,12 @@ import PercolatorClient
         #expect(home.layout?.main.first == .home)
         #expect(await bobEvents.nextSkippingSidebar()?.event == .projectUpserted(project))
         // #667: shown as `.creating` before its checkout, then the ready session.
-        guard case let .sessionUpserted(creating)? = await bobEvents.nextSkippingSidebar()?.event else { Issue.record("expected the creating session"); return }
+        guard case let .sessionUpserted(creating)? = await bobEvents.nextSkippingSidebarAndPoolCounts()?.event else {
+            Issue.record("expected the creating session"); return
+        }
         #expect(creating.id == session.id)
         #expect(creating.status == .creating)
-        #expect(await bobEvents.nextSkippingSidebar()?.event == .sessionUpserted(session))
+        #expect(await bobEvents.nextSkippingSidebarAndPoolCounts()?.event == .sessionUpserted(session))
 
         let failure = try await alice.request(.sessionCreate(SessionCreateParams(projectID: ProjectID(host: daemon.hostID, local: "nope"), name: "x", workspace: .root)))
         guard case let .failure(error) = failure else { Issue.record("expected failure"); return }

@@ -135,6 +135,11 @@ extension ProjectSettingValue {
         case .string(let value): value
         case .icon(.symbol(let name)): name
         case .icon(.image(let path)): path
+        case .bool(true): String(localized: "On")
+        case .bool(false): String(localized: "Off")
+        case .int(let number): number.formatted()
+        case .strings([]): String(localized: "None")
+        case .strings(let list): list.joined(separator: ", ")
         }
     }
 }

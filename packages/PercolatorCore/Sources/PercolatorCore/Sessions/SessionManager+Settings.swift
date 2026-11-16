@@ -23,6 +23,9 @@ extension SessionManager {
         if params.shared != nil, !before.isGitRepository {
             throw ProtocolError(code: .invalidRequest, message: "\(before.name) isn't a git repository, so it has no shared settings")
         }
+        if params.key.isWorktreePoolKey, !before.isGitRepository {
+            throw ProtocolError(code: .invalidRequest, message: "\(before.name) isn't a git repository, so it has no worktree pool")
+        }
         let user = try await validated(params.user, key: params.key, project: before)
         let shared = try await validated(params.shared, key: params.key, project: before)
 
@@ -65,6 +68,7 @@ extension SessionManager {
             failure = failure ?? ProtocolError(code: .internalError, message: "Couldn't save the project's settings: \(error.localizedDescription)")
         }
         await reconcileAgents(previousConfig: previous ?? snapshot.config, sessions: sessions)
+        await pruneIfPoolConfigChanged(params.projectID, previous: previous ?? snapshot.config)
         if params.key == .icon, before.isGitRepository { await syncIconExclude(params.projectID) }
         if let failure { throw failure }
         guard let stored = await store.project(params.projectID) else {
@@ -139,6 +143,7 @@ extension SessionManager {
         // Shutdown may have begun while the refresh ran.
         guard !shuttingDown else { return }
         await reconcileAgents(previousConfig: previous, sessions: sessions)
+        await pruneIfPoolConfigChanged(id, previous: previous)
     }
 
     // MARK: Validation
@@ -177,6 +182,8 @@ extension SessionManager {
                 throw ProtocolError(code: .invalidRequest, message: "An image size is one of \(names), not \(raw)")
             }
             return change
+        case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe:
+            return .set(try WorktreePoolLimits.validated(value, key: key))
         }
     }
 
@@ -353,10 +360,17 @@ extension SessionManager {
         case .string(let string)?: .string(string)
         case .icon(.symbol(let name))?: .object([("symbol", .string(name))])
         case .icon(.image(let path))?: .object([("image", .string(path))])
+        case .bool(let flag)?: .bool(flag)
+        case .int(let number)?: .int(number)
+        case .strings(let list)?: .array(list.map { .string($0) })
         case nil: nil
         }
+        let keyPath = key.rawValue.split(separator: ".").map(String.init)
         do {
-            try ConfigFileEditor.apply(file: file, keyPath: key.rawValue.split(separator: ".").map(String.init), value: json)
+            try ConfigFileEditor.apply(file: file) { text in
+                guard key.isWorktreePoolKey else { return [(keyPath, json)] }
+                return WorktreePoolLimits.edits(keyPath: keyPath, value: json, in: text)
+            }
         } catch {
             throw protocolError(error, file: file)
         }

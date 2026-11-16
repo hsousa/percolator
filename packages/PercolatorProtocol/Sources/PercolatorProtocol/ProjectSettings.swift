@@ -10,6 +10,20 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     case permissionMode = "agent.permissionMode"
     /// An `ImageSizePreset` raw value: the project's size for attached images, over each client's own. Added in 82 (#271).
     case imageSize = "attachments.imageSize"
+    /// The worktree pool (#748, ADR 0015), git projects only, never in `ProjectUserSettings`: a `.bool`, `.int`s and a
+    /// `.strings` list of ignored-file globs. Added in 103 (#750).
+    case reuseWorktrees = "worktrees.reuse.enabled"
+    case poolMaxFree = "worktrees.reuse.maxFree"
+    case poolIdleDays = "worktrees.reuse.idleDays"
+    case poolWipe = "worktrees.reuse.wipe"
+
+    /// The worktree pool's keys (#750): git projects only.
+    public var isWorktreePoolKey: Bool {
+        switch self {
+        case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe: true
+        default: false
+        }
+    }
 }
 
 extension ProjectSettingKey: CodingKeyRepresentable {
@@ -190,10 +204,14 @@ public struct ImportProjectIconResult: Codable, Hashable, Sendable {
     public init(path: String) { self.path = path }
 }
 
-/// One setting's value: a string, or the icon object. JSON: a string, or `{"symbol"|"image": …}`.
+/// One setting's value. JSON: a string, a bool, an integer, a list of strings (bool/int/strings added in 103, #750), or
+/// the icon `{"symbol"|"image": …}`.
 public enum ProjectSettingValue: Codable, Hashable, Sendable {
     case string(String)
     case icon(ProjectIcon)
+    case bool(Bool)
+    case int(Int)
+    case strings([String])
 
     public var stringValue: String? {
         if case .string(let value) = self { value } else { nil }
@@ -203,10 +221,28 @@ public enum ProjectSettingValue: Codable, Hashable, Sendable {
         if case .icon(let value) = self { value } else { nil }
     }
 
+    public var boolValue: Bool? {
+        if case .bool(let value) = self { value } else { nil }
+    }
+
+    public var intValue: Int? {
+        if case .int(let value) = self { value } else { nil }
+    }
+
+    public var stringsValue: [String]? {
+        if case .strings(let value) = self { value } else { nil }
+    }
+
     public init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
         if let string = try? container.decode(String.self) {
             self = .string(string)
+        } else if let bool = try? container.decode(Bool.self) {
+            self = .bool(bool)
+        } else if let int = try? container.decode(Int.self) {
+            self = .int(int)
+        } else if let strings = try? container.decode([String].self) {
+            self = .strings(strings)
         } else {
             self = .icon(try container.decode(ProjectIcon.self))
         }
@@ -217,6 +253,9 @@ public enum ProjectSettingValue: Codable, Hashable, Sendable {
         switch self {
         case .string(let value): try container.encode(value)
         case .icon(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .int(let value): try container.encode(value)
+        case .strings(let value): try container.encode(value)
         }
     }
 }
@@ -396,9 +435,11 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort.map { .string($0) }
             case .permissionMode: permissionMode.map { .string($0) }
             case .imageSize: imageSize.map { .string($0) }
+            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe: nil
             }
         }
         set {
+            if key.isWorktreePoolKey { return }
             if key == .icon {
                 if newValue == nil { icon = nil } else if let value = newValue?.iconValue { icon = value }
                 return
@@ -411,7 +452,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort = string
             case .permissionMode: permissionMode = string
             case .imageSize: imageSize = string
-            case .icon: break
+            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe: break
             }
         }
     }
@@ -457,4 +498,39 @@ public struct UpdateProjectSettingParams: Codable, Hashable, Sendable {
         self.user = user
         self.shared = shared
     }
+}
+
+/// A project's worktree pool (#748): free slots (released, kept warm for the next worktree) and held ones (a session
+/// works in them). Added in 103 (#750).
+public struct WorktreePoolCounts: Codable, Hashable, Sendable {
+    public var free: Int
+    public var held: Int
+
+    public init(free: Int, held: Int) {
+        self.free = free
+        self.held = held
+    }
+
+    private enum CodingKeys: String, CodingKey { case free, held }
+
+    /// Both required, neither negative.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        free = try container.decode(Int.self, forKey: .free)
+        held = try container.decode(Int.self, forKey: .held)
+        guard free >= 0, held >= 0 else {
+            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "negative count"))
+        }
+    }
+}
+
+/// The worktree pool keys' accepted values and built-ins (#750), shared by the daemon (validation, `ResolvedWorktreeReuse`)
+/// and clients (Settings ranges).
+public enum WorktreePoolRules {
+    public static let maxFreeRange = 0...64
+    public static let idleDaysRange = 1...365
+    public static let defaultMaxFree = 4
+    public static let defaultIdleDays = 7
+    public static let maxWipe = 32
+    public static let maxWipeBytes = 256
 }

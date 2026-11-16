@@ -37,7 +37,7 @@ struct SettingsSurface: View {
 
 /// Runs a daemon call; a refusal shows in the window's alert.
 @MainActor
-private func perform(_ scene: SceneModel, _ work: @escaping @MainActor () async throws -> Void) {
+func perform(_ scene: SceneModel, _ work: @escaping @MainActor () async throws -> Void) {
     Task {
         do { try await work() } catch { scene.errorMessage = ErrorMessage.text(for: error) }
     }
@@ -45,7 +45,7 @@ private func perform(_ scene: SceneModel, _ work: @escaping @MainActor () async 
 
 /// Runs a scope-menu or override-line action as `project.updateSetting` (#249); a refusal shows in the window's alert.
 @MainActor
-private func scopeAction(_ scope: SettingScope, project: ProjectID, scene: SceneModel, store: DaemonStore) -> (SettingScopeAction) -> Void {
+func scopeAction(_ scope: SettingScope, project: ProjectID, scene: SceneModel, store: DaemonStore) -> (SettingScopeAction) -> Void {
     { action in
         guard let write = scope.write(for: action) else { return }
         perform(scene) { try await store.updateProjectSetting(project, write) }
@@ -165,6 +165,9 @@ private struct ProjectSettingsSection: View {
             }
         }
         AgentDefaultsSection(project: project, scene: scene, host: host)
+        if project.isGitRepository {
+            WorktreePoolSection(project: project, scene: scene, host: host)
+        }
         CommandsSection(project: project, scene: scene, host: host)
         RemoveProjectSection(project: project, scene: scene, host: host)
     }

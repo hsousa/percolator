@@ -9,4 +9,14 @@ extension AsyncStream<SequencedEvent>.Iterator {
         }
         return nil
     }
+
+    /// `nextSkippingSidebar`, also skipping a project upsert carrying worktree pool counts (#750): those are published
+    /// from a task after each pool change, so their place among other events isn't fixed.
+    mutating func nextSkippingSidebarAndPoolCounts() async -> SequencedEvent? {
+        while let event = await nextSkippingSidebar() {
+            if case .projectUpserted(let project) = event.event, project.worktreePool != nil { continue }
+            return event
+        }
+        return nil
+    }
 }

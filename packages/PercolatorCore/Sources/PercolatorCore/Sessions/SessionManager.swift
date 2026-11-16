@@ -95,6 +95,8 @@ public actor SessionManager {
     var nextCleanupToken: UInt64 = 0
     /// Per project, the worktree pool's slots (#748), loaded lazily from `worktree-pool.json` (`+WorktreePool`).
     var worktreePools: [ProjectID: [WorktreePoolSlot]] = [:]
+    /// The newest `Project.worktreePool` publish (#750); each waits for the one before (`schedulePoolCountsPublish`).
+    var poolCountsTail: Task<Void, Never>?
     /// Slot paths removed from a pool since start: never a new slot's path again this run, since their background
     /// cleanup deletes DerivedData and simulators by path and would hit the new slot's.
     var retiredSlotPaths: Set<String> = []

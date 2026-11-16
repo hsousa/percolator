@@ -127,6 +127,8 @@ struct SettingScopeTests {
             .tint: "settings-scope-appearance-tint", .icon: "settings-scope-appearance-icon",
             .model: "settings-scope-agent-model", .effort: "settings-scope-agent-effort",
             .permissionMode: "settings-scope-agent-permissionMode", .imageSize: "settings-scope-attachments-imageSize",
+            .reuseWorktrees: "settings-scope-worktrees-reuse-enabled", .poolMaxFree: "settings-scope-worktrees-reuse-maxFree",
+            .poolIdleDays: "settings-scope-worktrees-reuse-idleDays", .poolWipe: "settings-scope-worktrees-reuse-wipe",
         ]
         #expect(expected.count == ProjectSettingKey.allCases.count)
         for key in ProjectSettingKey.allCases {

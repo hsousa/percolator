@@ -79,19 +79,30 @@ struct ConfigFileEditor: Sendable {
     /// `apply` for several key paths, edited in order and written once: any refused edit writes nothing. A missing file is
     /// created only when some edit sets a value.
     static func apply(file: URL, edits: [(keyPath: [String], value: JSONValue?)], newFileMode: Int? = nil) throws(EditError) {
+        try apply(file: file, newFileMode: newFileMode) { _ in edits }
+    }
+
+    /// `apply` whose edits `plan` derives from the file's current text (`newFile` when it doesn't exist), read once: an edit
+    /// that depends on what the file holds (#750: `worktrees.reuse` as a bool) sees the text it edits.
+    static func apply(
+        file: URL, newFileMode: Int? = nil, plan: (String) -> [(keyPath: [String], value: JSONValue?)]
+    ) throws(EditError) {
         let name = file.lastPathComponent
         let target = file
         let manager = FileManager.default
         var permissions: Int? = newFileMode
         let existed = try regularFileExists(target, name: name)
         let text: String
+        let edits: [(keyPath: [String], value: JSONValue?)]
         if existed {
             let data: Data
             do { data = try Data(contentsOf: target) } catch { throw .io("\(name): \(error.localizedDescription)") }
             guard let decoded = String(data: data, encoding: .utf8) else { throw .invalid(file: name, reason: "not UTF-8") }
             text = decoded
+            edits = plan(text)
             permissions = (try? manager.attributesOfItem(atPath: target.path))?[.posixPermissions] as? Int
         } else {
+            edits = plan(newFile)
             guard edits.contains(where: { $0.value != nil }) else { return }
             text = newFile
         }

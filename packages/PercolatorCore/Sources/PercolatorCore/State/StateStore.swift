@@ -500,6 +500,17 @@ public actor StateStore {
         return true
     }
 
+    /// Sets the project's live worktree pool counts (#750) in memory and publishes the project when they changed (true).
+    /// Never writes a file (`Project.encode` leaves them out of `project.json`). Unknown project: false.
+    @discardableResult
+    public func setWorktreePool(_ id: ProjectID, _ counts: WorktreePoolCounts?) -> Bool {
+        guard var project = projectsByID[id], project.worktreePool != counts else { return false }
+        project.worktreePool = counts
+        projectsByID[id] = project
+        publish(.projectUpserted(project))
+        return true
+    }
+
     /// The project already registered at `path`, or the one `make` builds, saved and published.
     /// Check and insert happen in one actor turn, so concurrent adds of a path can't duplicate it.
     @discardableResult
@@ -520,8 +531,9 @@ public actor StateStore {
         guard let current = projectsByID[id] else { throw StateError.unknownProject(id) }
         var updated = current
         mutate(&updated)
-        // Only `setSettings` changes the derived settings.
+        // Only `setSettings` changes the derived settings, only `setWorktreePool` the live counts.
         updated.settings = current.settings
+        updated.worktreePool = current.worktreePool
         guard updated != current else { return current }
         try save(updated)
         publish(.projectUpserted(updated))
@@ -599,6 +611,7 @@ public actor StateStore {
         var updated = current
         mutate(&updated)
         updated.settings = current.settings
+        updated.worktreePool = current.worktreePool
         let persisted = updated != current
         if persisted { try save(updated) }
         updated.settings = settings

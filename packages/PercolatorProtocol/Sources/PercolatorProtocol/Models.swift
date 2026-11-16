@@ -37,13 +37,16 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var userSettings: ProjectUserSettings?
     /// When the project was added; nil for projects that predate it. Added in 66 (#304).
     public var createdAt: Date?
+    /// The worktree pool's counts (nil: not a git project, or not computed yet). Live: on the wire, never in
+    /// `project.json`. Malformed decodes nil. Added in 103 (#750).
+    public var worktreePool: WorktreePoolCounts?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
         slashCommands: [ProviderID: [String]]? = nil, homeSessionID: SessionID? = nil, defaultProvider: ProviderID? = nil,
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
-        trustedLocalHash: String? = nil
+        trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil
     ) {
         self.id = id
         self.name = name
@@ -60,11 +63,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.userSettings = userSettings
         self.createdAt = createdAt
         self.trustedLocalHash = trustedLocalHash
+        self.worktreePool = worktreePool
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands, homeSessionID
-        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash
+        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
@@ -89,6 +93,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         userSettings = try container.decodeIfPresent(ProjectUserSettings.self, forKey: .userSettings)
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
         trustedLocalHash = try container.decodeIfPresent(String.self, forKey: .trustedLocalHash)
+        worktreePool = (try? container.decodeIfPresent(WorktreePoolCounts.self, forKey: .worktreePool)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) and `trustedLocalHash` (#517) unless the
@@ -112,6 +117,9 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(settings, forKey: .settings)
         try container.encodeIfPresent(userSettings, forKey: .userSettings)
         try container.encodeIfPresent(createdAt, forKey: .createdAt)
+        if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
+            try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
+        }
     }
 
     /// The folder holding the project: the path without its last component (`/` for a root-level path; trailing slashes ignored). Paths are absolute (validated when a project is added); an empty or relative path is read as rooted, so `""` maps to `/`. Added in 26.

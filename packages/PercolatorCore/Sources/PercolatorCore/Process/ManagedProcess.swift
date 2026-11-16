@@ -12,6 +12,8 @@ struct ProcessConfiguration: Equatable, Sendable {
     /// sources must be open. The parent keeps ownership of its sources (the caller closes them). Everything not listed
     /// is closed in the child (`POSIX_SPAWN_CLOEXEC_DEFAULT`).
     var inheritedFDs: [Int32: Int32] = [:]
+    /// The child's QoS (`SpawnQoS`).
+    var qos: SpawnQoS = .default
 }
 
 enum ProcessOutput: Equatable, Sendable {
@@ -355,7 +357,7 @@ final class ManagedProcess: Sendable {
             path: configuration.executable.path,
             arguments: [configuration.executable.path] + configuration.arguments,
             environment: configuration.environment,
-            flags: POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT,
+            flags: POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT, qos: configuration.qos,
             configureActions: { actions in
                 for (target, source) in inherited.sorted(by: { $0.key < $1.key }) {
                     // dup2 onto itself is a no-op that would leave CLOEXEC set; addinherit_np clears it.

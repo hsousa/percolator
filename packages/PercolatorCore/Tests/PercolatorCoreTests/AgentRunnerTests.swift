@@ -87,6 +87,25 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         await f.runner.stop()
     }
 
+    /// #644: the agent's process runs at utility QoS (its builds and tools inherit it), below the daemon's request
+    /// handling, whatever the launcher's configuration says. Started at user-initiated priority, so a spawn that merely
+    /// inherited the runner's thread QoS would read higher.
+    @Test(.timeLimit(.minutes(1)))
+    func theAgentProcessRunsAtUtilityQoS() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "Hello"))
+        var updates = f.log.stream.makeAsyncIterator()
+        try await withThrowingTaskGroup { group in
+            group.addTask(priority: .userInitiated) { try await f.start("hi") }
+            try await group.waitForAll()
+        }
+        _ = await updates.collect { $0.endsTurn }
+        let pid = try #require(await f.runner.processID)
+        #expect(SchedulingPriority.of(pid) == SchedulingPriority.utility)
+        await f.runner.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func permissionRequestsWaitForAnAnswer() async throws {
         let f = try Fixture()

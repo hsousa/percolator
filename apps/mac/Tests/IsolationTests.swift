@@ -35,6 +35,8 @@ import Testing
         let keepAlive = try #require(object["KeepAlive"] as? [String: Bool])
         #expect(keepAlive == ["SuccessfulExit": false])
         #expect(object["ThrottleInterval"] as? Int == 2)
+        // #644: unthrottled by launchd (unspecified = light resource limits); agent work is demoted per spawn instead.
+        #expect(object["ProcessType"] as? String == "Interactive")
     }
 
     private func launchAgentPlist() throws -> [String: Any] {

@@ -500,10 +500,7 @@ import Testing
     /// The KeepAlive rig (`RealLaunchAgentTests`) checks the app's own policy: the keys `embed-daemon.sh` writes into
     /// the shipped LaunchAgent plist must equal the fixture's.
     @Test func keepAliveFixtureMatchesTheAppsLaunchAgent() throws {
-        let script = try String(contentsOf: RealBrowserHostTests.repo.appending(path: "apps/mac/Scripts/embed-daemon.sh"), encoding: .utf8)
-        let body = try #require(script.components(separatedBy: "<<PLIST\n").dropFirst().first?.components(separatedBy: "\nPLIST\n").first,
-                                "no <<PLIST heredoc in embed-daemon.sh")
-        let app = try #require(try PropertyListSerialization.propertyList(from: Data(body.utf8), format: nil) as? [String: Any])
+        let app = try Self.appLaunchAgent()
         let dir = try TempDir()
         defer { dir.remove() }
         let fixture = try LaunchAgentFixture(label: LaunchAgentFixture.uniqueLabel(), daemon: URL(fileURLWithPath: "/bin/sleep"),
@@ -513,6 +510,21 @@ import Testing
             let theirs = app[key] as? NSObject, mine = ours[key] as? NSObject
             #expect(theirs != nil && theirs == mine, "\(key): app \(String(describing: app[key])), fixture \(String(describing: ours[key]))")
         }
+    }
+
+    /// #644: unspecified, launchd applies "light resource limits" (CPU and I/O throttled) to the daemon, so every UI
+    /// request queued behind the builds its agents started. Interactive lifts them; agent work is demoted per spawn
+    /// (`SpawnQoS`). The built bundle's copy: the Mac app's `IsolationTests`.
+    @Test func theAppsLaunchAgentRunsTheDaemonAsInteractive() throws {
+        #expect(try Self.appLaunchAgent()["ProcessType"] as? String == "Interactive")
+    }
+
+    /// The LaunchAgent plist `embed-daemon.sh` writes (its `<<PLIST` heredoc; no shell variables in the keys read).
+    static func appLaunchAgent() throws -> [String: Any] {
+        let script = try String(contentsOf: RealBrowserHostTests.repo.appending(path: "apps/mac/Scripts/embed-daemon.sh"), encoding: .utf8)
+        let body = try #require(script.components(separatedBy: "<<PLIST\n").dropFirst().first?.components(separatedBy: "\nPLIST\n").first,
+                                "no <<PLIST heredoc in embed-daemon.sh")
+        return try #require(try PropertyListSerialization.propertyList(from: Data(body.utf8), format: nil) as? [String: Any])
     }
 
     // MARK: SignatureLog

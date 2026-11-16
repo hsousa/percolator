@@ -60,6 +60,8 @@ plist="$contents/Library/LaunchAgents/$PERCOLATOR_DAEMON_LABEL.plist"
 # percolatord runs the menu bar helper from this path, relative to its own directory (Contents/Helpers) since the
 # bundle's location isn't known here (#110). The MachService `<label>.person` is the person rendezvous (ADR 0005, #489):
 # the app and menu bar helper fetch a ticket there (DaemonIdentity.personServiceName names the same service).
+# ProcessType Interactive (#644): unspecified, launchd throttles the daemon's CPU and I/O, so UI requests queued behind
+# the builds its agents started; agent processes are demoted per spawn instead (SpawnQoS.utility).
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -95,6 +97,8 @@ cat > "$plist" <<PLIST
   </dict>
   <key>ThrottleInterval</key>
   <integer>2</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
 </dict>
 </plist>
 PLIST

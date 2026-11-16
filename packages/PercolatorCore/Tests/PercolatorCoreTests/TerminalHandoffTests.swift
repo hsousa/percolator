@@ -65,6 +65,33 @@ private func tui(_ f: ManagerFixture) -> TerminalProgram {
         #expect(await probe.waitFor("yes"))
     }
 
+    /// #644: an agent's terminal runs at utility QoS like its structured runs; the person's own shell at default, even
+    /// opened from a utility thread (spawns otherwise inherit the spawning thread's QoS).
+    @Test(.timeLimit(.minutes(1)))
+    func aHandoffTerminalRunsAtUtilityAndAPlainShellAtDefault() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let expected = try await SchedulingPriority.expectedDefault()
+        let session = try await f.rootSession()
+        let project = try #require(await f.store.project(session.projectID))
+        let agent = session.agents[0].id
+        let (handoff, plain) = try await withThrowingTaskGroup { group in
+            group.addTask(priority: .utility) {
+                let handoff = try await f.terminals.openHandoff(agent: agent, program: tui(f), cols: 80, rows: 24, session: session, project: project)
+                let plain = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+                return (handoff, plain)
+            }
+            return try #require(await group.next())
+        }
+        let roots = try #require(await f.terminals.processesBySession()[session.id])
+        let handoffPID = try #require(roots.first { $0.source == .agent(agent) }?.pid)
+        let plainPID = try #require(roots.first { $0.source == .terminal(plain.id) }?.pid)
+        #expect(SchedulingPriority.of(handoffPID) == SchedulingPriority.utility)
+        #expect(SchedulingPriority.of(plainPID) == expected)
+        try await f.terminals.close(handoff.id)
+        try await f.terminals.close(plain.id)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func theExitHandlerRunsForAnAgentTerminalThatExitsButNotForAClose() async throws {
         let f = try await ManagerFixture.make()

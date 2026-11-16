@@ -1,6 +1,17 @@
 import Darwin
 import Foundation
 
+/// The QoS class a spawned child's main thread starts at (#644). A child spawned with the attribute passes it on to the
+/// processes and threads it creates, so an agent's builds and tool commands run at it too. Not a clamp: a tool may
+/// still raise its own threads (GCD queues at their own class).
+enum SpawnQoS: Sendable, Equatable {
+    /// No attribute: the kernel starts the child at default, whatever QoS the spawning thread runs at.
+    case `default`
+    /// Below the daemon's request handling, above background (never background: on Apple silicon it is E-cores only).
+    /// `posix_spawnattr_set_qos_class_np` takes only utility and below (EINVAL for default and above).
+    case utility
+}
+
 /// The `posix_spawn` setup `ManagedProcess` and `PTYProcess` share; each keeps only its own file actions and flags.
 enum Spawn {
     /// Signals reset to their default action in the child (the daemon ignores some, which children would inherit).
@@ -32,9 +43,9 @@ enum Spawn {
 
     /// Spawns `path` with `arguments` (argv, argv[0] included) and `environment`. Attributes: `flags` plus SETSIGDEF
     /// (`resetSignals`) and SETSIGMASK (empty mask); `configureActions`/`configureAttributes` add the caller's own file
-    /// actions and attributes. Everything is destroyed afterwards.
+    /// actions and attributes; `qos` the child's QoS. Everything is destroyed afterwards.
     static func spawn(
-        path: String, arguments: [String], environment: [String: String], flags: Int32,
+        path: String, arguments: [String], environment: [String: String], flags: Int32, qos: SpawnQoS = .default,
         configureActions: (inout posix_spawn_file_actions_t?) throws -> Void,
         configureAttributes: (inout posix_spawnattr_t?) throws -> Void = { _ in }
     ) throws -> pid_t {
@@ -54,6 +65,7 @@ enum Spawn {
         var mask = sigset_t()
         sigemptyset(&mask)
         try check(posix_spawnattr_setsigmask(&attributes, &mask))
+        if qos == .utility { try check(posix_spawnattr_set_qos_class_np(&attributes, QOS_CLASS_UTILITY)) }
         try configureAttributes(&attributes)
 
         return try withCStrings(arguments) { argv in

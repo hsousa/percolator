@@ -183,7 +183,7 @@ actor TerminalSupervisor: TerminalAttaching {
                 base: base, config: config, isAgent: agent != nil, accountOverlay: program.accountOverlay,
                 strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
             ),
-            workspace: workspace, size: size
+            workspace: workspace, size: size, isAgent: agent != nil
         )
         let info = TerminalInfo(
             id: TerminalID(host: session.id.host),
@@ -269,17 +269,22 @@ actor TerminalSupervisor: TerminalAttaching {
         }
     }
 
-    private func ptyConfiguration(_ launch: Launch, environment: [String: String], workspace: URL, size: PTYSize) -> PTYConfiguration {
-        switch launch {
+    /// `isAgent`: an agent's own terminal (hand-off / terminal mode) runs at utility QoS like its structured runs (#644);
+    /// the person's shells at default.
+    private func ptyConfiguration(
+        _ launch: Launch, environment: [String: String], workspace: URL, size: PTYSize, isAgent: Bool
+    ) -> PTYConfiguration {
+        let qos: SpawnQoS = isAgent ? .utility : .default
+        return switch launch {
         case let .shell(command):
             PTYConfiguration(
                 executable: shell, arguments: TerminalLaunch.arguments(command: command), environment: environment,
-                currentDirectory: workspace, size: size
+                currentDirectory: workspace, size: size, qos: qos
             )
         case let .direct(program):
             PTYConfiguration(
                 executable: program.executable, arguments: program.arguments, environment: environment,
-                currentDirectory: workspace, size: size
+                currentDirectory: workspace, size: size, qos: qos
             )
         }
     }
@@ -386,7 +391,7 @@ actor TerminalSupervisor: TerminalAttaching {
                 base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
                 strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
             ),
-            workspace: workspace, size: PTYSize(cols: cols, rows: rows)
+            workspace: workspace, size: PTYSize(cols: cols, rows: rows), isAgent: info.agentID != nil
         )
         info.state = .running
         info.exitCode = nil
@@ -839,7 +844,7 @@ extension TerminalSupervisor {
                             base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
                             strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
                         ),
-                        workspace: workspace, size: PTYSize(cols: 80, rows: 24)
+                        workspace: workspace, size: PTYSize(cols: 80, rows: 24), isAgent: info.agentID != nil
                     )
                 }
             } else {

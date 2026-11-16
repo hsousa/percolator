@@ -478,6 +478,9 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
 
         let restarted = try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 80, rows: 24))
         #expect(restarted.command == rebuilt.displayCommand)
+        // #644: still the agent's work, so still utility.
+        let root = try #require(await f.terminals.processesBySession()[idle.session.id]?.first)
+        #expect(SchedulingPriority.of(root.pid) == SchedulingPriority.utility)
         #expect(try #require(await f.store.session(idle.session.id)).terminals.first?.command == rebuilt.displayCommand)
         _ = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
     }
@@ -511,6 +514,9 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         let terminal = try #require(stored.terminals.first)
         #expect(terminal.id == info.id && terminal.state == .running && terminal.restoredAt != nil)
         #expect(terminal.command?.contains(moved.path) == true)
+        // #644: a restored hand-off is the agent's work too.
+        let root = try #require(await next.terminals.processesBySession()[idle.session.id]?.first)
+        #expect(SchedulingPriority.of(root.pid) == SchedulingPriority.utility)
 
         let before = await next.agents.conversation(of: idle.agent).items.count
         let lines = try String(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"), encoding: .utf8)

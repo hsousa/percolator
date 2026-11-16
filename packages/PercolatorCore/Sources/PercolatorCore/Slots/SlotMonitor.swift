@@ -31,8 +31,20 @@ actor SlotMonitor: SlotSubscribing {
 
     /// Resolved on first use: the daemon's injected environment may take a while (or never answer), and must not hold up
     /// startup or any other request.
-    private let source: @Sendable () async -> SlotStore
-    private var resolving: Task<SlotStore, Never>?
+    private let source: @Sendable () async -> Resolved
+    private var resolving: Task<Resolved, Never>?
+
+    /// The store and the environment its budgets and memory gate are read with (#696).
+    struct Resolved: Sendable {
+        let store: SlotStore
+        let environment: [String: String]
+    }
+
+    /// A store monitor's default environment (tests): this process's, memory pressure pinned normal so kernel pressure
+    /// during a loaded run never changes a snapshot.
+    static var storeEnvironment: [String: String] {
+        ProcessInfo.processInfo.environment.merging(["XCSLOT_MEMORY_PRESSURE": "normal"]) { $1 }
+    }
     let sessions: StateStore
     private let signal: @Sendable (Int32, Int32) -> Int32
     let pollInterval: Duration
@@ -61,18 +73,19 @@ actor SlotMonitor: SlotSubscribing {
 
     /// - Parameter signal: `kill(2)`-like: returns 0 or the errno (tests record instead of signalling).
     /// - Parameter beforeArming: tests: runs on the watch queue before a watcher opens its first sources (a slow start).
+    /// - Parameter environment: budgets and memory gate (`SlotStore.snapshot(environment:)`).
     init(
-        store: SlotStore, sessions: StateStore,
+        store: SlotStore, sessions: StateStore, environment: [String: String] = SlotMonitor.storeEnvironment,
         signal: @escaping @Sendable (Int32, Int32) -> Int32 = { kill($0, $1) == 0 ? 0 : errno },
         pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil
     ) {
         self.init(
-            source: { store }, sessions: sessions, signal: signal, pollInterval: pollInterval, clock: clock, beforeArming: beforeArming
+            source: { Resolved(store: store, environment: environment) }, sessions: sessions, signal: signal, pollInterval: pollInterval, clock: clock, beforeArming: beforeArming
         )
     }
 
     private init(
-        source: @escaping @Sendable () async -> SlotStore, sessions: StateStore, signal: @escaping @Sendable (Int32, Int32) -> Int32,
+        source: @escaping @Sendable () async -> Resolved, sessions: StateStore, signal: @escaping @Sendable (Int32, Int32) -> Int32,
         pollInterval: Duration, clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil
     ) {
         self.source = source
@@ -84,10 +97,14 @@ actor SlotMonitor: SlotSubscribing {
     }
 
     /// The store `XCSLOT_HOME` names in `environment` (like the `xcslot` CLI), else the default one; `environment` is read
-    /// on the first `slots.*` request, never at startup.
+    /// on the first `slots.*` request, never at startup; budgets and the memory gate read it too (the environment agents'
+    /// xcslot runs under, not percolatord's launchd one).
     init(environment: @escaping @Sendable () async -> [String: String], sessions: StateStore) {
         self.init(
-            source: { await SlotMonitor.resolveStore(environment: environment) },
+            source: {
+                let environment = await environment()
+                return Resolved(store: await SlotMonitor.resolveStore { environment }, environment: environment)
+            },
             sessions: sessions, signal: { kill($0, $1) == 0 ? 0 : errno }, pollInterval: .seconds(2)
         )
     }
@@ -99,13 +116,15 @@ actor SlotMonitor: SlotSubscribing {
     }
 
     /// Single-flight: concurrent first calls share one resolution.
-    func resolvedStore() async -> SlotStore {
+    func resolved() async -> Resolved {
         if let resolving { return await resolving.value }
         let source = source
         let task = Task { await source() }
         resolving = task
         return await task.value
     }
+
+    func resolvedStore() async -> SlotStore { await resolved().store }
 
     /// `.pidAlive` only in DEBUG builds with `PERCOLATOR_SLOTS_PID_LIVENESS=1` (UI tests write tickets without holding
     /// their locks); `.flock` otherwise.
@@ -208,10 +227,11 @@ actor SlotMonitor: SlotSubscribing {
 
     private func read() async -> SlotSnapshot {
         let state = await sessions.snapshot
-        let store = await resolvedStore()
+        let resolved = await resolved()
+        let store = resolved.store, environment = resolved.environment
         do {
             let mapped = try await onIO {
-                SlotSessionMapper.map(try store.snapshot(), sessions: state.sessions, projects: state.projects)
+                SlotSessionMapper.map(try store.snapshot(environment: environment), sessions: state.sessions, projects: state.projects)
             }
             reportedUnusable = false
             return mapped

@@ -132,6 +132,28 @@ import PercolatorProtocol
         #expect(running.compactText(now: Self.now) == "Running · 3m")
     }
 
+    // MARK: - Memory gate (#696)
+
+    @Test func aMemoryHeldJobSaysSoInsteadOfItsPlace() throws {
+        let holder = Self.job("xcode:1", state: .running, worktree: "/w/snt-2", session: nil, label: "test --ui", admittedAgo: 360)
+        var held = Self.job("xcode:2", state: .waiting, position: 1)
+        held.memoryWait = .warn
+        let status = try #require(SlotStatus.of(Self.mine, in: Self.snapshot([holder, held])))
+        #expect(status.chipText(now: Self.now) == "Waiting for memory (pressure warn) while snout/snt-2 runs (test --ui, 6m)")
+        #expect(status.compactText(now: Self.now) == "Waiting for memory")
+        held.memoryWait = .critical
+        let alone = try #require(SlotStatus.of(Self.mine, in: Self.snapshot([held])))
+        #expect(alone.chipText(now: Self.now) == "Waiting for memory (pressure critical)")
+    }
+
+    @Test func memoryWaitOnARunningJobIsIgnored() throws {
+        var running = Self.job("xcode:1", state: .running, admittedAgo: 180)
+        running.memoryWait = .critical
+        let status = try #require(SlotStatus.of(Self.mine, in: Self.snapshot([running])))
+        #expect(status.chipText(now: Self.now) == "Running build · 3m")
+        #expect(status.compactText(now: Self.now) == "Running · 3m")
+    }
+
     @Test func aJobsShortLabelIsItsLabelElseItsCommand() {
         #expect(Self.job("a:1", state: .waiting).shortLabel == "build")
         #expect(Self.job("a:1", state: .waiting, label: "", command: "make").shortLabel == "make")

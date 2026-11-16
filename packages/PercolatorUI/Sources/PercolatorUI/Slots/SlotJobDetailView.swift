@@ -13,12 +13,16 @@ public struct SlotJobDetailView: View {
     private let children: [SlotTimelineSummary]
     private let onOpenJob: (String) -> Void
     private let onOpenReport: ((String) -> Void)?
+    private let memoryWait: @MainActor () -> SlotMemoryPressure?
 
     /// `onOpenJob` opens another job's window (parent, child); `onOpenReport` opens a hang/stall report path (nil: the
-    /// path is only shown, selectable: the report is on another Mac).
+    /// path is only shown, selectable: the report is on another Mac). `memoryWait` reads the job's live
+    /// `SlotJob.memoryWait` from the queue snapshot (#696).
     public init(
-        timeline: SlotTimeline, children: [SlotTimelineSummary], onOpenJob: @escaping (String) -> Void, onOpenReport: ((String) -> Void)?
+        timeline: SlotTimeline, children: [SlotTimelineSummary], onOpenJob: @escaping (String) -> Void, onOpenReport: ((String) -> Void)?,
+        memoryWait: @escaping @MainActor () -> SlotMemoryPressure? = { nil }
     ) {
+        self.memoryWait = memoryWait
         self.timeline = timeline
         self.children = children
         self.onOpenJob = onOpenJob
@@ -26,22 +30,22 @@ public struct SlotJobDetailView: View {
     }
 
     public var body: some View {
-        content(Self.detail(timeline, now: .now))
+        content(Self.detail(timeline, now: .now, memoryWait: memoryWait()))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("slot-job-window")
     }
 
-    private static func detail(_ timeline: SlotTimeline, now: Date) -> SlotJobDetail {
+    private static func detail(_ timeline: SlotTimeline, now: Date, memoryWait: SlotMemoryPressure?) -> SlotJobDetail {
         SlotJobDetail(
             jobID: timeline.jobID, phase: timeline.phase, meta: timeline.meta, events: timeline.events,
-            linesSkipped: timeline.linesSkipped, exit: timeline.exit, now: now)
+            linesSkipped: timeline.linesSkipped, exit: timeline.exit, now: now, memoryWait: memoryWait)
     }
 
     private func content(_ detail: SlotJobDetail) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // Only the header's durations move with the clock, and not once the run ended.
             TimelineView(.animation(minimumInterval: 1, paused: detail.isEnded)) { context in
-                SlotJobHeader(detail: detail.isEnded ? detail : Self.detail(timeline, now: context.date))
+                SlotJobHeader(detail: detail.isEnded ? detail : Self.detail(timeline, now: context.date, memoryWait: detail.memoryWait))
             }
             .padding(Spacing.l)
             SlotJobNotices(notices: detail.notices)
@@ -90,7 +94,7 @@ private struct SlotJobHeader: View {
                 Text(verbatim: location).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             HStack(spacing: Spacing.m) {
-                Label(detail.statusText, systemImage: Self.symbol(detail.status))
+                Label(detail.statusText, systemImage: detail.memoryWait == nil ? Self.symbol(detail.status) : SlotChipPresentation.memorySymbol)
                     .foregroundStyle(Self.isFailure(detail.status) ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: detail.statusText))
@@ -151,6 +155,9 @@ private struct SlotJobNotices: View {
     static func text(_ notice: SlotJobDetail.Notice) -> String {
         switch notice {
         case .waiting: String(localized: "Waiting for a slot: output starts once it runs.", bundle: #bundle)
+        case .waitingForMemory: String(
+            localized: "Waiting for memory: it fits, but the Mac is under memory pressure, so it runs once that eases or the pool empties.",
+            bundle: #bundle)
         case .outputNotCaptured: String(localized: "Output not captured: this run writes to a terminal.", bundle: #bundle)
         case .connectionLost: String(localized: "Connection lost: showing the last state seen. Reconnecting…", bundle: #bundle)
         case .linesSkipped: String(localized: "Earlier output lines are not shown.", bundle: #bundle)
@@ -160,6 +167,7 @@ private struct SlotJobNotices: View {
     static func symbol(_ notice: SlotJobDetail.Notice) -> String {
         switch notice {
         case .waiting: "hourglass"
+        case .waitingForMemory: SlotChipPresentation.memorySymbol
         case .outputNotCaptured: "terminal"
         case .connectionLost: "wifi.exclamationmark"
         case .linesSkipped: "scissors"
@@ -169,6 +177,7 @@ private struct SlotJobNotices: View {
     static func id(_ notice: SlotJobDetail.Notice) -> String {
         switch notice {
         case .waiting: "waiting"
+        case .waitingForMemory: "waiting-memory"
         case .outputNotCaptured: "not-captured"
         case .connectionLost: "connection-lost"
         case .linesSkipped: "lines-skipped"

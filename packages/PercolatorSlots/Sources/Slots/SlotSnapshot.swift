@@ -10,13 +10,40 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
         /// Unadmitted tickets in admission order (`Admission.order`).
         public var waiting: [Ticket]
         public var priority: Priority?
+        /// The memory gate's level for this pool when not `.normal` (`MemoryGate.level`, #696); nil otherwise, in
+        /// older JSON, or an unknown value.
+        public var memory: MemoryPressure?
 
-        public init(name: String, budget: Int, running: [Ticket], waiting: [Ticket], priority: Priority? = nil) {
+        public init(
+            name: String, budget: Int, running: [Ticket], waiting: [Ticket], priority: Priority? = nil, memory: MemoryPressure? = nil
+        ) {
             self.name = name
             self.budget = budget
             self.running = running
             self.waiting = waiting
             self.priority = priority
+            self.memory = memory
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            budget = try container.decode(Int.self, forKey: .budget)
+            running = try container.decode([Ticket].self, forKey: .running)
+            waiting = try container.decode([Ticket].self, forKey: .waiting)
+            priority = try container.decodeIfPresent(Priority.self, forKey: .priority)
+            memory = try? container.decodeIfPresent(MemoryPressure.self, forKey: .memory)
+        }
+
+        /// The level `ticket` waits on when only the memory gate holds it: `Admission.decide`'s rule (fits, pool not
+        /// empty) over `waiting` as ordered (the snapshot ordered it with the run predictions, #752); nil when it runs,
+        /// would be admitted, or waits on the budget.
+        public func memoryHold(_ ticket: Ticket, now: Date) -> MemoryPressure? {
+            guard let memory, memory != .normal, used > 0,
+                  let index = waiting.firstIndex(where: { Admission.isSame($0, ticket) }),
+                  Admission.fits(index, line: waiting, free: max(1, budget) - used, idle: false, now: now)
+            else { return nil }
+            return memory
         }
 
         /// Sum of the running tickets' weights.

@@ -23,6 +23,17 @@ public enum SlotJobState: String, Codable, Hashable, Sendable {
     }
 }
 
+/// The system memory pressure the xcslot memory gate holds a job at (104, #696). Unknown raw values decode as `.warn`
+/// (still held).
+public enum SlotMemoryPressure: String, Codable, Hashable, Sendable {
+    case warn, critical
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = SlotMemoryPressure(rawValue: raw) ?? .warn
+    }
+}
+
 /// Added in 46 (#192).
 public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     /// `<pool>:<seq>`.
@@ -39,11 +50,14 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     public var command: String
     public var enqueuedAt: Date
     public var admittedAt: Date?
+    /// Waiting jobs only: set when it fits the budget but the memory gate holds it (pool busy under pressure); nil
+    /// otherwise, from older daemons, or a wrong type (104, #696).
+    public var memoryWait: SlotMemoryPressure?
 
     public init(
         id: String, pool: String, weight: Int, state: SlotJobState, position: Int? = nil,
         project: String, worktree: String, sessionID: SessionID? = nil,
-        label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil
+        label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil, memoryWait: SlotMemoryPressure? = nil
     ) {
         self.id = id
         self.pool = pool
@@ -57,6 +71,24 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         self.command = command
         self.enqueuedAt = enqueuedAt
         self.admittedAt = admittedAt
+        self.memoryWait = memoryWait
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        pool = try container.decode(String.self, forKey: .pool)
+        weight = try container.decode(Int.self, forKey: .weight)
+        state = try container.decode(SlotJobState.self, forKey: .state)
+        position = try container.decodeIfPresent(Int.self, forKey: .position)
+        project = try container.decode(String.self, forKey: .project)
+        worktree = try container.decode(String.self, forKey: .worktree)
+        sessionID = try container.decodeIfPresent(SessionID.self, forKey: .sessionID)
+        label = try container.decode(String.self, forKey: .label)
+        command = try container.decode(String.self, forKey: .command)
+        enqueuedAt = try container.decode(Date.self, forKey: .enqueuedAt)
+        admittedAt = try container.decodeIfPresent(Date.self, forKey: .admittedAt)
+        memoryWait = try? container.decodeIfPresent(SlotMemoryPressure.self, forKey: .memoryWait)
     }
 }
 

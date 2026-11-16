@@ -120,6 +120,28 @@ import Testing
         #expect(snapshot.pools == [SlotPool(name: "vm", budget: 2, used: 2), SlotPool(name: "xcode", budget: 2, used: 0)])
     }
 
+    /// #696: exactly the waiting jobs `Admission.decide` holds for memory carry the level; budget waits and running don't.
+    @Test func memoryHeldJobsCarryThePoolsLevel() {
+        let now = Date(timeIntervalSince1970: 2_010)
+        let xcode = StoreSnapshot.Pool(
+            name: "xcode", budget: 3, running: [Self.ticket(1, worktree: "/x", admitted: true)],
+            waiting: [Self.ticket(2, worktree: "/x", weight: 3), Self.ticket(3, worktree: "/x"), Self.ticket(4, worktree: "/x")], memory: .critical
+        )
+        let vm = StoreSnapshot.Pool(
+            name: "vm", budget: 2, running: [Self.ticket(5, pool: "vm", worktree: "/x", admitted: true)],
+            waiting: [Self.ticket(6, pool: "vm", worktree: "/x")], memory: .warn
+        )
+        let tests = StoreSnapshot.Pool(
+            name: "tests", budget: 2, running: [Self.ticket(7, pool: "tests", worktree: "/x", admitted: true)],
+            waiting: [Self.ticket(8, pool: "tests", worktree: "/x")]
+        )
+        let snapshot = SlotSessionMapper.map(
+            Self.store([xcode, vm, tests]), sessions: [], projects: [], now: now, caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.map(\.id) == ["xcode:1", "xcode:2", "xcode:3", "xcode:4", "vm:5", "vm:6", "tests:7", "tests:8"])
+        #expect(snapshot.jobs.map(\.memoryWait) == [nil, nil, .critical, .critical, nil, .warn, nil, nil])
+    }
+
     @Test func caseIsIgnoredOnlyWhenTheVolumeIgnoresIt() {
         let wt = Self.session("wt", Self.worktree("/nonexistent-percolator-slots/Snout-WT"))
         let pools = Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: "/NONEXISTENT-percolator-slots/snout-wt/App")])])

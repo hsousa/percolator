@@ -8,17 +8,23 @@ enum StatusCommand {
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
         var snapshot: StoreSnapshot
         do {
-            snapshot = try store.snapshot()
+            snapshot = try store.snapshot(environment: environment)
         } catch {
             Console.error("xcslot: queue unavailable (\(error.reason))")
             return ExitCode.failure
         }
         let wanted = filter ?? PoolConfig.xcodePool
         if !snapshot.pools.contains(where: { $0.name == wanted }) {
-            let empty = StoreSnapshot.Pool(name: wanted, budget: store.budget(pool: wanted, environment: environment), running: [], waiting: [])
+            let empty = StoreSnapshot.Pool(
+                name: wanted, budget: store.budget(pool: wanted, environment: environment), running: [], waiting: [],
+                memory: MemoryGate.gatingLevel(pool: wanted, environment: environment)
+            )
             snapshot.pools.append(empty)
             snapshot.pools.sort { PoolRank.rank($0.name) < PoolRank.rank($1.name) }
         }
+        // The header's level: the snapshot's own (one read), unless no gated pool is listed.
+        let memory = snapshot.pools.lazy.compactMap(\.memory).first
+            ?? MemoryGate.level(pool: PoolConfig.xcodePool, environment: environment)
         if let filter { snapshot.pools.removeAll { $0.name != filter } }
         // Informational: an unreadable `devices/` must not hide the pools.
         snapshot.devices = (try? store.devices.snapshot()) ?? []
@@ -31,7 +37,7 @@ enum StatusCommand {
             }
             return ExitCode.ok
         }
-        Console.out(render(snapshot, now: Date(), memory: MemoryGate.level(pool: PoolConfig.xcodePool, environment: environment)))
+        Console.out(render(snapshot, now: Date(), memory: memory))
         return ExitCode.ok
     }
 

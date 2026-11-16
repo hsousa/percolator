@@ -605,6 +605,43 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         await monitor.shutdown()
     }
 
+    /// #696: budgets and the memory gate come from the injected environment (the one agents' xcslot runs under), not
+    /// percolatord's own.
+    @Test(.timeLimit(.minutes(1)))
+    func budgetAndMemoryLevelComeFromTheInjectedEnvironment() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let holder = try rig.enqueue(in: rig.projectPath, label: "holder")
+        defer { holder.release() }
+        #expect(try holder.tryAdmit(budget: 2, now: Date()) == .admitted)
+        let waiter = try rig.enqueue(in: rig.worktreePath, label: "waiter")
+        defer { waiter.release() }
+        let home = rig.store.root.deletingLastPathComponent().path
+        let monitor = SlotMonitor(environment: {
+            ["XCSLOT_HOME": home, "XCSLOT_BUDGET": "2", "XCSLOT_MEMORY_PRESSURE": "critical"]
+        }, sessions: rig.state)
+        let (snapshot, _) = await monitor.subscribe()
+        #expect(snapshot.pools == [SlotPool(name: "xcode", budget: 2, used: 1)])
+        #expect(snapshot.jobs.map(\.memoryWait) == [nil, .critical])
+        await monitor.shutdown()
+    }
+
+    /// A monitor over a given store (tests) pins the level to normal: kernel pressure during a loaded run never adds pushes.
+    @Test(.timeLimit(.minutes(1)))
+    func aStoreMonitorPinsNormalPressure() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let holder = try rig.enqueue(in: rig.projectPath, label: "holder")
+        defer { holder.release() }
+        #expect(try holder.tryAdmit(budget: 3, now: Date()) == .admitted)
+        let waiter = try rig.enqueue(in: rig.worktreePath, label: "waiter")
+        defer { waiter.release() }
+        let monitor = SlotMonitor(store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "3", "XCSLOT_MEMORY_PRESSURE": "warn"])
+        #expect(await monitor.subscribe().snapshot.jobs.map(\.memoryWait) == [nil, .warn])
+        await monitor.shutdown()
+        #expect(SlotMonitor.storeEnvironment["XCSLOT_MEMORY_PRESSURE"] == "normal")
+    }
+
     @Test func livenessIsPidAliveOnlyWhenAsked() {
         #expect(SlotMonitor.liveness(environment: [:]) == .flock)
         #expect(SlotMonitor.liveness(environment: ["PERCOLATOR_SLOTS_PID_LIVENESS": "0"]) == .flock)

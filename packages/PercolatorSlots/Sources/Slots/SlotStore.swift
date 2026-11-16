@@ -96,9 +96,13 @@ public struct SlotStore: Sendable {
     }
 
     /// Every pool directory with a valid name, ordered by `PoolRank`; stale tickets are deleted on the way. Never creates files. Budgets use
-    /// this process's environment; an expired priority is reported as nil.
-    public func snapshot() throws -> StoreSnapshot {
-        let environment = ProcessInfo.processInfo.environment
+    /// `environment` (default this process's); an expired priority is reported as nil. `memory` = the gate's level by
+    /// `environment` and `readPressure` (`MemoryGate.gatingLevel`; read once: every pool sees one level).
+    public func snapshot(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        readPressure: () -> Int32? = MemoryGate.kernelLevel
+    ) throws -> StoreSnapshot {
+        let kernel = readPressure()
         var scanned: [(name: String, live: [Ticket], priority: Priority?)] = []
         for name in try poolNames() {
             // Read-only: never creates `.lock`, and never sweeps without it (a sweep belongs under the lock: enqueue's
@@ -123,7 +127,7 @@ public struct SlotStore: Sendable {
             return StoreSnapshot.Pool(
                 name: name, budget: budget(pool: name, environment: environment), running: Admission.holders(live),
                 waiting: Admission.order(live.filter { $0.admittedAt == nil }, priority: active, now: now, predicted: predicted),
-                priority: active
+                priority: active, memory: MemoryGate.gatingLevel(pool: name, environment: environment) { kernel }
             )
         }
         // No `devices` here: probing device locks can delay an acquirer, and the daemon refreshes this often

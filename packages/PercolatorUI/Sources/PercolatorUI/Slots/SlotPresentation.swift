@@ -20,9 +20,12 @@ public struct SlotChipPresentation: Equatable, Sendable {
             symbol = "hammer"
         } else {
             isRunning = false
-            symbol = "hourglass"
+            symbol = status.job.memoryWait == nil ? "hourglass" : Self.memorySymbol
         }
     }
+
+    /// A job only the memory gate holds (#696): chip and queue row.
+    static let memorySymbol = "memorychip"
 }
 
 /// The queue's counts: the toolbar button's and the menu bar helper's line. Pure.
@@ -104,6 +107,8 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
     /// The label (else the command) with the project's package prefix stripped (`test Core (scoped)`).
     public let lane: String
     public let state: State
+    /// The row's glyph: `State.symbol`, a memory chip for a job only the memory gate holds (#696).
+    public let symbol: String?
     /// Run next applies to a waiting job whose worktree maps to a session.
     public let canRunNext: Bool
     /// `<title>, <project>, <full lane>, <pool>[, ×N], <state and age>`.
@@ -144,8 +149,13 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
         } else {
             state = .waiting
             elapsed = SlotStatus.age(now.timeIntervalSince(job.enqueuedAt))
-            phrase = String(localized: "waiting \(elapsed)", bundle: #bundle)
+            phrase = switch job.memoryWait {
+            case .warn?: String(localized: "waiting \(elapsed) for memory (pressure warn)", bundle: #bundle)
+            case .critical?: String(localized: "waiting \(elapsed) for memory (pressure critical)", bundle: #bundle)
+            case nil: String(localized: "waiting \(elapsed)", bundle: #bundle)
+            }
         }
+        symbol = state == .waiting && job.memoryWait != nil ? SlotChipPresentation.memorySymbol : state.symbol
         let multiplier = job.weight > 1 ? "×\(job.weight)" : nil
         accessibilityLabel = [title, job.project, fullLane, SlotPoolPresentation.displayName(forPool: job.pool), multiplier, phrase]
             .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")

@@ -3,7 +3,7 @@ import Foundation
 
 /// The system memory pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical), as the
 /// admission memory gate sees it (#685).
-public enum MemoryPressure: String, Sendable, Equatable {
+public enum MemoryPressure: String, Codable, Sendable, Equatable {
     case normal, warn, critical
 
     /// The kernel's level; anything but 2 or 4 is `.normal` (fail open).
@@ -30,6 +30,14 @@ public enum MemoryGate {
         guard isEnabled(environment), gatedPools.contains(pool) else { return .normal }
         if let fake = environment["XCSLOT_MEMORY_PRESSURE"].flatMap(MemoryPressure.init(rawValue:)) { return fake }
         return read().map(MemoryPressure.init(kernelLevel:)) ?? .normal
+    }
+
+    /// `level`, nil when `.normal`: what `StoreSnapshot.Pool.memory` carries (#696).
+    public static func gatingLevel(
+        pool: String, environment: [String: String], read: () -> Int32? = MemoryGate.kernelLevel
+    ) -> MemoryPressure? {
+        let level = level(pool: pool, environment: environment, read: read)
+        return level == .normal ? nil : level
     }
 
     static func isEnabled(_ environment: [String: String]) -> Bool {

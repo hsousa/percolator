@@ -16,9 +16,10 @@ enum SlotSessionMapper {
     /// where the root's volume ignores it. A job whose worktree is a checkout of its own (`isCheckoutRoot`: another
     /// clone or linked worktree, e.g. an outside tool's worktree under the project) matches only a session rooted exactly
     /// there, never one around it. Pools in store order, each running jobs then waiting ones; `position` 1-based among
-    /// the pool's waiting jobs; `revision` 0 (the monitor numbers pushes).
+    /// the pool's waiting jobs; `memoryWait` = `StoreSnapshot.Pool.memoryHold` at `now` (#696); `revision` 0 (the
+    /// monitor numbers pushes).
     static func map(
-        _ snapshot: StoreSnapshot, sessions: [Session], projects: [Project],
+        _ snapshot: StoreSnapshot, sessions: [Session], projects: [Project], now: Date = Date(),
         caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
         isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> SlotSnapshot {
@@ -33,7 +34,9 @@ enum SlotSessionMapper {
             }
             for (index, ticket) in pool.waiting.enumerated() {
                 let session = match(ticket.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
-                jobs.append(job(ticket, state: .waiting, position: index + 1, session: session))
+                var waiting = job(ticket, state: .waiting, position: index + 1, session: session)
+                waiting.memoryWait = pool.memoryHold(ticket, now: now).flatMap { SlotMemoryPressure(rawValue: $0.rawValue) }
+                jobs.append(waiting)
             }
         }
         return SlotSnapshot(revision: 0, pools: pools, jobs: jobs)

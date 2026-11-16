@@ -111,6 +111,30 @@ import Testing
         #expect(!unmatched.canRunNext)
     }
 
+    /// #696: a job only the memory gate holds draws a memory glyph and says why; it stays a waiting row (Run Next).
+    @Test func aMemoryHeldRowSaysSo() {
+        var job = Self.job("xcode:2", state: .waiting, position: 1, enqueuedAgo: 120)
+        let plain = SlotJobPresentation(job: job, sessionName: "snt-1", now: Self.now)
+        #expect(plain.symbol == "circle.dotted")
+        job.memoryWait = .critical
+        let held = SlotJobPresentation(job: job, sessionName: "snt-1", now: Self.now)
+        #expect(held.state == .waiting && held.canRunNext)
+        #expect(held.symbol == "memorychip")
+        #expect(held.accessibilityLabel == "snt-1, snout, build, Xcode, waiting 2m for memory (pressure critical)")
+        let running = Self.job("xcode:1", state: .running, admittedAgo: 60)
+        #expect(SlotJobPresentation(job: running, sessionName: "s", now: Self.now).symbol == nil)
+    }
+
+    @Test func aMemoryHeldChipReadsWaitingForMemory() throws {
+        var held = Self.job("xcode:2", state: .waiting, position: 1)
+        held.memoryWait = .warn
+        let status = try #require(SlotStatus.of(Self.mine, in: SlotSnapshot(revision: 1, pools: [], jobs: [held])))
+        let chip = SlotChipPresentation(status: status, now: Self.now)
+        #expect(chip.text == "Waiting for memory")
+        #expect(chip.label == "Waiting for memory (pressure warn)")
+        #expect(chip.symbol == "memorychip" && !chip.isRunning)
+    }
+
     @Test func aRowWithoutALabelShowsItsCommand() {
         var job = Self.job("xcode:1", state: .running, admittedAgo: 5)
         job.label = ""

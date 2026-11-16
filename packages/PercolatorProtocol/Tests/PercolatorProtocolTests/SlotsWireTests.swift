@@ -65,6 +65,25 @@ import Testing
         #expect(job.admittedAt == nil)
     }
 
+    // MARK: - Memory gate hold (104, #696)
+
+    @Test func memoryWaitGoldenAndTolerantDecode() throws {
+        var job = Self.snapshot.jobs[1]
+        job.memoryWait = .critical
+        let json = try String(decoding: PercolatorJSON.encoder().encode(job), as: UTF8.self)
+        #expect(json.contains(#""memoryWait":"critical""#))
+        #expect(try PercolatorJSON.decoder().decode(SlotJob.self, from: Data(json.utf8)) == job)
+        let plain = try String(decoding: PercolatorJSON.encoder().encode(Self.snapshot.jobs[1]), as: UTF8.self)
+        #expect(!plain.contains("memoryWait"))
+        let base = #"{"id":"xcode:3","pool":"xcode","weight":1,"state":"waiting","project":"p","worktree":"w","label":"l","command":"c","enqueuedAt":"2026-11-02T10:00:00Z""#
+        let decode = { (field: String) in try PercolatorJSON.decoder().decode(SlotJob.self, from: Data((base + field + "}").utf8)).memoryWait }
+        #expect(try decode("") == nil)
+        #expect(try decode(#","memoryWait":"warn""#) == .warn)
+        #expect(try decode(#","memoryWait":"critical""#) == .critical)
+        #expect(try decode(#","memoryWait":"dire""#) == .warn, "unknown level: still held")
+        #expect(try decode(#","memoryWait":4"#) == nil, "wrong type")
+    }
+
     @Test func unknownStateDecodesAsWaiting() throws {
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""paused""#.utf8)) == .waiting)
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""running""#.utf8)) == .running)
@@ -483,6 +502,16 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
+        104: [
+            "SlotPool": ["budget", "name", "used"],
+            "SlotJob": [
+                "admittedAt", "command", "enqueuedAt", "id", "label", "memoryWait", "pool", "position", "project", "sessionID", "state", "weight",
+                "worktree",
+            ],
+            "SlotSnapshot": ["jobs", "pools", "revision"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {
@@ -494,6 +523,7 @@ import Testing
         let pinned = try #require(Self.slotFieldSurfaces[ProtocolVersion.current])
         var job = Self.snapshot.jobs[0]
         job.position = 1
+        job.memoryWait = .warn
         #expect(try keys(Self.snapshot.pools[0]) == pinned["SlotPool"])
         #expect(try keys(job) == pinned["SlotJob"])
         #expect(try keys(Self.snapshot) == pinned["SlotSnapshot"])

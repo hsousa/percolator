@@ -54,6 +54,23 @@ import Testing
         #expect(detail.rows.map(\.text) == ["Queued", "waiting for a slot"])
     }
 
+    /// #696: the queue's `memoryWait` turns the waiting status and notice into the memory reason; only while waiting.
+    @Test func aMemoryHeldJobSaysItWaitsForMemory() {
+        let queued = [Self.event(0, "queued")]
+        let held = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued, linesSkipped: false, exit: nil,
+                                 now: Self.at(60), memoryWait: .critical)
+        #expect(held.status == .waiting)
+        #expect(held.statusText == "Waiting for memory (pressure critical)")
+        #expect(held.notices == [.waitingForMemory(.critical)])
+        let warn = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued, linesSkipped: false, exit: nil,
+                                 now: Self.at(60), memoryWait: .warn)
+        #expect(warn.statusText == "Waiting for memory (pressure warn)")
+        #expect(Self.detail(events: queued).statusText == "Waiting for a slot")
+        let running = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued + [Self.event(5, "admitted")],
+                                    linesSkipped: false, exit: nil, now: Self.at(60), memoryWait: .warn)
+        #expect(running.status == .running && running.statusText == "Running" && running.notices.isEmpty)
+    }
+
     @Test func anAdmittedJobRunsAndCountsFromAdmission() {
         let detail = Self.detail(events: [Self.event(0, "queued"), Self.event(20, "admitted", output: "captured")], now: 140)
         #expect(detail.status == .running)

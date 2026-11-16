@@ -262,7 +262,7 @@ private struct SlotQueueRow: View {
 
     @ViewBuilder private var glyph: some View {
         Group {
-            if let symbol = presentation.state.symbol {
+            if let symbol = presentation.symbol {
                 Image(systemName: symbol)
                     .foregroundStyle(presentation.state.isFailure ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary))
             } else {

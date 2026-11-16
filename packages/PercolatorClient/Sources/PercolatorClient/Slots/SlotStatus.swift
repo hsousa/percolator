@@ -53,23 +53,27 @@ public struct SlotStatus: Equatable, Sendable {
         return SlotStatus(job: waiting, phase: .waiting(position: waiting.position ?? 1, behind: holder))
     }
 
-    /// `Queued · 2nd, behind snout/snt-2 (test --ui, 6m)` or `Running build · 3m`.
+    /// `Queued · 2nd, behind snout/snt-2 (test --ui, 6m)`, `Running build · 3m`, or for a job only the memory gate holds
+    /// (#696) `Waiting for memory (pressure warn) while snout/snt-2 runs (test --ui, 6m)`.
     public func chipText(now: Date) -> String {
         switch phase {
         case .running(let since):
             return "Running \(job.shortLabel) · \(Self.age(now.timeIntervalSince(since)))"
         case .waiting(let position, let behind):
-            guard let behind else { return "Queued · \(Self.ordinal(position))" }
-            let age = Self.age(now.timeIntervalSince(behind.admittedAt ?? behind.enqueuedAt))
-            return "Queued · \(Self.ordinal(position)), behind \(behind.displayName) (\(behind.shortLabel), \(age))"
+            let waiting = job.memoryWait.map { "Waiting for memory (pressure \($0.rawValue))" }
+            guard let behind else { return waiting ?? "Queued · \(Self.ordinal(position))" }
+            let detail = "(\(behind.shortLabel), \(Self.age(now.timeIntervalSince(behind.admittedAt ?? behind.enqueuedAt))))"
+            if let waiting { return "\(waiting) while \(behind.displayName) runs \(detail)" }
+            return "Queued · \(Self.ordinal(position)), behind \(behind.displayName) \(detail)"
         }
     }
 
-    /// `Queued · 2nd` or `Running · 3m`: what a narrow chip shows (the full `chipText` goes in its help).
+    /// `Queued · 2nd`, `Running · 3m` or `Waiting for memory`: what a narrow chip shows (the full `chipText` goes in its
+    /// help).
     public func compactText(now: Date) -> String {
         switch phase {
         case .running(let since): "Running · \(Self.age(now.timeIntervalSince(since)))"
-        case .waiting(let position, _): "Queued · \(Self.ordinal(position))"
+        case .waiting(let position, _): job.memoryWait == nil ? "Queued · \(Self.ordinal(position))" : "Waiting for memory"
         }
     }
 

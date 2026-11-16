@@ -20,9 +20,11 @@ public struct SlotJobDetail: Equatable, Sendable {
         case endedWithoutExit(String?)
     }
 
-    public enum Notice: Equatable, Sendable {
+    public enum Notice: Hashable, Sendable {
         /// Waiting for a slot: no output yet.
         case waiting
+        /// It fits, but the xcslot memory gate holds it at this pressure (#696): no output yet.
+        case waitingForMemory(SlotMemoryPressure)
         /// Terminal or watchdog-off run: xcslot keeps no output.
         case outputNotCaptured
         /// The connection dropped; the content is the last one seen.
@@ -61,6 +63,8 @@ public struct SlotJobDetail: Equatable, Sendable {
 
     public let jobID: String
     public let status: Status
+    /// While `.waiting`: the queue snapshot's `SlotJob.memoryWait` (the memory gate holds it), else nil.
+    public let memoryWait: SlotMemoryPressure?
     /// The label, else the command, else the job id.
     public let title: String
     public let poolTag: String?
@@ -88,7 +92,7 @@ public struct SlotJobDetail: Equatable, Sendable {
 
     public init(
         jobID: String, phase: SlotTimeline.Phase, meta: SlotTimelineMeta?, events: [SlotTimelineEvent], linesSkipped: Bool,
-        exit: Int32?, now: Date
+        exit: Int32?, now: Date, memoryWait: SlotMemoryPressure? = nil
     ) {
         self.jobID = jobID
         title = Self.title(jobID: jobID, meta: meta)
@@ -117,6 +121,7 @@ public struct SlotJobDetail: Equatable, Sendable {
         case .live, .reconnecting:
             status = admitted == nil ? .waiting : .running
         }
+        self.memoryWait = status == .waiting ? memoryWait : nil
 
         // Frozen once ended: the end is the exit event, else the last thing written.
         let end = ended ? (exitEvent?.at ?? events.last?.at) : nil
@@ -146,7 +151,7 @@ public struct SlotJobDetail: Equatable, Sendable {
         var notices: [Notice] = []
         if Self.showsContent(phase) {
             if phase == .reconnecting { notices.append(.connectionLost) }
-            if status == .waiting { notices.append(.waiting) }
+            if status == .waiting { notices.append(self.memoryWait.map(Notice.waitingForMemory) ?? .waiting) }
             if admitted?.output == "notCaptured" { notices.append(.outputNotCaptured) }
             if linesSkipped { notices.append(.linesSkipped) }
         }
@@ -158,7 +163,13 @@ public struct SlotJobDetail: Equatable, Sendable {
         [meta?.label, meta?.command].compactMap(\.self).first { !$0.isEmpty } ?? jobID
     }
 
-    public var statusText: String { Self.statusText(status) }
+    public var statusText: String {
+        switch memoryWait {
+        case .warn?: String(localized: "Waiting for memory (pressure warn)", bundle: #bundle)
+        case .critical?: String(localized: "Waiting for memory (pressure critical)", bundle: #bundle)
+        case nil: Self.statusText(status)
+        }
+    }
 
     public static func statusText(_ status: Status) -> String {
         switch status {

@@ -109,6 +109,7 @@
 /// 102: `session.visible` (`SessionVisibleParams`) -> `.accepted`: the sessions a connection shows (#728)
 /// 103: `project.emptyWorktreePool` (`ProjectTarget`) -> `worktreePool` (`WorktreePoolCounts`), `Project.worktreePool`,
 ///     `ProjectSettingKey` `worktrees.reuse.enabled|maxFree|idleDays|wipe`, `ProjectSettingValue` bool/int/strings (#750)
+/// 104: `SlotJob.memoryWait` (`SlotMemoryPressure`, optional): a waiting job only the xcslot memory gate holds (#696)
 public enum ProtocolVersion {
-    public static let current = 103
+    public static let current = 104
 }

@@ -541,6 +541,20 @@ struct CLITests {
         #expect(await waiter.wait() == 0)
     }
 
+    /// #696: the JSON carries a gated pool's non-normal level, the listed-when-missing pool too.
+    @Test func statusJSONCarriesTheMemoryLevel() async throws {
+        let box = try CLISandbox(budget: 1)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let warn = try await box.run(["status", "--json"], env: ["XCSLOT_MEMORY_PRESSURE": "warn"])
+        #expect(warn.status == 0)
+        let pools = try decoder.decode(StoreSnapshot.self, from: Data(warn.job.stdout.utf8)).pools
+        #expect(pools.map(\.name) == ["xcode"] && pools.first?.memory == .warn)
+        let normal = try await box.run(["status", "--json"])
+        #expect(try decoder.decode(StoreSnapshot.self, from: Data(normal.job.stdout.utf8)).pools.first?.memory == nil)
+        #expect(!normal.job.stdout.contains("\"memory\""))
+    }
+
     @Test func statusShowsIdleForRunningAndJSONHasLastActivityAt() async throws {
         let box = try CLISandbox(budget: 1)
         let holder = try box.launch(["run", "--label", "holder-job", "--"] + box.blocker("h"))

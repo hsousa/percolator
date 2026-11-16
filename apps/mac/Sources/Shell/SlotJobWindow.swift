@@ -54,7 +54,10 @@ struct SlotJobWindow: View {
             SlotJobDetailView(
                 timeline: timeline, children: model.children,
                 onOpenJob: { [app, host = id.host] job in app.openSlotJob(SlotJobWindowID(host: host, jobID: job)) },
-                onOpenReport: id.host == .local && !app.options.isUITesting ? { path in Self.reveal(path) } : nil
+                onOpenReport: id.host == .local && !app.options.isUITesting ? { path in Self.reveal(path) } : nil,
+                memoryWait: { [slots = app.scope(for: id.host)?.slots, job = id.jobID] in
+                    slots?.snapshot.jobs.first { $0.id == job }?.memoryWait
+                }
             )
             .navigationTitle(model.title)
             .navigationSubtitle(Text(verbatim: id.jobID))

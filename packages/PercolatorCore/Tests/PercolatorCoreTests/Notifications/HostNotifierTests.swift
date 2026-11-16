@@ -9,12 +9,15 @@ actor SeedSource {
     private(set) var sessions: [Session]
     private(set) var calls = 0
     private var held = false
+    /// The seq the seed claims to reflect; nil = the hub's at release.
+    private var pinnedSeq: UInt64?
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(_ sessions: [Session]) { self.sessions = sessions }
 
     func set(_ sessions: [Session]) { self.sessions = sessions }
     func hold() { held = true }
+    func pin(seq: UInt64) { pinnedSeq = seq }
     func release() {
         held = false
         waiters.forEach { $0.resume() }
@@ -24,7 +27,7 @@ actor SeedSource {
     func seed(hub: EventHub) async -> (sessions: [Session], seq: UInt64) {
         calls += 1
         if held { await withCheckedContinuation { waiters.append($0) } }
-        return (sessions, hub.lastSeq)
+        return (sessions, pinnedSeq ?? hub.lastSeq)
     }
 }
 
@@ -328,10 +331,11 @@ actor Collected {
     /// The hub cuts off a notifier that falls behind; it subscribes again and re-seeds (what changed meanwhile is baseline).
     @Test func aCutOffHubStreamResubscribesAndReseeds() async {
         let rig = await Rig([Self.session("a", status: .running)], hubCapacity: 1, held: true)
-        // Not consuming while seeding: the second event overflows the 1-slot buffer and the hub ends the stream.
-        rig.hub.publish(.sessionUpserted(Self.session("a", status: .waiting)))
+        // Not consuming while seeding: the second event (another session, so nothing coalesces, #650) overflows the 1-slot
+        // buffer and the hub ends the stream.
+        rig.hub.publish(.sessionUpserted(Self.session("b", status: .waiting)))
         rig.hub.publish(.sessionUpserted(Self.session("a", status: .stopped)))
-        await rig.source.set([Self.session("a", status: .stopped)])
+        await rig.source.set([Self.session("a", status: .stopped), Self.session("b", status: .waiting)])
         await rig.source.release()
         #expect(await pollUntil { await rig.source.calls == 2 })
         await rig.notifier.settled(through: rig.hub.lastSeq)
@@ -339,6 +343,20 @@ actor Collected {
         await rig.upsert(Self.session("a", status: .stopped))
         await rig.upsert(Self.session("a", status: .waiting))
         #expect(await items(collected, count: 1).map(\.kind) == [.waiting])
+        await rig.notifier.stop()
+    }
+
+    /// #650: upserts the hub coalesced while the notifier lagged arrive as one transition, without a cut-off or re-seed.
+    @Test func coalescedUpsertsReadAsOneTransition() async {
+        let rig = await Rig([Self.session("a", status: .running)], hubCapacity: 1, held: true)
+        await rig.source.pin(seq: 0)
+        let collected = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))
+        rig.hub.publish(.sessionUpserted(Self.session("a", status: .waiting)))
+        rig.hub.publish(.sessionUpserted(Self.session("a", status: .stopped)))
+        await rig.source.release()
+        await rig.notifier.settled(through: rig.hub.lastSeq)
+        #expect(await items(collected, count: 1).map(\.kind) == [.stopped])
+        #expect(await rig.source.calls == 1, "never cut off, never re-seeded")
         await rig.notifier.stop()
     }
 

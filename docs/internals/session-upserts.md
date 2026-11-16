@@ -21,3 +21,11 @@
 ## Encode once (`SharedEvent`)
 - `EventHub.subscribeShared()` (connection loops only) delivers one `SharedEvent` per event to all of them; `frame(.full|.withoutBrowserContext)` encodes under its lock the first time, later callers reuse it.
 - `DaemonServer.eventFrame` picks the form: `withoutBrowserContext` for remote, tool and unverified-local (browser page events) connections; per-connection rewrites (remote `devices` marking, a withheld invitation) encode alone and are never cached.
+
+## Overflow (#650)
+- Each hub subscriber owns its queue (`HubSubscriber`, read through `AsyncStream(unfolding:)`); `EventHub.defaultCapacity` 1024.
+- Full queue: `EventHub` subscribers (plain and shared) drop every queued event a newer one (the incoming one included) supersedes: same `EventHub.CoalescingKey` (`session.upserted` per session, `agent.context` per agent, `browser.tabState` per tab) and no barrier between. The rest keep their order.
+- Barriers (`EventHub.coalescingBarrier`, exhaustive): an event about a session (`agent.context`, `browser.tabState`, `layout.revealed`, `session.removed`, `browser.viewer`, browser approval) keeps that session's older upserts (`StateStore.publish(_:)` sends it after them on purpose); `project.removed`, `sidebar`, person approval keep all. A new `Event` case must pick one.
+- Stays connected only if that leaves `max(1, capacity / 16)` free (amortises the O(capacity) scan); else the stream finishes after draining the queue, the client reconnects and resyncs.
+- Seq gaps from dropped upserts are fine: clients only skip `seq <= lastSeq`.
+- Ending: stream released (closure-held `Lifetime` deinit) or consumer cancelled -> `end()` flags it; the hub drops it at its next lock. `ConversationHub` uses the same queue without a key (overflow cuts off).

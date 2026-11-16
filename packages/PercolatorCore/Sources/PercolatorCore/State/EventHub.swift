@@ -14,8 +14,54 @@ public final class EventHub: Sendable {
 
     private let state = Mutex(State())
 
-    /// Events a subscriber may have queued before it is considered too slow and cut off.
+    /// Events a subscriber may have queued before it is considered too slow: its queue then keeps only the newest
+    /// upsert per session (#650), and only if that leaves no room is it cut off.
     public static let defaultCapacity = 1024
+
+    /// What a newer event supersedes in a full queue (#650).
+    enum CoalescingKey: Hashable {
+        /// `session.upserted` carries the whole session.
+        case session(SessionID)
+        /// `agent.context` carries the agent's whole context usage.
+        case agentContext(AgentID)
+        /// `browser.tabState` carries the whole tab.
+        case browserTab(BrowserTabID)
+    }
+
+    static func coalescingKey(_ event: Event) -> CoalescingKey? {
+        switch event {
+        case let .sessionUpserted(session): .session(session.id)
+        case let .agentContext(update): .agentContext(update.agentID)
+        case let .browserTabState(state): .browserTab(state.tab.id)
+        default: nil
+        }
+    }
+
+    /// An event about a session keeps that session's older upserts: `StateStore.publish(_:)` sends it after them on purpose
+    /// (it may name a tab or agent only they add). Events that may reference sessions without saying which keep all.
+    static func coalescingBarrier(_ event: Event) -> HubBarrier {
+        switch event {
+        case let .agentContext(update): .keys([CoalescingKey.session(update.sessionID)])
+        case let .browserTabState(state): .keys([CoalescingKey.session(state.sessionID)])
+        case let .layoutRevealed(reveal): .keys([CoalescingKey.session(reveal.sessionID)])
+        case let .sessionRemoved(removed): .keys([CoalescingKey.session(removed.sessionID)])
+        case let .browserViewer(viewer): .keys([CoalescingKey.session(viewer.sessionID)])
+        case let .browserApprovalRequested(request): .keys([CoalescingKey.session(request.sessionID)])
+        case .projectRemoved, .sidebar, .personApprovalRequested: .all
+        case .sessionUpserted, .projectUpserted, .accountsDefault, .accountsUpdated, .usageUpdated, .modelCatalogUpdated,
+             .slashCommandsUpdated, .providersUpdated, .accountLoginNeedsCode, .accountLoginResult, .pairingRequested,
+             .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult, .daemonStopping, .daemonDrain,
+             .hostAccessUpdated, .hostSettingsUpdated, .browserApprovalResolved, .personApprovalResolved:
+            .none
+        }
+    }
+
+    static let coalescing = HubSubscriber<SequencedEvent>.Coalescing(
+        key: { coalescingKey($0.event) }, barrier: { coalescingBarrier($0.event) })
+
+    static let sharedCoalescing = HubSubscriber<SharedEvent>.Coalescing(
+        key: { coalescingKey($0.sequenced.event) },
+barrier: { coalescingBarrier($0.sequenced.event) })
 
     /// Identifies this hub, hence one run of the daemon: `lastSeq` restarts at 0 with every new hub, so clients pair
     /// a remembered seq with this epoch before trusting it.
@@ -38,7 +84,7 @@ public final class EventHub: Sendable {
 
     public func subscribe(capacity: Int = EventHub.defaultCapacity) -> AsyncStream<SequencedEvent> {
         precondition(capacity > 0, "capacity must be positive")
-        let (subscriber, stream) = HubSubscriber<SequencedEvent>.make(capacity: capacity)
+        let (subscriber, stream) = HubSubscriber<SequencedEvent>.make(capacity: capacity, coalescing: Self.coalescing)
         state.withLock { state in
             state.subscribers = state.subscribers.filter { !$0.value.isEnded }
             state.subscribers[UUID()] = subscriber
@@ -50,7 +96,7 @@ public final class EventHub: Sendable {
     /// subscriber shares, so its frame is encoded once per form however many connections send it.
     public func subscribeShared(capacity: Int = EventHub.defaultCapacity) -> AsyncStream<SharedEvent> {
         precondition(capacity > 0, "capacity must be positive")
-        let (subscriber, stream) = HubSubscriber<SharedEvent>.make(capacity: capacity)
+        let (subscriber, stream) = HubSubscriber<SharedEvent>.make(capacity: capacity, coalescing: Self.sharedCoalescing)
         state.withLock { state in
             state.sharedSubscribers = state.sharedSubscribers.filter { !$0.value.isEnded }
             state.sharedSubscribers[UUID()] = subscriber
@@ -70,12 +116,12 @@ public final class EventHub: Sendable {
             let shared = state.sharedSubscribers.isEmpty ? [] : Self.deliver(SharedEvent(sequenced), to: &state.sharedSubscribers)
             return (sequenced, overflowed, shared)
         }
-        // The client sees its stream end, gets disconnected, and resyncs on reconnect.
+        // Coalescing left no room: the client sees its stream end, gets disconnected, and resyncs on reconnect.
         for subscriber in overflowed {
-            subscriber.continuation.finish()
+            subscriber.finish()
         }
         for subscriber in sharedOverflowed {
-            subscriber.continuation.finish()
+            subscriber.finish()
         }
         return sequenced
     }

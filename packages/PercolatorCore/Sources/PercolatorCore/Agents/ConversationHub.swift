@@ -10,7 +10,7 @@ import Synchronization
 /// matters to clients showing that agent, while `EventHub` carries small state changes to everyone.
 ///
 /// Seq assignment, fold and fan-out, and a subscribe's snapshot plus registration, all happen under `channels`' lock.
-/// A stream's `onTermination` can fire inside a yield made under that lock, so it only flags its `HubSubscriber`; see there.
+/// A consumer can go away during a delivery made under that lock, so ending only flags its `HubSubscriber`; see there.
 ///
 /// Bounds: a snapshot or history page carries at most `ConversationWindow.byteBudget` of items, and a channel nobody
 /// follows is dropped (`evict`) and rebuilt from the transcript on its next use.
@@ -149,9 +149,9 @@ final class ConversationHub: Sendable {
         Perf.daemon.emitEvent(Perf.Name.agentFrame)
         // Mutated in place through the dictionary so the conversation isn't copied per event.
         let overflowed = channels.withLock { $0[agent, default: Channel()].append(event, agent: agent) }
-        // Outside the lock: nothing needs it, and finishing runs onTermination.
+        // Outside the lock: nothing needs it, and finishing resumes a waiting consumer.
         for subscriber in overflowed {
-            subscriber.continuation.finish()
+            subscriber.finish()
         }
     }
 
@@ -229,9 +229,9 @@ final class ConversationHub: Sendable {
     /// Drops the agent's channel and ends its subscribers' streams (archive).
     func remove(_ agent: AgentID) {
         let removed = channels.withLock { $0.removeValue(forKey: agent) }
-        // Outside the lock: finishing runs onTermination.
+        // Outside the lock: finishing resumes a waiting consumer.
         for subscriber in (removed?.subscribers ?? [:]).values {
-            subscriber.continuation.finish()
+            subscriber.finish()
         }
     }
 }

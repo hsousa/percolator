@@ -1,0 +1,1 @@
+INTERNAL: A client that falls behind on session updates now catches up without reconnecting. (#650)

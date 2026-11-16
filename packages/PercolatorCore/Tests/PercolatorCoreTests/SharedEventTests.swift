@@ -79,13 +79,15 @@ import PercolatorProtocol
         let hub = EventHub()
         let slow = hub.subscribeShared(capacity: 1)
         let plain = hub.subscribe()
+        var other = Self.session
+        other.id = SessionID(host: Self.host, local: "other")
         hub.publish(.sessionUpserted(Self.session))
-        hub.publish(.sessionUpserted(Self.session))
+        hub.publish(.sessionUpserted(other))
         var iterator = slow.makeAsyncIterator()
         #expect(await iterator.next()?.sequenced.seq == 1)
         #expect(await iterator.next() == nil)
-        var other = plain.makeAsyncIterator()
-        #expect(await other.next()?.seq == 1)
-        #expect(await other.next()?.seq == 2)
+        var plainIterator = plain.makeAsyncIterator()
+        #expect(await plainIterator.next()?.seq == 1)
+        #expect(await plainIterator.next()?.seq == 2)
     }
 }

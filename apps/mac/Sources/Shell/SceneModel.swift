@@ -145,7 +145,6 @@ final class SceneModel {
 
     struct PendingArchive: Identifiable {
         let session: Session
-        let removeWorktree: Bool
         let refusal: ArchiveRefusal
         var id: SessionID { session.id }
     }

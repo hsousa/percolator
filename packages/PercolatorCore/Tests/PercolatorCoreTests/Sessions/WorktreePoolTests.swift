@@ -267,16 +267,213 @@ import Testing
         await r.manager.waitForWorktreeCleanups(r.project.id)
     }
 
-    @Test func unarchivingAReleasedSlotIsRefused() async throws {
+    // MARK: Unarchive (#749)
+
+    func unarchive(_ r: Rig, _ session: Session) async throws -> Session {
+        try await r.manager.unarchiveSession(SessionTarget(sessionID: session.id))
+    }
+
+    /// A session "wip" with one commit of its own, archived (its unmerged branch kept, the slot freed).
+    func archivedWithWork(_ r: Rig) async throws -> (session: Session, slot: URL) {
+        let session = try await create(r, "wip")
+        let slot = try url(session)
+        try GitFixture.write("work\n", to: "work.txt", in: slot)
+        try await GitFixture.commitAll("work", in: slot)
+        _ = try await archive(r, session)
+        await r.manager.waitForWorktreeCleanups(r.project.id)
+        return (session, slot)
+    }
+
+    @Test func unarchiveChecksTheKeptBranchOutAgainInItsFreeSlot() async throws {
         let r = try await rig()
         defer { r.f.temp.remove() }
-        let session = try await create(r, "gone")
+        let (session, slot) = try await archivedWithWork(r)
+        let restored = try await unarchive(r, session)
+        #expect(restored.status == .idle)
+        #expect(try url(restored).canonicalized.path == slot.canonicalized.path)
+        guard case let .worktree(_, branch, baseRef, owned) = restored.workspace else { return }
+        #expect(branch == "wip" && baseRef == "HEAD" && owned)
+        #expect(try await WorktreeService().currentBranch(worktree: slot) == "wip")
+        #expect(exists(slot, "work.txt"))
+        #expect(await slots(r) == [WorktreePoolSlot(path: slot.canonicalized.path, releasedAt: nil)])
+        // Stored, not only published.
+        await r.f.store.flush()
+        #expect(await r.f.store.session(session.id)?.workspace == restored.workspace)
+    }
+
+    @Test func unarchiveAfterTheSlotWasReusedTakesAnotherSlot() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let (session, slot) = try await archivedWithWork(r)
+        let taker = try await create(r, "taker")
+        #expect(try url(taker).canonicalized.path == slot.canonicalized.path)
+        let restored = try await unarchive(r, session)
+        let other = try url(restored)
+        #expect(other.lastPathComponent == "wt-02")
+        #expect(try await WorktreeService().currentBranch(worktree: other) == "wip")
+        #expect(exists(other, "work.txt"))
+        // The taker's slot is untouched.
+        #expect(try await WorktreeService().currentBranch(worktree: slot) == "taker")
+        let held = await slots(r)
+        #expect(held.count == 2 && held.allSatisfy { !$0.isFree })
+    }
+
+    @Test func unarchiveOfADeletedMergedBranchStartsItAgainAtTheBase() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let session = try await create(r, "done")
         _ = try await archive(r, session)
-        let error = await #expect(throws: ProtocolError.self) { try await r.manager.unarchiveSession(SessionTarget(sessionID: session.id)) }
+        await r.manager.waitForWorktreeCleanups(r.project.id)
+        #expect(try await !WorktreeService().branchExists(repository: r.repo, branch: "done"))
+        try GitFixture.write("main\n", to: "main.txt", in: r.repo)
+        try await GitFixture.commitAll("main moves", in: r.repo)
+        let mainHead = try await WorktreeService().headCommit(of: r.repo)
+        let restored = try await unarchive(r, session)
+        #expect(restored.status == .idle && restored.name == "done")
+        let slot = try url(restored)
+        guard case let .worktree(_, branch, baseRef, owned) = restored.workspace else { return }
+        #expect(branch == "done" && baseRef == "HEAD" && owned)
+        #expect(try await WorktreeService().currentBranch(worktree: slot) == "done")
+        #expect(try await WorktreeService().headCommit(of: slot) == mainHead)
+    }
+
+    @Test func unarchiveAfterTheSlotWasPrunedMakesANewSlot() async throws {
+        let r = try await rig(repoConfig: #"{"worktrees": {"reuse": {"maxFree": 0}}}"#)
+        defer { r.f.temp.remove() }
+        let (session, slot) = try await archivedWithWork(r)
+        #expect(!FileManager.default.fileExists(atPath: slot.path))
+        #expect(await slots(r).isEmpty)
+        let restored = try await unarchive(r, session)
+        let fresh = try url(restored)
+        #expect(fresh.lastPathComponent == "wt-02", "the pruned slot's path is retired this run")
+        #expect(try await WorktreeService().currentBranch(worktree: fresh) == "wip")
+        #expect(exists(fresh, "work.txt"))
+    }
+
+    @Test func unarchiveWhenTheBranchIsCheckedOutElsewhereIsWorktreeMissingAndLeavesNothing() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let (session, slot) = try await archivedWithWork(r)
+        _ = try await create(r, "", workspace: .existingBranch(name: "wip"))
+        let before = await slots(r)
+        let error = await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
         #expect(error?.code == .worktreeMissing)
-        // Taken by another session since: still refused.
+        #expect(await r.f.store.session(session.id)?.status == .archived)
+        #expect(await slots(r) == before)
+        #expect(!FileManager.default.fileExists(atPath: slot.deletingLastPathComponent().appending(path: "wt-02").path))
+    }
+
+    @Test func aFailedSaveGivesTheSlotBackAndDeletesTheBranchItMade() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let session = try await create(r, "done")
+        _ = try await archive(r, session)
+        await r.manager.waitForWorktreeCleanups(r.project.id)
+        let taker = try await create(r, "taker")
+        let directory = r.f.paths.projectDirectory(r.project.id)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        #expect(await r.f.store.session(session.id)?.status == .archived)
+        #expect(try await !WorktreeService().branchExists(repository: r.repo, branch: "done"))
+        let free = await slots(r).filter(\.isFree)
+        let takerPath = try path(taker)
+        #expect(free.count == 1 && free.first?.path != takerPath)
+        if let made = free.first {
+            #expect(try await WorktreeService().currentBranch(worktree: URL(fileURLWithPath: made.path)) == nil)
+        }
+    }
+
+    @Test func aFailedSaveKeepsAnExistingBranch() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let (session, _) = try await archivedWithWork(r)
+        let directory = r.f.paths.projectDirectory(r.project.id)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        #expect(try await WorktreeService().branchExists(repository: r.repo, branch: "wip"))
+        #expect(await slots(r).first?.isFree == true)
+    }
+
+    @Test func aRestoreIntoAnotherSlotTakesTheAgentsTranscriptAlong() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let conversation = "00000000-0000-4000-8000-0000000000aa"
+        let created = try await create(r, "wip")
+        let session = try await r.f.store.updateSession(created.id) { $0.agents[0].conversationID = conversation }
+        let slot = try url(session)
+        let projects = r.f.claudeHome.appending(path: "projects", directoryHint: .isDirectory)
+        let old = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: slot), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try Data("history\n".utf8).write(to: old.appending(path: "\(conversation).jsonl"))
+        try GitFixture.write("work\n", to: "work.txt", in: slot)
+        try await GitFixture.commitAll("work", in: slot)
+        _ = try await archive(r, session)
         _ = try await create(r, "taker")
-        await #expect(throws: ProtocolError.self) { try await r.manager.unarchiveSession(SessionTarget(sessionID: session.id)) }
+        let restored = try await unarchive(r, session)
+        let moved = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: try url(restored)), directoryHint: .isDirectory)
+        #expect(try String(contentsOf: moved.appending(path: "\(conversation).jsonl"), encoding: .utf8) == "history\n")
+    }
+
+    @Test func aDeletedBranchThatWasThePersonsIsNeverMadeAgain() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        try await GitFixture.git(["branch", "mine"], in: r.repo)
+        let session = try await create(r, "", workspace: .existingBranch(name: "mine"))
+        _ = try await archive(r, session)
+        await r.manager.waitForWorktreeCleanups(r.project.id)
+        try await GitFixture.git(["branch", "-D", "mine"], in: r.repo)
+        let error = await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
+        #expect(error?.code == .worktreeMissing)
+        #expect(try await !WorktreeService().branchExists(repository: r.repo, branch: "mine"))
+        #expect(await slots(r).allSatisfy(\.isFree))
+    }
+
+    @Test func withReuseOffADeletedBranchComesBackBesideAFolderOfItsName() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let session = try await create(r, "done")
+        let root = try url(session).deletingLastPathComponent()
+        _ = try await archive(r, session)
+        await r.manager.waitForWorktreeCleanups(r.project.id)
+        try ManagerFixture.writeConfig(paths: r.f.paths, fake: r.f.fake, claudeHome: r.f.claudeHome, worktreeReuse: false)
+        try FileManager.default.createDirectory(at: root.appending(path: "done"), withIntermediateDirectories: true)
+        let restored = try await unarchive(r, session)
+        #expect(try url(restored).lastPathComponent == "done-2")
+        #expect(try await WorktreeService().currentBranch(worktree: try url(restored)) == "done")
+    }
+
+    @Test func withReuseOffAFailedSaveRemovesTheFolderItMade() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let (session, slot) = try await archivedWithWork(r)
+        try ManagerFixture.writeConfig(paths: r.f.paths, fake: r.f.fake, claudeHome: r.f.claudeHome, worktreeReuse: false)
+        let directory = r.f.paths.projectDirectory(r.project.id)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        #expect(!manager.fileExists(atPath: slot.deletingLastPathComponent().appending(path: "wip").path))
+        #expect(try await WorktreeService().branchExists(repository: r.repo, branch: "wip"))
+        #expect(await r.f.store.session(session.id)?.status == .archived)
+    }
+
+    @Test func withReuseOffAReleasedSessionComesBackInItsOwnFolder() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let (session, _) = try await archivedWithWork(r)
+        try ManagerFixture.writeConfig(paths: r.f.paths, fake: r.f.fake, claudeHome: r.f.claudeHome, worktreeReuse: false)
+        let restored = try await unarchive(r, session)
+        let folder = try url(restored)
+        #expect(folder.lastPathComponent == "wip")
+        #expect(try await WorktreeService().currentBranch(worktree: folder) == "wip")
+        #expect(exists(folder, "work.txt"))
     }
 
     @Test func withReuseOffASlotSessionIsTrashedAndLeavesThePool() async throws {

@@ -155,6 +155,10 @@ protocol AgentProvider: Sendable {
     func forkConversation(
         from sources: [ConversationForkSource], messageID: String, into destination: ConversationForkDestination, context: HistoryContext
     ) async throws -> ConversationFork
+    /// Makes `conversationID` resumable from `context.workspace` after its session moved there (#749: unarchive into
+    /// another pool slot). Copies, never moves or overwrites; nothing for a provider whose history isn't kept per
+    /// folder (the default). Best effort.
+    func relocateConversation(_ conversationID: String, context: HistoryContext) async
 
     // MARK: Catalog probe
 
@@ -244,4 +248,6 @@ extension AgentProvider {
     ) async throws -> ConversationFork {
         throw ProtocolError(code: .providerUnavailable, message: "This agent can't fork a conversation")
     }
+
+    func relocateConversation(_ conversationID: String, context: HistoryContext) async {}
 }

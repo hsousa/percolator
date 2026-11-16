@@ -161,6 +161,11 @@ struct ClaudeProvider: AgentProvider {
         ) != nil
     }
 
+    /// `ClaudeTranscripts.relocate`: `--resume` looks in the cwd's project folder.
+    func relocateConversation(_ conversationID: String, context: HistoryContext) async {
+        ClaudeTranscripts.relocate(sessionID: conversationID, to: context.workspace, environment: context.environment)
+    }
+
     // MARK: Fork
 
     /// `ClaudeTranscriptFork` on the first source whose transcript (`ClaudeTranscripts.find`) holds the reply, written

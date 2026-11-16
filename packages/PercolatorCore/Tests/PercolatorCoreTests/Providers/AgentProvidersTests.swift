@@ -101,4 +101,25 @@ private struct MarkedProvider: AgentProvider {
         defer { temp.remove() }
         #expect(TestAliasProvider("alias", loginScratch: temp.url).touchedPaths(in: read) == ["/tmp/a"])
     }
+
+    /// #749: a provider without per-folder history relocates nothing; the test alias relocates as Claude.
+    @Test func relocatingDefaultsToNothingAndTheAliasRelocatesAsClaude() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let id = "00000000-0000-4000-8000-000000000001"
+        let old = temp.url.appending(path: "old", directoryHint: .isDirectory)
+        let new = temp.url.appending(path: "new", directoryHint: .isDirectory)
+        let projects = temp.url.appending(path: "config/projects", directoryHint: .isDirectory)
+        let source = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: old), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("line\n".utf8).write(to: source.appending(path: "\(id).jsonl"))
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.appending(path: "config").path]
+        let context = HistoryContext(workspace: new, environment: environment, config: ResolvedConfig(PercolatorConfig()), registry: ProcessGroupRegistry(), binary: nil)
+        let target = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: new)).appending(path: "\(id).jsonl")
+
+        await MarkedProvider(id: "x", marker: "m").relocateConversation(id, context: context)
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+        await TestAliasProvider("alias", loginScratch: temp.url.appending(path: "scratch")).relocateConversation(id, context: context)
+        #expect(FileManager.default.fileExists(atPath: target.path))
+    }
 }

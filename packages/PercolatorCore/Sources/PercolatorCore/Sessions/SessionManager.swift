@@ -599,8 +599,9 @@ public actor SessionManager {
     }
 
     /// Brings an archived session back as idle and seen. Its agents start on the next prompt (archive forgot them).
-    /// `worktreeMissing` when its owned worktree is gone (removed by the archive or since): it stays archived, nothing
-    /// recreates the worktree. A pin to an account removed since is cleared (the default account), never refused.
+    /// A session whose pool slot went back to the pool gets its branch checked out again (`recheckOutIfReleased`, #749).
+    /// `worktreeMissing` when that fails, or when another owned worktree is gone (removed by the archive or since): it
+    /// stays archived, nothing recreates a per-session worktree. A pin to an account removed since is cleared (the default account), never refused.
     public func unarchiveSession(_ target: SessionTarget) async throws -> Session {
         guard await store.session(target.sessionID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
@@ -614,13 +615,11 @@ public actor SessionManager {
         guard session.status == .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(session.name) isn't archived.")
         }
-        if case let .worktree(path, _, _, owned) = session.workspace, owned, !FileManager.default.fileExists(atPath: path) {
+        // A released pool slot (#748) is free or another session's now (`slotReleased`): the branch is checked out again
+        // (#749), committed with the status below. A slot no live session owns, still on the branch, comes back as is.
+        let recheckout = try await recheckOutIfReleased(session)
+        if recheckout == nil, case let .worktree(path, _, _, owned) = session.workspace, owned, !FileManager.default.fileExists(atPath: path) {
             throw ProtocolError(code: .worktreeMissing, message: "\(session.name)'s worktree was removed, so it can't be restored.")
-        }
-        // A released pool slot (#748) is free or another session's now: only one still on this session's branch (another
-        // live session kept it) comes back. Checking the branch out again is #749.
-        if await slotReleased(by: session) {
-            throw ProtocolError(code: .worktreeMissing, message: "\(session.name)'s worktree went back to the pool, so it can't be restored.")
         }
         // The registry, not `account(_:)`: an account mid-removal whose removal then fails must keep its pin.
         let stalePin: Bool
@@ -632,12 +631,16 @@ public actor SessionManager {
         // A former home (replaced while archived) must not bring its Home tab into a session that isn't one.
         let isHome = await store.project(session.projectID)?.homeSessionID == session.id
         let timestamp = now()
+        let restored: Session
         do {
-            return try await store.updateSession(session.id) {
+            // Leaving `.archived` writes at once and throws a failed write: a re-checkout is then undone. The guard below
+            // never returns early (this holds the session's operation guard; every status change takes it).
+            restored = try await store.updateSession(session.id) { [workspace = recheckout?.workspace] in
                 guard $0.status == .archived else { return }
                 $0.status = .idle
                 $0.lastActivityAt = timestamp
                 $0.unread = false
+                if let workspace { $0.workspace = workspace }
                 if stalePin { $0.accountID = nil }
                 if !isHome, var layout = $0.layout {
                     for region in LayoutRegion.allCases {
@@ -647,8 +650,14 @@ public actor SessionManager {
                 }
             }
         } catch {
+            if let recheckout { await undoRecheckout(recheckout, of: session) }
             throw Self.unarchiveSaveError(error, session: session.id)
         }
+        // In another folder now: the agents' conversations must resume from there.
+        if let recheckout, recheckout.workspace != session.workspace, let project = await store.project(session.projectID) {
+            await agents.relocateConversations(of: restored, project: project)
+        }
+        return restored
     }
 
     /// A session gone between the guard and the commit is `notFound`, like one gone before; any other failure is internal.

@@ -169,6 +169,44 @@ import Testing
         #expect(await !provider.hasConversation(Self.id, context: context, searchAllFolders: false))
     }
 
+    /// #749: a session restored into another folder gets its transcript (and its sidecar folder) copied to that folder's
+    /// project directory, so `--resume` finds it there; one already there is never overwritten.
+    @Test func relocatingCopiesTheTranscriptIntoTheNewWorkspacesFolder() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
+        let old = temp.url.appending(path: "wt-01", directoryHint: .isDirectory)
+        let new = temp.url.appending(path: "wt-02", directoryHint: .isDirectory)
+        for folder in [old, new] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let projects = temp.url.appending(path: "projects", directoryHint: .isDirectory)
+        let source = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: old), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: source.appending(path: "\(Self.id)/subagents"), withIntermediateDirectories: true)
+        try Data("line\n".utf8).write(to: source.appending(path: "\(Self.id).jsonl"))
+        try Data("sub\n".utf8).write(to: source.appending(path: "\(Self.id)/subagents/a.jsonl"))
+        let context = try Self.history(new, environment)
+
+        await provider.relocateConversation(Self.id, context: context)
+        let target = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: new), directoryHint: .isDirectory)
+        #expect(try String(contentsOf: target.appending(path: "\(Self.id).jsonl"), encoding: .utf8) == "line\n")
+        #expect(try String(contentsOf: target.appending(path: "\(Self.id)/subagents/a.jsonl"), encoding: .utf8) == "sub\n")
+        #expect(FileManager.default.fileExists(atPath: source.appending(path: "\(Self.id).jsonl").path), "copied, not moved")
+
+        try Data("newer\n".utf8).write(to: target.appending(path: "\(Self.id).jsonl"))
+        await provider.relocateConversation(Self.id, context: context)
+        #expect(try String(contentsOf: target.appending(path: "\(Self.id).jsonl"), encoding: .utf8) == "newer\n")
+        // An invalid id or one with no transcript anywhere writes nothing.
+        await provider.relocateConversation("../../etc/passwd", context: context)
+        await provider.relocateConversation("00000000-0000-4000-8000-000000000002", context: context)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.path).sorted() == [Self.id, "\(Self.id).jsonl"])
+
+        // A folder that can't be written: nothing copied, nothing thrown.
+        let third = temp.url.appending(path: "wt-03", directoryHint: .isDirectory)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: projects.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: projects.path) }
+        await provider.relocateConversation(Self.id, context: try Self.history(third, environment))
+        #expect(!FileManager.default.fileExists(atPath: projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: third)).path))
+    }
+
     @Test func createdConversationsAreClaudeTranscriptsCreated() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

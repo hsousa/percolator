@@ -218,15 +218,16 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
-    /// Archives the session (after `scene.confirmingArchive` asked). Uncommitted changes or an unmerged branch in a
-    /// worktree being removed (`ArchiveRefusal`) ask again through `scene.dirtyArchive`; `force` archives anyway.
-    func archive(_ session: Session, removeWorktree: Bool, force: Bool) async {
+    /// Archives the session (after `scene.confirmingArchive` asked). Never asks for the worktree's removal (#749: a pool
+    /// slot is released whatever, a legacy folder kept). Uncommitted changes in a pool slot (`ArchiveRefusal`) ask again
+    /// through `scene.dirtyArchive`; `force` discards them and archives.
+    func archive(_ session: Session, force: Bool) async {
         do {
-            _ = try await store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
+            _ = try await store.archiveSession(session.id, force: force)
             scene.didArchive(session.id, agents: session.agents.map(\.id))
         } catch {
             if let refusal = ArchiveRefusal(error, session: session) {
-                scene.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: removeWorktree, refusal: refusal)
+                scene.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: refusal)
             } else {
                 scene.errorMessage = ErrorMessage.text(for: error)
             }

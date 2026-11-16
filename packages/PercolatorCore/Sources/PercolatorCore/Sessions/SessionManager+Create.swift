@@ -379,6 +379,29 @@ extension SessionManager {
         return try await makeWorkspace(planWorkspace(project: project, slug: slug, request: request, config: config, reserve: true), project: project)
     }
 
+    /// Unarchive's checkout (#749) of `branch` into a new worktree like a create's (a pool slot, or a per-session folder
+    /// with reuse off), inside the project's create slot. `exists`: the branch is still there (checked out as is), else a
+    /// new branch of that name is made at `baseRef` (nil: the configured one). Returns the made worktree's path and the
+    /// `baseRef` it was branched from (nil for an existing branch). Fails like a create, leaving nothing behind.
+    func checkOutAgain(
+        project: Project, branch: String, exists: Bool, baseRef: String?, config: ResolvedConfig
+    ) async throws -> (path: String, baseRef: String?) {
+        let request: WorkspaceRequest = exists ? .existingBranch(name: branch) : .newWorktree(branch: branch, baseRef: baseRef)
+        var slug = Slug.make(branch)
+        if !exists, !config.worktreeReuse.enabled {
+            // A named new worktree's folder is `<root>/<slug>` with no suffix; a restore takes the first free one instead.
+            let registered = try await mappingGitErrors {
+                try await worktrees.list(repository: URL(fileURLWithPath: project.path, isDirectory: true))
+            }
+            slug = try await freeWorktreeDirectory(in: worktreeRoot(for: project, config: config), base: slug, registered: registered).lastPathComponent
+        }
+        let plan = try await planWorkspace(project: project, slug: slug, request: request, config: config, reserve: true)
+        guard case let .worktree(path, _, madeBase, _) = try await makeWorkspace(plan, project: project) else {
+            throw ProtocolError(code: .internalError, message: "Unexpected workspace for \(branch)")
+        }
+        return (path, exists ? nil : madeBase)
+    }
+
     /// Drops a session stored as `.creating` whose workspace couldn't be made. Best effort: the create is already failing,
     /// and a session left behind is dropped or made `.idle` on the next start (`reconcile`).
     private func discardUnreadySession(_ id: SessionID) async {

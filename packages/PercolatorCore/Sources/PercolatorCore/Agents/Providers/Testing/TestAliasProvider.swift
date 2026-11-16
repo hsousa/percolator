@@ -101,6 +101,10 @@ struct TestAliasProvider: AgentProvider {
         await claude.hasConversation(conversationID, context: context, searchAllFolders: searchAllFolders)
     }
 
+    func relocateConversation(_ conversationID: String, context: HistoryContext) async {
+        await claude.relocateConversation(conversationID, context: context)
+    }
+
     func probeConfiguration(
         binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], home: URL
     ) -> ProcessConfiguration {

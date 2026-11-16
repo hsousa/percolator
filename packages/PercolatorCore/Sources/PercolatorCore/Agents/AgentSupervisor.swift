@@ -1375,6 +1375,17 @@ extension AgentSupervisor {
 
 // In this file for the actor's private provider lookup and history context.
 extension AgentSupervisor {
+    /// `session` (as stored now) moved to another folder (#749, unarchive into another pool slot): each agent's current
+    /// conversation is made resumable from there (`AgentProvider.relocateConversation`).
+    func relocateConversations(of session: Session, project: Project) async {
+        let config = await configs.config(for: project)
+        for agent in session.agents {
+            guard let conversationID = agent.conversationID, let provider = provider(for: agent) else { continue }
+            let history = await historyContext(for: agent, in: session, project: project, config: config)
+            await provider.relocateConversation(conversationID, context: history)
+        }
+    }
+
     /// Writes `destination`'s conversation from `agent`'s (#147): its current conversation first, then its earlier ones
     /// newest first (turns before a `/clear` stay forkable), read in `session`'s workspace and account environment. Only
     /// the current conversation's last turn can be open (`Agent.turn` set, or the runner in a turn). The kept turns' results in `agent`'s

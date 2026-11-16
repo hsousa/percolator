@@ -327,6 +327,86 @@ extension SessionManager {
         return (try? await worktrees.currentBranch(worktree: URL(fileURLWithPath: slot.path, isDirectory: true))) != branch
     }
 
+    /// Unarchive's checkout (#749), made before the commit and undone (`undoRecheckout`) when the commit fails.
+    struct Recheckout: Sendable {
+        let workspace: Workspace
+        /// The branch the checkout made (the session's was deleted): deleted again on undo. Nil = an existing branch.
+        let madeBranch: String?
+    }
+
+    /// For an archived `session` whose pool slot went back to the pool (`slotReleased`, or a slot pruned since: out of the
+    /// pool, folder gone): its branch checked out again into a slot like a create's (`checkOutAgain`), or a new branch of
+    /// that name at its `baseRef` when the branch was deleted (merged). Nil when the session still has its workspace.
+    /// `worktreeMissing` when the checkout fails (no branch stored, branch checked out elsewhere, git failure).
+    func recheckOutIfReleased(_ session: Session) async throws -> Recheckout? {
+        guard case let .worktree(path, storedBranch, storedBaseRef, true) = session.workspace,
+              let project = await store.project(session.projectID), project.isGitRepository else { return nil }
+        let released = if poolSlot(at: path, in: project.id) != nil {
+            await slotReleased(by: session)
+        } else {
+            await isPrunedSlot(path, of: project)
+        }
+        guard released else { return nil }
+        let missing = { (reason: String) in
+            ProtocolError(code: .worktreeMissing, message: "\(session.name)'s worktree went back to the pool and couldn't be checked out again: \(reason)")
+        }
+        guard let storedBranch else { throw missing("it has no branch.") }
+        guard beginProjectCreate(project.id) else { throw ProtocolError(code: .notFound, message: "No such project \(project.id)") }
+        defer { endProjectCreate(project.id) }
+        // The archive's background delete of a merged branch must not run after (and against) this checkout. Before the
+        // create slot: creates never wait on unrelated trash deletes.
+        await waitForWorktreeCleanups(project.id)
+        await beginCreate(in: project.id)
+        defer { endCreate(in: project.id) }
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        do {
+            let config = await configs.config(for: project)
+            let exists = try await mappingGitErrors { try await worktrees.branchExists(repository: repository, branch: storedBranch) }
+            // A nil `baseRef` marks the person's branch: never made again by Percolator (it would own and later delete it).
+            guard exists || storedBaseRef != nil else { throw missing("its branch \(storedBranch) was deleted.") }
+            let made = try await checkOutAgain(project: project, branch: storedBranch, exists: exists, baseRef: storedBaseRef, config: config)
+            // An existing branch keeps its stored `baseRef`: Percolator's branch stays Percolator's (archive deletes it once merged).
+            return Recheckout(
+                workspace: .worktree(path: made.path, branch: storedBranch, baseRef: exists ? storedBaseRef : made.baseRef, owned: true),
+                madeBranch: exists ? nil : storedBranch
+            )
+        } catch let error as ProtocolError where error.code == .worktreeMissing {
+            throw error
+        } catch {
+            throw missing((error as? ProtocolError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// A slot path the pool no longer lists whose folder is gone (pruned or trashed): a `wt-NN` in the project's
+    /// worktree folder. Legacy name-derived folders never match.
+    private func isPrunedSlot(_ path: String, of project: Project) async -> Bool {
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        guard WorktreePoolFile.isSlotName(url.lastPathComponent), !FileManager.default.fileExists(atPath: path),
+              let root = try? await worktreeRoot(for: project, config: configs.config(for: project)) else { return false }
+        return url.deletingLastPathComponent().canonicalized.path == root.canonicalized.path
+    }
+
+    /// A failed unarchive commit: the checked-out slot goes back to the pool free (detached; trashed if that fails), a
+    /// per-session folder is removed, and a branch the checkout made is deleted. Best effort: the unarchive is failing.
+    func undoRecheckout(_ recheckout: Recheckout, of session: Session) async {
+        guard case let .worktree(path, _, _, _) = recheckout.workspace, let project = await store.project(session.projectID) else { return }
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        guard let slot = poolSlot(at: path, in: project.id) else {
+            await removeOrphanedWorktree(repository: repository, path: folder, branch: recheckout.madeBranch)
+            return
+        }
+        do {
+            try await worktrees.detach(folder)
+            markSlotReleased(path, in: project.id)
+        } catch {
+            await trashSlot(slot, project: project, reason: "Couldn't release")
+            // Git forgets the trashed worktree only on prune; until then it holds the branch.
+            try? await worktrees.prune(repository: repository)
+        }
+        if let branch = recheckout.madeBranch { try? await worktrees.deleteBranch(repository: repository, branch: branch, force: true) }
+    }
+
     /// Marks the slot at `path` free as of now (archive, once committed).
     func markSlotReleased(_ path: String, in project: ProjectID) {
         let target = URL(fileURLWithPath: path, isDirectory: true).canonicalized.path

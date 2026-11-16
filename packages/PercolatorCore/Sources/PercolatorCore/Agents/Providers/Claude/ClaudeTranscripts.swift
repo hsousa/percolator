@@ -1,8 +1,11 @@
 import Foundation
+import OSLog
 import PercolatorProtocol
 
 /// Where Claude Code keeps conversation transcripts: `<config>/projects/<folder>/<session-id>.jsonl`.
 enum ClaudeTranscripts {
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
+
     /// `$CLAUDE_CONFIG_DIR`, else `~/.claude`, using the agent's environment.
     static func configDirectory(environment: [String: String]) -> URL {
         if let directory = environment["CLAUDE_CONFIG_DIR"], !directory.isEmpty {
@@ -31,6 +34,29 @@ enum ClaudeTranscripts {
         guard searchAllFolders else { return nil }
         let folders = (try? fileManager.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
         return folders.map { $0.appending(path: fileName) }.first { fileManager.fileExists(atPath: $0.path) }
+    }
+
+    /// Copies `sessionID`'s transcript (and its `<id>/` sidecar folder: subagents, tool results) from wherever `find` finds
+    /// it into `workspace`'s project folder (#749: a session restored into another folder). A transcript already there is
+    /// left alone; the source is kept. Best effort: a failure is logged and the next launch starts a new conversation.
+    static func relocate(sessionID: String, to workspace: URL, environment: [String: String]) {
+        guard let source = find(sessionID: sessionID, workspace: workspace, environment: environment) else { return }
+        let folder = configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
+            .appending(path: folderName(forWorkspace: workspace), directoryHint: .isDirectory)
+        let target = folder.appending(path: source.lastPathComponent)
+        let fileManager = FileManager.default
+        guard !fileManager.fileExists(atPath: target.path) else { return }
+        do {
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fileManager.copyItem(at: source, to: target)
+            let sidecar = source.deletingLastPathComponent().appending(path: sessionID, directoryHint: .isDirectory)
+            let sidecarTarget = folder.appending(path: sessionID, directoryHint: .isDirectory)
+            if fileManager.fileExists(atPath: sidecar.path), !fileManager.fileExists(atPath: sidecarTarget.path) {
+                try fileManager.copyItem(at: sidecar, to: sidecarTarget)
+            }
+        } catch {
+            logger.error("Couldn't copy transcript \(sessionID, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// Claude cuts a folder name longer than this and appends a hash.

@@ -248,7 +248,7 @@ import Testing
             status: ProjectTrustStatus(projectID: Self.project.id, state: .untrusted, hash: "h", items: [])
         )
         model.confirmingArchive = doomed
-        model.dirtyArchive = SceneModel.PendingArchive(session: doomed, removeWorktree: true, refusal: ArchiveRefusal(.uncommittedChanges, session: doomed))
+        model.dirtyArchive = SceneModel.PendingArchive(session: doomed, refusal: ArchiveRefusal(.uncommittedChanges, session: doomed))
         model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: doomed.id, accountID: nil, accountName: "System")
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: doomed)
         model.handoffConfirmation = agent

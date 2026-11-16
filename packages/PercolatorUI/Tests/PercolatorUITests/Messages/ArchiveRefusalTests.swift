@@ -22,6 +22,7 @@ import Testing
         #expect(refusal.reason == .uncommittedChanges)
         #expect(refusal.title == "The worktree has uncommitted changes")
         #expect(refusal.message == "Archiving Fix sync would discard them.")
+        #expect(refusal.confirmLabel == "Discard Changes and Archive")
     }
 
     @Test func anUnmergedBranchSaysItsCommitsAndBranchGo() throws {
@@ -30,6 +31,7 @@ import Testing
         #expect(refusal.title == "The branch has commits that aren't merged")
         #expect(refusal.message == "Archiving Fix sync would delete its branch fix-sync, those commits and any uncommitted changes.")
         #expect(!refusal.title.contains("uncommitted"))
+        #expect(refusal.confirmLabel == "Archive Anyway")
     }
 
     @Test func anUnmergedBranchWithoutAKnownNameStillReads() throws {

@@ -592,17 +592,22 @@ final class TestDaemon: @unchecked Sendable {
         return id
     }
 
-    /// Archives a session (`session.archive`, as the sidebar's Archive… does), keeping its worktree unless
-    /// `removeWorktree` (then a restore is refused `worktreeMissing`).
-    func archive(_ session: Session, removeWorktree: Bool = false) async throws {
+    /// Archives a session (`session.archive`, as the sidebar's Archive… does: never removing the worktree, a pool slot is
+    /// released). `blockingRestore` then checks its branch out in a worktree outside Percolator (`<repo>-held-<branch>`),
+    /// so a restore can't check it out again and is refused `worktreeMissing` (#749).
+    func archive(_ session: Session, blockingRestore repo: URL? = nil) async throws {
         try await withConnection { client, _ in
-            let params = SessionArchiveParams(sessionID: session.id, removeWorktree: removeWorktree, force: true)
+            let params = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true)
             switch try await client.request(.sessionArchive(params)) {
             case .session: return
             case .failure(let error): throw error
             default: throw ClientError.unexpectedResponse
             }
         }
+        guard let repo, case let .worktree(_, branch?, _, _) = session.workspace else { return }
+        // `-B`: the archive may be deleting the (merged) branch in the background; held either way.
+        let held = repo.deletingLastPathComponent().appending(path: "\(repo.lastPathComponent)-held-\(branch)")
+        try git(["worktree", "add", "-B", branch, held.path, "HEAD"], in: repo)
     }
 
     /// Asks the daemon to quit or restart (`daemon.shutdown`, as the menu bar helper does). A quit exits 0 and stays

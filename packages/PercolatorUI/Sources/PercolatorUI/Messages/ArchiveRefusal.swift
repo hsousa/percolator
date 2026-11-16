@@ -1,19 +1,28 @@
 import Foundation
 import PercolatorProtocol
 
-/// The daemon's refusal to archive a session and remove its worktree without `force` (#656): the alert asking whether
-/// to archive anyway, worded for what would be lost. Any other error is not a refusal to ask about (nil).
+/// The daemon's refusal to archive a session without `force` (#656, #749): the alert asking whether to archive anyway,
+/// worded for what would be lost. Any other error is not a refusal to ask about (nil).
 public struct ArchiveRefusal: Equatable, Sendable {
     public enum Reason: Equatable, Sendable {
         /// `workspaceDirty`: the worktree has uncommitted changes.
         case uncommittedChanges
-        /// `branchUnmerged`: the branch Percolator made has commits merged nowhere it looks.
+        /// `branchUnmerged`: the branch Percolator made has commits merged nowhere it looks (only when a client asks for
+        /// a legacy worktree's removal; the apps no longer do).
         case unmergedBranch
     }
 
     public let reason: Reason
     public let title: String
     public let message: String
+
+    /// The forcing button's title.
+    public var confirmLabel: String {
+        switch reason {
+        case .uncommittedChanges: String(localized: "Discard Changes and Archive", bundle: #bundle)
+        case .unmergedBranch: String(localized: "Archive Anyway", bundle: #bundle)
+        }
+    }
 
     public init?(_ error: any Error, session: Session) {
         guard let error = error as? ProtocolError else { return nil }

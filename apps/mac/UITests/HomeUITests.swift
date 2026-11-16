@@ -106,12 +106,12 @@ final class HomeUITests: PercolatorUITestCase {
         XCTAssertFalse(element("home-history-row-\(feature.id.description)").exists)
     }
 
-    /// A session archived with its worktree removed can't be restored: the refusal shows inline, the session stays
-    /// archived (in the history, not the sidebar).
-    func testRestoringASessionWhoseWorktreeIsGoneShowsTheErrorInline() async throws {
+    /// A session whose worktree can't be checked out again (its branch held elsewhere, #749) can't be restored: the
+    /// refusal shows inline, the session stays archived (in the history, not the sidebar).
+    func testRestoringASessionWhoseWorktreeCantComeBackShowsTheErrorInline() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         let feature = seed.sessions[1]
-        try await daemon.archive(feature, removeWorktree: true)
+        try await daemon.archive(feature, blockingRestore: seed.repo)
         launchApp()
         selectHome()
         let restore = element("home-restore-\(feature.id.description)")
@@ -207,8 +207,8 @@ final class HomeUITests: PercolatorUITestCase {
     func testEachRefusedRestoreShowsOnItsOwnRow() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "fix"])
         let feature = seed.sessions[1], fix = seed.sessions[2]
-        try await daemon.archive(feature, removeWorktree: true)
-        try await daemon.archive(fix, removeWorktree: true)
+        try await daemon.archive(feature, blockingRestore: seed.repo)
+        try await daemon.archive(fix, blockingRestore: seed.repo)
         launchApp()
         selectHome()
         for session in [feature, fix] {

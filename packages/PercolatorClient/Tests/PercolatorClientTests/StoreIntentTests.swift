@@ -143,6 +143,22 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #749: the apps never ask the daemon to remove the worktree; `force` passes through.
+    @Test(.timeLimit(.minutes(1)))
+    func archiveSessionNeverAsksForTheWorktreesRemoval() async throws {
+        let session = Fixtures.session("live", in: Fixtures.project())
+        var draft = session
+        draft.status = .archived
+        let archived = draft
+        let (store, link) = await connectedStore(sessions: [session]) { request in
+            if case .sessionArchive = request { return .session(archived) }
+            return .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
+        }
+        #expect(try await store.archiveSession(session.id, force: true) == archived)
+        #expect(link.intents == [.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true))])
+        await store.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func unarchiveSessionSurfacesAMissingWorktree() async throws {
         let archived = Fixtures.session("old", in: Fixtures.project(), status: .archived)

@@ -106,12 +106,8 @@ struct RootView: View {
         }
         // Archive… from the sidebar or the Settings tab. Archiving acts on the host the window shows.
         .confirmationDialog("Archive this session?", item: $scene.confirmingArchive) { session in
-            Button("Archive") { archive(session, removeWorktree: false, force: false) }
-            if case .worktree(_, _, _, true) = session.workspace {
-                Button("Archive and Remove Worktree", role: .destructive) {
-                    archive(session, removeWorktree: true, force: false)
-                }
-            }
+            // One choice (#749): a pooled worktree goes back to the pool, a legacy one is kept (Remove Project deletes it).
+            Button("Archive") { archive(session, force: false) }
         } message: { session in
             Text("\(session.name) stops its agent and terminals.")
         }
@@ -125,7 +121,7 @@ struct RootView: View {
             }
         }
         .modifier(ArchiveRefusalAlert(scene: scene) { pending in
-            archive(pending.session, removeWorktree: pending.removeWorktree, force: true)
+            archive(pending.session, force: true)
         })
         // Another account for a started session (sidebar Account menu, limit banner): acts on the window's host.
         // A fixed title: `confirmingAccountSwitch` is nil before the dismissal finishes; the account is in the message.
@@ -184,9 +180,9 @@ struct RootView: View {
         return ProviderDisplay.name(for: host.store.providerInfo(for: provider))
     }
 
-    private func archive(_ session: Session, removeWorktree: Bool, force: Bool) {
+    private func archive(_ session: Session, force: Bool) {
         let actions = WorkspaceActions(store: host.store, scene: scene)
-        Task { await actions.archive(session, removeWorktree: removeWorktree, force: force) }
+        Task { await actions.archive(session, force: force) }
     }
 
     /// Clears the request first (synchronously, before the request starts): the dialog closes at once and can't be
@@ -617,7 +613,7 @@ private struct ArchiveRefusalAlert: ViewModifier {
         // The title outlives the dismissal (`dirtyArchive` is nil first): `archiveRefusalTitle`.
         let presented = Binding(get: { scene.dirtyArchive != nil }, set: { if !$0 { scene.dirtyArchive = nil } })
         content.alert(Text(scene.archiveRefusalTitle), isPresented: presented, presenting: scene.dirtyArchive) { pending in
-            Button("Archive Anyway", role: .destructive) { archiveAnyway(pending) }
+            Button(pending.refusal.confirmLabel, role: .destructive) { archiveAnyway(pending) }
             Button("Cancel", role: .cancel) {}
         } message: { pending in
             Text(pending.refusal.message)

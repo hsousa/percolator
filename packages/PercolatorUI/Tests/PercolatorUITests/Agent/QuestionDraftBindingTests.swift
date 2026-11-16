@@ -12,7 +12,9 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct QuestionDraftBindingTests {
     nonisolated static let agent = AgentID(host: HostID(rawValue: "t"), local: "a")
     nonisolated static let questions = [
-        UserQuestion(question: "Which db?", header: nil, options: [QuestionOption(label: "SQLite", description: nil)], multiSelect: false),
+        // Header and description in inline Markdown: the hosted card draws every `InlineMarkdownText` (#745).
+        UserQuestion(question: "Which `db`?", header: "**Storage**",
+                     options: [QuestionOption(label: "SQLite", description: "Uses `sqlite3`")], multiSelect: false),
         UserQuestion(question: "Why?", header: nil, options: [QuestionOption(label: "Speed", description: nil)], multiSelect: false),
     ]
     nonisolated static let request = PermissionRequest(

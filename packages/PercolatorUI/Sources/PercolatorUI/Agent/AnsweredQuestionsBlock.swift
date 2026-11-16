@@ -85,18 +85,18 @@ struct AnsweredQuestionsBlock: View {
 
     private func entryView(_ entry: AnsweredQuestions.Entry, index: Int) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            if let header = entry.header { Text(verbatim: header).font(TranscriptType.metadata).foregroundStyle(.secondary) }
+            if let header = entry.header { InlineMarkdownText(header).font(TranscriptType.metadata).foregroundStyle(.secondary) }
             // Selectable text exposes a value, not a label: each element states its label (`children: .ignore`).
-            Text(verbatim: entry.answer.question).font(TranscriptType.prose).foregroundStyle(.secondary)
+            InlineMarkdownText(entry.answer.question).font(TranscriptType.prose).foregroundStyle(.secondary)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: entry.answer.question))
+                .accessibilityLabel(Text(verbatim: InlineMarkdown.plainText(entry.answer.question)))
                 .accessibilityIdentifier("answered-question-\(tool.id)-\(index)")
             HStack(alignment: .firstTextBaseline, spacing: Metrics.answerIconGap) {
                 Image(systemName: "arrow.turn.down.right").foregroundStyle(.tertiary).frame(width: Metrics.answerIconWidth)
-                Text(verbatim: entry.answer.answer).font(TranscriptType.prose.weight(.semibold))
+                InlineMarkdownText(entry.answer.answer).font(TranscriptType.prose.weight(.semibold))
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: entry.answer.answer))
+            .accessibilityLabel(Text(verbatim: InlineMarkdown.plainText(entry.answer.answer)))
             .accessibilityIdentifier("answered-answer-\(tool.id)-\(index)")
             if let notes = entry.answer.notes {
                 Text("Notes: \(notes)", bundle: .module).font(TranscriptType.prose).foregroundStyle(.secondary)

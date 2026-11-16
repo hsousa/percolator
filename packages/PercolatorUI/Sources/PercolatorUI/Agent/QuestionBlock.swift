@@ -93,10 +93,10 @@ struct QuestionBlock: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             // Never truncated (#583): a long question wraps in full and the body scrolls instead.
             if let header = question.header {
-                Text(verbatim: header).font(TranscriptType.metadata).foregroundStyle(.secondary)
+                InlineMarkdownText(header).font(TranscriptType.metadata).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            Text(verbatim: question.question).font(TranscriptType.prose.weight(.semibold))
+            InlineMarkdownText(question.question).font(TranscriptType.prose.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,13 +198,13 @@ struct QuestionBlock: View {
                     .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Spacing.s) {
-                        Text(verbatim: QuestionDraft.displayLabel(option.label)).font(TranscriptType.prose)
+                        InlineMarkdownText(QuestionDraft.displayLabel(option.label)).font(TranscriptType.prose)
                         if QuestionDraft.isRecommended(option.label) {
                             Text("Recommended", bundle: .module).font(TranscriptType.metadata).foregroundStyle(.tint)
                         }
                     }
                     if let detail = option.description, !detail.isEmpty {
-                        Text(verbatim: detail).font(TranscriptType.metadata).foregroundStyle(.secondary)
+                        InlineMarkdownText(detail).font(TranscriptType.metadata).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

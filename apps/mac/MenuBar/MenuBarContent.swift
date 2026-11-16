@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The helper's popover (#210): the status line (daemon version and protocol; reconnecting; mismatch), what is waiting
 /// and what is running (each row opens the session in the app), the build/test queue line (omitted while idle; opens
-/// its list, read-only but for Run next: an extra's window can't host a confirmation), then Open Percolator and the
+/// its list, read-only but for Run next: an extra's window can't host a confirmation; a clicked job opens its window in
+/// the app), then Open Percolator and the
 /// daemon's Restart and Quit (each asks first). While This Mac's daemon isn't connected the rows are hidden (they would
 /// be stale). Everything that appears or goes animates through `Motion.toggle`.
 struct MenuBarContent: View {
@@ -94,7 +95,8 @@ struct MenuBarContent: View {
                         snapshot: model.slots.snapshot,
                         sessionName: { model.store.session($0)?.name },
                         onRunNext: { job in Task { await model.runNext(job) } },
-                        onCancel: nil
+                        onCancel: nil,
+                        onOpen: { job in opener.open(slotJob: job.id) }
                     )
                     .menuInset()
                     .padding(.vertical, Spacing.s)

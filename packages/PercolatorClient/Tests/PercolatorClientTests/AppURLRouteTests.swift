@@ -71,3 +71,31 @@ import Testing
         #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: "percolator-dev") == .addHost(text))
     }
 }
+
+@Suite(.timeLimit(.minutes(1))) struct AppURLRouteSlotJobTests {
+    @Test(arguments: ["xcode:7", "vm:0", "my-pool_2:18446744073709551615"])
+    func aJobURLRoundTrips(_ job: String) {
+        let url = AppURLRoute.slotJobURL(job, scheme: "percolator-dev")
+        #expect(url.absoluteString == "percolator-dev://slot-job?id=\(job)")
+        #expect(AppURLRoute.parse(url, localHost: AppURLRouteTests.here, scheme: "percolator-dev") == .slotJob(job))
+        #expect(AppURLRoute.parse(url, localHost: nil, scheme: "percolator-dev") == .slotJob(job))
+    }
+
+    @Test(arguments: [
+        "percolator-dev://slot-job?id=", "percolator-dev://slot-job?id=xcode", "percolator-dev://slot-job?id=xcode:",
+        "percolator-dev://slot-job?id=:7", "percolator-dev://slot-job?id=xcode:7a", "percolator-dev://slot-job?id=xcode:-7",
+        "percolator-dev://slot-job?id=x/y:7", "percolator-dev://slot-job?id=x%20y:7", "percolator-dev://slot-job?id=xcode:7:8",
+        "percolator-dev://slot-job?id=xcode:99999999999999999999", "percolator-dev://slot-job",
+        "percolator-dev://slot-job?id=xcode:7&id=vm:1", "percolator-dev://slot-job?job=xcode:7", "percolator://slot-job?id=xcode:7",
+        "percolator-dev://slot-job?id=\(String(repeating: "a", count: 300)):1",
+    ])
+    func aMalformedJobLinkIsIgnored(_ text: String) throws {
+        let url = try #require(URL(string: text))
+        #expect(AppURLRoute.parse(url, localHost: AppURLRouteTests.here, scheme: "percolator-dev") == .ignored)
+    }
+
+    @Test func theHostIsCaseInsensitiveLikeSessions() throws {
+        let url = try #require(URL(string: "Percolator-Dev://Slot-Job?id=xcode:7"))
+        #expect(AppURLRoute.parse(url, localHost: nil, scheme: "percolator-dev") == .slotJob("xcode:7"))
+    }
+}

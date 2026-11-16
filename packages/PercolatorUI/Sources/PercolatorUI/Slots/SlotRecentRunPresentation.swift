@@ -1,0 +1,65 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// One row of Settings > Build queue > Recent runs (`slots.timelines`, #707). Pure.
+public struct SlotRecentRunPresentation: Equatable, Sendable, Identifiable {
+    public let id: String
+    /// The label, else the command, else the job id.
+    public let title: String
+    /// `project · worktree folder · pool`.
+    public let detail: String
+    /// Succeeded, Failed · exit N, Ended · no exit recorded, Running, Waiting.
+    public let state: String
+    /// `5m ago` from the end (else start, else enqueue); nil without a date.
+    public let when: String?
+    public let isFailure: Bool
+    public let symbol: String
+
+    /// `build-queue-run-<jobID>`.
+    public var accessibilityID: String { "build-queue-run-\(id)" }
+    public var accessibilityLabel: String { [title, detail, state, when].compactMap(\.self).joined(separator: ", ") }
+
+    public init(run: SlotTimelineSummary, now: Date) {
+        id = run.jobID
+        title = [run.label, run.command].first { !$0.isEmpty } ?? run.jobID
+        let folder = (run.worktree as NSString).lastPathComponent
+        detail = [run.project, folder, SlotPoolPresentation.displayName(forPool: run.pool)].filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        switch (run.ended, run.exit) {
+        case (true, 0?):
+            state = String(localized: "Succeeded", bundle: #bundle)
+            isFailure = false
+            symbol = "checkmark.circle"
+        case (true, let code?):
+            state = String(localized: "Failed · exit \(code)", bundle: #bundle)
+            isFailure = true
+            symbol = "xmark.circle"
+        case (true, nil):
+            state = String(localized: "Ended · no exit recorded", bundle: #bundle)
+            isFailure = true
+            symbol = "questionmark.circle"
+        case (false, _):
+            isFailure = false
+            if run.startedAt == nil {
+                state = String(localized: "Waiting", bundle: #bundle)
+                symbol = "hourglass"
+            } else {
+                state = String(localized: "Running", bundle: #bundle)
+                symbol = "hammer"
+            }
+        }
+        let stamp = run.ended ? (run.endedAt ?? run.startedAt ?? run.enqueuedAt) : (run.startedAt ?? run.enqueuedAt)
+        when = stamp.map { String(localized: "\(SlotStatus.age(now.timeIntervalSince($0))) ago", bundle: #bundle) }
+    }
+}
+
+/// Whether the output tail is scrolled to its end (it then follows new lines; scrolled up it stays put). Pure.
+public enum SlotOutputFollow {
+    /// Points from the end still counted as the end.
+    public static let tolerance: CGFloat = 16
+
+    public static func isAtBottom(offsetY: CGFloat, visibleHeight: CGFloat, contentHeight: CGFloat) -> Bool {
+        offsetY + visibleHeight >= contentHeight - tolerance
+    }
+}

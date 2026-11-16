@@ -83,6 +83,12 @@ final class AppModel {
     /// Opens a main window when none is left. Captured at launch by `SessionCommands` (the menu bar exists with no
     /// window) and again by each `RootView`. Not observed: a commands body sets it.
     @ObservationIgnored var openMainWindow: (@MainActor () -> Void)?
+    /// Opens a job window (`openWindow(value:)`, set at launch by `SessionCommands`: `setSlotJobOpener`).
+    @ObservationIgnored private var openSlotJobWindow: (@MainActor (SlotJobWindowID) -> Void)?
+    /// A job link that came before the opener (`openSlotJob`).
+    @ObservationIgnored private var pendingSlotJob: SlotJobWindowID?
+    /// Opens `pendingSlotJob` after `setSlotJobOpener` returned (tests await it).
+    @ObservationIgnored private(set) var pendingSlotJobOpen: Task<Void, Never>?
     /// Activates the app (tests replace it).
     @ObservationIgnored var activateApp: @MainActor () -> Void = { NSApp.activate() }
     /// Window -> the host and session it shows while it is the active window.
@@ -426,10 +432,38 @@ final class AppModel {
         case .session(let id):
             requestSelection(host: .local, session: id)
             bringAppForward()
+        case .slotJob(let job):
+            openSlotJob(SlotJobWindowID(host: .local, jobID: job))
         case .addHost(let text):
             routes.offerInvitation(text)
         case .ignored:
             break
+        }
+    }
+
+    /// Opens (or focuses: `WindowGroup(for:)`) a job's window (#707) and activates the app. Every opener goes through
+    /// here (footer queue rows, Recent runs, the helper's `slot-job` link). Before a scene set the opener
+    /// (`setSlotJobOpener`) the newest one waits for it.
+    func openSlotJob(_ id: SlotJobWindowID) {
+        guard let openSlotJobWindow else {
+            pendingSlotJob = id
+            return
+        }
+        openSlotJobWindow(id)
+        activateApp()
+    }
+
+    /// The scene's `openWindow(value:)`; a job waiting for it opens on the next main-actor turn, never inside the caller
+    /// (a Commands body: no window opens during a view update).
+    func setSlotJobOpener(_ open: @escaping @MainActor (SlotJobWindowID) -> Void) {
+        openSlotJobWindow = open
+        guard pendingSlotJob != nil, pendingSlotJobOpen == nil else { return }
+        pendingSlotJobOpen = Task { [weak self] in
+            guard let self else { return }
+            pendingSlotJobOpen = nil
+            guard let pending = pendingSlotJob else { return }
+            pendingSlotJob = nil
+            openSlotJob(pending)
         }
     }
 

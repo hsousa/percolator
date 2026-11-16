@@ -10,15 +10,18 @@ public struct BuildQueueCard: View {
     private let sessionName: (SessionID) -> String?
     private let onRunNext: (SlotJob) -> Void
     private let onCancel: (SlotJob) -> Void
+    private let onOpen: ((SlotJob) -> Void)?
     private let onOpenSettings: (() -> Void)?
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// `onOpenSettings` adds a "Slot settings…" link under the expanded list; `sessionName` titles the rows.
+    /// `onOpenSettings` adds a "Slot settings…" link under the expanded list; `sessionName` titles the rows; `onOpen`
+    /// opens a clicked job's window.
     public init(
         snapshot: SlotSnapshot, sessionName: @escaping (SessionID) -> String?, onRunNext: @escaping (SlotJob) -> Void, onCancel: @escaping (SlotJob) -> Void,
-        onOpenSettings: (() -> Void)? = nil
+        onOpen: ((SlotJob) -> Void)? = nil, onOpenSettings: (() -> Void)? = nil
     ) {
+        self.onOpen = onOpen
         self.snapshot = snapshot
         self.sessionName = sessionName
         self.onRunNext = onRunNext
@@ -60,7 +63,7 @@ public struct BuildQueueCard: View {
                 .accessibilityIdentifier("footer-queue")
                 if expanded {
                     SlotQueueList(
-                        snapshot: snapshot, sessionName: sessionName, onRunNext: onRunNext, onCancel: onCancel, summarizesWaiting: true)
+                        snapshot: snapshot, sessionName: sessionName, onRunNext: onRunNext, onCancel: onCancel, onOpen: onOpen, summarizesWaiting: true)
                         .transition(.opacity)
                     if let onOpenSettings {
                         Button(action: onOpenSettings) {

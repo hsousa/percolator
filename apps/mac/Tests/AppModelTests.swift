@@ -553,6 +553,46 @@ import Testing
         #expect(model.takePendingSelection() == nil)
     }
 
+    /// #707: the menu bar helper's queue rows open This Mac's job window, focusing one already open (`WindowGroup(for:)`).
+    @Test func aJobLinkOpensThisMacsJobWindowAndActivates() throws {
+        let model = AppModel()
+        var opened: [SlotJobWindowID] = []
+        var activated = 0
+        model.activateApp = { activated += 1 }
+        model.setSlotJobOpener { opened.append($0) }
+        model.openURL(AppURLRoute.slotJobURL("xcode:7", scheme: AppURLRoute.scheme))
+        #expect(opened == [SlotJobWindowID(host: .local, jobID: "xcode:7")])
+        #expect(activated == 1)
+        #expect(model.takePendingSelection() == nil)
+        #expect(model.pendingInvitation == nil)
+    }
+
+    /// A link that launched the app arrives before any scene gave the model its opener: it waits for it, once, and
+    /// opens after the setter returns (the setter runs inside a Commands body: no window opens during a view update).
+    @Test func aJobLinkBeforeTheOpenerWaitsForIt() async {
+        let model = AppModel()
+        model.activateApp = {}
+        model.openURL(AppURLRoute.slotJobURL("xcode:7", scheme: AppURLRoute.scheme))
+        model.openURL(AppURLRoute.slotJobURL("vm:2", scheme: AppURLRoute.scheme))
+        var opened: [SlotJobWindowID] = []
+        model.setSlotJobOpener { opened.append($0) }
+        #expect(opened.isEmpty, "opened inside the setter")
+        model.setSlotJobOpener { opened.append($0) }
+        #expect(await HostScopeFixtures.eventually { !opened.isEmpty })
+        #expect(opened == [SlotJobWindowID(host: .local, jobID: "vm:2")], "the newest link wins")
+        #expect(await HostScopeFixtures.eventually { model.pendingSlotJobOpen == nil })
+        #expect(opened.count == 1, "a pending job opens once")
+    }
+
+    @Test func aMalformedJobLinkOpensNothing() throws {
+        let model = AppModel()
+        var opened = 0
+        model.setSlotJobOpener { _ in opened += 1 }
+        model.openURL(try #require(URL(string: "\(AppURLRoute.scheme)://slot-job?id=../../etc")))
+        #expect(opened == 0)
+        #expect(model.pendingInvitation == nil)
+    }
+
     /// Before any window starts the model: a notification click that launched the app needs the delegate already set.
     @Test func theNotificationDelegateIsInstalledAtLaunchOutsideTests() {
         let service = DaemonLauncherTests.FakeService(.enabled)

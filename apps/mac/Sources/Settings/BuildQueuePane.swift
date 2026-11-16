@@ -4,17 +4,23 @@ import PercolatorUI
 import SwiftUI
 
 /// Settings > Build queue for the picked host: whether the daemon's `xcodebuild`/`swift` queue shims are on, whether the
-/// user-level shims are installed, and each pool's budget. Writes go through `host.setSetting` (`setHostSetting`); the
+/// user-level shims are installed, each pool's budget and the recent runs (`build-queue-run-<job>`, each opening its
+/// job window; `build-queue-recent-empty|failure|refresh`). Writes go through `host.setSetting` (`setHostSetting`); the
 /// new value arrives by the `host.settings` event / slots snapshot, so the controls always show what the host holds.
 struct BuildQueuePane: View {
     let host: HostScope
     @Environment(\.hostPaneReadOnly) private var readOnly
+    @Environment(AppModel.self) private var app
     @State private var editor: HostSettingEditor
+    /// `slots.timelines` (#707): loaded on appear, again when the queue goes live, whenever its jobs change (one may
+    /// have finished) and on Refresh.
+    @State private var recent: SlotRecentRuns
 
     init(host: HostScope) {
         self.host = host
         let store = host.store
         _editor = State(initialValue: HostSettingEditor { key, value in try await store.setHostSetting(key, value) })
+        _recent = State(initialValue: SlotRecentRuns(store: store))
     }
 
     var body: some View {
@@ -24,6 +30,68 @@ struct BuildQueuePane: View {
         ) {
             form(model, editable: !readOnly)
         }
+        // Again once the host's queue is live (a load before or during a disconnect failed).
+        .task(id: host.slots.isLive) { await recent.load() }
+        .onChange(of: host.slots.snapshot.jobs.map(\.id)) { Task { await recent.load() } }
+    }
+
+    /// Retained runs, newest first; each opens its job window.
+    private var recentRuns: some View {
+        Section {
+            if let failure = recent.failure {
+                Text(verbatim: failure).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("build-queue-recent-failure")
+            }
+            if recent.runs.isEmpty, recent.failure == nil {
+                Text(recent.isLoading ? "Loading…" : "No runs yet").foregroundStyle(.secondary)
+                    .accessibilityIdentifier("build-queue-recent-empty")
+            }
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                ForEach(recent.runs) { run in
+                    recentRow(SlotRecentRunPresentation(run: run, now: context.date))
+                        .id(run.jobID)
+                }
+            }
+        } header: {
+            HStack {
+                Text("Recent runs")
+                Spacer()
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await recent.load() } }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .disabled(recent.isLoading)
+                    .help("Reload the retained runs")
+                    .accessibilityIdentifier("build-queue-recent-refresh")
+            }
+        }
+    }
+
+    private func recentRow(_ row: SlotRecentRunPresentation) -> some View {
+        Button {
+            app.openSlotJob(SlotJobWindowID(host: host.ref, jobID: row.id))
+        } label: {
+            HStack(spacing: Spacing.m) {
+                Image(systemName: row.symbol).foregroundStyle(row.isFailure ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: row.title).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: row.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: Spacing.s)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(verbatim: row.state).font(.caption)
+                    if let when = row.when { Text(verbatim: when).font(.caption).foregroundStyle(.secondary) }
+                }
+                .monospacedDigit()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show this run's output and progress")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(row.accessibilityID)
     }
 
     private func form(_ model: BuildQueuePaneModel, editable: Bool) -> some View {
@@ -61,6 +129,7 @@ struct BuildQueuePane: View {
                     }
                 }
             }
+            recentRuns
         }
         .formStyle(.grouped)
     }

@@ -54,6 +54,10 @@ public final class HostScope {
     /// The host's machine-wide build/test queue (#192), followed from `start()` while the host is connected (it
     /// resubscribes after a reconnect on its own).
     public let slots: SlotQueue
+    /// One followed timeline per xcslot job while a job window shows it (#707), none kept warm: each holds a daemon
+    /// follow (16 per connection). Leases are released by the windows, which let go when the scope is replaced or
+    /// removed (`SlotJobWindow`); `stop()` has nothing more to close.
+    public let slotTimelines: SlotTimelineRegistry
     /// Stored attachments' bytes (composer and transcript thumbnails, Quick Look), asked of this host's daemon (#130).
     public let attachmentPreviews: AttachmentPreviews
     /// Inline transcript images' decoded thumbnails (#477), per (session, row, path); memory only, nothing to close.
@@ -124,6 +128,7 @@ public final class HostScope {
             fetch: { [store] id, pixels in try await store.projectIconImage(id, pixels: pixels) },
             preview: { [store] id, path, pixels in try await store.projectIconImage(id, path: path, pixels: pixels) })
         slots = SlotQueue(source: { store.client })
+        slotTimelines = SlotTimelineRegistry(store: store)
         let previews = AttachmentPreviews(store: store)
         attachmentPreviews = previews
         // With the previews: an upload becoming ready clears a cached `.missing` for it.

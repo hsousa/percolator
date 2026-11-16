@@ -14,17 +14,20 @@ public struct SlotQueueList: View {
     private let snapshot: SlotSnapshot
     private let onRunNext: ((SlotJob) -> Void)?
     private let onCancel: ((SlotJob) -> Void)?
+    private let onOpen: ((SlotJob) -> Void)?
     private let sessionName: (SessionID) -> String?
     private let summarizesWaiting: Bool
     @State private var showsWaiting = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// `sessionName` titles each row by its session (nil: unknown, the row falls back to the folder name).
+    /// `sessionName` titles each row by its session (nil: unknown, the row falls back to the folder name). `onOpen`:
+    /// clicking a row (outside its buttons) or its Show Details action opens the job's window (#707).
     public init(
         snapshot: SlotSnapshot, sessionName: @escaping (SessionID) -> String?, onRunNext: ((SlotJob) -> Void)?,
-        onCancel: ((SlotJob) -> Void)?, summarizesWaiting: Bool = false
+        onCancel: ((SlotJob) -> Void)?, onOpen: ((SlotJob) -> Void)? = nil, summarizesWaiting: Bool = false
     ) {
         self.snapshot = snapshot
+        self.onOpen = onOpen
         self.sessionName = sessionName
         self.onRunNext = onRunNext
         self.onCancel = onCancel
@@ -64,7 +67,7 @@ public struct SlotQueueList: View {
     private func row(_ job: SlotJob, now: Date) -> some View {
         SlotQueueRow(
             job: job, presentation: SlotJobPresentation(job: job, sessionName: job.sessionID.flatMap(sessionName), now: now),
-            onRunNext: onRunNext, onCancel: onCancel)
+            onRunNext: onRunNext, onCancel: onCancel, onOpen: onOpen)
     }
 
     /// The folded waiting jobs: one row (`n waiting · next: <session>`) opening a popover with every waiting job.
@@ -156,6 +159,7 @@ private struct SlotQueueRow: View {
     let presentation: SlotJobPresentation
     let onRunNext: ((SlotJob) -> Void)?
     let onCancel: ((SlotJob) -> Void)?
+    let onOpen: ((SlotJob) -> Void)?
     @State private var hovering = false
     @FocusState private var focus: Action?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -190,12 +194,18 @@ private struct SlotQueueRow: View {
             if showsRunNext { runNextButton }
         }
         .contentShape(Rectangle())
+        // The row's own buttons take their clicks first; anywhere else opens the job's window.
+        .onTapGesture { if let onOpen { act { onOpen(job) } } }
+        .help(onOpen == nil ? Text(verbatim: "") : Text("Show this job's output and progress", bundle: #bundle))
         .onHover { hovering = $0 }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: revealed)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: presentation.accessibilityLabel))
         .accessibilityIdentifier("slots-row-\(presentation.id)")
         .accessibilityActions {
+            if let onOpen {
+                Button(String(localized: "Show Details", bundle: #bundle)) { onOpen(job) }
+            }
             if showsRunNext, presentation.canRunNext {
                 Button(String(localized: "Run Next", bundle: #bundle)) { onRunNext?(job) }
             }

@@ -25,6 +25,7 @@ struct SessionCommands: Commands {
     /// repeat from a body (the opener isn't observed, `whenLaunched` runs its first work only, outside the body).
     private func prepareLaunch() {
         app.openMainWindow = { [openWindow] in openWindow(id: "main") }
+        app.setSlotJobOpener { [openWindow] in openWindow(value: $0) }
         delegate.whenLaunched { [app, delegate] in app.launch(delegate: delegate) }
     }
 

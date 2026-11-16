@@ -57,6 +57,20 @@ import Testing
         scope.browserTabs.release(key)
     }
 
+    /// #707: one `SlotTimeline` per job while a window shows it (a connection holds one follow per job), none kept warm.
+    @Test func slotTimelinesAreSharedPerJobAndNotKeptWarm() {
+        let scope = Self.scope(F.hosts())
+        let first = scope.slotTimelines.acquire("xcode:7")
+        #expect(first.jobID == "xcode:7")
+        #expect(scope.slotTimelines.acquire("xcode:7") === first)
+        #expect(scope.slotTimelines.acquire("xcode:8") !== first)
+        scope.slotTimelines.release("xcode:8")
+        scope.slotTimelines.release("xcode:7")
+        #expect(scope.slotTimelines.existing("xcode:7") === first)
+        scope.slotTimelines.release("xcode:7")
+        #expect(scope.slotTimelines.existing("xcode:7") == nil, "no warm capacity")
+    }
+
     @Test func browserMediaSessionsAreSharedPerTabWithTheirDecoderAndBudget() {
         let scope = Self.scope(F.hosts())
         let key = Self.tabKey()

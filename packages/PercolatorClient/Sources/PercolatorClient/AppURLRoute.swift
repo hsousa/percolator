@@ -2,11 +2,14 @@ import Foundation
 import PercolatorProtocol
 
 /// What a URL opened with the app asks for (#110): a session of this device's local host
-/// (`<scheme>://session?id=<host:local>`, the Mac menu bar helper's rows), or anything else, which goes to Add Host (it
+/// (`<scheme>://session?id=<host:local>`, the Mac menu bar helper's rows), a job window of its build queue
+/// (`<scheme>://slot-job?id=<pool>:<seq>`, #707), or anything else, which goes to Add Host (it
 /// shows a pairing link, or why the link can't be used). Pure. `scheme` is the app's own (`PairingLink.debugScheme` or
 /// `.releaseScheme`, chosen by the app's configuration).
 public enum AppURLRoute: Equatable, Sendable {
     case session(SessionID)
+    /// This Mac's xcslot job `<pool>:<seq>` (`<scheme>://slot-job?id=<pool>:<seq>`, the helper's queue rows, #707).
+    case slotJob(String)
     case addHost(String)
     case ignored
 
@@ -22,16 +25,40 @@ public enum AppURLRoute: Equatable, Sendable {
         return components.url!
     }
 
+    public static func slotJobURL(_ jobID: String, scheme: String) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "slot-job"
+        components.queryItems = [URLQueryItem(name: "id", value: jobID)]
+        // Every part is set and plain: a URL always results.
+        return components.url!
+    }
+
     /// `localHost` is the local daemon's host id once known; another host's session is ignored. Before the daemon
     /// answered (nil) the id is taken as given (`PendingRoutes.takeSelection` resolves it against known hosts).
     public static func parse(_ url: URL, localHost: HostID?, scheme: String) -> AppURLRoute {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.host?.lowercased() == "session" else { return .addHost(url.absoluteString) }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .addHost(url.absoluteString) }
+        if components.host?.lowercased() == "slot-job" {
+            guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
+                  items[0].name == "id", let value = items[0].value, isJobID(value) else { return .ignored }
+            return .slotJob(value)
+        }
+        guard components.host?.lowercased() == "session" else { return .addHost(url.absoluteString) }
         guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
               items[0].name == "id", let value = items[0].value, isPlainID(value),
               let id = SessionID(string: value) else { return .ignored }
         if let localHost, id.host != localHost { return .ignored }
         return .session(id)
+    }
+
+    /// `<pool>:<seq>`: a bounded ASCII pool name (letters, digits, `-`, `_`) and a UInt64 seq.
+    public static func isJobID(_ value: String) -> Bool {
+        guard value.count <= maxIDLength else { return false }
+        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty,
+              parts[0].unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_") }),
+              parts[1].unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }), UInt64(parts[1]) != nil else { return false }
+        return true
     }
 
     /// Bounded, with no whitespace, control or format (bidi) characters: an id the daemon could have minted.

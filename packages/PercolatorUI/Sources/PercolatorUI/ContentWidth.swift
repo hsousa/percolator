@@ -30,6 +30,8 @@ public enum ContentWidth {
     public static let simulatorPicker: CGFloat = 300
     /// The footer build queue's waiting-jobs popover (`SlotQueueList`).
     public static let slotWaitingPopover: CGFloat = 300
+    /// A job window's events column (`SlotJobDetailView`).
+    public static let slotJobEvents: CGFloat = 240
 }
 
 extension View {

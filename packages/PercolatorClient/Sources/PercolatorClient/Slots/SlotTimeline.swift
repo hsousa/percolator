@@ -43,6 +43,9 @@ public final class SlotTimeline {
     public private(set) var lines: [String] = []
     /// Output lines are missing before or between `lines` (rotated away, cut to fit a frame, or past `maxLines`).
     public private(set) var linesSkipped = false
+    /// The number of `lines[0]` since the last snapshot (lines dropped past `maxLines` count): `firstLineNumber + index`
+    /// is a line's stable identity in a list (#707).
+    public private(set) var firstLineNumber = 0
     public private(set) var exit: Int32?
 
     @ObservationIgnored private let provider: @MainActor () -> (any SlotTimelineSource)?
@@ -142,6 +145,7 @@ public final class SlotTimeline {
         events = Array(snapshot.events.suffix(Self.maxEvents))
         samples = Array(snapshot.samples.suffix(Self.maxSamples))
         lines = Array(snapshot.lines.suffix(Self.maxLines))
+        firstLineNumber = 0
         linesSkipped = snapshot.trimmed == true || snapshot.lines.count > Self.maxLines
         exit = snapshot.exit
         phase = snapshot.ended ? .ended : .live
@@ -152,7 +156,11 @@ public final class SlotTimeline {
         if !delta.samples.isEmpty { samples = Self.appending(delta.samples, to: samples, cap: Self.maxSamples) }
         if delta.skipped == true { linesSkipped = true }
         if !delta.lines.isEmpty {
-            if lines.count + delta.lines.count > Self.maxLines { linesSkipped = true }
+            let total = lines.count + delta.lines.count
+            if total > Self.maxLines {
+                linesSkipped = true
+                firstLineNumber += total - Self.maxLines
+            }
             lines = Self.appending(delta.lines, to: lines, cap: Self.maxLines)
         }
         if delta.ended == true {

@@ -159,6 +159,26 @@ final class FakeSlotTimelineSource: SlotTimelineSource, @unchecked Sendable {
         #expect(timeline.lines.count == SlotTimeline.maxLines)
         #expect(timeline.lines.first == "1")
         #expect(timeline.linesSkipped)
+        #expect(timeline.firstLineNumber == 1, "a line keeps its number when older ones drop (#707)")
+        await timeline.stop()
+    }
+
+    /// #707: `firstLineNumber + index` names a line stably while deltas append and the cap drops; a new snapshot
+    /// replaces the content and numbers from 0 again.
+    @Test func lineNumbersStayWithTheirLinesUntilASnapshotReplacesThem() async throws {
+        let first = Self.snapshot(lines: (0..<(SlotTimeline.maxLines - 1)).map(String.init))
+        let source = FakeSlotTimelineSource([.snapshot(first), .snapshot(Self.snapshot(lines: ["new"]))])
+        let timeline = model(source) { _ in }
+        timeline.start()
+        #expect(await waitUntil { timeline.phase == .live })
+        #expect(timeline.firstLineNumber == 0)
+        source.push(SlotTimelineDelta(jobID: "xcode:1", followID: 1, lines: ["a", "b", "c"]))
+        #expect(await waitUntil { timeline.lines.last == "c" })
+        #expect(timeline.firstLineNumber == 2)
+        #expect(timeline.lines.first == "2")
+        source.drop()
+        #expect(await waitUntil { timeline.lines == ["new"] })
+        #expect(timeline.firstLineNumber == 0)
         await timeline.stop()
     }
 

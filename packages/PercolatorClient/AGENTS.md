@@ -72,7 +72,7 @@
 - Image sizes (#271): `start(_:imageSize:)` measures an image at every preset on first run (`images`, off main), sends the preset's bytes; `resize(token,to:)` re-runs from the source (false once forgotten). `runs[token]` generation: a replaced/cancelled run writes nothing but still `leaveIfIdle()` (else the topic leaks). Default = `ImageSizePolicy.effective` (project `attachments.imageSize` over the client's). `Item.imageSize`/`sourceID` persist with the draft; `beginResize`/`endResize` (stale answer ignored, nil restores). `DaemonStore.deriveAttachment` holds the session topic per call.
 
 ## App routing (ADR 0002)
-- `PendingRoutes`: app-wide one-shot selection (`HostSession`) + invitation link (bearer token: dropped after `invitationLifetime`, never persisted, never connects). `AppURLRoute` takes the app's scheme (never a package `#if DEBUG`). `SessionLease` releases to the registry it came from (survives a host scope swap).
+- `PendingRoutes`: app-wide one-shot selection (`HostSession`) + invitation link (bearer token: dropped after `invitationLifetime`, never persisted, never connects). `AppURLRoute` takes the app's scheme (never a package `#if DEBUG`); `slot-job?id=<pool>:<seq>` (#707): This Mac only, `isJobID`. `SessionLease` releases to the registry it came from (survives a host scope swap).
 
 ## Slots
 - `SlotQueue.status(for:)` reads an `ObservedCells` cell per session (#633): a push wakes only sessions whose status changed. Never derive a row's status from `snapshot` in a row body.

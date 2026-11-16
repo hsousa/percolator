@@ -1,0 +1,1 @@
+NEW mac: Click a build queue job (sidebar card, menu bar) to open its window: live output, test progress, CPU and memory, events, and the exit with any hang report. Settings > Build queue lists recent runs. (#707)

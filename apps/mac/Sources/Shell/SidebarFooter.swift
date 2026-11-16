@@ -53,11 +53,15 @@ struct SidebarFooter: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         FooterProvidersCard(store: host.store)
-                        FooterBuildQueue(slots: host.slots, store: host.store, scene: scene, topSpacing: rows.isEmpty ? 0 : Spacing.s) {
-                            app.settingsHost = host.ref
-                            app.settingsTab = .buildQueue
-                            openSettings()
-                        }
+                        FooterBuildQueue(
+                            slots: host.slots, store: host.store, scene: scene, topSpacing: rows.isEmpty ? 0 : Spacing.s,
+                            onOpen: { [app, ref = host.ref] job in app.openSlotJob(SlotJobWindowID(host: ref, jobID: job.id)) },
+                            onOpenSettings: {
+                                app.settingsHost = host.ref
+                                app.settingsTab = .buildQueue
+                                openSettings()
+                            }
+                        )
                             .id(SidebarFooterModel.queueIdentity(host.slots))
                     }
                     .padding(.horizontal, Spacing.m)

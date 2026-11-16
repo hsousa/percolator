@@ -3,8 +3,8 @@ import os
 import PercolatorClient
 import PercolatorProtocol
 
-/// Opens the app this helper is embedded in (never another copy), or one of its sessions through
-/// `<scheme>://session?id=…` (`AppModel.openURL` routes it). Does nothing for a helper run outside an app bundle.
+/// Opens the app this helper is embedded in (never another copy), one of its sessions through
+/// `<scheme>://session?id=…` or a job window through `<scheme>://slot-job?id=…` (`AppModel.openURL` routes both). Does nothing for a helper run outside an app bundle.
 @MainActor
 struct AppOpener {
     private static let logger = Logger(subsystem: "dev.percolator.menubar", category: "open")
@@ -23,13 +23,21 @@ struct AppOpener {
     }
 
     func open(session: SessionID) {
+        open(AppURLRoute.sessionURL(session))
+    }
+
+    /// This Mac's job window (`<scheme>://slot-job?id=<pool:seq>`, #707).
+    func open(slotJob: String) {
+        open(AppURLRoute.slotJobURL(slotJob, scheme: AppURLRoute.scheme))
+    }
+
+    private func open(_ url: URL) {
         guard let appURL else { return }
-        let url = AppURLRoute.sessionURL(session)
         Task {
             do {
                 _ = try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
             } catch {
-                Self.logger.error("Couldn't open a session in the app: \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("Couldn't open a link in the app: \(error.localizedDescription, privacy: .public)")
             }
         }
     }

@@ -44,6 +44,15 @@ struct PercolatorApp: App {
             SessionCommands(app: model, delegate: appDelegate)
         }
 
+        // One per job and host: opening one already open focuses it (#707). Not restored: retained runs are pruned.
+        WindowGroup(id: "slot-job", for: SlotJobWindowID.self) { $id in
+            if let id { SlotJobWindow(id: id).environment(model) }
+        }
+        .defaultSize(width: 760, height: 560)
+        .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
+        .commandsRemoved()
+
         Settings {
             SettingsView()
                 .environment(model)

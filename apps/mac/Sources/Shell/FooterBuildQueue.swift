@@ -55,11 +55,17 @@ struct FooterBuildQueue: View {
     private let topSpacing: CGFloat
     /// Opens Settings > Build queue (the card's "Slot settings…" link).
     private let onOpenSettings: (() -> Void)?
+    /// Opens a clicked job's window (#707).
+    private let onOpen: ((SlotJob) -> Void)?
     /// Names each job's session (the row title).
     private let store: DaemonStore
 
-    init(slots: SlotQueue, store: DaemonStore, scene: SceneModel, topSpacing: CGFloat = 0, onOpenSettings: (() -> Void)? = nil) {
+    init(
+        slots: SlotQueue, store: DaemonStore, scene: SceneModel, topSpacing: CGFloat = 0, onOpen: ((SlotJob) -> Void)? = nil,
+        onOpenSettings: (() -> Void)? = nil
+    ) {
         self.topSpacing = topSpacing
+        self.onOpen = onOpen
         self.onOpenSettings = onOpenSettings
         self.store = store
         _model = State(initialValue: FooterQueueModel(slots: slots, scene: scene))
@@ -73,6 +79,7 @@ struct FooterBuildQueue: View {
                 sessionName: { [store] in store.session($0)?.name },
                 onRunNext: { job in Task { await model.runNext(job) } },
                 onCancel: { job in Task { await model.requestCancel(job) } },
+                onOpen: onOpen,
                 onOpenSettings: onOpenSettings
             )
             .padding(.top, SidebarFooterModel.showsQueue(model.slots.snapshot) ? topSpacing : 0)

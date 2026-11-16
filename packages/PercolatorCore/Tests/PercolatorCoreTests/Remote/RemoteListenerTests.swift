@@ -14,6 +14,20 @@ import Testing
         #expect(await portIsFree(port))
     }
 
+    /// `NWListener.cancel()` releases the port only on `.cancelled`: a probe that returned before that still held it
+    /// when the caller bound it next (a re-enable failed under whole-package load, #725).
+    @Test func probingAPortLeavesItBindableAtOnce() async throws {
+        for _ in 0 ..< 20 {
+            let port = try await freePort()
+            #expect(await portIsFree(port))
+            let next = WebSocketListener(host: "127.0.0.1", port: port)
+            let bound = try? await next.start()
+            next.stop()
+            for await _ in next.stopped {}
+            try #require(bound == port)
+        }
+    }
+
     /// A freed ephemeral port may already be another test's `bind(0)` or outgoing connect, so "is it free" can't show
     /// that a listener released it (#622): the probe refuses one, whatever the answer would be.
     @Test func probingAnEphemeralPortIsAnIssue() async {

@@ -417,14 +417,17 @@ func dialRemote(port: UInt16, key: Curve25519.KeyAgreement.PrivateKey = .init())
 
 /// Whether a plain listener can bind `port` on loopback now (the port is free). Only for a `freePort()` port: a freed
 /// ephemeral one (a `bind(0)`) may already be a parallel test's `bind(0)` or outgoing connect, so probing it is an issue
-/// (#622). Bind the listener under test on `freePort()`, or map its addresses with `MadeListeners(ports:)`.
+/// (#622). Bind the listener under test on `freePort()`, or map its addresses with `MadeListeners(ports:)`. Returns only
+/// once the probe released the port (`NWListener` frees it on `.cancelled`, after `stop()`), so the caller can bind it (#725).
 func portIsFree(_ port: UInt16) async -> Bool {
     if port >= 49152 {
         Issue.record("probing ephemeral port \(port): bind the listener under test on freePort() (#622)")
     }
     let probe = WebSocketListener(host: "127.0.0.1", port: port)
-    defer { probe.stop() }
-    return (try? await probe.start()) != nil
+    guard (try? await probe.start()) != nil else { probe.stop(); return false }
+    probe.stop()
+    for await _ in probe.stopped {}
+    return true
 }
 
 /// A loopback port that is free now (bound by a probe, then released), below the ephemeral range (49152+): the OS hands a

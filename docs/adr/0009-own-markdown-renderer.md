@@ -1,6 +1,6 @@
 # 0009. Render agent Markdown ourselves on SwiftUI Text
 
-- Status: Accepted; lists and quotes in one Text superseded by 0010
+- Status: Accepted; lists and quotes in one Text superseded by 0010; rendering superseded by 0014 once #729 lands (current code until then)
 - Issue: #376
 
 ## Context

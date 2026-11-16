@@ -1,6 +1,6 @@
 # 0010. Lists and quotes are rows, each its own Text
 
-- Status: Accepted
+- Status: Accepted; superseded by 0014 once #729 lands (current code until then)
 - Issue: #555
 
 ## Context

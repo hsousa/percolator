@@ -17,3 +17,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0011](0011-checked-in-xcode-json-projects.md) Checked-in Xcode JSON projects replace XcodeGen (#574)
 - [0012](0012-agents-create-and-message-sessions.md) Agents create, message and manage sessions (#697)
 - [0013](0013-xcslot-per-job-timeline.md) xcslot per-job timeline: store files written by xcslot, streamed by the daemon (#609)
+- [0014](0014-custom-drawn-transcript-rows.md) Transcript rows are CoreText layouts built off main, drawn by thin cells (#729)

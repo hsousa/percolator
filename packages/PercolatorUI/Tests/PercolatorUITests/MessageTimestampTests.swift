@@ -211,12 +211,19 @@ import Testing
         #expect(Self.label(date, now: now, zone: utc) == "Jan 1, 2026 at 2:00 AM")
     }
 
+    /// A cache of its own, deaf to the default centre: the system and the settings-change test post there (#726).
+    static func isolatedCache(limit: Int = 16) -> (DateFormatterCache, NotificationCenter) {
+        let center = NotificationCenter()
+        return (DateFormatterCache(limit: limit, center: center), center)
+    }
+
     /// #639: the toolbar label re-renders on every row pass and every 30 s; a `DateFormatter` is built once per locale,
-    /// zone and style, not per call.
+    /// zone and style, not per call. A fixed clock, so the count can't depend on when it runs (#726).
     @Test func formattersAreBuiltOncePerLocaleZoneAndStyle() {
-        let cache = DateFormatterCache()
+        let (cache, _) = Self.isolatedCache()
+        let clock = { Self.now }
         func label(_ date: Date, locale: Locale = Self.locale, zone: TimeZone = Self.zone) -> String {
-            MessageTimestamp.label(date, now: Self.now, locale: locale, timeZone: zone, clock: Date.init, formatters: cache)
+            MessageTimestamp.label(date, now: Self.now, locale: locale, timeZone: zone, clock: clock, formatters: cache)
                 .replacing("\u{202F}", with: " ")
         }
         #expect(label(Self.date(2026, 10, 27, 14, 5)) == "Oct 27, 2026 at 2:05 PM")
@@ -228,16 +235,36 @@ import Testing
         _ = label(Self.date(2026, 10, 27, 14, 5), zone: TimeZone(identifier: "America/New_York")!)
         #expect(cache.created == 3)
         // Yesterday's relative formatter is its own, and reused across the retry loop and calls.
-        #expect(label(Self.date(2026, 10, 29, 14, 5)) == "Yesterday at 2:05 PM")
-        #expect(label(Self.date(2026, 10, 29, 9, 30)) == "Yesterday at 9:30 AM")
+        // The words follow the real day (`yesterdayDoesNotDependOnTheRealClock`); only the count matters here.
+        _ = label(Self.date(2026, 10, 29, 14, 5))
+        // #726: a system notice on the default centre (or a parallel test posting one) leaves this cache alone.
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        _ = label(Self.date(2026, 10, 29, 9, 30))
         #expect(cache.created == 4)
+    }
+
+    /// #726: just after and just before midnight by the real clock, every "yesterday" label in one locale and zone
+    /// shares one relative formatter (the fixed-offset zone comes from the message, never from the clock).
+    @Test(arguments: [
+        MessageTimestampTests.date(2026, 10, 31, 0, 0, 5),
+        MessageTimestampTests.date(2026, 10, 30, 23, 59, 59),
+        MessageTimestampTests.date(2026, 11, 16, 0, 10),
+    ])
+    func yesterdayBuildsOneFormatterAroundMidnight(_ realNow: Date) {
+        let (cache, _) = Self.isolatedCache()
+        for date in [Self.date(2026, 10, 29, 14, 5), Self.date(2026, 10, 29, 0, 0), Self.date(2026, 10, 29, 23, 59)] {
+            _ = MessageTimestamp.label(
+                date, now: Self.now, locale: Self.locale, timeZone: Self.zone, clock: { realNow }, formatters: cache)
+        }
+        #expect(cache.created == 1)
+        #expect(cache.count == 1)
     }
 
     /// The environment's locale and zone can be the autoupdating ones, which compare equal across a settings change: the
     /// cache starts over when the system zone or locale changes.
     @Test(arguments: [Notification.Name.NSSystemTimeZoneDidChange, NSLocale.currentLocaleDidChangeNotification])
     func theFormatterCacheStartsOverWhenSystemSettingsChange(_ name: Notification.Name) {
-        let cache = DateFormatterCache()
+        let (cache, center) = Self.isolatedCache()
         let date = Self.date(2026, 10, 27, 14, 5)
         func format() {
             _ = MessageTimestamp.label(
@@ -246,13 +273,13 @@ import Testing
         format()
         format()
         #expect(cache.created == 1)
-        NotificationCenter.default.post(name: name, object: nil)
+        center.post(name: name, object: nil)
         format()
         #expect(cache.created == 2)
     }
 
     @Test func theFormatterCacheStaysBounded() {
-        let cache = DateFormatterCache(limit: 2)
+        let (cache, _) = Self.isolatedCache(limit: 2)
         let date = Self.date(2026, 10, 27, 14, 5)
         for identifier in ["en_US", "pt_PT", "en_GB", "en_US"] {
             _ = MessageTimestamp.label(

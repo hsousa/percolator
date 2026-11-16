@@ -45,6 +45,7 @@ import Testing
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
         case .sessionMarkSeen: "session.markSeen"
+        case .sessionVisible: "session.visible"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
         case .browserNavigate: "browser.navigate"
@@ -418,6 +419,7 @@ import Testing
         99: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         100: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         101: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        102: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -477,6 +479,7 @@ import Testing
         99: ["mac", "ios", "cli", "test", "tool"],
         100: ["mac", "ios", "cli", "test", "tool"],
         101: ["mac", "ios", "cli", "test", "tool"],
+        102: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -533,6 +536,7 @@ import Testing
         99: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         100: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         101: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        102: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -576,6 +580,7 @@ import Testing
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .layoutReveal(LayoutRevealParams(sessionID: session.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session.id)),
+            .sessionVisible(SessionVisibleParams(sessionIDs: [session.id])),
             .browserOpen(BrowserOpenParams(sessionID: session.id, url: "")),
             .browserSetAppearance(BrowserSetAppearanceParams(tabID: browserTab, appearance: .dark)),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "")),
@@ -950,6 +955,7 @@ import Testing
         99: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         100: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         101: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        102: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1077,5 +1083,6 @@ extension WireSurfaceTests {
         99: [64, 96, 96],
         100: [64, 96, 96],
         101: [64, 96, 96],
+        102: [64, 96, 96],
     ]
 }

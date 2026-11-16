@@ -36,19 +36,51 @@ private struct Rig {
     let f: ManagerFixture
     let watching: FakeWatching
     let service: DiffService
+    let summaries: DiffSummaries
 
     static func make() async throws -> Rig {
         let f = try await ManagerFixture.make()
         let watching = FakeWatching()
+        let summaries = DiffSummaries()
         let service = DiffService(
             store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
-            watches: SessionWatches(watching: watching), debounce: .milliseconds(20)
+            watches: SessionWatches(watching: watching), debounce: .milliseconds(20), summaries: summaries
         )
-        return Rig(f: f, watching: watching, service: service)
+        return Rig(f: f, watching: watching, service: service, summaries: summaries)
     }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct DiffServiceTests {
+    /// #728: a watch shares its newest summary with `GitStatusService` from the subscribe on, and takes it back when the
+    /// last subscriber goes or the session is forgotten.
+    @Test func aWatchSharesItsNewestSummaryUntilItEnds() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        var changes = rig.summaries.changes().makeAsyncIterator()
+        do {
+            let (summary, events) = try await rig.service.subscribe(session.id)
+            #expect(rig.summaries.summary(session.id) == summary)
+            #expect(await changes.next() == session.id)
+
+            try GitFixture.write("new\n", to: "New.txt", in: rig.f.repo)
+            rig.watching.fire()
+            var iterator = events.makeAsyncIterator()
+            let next = try #require(await iterator.next())
+            #expect(rig.summaries.summary(session.id) == next)
+            #expect(await changes.next() == session.id)
+        } // the only subscriber goes
+        #expect(await waitFor { await rig.service.watchCount() == 0 })
+        #expect(rig.summaries.summary(session.id) == nil)
+        #expect(await changes.next() == session.id)
+
+        let (summary, kept) = try await rig.service.subscribe(session.id)
+        #expect(rig.summaries.summary(session.id) == summary)
+        await rig.service.forget([session.id])
+        #expect(rig.summaries.summary(session.id) == nil)
+        withExtendedLifetime(kept) {}
+    }
+
     /// An archived session's workspace may be gone (a removed worktree): its next change ends the watch and its streams
     /// instead of running git there on every change.
     @Test(.timeLimit(.minutes(1)))

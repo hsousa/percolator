@@ -358,9 +358,12 @@ private struct SceneSideEffects: View {
     let host: HostScope
     @Binding var storedState: String
     @Environment(\.appearsActive) private var appearsActive
+    /// The window is on screen (#728): its session's git summary refreshes first.
+    @State private var onScreen = false
 
     var body: some View {
         Color.clear
+            .background { WindowOnScreenReader { onScreen = $0 } }
             .background { ScenePersistence(scene: scene, app: app, storedState: $storedState) }
             .background { SidebarSideEffects(scene: scene, host: host) }
             // A removed selected host falls back to This Mac (nothing selected).
@@ -410,6 +413,7 @@ private struct SceneSideEffects: View {
             .onChange(of: app.providerLosses, initial: true) { consumeProviderLoss() }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
+            .onChange(of: shownOnScreen, initial: true) { _, shown in app.setOnScreen(scene.id, shown) }
             // Daemon reveals (#67): one-shot, every window showing the session selects the tab; focus, window order,
             // activation and the shown session never change (`SceneModel.reveal`).
             .task(id: RevealSource(host: host.ref, store: ObjectIdentifier(host.store))) {
@@ -434,6 +438,7 @@ private struct SceneSideEffects: View {
             .onDisappear {
                 if !app.isTerminating, let id = scene.windowID { app.windows.remove(id) }
                 app.setViewing(scene.id, nil)
+                app.setOnScreen(scene.id, nil)
                 app.pairingWindowClosed(scene.id)
                 app.personApprovalWindowClosed(scene.id)
             }
@@ -446,6 +451,11 @@ private struct SceneSideEffects: View {
             active: appearsActive, host: host.ref, selected: scene.selectedSessionID,
             hostState: HostStateModel(host.connection)
         )
+    }
+
+    /// What this window shows while it is on screen, active or not (#728).
+    private var shownOnScreen: HostSession? {
+        SceneModel.viewed(active: onScreen, host: host.ref, selected: scene.selectedSessionID, hostState: HostStateModel(host.connection))
     }
 
     /// The browser approval this window should present (`BrowserApprovalPresentation`).

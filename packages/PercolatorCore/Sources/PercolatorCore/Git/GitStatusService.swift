@@ -15,8 +15,9 @@ public enum GitStatusSwitch {
 
 /// Keeps `Session.git` (branch, +/−, ahead/behind, dirty files) current for every live session: one watcher per session
 /// workspace, a debounced recompute after changes, polling when the watcher can't start. Publishes through
-/// `StateStore.setGit` only when the summary changed; the value is derived and never persisted. Independent of
-/// `DiffService`, which computes on demand for diff subscribers.
+/// `StateStore.setGit` only when the summary changed; the value is derived and never persisted. Sessions a client shows
+/// (`SessionVisibility`) or a Diff tab follows refresh at the debounce; the rest at most once per `unviewedInterval`
+/// (#728). A session `DiffService` watches takes +/− from its summary (`DiffSummaries`) instead of a diff of its own.
 actor GitStatusService {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "git-status")
 
@@ -30,6 +31,12 @@ actor GitStatusService {
         var initial: Task<Void, Never>?
         var refreshing = false
         var dirty = false
+        /// Runs in a row that published nothing while changes kept coming (#645).
+        var unchanged = 0
+        /// Tells the scheduled task in `debounce` from one that replaced it (#728: becoming viewed reschedules).
+        var scheduled = UUID()
+        /// The gate lane its git follows, flipped when the session becomes (un)viewed, also while commands wait.
+        let lane = GitGate.LaneRef(.background)
 
         func cancel() {
             debounce?.cancel()
@@ -58,16 +65,32 @@ actor GitStatusService {
     private var applied: [SessionID: UInt64] = [:]
     /// Watcher batches dropped as ignored-only (for tests).
     private var dropped = 0
+    /// Longest wait before a refresh of a session nobody shows; nil: every session counts as shown.
+    private let unviewedInterval: Duration?
+    private let visibility: SessionVisibility?
+    private let diffs: DiffSummaries?
+    /// The union of the sessions clients show, as last read from `visibility`.
+    private var visible: Set<SessionID> = []
+    /// Sessions whose Diff watch counted as viewed when last seen (to spot one becoming viewed).
+    private var diffViewed: Set<SessionID> = []
+    /// The base ref each session's last refresh diffed against: a Diff watch's +/− count only on the same base.
+    private var baseRefs: [SessionID: String] = [:]
+    private var followers: [Task<Void, Never>] = []
 
     /// `configs` supplies the configured base for a worktree that stored none (nil: `HEAD`), as `DiffService` uses it.
     init(
         store: StateStore, hub: EventHub, git: Git = Git(), watching: any FileWatching = FSEventsWatching(),
         debounce: Duration = .milliseconds(500), maxBackoff: Duration = .seconds(4), pollInterval: Duration = .seconds(30),
-        maxConcurrent: Int = 2, configs: ProjectConfigs? = nil, clock: any Clock<Duration> = ContinuousClock()
+        maxConcurrent: Int = 2, configs: ProjectConfigs? = nil, clock: any Clock<Duration> = ContinuousClock(),
+        unviewedInterval: Duration? = .seconds(30), visibility: SessionVisibility? = nil, diffs: DiffSummaries? = nil,
+        gate: GitGate? = nil
     ) {
         self.store = store
         self.hub = hub
-        let gated = GatedRunner(base: git.runner, gate: GitGate(limit: max(1, maxConcurrent)))
+        self.unviewedInterval = unviewedInterval
+        self.visibility = visibility
+        self.diffs = diffs
+        let gated = GatedRunner(base: git.runner, gate: gate ?? GitGate(limit: max(1, maxConcurrent)))
         self.computer = DiffComputer(git: Git(executable: git.executable, runner: gated, timeout: min(git.timeout, .seconds(30))))
         self.watching = watching
         self.debounce = debounce
@@ -84,12 +107,32 @@ actor GitStatusService {
         guard consumer == nil, !stopped else { return }
         let events = hub.subscribe()
         consumer = Task.detached { [weak self] in await self?.follow(events) }
+        if let visibility {
+            let updates = visibility.updates()
+            followers.append(Task { [weak self] in
+                for await shown in updates {
+                    guard let self else { return }
+                    await self.setVisible(shown)
+                }
+            })
+        }
+        if let diffs {
+            let changes = diffs.changes()
+            followers.append(Task { [weak self] in
+                for await id in changes {
+                    guard let self else { return }
+                    await self.diffChanged(id)
+                }
+            })
+        }
     }
 
     func stop() {
         stopped = true
         consumer?.cancel()
         consumer = nil
+        for follower in followers { follower.cancel() }
+        followers.removeAll()
         for watch in watches.values { watch.cancel() }
         watches.removeAll()
     }
@@ -101,6 +144,8 @@ actor GitStatusService {
             watches.removeValue(forKey: id)?.cancel()
             started[id] = nil
             applied[id] = nil
+            diffViewed.remove(id)
+            baseRefs[id] = nil
         }
     }
 
@@ -144,6 +189,7 @@ actor GitStatusService {
         guard let project = await store.project(session.projectID) else { return }
         guard watches[id] == nil, !stopped else { return }
         let watch = Watch()
+        watch.lane.set(lane(id))
         watches[id] = watch
         let workspace = session.workspace(in: project)
         let (gitDirs, sharedGitDirs) = await computer.externalGitDirs(of: workspace)
@@ -172,7 +218,7 @@ actor GitStatusService {
         // After the stream runs (it starts off this actor, #563), so no change falls between the first refresh and it.
         watch.initial = Task { [weak self] in
             await handle.started()
-            await self?.refreshWatched(id, viaDebounce: false)
+            await self?.refreshWatched(id)
         }
     }
 
@@ -183,7 +229,7 @@ actor GitStatusService {
         guard let watch = watches[id] else { return }
         if let filter = watch.filter {
             var relevant = filter.cachedVerdict(events)
-            if relevant == nil { relevant = await filter.isRelevant(events) }
+            if relevant == nil { relevant = await GitGate.$laneRef.withValue(watch.lane, operation: { await filter.isRelevant(events) }) }
             guard relevant == true else {
                 dropped += 1
                 return
@@ -197,49 +243,126 @@ actor GitStatusService {
         guard let watch = watches[id] else { return }
         watch.dirty = true
         guard !watch.refreshing, watch.debounce == nil else { return }
-        let delay = debounce, clock = clock
+        schedule(id, watch, after: isViewed(id) ? debounce : unviewedInterval ?? debounce)
+    }
+
+    /// Runs the session's refresh after `delay` (nil: at once) in `watch.debounce`, which stays set until the run ends so
+    /// `stop()` can cancel it and further changes only mark the watch dirty.
+    private func schedule(_ id: SessionID, _ watch: Watch, after delay: Duration?) {
+        let clock = clock, token = UUID()
+        watch.scheduled = token
         watch.debounce = Task { [weak self] in
-            try? await clock.sleep(for: delay)
+            if let delay { try? await clock.sleep(for: delay) }
             guard !Task.isCancelled else { return }
-            await self?.refreshWatched(id, viaDebounce: true)
+            await self?.runScheduled(id, token)
         }
     }
 
-    /// The watcher's path: one run at a time per session, rerun while changes arrived meanwhile.
-    /// `viaDebounce`: called by the debounce task itself, which stays tracked in `watch.debounce` until the run ends so
-    /// `stop()` can cancel it. Otherwise (the first refresh) a still-sleeping debounce is cancelled: this run covers it.
-    private func refreshWatched(_ id: SessionID, viaDebounce: Bool) async {
+    /// A scheduled run (cancelled with its watch, so the session's watch is still the one that scheduled it).
+    private func runScheduled(_ id: SessionID, _ token: UUID) async {
         guard let watch = watches[id] else { return }
-        if viaDebounce {
-            defer { watch.debounce = nil }
-            await runRefreshes(id, watch)
-        } else {
-            if !watch.refreshing {
-                watch.debounce?.cancel()
-                watch.debounce = nil
-            }
-            await runRefreshes(id, watch)
-        }
+        await run(id, watch, scheduled: token)
     }
 
-    private func runRefreshes(_ id: SessionID, _ watch: Watch) async {
+    /// The first refresh after the watch started: a still-sleeping debounce is cancelled, this run covers it.
+    private func refreshWatched(_ id: SessionID) async {
+        guard let watch = watches[id] else { return }
+        if !watch.refreshing {
+            watch.debounce?.cancel()
+            watch.debounce = nil
+        }
+        await run(id, watch, scheduled: nil)
+    }
+
+    /// One refresh; changes that arrived during it schedule the next, never back to back: a viewed session waits one
+    /// debounce, doubled per run in a row that published nothing, up to `maxBackoff` (#645); an unviewed one waits
+    /// `unviewedInterval` (#728).
+    /// `scheduled`: the token of the task in `watch.debounce` running it (nil: the first refresh).
+    private func run(_ id: SessionID, _ watch: Watch, scheduled: UUID?) async {
+        // Replaced (cancelled) between its wait and this hop: the task that replaced it runs instead.
+        guard watches[id] === watch, !Task.isCancelled else { return }
         guard !watch.refreshing else {
             watch.dirty = true
             return
         }
         watch.refreshing = true
-        defer { watch.refreshing = false }
-        var unchanged = 0
-        while true {
-            watch.dirty = false
-            unchanged = await refresh(id) ? 0 : unchanged + 1
-            guard watch.dirty, watches[id] === watch, !Task.isCancelled else { return }
-            // Changes arrived during the run: wait before the next one (still `refreshing`, so further changes only mark
-            // it dirty), so continuous churn runs git at most once per debounce, never back to back; doubled per run in a
-            // row that published nothing, up to `maxBackoff` (#645).
-            try? await clock.sleep(for: Self.backoff(debounce: debounce, unchanged: unchanged, max: maxBackoff))
-            guard watches[id] === watch, !Task.isCancelled else { return }
+        watch.dirty = false
+        let published = await refresh(id)
+        watch.refreshing = false
+        // Only this run's own task leaves `debounce` (one that replaced it, cancelling this one, stays).
+        if let scheduled, watch.scheduled == scheduled { watch.debounce = nil }
+        guard watches[id] === watch, !Task.isCancelled else { return }
+        guard watch.dirty else {
+            watch.unchanged = 0
+            return
         }
+        watch.unchanged = published ? 0 : watch.unchanged + 1
+        guard watch.debounce == nil else { return }
+        let wait = isViewed(id)
+            ? Self.backoff(debounce: debounce, unchanged: watch.unchanged, max: maxBackoff)
+            : unviewedInterval ?? debounce
+        schedule(id, watch, after: wait)
+    }
+
+    // MARK: Viewed sessions (#728)
+
+    /// Whether a client shows the session or a Diff tab follows it (always, without `unviewedInterval`).
+    func isViewed(_ id: SessionID) -> Bool {
+        unviewedInterval == nil || visible.contains(id) || diffs?.summary(id) != nil
+    }
+
+    private func lane(_ id: SessionID) -> GitGate.Lane {
+        isViewed(id) ? .viewed : .background
+    }
+
+    /// The sessions clients show now. One that becomes shown while its refresh waits runs it at once.
+    func setVisible(_ shown: Set<SessionID>) {
+        let before = Set(watches.keys.filter(isViewed))
+        visible = shown
+        updateLanes()
+        for id in watches.keys where !before.contains(id) && isViewed(id) { becameViewed(id) }
+    }
+
+    /// Every watch's gate lane in line with whether its session is viewed (git already waiting moves with it).
+    private func updateLanes() {
+        for (id, watch) in watches { watch.lane.set(lane(id)) }
+    }
+
+    /// Starts from the plain debounce (backoff earned while unviewed doesn't carry over); a waiting run goes at once.
+    private func becameViewed(_ id: SessionID) {
+        guard let watch = watches[id] else { return }
+        watch.unchanged = 0
+        guard !watch.refreshing, let waiting = watch.debounce else { return }
+        waiting.cancel()
+        schedule(id, watch, after: nil)
+    }
+
+    /// The Diff watch's summary changed, appeared or went: its +/− go into `Session.git` without running git, and a
+    /// session it makes viewed runs a waiting refresh at once.
+    private func diffChanged(_ id: SessionID) async {
+        if diffs?.summary(id) != nil {
+            if diffViewed.insert(id).inserted, !visible.contains(id) { becameViewed(id) }
+        } else {
+            diffViewed.remove(id)
+        }
+        updateLanes()
+        guard !stopped, let adjust = plusMinus(id) else { return }
+        // Read and written in the store's turn: a refresh applying meanwhile keeps its branch and counts.
+        await store.updateGit(id, adjust)
+    }
+
+    /// Sets +/− from the Diff watch's newest summary, read when the store applies it, if it diffs against the base this
+    /// session's last refresh used (nil: no Diff watch shared).
+    private func plusMinus(_ id: SessionID) -> (@Sendable (inout GitSummary) -> Void)? {
+        guard let diffs, let baseRef = baseRefs[id] else { return nil }
+        return { git in
+            guard let files = diffs.files(id, baseRef: baseRef) else { return }
+            (git.additions, git.deletions) = GitStatusService.totals(files)
+        }
+    }
+
+    nonisolated static func totals(_ files: [DiffFileSummary]) -> (additions: Int, deletions: Int) {
+        (files.reduce(0) { $0 + $1.additions }, files.reduce(0) { $0 + $1.deletions })
     }
 
     /// The wait before a rerun after `unchanged` runs in a row that published nothing: `debounce` doubled per such run,
@@ -258,13 +381,16 @@ actor GitStatusService {
         let ticket = (started[id] ?? 0) + 1
         started[id] = ticket
         // A transient failure (git failed or timed out) keeps the last published summary.
-        guard case let .value(summary) = await compute(session, in: project) else { return false }
+        let lane = watches[id]?.lane ?? GitGate.LaneRef(lane(id))
+        guard case let .value(summary) = await GitGate.$laneRef.withValue(lane, operation: { await compute(session, in: project) })
+        else { return false }
         guard !stopped, !Task.isCancelled, ticket > (applied[id] ?? 0) else { return false }
         // Archived meanwhile: its upsert clears git; don't bring it back.
         guard let current = await store.session(id), Self.isLive(current.status) else { return false }
         guard ticket > (applied[id] ?? 0) else { return false }
         applied[id] = ticket
-        return ((try? await store.setGit(id, summary)) ?? nil) != nil
+        // +/− from the Diff watch's newest summary, read in the store's turn (it may have published while this ran).
+        return ((try? await store.setGit(id, summary, adjust: plusMinus(id))) ?? nil) != nil
     }
 
     private enum Outcome {
@@ -289,13 +415,18 @@ actor GitStatusService {
         }
         do {
             let status = try await computer.read(["status", "--porcelain=v2", "--branch"], in: workspace)
-            let base = await computer.base(workspace: workspace, isWorktree: isWorktree, baseRef: baseRef)
-            let files = try await computer.summary(workspace: workspace, base: base).files
+            // A Diff watch computes the same diff (#728): its summary, else this session's own.
+            let files: [DiffFileSummary]
+            baseRefs[session.id] = baseRef
+            if let watched = diffs?.files(session.id, baseRef: baseRef) {
+                files = watched
+            } else {
+                let base = await computer.base(workspace: workspace, isWorktree: isWorktree, baseRef: baseRef)
+                files = try await computer.summary(workspace: workspace, base: base).files
+            }
             let counts: (ahead: Int, behind: Int)? = isWorktree ? await aheadBehind(workspace, baseRef: baseRef) : nil
-            return .value(Self.parse(
-                status: status, additions: files.reduce(0) { $0 + $1.additions }, deletions: files.reduce(0) { $0 + $1.deletions },
-                baseAheadBehind: counts
-            ))
+            let (additions, deletions) = Self.totals(files)
+            return .value(Self.parse(status: status, additions: additions, deletions: deletions, baseAheadBehind: counts))
         } catch let error as GitError where Self.isNotARepository(error) {
             return .value(nil)
         } catch {
@@ -357,16 +488,40 @@ actor GitStatusService {
     }
 }
 
-/// At most `limit` holders at once; the rest wait in arrival order.
+/// At most `limit` holders at once. A freed slot goes to the oldest waiter whose lane is `.viewed` when the slot frees,
+/// else the oldest (#728), so a viewed session's git never waits behind a backlog of background refreshes. A waiter's
+/// lane is read at that moment: one following a `LaneRef` its session flipped to `.viewed` goes ahead too.
 actor GitGate {
+    enum Lane: Sendable, Equatable {
+        /// A session some client shows (or a Diff tab follows).
+        case viewed
+        /// Everything else: refreshes of sessions nobody shows, ignore checks.
+        case background
+    }
+
+    /// A lane its owner may change while commands wait (`GitStatusService`: one per watched session).
+    final class LaneRef: Sendable {
+        private let value: Mutex<Lane>
+        init(_ lane: Lane) { value = Mutex(lane) }
+        var lane: Lane { value.withLock { $0 } }
+        func set(_ lane: Lane) { value.withLock { $0 = lane } }
+    }
+
+    /// The lane a `GatedRunner` without a fixed one queues its commands in, when no `laneRef` is set.
+    @TaskLocal static var lane: Lane = .background
+    /// Followed by a `GatedRunner` without a fixed lane; wins over `lane`.
+    @TaskLocal static var laneRef: LaneRef?
+
     private let limit: Int
     private var held = 0
     private var nextWaiter: UInt64 = 0
     private struct Waiter {
         let id: UInt64
+        let lane: LaneRef
         let continuation: CheckedContinuation<Void, any Error>
     }
 
+    /// In arrival order.
     private var waiters: [Waiter] = []
 
     init(limit: Int) {
@@ -374,7 +529,11 @@ actor GitGate {
     }
 
     /// Throws `CancellationError` when the caller is cancelled before or while waiting; a cancelled waiter holds no slot.
-    func acquire() async throws {
+    func acquire(lane: Lane = .background) async throws {
+        try await acquire(following: LaneRef(lane))
+    }
+
+    func acquire(following lane: LaneRef) async throws {
         try Task.checkCancellation()
         if held < limit {
             held += 1
@@ -383,18 +542,18 @@ actor GitGate {
         nextWaiter += 1
         let id = nextWaiter
         try await withTaskCancellationHandler {
-            try await self.wait(id)
+            try await self.wait(id, lane: lane)
         } onCancel: {
             Task { await self.cancelWaiter(id) }
         }
     }
 
-    private func wait(_ id: UInt64) async throws {
+    private func wait(_ id: UInt64, lane: LaneRef) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             if Task.isCancelled {
                 continuation.resume(throwing: CancellationError())
             } else {
-                waiters.append(Waiter(id: id, continuation: continuation))
+                waiters.append(Waiter(id: id, lane: lane, continuation: continuation))
             }
         }
     }
@@ -405,18 +564,34 @@ actor GitGate {
     }
 
     func release() {
-        if waiters.isEmpty {
+        guard !waiters.isEmpty else {
             held -= 1
-        } else {
-            waiters.removeFirst().continuation.resume() // the slot passes straight to the next waiter
+            return
         }
+        // The slot passes straight to the next waiter.
+        let index = waiters.firstIndex { $0.lane.lane == .viewed } ?? 0
+        waiters.remove(at: index).continuation.resume()
+    }
+
+    /// The waiters' lanes now, in the order they'd be let in (for tests).
+    func waitingLanes() -> [Lane] {
+        let lanes = waiters.map(\.lane.lane)
+        return lanes.filter { $0 == .viewed } + lanes.filter { $0 == .background }
     }
 }
 
-/// Runs each command through `gate`, so no more than its limit of git processes run at once.
+/// Runs each command through `gate`, so no more than its limit of git processes run at once. Queues in `lane` when set,
+/// else following the calling task's `GitGate.laneRef`, else in its `GitGate.lane`.
 struct GatedRunner: CommandRunning {
     let base: any CommandRunning
     let gate: GitGate
+    var lane: GitGate.Lane?
+
+    init(base: any CommandRunning, gate: GitGate, lane: GitGate.Lane? = nil) {
+        self.base = base
+        self.gate = gate
+        self.lane = lane
+    }
 
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
@@ -431,7 +606,7 @@ struct GatedRunner: CommandRunning {
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
         input: Data?
     ) async throws -> CommandResult {
-        try await gate.acquire()
+        try await gate.acquire(following: lane.map(GitGate.LaneRef.init) ?? GitGate.laneRef ?? GitGate.LaneRef(GitGate.lane))
         do {
             let result = try await base.run(
                 executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,

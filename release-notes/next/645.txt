@@ -1,1 +1,1 @@
-IMPROVED: Builds no longer make Percolator rerun git over and over: changes to ignored files (build output) are skipped, and git status checks back off while nothing changes. (#645)
+IMPROVED: Builds no longer make Percolator rerun git over and over: changes to ignored files (build output) are skipped, git status checks back off while nothing changes, sessions you aren't looking at refresh at most every 30 seconds, and an open Diff tab's diff is computed once. (#645, #728)

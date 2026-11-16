@@ -356,14 +356,27 @@ public actor StateStore {
     /// when unchanged). Never writes a file. A value for an archived or missing session is ignored (nil, no publish), so
     /// a computation that finished after the archive can't bring `git` back.
     @discardableResult
-    public func setGit(_ id: SessionID, _ git: GitSummary?) throws -> Session? {
+    public func setGit(_ id: SessionID, _ git: GitSummary?, adjust: (@Sendable (inout GitSummary) -> Void)? = nil) throws -> Session? {
         guard var session = sessionsByID[id] else { throw StateError.unknownSession(id) }
         if git != nil, session.status == .archived || session.status == .missing { return nil }
+        // `adjust` runs in this turn (#728: +/− from the newest Diff summary), so no other writer comes in between.
+        var git = git
+        if let adjust, git != nil { adjust(&git!) }
         guard session.git != git else { return nil }
         session.git = git
         sessionsByID[id] = session
         publishUpsert(session, cause: "setGit")
         return session
+    }
+
+    /// Changes the session's published `git` in this turn (#728: +/− from a Diff publish) and publishes it when it
+    /// changed. Nil (nothing published) without a summary, for an unknown session, or when nothing changed.
+    @discardableResult
+    public func updateGit(_ id: SessionID, _ change: @Sendable (inout GitSummary) -> Void) -> Session? {
+        guard let current = sessionsByID[id]?.git else { return nil }
+        var git = current
+        change(&git)
+        return (try? setGit(id, git)) ?? nil
     }
 
     /// Sets the project's derived settings (`ProjectSettingsService`) in memory and publishes the project when they changed

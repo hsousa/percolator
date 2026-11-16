@@ -24,6 +24,8 @@ final class AppModel {
     /// The name this device pairs under, chosen on the pairing sheet (#433).
     @ObservationIgnored let deviceNames: DeviceNameDefaults
     @ObservationIgnored private let lifecycle: HostsLifecycle?
+    /// What each foreground scene shows (#728): each host's store reports its share as `session.visible`.
+    @ObservationIgnored private let shown = ViewingWindows()
 
     init(options: LaunchOptions = LaunchOptions()) {
         scanLink = options.scanLink
@@ -67,6 +69,13 @@ final class AppModel {
         let directory = FileManager.default.temporaryDirectory.appending(path: "ui-test-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return HostStorage(registryFile: directory.appending(path: "hosts.json"), secrets: InMemorySecretStore())
+    }
+
+    /// A scene reports the host and session it shows while it is in the foreground (nil otherwise, or once gone); every
+    /// host's store gets the sessions shown on it (sent again by the store on each reconnect).
+    func setShown(_ scene: UUID, _ session: HostSession?, hosts: HostsStore) {
+        shown.set(scene, session)
+        for host in hosts.hosts { host.store.setVisibleSessions(shown.sessions(on: host.ref)) }
     }
 
     /// The app's aggregate scene phase: background closes every link, active starts them again.

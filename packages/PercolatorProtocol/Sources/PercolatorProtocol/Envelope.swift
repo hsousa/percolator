@@ -38,6 +38,9 @@ public enum Request: Sendable, Equatable {
     /// `layout.reveal`: show one open tab (un-collapsing its region) and push `layout.revealed`; answered `.session`. Added in 81 (#67).
     case layoutReveal(LayoutRevealParams)
     case sessionMarkSeen(SessionTarget)
+    /// `session.visible`: replaces the sessions this connection shows (their git summaries refresh first); answered
+    /// `.accepted`. Added in 102 (#728).
+    case sessionVisible(SessionVisibleParams)
     /// `browser.open`: open (or reuse) a browser tab in a session; answered `.browserTab`. Added in 46 (#255).
     case browserOpen(BrowserOpenParams)
     /// `browser.setAppearance`: set or clear (nil = follow the system) the tab page's light/dark override; answered `.accepted`. Added in 82.
@@ -247,6 +250,7 @@ public enum Request: Sendable, Equatable {
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
         case .sessionMarkSeen: "session.markSeen"
+        case .sessionVisible: "session.visible"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
         case .browserNavigate: "browser.navigate"
@@ -397,6 +401,7 @@ public enum Request: Sendable, Equatable {
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .layoutReveal(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
+        case .sessionVisible(let params): try container.encode(params, forKey: key)
         case .browserOpen(let params): try container.encode(params, forKey: key)
         case .browserSetAppearance(let params): try container.encode(params, forKey: key)
         case .browserNavigate(let params): try container.encode(params, forKey: key)
@@ -522,6 +527,7 @@ public enum Request: Sendable, Equatable {
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "layout.reveal": .layoutReveal(try container.decode(LayoutRevealParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
+        case "session.visible": .sessionVisible(try container.decode(SessionVisibleParams.self, forKey: key))
         case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))
         case "browser.setAppearance": .browserSetAppearance(try container.decode(BrowserSetAppearanceParams.self, forKey: key))
         case "browser.navigate": .browserNavigate(try container.decode(BrowserNavigateParams.self, forKey: key))

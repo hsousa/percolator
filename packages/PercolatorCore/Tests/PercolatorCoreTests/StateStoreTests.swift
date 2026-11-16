@@ -187,6 +187,27 @@ import PercolatorProtocol
         await #expect(throws: StateError.unknownSession(id)) { try await store.updateSession(id) { $0.status = .idle } }
     }
 
+    /// #728: +/− from the Diff watch are set in the store's own turn, from what the writer reads there: two writers (a
+    /// refresh and a Diff publish) can't put back an older value they read before suspending.
+    @Test(.timeLimit(.minutes(1))) func gitPlusMinusIsAdjustedInTheStoresTurn() async throws {
+        let (temp, _, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+
+        // Nothing to adjust before a summary exists.
+        #expect(await store.updateGit(session.id) { $0.additions = 9 } == nil)
+        #expect(await store.session(session.id)?.git == nil)
+
+        let published = try await store.setGit(session.id, GitSummary(branch: "main", additions: 1)) { $0.additions = 7 }
+        #expect(published?.git == GitSummary(branch: "main", additions: 7))
+        #expect(await store.updateGit(session.id) { $0.deletions = 2 }?.git == GitSummary(branch: "main", additions: 7, deletions: 2))
+        #expect(await store.updateGit(session.id) { $0.deletions = 2 } == nil) // unchanged: nothing published
+        #expect(await store.updateGit(SessionID(host: session.id.host, local: "gone")) { $0.additions = 1 } == nil)
+    }
+
     /// `Session.git` is derived: it goes out to clients but never reaches sessions.json.
     @Test(.timeLimit(.minutes(1))) func setGitPublishesButDoesNotPersist() async throws {
         let (temp, paths, hub, store) = try makeStore()

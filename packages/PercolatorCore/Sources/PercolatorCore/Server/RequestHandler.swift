@@ -86,6 +86,8 @@ public struct RequestHandler: RequestHandling {
     let browser: BrowserService?
     /// "Restart when idle" (#494): refuses drains without a `shutdown` handler.
     let drainer: DaemonDrainer
+    /// The sessions each connection shows (`session.visible`, #728). Nil: the request is accepted and ignored.
+    let visibility: SessionVisibility?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -93,7 +95,7 @@ public struct RequestHandler: RequestHandling {
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
         simulators: SimulatorService? = nil, hostSettings: HostSettingsService? = nil, browser: BrowserService? = nil,
-        drainClock: any Clock<Duration> = ContinuousClock(),
+        visibility: SessionVisibility? = nil, drainClock: any Clock<Duration> = ContinuousClock(),
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
     ) {
         self.drainer = DaemonDrainer(
@@ -118,6 +120,7 @@ public struct RequestHandler: RequestHandling {
         self.simulatorStreamID = simulatorStreamID
         self.hostSettings = hostSettings
         self.browser = browser
+        self.visibility = visibility
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -153,6 +156,7 @@ public struct RequestHandler: RequestHandling {
     }
 
     public func connectionEnded(_ connection: UUID) async {
+        visibility?.drop(connection)
         await accounts?.connectionEnded(connection)
         await simulators?.connectionEnded(connection)
         await browser?.connectionEnded(connection)
@@ -238,6 +242,10 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .sessionMarkSeen(let target):
                 return .session(try await manager.markSeen(target))
+            case .sessionVisible(let params):
+                // Unknown ids are harmless (nothing refreshes for them); a remote peer needs no `sub`: it only orders git work.
+                if let connection { visibility?.set(params.sessionIDs, for: connection) }
+                return .accepted
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
                 return .diffFile(try await diffs.file(params.sessionID, path: params.path))

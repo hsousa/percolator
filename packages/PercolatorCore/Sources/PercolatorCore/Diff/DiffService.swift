@@ -48,6 +48,8 @@ actor DiffService: DiffSubscribing {
     private let computer: DiffComputer
     private let sessionWatches: SessionWatches
     private let debounce: Duration
+    /// Each watch's newest summary, shared with `GitStatusService` (#728).
+    private let summaries: DiffSummaries?
     private var watches: [SessionID: Watch] = [:]
     private var shuttingDown = false
     /// Sessions `forget` ended (ids are never reused); checked after `subscribe`'s last await.
@@ -59,13 +61,14 @@ actor DiffService: DiffSubscribing {
 
     init(
         store: StateStore, configs: ProjectConfigs, computer: DiffComputer = DiffComputer(),
-        watches: SessionWatches = SessionWatches(), debounce: Duration = .milliseconds(300)
+        watches: SessionWatches = SessionWatches(), debounce: Duration = .milliseconds(300), summaries: DiffSummaries? = nil
     ) {
         self.store = store
         self.configs = configs
         self.computer = computer
         self.sessionWatches = watches
         self.debounce = debounce
+        self.summaries = summaries
     }
 
     // MARK: Subscribe
@@ -88,6 +91,7 @@ actor DiffService: DiffSubscribing {
                     filter: IgnoreFilter(root: context.workspace, git: computer.git)
                 )
                 watches[sessionID] = watch
+                summaries?.publish(summary, baseRef: context.baseRef)
                 watch.token = sessionWatches.acquire(sessionID, root: context.workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] events in
                     Task { await self?.changed(sessionID, events) }
                 }
@@ -112,11 +116,13 @@ actor DiffService: DiffSubscribing {
         watch.debounce?.cancel()
         if let token = watch.token { sessionWatches.release(sessionID, token: token) }
         watches[sessionID] = nil
+        summaries?.remove(sessionID)
     }
 
     /// Stops the session's watcher and finishes its subscribers' streams.
     private func end(_ sessionID: SessionID) {
         guard let watch = watches.removeValue(forKey: sessionID) else { return }
+        summaries?.remove(sessionID)
         watch.debounce?.cancel()
         if let token = watch.token { sessionWatches.release(sessionID, token: token) }
         for continuation in watch.subscribers.values { continuation.finish() }
@@ -194,6 +200,7 @@ actor DiffService: DiffSubscribing {
                 )
                 if !next.sameContent(as: watch.latest) {
                     watch.latest = next
+                    summaries?.publish(next, baseRef: watch.baseRef)
                     for continuation in watch.subscribers.values { continuation.yield(next) }
                 }
             } catch {

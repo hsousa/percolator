@@ -52,6 +52,28 @@ import Testing
         #expect(model.viewingSessions.isEmpty)
     }
 
+    /// #728: each host's store gets the sessions on-screen windows show on that host (`session.visible`), a window that
+    /// leaves the screen drops out, and a host added later starts from what windows already show on it.
+    @Test func onScreenWindowsSetEachHostsVisibleSessions() throws {
+        let hosts = HostScopeFixtures.hosts()
+        let studio = try hosts.addHost(name: "Studio", url: HostScopeFixtures.url("studio"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        let studioScope = try #require(model.scope(for: studio.ref))
+        let mac = UUID(), other = UUID()
+        model.setOnScreen(mac, Self.here)
+        model.setOnScreen(other, HostSession(host: studio.ref, session: Self.otherID))
+        #expect(model.local.store.visibleSessions == [Self.id])
+        #expect(studioScope.store.visibleSessions == [Self.otherID])
+        model.setOnScreen(mac, nil) // minimized, hidden or closed
+        #expect(model.local.store.visibleSessions.isEmpty)
+        #expect(studioScope.store.visibleSessions == [Self.otherID])
+
+        let attic = try hosts.addHost(name: "Attic", url: HostScopeFixtures.url("attic"))
+        model.setOnScreen(mac, HostSession(host: attic.ref, session: Self.id))
+        model.reconcileScopes()
+        #expect(try #require(model.scope(for: attic.ref)).store.visibleSessions == [Self.id])
+    }
+
     // MARK: Host-aware selection and notifications (#158)
 
     @Test func aPendingSelectionCarriesItsRemoteHost() throws {
@@ -148,16 +170,6 @@ import Testing
         #expect(model.viewingSessions == [Self.here])
     }
 
-    @Test func viewingWindowsAnswerPerHost() {
-        let viewing = ViewingWindows()
-        let studio = HostRef.remote("h-studio")
-        viewing.set(UUID(), Self.here)
-        viewing.set(UUID(), HostSession(host: studio, session: Self.otherID))
-        #expect(viewing.sessions(on: .local) == [Self.id])
-        #expect(viewing.sessions(on: studio) == [Self.otherID])
-    }
-
-    /// Hosted unit tests have no real centre: nothing would be posted, so no host is asked for any kind.
     @Test func withoutARealCentreNoKindIsAskedFor() {
         let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
         #expect(model.notificationSettings.kinds.isEmpty)
@@ -177,19 +189,6 @@ import Testing
         #expect(await HostScopeFixtures.eventually { center.removedHosts == [studio.ref] })
         #expect(model.scope(for: studio.ref) == nil)
         #expect(model.scope(for: attic.ref) != nil)
-    }
-
-    @Test func viewingIsKeyedByHostPerWindow() {
-        let viewing = ViewingWindows()
-        let a = UUID(), b = UUID()
-        let studio = HostRef.remote("h-studio")
-        viewing.set(a, HostSession(host: .local, session: Self.id))
-        viewing.set(b, HostSession(host: studio, session: Self.id))
-        #expect(viewing.sessions(on: .local) == [Self.id])
-        #expect(viewing.sessions(on: studio) == [Self.id])
-        viewing.set(a, nil)
-        #expect(viewing.sessions(on: .local).isEmpty)
-        #expect(viewing.sessions(on: studio) == [Self.id])
     }
 
     @Test func everyHostsControllerUsesTheSystemCentreOutsideTests() throws {

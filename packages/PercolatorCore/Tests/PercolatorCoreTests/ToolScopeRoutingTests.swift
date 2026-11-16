@@ -309,6 +309,7 @@ import PercolatorProtocol
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
+            .sessionVisible(SessionVisibleParams(sessionIDs: [session])),
             .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "hi")),
             .agentInterrupt(target),
@@ -428,7 +429,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 144
+    static let kindCount = 145
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -609,6 +610,7 @@ import PercolatorProtocol
         case .slotsFollow: 141
         case .slotsUnfollow: 142
         case .slotsTimelines: 143
+        case .sessionVisible: 144
         }
     }
 }

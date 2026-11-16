@@ -216,6 +216,8 @@ public final class DaemonStore {
     /// (`RemoteNames`) before they reach the mirror.
     @ObservationIgnored let cleansNames: Bool
     @ObservationIgnored var notifications = NotificationSync()
+    /// The sessions this app shows on this host (`session.visible`, #728).
+    @ObservationIgnored var visibility = VisibilitySync()
     /// Backs `notificationEvents` (`DaemonStore+Notifications.swift`, #177); finished by `close()` or deinit.
     @ObservationIgnored let notificationStream = AsyncStream.makeStream(of: SessionNotification.self, bufferingPolicy: .bufferingNewest(64))
     @ObservationIgnored private let connector: any DaemonConnecting
@@ -447,6 +449,7 @@ public final class DaemonStore {
                 let connectedAt = now()
                 linkOwner = loop
                 syncNotifications() // after Welcome, before the refresh: subscribing later loses news a slow refresh spans (no replay)
+                syncVisibility()
                 // A daemon that answers nothing (or never) here must not break the connection or stall its events.
                 await refreshRemoteBounded()
                 for await sequenced in link.events {

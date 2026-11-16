@@ -256,9 +256,15 @@ public final class Daemon: Sendable {
         )
         // One FSEvents stream per session, shared by Diff and Files (#226).
         let watches = SessionWatches()
+        // One git gate for live summaries and Diff tabs (#728): at most 2 processes, viewed sessions' git first.
+        let gitGate = GitGate(limit: 2)
+        let diffSummaries = DiffSummaries()
         let diffs = DiffService(
-            store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), watches: watches
+            store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
+            computer: DiffComputer(git: Git(runner: GatedRunner(base: ProcessRunner(), gate: gitGate, lane: .viewed))), watches: watches,
+            summaries: diffSummaries
         )
+        let visibility = SessionVisibility()
         let slots = Self.makeSlots(environment: environment, sessions: store)
         let hostSettings = Self.makeHostSettings(paths: paths, loader: loader, slots: slots, store: store, probes: hostSettingsProbes)
         let manager = SessionManager(
@@ -269,7 +275,10 @@ public final class Daemon: Sendable {
         await manager.installTerminalHooks()
         // Before any prompt: a turn's end starts the agent's next queued prompt.
         await manager.installQueueHooks()
-        let gitStatusService = GitStatusService(store: store, hub: hub, configs: ProjectConfigs(loader: loader, worktrees: WorktreeService()))
+        let gitStatusService = GitStatusService(
+            store: store, hub: hub, configs: ProjectConfigs(loader: loader, worktrees: WorktreeService()), visibility: visibility,
+            diffs: diffSummaries, gate: gitGate
+        )
         // A removed project's sessions: their diff streams end and their git watches stop (#242).
         await manager.setSessionsRemovedHook { ids in
             await diffs.forget(ids)
@@ -308,7 +317,7 @@ public final class Daemon: Sendable {
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
-            fullDiskAccess: fullDiskAccess, simulators: simulators, hostSettings: hostSettings, browser: browser,
+            fullDiskAccess: fullDiskAccess, simulators: simulators, hostSettings: hostSettings, browser: browser, visibility: visibility,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
         )
         self.hostSettings = hostSettings

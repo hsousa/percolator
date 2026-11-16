@@ -93,6 +93,9 @@ final class AppModel {
     @ObservationIgnored var activateApp: @MainActor () -> Void = { NSApp.activate() }
     /// Window -> the host and session it shows while it is the active window.
     private let viewing = ViewingWindows()
+    /// What each on-screen window shows (#728; not only the active one): each host's store reports its share as
+    /// `session.visible`, so those sessions' git summaries refresh first.
+    private let onScreen = ViewingWindows()
     var viewingSessions: Set<HostSession> { viewing.all }
     /// The notification kinds every host is asked for (the system's permission for this app).
     let notificationSettings: NotificationSettings
@@ -398,6 +401,7 @@ final class AppModel {
                 kinds: { settings.kinds })
             if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
             followProviders(of: scope)
+            scope.store.setVisibleSessions(onScreen.sessions(on: ref))
             remoteScopes[connection.ref] = scope
             if hasStarted { scope.start() }
         }
@@ -646,6 +650,13 @@ final class AppModel {
         viewingRead = Task { for scope in scopes { await scope.notifications.viewingChanged(scope.store.sessionsByID) } }
     }
 
+    /// A window reports the host and session it shows while it is on screen (not minimized, hidden or fully covered);
+    /// nil otherwise. Every host's store gets the sessions shown on it.
+    func setOnScreen(_ window: UUID, _ shown: HostSession?) {
+        onScreen.set(window, shown)
+        for scope in scopes { scope.store.setVisibleSessions(onScreen.sessions(on: scope.connection.ref)) }
+    }
+
     /// The last `setViewing`'s re-read of every host (tests await it to see every host settled).
     @ObservationIgnored private(set) var viewingRead: Task<Void, Never>?
 
@@ -810,18 +821,4 @@ final class AppModel {
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable {
     case general, hosts, agents, accounts, devices, remoteAccess, buildQueue, sessionNaming, browserSites
-}
-
-/// Which host and session each window is showing, shared with the notification controllers (which are built before
-/// `AppModel`'s initialiser can capture `self`). Keyed by host: equal session ids on two hosts are different sessions.
-/// Observed: each controller re-sends its store's notification filter when its host's set changes.
-@MainActor @Observable
-final class ViewingWindows {
-    private var shownByWindow: [UUID: HostSession] = [:]
-    var all: Set<HostSession> { Set(shownByWindow.values) }
-    /// What windows show on `host` (its controller's `viewing`).
-    func sessions(on host: HostRef) -> Set<SessionID> {
-        Set(shownByWindow.values.filter { $0.host == host }.map(\.session))
-    }
-    func set(_ window: UUID, _ shown: HostSession?) { shownByWindow[window] = shown }
 }

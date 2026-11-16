@@ -32,6 +32,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 - Slot timelines (99, #706, ADR 0013; `SlotTimeline.swift`): wire copies of `Slots` timeline records (Protocol can't import Slots); event `kind`/`result`/`output` open strings. Only ids, `followID`, `at` required; wrong-typed optional -> nil, bad list entry dropped. `followID` (daemon, per follow) on snapshot + every `slots.timeline` delta: clients keep only their answer's. `SlotTimelineWireTests`.
 - `session.removed` (100, #667): `SessionRemoved{sessionID, projectID}`, both required; only for a `.creating` session whose checkout failed (sessions otherwise end archived). Clients drop the session. `SessionRemovedWireTests`.
+- `session.visible` (102, #728): `SessionVisibleParams{sessionIDs}` (required) -> `.accepted`; replaces the connection's set (empty = none). No topic gate (orders git work only), tools denied. `SessionVisibleWireTests`.
 - `agent.context` (101, #630): `AgentContext{sessionID, agentID, context}`, all required; the daemon sends it instead of `session.upserted` for a context-only change. Clients read `DaemonStore.context(ofAgent:)`; a session's stored `Agent.context` lags until its next upsert. `AgentContextWireTests`.
 - `Perf` (#626): signpost subsystem/categories/names for apps, daemon and `scripts/perf.sh`; not wire. Read `docs/internals/perf.md` before adding, renaming or moving a signpost.
 - `Device.kind` (91, #433): `ClientKind?`, unknown/malformed -> nil. `DeviceKindWireTests`.

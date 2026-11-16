@@ -13,6 +13,9 @@ struct ShellView: View {
     let flavor: AppFlavor
 
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    /// Tells this scene's report from other scenes' (iPad windows) in `AppModel.setShown`.
+    @State private var sceneID = UUID()
     /// The scene's `ClientSceneState`, encoded: shown host, selected session, collapsed groups.
     @SceneStorage("scene") private var storedScene = ""
     @State private var scene = ClientSceneState()
@@ -70,6 +73,23 @@ struct ShellView: View {
             guard restored else { return }
             storedScene = state.encoded()
         }
+        // Keyed on the hosts' stores too: a replaced store (new route, re-pairing) starts empty and needs the set again.
+        .onChange(of: ShownReport(session: shownSession, stores: hosts.hosts.map { ObjectIdentifier($0.store) }), initial: true) { _, report in
+            app.setShown(sceneID, report.session, hosts: hosts)
+        }
+        .onDisappear { app.setShown(sceneID, nil, hosts: hosts) }
+    }
+
+    private struct ShownReport: Equatable {
+        let session: HostSession?
+        let stores: [ObjectIdentifier]
+    }
+
+    /// The session this scene shows while it is in the foreground (#728): its git summary refreshes first.
+    private var shownSession: HostSession? {
+        guard scenePhase != .background, let host = shown, let id = scene.selectedSession, !HostStateModel(host).replacesContent
+        else { return nil }
+        return HostSession(host: host.ref, session: id)
     }
 
     @ViewBuilder private var sidebar: some View {

@@ -2,105 +2,126 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The machine-wide build/test queue: a budget meter per pool (`slots-pool-<name>`), then every job in the daemon's
-/// order (per pool, running before waiting), each a row `slots-row-<id>` (`SlotQueueRow`) with Run next
+/// The machine-wide build/test queue (#746): a budget meter per gating pool (`slots-pool-<name>`,
+/// `SlotPoolPresentation.metered`), then every row in order (`SlotQueueEntry`: the daemon's jobs, per pool running
+/// before waiting, a just-finished one ahead of its pool's), each `slots-row-<id>` (`SlotQueueRow`) with Run next
 /// (`slots-run-next-<id>`, waiting jobs only, enabled for a known session) and Cancel (`slots-cancel-<id>`), present in
-/// the accessibility tree only while revealed (hover/focus). A nil action hides its buttons (the menu bar helper has no
-/// Cancel). Asking before stopping a running job is the host's (`onCancel` gets every job). Re-reads the clock
-/// every 30 s for the ages. With `summarizesWaiting` (the footer card, `SlotQueueSections`) running jobs come first and
-/// three or more waiting jobs fold into one row `slots-waiting-summary` whose popover (`slots-waiting-popover`) lists
-/// them all with the same rows and actions.
-public struct SlotQueueList: View {
-    private let snapshot: SlotSnapshot
+/// the accessibility tree only while revealed (hover/focus); a finished row has neither. A nil action hides its buttons
+/// (the menu bar helper has no Cancel). Asking before stopping a running job is the host's (`onCancel` gets every job).
+/// Re-reads the clock every 30 s for the ages. With `maxListHeight` the rows scroll past it (the meters stay).
+/// Clicking a row (or its Show Details action) opens `detail` in a popover anchored to it (the footer card), else calls
+/// `onOpen` (the menu bar helper opens the job's window); `onDetailShown`/`onDetailHidden` report the job whose popover
+/// shows (hidden also when the list goes away with one open).
+public struct SlotQueueList<Detail: View>: View {
+    private let pools: [SlotPool]
+    private let entries: [SlotQueueEntry]
+    private let sessionName: (SessionID) -> String?
+    private let projectTile: (SlotJob) -> SlotProjectTile
     private let onRunNext: ((SlotJob) -> Void)?
     private let onCancel: ((SlotJob) -> Void)?
     private let onOpen: ((SlotJob) -> Void)?
-    private let sessionName: (SessionID) -> String?
-    private let summarizesWaiting: Bool
-    @State private var showsWaiting = false
+    private let detail: ((SlotJob) -> Detail)?
+    private let onDetailShown: (String) -> Void
+    private let onDetailHidden: (String) -> Void
+    private let maxListHeight: CGFloat?
+    @State private var openJob: String?
+    @State private var rowsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// `sessionName` titles each row by its session (nil: unknown, the row falls back to the folder name). `onOpen`:
-    /// clicking a row (outside its buttons) or its Show Details action opens the job's window (#707).
+    /// `sessionName` titles each row by its session (nil: unknown, the row falls back to the folder name);
+    /// `projectTile` names the project tile drawn before it.
     public init(
-        snapshot: SlotSnapshot, sessionName: @escaping (SessionID) -> String?, onRunNext: ((SlotJob) -> Void)?,
-        onCancel: ((SlotJob) -> Void)?, onOpen: ((SlotJob) -> Void)? = nil, summarizesWaiting: Bool = false
+        pools: [SlotPool], entries: [SlotQueueEntry], sessionName: @escaping (SessionID) -> String?,
+        projectTile: @escaping (SlotJob) -> SlotProjectTile, onRunNext: ((SlotJob) -> Void)?, onCancel: ((SlotJob) -> Void)?,
+        maxListHeight: CGFloat? = nil, onDetailShown: @escaping (String) -> Void = { _ in },
+        onDetailHidden: @escaping (String) -> Void = { _ in }, detail: ((SlotJob) -> Detail)?
     ) {
-        self.snapshot = snapshot
-        self.onOpen = onOpen
+        self.pools = pools
+        self.entries = entries
         self.sessionName = sessionName
+        self.projectTile = projectTile
         self.onRunNext = onRunNext
         self.onCancel = onCancel
-        self.summarizesWaiting = summarizesWaiting
+        self.maxListHeight = maxListHeight
+        self.onDetailShown = onDetailShown
+        self.onDetailHidden = onDetailHidden
+        self.detail = detail
+        onOpen = nil
     }
 
     public var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             content(now: context.date)
         }
+        .onChange(of: openJob) { old, new in
+            if let old { onDetailHidden(old) }
+            if let new { onDetailShown(new) }
+        }
+        .onDisappear { if let openJob { onDetailHidden(openJob) } }
+        // A popover hangs off its row: once the row is gone, so is the presentation (never reopened by itself).
+        .onChange(of: entries.map(\.id)) { _, ids in
+            if let openJob, !ids.contains(openJob) { self.openJob = nil }
+        }
     }
 
     private func content(now: Date) -> some View {
-        let sections = SlotQueueSections(jobs: snapshot.jobs, summarizesWaiting: summarizesWaiting)
+        let meters = SlotPoolPresentation.metered(pools)
         return VStack(alignment: .leading, spacing: Spacing.m) {
-            Grid(alignment: .leading, horizontalSpacing: Spacing.m, verticalSpacing: Spacing.m) {
-                ForEach(snapshot.pools, id: \.name) { pool in
-                    meter(SlotPoolPresentation(pool: pool))
+            if !meters.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: Spacing.m, verticalSpacing: Spacing.m) {
+                    ForEach(meters) { meter($0) }
                 }
             }
-            if !snapshot.pools.isEmpty, !snapshot.jobs.isEmpty { Divider() }
-            ForEach(sections.listedJobs) { job in
-                row(job, now: now).transition(.opacity)
-            }
-            if case .summarized(let waiting) = sections.waiting {
-                waitingSummary(waiting, now: now).transition(.opacity)
-            }
+            if !meters.isEmpty, !entries.isEmpty { Divider() }
+            if !entries.isEmpty { list(now: now) }
         }
-        // The popover hangs off the summary row: once it is gone, so is the presentation (never reopened by itself).
-        .onChange(of: sections.isSummarized) { _, summarized in
-            if !summarized { showsWaiting = false }
-        }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: snapshot.jobs.map(\.id))
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: snapshot.pools.map(\.name))
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: entries.map(\.id))
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: meters.map(\.id))
     }
 
-    private func row(_ job: SlotJob, now: Date) -> some View {
-        SlotQueueRow(
-            job: job, presentation: SlotJobPresentation(job: job, sessionName: job.sessionID.flatMap(sessionName), now: now),
-            onRunNext: onRunNext, onCancel: onCancel, onOpen: onOpen)
-    }
-
-    /// The folded waiting jobs: one row (`n waiting · next: <session>`) opening a popover with every waiting job.
-    private func waitingSummary(_ waiting: [SlotJob], now: Date) -> some View {
-        let summary = SlotWaitingSummary(waiting: waiting, sessionName: sessionName)
-        return Button {
-            showsWaiting = true
-        } label: {
-            HStack(spacing: Spacing.m) {
-                Image(systemName: "hourglass").foregroundStyle(.secondary).frame(width: 16)
-                Text(verbatim: summary.text).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: Spacing.s)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
+    @ViewBuilder private func list(now: Date) -> some View {
+        let rows = VStack(alignment: .leading, spacing: Spacing.m) {
+            ForEach(entries) { row($0, now: now).transition(.opacity) }
         }
-        .buttonStyle(.plain)
-        .help(Text("Show every waiting job", bundle: #bundle))
-        .accessibilityLabel(Text(verbatim: summary.accessibilityLabel))
-        .accessibilityIdentifier("slots-waiting-summary")
-        .popover(isPresented: $showsWaiting, arrowEdge: .trailing) {
-            SlotWaitingPopover(waiting: waiting) { row($0, now: now) }
+        if let maxListHeight {
+            ScrollView {
+                rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: SlotQueueListMetrics.listHeight(content: rowsHeight, maxHeight: maxListHeight))
+        } else {
+            rows
         }
     }
 
-    /// One `GridRow` per pool: name | bar | "used of budget", so every pool's bar has the same x and width.
+    private func row(_ entry: SlotQueueEntry, now: Date) -> some View {
+        let presentation = SlotJobPresentation(entry: entry, sessionName: entry.job.sessionID.flatMap(sessionName), now: now)
+        let finished = entry.finish != nil
+        return SlotQueueRow(
+            job: entry.job, presentation: presentation, tile: projectTile(entry.job),
+            onRunNext: finished ? nil : onRunNext, onCancel: finished ? nil : onCancel,
+            onOpen: detail != nil ? { openJob = $0.id } : onOpen
+        )
+        .popover(isPresented: presented(entry.id), arrowEdge: .trailing) {
+            if let detail { detail(entry.job) }
+        }
+    }
+
+    private func presented(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { openJob == id },
+            set: { shown in
+                if shown { openJob = id } else if openJob == id { openJob = nil }
+            })
+    }
+
+    /// One `GridRow` per pool: name | bar | "used of budget", so every pool's bar has the same x and width. The bar is
+    /// the footer's `UsageMeter`: an empty track at 0.
     private func meter(_ pool: SlotPoolPresentation) -> some View {
         GridRow {
             Text(verbatim: pool.displayTitle).font(.caption.weight(.semibold)).lineLimit(1)
                 .footerAnchor("slots-pool-\(pool.title)", .label)
-            ProgressView(value: pool.fraction)
-                .progressViewStyle(.linear)
-                .controlSize(.small)
+            UsageMeter(fraction: pool.fraction, elapsed: nil, fill: AnyShapeStyle(Color.accentColor), barHeight: SidebarFooterMetrics.barHeight)
                 .gridColumnAlignment(.leading)
                 .frame(maxWidth: .infinity)
                 .footerAnchor("slots-pool-\(pool.title)", .bar)
@@ -114,49 +135,50 @@ public struct SlotQueueList: View {
     }
 }
 
-/// Every waiting job in queue order, with the rows' own hover and accessibility actions; fits its rows up to
-/// `SlotQueueListMetrics.popoverMaxHeight`, then scrolls. Its own view so the measured height starts fresh with each presentation.
-private struct SlotWaitingPopover<Row: View>: View {
-    let waiting: [SlotJob]
-    @ViewBuilder let row: (SlotJob) -> Row
-    @State private var contentHeight: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                ForEach(waiting) { row($0).transition(.opacity) }
-            }
-            .padding(Spacing.m)
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: waiting.map(\.id))
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: ContentWidth.slotWaitingPopover, height: SlotQueueListMetrics.popoverHeight(content: contentHeight))
-        .presentationCompactAdaptation(.popover)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("slots-waiting-popover")
+extension SlotQueueList where Detail == EmptyView {
+    /// Rows open nothing in place: a click calls `onOpen` (the menu bar helper opens the job's window).
+    public init(
+        pools: [SlotPool], entries: [SlotQueueEntry], sessionName: @escaping (SessionID) -> String?,
+        projectTile: @escaping (SlotJob) -> SlotProjectTile, onRunNext: ((SlotJob) -> Void)?, onCancel: ((SlotJob) -> Void)?,
+        onOpen: ((SlotJob) -> Void)? = nil, maxListHeight: CGFloat? = nil
+    ) {
+        self.pools = pools
+        self.entries = entries
+        self.sessionName = sessionName
+        self.projectTile = projectTile
+        self.onRunNext = onRunNext
+        self.onCancel = onCancel
+        self.onOpen = onOpen
+        detail = nil
+        onDetailShown = { _ in }
+        onDetailHidden = { _ in }
+        self.maxListHeight = maxListHeight
     }
 }
 
-/// The waiting popover's height. Pure.
+/// The job list's height. Pure.
 enum SlotQueueListMetrics {
-    static let popoverMaxHeight: CGFloat = 420
-    /// Fits the rows up to `popoverMaxHeight`, then scrolls; before the first measurement a minimal height.
-    static func popoverHeight(content: CGFloat) -> CGFloat {
-        min(max(content, 44), popoverMaxHeight)
+    /// Past this the rows scroll, so the session list keeps the sidebar.
+    static let listMaxHeight: CGFloat = 260
+    /// Fits the rows up to `maxHeight`, then scrolls.
+    static func listHeight(content: CGFloat, maxHeight: CGFloat = listMaxHeight) -> CGFloat {
+        min(max(content, 0), maxHeight)
     }
 }
 
-/// One job: leading hammer/hourglass, title (tail-truncated) + pool chip + `×N` chip, detail line. On hover or keyboard
-/// focus Cancel (⊗) replaces the leading glyph and Run next (↑) shows at the trailing edge. Hidden they are transparent,
-/// take no clicks and leave the accessibility tree (VoiceOver skips invisible buttons) but stay keyboard-focusable, and
-/// focusing one reveals both; the row's named accessibility actions cover VoiceOver. iOS has no hover: always shown.
+/// One job (#746): leading state glyph (muted spinner running, dotted circle waiting, exit glyph finished), then the
+/// project's tile and the session's name with the age trailing, the lane below. On hover or keyboard focus Cancel (⊗)
+/// replaces the leading glyph and Run next (↑) shows at the trailing edge. Hidden they are transparent, take no clicks
+/// and leave the accessibility tree (VoiceOver skips invisible buttons) but stay keyboard-focusable, and focusing one
+/// reveals both; the row's named accessibility actions cover VoiceOver. iOS has no hover: always shown.
 private struct SlotQueueRow: View {
     private enum Action: Hashable { case runNext, cancel }
+    /// The project tile's size on line 1.
+    static let tileSize: CGFloat = 14
 
     let job: SlotJob
     let presentation: SlotJobPresentation
+    let tile: SlotProjectTile
     let onRunNext: ((SlotJob) -> Void)?
     let onCancel: ((SlotJob) -> Void)?
     let onOpen: ((SlotJob) -> Void)?
@@ -164,7 +186,7 @@ private struct SlotQueueRow: View {
     @FocusState private var focus: Action?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var showsRunNext: Bool { onRunNext != nil && !presentation.isRunning }
+    private var showsRunNext: Bool { onRunNext != nil && presentation.state == .waiting }
 
     private var revealed: Bool {
         #if os(iOS)
@@ -179,22 +201,24 @@ private struct SlotQueueRow: View {
             leading.frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Spacing.s) {
+                    ProjectTile(icon: tile.icon, tint: tile.tint, image: tile.image)
+                        .scaleEffect(Self.tileSize / SidebarMetrics.tile)
+                        .frame(width: Self.tileSize, height: Self.tileSize)
                     Text(verbatim: presentation.title).lineLimit(1).truncationMode(.tail)
-                    chip(presentation.poolTag)
-                    if let multiplier = presentation.multiplier { chip(multiplier) }
+                    Spacer(minLength: Spacing.s)
+                    Text(verbatim: presentation.elapsed).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        .fixedSize()
                 }
-                Text(verbatim: presentation.detail)
+                Text(verbatim: presentation.lane)
                     .font(.caption)
-                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
             }
-            Spacer(minLength: Spacing.s)
             if showsRunNext { runNextButton }
         }
         .contentShape(Rectangle())
-        // The row's own buttons take their clicks first; anywhere else opens the job's window.
+        // The row's own buttons take their clicks first; anywhere else opens the job's details.
         .onTapGesture { if let onOpen { act { onOpen(job) } } }
         .help(onOpen == nil ? Text(verbatim: "") : Text("Show this job's output and progress", bundle: #bundle))
         .onHover { hovering = $0 }
@@ -217,24 +241,35 @@ private struct SlotQueueRow: View {
 
     /// The state glyph; with a Cancel action, the Cancel button over it while revealed.
     @ViewBuilder private var leading: some View {
-        let glyph = Image(systemName: presentation.isRunning ? "hammer" : "hourglass").foregroundStyle(.secondary)
         if let onCancel {
             ZStack {
-                glyph.opacity(revealed ? 0 : 1).accessibilityHidden(true)
+                glyph.opacity(revealed ? 0 : 1)
                 Button(String(localized: "Cancel Job", bundle: #bundle), systemImage: "xmark.circle") { act { onCancel(job) } }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .opacity(revealed ? 1 : 0)
                     .allowsHitTesting(revealed)
                     .focused($focus, equals: .cancel)
-                    .help(presentation.isRunning
+                    .help(presentation.state == .running
                         ? Text("Stop this job", bundle: #bundle)
                         : Text("Remove this job from the queue", bundle: #bundle))
                     .accessibilityIdentifier("slots-cancel-\(presentation.id)")
             }
         } else {
-            glyph.accessibilityHidden(true)
+            glyph
         }
+    }
+
+    @ViewBuilder private var glyph: some View {
+        Group {
+            if let symbol = presentation.state.symbol {
+                Image(systemName: symbol)
+                    .foregroundStyle(presentation.state.isFailure ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary))
+            } else {
+                GlyphSpinner(color: .secondary).frame(width: SidebarMetrics.glyph, height: SidebarMetrics.glyph)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     private var runNextButton: some View {
@@ -256,15 +291,5 @@ private struct SlotQueueRow: View {
     private func act(_ action: () -> Void) {
         hovering = false
         action()
-    }
-
-    private func chip(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.caption2)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, Spacing.s)
-            .background(.quaternary, in: Capsule())
-            .fixedSize()
     }
 }

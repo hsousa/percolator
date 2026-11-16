@@ -54,10 +54,14 @@ public final class HostScope {
     /// The host's machine-wide build/test queue (#192), followed from `start()` while the host is connected (it
     /// resubscribes after a reconnect on its own).
     public let slots: SlotQueue
-    /// One followed timeline per xcslot job while a job window shows it (#707), none kept warm: each holds a daemon
-    /// follow (16 per connection). Leases are released by the windows, which let go when the scope is replaced or
-    /// removed (`SlotJobWindow`); `stop()` has nothing more to close.
+    /// One followed timeline per xcslot job while a job window (#707) or a queue row's popover (#746) shows it, none
+    /// kept warm: each holds a daemon follow (16 per connection). Leases are released by the windows and popovers,
+    /// which let go when they close or the scope is replaced or removed (`SlotJobWindow`); `stop()` has nothing more
+    /// to close.
     public let slotTimelines: SlotTimelineRegistry
+    /// The footer's queue rows (#746), one per host for every window: follows `slots` from `start()` and keeps a
+    /// just-finished job listed with its exit.
+    public let slotLinger: SlotQueueLinger
     /// Stored attachments' bytes (composer and transcript thumbnails, Quick Look), asked of this host's daemon (#130).
     public let attachmentPreviews: AttachmentPreviews
     /// Inline transcript images' decoded thumbnails (#477), per (session, row, path); memory only, nothing to close.
@@ -129,6 +133,7 @@ public final class HostScope {
             preview: { [store] id, path, pixels in try await store.projectIconImage(id, path: path, pixels: pixels) })
         slots = SlotQueue(source: { store.client })
         slotTimelines = SlotTimelineRegistry(store: store)
+        slotLinger = SlotQueueLinger(runs: { [weak store] in try? await store?.client?.slotTimelines() })
         let previews = AttachmentPreviews(store: store)
         attachmentPreviews = previews
         // With the previews: an upload becoming ready clears a cached `.missing` for it.
@@ -140,6 +145,7 @@ public final class HostScope {
         notifications.observe(store)
         slots.start()
         notifications.observe(slots: slots)
+        slotLinger.observe(slots: slots)
         if attachmentPruneWatch == nil {
             // Uploads of agents gone from the host (session or agent removed) are cancelled and dropped. Only while
             // connected: a dropped link empties nothing, and a failed upload keeps its source for a retry.
@@ -194,6 +200,7 @@ public final class HostScope {
         attachmentPruneWatch = nil
         providersWatch?.cancel()
         providersWatch = nil
+        slotLinger.stop()
         let slots = slots
         Task { await slots.stop() }
     }

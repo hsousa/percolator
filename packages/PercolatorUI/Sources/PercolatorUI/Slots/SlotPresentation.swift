@@ -43,47 +43,134 @@ public struct SlotQueueSummary: Equatable, Sendable {
     }
 }
 
-/// One job's row in the queue list. Pure.
+/// One row of a queue list (#746): a job in the daemon's snapshot, or one that just finished and lingers
+/// (`SlotQueueLinger`) with how it ended.
+public struct SlotQueueEntry: Equatable, Sendable, Identifiable {
+    public enum Finish: Equatable, Sendable {
+        /// Its exit isn't known yet (or couldn't be read).
+        case pending
+        /// The run's exit status; nil: it ended without one (yielded, unqueued, writer gone).
+        case exit(Int32?)
+    }
+
+    public let job: SlotJob
+    /// nil while the job is in the snapshot.
+    public let finish: Finish?
+    /// When this client saw it leave the snapshot.
+    public let finishedAt: Date?
+
+    public var id: String { job.id }
+
+    public init(job: SlotJob, finish: Finish? = nil, finishedAt: Date? = nil) {
+        self.job = job
+        self.finish = finish
+        self.finishedAt = finishedAt
+    }
+
+    /// The snapshot's jobs as rows, nothing lingering (the menu bar helper).
+    public static func live(_ jobs: [SlotJob]) -> [SlotQueueEntry] { jobs.map { SlotQueueEntry(job: $0) } }
+}
+
+/// One job's row in the queue list (#746). Line 1: the session's name with the age trailing; line 2: the lane
+/// (`SlotLaneText`). Project, pool and weight are only spoken (the row draws the project's tile). Pure.
 public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
+    public enum State: Equatable, Sendable {
+        case running, waiting, succeeded
+        case failed(Int32)
+        /// Finished, how unknown (no exit status, or not read yet).
+        case ended
+
+        /// The state glyph; nil for running (the session spinner, muted).
+        public var symbol: String? {
+            switch self {
+            case .running: nil
+            case .waiting: "circle.dotted"
+            case .succeeded: "checkmark.circle"
+            case .failed: "xmark.circle"
+            case .ended: "circle"
+            }
+        }
+
+        /// Drawn in the error colour; every other state is muted.
+        public var isFailure: Bool { if case .failed = self { true } else { false } }
+    }
+
     public let id: String
     /// The session's name; without one (a CLI run in a checkout, a session this client doesn't know) the worktree's
     /// folder name, else the project.
     public let title: String
-    /// `project · label · running 6m` / `project · label · waiting 2m`. No position: the list's order shows it.
-    public let detail: String
-    /// `×N` beside the pool chip, only when the job takes more than one slot.
-    public let multiplier: String?
-    public let isRunning: Bool
-    /// The job's pool for people: "VMs", "Xcode".
-    public let poolTag: String
+    /// `11m`: running since admission, waiting since enqueue, finished: how long it ran (frozen).
+    public let elapsed: String
+    /// The label (else the command) with the project's package prefix stripped (`test Core (scoped)`).
+    public let lane: String
+    public let state: State
     /// Run next applies to a waiting job whose worktree maps to a session.
     public let canRunNext: Bool
-    /// `<title>, <detail>, <pool>[, ×N]`.
-    public var accessibilityLabel: String {
-        [title, detail, poolTag, multiplier].compactMap(\.self).joined(separator: ", ")
+    /// `<title>, <project>, <full lane>, <pool>[, ×N], <state and age>`.
+    public let accessibilityLabel: String
+
+    /// A job in the snapshot.
+    public init(job: SlotJob, sessionName: String?, now: Date) {
+        self.init(entry: SlotQueueEntry(job: job), sessionName: sessionName, now: now)
     }
 
-    /// `sessionName`: the name of `job.sessionID`'s session, nil when there is none or it is unknown.
-    public init(job: SlotJob, sessionName: String?, now: Date) {
+    /// `sessionName`: the name of the job's session, nil when there is none or it is unknown.
+    public init(entry: SlotQueueEntry, sessionName: String?, now: Date) {
+        let job = entry.job
         id = job.id
         title = Self.title(job, sessionName: sessionName)
-        isRunning = job.state == .running
-        poolTag = SlotPoolPresentation.displayName(forPool: job.pool)
-        canRunNext = job.state == .waiting && job.sessionID != nil
-        multiplier = job.weight > 1 ? "×\(job.weight)" : nil
-        if isRunning {
-            let age = SlotStatus.age(now.timeIntervalSince(job.admittedAt ?? job.enqueuedAt))
-            detail = String(localized: "\(job.project) · \(job.shortLabel) · running \(age)", bundle: #bundle)
+        let fullLane = job.lane
+        lane = SlotLaneText.short(fullLane, project: job.project)
+        canRunNext = entry.finish == nil && job.state == .waiting && job.sessionID != nil
+        let admitted = job.admittedAt ?? job.enqueuedAt
+        let phrase: String
+        if let finish = entry.finish {
+            elapsed = SlotStatus.age((entry.finishedAt ?? now).timeIntervalSince(admitted))
+            switch finish {
+            case .exit(0?):
+                state = .succeeded
+                phrase = String(localized: "succeeded, ran \(elapsed)", bundle: #bundle)
+            case .exit(let code?):
+                state = .failed(code)
+                phrase = String(localized: "failed with exit \(code), ran \(elapsed)", bundle: #bundle)
+            case .exit(nil), .pending:
+                state = .ended
+                phrase = String(localized: "finished, ran \(elapsed)", bundle: #bundle)
+            }
+        } else if job.state == .running {
+            state = .running
+            elapsed = SlotStatus.age(now.timeIntervalSince(admitted))
+            phrase = String(localized: "running \(elapsed)", bundle: #bundle)
         } else {
-            let age = SlotStatus.age(now.timeIntervalSince(job.enqueuedAt))
-            detail = String(localized: "\(job.project) · \(job.shortLabel) · waiting \(age)", bundle: #bundle)
+            state = .waiting
+            elapsed = SlotStatus.age(now.timeIntervalSince(job.enqueuedAt))
+            phrase = String(localized: "waiting \(elapsed)", bundle: #bundle)
         }
+        let multiplier = job.weight > 1 ? "×\(job.weight)" : nil
+        accessibilityLabel = [title, job.project, fullLane, SlotPoolPresentation.displayName(forPool: job.pool), multiplier, phrase]
+            .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// What names a job to people (its row, the stop confirmation): the session's name, else the folder's.
     public static func title(_ job: SlotJob, sessionName: String?) -> String {
         let name = sessionName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? job.folderName : name
+    }
+}
+
+/// A lane shortened so its distinguishing part survives a narrow row (#746). Pure.
+public enum SlotLaneText {
+    /// `lane` with each word that starts with `project`'s name followed by an uppercase letter cut to the rest
+    /// (`percolator`: `test PercolatorCore (scoped)` -> `test Core (scoped)`); case ignored, spacing kept.
+    public static func short(_ lane: String, project: String) -> String {
+        guard !project.isEmpty else { return lane }
+        let prefix = project.lowercased()
+        return lane.split(separator: " ", omittingEmptySubsequences: false).map { word -> Substring in
+            guard word.count > project.count, word.prefix(project.count).lowercased() == prefix else { return word }
+            let rest = word.dropFirst(project.count)
+            return rest.first?.isUppercase == true ? rest : word
+        }
+        .joined(separator: " ")
     }
 }
 
@@ -109,6 +196,12 @@ public struct SlotPoolPresentation: Equatable, Sendable, Identifiable {
 }
 
 extension SlotPoolPresentation {
+    /// The meters a queue shows: only pools that gate admission (`SlotPool.gatesAdmission`, #746), in the daemon's
+    /// order. Jobs of other pools still list.
+    public static func metered(_ pools: [SlotPool]) -> [SlotPoolPresentation] {
+        pools.filter(\.gatesAdmission).map(SlotPoolPresentation.init)
+    }
+
     /// A pool's name for people: `xcode` is "Xcode", `vm` "VMs", any other name has its first letter capitalized.
     public static func displayName(forPool name: String) -> String {
         switch name {
@@ -116,69 +209,5 @@ extension SlotPoolPresentation {
         case "vm": String(localized: "VMs", bundle: #bundle)
         default: name.prefix(1).uppercased() + name.dropFirst()
         }
-    }
-}
-
-/// How a queue list lays out its jobs. The footer card (`summarizesWaiting`) draws running jobs first, then waiting
-/// ones (each in the daemon's order); past `listedWaitingLimit` waiting jobs it draws one summary row instead
-/// (`SlotWaitingSummary`) that opens a popover with every waiting job, so its height stays bounded. The menu bar helper
-/// lists every job in the daemon's order (per pool, running before waiting). Pure.
-public struct SlotQueueSections: Equatable, Sendable {
-    public enum Waiting: Equatable, Sendable {
-        /// Drawn as rows in place.
-        case listed([SlotJob])
-        /// Drawn as one summary row; the popover lists these.
-        case summarized([SlotJob])
-    }
-
-    /// Waiting jobs up to this many are listed; more fold into the summary row.
-    public static let listedWaitingLimit = 2
-
-    public let running: [SlotJob]
-    public let waiting: Waiting
-    /// The rows drawn in place.
-    public let listedJobs: [SlotJob]
-
-    public init(jobs: [SlotJob], summarizesWaiting: Bool) {
-        running = jobs.filter { $0.state == .running }
-        let waitingJobs = jobs.filter { $0.state != .running }
-        guard summarizesWaiting else {
-            waiting = .listed(waitingJobs)
-            listedJobs = jobs
-            return
-        }
-        if waitingJobs.count > Self.listedWaitingLimit {
-            waiting = .summarized(waitingJobs)
-            listedJobs = running
-        } else {
-            waiting = .listed(waitingJobs)
-            listedJobs = running + waitingJobs
-        }
-    }
-
-    /// The summary row (and the popover hanging off it) shows.
-    public var isSummarized: Bool {
-        if case .summarized = waiting { true } else { false }
-    }
-}
-
-/// The footer card's summary row for folded waiting jobs: `6 waiting · next: <session>`. Pure.
-public struct SlotWaitingSummary: Equatable, Sendable {
-    public let text: String
-    public let accessibilityLabel: String
-
-    /// `waiting` in the daemon's order (per pool, the first runs first); `sessionName` as `SlotJobPresentation`'s.
-    public init(waiting: [SlotJob], sessionName: (SessionID) -> String?) {
-        let next = Self.next(in: waiting).map { SlotJobPresentation.title($0, sessionName: $0.sessionID.flatMap(sessionName)) } ?? ""
-        text = String(localized: "\(waiting.count) waiting · next: \(next)", bundle: #bundle)
-        accessibilityLabel = String(localized: "\(waiting.count) waiting, next: \(next)", bundle: #bundle)
-    }
-
-    /// Pools admit independently: each pool's first waiting job is a candidate, the one queued earliest wins (ties: the
-    /// daemon's order).
-    static func next(in waiting: [SlotJob]) -> SlotJob? {
-        var seen = Set<String>()
-        let heads = waiting.filter { seen.insert($0.pool).inserted }
-        return heads.min { $0.enqueuedAt < $1.enqueuedAt }
     }
 }

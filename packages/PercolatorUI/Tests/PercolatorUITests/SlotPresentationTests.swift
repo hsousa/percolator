@@ -86,33 +86,65 @@ import Testing
 
     // MARK: Rows
 
-    @Test func aRunningRowIsTitledBySessionWithTheProjectInItsDetail() {
+    @Test func aRunningRowIsTitledBySessionWithItsAgeTrailingAndTheLaneBelow() {
         let job = Self.job("xcode:1", state: .running, label: "test --ui", weight: 2, admittedAgo: 360)
         let row = SlotJobPresentation(job: job, sessionName: "Fix the queue", now: Self.now)
         #expect(row.title == "Fix the queue")
-        #expect(row.detail == "snout · test --ui · running 6m")
-        #expect(row.multiplier == "×2")
-        #expect(row.isRunning)
+        #expect(row.elapsed == "6m")
+        #expect(row.lane == "test --ui")
+        #expect(row.state == .running)
         #expect(!row.canRunNext)
-        #expect(row.accessibilityLabel == "Fix the queue, snout · test --ui · running 6m, Xcode, ×2")
+        // Everything the row leaves out is spoken: project, full lane, pool, weight, state and age.
+        #expect(row.accessibilityLabel == "Fix the queue, snout, test --ui, Xcode, ×2, running 6m")
     }
 
-    @Test func aWaitingRowHasNoPositionAndCanRunNextOnlyWithASession() {
+    @Test func aWaitingRowAgesFromItsEnqueueAndCanRunNextOnlyWithASession() {
         for position in [1, 2, 3] {
             let job = Self.job("xcode:2", state: .waiting, position: position, enqueuedAgo: 120)
             let waiting = SlotJobPresentation(job: job, sessionName: "snt-1", now: Self.now)
-            #expect(waiting.detail == "snout · build · waiting 2m")
+            #expect(waiting.elapsed == "2m")
+            #expect(waiting.state == .waiting)
             #expect(waiting.canRunNext)
+            #expect(waiting.accessibilityLabel == "snt-1, snout, build, Xcode, waiting 2m")
         }
         let unmatched = SlotJobPresentation(job: Self.job("xcode:3", state: .waiting, position: 1, session: nil), sessionName: nil, now: Self.now)
         #expect(!unmatched.canRunNext)
     }
 
-    @Test func aWeightOfOneHasNoMultiplier() {
-        let row = SlotJobPresentation(job: Self.job("xcode:1", state: .running, admittedAgo: 5), sessionName: "s", now: Self.now)
-        #expect(row.multiplier == nil)
-        #expect(!row.detail.contains("×"))
-        #expect(row.accessibilityLabel == "s, snout · build · running <1m, Xcode")
+    @Test func aRowWithoutALabelShowsItsCommand() {
+        var job = Self.job("xcode:1", state: .running, admittedAgo: 5)
+        job.label = ""
+        job.command = "xcodebuild -scheme Percolator test"
+        let row = SlotJobPresentation(job: job, sessionName: "s", now: Self.now)
+        #expect(row.lane == "xcodebuild -scheme Percolator test")
+        #expect(row.accessibilityLabel == "s, snout, xcodebuild -scheme Percolator test, Xcode, running <1m")
+    }
+
+    @Test func aFinishedRowFreezesItsRunTimeAndSaysHowItEnded() {
+        let job = Self.job("xcode:1", state: .running, admittedAgo: 400)
+        let finishedAt = Self.now.addingTimeInterval(-40)
+        func row(_ finish: SlotQueueEntry.Finish) -> SlotJobPresentation {
+            SlotJobPresentation(entry: SlotQueueEntry(job: job, finish: finish, finishedAt: finishedAt), sessionName: "s", now: Self.now)
+        }
+        #expect(row(.exit(0)).state == .succeeded)
+        #expect(row(.exit(0)).elapsed == "6m")
+        #expect(row(.exit(0)).accessibilityLabel == "s, snout, build, Xcode, succeeded, ran 6m")
+        #expect(row(.exit(65)).state == .failed(65))
+        #expect(row(.exit(65)).accessibilityLabel == "s, snout, build, Xcode, failed with exit 65, ran 6m")
+        #expect(row(.pending).state == .ended)
+        #expect(row(.exit(nil)).state == .ended)
+        #expect(row(.pending).accessibilityLabel == "s, snout, build, Xcode, finished, ran 6m")
+        #expect(!row(.pending).canRunNext)
+    }
+
+    @Test func theStateGlyphsAreMutedExceptAFailure() {
+        #expect(SlotJobPresentation.State.running.symbol == nil, "running draws the spinner")
+        #expect(SlotJobPresentation.State.waiting.symbol == "circle.dotted")
+        #expect(SlotJobPresentation.State.succeeded.symbol == "checkmark.circle")
+        #expect(SlotJobPresentation.State.failed(1).symbol == "xmark.circle")
+        #expect(SlotJobPresentation.State.ended.symbol == "circle")
+        #expect(SlotJobPresentation.State.failed(1).isFailure)
+        #expect(!SlotJobPresentation.State.succeeded.isFailure && !SlotJobPresentation.State.ended.isFailure)
     }
 
     @Test func withoutASessionNameTheTitleIsTheFolderElseTheProject() {
@@ -130,6 +162,38 @@ import Testing
         #expect(SlotJobPresentation.title(Self.job("xcode:1", state: .running), sessionName: nil) == "snt-1")
     }
 
+    // MARK: Lanes
+
+    @Test func theLaneDropsTheProjectsPackagePrefixSoTheDistinguishingPartSurvives() {
+        #expect(SlotLaneText.short("test PercolatorCore", project: "percolator") == "test Core")
+        #expect(SlotLaneText.short("test PercolatorCore (scoped)", project: "percolator") == "test Core (scoped)")
+        #expect(SlotLaneText.short("test PercolatorCore --filter Config", project: "Percolator") == "test Core --filter Config")
+        #expect(SlotLaneText.short("build --ios", project: "percolator") == "build --ios")
+        #expect(SlotLaneText.short("ui vm", project: "percolator") == "ui vm")
+    }
+
+    @Test func theLaneKeepsWordsThatOnlyLookLikeThePrefix() {
+        // The project name alone, a lowercase continuation, another project's name and an empty project stay.
+        #expect(SlotLaneText.short("test Percolator", project: "percolator") == "test Percolator")
+        #expect(SlotLaneText.short("test percolatord", project: "percolator") == "test percolatord")
+        #expect(SlotLaneText.short("test SnoutCore", project: "percolator") == "test SnoutCore")
+        #expect(SlotLaneText.short("test PercolatorCore", project: "") == "test PercolatorCore")
+        #expect(SlotLaneText.short("", project: "percolator") == "")
+        #expect(SlotLaneText.short("a  b", project: "p") == "a  b", "spacing is kept")
+    }
+
+    @Test func threeVariantsOfOnePackageLaneStayDistinguishable() {
+        let labels = ["test PercolatorCore", "test PercolatorCore (scoped)", "test PercolatorCore --filter Slot"]
+        let lanes = labels.map { label in
+            var job = Self.job("xcode:1", state: .running, label: label, admittedAgo: 5)
+            job.project = "percolator"
+            return SlotJobPresentation(job: job, sessionName: "s", now: Self.now).lane
+        }
+        #expect(lanes == ["test Core", "test Core (scoped)", "test Core --filter Slot"])
+    }
+
+    // MARK: Meters
+
     @Test func aPoolMeterSaysHowMuchOfItsBudgetIsInUse() {
         let pool = SlotPoolPresentation(pool: SlotPool(name: "xcode", budget: 4, used: 3))
         #expect(pool.title == "xcode")
@@ -138,6 +202,19 @@ import Testing
         #expect(pool.accessibilityLabel == "Xcode, 3 of 4")
         #expect(SlotPoolPresentation(pool: SlotPool(name: "vm", budget: 2, used: 5)).fraction == 1)
         #expect(SlotPoolPresentation(pool: SlotPool(name: "vm", budget: 0, used: 0)).fraction == 0)
+    }
+
+    @Test func onlyPoolsThatGateAdmissionAreMetered() {
+        let pools = ["xcode", "tests", "vm", "screen", "android"].map { SlotPool(name: $0, budget: 2, used: 0) }
+        #expect(SlotPoolPresentation.metered(pools).map(\.title) == ["xcode", "vm"])
+        #expect(SlotPoolPresentation.metered([]).isEmpty)
+    }
+
+    @Test func anEmptyMeterDrawsNoFill() {
+        #expect(UsageMeter.fillWidth(fraction: 0, width: 120) == 0)
+        #expect(UsageMeter.fillWidth(fraction: 0.5, width: 120) == 60)
+        #expect(UsageMeter.fillWidth(fraction: 2, width: 120) == 120)
+        #expect(UsageMeter.fillWidth(fraction: -1, width: 120) == 0)
     }
 
     // MARK: Status bar
@@ -167,12 +244,10 @@ import Testing
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SlotPoolTagTests {
-    @Test func jobsAreTaggedWithTheirPoolsDisplayName() {
+    @Test func aRowSpeaksItsPoolsDisplayName() {
         let now = SlotPresentationTests.now
         let row = SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), sessionName: nil, now: now)
-        #expect(row.accessibilityLabel == "\(row.title), \(row.detail), VMs")
-        #expect(SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), sessionName: nil, now: now).poolTag == "VMs")
-        #expect(SlotJobPresentation(job: SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 5), sessionName: nil, now: now).poolTag == "Xcode")
+        #expect(row.accessibilityLabel == "snt-1, snout, build, VMs, running <1m")
     }
 
     @Test func aPoolMeterShowsTheDisplayNameButKeepsTheRawTitle() {

@@ -92,8 +92,13 @@ struct MenuBarContent: View {
             if showsQueue {
                 ScrollView {
                     SlotQueueList(
-                        snapshot: model.slots.snapshot,
+                        pools: model.slots.snapshot.pools,
+                        entries: SlotQueueEntry.live(model.slots.snapshot.jobs),
                         sessionName: { model.store.session($0)?.name },
+                        projectTile: { [store = model.store] job in
+                            SlotProjectTile.resolve(
+                                job: job, sessionProject: job.sessionID.flatMap { store.session($0)?.projectID }, projects: store.projects)
+                        },
                         onRunNext: { job in Task { await model.runNext(job) } },
                         onCancel: nil,
                         onOpen: { job in opener.open(slotJob: job.id) }

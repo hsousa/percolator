@@ -52,9 +52,9 @@ final class SlotQueueUITests: PercolatorUITestCase {
         let waitingRow = element("slots-row-\(waiting.id)")
         XCTAssertTrue(runningRow.waitForExistence(timeout: 5))
         XCTAssertTrue(waitingRow.exists)
-        // Rows are titled by their session; the project moves to the detail, the position is gone (#596).
-        XCTAssertTrue(runningRow.label.hasPrefix("other, demo · test --ui · running"), "running row label: \(runningRow.label)")
-        XCTAssertTrue(waitingRow.label.hasPrefix("feature, demo · build · waiting"), "waiting row label: \(waitingRow.label)")
+        // Rows are titled by their session; project, lane, pool and state are spoken (#596, #746).
+        XCTAssertTrue(runningRow.label.hasPrefix("other, demo, test --ui, Xcode, running"), "running row label: \(runningRow.label)")
+        XCTAssertTrue(waitingRow.label.hasPrefix("feature, demo, build, Xcode, waiting"), "waiting row label: \(waitingRow.label)")
         let pool = element("slots-pool-xcode")
         XCTAssertTrue(pool.exists)
         XCTAssertTrue(pool.label.contains("Xcode") && pool.label.contains(" of "), "pool meter label: \(pool.label)")
@@ -97,7 +97,14 @@ final class SlotQueueUITests: PercolatorUITestCase {
         let process = running.process
         _ = try await daemon.poll("the running job's owner to exit", timeout: .seconds(10)) { process.isRunning ? nil : true }
         XCTAssertTrue(element("slots-row-\(waiting.id)").waitForExistence(timeout: 5))
-        waitUntilGone("slots-row-\(running.id)", timeout: 10)
+        // A stopped run ran: its row lingers as finished (#746), with no Cancel left to offer.
+        let finished = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS 'finished, ran' OR label CONTAINS 'failed with exit'"),
+            object: element("slots-row-\(running.id)"))
+        XCTAssertEqual(XCTWaiter().wait(for: [finished], timeout: 10), .completed, "the stopped job's row isn't shown finished")
+        queue.hover()
+        element("slots-row-\(running.id)").hover()
+        XCTAssertFalse(element("slots-cancel-\(running.id)").waitForExistence(timeout: 2), "a finished row offers Cancel")
 
         // The waiting job is still queued, now first with nothing ahead.
         let nothingAhead = XCTNSPredicateExpectation(
@@ -105,10 +112,10 @@ final class SlotQueueUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [nothingAhead], timeout: 10), .completed, "row label is \"\(row.label)\"")
     }
 
-    /// A full queue (1 running, 6 waiting) keeps the footer bounded (#597): the expanded card lists the running job and
-    /// one summary row; the summary's popover lists every waiting job with the rows' hover actions; the session list is
-    /// inset by the footer, so its last row scrolls clear above it.
-    func testAFullQueueFoldsWaitingJobsIntoASummaryPopoverAndTheListClearsTheFooter() async throws {
+    /// A full queue (1 running, 6 waiting) is one list (#746): every job has its row in the card, none folded away; the
+    /// rows keep their hover actions; the list scrolls inside the card and the session list is inset by the footer, so
+    /// its last row scrolls clear above it (#597).
+    func testAFullQueueListsEveryJobInOneListAndTheSessionListClearsTheFooter() async throws {
         let names = ["main"] + (1...14).map { "s\($0)" }
         let seed = try await daemon.seed(projectName: "demo", sessions: names)
         let running = try daemon.enqueueSlot(worktree: try worktreePath(seed.sessions[1]), label: "test --ui", admitted: true)
@@ -122,36 +129,24 @@ final class SlotQueueUITests: PercolatorUITestCase {
         XCTAssertTrue(queue.waitForExistence(timeout: 20))
         expandQueue(queue)
         XCTAssertTrue(element("slots-row-\(running.id)").waitForExistence(timeout: 5))
-        let summary = element("slots-waiting-summary")
-        XCTAssertTrue(summary.waitForExistence(timeout: 5), "6 waiting jobs didn't fold into a summary row")
-        XCTAssertTrue(summary.label.hasPrefix("6 waiting, next: s2"), "summary label: \(summary.label)")
-        for job in waiting { XCTAssertFalse(element("slots-row-\(job.id)").exists, "\(job.id) is listed in the card") }
+        for job in waiting { XCTAssertTrue(element("slots-row-\(job.id)").waitForExistence(timeout: 5), "\(job.id) isn't listed") }
+        XCTAssertFalse(element("slots-waiting-summary").exists, "waiting jobs still fold into a summary row")
+        // Only gating pools have a meter.
+        XCTAssertTrue(element("slots-pool-xcode").exists)
 
-        clickInFooter("slots-waiting-summary")
-        let popover = element("slots-waiting-popover")
-        XCTAssertTrue(popover.waitForExistence(timeout: 5), "the summary didn't open the waiting popover")
-        for job in waiting {
-            XCTAssertTrue(popover.descendants(matching: .any)["slots-row-\(job.id)"].waitForExistence(timeout: 5), "\(job.id) not in the popover")
+        // The first waiting job's row: hovering reveals Run Next and Cancel; Cancel drops a waiting job at once.
+        let first = waiting[0]
+        let firstRow = element("slots-row-\(first.id)")
+        for _ in 0..<3 where !element("slots-run-next-\(first.id)").exists {
+            queue.hover()
+            firstRow.hover()
+            _ = element("slots-run-next-\(first.id)").waitForExistence(timeout: 3)
         }
-        XCTAssertFalse(popover.descendants(matching: .any)["slots-row-\(running.id)"].exists, "the running job is in the waiting popover")
-        // Same rows, same actions: hovering a waiting job reveals Run Next and Cancel.
-        // A freshly opened popover may miss the first hover (its tracking areas settle as it appears): move off and back.
-        let last = waiting[5]
-        let lastJobRow = popover.descendants(matching: .any)["slots-row-\(last.id)"]
-        let otherRow = popover.descendants(matching: .any)["slots-row-\(waiting[2].id)"]
-        for _ in 0..<3 where !element("slots-run-next-\(last.id)").exists {
-            otherRow.hover()
-            lastJobRow.hover()
-            _ = element("slots-run-next-\(last.id)").waitForExistence(timeout: 3)
-        }
-        XCTAssertTrue(element("slots-run-next-\(last.id)").exists, "hover didn't reveal Run Next in the popover")
-        XCTAssertTrue(element("slots-cancel-\(last.id)").exists)
-        // Cancel on a waiting job drops it at once; the popover follows the queue.
-        element("slots-cancel-\(last.id)").click()
-        waitUntilGone("slots-row-\(last.id)", timeout: 10)
-        app.typeKey(.escape, modifierFlags: [])
-        waitUntilGone("slots-waiting-popover", timeout: 5)
-        XCTAssertTrue(summary.label.hasPrefix("5 waiting"), "summary label after a cancel: \(summary.label)")
+        XCTAssertTrue(element("slots-run-next-\(first.id)").exists, "hover didn't reveal Run Next")
+        XCTAssertTrue(element("slots-cancel-\(first.id)").exists)
+        element("slots-cancel-\(first.id)").click()
+        waitUntilGone("slots-row-\(first.id)", timeout: 10)
+        XCTAssertTrue(element("slots-row-\(waiting[1].id)").exists)
 
         // The list's last row scrolls clear of the footer.
         let sidebar = element("sidebar")

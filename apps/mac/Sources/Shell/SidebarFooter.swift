@@ -54,8 +54,7 @@ struct SidebarFooter: View {
                     VStack(spacing: 0) {
                         FooterProvidersCard(store: host.store)
                         FooterBuildQueue(
-                            slots: host.slots, store: host.store, scene: scene, topSpacing: rows.isEmpty ? 0 : Spacing.s,
-                            onOpen: { [app, ref = host.ref] job in app.openSlotJob(SlotJobWindowID(host: ref, jobID: job.id)) },
+                            host: host, scene: scene, topSpacing: rows.isEmpty ? 0 : Spacing.s,
                             onOpenSettings: {
                                 app.settingsHost = host.ref
                                 app.settingsTab = .buildQueue

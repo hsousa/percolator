@@ -18,6 +18,17 @@ public struct SlotFinishedNotice: Equatable, Sendable {
     }
 }
 
+/// The ONE rule for which jobs left the queue between two snapshots (#746; notices and the footer's linger). Pure.
+public enum SlotFinishes {
+    /// Jobs of `previous` missing from `current`, in `previous`' order: `ran` were running (finished or stopped);
+    /// `left` were waiting (cancelled, or, rarely, admitted and finished between two pushes: only its timeline tells).
+    public static func vanished(previous: [SlotJob], current: [SlotJob]) -> (ran: [SlotJob], left: [SlotJob]) {
+        let remaining = Set(current.map(\.id))
+        let gone = previous.filter { !remaining.contains($0.id) }
+        return (gone.filter { $0.state == .running }, gone.filter { $0.state != .running })
+    }
+}
+
 /// Which queue changes become "long job finished" notices. Pure, like `NotificationPolicy`.
 public enum SlotNotificationPolicy {
     /// A job running in `previous` and gone from `current`, mapped to a session, enqueued at least `threshold` seconds ago
@@ -28,14 +39,12 @@ public enum SlotNotificationPolicy {
         previous: SlotSnapshot?, current: SlotSnapshot, viewing: Set<SessionID>, now: Date, threshold: TimeInterval = 600
     ) -> [SlotFinishedNotice] {
         guard let previous else { return [] }
-        let remaining = Set(current.jobs.map(\.id))
-        return previous.jobs.compactMap { job in
-            guard job.state == .running, !remaining.contains(job.id),
-                  let session = job.sessionID, !viewing.contains(session),
+        return SlotFinishes.vanished(previous: previous.jobs, current: current.jobs).ran.compactMap { job in
+            guard let session = job.sessionID, !viewing.contains(session),
                   now.timeIntervalSince(job.enqueuedAt) >= threshold else { return nil }
             let admitted = job.admittedAt ?? job.enqueuedAt
             return SlotFinishedNotice(
-                sessionID: session, label: job.label.isEmpty ? job.command : job.label,
+                sessionID: session, label: job.lane,
                 waited: max(0, admitted.timeIntervalSince(job.enqueuedAt)), ran: max(0, now.timeIntervalSince(admitted))
             )
         }

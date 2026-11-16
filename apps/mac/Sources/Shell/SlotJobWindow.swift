@@ -66,8 +66,8 @@ struct SlotJobWindow: View {
         }
     }
 
-    /// Shows the report in Finder; never opens it (it's whatever file xcslot named).
-    private static func reveal(_ path: String) {
+    /// Shows the report in Finder; never opens it (it's whatever file xcslot named). Also the job popover's.
+    static func reveal(_ path: String) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 }

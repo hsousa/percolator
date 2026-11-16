@@ -80,4 +80,16 @@ import Testing
         model.reconcile(snapshot: SlotSnapshot(revision: 2, pools: [], jobs: [running]), isLive: false)
         #expect(model.stopping == nil)
     }
+
+    @Test func showSessionSelectsOnlyAKnownSession() {
+        let scene = SceneModel()
+        let model = FooterQueueModel(slots: SlotQueue(source: { nil }), scene: scene)
+        let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+        model.showSession(of: Self.job(1, .running, session: session)) { _ in false }
+        #expect(scene.selectedSessionID == nil)
+        model.showSession(of: Self.job(1, .running)) { _ in true }
+        #expect(scene.selectedSessionID == nil, "a job without a session selects nothing")
+        model.showSession(of: Self.job(1, .running, session: session)) { $0 == session }
+        #expect(scene.selectedSessionID == session)
+    }
 }

@@ -15,10 +15,12 @@ extension SlotJob {
         return !name.isEmpty && name != "/"
     }
 
-    /// The label, else the command, shortened for a chip.
+    /// What the job runs for people: the label, else the command.
+    public var lane: String { label.isEmpty ? command : label }
+
+    /// `lane`, shortened for a chip.
     public var shortLabel: String {
-        let text = label.isEmpty ? command : label
-        return text.count > 40 ? String(text.prefix(39)) + "…" : text
+        lane.count > 40 ? String(lane.prefix(39)) + "…" : lane
     }
 }
 

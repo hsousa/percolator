@@ -138,10 +138,12 @@ import Testing
         #expect(scope.notifications.isObserving)
         #expect(scope.notifications.isFollowingEvents)
         #expect(scope.notifications.isObservingSlots)
+        #expect(scope.slotLinger.isObservingSlots, "the footer's rows don't follow the queue (#746)")
         #expect(scope.slots.isFollowing)
         scope.stop()
         #expect(!scope.notifications.isObserving)
         #expect(!scope.notifications.isObservingSlots)
+        #expect(!scope.slotLinger.isObservingSlots)
         #expect(await F.eventually { !scope.slots.isFollowing })
         await hosts.stopAll()
     }

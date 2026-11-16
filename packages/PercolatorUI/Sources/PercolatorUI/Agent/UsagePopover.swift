@@ -131,7 +131,8 @@ struct UsageMeter: View {
             .frame(height: barHeight)
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
-                    RoundedRectangle(cornerRadius: barHeight / 2).fill(fill).frame(width: proxy.size.width * min(1, max(0, fraction)))
+                    RoundedRectangle(cornerRadius: barHeight / 2).fill(fill)
+                        .frame(width: Self.fillWidth(fraction: fraction, width: proxy.size.width))
                     if let elapsed {
                         RoundedRectangle(cornerRadius: Self.tickWidth / 2)
                             .fill(.primary.opacity(Self.tickOpacity))
@@ -142,6 +143,11 @@ struct UsageMeter: View {
             }
             .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
+    }
+
+    /// The fill's width: `fraction` of `width`, clamped to the track (0 draws no fill).
+    nonisolated static func fillWidth(fraction: Double, width: CGFloat) -> CGFloat {
+        width * min(1, max(0, fraction))
     }
 }
 

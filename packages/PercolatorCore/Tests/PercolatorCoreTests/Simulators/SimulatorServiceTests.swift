@@ -492,8 +492,11 @@ final class FactoryCalls: @unchecked Sendable {
 
     /// The noise PNG. Callers suspend while it is built; a caller's cancellation (its time limit) ends only its
     /// own wait, never the shared build.
-    static func noisy() async throws -> Data {
-        guard let result = await untilCancelled({ await noisyFixture.result }) else { throw CancellationError() }
+    static func noisy() async throws -> Data { try await awaitFixture(noisyFixture) }
+
+    /// `build`'s data; a caller's cancellation ends only its own wait, never `build`.
+    static func awaitFixture(_ build: Task<Data, any Error>) async throws -> Data {
+        guard let result = await untilCancelled({ await build.result }) else { throw CancellationError() }
         return try result.get()
     }
 
@@ -504,11 +507,22 @@ final class FactoryCalls: @unchecked Sendable {
         await cache.removeAll()
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCancelledWaitForTheNoisyFixtureLeavesTheSharedBuildRunning() async throws {
-        let cancelled = Task { try await Self.noisy() }
+    /// A build of its own, held until the test releases it: the shared `noisyFixture` may already be built by another
+    /// test, and then a cancelled wait races its result (#727).
+    @Test(.timeLimit(.minutes(1))) func aCancelledWaitForAFixtureBuildLeavesTheBuildRunning() async throws {
+        let (release, releaseBuild) = AsyncStream<Never>.makeStream()
+        let build = Task<Data, any Error> {
+            for await _ in release {}
+            try Task.checkCancellation()
+            return Data([1, 2, 3])
+        }
+        defer { build.cancel() }
+        let cancelled = Task { try await Self.awaitFixture(build) }
         cancelled.cancel()
         await #expect(throws: CancellationError.self) { try await cancelled.value }
-        #expect(try await Self.noisy().count > Int(AttachmentLimits.maxReadBytes))
+        #expect(!build.isCancelled)
+        releaseBuild.finish()
+        #expect(try await Self.awaitFixture(build) == Data([1, 2, 3]))
     }
 
     @Test(.timeLimit(.minutes(1))) func anOversizedScreenshotIsDownscaledInlineButStoredInFull() async throws {

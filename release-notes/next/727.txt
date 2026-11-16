@@ -1,0 +1,1 @@
+INTERNAL: Fixed a PercolatorCore test flake where a cancelled wait for the shared noise-PNG fixture raced an already-built result. (#727)

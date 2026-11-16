@@ -1,6 +1,14 @@
 # Incremental transcript (#628)
 
-- Hosts keep one `IncrementalTranscript` per surface (`@State`: `AgentSurfaceView`, `TaskDetailView` reads `subagentRows` from its own), never `TranscriptBuilder.rows` per publish (reference only: tests, non-session hosts).
+## Agent surface split (#638)
+
+- `AgentSurfaceView`'s body never reads `session.conversation`: a publish would re-run it and with it `Composer` and `StatusBar` (closure fields never compare equal). It reads `AgentSurfaceFacts` only (Client's narrow observed values: `phase`, `hasItems`, `pendingRequests`; `docs/internals/agent-session.md`). A new surface need that a streamed chunk doesn't change = a new narrow value there + a field on the facts.
+- Conversation readers = child views: `AgentTranscriptSection` (rows, Retry, `taskKeysByToolUse`), `AgentTodoSection` (`IncrementalTodos`: rescans only when a change touches a main-agent TodoWrite/TaskCreate/TaskUpdate item, a known TaskCreate's result, or is unknown; chip from `session.tasks`).
+- Pinned by `AgentSurfaceObservationTests` (incl. a source check of the body), `IncrementalTodosTests`. Trace: `view.body` events (`agent.surface`, `composer`, `statusbar`) while a reply streams = 0 (`docs/internals/perf.md`).
+
+## Rows
+
+- Hosts keep one `IncrementalTranscript` per surface (`@State`: `AgentTranscriptSection` (the agent surface's transcript, #638), `TaskDetailView` reads `subagentRows` from its own), never `TranscriptBuilder.rows` per publish (reference only: tests, non-session hosts).
 - `IncrementalTranscript` (PercolatorUI) keeps `TranscriptBuilder.rows` up to date from `AgentSession.conversationChanges(since:)` (Client `ConversationJournal`). Equality with the full build is pinned by `IncrementalTranscriptTests` (scripted + 40 random seeds).
 - A new row rule goes in `TranscriptBuilder` (`build`/`tail`/`limitTurn`/`streamingOffset`); `tail` (activity row #579, queue, exit) is rebuilt every update from the body's last turn, never cached; anything new a row reads from the conversation needs `ConversationJournal.note` to name its item or tool, else the row goes stale.
 - Falls back to a full build on: unknown changes (gap > 64 revisions, snapshot, clear, prepend), another session, a duplicate tool id, a nested item before its tool call (then `TranscriptBuilder` output until a reset).

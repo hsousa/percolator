@@ -58,8 +58,6 @@ public struct AgentSurfaceView: View {
     @State private var composerInsertion: ComposerInsertion?
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
     @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
-    /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
-    @State private var transcript = IncrementalTranscript(showingActivity: true)
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
@@ -138,10 +136,12 @@ public struct AgentSurfaceView: View {
         self.onReturn = onReturn
     }
 
+    /// Reads no `session.conversation` (#638): a streamed publish re-runs only `AgentTranscriptSection` and
+    /// `AgentTodoSection`, never this body, so the composer and status bar stay put.
     public var body: some View {
-        let conversation = session.conversation
+        let facts = bodyFacts()
         let showsEmptyState = AgentSurfaceRules.showsEmptyState(
-            phase: session.phase, hasItems: !conversation.items.isEmpty, isTurnActive: activity.isTurnActive, mode: activity.mode
+            phase: facts.phase, hasItems: facts.hasItems, isTurnActive: activity.isTurnActive, mode: activity.mode
         )
         VStack(spacing: 0) {
             if activity.mode == .terminal { HandoffBanner(onReturn: onReturn) }
@@ -158,26 +158,13 @@ public struct AgentSurfaceView: View {
             if showsEmptyState {
                 AgentEmptyState()
             } else {
-                TranscriptView(
-                    rows: transcript.rows(for: session, activity: activity),
-                    isTurnActive: activity.isTurnActive,
-                    retry: AgentSurfaceRules.canRetry(mode: activity.mode, block: providerBlock) ? retry(for: conversation) : nil,
-                    hasMore: session.hasMore,
-                    isLoadingOlder: session.isLoadingOlder,
-                    loadOlder: { [session] in await session.loadOlder() },
-                    followRequest: followRequest
+                AgentTranscriptSection(
+                    session: session, activity: activity, providerBlock: providerBlock, followRequest: followRequest,
+                    onFollow: { followRequest += 1 }, queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer
                 )
-                .transformEnvironment(\.messageActionContext) { [queue = queueActions, fork = forkAction] context in
-                    context.queue = queue
-                    context.fork = fork
-                }
-                .overlay { LinkHoverBubbleLayer(hover: linkPreviewer?.hover) }
             }
-            TodoStrip(
-                items: TodoState.current(in: conversation), chip: TasksGating.gated(TasksChipModel(tasks: conversation.tasks), provider: provider),
-                onOpenTasks: TasksGating.gated(onOpenTasks.map { open in { open(nil) } }, provider: provider))
-            .contentColumn()
-            ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
+            AgentTodoSection(session: session, provider: provider, onOpenTasks: onOpenTasks)
+            ForEach(Array(facts.pendingRequests.enumerated()), id: \.element.id) { index, request in
                 PendingRequestView(
                     request: request,
                     draft: session.questionDraftBinding(for: request),
@@ -185,7 +172,7 @@ public struct AgentSurfaceView: View {
                     // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
                     bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus),
                     bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(
-                        surfaceHeight: surfaceHeight, requests: conversation.pendingRequests.count)
+                        surfaceHeight: surfaceHeight, requests: facts.pendingRequests.count)
                 ) { decision in
                     Task { await session.respond(to: request.id, decision: decision) }
                 }
@@ -222,7 +209,7 @@ public struct AgentSurfaceView: View {
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
-                typeAhead: PendingShortcuts.allowsTypeAhead(pendingRequests: conversation.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
+                typeAhead: PendingShortcuts.allowsTypeAhead(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
                 surfaceHasFocus: hasSurfaceFocus
             )
             // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
@@ -258,12 +245,12 @@ public struct AgentSurfaceView: View {
             // A fresh agent invites its first prompt: put the cursor where it is typed.
             if shows { composerFocused = true }
         }
-        .onChange(of: conversation.pendingRequests.first?.id) { old, new in
+        .onChange(of: facts.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.
             if PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new) { composerFocused = false }
         }
         .overlay {
-            if session.phase == .loading && conversation.items.isEmpty { DelayedProgressView() }
+            if facts.phase == .loading && !facts.hasItems { DelayedProgressView() }
         }
         .environment(\.providerInfo, provider)
         #if os(macOS)
@@ -277,11 +264,14 @@ public struct AgentSurfaceView: View {
         .environment(\.attachmentPreviews, attachments?.previews)
         .environment(\.transcriptAttachments, transcriptAttachmentsHolder.resolve(agent: session.agentID, input: attachments))
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
-        .environment(\.taskKeysByToolUse, Dictionary(
-            conversation.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }
-        ))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-surface")
+    }
+
+    /// The body's session reads, counted as one `view.body` run (#638).
+    private func bodyFacts() -> AgentSurfaceFacts {
+        Perf.client.emitEvent(Perf.Name.viewBody, "agent.surface")
+        return AgentSurfaceFacts(session: session)
     }
 
     /// The picture viewer sheet's item (`TranscriptFiles.viewing`, set by a click in a transcript cell).
@@ -322,14 +312,6 @@ public struct AgentSurfaceView: View {
             },
             canEdit: edit.canEdit, locked: locked, revision: edit.revision
         )
-    }
-
-    private func retry(for conversation: Conversation) -> (() -> Void)? {
-        guard let prompt = AgentSurfaceRules.retryPrompt(in: conversation) else { return nil }
-        return {
-            followRequest += 1
-            Task { await session.send(prompt.text, attachments: prompt.attachments) }
-        }
     }
 }
 

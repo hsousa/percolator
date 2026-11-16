@@ -212,6 +212,133 @@ import Testing
         await session.stop()
     }
 
+    /// Counts the observation changes of what an agent surface reads outside its transcript (#638).
+    func trackSurface(_ session: AgentSession, into count: ChangeCount) {
+        withObservationTracking {
+            _ = session.pendingRequests
+            _ = session.hasItems
+            _ = session.tasks
+            _ = session.phase
+        } onChange: {
+            count.add()
+        }
+    }
+
+    @Test func aStreamedReplyWakesNoSurfaceReader() async {
+        let source = FakeAgentSource()
+        let (stream, feed) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Fixtures.snapshot(seq: 1), stream))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        feed.yield(Fixtures.event(2, Self.start()))
+        feed.yield(Fixtures.event(3, Self.block()))
+        await waitUntil { session.conversation.items.count == 1 }
+        #expect(session.hasItems)
+        let changes = ChangeCount()
+        trackSurface(session, into: changes)
+        for seq in UInt64(4) ..< 10 {
+            let before = session.conversationRevision
+            feed.yield(Fixtures.event(seq, Fixtures.delta("x")))
+            await waitUntil { session.conversationRevision > before }
+        }
+        #expect(changes.value == 0)
+        await session.stop()
+    }
+
+    @Test func pendingRequestsAndItemsWakeTheirReadersWhenTheyChange() async {
+        let source = FakeAgentSource()
+        let (stream, feed) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Fixtures.snapshot(seq: 1), stream))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(!session.hasItems)
+        #expect(session.pendingRequests.isEmpty)
+
+        let items = ChangeCount()
+        withObservationTracking { _ = session.hasItems } onChange: { items.add() }
+        feed.yield(Fixtures.event(2, Fixtures.user("u", "go")))
+        await waitUntil { session.hasItems }
+        #expect(items.value == 1)
+
+        let requests = ChangeCount()
+        withObservationTracking { _ = session.pendingRequests } onChange: { requests.add() }
+        feed.yield(Fixtures.event(3, Fixtures.request("r")))
+        await waitUntil { session.pendingRequests.map(\.id) == ["r"] }
+        #expect(requests.value == 1)
+
+        let resolved = ChangeCount()
+        withObservationTracking { _ = session.pendingRequests } onChange: { resolved.add() }
+        feed.yield(Fixtures.event(4, .permissionResolved(PermissionResolution(requestID: "r", outcome: .allowed))))
+        await waitUntil { session.pendingRequests.isEmpty }
+        #expect(resolved.value == 1)
+
+        let cleared = ChangeCount()
+        withObservationTracking { _ = session.hasItems } onChange: { cleared.add() }
+        feed.yield(Fixtures.event(5, .conversationCleared))
+        await waitUntil { !session.hasItems }
+        #expect(cleared.value == 1)
+        await session.stop()
+    }
+
+    @Test func aTurnEndOrExitClearsPendingRequests() async {
+        let source = FakeAgentSource()
+        let (stream, feed) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Fixtures.snapshot(seq: 1), stream))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        feed.yield(Fixtures.event(2, Fixtures.request("r")))
+        await waitUntil { session.pendingRequests.map(\.id) == ["r"] }
+        // A re-request under the same id replaces it.
+        let replaced = PermissionRequest(id: "r", toolName: "Edit", toolUseID: nil, input: .null, description: nil, questions: nil)
+        feed.yield(Fixtures.event(3, .permissionRequested(replaced)))
+        await waitUntil { session.pendingRequests == [replaced] }
+        feed.yield(Fixtures.event(4, .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1, costUSD: nil))))
+        await waitUntil { session.pendingRequests.isEmpty }
+        feed.yield(Fixtures.event(5, Fixtures.request("s")))
+        await waitUntil { session.pendingRequests.map(\.id) == ["s"] }
+        feed.yield(Fixtures.event(6, .processExited(ProcessExit(status: 0, signaled: false, message: nil))))
+        await waitUntil { session.pendingRequests.isEmpty }
+        await session.stop()
+    }
+
+    @Test func aSnapshotSetsPendingRequestsAndItems() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        var snapshot = Fixtures.snapshot(seq: 1, items: [.user(UserMessage(id: "u", text: "hi", parentToolUseID: nil))])
+        snapshot.conversation.pendingRequests = [
+            PermissionRequest(id: "r", toolName: "Bash", toolUseID: nil, input: .null, description: nil, questions: nil)
+        ]
+        source.enqueue(.stream(snapshot, stream))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(session.hasItems)
+        #expect(session.pendingRequests.map(\.id) == ["r"])
+        await session.stop()
+    }
+
+    @Test func aHiddenSessionCatchesUpItsSurfaceValuesWhenShown() async {
+        let source = FakeAgentSource()
+        let (stream, feed) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Fixtures.snapshot(seq: 1), stream))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        session.setShown(false)
+        feed.yield(Fixtures.event(2, Fixtures.user("u", "go")))
+        feed.yield(Fixtures.event(3, Fixtures.request("r")))
+        await poll { session.pendingEventCount == 2 }
+        #expect(!session.hasItems)
+        #expect(session.pendingRequests.isEmpty)
+        session.setShown(true)
+        #expect(session.hasItems)
+        #expect(session.pendingRequests.map(\.id) == ["r"])
+        await session.stop()
+    }
+
     @Test func stopWhileHiddenDropsWhatWasPending() async {
         let source = FakeAgentSource()
         let (stream, feed) = FakeAgentSource.makeStream()

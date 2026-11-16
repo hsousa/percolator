@@ -226,8 +226,14 @@ struct Composer: View {
 
     var slashRows: [SlashRow]? { slashState?.rows }
 
+    /// `slashState` for the body, counted as one `view.body` run (#638: 0 while a reply streams).
+    private func bodySlashState() -> (rows: [SlashRow], token: SlashToken)? {
+        Perf.client.emitEvent(Perf.Name.viewBody, "composer")
+        return slashState
+    }
+
     var body: some View {
-        let state = slashState
+        let state = bodySlashState()
         // The popover isn't drawn here: the capsule hands it, with the global frames it is placed by, to the agent surface,
         // which floats it from a full-size layer (`SlashPopoverLayer`). Showing it never resizes or moves the composer. It
         // follows the token's `/` (#280): the field measures that character while the popover shows; until a measurement

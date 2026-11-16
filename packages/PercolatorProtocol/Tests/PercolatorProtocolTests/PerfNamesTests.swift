@@ -12,13 +12,13 @@ import Testing
     @Test func namesArePinned() {
         let names: [StaticString] = [
             Perf.Name.eventApply, Perf.Name.agentPublish, Perf.Name.sceneStatePersist, Perf.Name.sessionSwitch,
-            Perf.Name.terminalDeliver, Perf.Name.terminalParse, Perf.Name.terminalReattach,
+            Perf.Name.terminalDeliver, Perf.Name.terminalParse, Perf.Name.terminalReattach, Perf.Name.viewBody,
             Perf.Name.transcriptRows, Perf.Name.transcriptUpdate, Perf.Name.transcriptMeasure, Perf.Name.markdownParse,
             Perf.Name.request, Perf.Name.stateWrite, Perf.Name.sessionUpserted, Perf.Name.gitSpawn, Perf.Name.agentFrame,
         ]
         #expect(names.map { "\($0)" } == [
             "store.apply", "agent.publish", "scene.persist", "session.switch",
-            "terminal.deliver", "terminal.parse", "terminal.reattach",
+            "terminal.deliver", "terminal.parse", "terminal.reattach", "view.body",
             "transcript.rows", "transcript.update", "transcript.measure", "markdown.parse",
             "request", "state.write", "session.upserted", "git.spawn", "agent.frame",
         ])

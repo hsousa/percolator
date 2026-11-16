@@ -35,6 +35,8 @@ public enum Perf {
         // Client events.
         /// A terminal attaching again. Message: why (`overflow`, `inputDropped`, `streamEnded`, `bind`, `restart`).
         public static let terminalReattach: StaticString = "terminal.reattach"
+        /// A watched view's body ran (#638). Message: the view (`agent.surface`, `composer`, `statusbar`).
+        public static let viewBody: StaticString = "view.body"
         // Transcript intervals.
         public static let transcriptRows: StaticString = "transcript.rows"
         public static let transcriptUpdate: StaticString = "transcript.update"

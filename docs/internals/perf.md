@@ -27,6 +27,7 @@ Subsystem `dev.percolator.perf`, `Perf` in PercolatorProtocol (names pinned by `
 | client | `terminal.deliver` | interval | `TerminalSession` per output event on main (#642): replay/live split + handing to renderers (the parse is not in it) | bytes |
 | client | `terminal.parse` | interval | `TerminalFeedQueue` per parse batch, off main (renderer's feed worker) | `replay`/`live` + bytes |
 | client | `terminal.reattach` | event | `TerminalSession` attaching again | `overflow`/`inputDropped` (daemon notice), `streamEnded` (client ended it: past `byteCapacity` or a byte gap), `bind`, `restart` |
+| client | `view.body` | event | body of `AgentSurfaceView`, `Composer`, `StatusBar` (#638: all three count 0 while a reply streams; the transcript and todo strip re-run per publish) | `agent.surface`/`composer`/`statusbar` |
 | transcript | `transcript.rows` | interval | `TranscriptBuilder.rows`, `IncrementalTranscript.rows` (one per publish) | |
 | transcript | `transcript.update` | interval | `TranscriptTableCoordinator.update` | |
 | transcript | `transcript.measure` | interval | one row's `fittingHeight` in `measure` | |

@@ -14,26 +14,39 @@ public struct TodoItem: Equatable, Sendable {
 /// The main agent's task list, folded in order from `TodoWrite` (replaces the whole list) and
 /// `TaskCreate`/`TaskUpdate` (Claude Code 2.1+: append one task, patch or delete one), so whichever wrote last wins.
 public enum TodoState {
-    public static func current(in conversation: Conversation) -> [TodoItem] {
+    public static func current(in conversation: Conversation) -> [TodoItem] { scan(conversation).todos }
+
+    /// The list, and the `TaskCreate` calls it read the results of (a later result can change it: `IncrementalTodos`).
+    static func scan(_ conversation: Conversation) -> (todos: [TodoItem], createIDs: Set<String>) {
         var todos: [TodoItem] = []
+        var createIDs = Set<String>()
         for item in conversation.items {
-            // A subagent's own calls (they have a parent tool call) are not the main agent's list.
-            guard case let .assistant(message) = item, message.parentToolUseID == nil else { continue }
-            for case let .toolUse(use) in message.blocks {
+            for use in calls(in: item) {
                 switch use.name {
                 case "TodoWrite":
                     todos = items(in: use.input)
                 case "TaskCreate":
+                    createIDs.insert(use.id)
                     if let task = created(use, result: conversation.toolResults[use.id]) { todos.append(task) }
-                case "TaskUpdate":
-                    apply(use.input, to: &todos)
                 default:
-                    break
+                    apply(use.input, to: &todos)
                 }
             }
         }
-        return todos
+        return (todos, createIDs)
     }
+
+    /// The main agent's list calls in `item`, in order. A subagent's own calls (they have a parent tool call) are not the
+    /// main agent's list.
+    static func calls(in item: ConversationItem) -> [ToolUse] {
+        guard case let .assistant(message) = item, message.parentToolUseID == nil else { return [] }
+        return message.blocks.compactMap { block in
+            guard case let .toolUse(use) = block, toolNames.contains(use.name) else { return nil }
+            return use
+        }
+    }
+
+    static let toolNames: Set<String> = ["TodoWrite", "TaskCreate", "TaskUpdate"]
 
     static func items(in input: JSONValue) -> [TodoItem] {
         (input["todos"]?.arrayValue ?? []).compactMap { value in

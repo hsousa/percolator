@@ -21,6 +21,7 @@ struct StatusBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        Perf.client.emitEvent(Perf.Name.viewBody, "statusbar")
         var input = input
         if let slot { input.slot = slot() }
         return TimelineView(.periodic(from: .now, by: 30)) { [input] context in

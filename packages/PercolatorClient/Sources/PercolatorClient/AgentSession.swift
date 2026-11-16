@@ -64,6 +64,11 @@ public final class AgentSession {
     /// Subagents and background commands, from the daemon's stream. Its own observed value, kept current while hidden
     /// (the workspace's Tasks menu counts a hidden agent's running ones).
     public private(set) var tasks: [AgentTask] = []
+    /// `conversation.pendingRequests`, observed on its own (#638): set by a publish only when it changed, so a surface's
+    /// request cards and shortcuts don't wake on every streamed chunk.
+    public private(set) var pendingRequests: [PermissionRequest] = []
+    /// `conversation.items` isn't empty, observed on its own (#638), like `pendingRequests`.
+    public private(set) var hasItems = false
     /// Prompts sent during a turn, held by the daemon until it ends (empty when none).
     public var queue: PromptQueue { conversation.queue ?? PromptQueue() }
     /// Task keys whose stop was asked for and not yet reported: the UI disables their Stop button. A mark expires after
@@ -97,6 +102,8 @@ public final class AgentSession {
     @ObservationIgnored private var pending: [AgentEvent] = []
     /// Something arrived (or was replaced) since the last publish.
     @ObservationIgnored private var needsPublish = false
+    /// A folded event or snapshot may have changed `state.pendingRequests` since the last sync (#638).
+    @ObservationIgnored private var requestsMayChange = false
     /// False while warm with no view (`RefCountedSessions`): no flushes, no notifications but `tasks`.
     @ObservationIgnored private(set) var isShown = true
     @ObservationIgnored private var journal = ConversationJournal()
@@ -314,6 +321,7 @@ public final class AgentSession {
                     pending = []
                     state = snapshot.conversation
                     journal.noteReset()
+                    requestsMayChange = true
                     needsPublish = true
                     hasMore = snapshot.hasMore
                     flushNow()
@@ -359,6 +367,14 @@ public final class AgentSession {
     private static func clearsActivity(_ event: AgentEvent) -> Bool {
         switch event {
         case .turnCompleted, .processExited: true
+        default: false
+        }
+    }
+
+    /// The events `Conversation.apply` changes `pendingRequests` for.
+    private static func changesRequests(_ event: AgentEvent) -> Bool {
+        switch event {
+        case .permissionRequested, .permissionResolved, .turnCompleted, .processExited, .conversationCleared: true
         default: false
         }
     }
@@ -427,6 +443,7 @@ public final class AgentSession {
             let activity = Self.clearsActivity(event) ? Array(state.toolActivity.keys) : []
             state.apply(event)
             journal.note(event, itemCount: itemCount, activity: activity, in: state)
+            if Self.changesRequests(event) { requestsMayChange = true }
         }
         pending.removeAll(keepingCapacity: true)
     }
@@ -447,6 +464,12 @@ public final class AgentSession {
             journal.commit()
         }
         syncTasks()
+        // Compared only after an event that can change them: a request's input may be large, chunks come every flush.
+        if requestsMayChange {
+            requestsMayChange = false
+            if state.pendingRequests != pendingRequests { pendingRequests = state.pendingRequests }
+        }
+        if state.items.isEmpty == hasItems { hasItems = !state.items.isEmpty }
         if let commands = state.info?.slashCommands, !commands.isEmpty, commands != slashCommands { slashCommands = commands }
         if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in state.tasks.contains { $0.key == key && $0.isRunning } } }
         if !questionDrafts.isEmpty {

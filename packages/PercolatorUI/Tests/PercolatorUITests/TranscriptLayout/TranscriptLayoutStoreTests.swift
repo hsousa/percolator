@@ -162,6 +162,83 @@ import Testing
         #expect(recorder.order == ["r"])
     }
 
+    /// Two windows showing the agent at one width ask for the same rows: each is told when they land, once.
+    @Test func everyRequesterOfARowLearnsItLanded() async {
+        let store = TranscriptLayoutStore(maxConcurrent: 1, build: Recorder().build)
+        store.holdsBuilds = true
+        let rows = Self.rows(2)
+        final class Window {}
+        let (first, second) = (Window(), Window())
+        var landed: [String: [String]] = [:]
+        store.request(rows, in: Self.context, for: first) { landed["first", default: []].append($0) }
+        store.request(rows, in: Self.context, for: second) { landed["second", default: []].append($0) }
+        store.request(rows, in: Self.context, for: first) { landed["first", default: []].append($0) }
+        store.holdsBuilds = false
+        #expect(await waitUntil { store.isIdle })
+        #expect(landed["first"]?.sorted() == ["r0", "r1"])
+        #expect(landed["second"]?.sorted() == ["r0", "r1"])
+        withExtendedLifetime((first, second)) {}
+    }
+
+    /// A window's context is never evicted while that window still shows it: another window's resize steps through
+    /// more widths than `maxContexts`, and the first window's queued rows still land and stay.
+    @Test func aResizeInOneWindowLeavesAnotherWindowsContextAlone() async {
+        let store = TranscriptLayoutStore(maxConcurrent: 1, build: Recorder().build)
+        store.holdsBuilds = true
+        final class Window {}
+        let (shown, resizing) = (Window(), Window())
+        let rows = Self.rows(2)
+        let kept = Self.context(width: 700)
+        var landed: [String] = []
+        store.request(rows, in: kept, for: shown) { landed.append($0) }
+        for step in 0 ... TranscriptLayoutStore.maxContexts + 1 {
+            store.request(rows, in: Self.context(width: 300 + Double(step) * 10), for: resizing) { _ in }
+        }
+        store.holdsBuilds = false
+        #expect(await waitUntil { store.isIdle })
+        #expect(landed.sorted() == ["r0", "r1"])
+        #expect(rows.allSatisfy { store.layout(for: $0, in: kept) != nil })
+        withExtendedLifetime((shown, resizing)) {}
+    }
+
+    /// A window that is gone holds no context: its widths go like any other once past the limit.
+    @Test func aGoneWindowsContextCanGo() async {
+        let store = TranscriptLayoutStore(build: Recorder().build)
+        let row = Self.rows(1)
+        let first = Self.context(width: 700)
+        do {
+            final class Window {}
+            let gone = Window()
+            store.request(row, in: first, for: gone) { _ in }
+            #expect(await waitUntil { store.isIdle })
+        }
+        for step in 0 ..< TranscriptLayoutStore.maxContexts {
+            store.request(row, in: Self.context(width: 300 + Double(step) * 10)) { _ in }
+            #expect(await waitUntil { store.isIdle })
+        }
+        #expect(store.layout(for: row[0], in: first) == nil)
+    }
+
+    /// One window back at the laid-out version must not cancel another window's newer version laying out.
+    @Test func aHitForOneWindowKeepsAnothersNewerVersionLayingOut() async {
+        let store = TranscriptLayoutStore(maxConcurrent: 1, build: Recorder().build)
+        final class Window {}
+        let (behind, ahead) = (Window(), Window())
+        let old = TranscriptRow.text(id: "r", text: "old", isStreaming: true)
+        let new = TranscriptRow.text(id: "r", text: "old and new", isStreaming: true)
+        store.request([old], in: Self.context, for: behind) { _ in }
+        #expect(await waitUntil { store.isIdle })
+        store.holdsBuilds = true
+        var aheadLanded: [String] = []
+        store.request([new], in: Self.context, for: ahead) { aheadLanded.append($0) }
+        store.request([old], in: Self.context, for: behind) { _ in }
+        store.holdsBuilds = false
+        #expect(await waitUntil { store.isIdle })
+        #expect(store.layout(for: new, in: Self.context) != nil)
+        #expect(aheadLanded == ["r"])
+        withExtendedLifetime((behind, ahead)) {}
+    }
+
     @Test func aResultLandingAfterANewerRequestIsDropped() async {
         let gate = Gate()
         let calls = Mutex(0)

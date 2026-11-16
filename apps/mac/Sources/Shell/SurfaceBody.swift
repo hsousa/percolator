@@ -318,6 +318,8 @@ private struct AgentSurfaceHost: View, Equatable {
             },
             providerRecovery: providerRecovery
         )
+        // The agent's transcript layouts (ADR 0014), kept with its warm session: a switch back lays nothing out.
+        .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))
     }
 
     /// The composer's attachments (#130): the window's draft for the agent (kept in `SceneModel`, outliving this tab: a

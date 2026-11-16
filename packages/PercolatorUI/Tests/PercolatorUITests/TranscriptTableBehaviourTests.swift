@@ -610,7 +610,8 @@ import Testing
         let visible = table.visibleRect
         for row in 1 ..< table.numberOfRows - 1 where !table.rect(ofRow: row).intersects(visible.insetBy(dx: 0, dy: -2 * visible.height)) {
             let view = table.view(atColumn: 0, row: row, makeIfNecessary: false)
-            #expect(view == nil || view is TranscriptPlaceholderCell, "row \(row), far away, is \(String(describing: view))")
+            // A drawn cell is a view and a finished layout, no hosting root: cheap at any distance (ADR 0014).
+            #expect(!(view is TranscriptCell), "row \(row), far away, is \(String(describing: view))")
         }
         await runMainLoop(for: 0.3)
         // Only rows near the viewport that had no view yet are hosted, and only they are measured.
@@ -677,7 +678,7 @@ import Testing
             for index in visible.lowerBound ..< visible.upperBound where index > 0 && index < table.numberOfRows - 1 {
                 shown.append(table.view(atColumn: 0, row: index, makeIfNecessary: false))
             }
-            #expect(shown.count >= minimum && shown.allSatisfy { $0 is TranscriptCell },
+            #expect(shown.count >= minimum && shown.allSatisfy { $0 is TranscriptCell || $0 is TranscriptDrawnCell },
                     "\(label): rows in view: \(shown.map { String(describing: $0.map { type(of: $0) }) })")
         }
         // Before the run loop turns: nothing else (a cell's late report, say) may be what upgrades them.
@@ -787,7 +788,7 @@ import Testing
         let last = try #require(coordinator.tableRow(forID: "last"))
         #expect(table.rect(ofRow: last).intersects(table.visibleRect), "the last row is not in view: \(table.rect(ofRow: last)) vs \(table.visibleRect)")
         let view = table.view(atColumn: 0, row: last, makeIfNecessary: false)
-        #expect(view is TranscriptCell, "the last row is \(String(describing: view))")
+        #expect(view is TranscriptCell || view is TranscriptDrawnCell, "the last row is \(String(describing: view))")
         #expect(probe.ink() > 1000, "the bottom drew nothing")
     }
 

@@ -137,6 +137,53 @@ struct TranscriptOpenBenchmark {
             + "240 rows with 24 tables \(long.formatted(.number.precision(.fractionLength(3)))) s")
     }
 
+    /// A session switch over row layouts (ADR 0014, #733): a fresh table in a window, laid out, drawn and committed: main
+    /// thread to that first frame, cold (empty store: rows wait at placeholder heights while they lay out off main) and
+    /// warm (the agent's store already holds every layout: no layout, no estimate). Cold also reports when the last
+    /// layout landed. Rows the layout core leaves (tools, prompts, code, tables until #735-#737) are hosted and measured
+    /// as before, warm in the first frame. Spike #731 measured 348 ms (SwiftUI cells) vs 9.7 ms warm on LargeTranscript's newest 167 rows.
+    func switchMS(_ rows: [TranscriptRow], stores: TranscriptLayoutStores) async -> (first: Double, landed: Double) {
+        let model = TranscriptRenderTests.Model(rows, hasMore: true)
+        model.layouts = TranscriptLayoutSource(stores: stores, agent: AgentID(host: HostID(rawValue: "h"), local: "bench"))
+        let host = NSHostingView(rootView: TranscriptRenderTests.Harness(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        defer { window.close() }
+        let start = ContinuousClock.now
+        let first = Self.ms {
+            window.contentView = host
+            window.orderFrontRegardless()
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            CATransaction.flush()
+        }
+        let coordinator = (TranscriptRenderTests.Probe.find(NSTableView.self, in: host) as? TranscriptTableView)?.coordinator
+        while coordinator.map({ !$0.layoutStore.isIdle || $0.hasPendingLandings }) ?? false {
+            await runMainLoop(for: 0.002)
+        }
+        return (first, (ContinuousClock.now - start) / .milliseconds(1))
+    }
+
+    @Test func switchingOverRowLayouts() async {
+        for (name, rows) in [("app-shaped 167 rows", TranscriptRenderTests.appShapedRows()), ("240 rows, 24 tables", TranscriptRenderTests.longRows()),
+                             ("100 turns", Self.rows(turns: 100)),
+                             // Every row custom drawn today (#733): the drawn path alone, no hosted row.
+                             ("167 prose rows", TranscriptDrawnRowsTests.proseRows(167))] {
+            _ = await switchMS(rows, stores: TranscriptLayoutStores())  // warm up (code, fonts, Markdown parses)
+            var cold: [(first: Double, landed: Double)] = [], warm: [Double] = []
+            for _ in 0 ..< 3 {
+                let stores = TranscriptLayoutStores()
+                cold.append(await switchMS(rows, stores: stores))
+                warm.append(await switchMS(rows, stores: stores).first)
+            }
+            func median(_ values: [Double]) -> String { values.sorted()[values.count / 2].formatted(.number.precision(.fractionLength(1))) }
+            print("TranscriptOpenBenchmark switch \(name): first frame cold \(median(cold.map(\.first))) ms "
+                + "(all landed \(median(cold.map(\.landed))) ms), warm \(median(warm)) ms")
+        }
+    }
+
     @Test func openingShortAndLongTranscripts() {
         report(turns: 2)  // warm up
         report(turns: 2)

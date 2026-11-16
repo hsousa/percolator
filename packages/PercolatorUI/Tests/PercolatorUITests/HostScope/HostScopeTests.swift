@@ -64,6 +64,24 @@ import Testing
         await hosts.stopAll()
     }
 
+    /// #733: a transcript's source finds the agent's store per use; after the store is dropped, the next use starts a
+    /// fresh one (never the closed store).
+    @Test func aTranscriptLayoutSourceLooksTheAgentsStoreUpPerUse() async {
+        let hosts = F.hosts()
+        let scope = Self.scope(hosts)
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let source = TranscriptLayoutSource(scope: scope, agent: agent)
+        #expect(source == TranscriptLayoutSource(scope: scope, agent: agent))
+        #expect(source != TranscriptLayoutSource(scope: scope, agent: AgentID(host: HostID(rawValue: "h"), local: "b")))
+        let store = source.store
+        #expect(scope.transcriptLayouts.existing(agent) === store)
+        scope.transcriptLayouts.drop(agent)
+        #expect(source.store !== store)
+        #expect(!source.store.isClosed)
+        scope.stop()
+        await hosts.stopAll()
+    }
+
     @Test func layoutStoresRetainOnlyTheAgentsKept() {
         let stores = TranscriptLayoutStores()
         let host = HostID(rawValue: "h")

@@ -1,0 +1,382 @@
+import AppKit
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// The table over row layouts (ADR 0014, #733): rows the layout core lays out are drawn by thin cells at their layout's
+/// height (no hosting root, no measuring), rows it leaves keep their hosted SwiftUI cell, and rows not laid out yet hold
+/// a placeholder height that is swapped for the layout's without moving the pinned bottom or the reading position.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptDrawnRowsTests {
+    typealias Probe = TranscriptRenderTests.Probe
+    typealias Model = TranscriptRenderTests.Model
+
+    static let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+
+    /// Prose-only replies (headings, emphasis, chips, lists): every one custom drawn.
+    static func proseRows(_ count: Int, from start: Int = 0) -> [TranscriptRow] {
+        (start ..< start + count).map { .text(id: "row-\($0)", text: TranscriptRenderTests.paragraph($0), isStreaming: false) }
+    }
+
+    static func model(_ rows: [TranscriptRow], stores: TranscriptLayoutStores) -> Model {
+        let model = Model(rows, hasMore: false)
+        model.layouts = TranscriptLayoutSource(stores: stores, agent: agent)
+        return model
+    }
+
+    static func coordinator(_ probe: Probe) throws -> TranscriptTableCoordinator { try #require(probe.coordinator) }
+
+    /// Settles until the store has nothing left to lay out and every landing has been applied.
+    static func settleLaidOut(_ probe: Probe, _ store: TranscriptLayoutStore) async {
+        await probe.settle { store.isIdle && probe.coordinator?.hasPendingLandings == false }
+    }
+
+    /// The drawn cells showing now, by row id.
+    static func drawnCells(_ probe: Probe) -> [String: TranscriptDrawnCell] {
+        guard let table = probe.table else { return [:] }
+        var cells: [String: TranscriptDrawnCell] = [:]
+        table.enumerateAvailableRowViews { rowView, _ in
+            if let cell = rowView.view(atColumn: 0) as? TranscriptDrawnCell, let layout = cell.rowLayout { cells[layout.id] = cell }
+        }
+        return cells
+    }
+
+    /// Every laid-out row's table height equals its layout's (none an estimate).
+    static func expectHeightsAreLayouts(_ probe: Probe, _ rows: [TranscriptRow], store: TranscriptLayoutStore,
+                                        sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let coordinator = try coordinator(probe)
+        let table = try #require(probe.table)
+        let context = coordinator.layoutContext
+        for row in rows {
+            let layout = try #require(store.layout(for: row, in: context), "\(row.id) not laid out", sourceLocation: sourceLocation)
+            let tableRow = try #require(coordinator.tableRow(forID: row.id))
+            #expect(abs(Double(table.rect(ofRow: tableRow).height) - layout.height) < 0.5, "\(row.id)", sourceLocation: sourceLocation)
+        }
+    }
+
+    // MARK: Open cost
+
+    @Test func aProseOnlyOpenDrawsItsRowsWithoutAHostingRoot() async throws {
+        let stores = TranscriptLayoutStores()
+        let rows = Self.proseRows(40)
+        let probe = await Probe(Self.model(rows, stores: stores))
+        let store = stores.store(for: Self.agent)
+        await Self.settleLaidOut(probe, store)
+        let counters = try Self.coordinator(probe).counters
+        #expect(counters.cellsMade == 0, "\(counters.cellsMade) hosting cells")
+        #expect(counters.measurements == 0)
+        #expect(counters.drawnCellsMade > 0)
+        #expect(!Self.drawnCells(probe).isEmpty)
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    @Test func openingALongTranscriptMakesNoMoreCellsThanAShortOne() async throws {
+        let short = await Probe(Self.model(Self.proseRows(4), stores: TranscriptLayoutStores()))
+        await short.settle { short.coordinator?.hasPendingLandings == false }
+        let long = await Probe(Self.model(Self.proseRows(200), stores: TranscriptLayoutStores()))
+        await long.settle { long.coordinator?.hasPendingLandings == false }
+        let shortCells = try Self.coordinator(short).counters.drawnCellsMade
+        let longCells = try Self.coordinator(long).counters.drawnCellsMade
+        // The long one fills its viewport (and the table's prefetch); the short one shows all four.
+        #expect(longCells <= 40, "long \(longCells), short \(shortCells)")
+    }
+
+    @Test func aSwitchBackToAWarmAgentLaysNothingOutAndEstimatesNothing() async throws {
+        let stores = TranscriptLayoutStores()
+        let rows = Self.proseRows(60)
+        let model = Self.model(rows, stores: stores)
+        let store = stores.store(for: Self.agent)
+        do {
+            let first = await Probe(model)
+            await Self.settleLaidOut(first, store)
+        }
+        let builds = store.rowBuilds
+        let second = await Probe(Self.model(rows, stores: stores))
+        let counters = try Self.coordinator(second).counters
+        #expect(store.rowBuilds == builds)
+        #expect(counters.estimates == 0, "\(counters.estimates) estimates")
+        #expect(counters.cellsMade == 0)
+        try Self.expectHeightsAreLayouts(second, rows, store: store)
+        await second.expectPinnedAndDrawn()
+    }
+
+    // MARK: Late layouts
+
+    @Test func layoutsLandingLateKeepThePinnedBottom() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        store.holdsBuilds = true
+        let rows = Self.proseRows(50)
+        let probe = await Probe(Self.model(rows, stores: stores))
+        #expect(Self.drawnCells(probe).isEmpty, "nothing laid out yet")
+        #expect(try Self.coordinator(probe).counters.cellsMade == 0, "no hosting root while waiting")
+        store.holdsBuilds = false
+        await Self.settleLaidOut(probe, store)
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+        #expect(!Self.drawnCells(probe).isEmpty)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    @Test func layoutsLandingLateKeepTheReadingPosition() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        store.holdsBuilds = true
+        let rows = Self.proseRows(80)
+        let probe = await Probe(Self.model(rows, stores: stores))
+        let table = try #require(probe.table)
+        let scrollView = try #require(probe.scrollView)
+        await probe.scroll(to: table.frame.height / 2)
+        let visible = scrollView.contentView.bounds
+        // The table keeps the first visible row's top where it was.
+        let anchorRow = table.row(at: NSPoint(x: 0, y: visible.minY + 1))
+        let anchorID = rows[anchorRow - 1].id
+        let before = table.rect(ofRow: anchorRow).minY - visible.minY
+        store.holdsBuilds = false
+        await Self.settleLaidOut(probe, store)
+        let row = try #require(try Self.coordinator(probe).tableRow(forID: anchorID))
+        let after = table.rect(ofRow: row).minY - scrollView.contentView.bounds.minY
+        #expect(abs(after - before) < 1, "anchor row moved from \(before) to \(after)")
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+    }
+
+    @Test func rowsInsertedWhileLayoutsWaitKeepThePin() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let probe = await Probe(Self.model(Self.proseRows(30), stores: stores))
+        await Self.settleLaidOut(probe, store)
+        store.holdsBuilds = true
+        let rows = Self.proseRows(36)
+        probe.model.rows = rows
+        await probe.settle()
+        store.holdsBuilds = false
+        await Self.settleLaidOut(probe, store)
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    @Test func aRowRemovedBeforeItsLayoutLandsIsLeftAlone() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        store.holdsBuilds = true
+        let probe = await Probe(Self.model(Self.proseRows(20), stores: stores))
+        let rows = Array(Self.proseRows(20).dropLast(5))
+        probe.model.rows = rows
+        await probe.settle()
+        store.holdsBuilds = false
+        await Self.settleLaidOut(probe, store)
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    // MARK: Streaming
+
+    @Test func aStreamedChunkKeepsThePreviousLayoutUntilItsOwnLands() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let head = Self.proseRows(10)
+        let streaming = { (text: String) in TranscriptRow.text(id: "live", text: text, isStreaming: true) }
+        let probe = await Probe(Self.model(head + [streaming("The answer starts here.")], stores: stores))
+        await Self.settleLaidOut(probe, store)
+        let table = try #require(probe.table)
+        let coordinator = try Self.coordinator(probe)
+        let liveRow = try #require(coordinator.tableRow(forID: "live"))
+        let oldHeight = table.rect(ofRow: liveRow).height
+        let oldVersion = try #require(Self.drawnCells(probe)["live"]?.rowLayout?.version)
+
+        store.holdsBuilds = true
+        let longer = streaming("The answer starts here.\n\n" + String(repeating: "More streamed words arrive. ", count: 60))
+        probe.model.rows = head + [longer]
+        await probe.settle()
+        #expect(Self.drawnCells(probe)["live"]?.rowLayout?.version == oldVersion, "still the previous layout")
+        #expect(abs(table.rect(ofRow: liveRow).height - oldHeight) < 0.5, "still the previous height")
+
+        store.holdsBuilds = false
+        await Self.settleLaidOut(probe, store)
+        #expect(Self.drawnCells(probe)["live"]?.rowLayout?.version != oldVersion)
+        #expect(table.rect(ofRow: liveRow).height > oldHeight)
+        try Self.expectHeightsAreLayouts(probe, head + [longer], store: store)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    // MARK: Kinds
+
+    @Test func aRowTheLayoutCoreLeavesKeepsItsHostedCell() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let result = ToolResult(toolUseID: "tool", content: "output", isError: false, truncated: false)
+        let tool = TranscriptRow.tool(ToolRow(id: "tool", name: "Bash", input: .object(["command": .string("ls")]), result: result, children: []))
+        let prose = Self.proseRows(3)
+        let probe = await Probe(Self.model([prose[0], tool] + prose.dropFirst(), stores: stores))
+        await Self.settleLaidOut(probe, store)
+        let coordinator = try Self.coordinator(probe)
+        let table = try #require(probe.table)
+        let toolRow = try #require(coordinator.tableRow(forID: "tool"))
+        #expect(table.view(atColumn: 0, row: toolRow, makeIfNecessary: false) is TranscriptCell)
+        #expect(coordinator.counters.cellsMade == 1)
+        #expect(Set(Self.drawnCells(probe).keys) == Set(prose.map(\.id)))
+        try Self.expectHeightsAreLayouts(probe, prose, store: store)
+    }
+
+    /// A drawn quote: its bar (piece-relative in the layout) lands in the cell's content column, joined across the
+    /// quote's lines; the cell's accessibility value is the row's text.
+    @Test func aDrawnQuoteDrawsItsBarInTheColumn() throws {
+        let row = TranscriptRow.text(id: "quote", text: "> first quoted paragraph\n>\n> second quoted paragraph", isStreaming: false)
+        let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
+        let layout = try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+        let bars = layout.pieces.compactMap { piece in piece.layout.quoteBar.map { ($0, piece) } }
+        try #require(!bars.isEmpty, "no quote bar in the layout")
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
+        cell.show(layout)
+        #expect((cell.accessibilityValue() as? String)?.contains("second quoted paragraph") == true)
+        let rep = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+        cell.cacheDisplay(in: cell.bounds, to: rep)
+        let scale = Double(rep.pixelsWide) / 760
+        let x = TranscriptDrawnCell.contentX(width: 760)
+        for (bar, piece) in bars {
+            let point = (x: (x + piece.origin.x + bar.midX) * scale, y: (piece.origin.y + bar.midY) * scale)
+            let color = try #require(rep.colorAt(x: Int(point.x), y: Int(point.y)))
+            #expect(color.alphaComponent > 0, "no bar drawn at \(point)")
+        }
+    }
+
+    // MARK: Width
+
+    @Test func aWidthChangeLaysOutAtTheNewWidth() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let rows = Self.proseRows(20)
+        let probe = await Probe(Self.model(rows, stores: stores))
+        await Self.settleLaidOut(probe, store)
+        let before = try Self.coordinator(probe).layoutContext
+        probe.model.width = 480
+        await Self.settleLaidOut(probe, store)
+        let after = try Self.coordinator(probe).layoutContext
+        #expect(after.width < before.width)
+        #expect(Self.drawnCells(probe).values.allSatisfy { $0.rowLayout?.context == after })
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    // MARK: Store lifetime
+
+    @Test func aDroppedStoreLeavesTheTableLayingOutInTheNextOne() async throws {
+        let stores = TranscriptLayoutStores()
+        let probe = await Probe(Self.model(Self.proseRows(10), stores: stores))
+        await Self.settleLaidOut(probe, stores.store(for: Self.agent))
+        stores.drop(Self.agent)
+        let rows = Self.proseRows(12)
+        probe.model.rows = rows
+        let fresh = stores.store(for: Self.agent)
+        await Self.settleLaidOut(probe, fresh)
+        #expect(Self.drawnCells(probe)["row-11"] != nil)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    /// Reading rows never brings a dropped agent's store back (a table outliving its agent's session would keep one
+    /// nobody closes); the next update asks a fresh store for every row, not only the new ones.
+    @Test func readingRowsAfterTheStoreIsDroppedMakesNoStore() async throws {
+        let stores = TranscriptLayoutStores()
+        let probe = await Probe(Self.model(Self.proseRows(10), stores: stores))
+        await Self.settleLaidOut(probe, stores.store(for: Self.agent))
+        stores.drop(Self.agent)
+        let coordinator = try Self.coordinator(probe)
+        for index in coordinator.items.indices { _ = coordinator.kind(ofItem: index) }
+        try #require(probe.table).noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0 ..< 12))
+        #expect(stores.existing(Self.agent) == nil)
+        let rows = Self.proseRows(12)
+        probe.model.rows = rows
+        await probe.settle { stores.existing(Self.agent) != nil }
+        let fresh = try #require(stores.existing(Self.agent))
+        await Self.settleLaidOut(probe, fresh)
+        try Self.expectHeightsAreLayouts(probe, rows, store: fresh)
+        #expect(Self.drawnCells(probe).values.allSatisfy { cell in
+            cell.rowLayout.map { fresh.layout(id: $0.id, version: $0.version, in: $0.context) != nil } ?? false
+        })
+    }
+
+    // MARK: Request economy
+
+    @Test func anOpenAsksForEachRowOnce() async throws {
+        let rows = Self.proseRows(30)
+        let probe = await Probe(Self.model(rows, stores: TranscriptLayoutStores()))
+        await probe.settle { probe.coordinator?.hasPendingLandings == false }
+        #expect(try Self.coordinator(probe).counters.layoutRequests == rows.count)
+    }
+
+    @Test func aWidthChangeThatKeepsTheColumnAsksForNothing() async throws {
+        let stores = TranscriptLayoutStores()
+        let probe = await Probe(Self.model(Self.proseRows(30), stores: stores))
+        await Self.settleLaidOut(probe, stores.store(for: Self.agent))
+        let coordinator = try Self.coordinator(probe)
+        let (context, requests) = (coordinator.layoutContext, coordinator.counters.layoutRequests)
+        probe.model.width = 762  // still wider than the conversation column: the same content width
+        await probe.settle()
+        #expect(coordinator.layoutContext == context)
+        #expect(coordinator.counters.layoutRequests == requests)
+    }
+
+    // MARK: Jump to latest
+
+    /// Layouts landing while Jump to latest animates wait for it to end (their heights would move its target under it).
+    @Test func layoutsLandingDuringJumpToLatestWaitForItsEnd() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let rows = Self.proseRows(60)
+        let probe = await Probe(Self.model(rows, stores: stores))
+        await Self.settleLaidOut(probe, store)
+        await probe.scrollToTop()
+        store.holdsBuilds = true
+        let longer = rows.map { row in
+            guard case .text(let id, let text, _, _, _) = row else { return row }
+            return TranscriptRow.text(id: id, text: text + "\n\nOne more paragraph.", isStreaming: false)
+        }
+        probe.model.rows = longer
+        await probe.settle()
+        let coordinator = try Self.coordinator(probe)
+        coordinator.reduceMotionOverride = false
+        coordinator.counters = .init()
+        coordinator.jumpToLatest()
+        store.holdsBuilds = false
+        var landedWhileAnimating = false
+        while coordinator.isAnimatingScroll {
+            await runMainLoop(for: 0.005)
+            if coordinator.isAnimatingScroll, coordinator.counters.landings > 0 { landedWhileAnimating = true }
+        }
+        #expect(!landedWhileAnimating)
+        await Self.settleLaidOut(probe, store)
+        #expect(coordinator.counters.landings > 0)
+        try Self.expectHeightsAreLayouts(probe, longer, store: store)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    // MARK: Hosted cells
+
+    /// A row prepared (measured ahead in a hosting cell) that turns out drawn lets that cell go.
+    @Test func aPreparedHostingCellGoesWhenItsRowTurnsDrawn() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let code = { (text: String) in TranscriptRow.text(id: "code", text: text, isStreaming: false) }
+        let tall = TranscriptRow.text(id: "tall", text: (0 ..< 40).map { "Paragraph \($0) of a long reply." }.joined(separator: "\n\n"),
+                                      isStreaming: false)
+        let head = Self.proseRows(20)
+        let probe = await Probe(Self.model(head + [code("```swift\nlet x = 1\n```"), tall], stores: stores))
+        await Self.settleLaidOut(probe, store)
+        let coordinator = try Self.coordinator(probe)
+        coordinator.measureNearViewport(reach: TranscriptTableCoordinator.idleReach)
+        try #require(coordinator.prepared["code"] != nil, "the code row was not prepared")
+        probe.model.rows = head + [code("Now plain prose."), tall]
+        await Self.settleLaidOut(probe, store)
+        #expect(coordinator.prepared["code"] == nil)
+    }
+
+    @Test func withoutASourceTheTableKeepsAStoreOfItsOwn() async throws {
+        let rows = Self.proseRows(10)
+        let probe = await Probe(Model(rows, hasMore: false))
+        let coordinator = try Self.coordinator(probe)
+        await Self.settleLaidOut(probe, coordinator.layoutStore)
+        #expect(coordinator.counters.cellsMade == 0)
+        try Self.expectHeightsAreLayouts(probe, rows, store: coordinator.layoutStore)
+    }
+}

@@ -4,6 +4,10 @@ import AppKit
 /// What the table does around the viewport: hosting rows that come near, measuring them (by a budget while the person
 /// scrolls, #629), asking for the parses of replies near it and parsing the ones its first fill shows.
 extension TranscriptTableCoordinator {
+    var width: Double { Double(scrollView?.contentView.bounds.width ?? 0) }
+
+    var isInLiveResize: Bool { liveResizeOverride ?? scrollView?.inLiveResize ?? false }
+
     /// The viewport and one viewport (at least the prefetch margin) above and below it: rows here get hosted cells.
     var nearViewport: NSRect {
         guard let scrollView else { return .zero }
@@ -18,7 +22,11 @@ extension TranscriptTableCoordinator {
         let near = nearViewport
         var rows = IndexSet()
         tableView.enumerateAvailableRowViews { rowView, row in
-            if rowView.view(atColumn: 0) is TranscriptPlaceholderCell, rowView.frame.intersects(near) { rows.insert(row) }
+            // A row waiting for its layout keeps its placeholder: it is replaced when the layout lands.
+            if rowView.view(atColumn: 0) is TranscriptPlaceholderCell, rowView.frame.intersects(near), row > 0, row <= items.count,
+               isHosted(row - 1) {
+                rows.insert(row)
+            }
         }
         guard !rows.isEmpty else { return }
         counters.upgrades += rows.count
@@ -34,7 +42,9 @@ extension TranscriptTableCoordinator {
         upgradePlaceholdersNearViewport()
         guard let tableView, let scrollView, width > 0, !isAnimatingScroll else { return false }
         let near = tableView.rows(in: nearViewport)
-        for row in near.lowerBound ..< near.upperBound where row > 0 && row <= items.count { _ = awaitsParse(row - 1) }
+        for row in near.lowerBound ..< near.upperBound where row > 0 && row <= items.count && isHosted(row - 1) {
+            _ = awaitsParse(row - 1)
+        }
         for _ in 0 ..< 4 {
             let visible = scrollView.contentView.bounds
             let margin = isInLiveResize ? 0 : reach.map { max(Double(visible.height), Self.prefetchMargin) * $0 } ?? Self.prefetchMargin
@@ -77,12 +87,31 @@ extension TranscriptTableCoordinator {
     func parseShownNow(_ only: IndexSet?) {
         guard let tableView, let scrollView else { return }
         let shown = tableView.rows(in: scrollView.contentView.bounds)
-        for row in shown.lowerBound ..< shown.upperBound where row > 0 && row <= items.count && only?.contains(row - 1) ?? true {
+        // Drawn rows parse off main as they lay out.
+        for row in shown.lowerBound ..< shown.upperBound
+        where row > 0 && row <= items.count && only?.contains(row - 1) ?? true && isHosted(row - 1) {
             for text in markdown.pendingTexts(items[row - 1]) { markdown.parseNow(text) }
         }
     }
 
+    // MARK: Helpers
+
+    func withoutAnimation(_ change: () -> Void) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            change()
+        }
+    }
+
+    func placeholderCell(_ tableView: NSTableView) -> NSView {
+        tableView.makeView(withIdentifier: TranscriptPlaceholderCell.reuseIdentifier, owner: nil) ?? TranscriptPlaceholderCell(frame: .zero)
+    }
+
     // MARK: Test hooks
+
+    /// Item id → table row.
+    func tableRow(forID id: String) -> Int? { indexByID[id].map { $0 + 1 } }
 
     /// How much work the table has done: a count that keeps rising while nothing changes is a feedback loop.
     struct Counters {
@@ -96,6 +125,10 @@ extension TranscriptTableCoordinator {
         var estimates = 0
         /// Items compared to find what an update changed (#628): all of them without a change hint.
         var itemsCompared = 0
+        /// Drawn cells made (ADR 0014); `cellsMade` counts hosted ones.
+        var drawnCellsMade = 0
+        /// Rows asked of the layout store, and layouts applied as they landed.
+        var layoutRequests = 0, landings = 0
     }
 }
 #endif

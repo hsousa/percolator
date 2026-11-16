@@ -101,14 +101,19 @@ import Testing
 
     // MARK: Main-thread parses
 
-    @Test(arguments: [false, true]) func openingParsesOnlyTheRowsItShowsOnMain(sizedAfterRows: Bool) async {
+    /// Rows lay out (and parse) off main before they show (ADR 0014): opening parses nothing on main. A reply the layout
+    /// core leaves to its hosted cell waits for its parse (the app's builder parses into the same shared cache, so there
+    /// it is a hit); released, the rows it opened to get their heights.
+    @Test(arguments: [false, true]) func openingParsesNothingOnMain(sizedAfterRows: Bool) async {
         let bench = await Bench(Self.replies(120), holdingParses: true, sizedAfterRows: sizedAfterRows)
         #expect(Double(bench.clip.bounds.width) > 0)
         let shown = bench.idsInView()
         #expect(!shown.isEmpty)
-        #expect(shown.allSatisfy { bench.isMeasured($0) }, "a row the transcript opened to was not measured")
-        #expect(bench.parses.cache.mainThreadParses > 0)
-        #expect(bench.parses.cache.mainThreadParses <= shown.count + 2)
+        #expect(bench.parses.cache.mainThreadParses == 0)
+        bench.parses.holdsParses = false
+        #expect(await HostFixtures.eventually { bench.idsInView().allSatisfy(bench.isMeasured) },
+                "a row the transcript opened to was not measured")
+        #expect(bench.parses.cache.mainThreadParses == 0)
     }
 
     @Test func scrollingNeverParsesOnTheMainThread() async {

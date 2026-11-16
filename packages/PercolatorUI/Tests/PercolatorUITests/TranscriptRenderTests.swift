@@ -214,17 +214,27 @@ import Testing
         }
     }
 
-    /// Each row's height in the table is what its hosted cell lays out at the width it draws at.
+    /// Each row's height in the table is what its hosted cell lays out at the width it draws at, or a drawn row's
+    /// current layout's (ADR 0014).
     private func expectRowsFit(_ probe: Probe, ids: [String], when: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
         let coordinator = try #require(probe.coordinator, sourceLocation: sourceLocation)
         let table = try #require(probe.table, sourceLocation: sourceLocation)
         for id in ids {
             let row = try #require(coordinator.tableRow(forID: id), sourceLocation: sourceLocation)
-            let cell = try #require(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell, sourceLocation: sourceLocation)
-            // At the width the cell draws at: what shows is its layout there.
-            let natural = try #require(cell.fittingHeight(width: Double(cell.bounds.width)), sourceLocation: sourceLocation)
+            let view = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+            let natural: Double
+            if let drawn = view as? TranscriptDrawnCell {
+                let layout = try #require(drawn.rowLayout, sourceLocation: sourceLocation)
+                #expect(layout.version == coordinator.versions[row - 1] && layout.context == coordinator.layoutContext,
+                        "\(when): \(id) draws an old layout", sourceLocation: sourceLocation)
+                natural = layout.height
+            } else {
+                let cell = try #require(view as? TranscriptCell, "\(when): \(id) is \(String(describing: view))", sourceLocation: sourceLocation)
+                // At the width the cell draws at: what shows is its layout there.
+                natural = try #require(cell.fittingHeight(width: Double(cell.bounds.width)), sourceLocation: sourceLocation)
+            }
             let height = Double(table.rect(ofRow: row).height)
-            #expect(abs(height - natural) < 1, "\(when): \(id) is \(height) high, its content \(natural) at \(cell.bounds.width) (table \(table.bounds.width))", sourceLocation: sourceLocation)
+            #expect(abs(height - natural) < 1, "\(when): \(id) is \(height) high, its content \(natural) (table \(table.bounds.width))", sourceLocation: sourceLocation)
         }
     }
 
@@ -295,6 +305,8 @@ import Testing
         var linkPreviewer: LinkPreviewer?
         var showsTranscript = true
         var typeAheadLink: ComposerTypeAheadLink?
+        /// The agent's layout store (ADR 0014); nil: the table keeps its own.
+        var layouts: TranscriptLayoutSource?
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
             self.rows = rows
@@ -323,6 +335,7 @@ import Testing
                 .environment(\.providerInfo, model.providerInfo)
                 .environment(\.linkPreviewer, model.linkPreviewer)
                 .environment(\.composerTypeAheadLink, model.typeAheadLink)
+                .environment(\.transcriptLayouts, model.layouts)
                 .frame(width: model.width, height: model.height)
                 .frame(width: 764, height: 502, alignment: .top)
         }

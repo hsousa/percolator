@@ -16,9 +16,20 @@ import Testing
         try #require(probe.coordinator).counters
     }
 
+    /// Settled with every layout landed (ADR 0014: rows the layout core leaves are hosted and measured only then), then
+    /// measured out to the idle reach (#629): whether an open's own clip-view scroll starts the idle pass is AppKit's
+    /// timing, so both opens are taken to the same reach.
+    static func opened(_ model: Model) async throws -> TranscriptTableCoordinator.Counters {
+        let probe = await Probe(model)
+        await probe.settle { probe.coordinator?.layoutStore.isIdle == true && probe.coordinator?.hasPendingLandings == false }
+        try #require(probe.coordinator).measureNearViewport(reach: TranscriptTableCoordinator.idleReach)
+        await probe.settle()
+        return try counters(probe)
+    }
+
     @Test func openingALongTranscriptMeasuresNoMoreRowsThanAShortOne() async throws {
-        let short = try Self.counters(await Probe(Model(TranscriptOpenBenchmark.rows(turns: 2), hasMore: false)))
-        let long = try Self.counters(await Probe(Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: true)))
+        let short = try await Self.opened(Model(TranscriptOpenBenchmark.rows(turns: 2), hasMore: false))
+        let long = try await Self.opened(Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: true))
         #expect(long.measurements <= short.measurements + 2, "long \(long.measurements), short \(short.measurements)")
         #expect(long.cellsMade <= short.cellsMade + 2, "long \(long.cellsMade), short \(short.cellsMade)")
     }

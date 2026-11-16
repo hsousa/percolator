@@ -91,8 +91,13 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
         stop(key, entry.session)
     }
 
+    /// Told each key whose session stops (its last release with no warm room, or evicted from warm), when it stops: what
+    /// the app keeps beside a session goes with it (PercolatorUI transcript layouts, #732).
+    public var onStopped: (@MainActor (Key) -> Void)?
+
     private func stop(_ key: Key, _ session: Session) {
         entries[key] = nil
+        onStopped?(key)
         let previous = stopping[key]
         let teardown = Task { @MainActor in
             await previous?.value

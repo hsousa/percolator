@@ -163,7 +163,7 @@ struct ProseRows: View {
 
     /// Space above row `index` at `bodySize`: none on the first, a block gap (paragraph or heading, as the text around
     /// it says), or the next list item's spacing.
-    static func space(above index: Int, in rows: [ProseRow], bodySize: Double = TranscriptType.defaultBodySize) -> Double {
+    nonisolated static func space(above index: Int, in rows: [ProseRow], bodySize: Double = TranscriptType.defaultBodySize) -> Double {
         guard index > 0 else { return 0 }
         let gap = rows[index].gap ? AgentMarkdown.gap(after: rows[index - 1].text, before: rows[index].text) : .item
         return TranscriptType.space(gap, bodySize: bodySize)
@@ -175,10 +175,10 @@ struct ProseRows: View {
 
     /// How much wider than designed (`AgentMarkdown.markerDesignBodySize`) row insets and marker columns draw, so a marker
     /// fits its column at any body size; never narrower.
-    static func scale(bodySize: Double) -> Double { max(bodySize / AgentMarkdown.markerDesignBodySize, 1) }
+    nonisolated static func scale(bodySize: Double) -> Double { max(bodySize / AgentMarkdown.markerDesignBodySize, 1) }
 
     /// Row `index` has the same quote bar as the row above: its bar also covers the space between them.
-    static func barJoinsAbove(_ index: Int, in rows: [ProseRow]) -> Bool {
+    nonisolated static func barJoinsAbove(_ index: Int, in rows: [ProseRow]) -> Bool {
         index > 0 && rows[index].quoteBar != nil && rows[index - 1].quoteBar == rows[index].quoteBar
     }
 

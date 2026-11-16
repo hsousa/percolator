@@ -19,7 +19,7 @@ enum AgentMarkdownBlock: Equatable, Sendable {
 /// One row of a prose block, drawn as one `Text` (ADR 0010): a run of headings and paragraphs at one indent (a
 /// selection runs across them), or a list item's first paragraph beside its marker. Wrapped lines start under the
 /// row's text, at `textX`.
-struct ProseRow: Equatable, Sendable {
+struct ProseRow: Hashable, Sendable {
     var text: AttributedString
     /// Points before the marker column (list nesting, quote inset).
     var leading = 0.0

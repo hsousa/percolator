@@ -1,0 +1,125 @@
+import CoreText
+import Foundation
+
+/// What a run draws as (ADR 0014): the cell picks its colour when it draws, so a layout holds no appearance and a light
+/// or dark switch lays nothing out again.
+enum TextRole: Int, Sendable {
+    case primary, secondary, link, code
+}
+
+extension NSAttributedString.Key {
+    /// A run's `TextRole` raw value; absent = `.primary`.
+    static let transcriptRole = NSAttributedString.Key("percolator.transcript.role")
+    /// An inline code span's run (with its thin-space padding): `TextLayout` merges these into chips.
+    static let transcriptChip = NSAttributedString.Key("percolator.transcript.chip")
+    /// A link run's destination (`URL`).
+    static let transcriptLink = NSAttributedString.Key("percolator.transcript.link")
+}
+
+/// The transcript's CoreText fonts at one body size (#660 `TranscriptType` scale). CTFonts are immutable and safe to
+/// share across threads.
+struct TranscriptFonts: @unchecked Sendable {
+    let bodySize: Double
+    let body: CTFont
+    let bold: CTFont
+    let italic: CTFont
+    let boldItalic: CTFont
+    let code: CTFont
+    /// List markers: body with monospaced digits, so `9.` and `10.` line up in their column.
+    let marker: CTFont
+    /// Headings by level 1...3 (deeper levels draw as 3), semibold.
+    let headings: [CTFont]
+
+    static func make(bodySize: Double) -> TranscriptFonts {
+        let body = system(size: bodySize)
+        let codeSize = TranscriptType.inlineCodeSize(bodySize: bodySize)
+        return TranscriptFonts(
+            bodySize: bodySize, body: body, bold: traits(body, .traitBold), italic: traits(body, .traitItalic),
+            boldItalic: traits(body, [.traitBold, .traitItalic]), code: monospaced(size: codeSize),
+            marker: monospacedDigits(body),
+            headings: (1 ... 3).map { semibold(size: TranscriptType.headingSize(level: $0, bodySize: bodySize)) })
+    }
+
+    func heading(_ level: Int) -> CTFont { headings[min(max(level, 1), 3) - 1] }
+
+    /// A gap line between joined prose blocks, sized for its gap (`TranscriptType.gapFontSize`).
+    func gap(_ gap: ProseGap) -> CTFont { Self.system(size: TranscriptType.gapFontSize(gap, bodySize: bodySize)) }
+
+    static func system(size: Double) -> CTFont {
+        CTFontCreateUIFontForLanguage(.system, size, nil) ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
+    }
+
+    static func semibold(size: Double) -> CTFont {
+        let descriptor = CTFontDescriptorCreateWithAttributes(
+            [kCTFontTraitsAttribute: [kCTFontWeightTrait: 0.3]] as CFDictionary)
+        return CTFontCreateCopyWithAttributes(system(size: size), size, nil, descriptor)
+    }
+
+    /// The system monospaced design (SF Mono). The trait has no public CoreText constant; its key and value are the
+    /// strings AppKit and UIKit's monospaced system fonts carry.
+    static func monospaced(size: Double, semibold: Bool = false) -> CTFont {
+        var traits: [CFString: Any] = ["NSCTFontUIFontDesignTrait" as CFString: "NSCTFontUIFontDesignMonospaced"]
+        if semibold { traits[kCTFontWeightTrait] = 0.3 }
+        let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontTraitsAttribute: traits] as CFDictionary)
+        return CTFontCreateCopyWithAttributes(system(size: size), size, nil, descriptor)
+    }
+
+    static func monospacedDigits(_ font: CTFont) -> CTFont {
+        let feature: [CFString: Any] = [kCTFontFeatureTypeIdentifierKey: kNumberSpacingType,
+                                        kCTFontFeatureSelectorIdentifierKey: kMonospacedNumbersSelector]
+        let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontFeatureSettingsAttribute: [feature]] as CFDictionary)
+        return CTFontCreateCopyWithAttributes(font, 0, nil, descriptor)
+    }
+
+    static func traits(_ font: CTFont, _ traits: CTFontSymbolicTraits) -> CTFont {
+        CTFontCreateCopyWithSymbolicTraits(font, 0, nil, traits, traits) ?? font
+    }
+}
+
+/// Agent Markdown prose runs -> CoreText strings (the `AgentMarkdown.text` styling, as attributes CoreText reads).
+enum TranscriptText {
+    static let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
+    static let contextColorKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+
+    /// Code spans mono at the inline code size (a heading's size and semibold inside one), tagged chip; links tagged with
+    /// their destination; headings sized and semibold; strong/emphasis bold/italic; gap lines sized for their gap.
+    static func attributed(_ prose: AttributedString, fonts: TranscriptFonts, role: TextRole = .primary) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for run in prose.runs {
+            let text = String(prose[run.range].characters)
+            var font = fonts.body
+            var runRole = role
+            var attributes: [NSAttributedString.Key: Any] = [contextColorKey: true]
+            if let gap = run[GapKey.self] {
+                font = fonts.gap(gap)
+            } else if run[InlineCodeKey.self] == true {
+                if let level = run[HeadingKey.self] {
+                    font = TranscriptFonts.monospaced(size: TranscriptType.headingSize(level: level, bodySize: fonts.bodySize),
+                                                      semibold: true)
+                } else {
+                    font = fonts.code
+                }
+                attributes[.transcriptChip] = true
+                runRole = .code
+            } else if let level = run[HeadingKey.self] {
+                font = fonts.heading(level)
+            } else if let intent = run.inlinePresentationIntent {
+                let strong = intent.contains(.stronglyEmphasized), emphasized = intent.contains(.emphasized)
+                font = strong && emphasized ? fonts.boldItalic : strong ? fonts.bold : emphasized ? fonts.italic : fonts.body
+            }
+            if let link = run.link {
+                attributes[.transcriptLink] = link
+                runRole = .link
+            }
+            attributes[fontKey] = font
+            attributes[.transcriptRole] = runRole.rawValue
+            out.append(NSAttributedString(string: text, attributes: attributes))
+        }
+        return out
+    }
+
+    /// Plain text in one font and role (a list marker, a label).
+    static func plain(_ text: String, font: CTFont, role: TextRole = .primary) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [fontKey: font, contextColorKey: true, .transcriptRole: role.rawValue])
+    }
+}

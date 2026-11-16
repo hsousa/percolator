@@ -53,6 +53,28 @@ import Testing
         await old.settle()
     }
 
+    /// #732: `onStopped` names each key whose session stops (last release without warm room, or evicted from warm), so
+    /// what the app keeps beside a session (transcript layouts) goes with it; a session kept warm is not stopped.
+    @Test func onStoppedNamesEachStoppedKeyButNotAWarmOne() async {
+        let registry = RefCountedSessions<Int, Probe>(warmCapacity: 1) { _ in Probe() }
+        var stopped: [Int] = []
+        registry.onStopped = { stopped.append($0) }
+        _ = registry.acquire(1)
+        _ = registry.acquire(2)
+        registry.release(1)
+        #expect(stopped.isEmpty, "1 is warm")
+        registry.release(2)
+        #expect(stopped == [1], "2 warm evicts the older 1")
+        let cold = RefCountedSessions<Int, Probe> { _ in Probe() }
+        var coldStopped: [Int] = []
+        cold.onStopped = { coldStopped.append($0) }
+        _ = cold.acquire(7)
+        cold.release(7)
+        #expect(coldStopped == [7])
+        await registry.settle()
+        await cold.settle()
+    }
+
     /// A session without its own `setShown` (#637) keeps running warm as before.
     @Test func aWarmSessionWithoutSetShownKeepsRunning() async {
         let probe = Probe()

@@ -1,0 +1,134 @@
+import CoreText
+import Foundation
+
+/// A typeset piece of text (ADR 0014): lines broken by `CTTypesetter` at a width, every line starting at `x` (a wrapped
+/// line sits exactly under the first: hanging indents need no fixed-width marker), placed top-down in flipped
+/// coordinates (y grows down, a line's `origin.y` is its baseline). Built off main; immutable, so shared freely
+/// (CTLine is immutable and thread-safe).
+final class TextLayout: @unchecked Sendable {
+    struct Run: Sendable {
+        /// UTF-16 range in the layout's string.
+        let range: NSRange
+        let role: TextRole
+    }
+
+    struct Line: @unchecked Sendable {
+        let line: CTLine
+        /// Baseline start, in the layout's coordinates.
+        let origin: CGPoint
+        /// UTF-16 range in the layout's string, its newline included.
+        let range: NSRange
+        let ascent: Double
+        let descent: Double
+        let leading: Double
+        /// Typographic width (trailing whitespace included).
+        let width: Double
+        /// Runs in order with their role, for the cell to colour.
+        let runs: [Run]
+
+        var top: Double { origin.y - ascent }
+        var bottom: Double { origin.y + descent + leading }
+    }
+
+    struct Link: Equatable, Sendable {
+        let rect: CGRect
+        let url: URL
+        let range: NSRange
+    }
+
+    let string: NSAttributedString
+    let lines: [Line]
+    /// Inline code chips: one per span per line, padded `ChipRects.verticalPadding` above and below.
+    let chips: [CGRect]
+    let links: [Link]
+    /// Top of the first line to the bottom of the last (descent and leading included): what the text draws over.
+    let height: Double
+
+    var length: Int { string.length }
+
+    /// `string` typeset in `width` points from `x`, `lineSpacing` points between lines (none after the last).
+    init(_ string: NSAttributedString, x: Double, width: Double, lineSpacing: Double) {
+        self.string = string
+        var lines: [Line] = []
+        var chips: [CGRect] = []
+        var links: [Link] = []
+        let typesetter = CTTypesetterCreateWithAttributedString(string)
+        var start = 0
+        var top = 0.0
+        while start < string.length {
+            let count = max(CTTypesetterSuggestLineBreak(typesetter, start, max(width, 1)), 1)
+            let range = NSRange(location: start, length: count)
+            let ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            let lineWidth = CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading)
+            if !lines.isEmpty { top += lineSpacing }
+            let origin = CGPoint(x: x, y: top + ascent)
+            var runs: [Run] = []
+            var chipRuns: [(CGRect, Bool)] = []
+            for ctRun in CTLineGetGlyphRuns(ctLine) as? [CTRun] ?? [] {
+                let cfRange = CTRunGetStringRange(ctRun)
+                let runRange = NSRange(location: cfRange.location, length: cfRange.length)
+                let attributes = CTRunGetAttributes(ctRun) as NSDictionary
+                let role = (attributes[NSAttributedString.Key.transcriptRole] as? Int).flatMap(TextRole.init) ?? .primary
+                runs.append(Run(range: runRange, role: role))
+                let rect = Self.rect(of: ctRun, range: cfRange, in: ctLine, origin: origin)
+                chipRuns.append((rect, attributes[NSAttributedString.Key.transcriptChip] as? Bool == true))
+                if let url = attributes[NSAttributedString.Key.transcriptLink] as? URL {
+                    if let last = links.last, last.url == url, NSMaxRange(last.range) == runRange.location,
+                       abs(last.rect.midY - rect.midY) < 0.5 {
+                        links[links.count - 1] = Link(rect: last.rect.union(rect), url: url,
+                                                      range: NSUnionRange(last.range, runRange))
+                    } else {
+                        links.append(Link(rect: rect, url: url, range: runRange))
+                    }
+                }
+            }
+            chips += ChipRects.merge(chipRuns)
+            lines.append(Line(line: ctLine, origin: origin, range: range, ascent: ascent, descent: descent, leading: leading,
+                              width: lineWidth, runs: runs))
+            top = origin.y + descent + leading
+            start += count
+        }
+        self.lines = lines
+        self.chips = chips
+        self.links = links
+        height = lines.last?.bottom ?? 0
+    }
+
+    /// A run's typographic box: its x span on the line, its own ascent and descent about the baseline.
+    private static func rect(of run: CTRun, range: CFRange, in line: CTLine, origin: CGPoint) -> CGRect {
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &ascent, &descent, nil)
+        let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
+        let end = CTLineGetOffsetForStringIndex(line, range.location + range.length, nil)
+        return CGRect(x: origin.x + min(start, end), y: origin.y - ascent, width: abs(end - start), height: ascent + descent)
+    }
+
+    /// The link under `point`, if any.
+    func link(at point: CGPoint) -> URL? { links.first { $0.rect.contains(point) }?.url }
+
+    /// The UTF-16 caret index nearest `point`: above the text = 0, below = the end, else on the line whose band holds
+    /// it (the nearest line between two).
+    func index(at point: CGPoint) -> Int {
+        guard let first = lines.first, let last = lines.last else { return 0 }
+        if point.y < first.top { return 0 }
+        if point.y >= last.bottom { return length }
+        let line = lines.first { point.y < $0.bottom } ?? last
+        let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
+        guard index != kCFNotFound else { return line.range.location }
+        return min(max(index, line.range.location), NSMaxRange(line.range))
+    }
+
+    /// Highlight rects for `range`: one per line it touches, each the line's full band.
+    func rects(for range: NSRange) -> [CGRect] {
+        guard range.length > 0 else { return [] }
+        return lines.compactMap { line in
+            let start = max(range.location, line.range.location)
+            let end = min(NSMaxRange(range), NSMaxRange(line.range))
+            guard start < end else { return nil }
+            let x0 = CTLineGetOffsetForStringIndex(line.line, start, nil)
+            let x1 = CTLineGetOffsetForStringIndex(line.line, end, nil)
+            return CGRect(x: line.origin.x + min(x0, x1), y: line.top, width: abs(x1 - x0), height: line.bottom - line.top)
+        }
+    }
+}

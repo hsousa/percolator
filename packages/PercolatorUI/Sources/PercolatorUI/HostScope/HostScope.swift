@@ -68,6 +68,10 @@ public final class HostScope {
     public let transcriptThumbnails = TranscriptThumbnails()
     /// One `AttachmentUploads` per agent, outliving the composer; an agent's go when it leaves the host's sessions.
     public let attachmentUploads: AttachmentUploadsRegistry
+    /// Each agent's transcript layouts (#732, ADR 0014): made on first use, closed when the agent's `AgentSession` stops
+    /// (an archived agent's once its tab closes and its warm session is evicted past `warmSessions`), the agent leaves the
+    /// host (while connected), or on `stop()`.
+    let transcriptLayouts = TranscriptLayoutStores()
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
     @ObservationIgnored private var attachmentPruneWatch: Task<Void, Never>?
     @ObservationIgnored private var providersWatch: Task<Void, Never>?
@@ -138,6 +142,7 @@ public final class HostScope {
         attachmentPreviews = previews
         // With the previews: an upload becoming ready clears a cached `.missing` for it.
         attachmentUploads = AttachmentUploadsRegistry(store: store, previews: previews)
+        agentSessions.onStopped = { [weak layouts = transcriptLayouts] in layouts?.drop($0) }
     }
 
     /// Follows the host: its notifications (events, filter, reads) and its build/test queue. Once the app has started.
@@ -147,13 +152,16 @@ public final class HostScope {
         notifications.observe(slots: slots)
         slotLinger.observe(slots: slots)
         if attachmentPruneWatch == nil {
-            // Uploads of agents gone from the host (session or agent removed) are cancelled and dropped. Only while
-            // connected: a dropped link empties nothing, and a failed upload keeps its source for a retry.
+            // Uploads and transcript layouts of agents gone from the host (session or agent removed) are cancelled and
+            // dropped. Only while connected: a dropped link empties nothing, and a failed upload keeps its source for a retry.
             let agents = Observations { [weak store = self.store] in store.map { Self.agentsToKeep(agents: $0.agentIDs, connection: $0.connection) } }
-            attachmentPruneWatch = Task { [weak uploads = self.attachmentUploads] in
+            attachmentPruneWatch = Task { [weak uploads = self.attachmentUploads, weak layouts = self.transcriptLayouts] in
                 for await kept in agents {
                     guard let uploads, let kept else { return }
-                    if let kept { uploads.retain(kept) }
+                    if let kept {
+                        uploads.retain(kept)
+                        layouts?.retain(kept)
+                    }
                 }
             }
         }
@@ -201,6 +209,7 @@ public final class HostScope {
         providersWatch?.cancel()
         providersWatch = nil
         slotLinger.stop()
+        transcriptLayouts.removeAll()
         let slots = slots
         Task { await slots.stop() }
     }

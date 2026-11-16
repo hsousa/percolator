@@ -42,6 +42,41 @@ import Testing
         #expect(scope.attachmentUploads.uploads(for: agent) === scope.attachmentUploads.uploads(for: agent))
     }
 
+    /// #732: one layout store per agent, living as long as its warm `AgentSession`: kept while the session is held or
+    /// warm, dropped when the session stops (evicted past `warmSessions`) and on `stop()`.
+    @Test func transcriptLayoutsLiveAndGoWithTheWarmAgentSession() async {
+        let hosts = F.hosts()
+        let scope = Self.scope(hosts)
+        let host = HostID(rawValue: "h")
+        let agents = (0 ... HostScope.warmSessions).map { AgentID(host: host, local: "a\($0)") }
+        let store = scope.transcriptLayouts.store(for: agents[0])
+        #expect(scope.transcriptLayouts.store(for: agents[0]) === store)
+        let lease = SessionLease.acquire(agents[0], from: scope.agentSessions)
+        lease.release()
+        #expect(scope.transcriptLayouts.existing(agents[0]) === store, "warm: kept")
+        for agent in agents.dropFirst() { SessionLease.acquire(agent, from: scope.agentSessions).release() }
+        #expect(scope.transcriptLayouts.existing(agents[0]) == nil, "evicted with its session")
+        #expect(store.isClosed)
+        let other = scope.transcriptLayouts.store(for: agents[1])
+        scope.stop()
+        #expect(scope.transcriptLayouts.existing(agents[1]) == nil)
+        #expect(other.isClosed)
+        await hosts.stopAll()
+    }
+
+    @Test func layoutStoresRetainOnlyTheAgentsKept() {
+        let stores = TranscriptLayoutStores()
+        let host = HostID(rawValue: "h")
+        let kept = AgentID(host: host, local: "a")
+        let gone = AgentID(host: host, local: "b")
+        let keptStore = stores.store(for: kept)
+        let goneStore = stores.store(for: gone)
+        stores.retain([kept])
+        #expect(stores.existing(kept) === keptStore)
+        #expect(stores.existing(gone) == nil)
+        #expect(goneStore.isClosed && !keptStore.isClosed)
+    }
+
     /// #323: one `BrowserTabModel` per tab while shown, none kept warm after the last release.
     @Test func browserTabModelsAreSharedPerTabAndNotKeptWarm() {
         let scope = Self.scope(F.hosts())

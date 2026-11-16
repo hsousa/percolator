@@ -1,0 +1,207 @@
+import Foundation
+import PercolatorProtocol
+
+/// One agent's transcript layouts (ADR 0014), kept with its warm `AgentSession` (`TranscriptLayoutStores` in
+/// `HostScope`). Rows are laid out off main, in parallel, newest first (a pinned open shows the bottom first), and land
+/// on main one by one. One layout per (row, context): two windows at two widths each keep theirs, up to `maxContexts`
+/// contexts (the least recently asked goes first). A result for an older version than the newest asked is dropped; a row
+/// whose version changes lays out again, its unchanged pieces from the piece cache. A row that isn't custom drawn yet is
+/// kept as "no layout", so it isn't built again either.
+@MainActor final class TranscriptLayoutStore {
+    /// Lays out one row off main: (row, version, context, piece cache) -> layout, nil = not custom drawn.
+    typealias Build = @Sendable (TranscriptRow, Int, TranscriptLayoutContext, TranscriptPieceCache) async -> RowLayout?
+
+    /// Contexts kept at once: a window or two, plus the width a resize leaves behind.
+    static let maxContexts = 3
+    /// Pieces kept before the first sweep of pieces no kept row uses.
+    static let minSweepCount = 64
+
+    private struct Slot: Hashable, Sendable {
+        let id: String
+        let context: TranscriptLayoutContext
+    }
+
+    private struct Job: Sendable {
+        let row: TranscriptRow
+        let slot: Slot
+        let version: Int
+    }
+
+    private struct Entry {
+        let version: Int
+        let layout: RowLayout?
+    }
+
+    private let build: Build
+    private let maxConcurrent: Int
+    private let pieces = TranscriptPieceCache()
+    private var entries: [Slot: Entry] = [:]
+    /// The newest version asked for each slot not laid out at it yet.
+    private var wanted: [Slot: Int] = [:]
+    /// Jobs not started, next first.
+    private var queue: [Job] = []
+    /// Who to tell when each wanted slot lands (the newest request's callback).
+    private var landed: [Slot: @MainActor (String) -> Void] = [:]
+    /// Contexts asked for, least recently first.
+    private var contexts: [TranscriptLayoutContext] = []
+    private var running = 0
+    private var sweepAt = minSweepCount
+    private(set) var isClosed = false
+
+    /// Rows laid out (including results dropped as stale).
+    private(set) var rowBuilds = 0
+    /// Pieces laid out.
+    var pieceBuilds: Int { pieces.builds }
+    /// Pieces kept.
+    var pieceCount: Int { pieces.count }
+    /// Nothing queued or laying out.
+    var isIdle: Bool { queue.isEmpty && running == 0 }
+
+    /// Requests wait instead of starting until this is cleared (a test looks at what a superseded request does).
+    var holdsBuilds = false {
+        didSet { if !holdsBuilds { pump() } }
+    }
+
+    init(maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount, build: Build? = nil) {
+        self.maxConcurrent = max(1, maxConcurrent)
+        self.build = build ?? { row, version, context, pieces in
+            TranscriptLayoutBuilder.layout(row, version: version, context: context, pieces: pieces)
+        }
+    }
+
+    /// `row`'s layout at its current content in `context`, if laid out; nil also while it lays out, or when it isn't
+    /// custom drawn (`isResolved` tells those apart).
+    func layout(for row: TranscriptRow, in context: TranscriptLayoutContext) -> RowLayout? {
+        guard let entry = entries[Slot(id: row.id, context: context)], entry.version == Self.version(row) else { return nil }
+        return entry.layout
+    }
+
+    /// Whether `row` at its current content in `context` has been laid out (with or without a layout).
+    func isResolved(_ row: TranscriptRow, in context: TranscriptLayoutContext) -> Bool {
+        entries[Slot(id: row.id, context: context)]?.version == Self.version(row)
+    }
+
+    /// Lays out every row of `rows` (top to bottom) not laid out at its content in `context`, newest first, ahead of
+    /// anything an earlier request still has queued. `landed` gets each row id on main as its layout lands (rows already
+    /// laid out are not re-delivered: read them with `layout(for:in:)`).
+    func request(_ rows: [TranscriptRow], in context: TranscriptLayoutContext, landed: @escaping @MainActor (String) -> Void) {
+        guard !isClosed else { return }
+        use(context)
+        var jobs: [Job] = []
+        for row in rows.reversed() {
+            let slot = Slot(id: row.id, context: context)
+            let version = Self.version(row)
+            if entries[slot]?.version == version {
+                // Back to what is laid out: a newer version still laying out must not land over it.
+                wanted[slot] = nil
+                self.landed[slot] = nil
+                continue
+            }
+            self.landed[slot] = landed
+            if wanted[slot] == version { continue }  // queued or laying out already
+            wanted[slot] = version
+            jobs.append(Job(row: row, slot: slot, version: version))
+        }
+        guard !jobs.isEmpty else { return }
+        let slots = Set(jobs.map(\.slot))
+        queue = jobs + queue.filter { !slots.contains($0.slot) }
+        pump()
+    }
+
+    /// Stops laying out and forgets everything (the agent's session stopped): nothing lands after this.
+    func close() {
+        isClosed = true
+        queue.removeAll()
+        wanted.removeAll()
+        landed.removeAll()
+        entries.removeAll()
+        contexts.removeAll()
+        pieces.retain([])
+    }
+
+    private static func version(_ row: TranscriptRow) -> Int { TranscriptItem.row(row).contentVersion }
+
+    /// `context` becomes the most recently asked; past `maxContexts` the least recent one's layouts go.
+    private func use(_ context: TranscriptLayoutContext) {
+        contexts.removeAll { $0 == context }
+        contexts.append(context)
+        guard contexts.count > Self.maxContexts else { return }
+        let old = contexts.removeFirst()
+        entries = entries.filter { $0.key.context != old }
+        wanted = wanted.filter { $0.key.context != old }
+        landed = landed.filter { $0.key.context != old }
+        queue.removeAll { $0.slot.context == old }
+    }
+
+    /// Starts queued jobs up to `maxConcurrent`, each off main; each landing starts the next.
+    private func pump() {
+        while running < maxConcurrent, !holdsBuilds, !isClosed, !queue.isEmpty {
+            let job = queue.removeFirst()
+            running += 1
+            let build = build, pieces = pieces
+            Task { [weak self] in
+                let layout = await Self.run(build, job, pieces)
+                self?.finished(job, layout)
+            }
+        }
+    }
+
+    @concurrent private nonisolated static func run(_ build: Build, _ job: Job, _ pieces: TranscriptPieceCache) async -> RowLayout? {
+        await build(job.row, job.version, job.slot.context, pieces)
+    }
+
+    private func finished(_ job: Job, _ layout: RowLayout?) {
+        running -= 1
+        rowBuilds += 1
+        if !isClosed, wanted[job.slot] == job.version {  // else stale: a newer version was asked for, or none
+            wanted[job.slot] = nil
+            entries[job.slot] = Entry(version: job.version, layout: layout)
+            landed.removeValue(forKey: job.slot)?(job.slot.id)
+        }
+        pump()
+        sweepIfDue()
+    }
+
+    /// Lets go of pieces no kept row uses (a replaced version's, an evicted context's) once idle and the cache has grown
+    /// to twice what the last sweep kept: amortized, never a scan per streamed chunk.
+    private func sweepIfDue() {
+        guard isIdle, !isClosed, pieces.count >= sweepAt else { return }
+        var keep = Set<TranscriptPieceCache.Key>()
+        for entry in entries.values { keep.formUnion(entry.layout?.pieceKeys ?? []) }
+        pieces.retain(keep)
+        sweepAt = max(Self.minSweepCount, keep.count * 2)
+    }
+
+    // MARK: Test hooks
+
+    /// Sweeps now, whatever the count.
+    func sweepNow() {
+        sweepAt = 0
+        sweepIfDue()
+    }
+}
+
+/// The layout stores of one host's agents (`HostScope.transcriptLayouts`): one per agent, made on first use, closed and
+/// dropped when its session stops, the agent leaves the host, or the scope stops. Hosts look a store up per use
+/// (`store(for:)`), never keep one: a dropped agent's next lookup starts a fresh store.
+@MainActor final class TranscriptLayoutStores {
+    private var stores: [AgentID: TranscriptLayoutStore] = [:]
+
+    func store(for agent: AgentID) -> TranscriptLayoutStore {
+        if let store = stores[agent] { return store }
+        let store = TranscriptLayoutStore()
+        stores[agent] = store
+        return store
+    }
+
+    func existing(_ agent: AgentID) -> TranscriptLayoutStore? { stores[agent] }
+
+    func drop(_ agent: AgentID) { stores.removeValue(forKey: agent)?.close() }
+
+    /// Drops every store but `agents`'.
+    func retain(_ agents: Set<AgentID>) {
+        for agent in stores.keys where !agents.contains(agent) { drop(agent) }
+    }
+
+    func removeAll() { retain([]) }
+}

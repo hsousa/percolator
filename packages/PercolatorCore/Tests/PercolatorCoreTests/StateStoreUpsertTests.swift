@@ -272,7 +272,10 @@ import PercolatorProtocol
         try await store.updateSession(Self.session().id) { $0.lastActivityAt = Date(timeIntervalSince1970: 10) }
         try await store.updateSession(Self.session().id) { $0.lastActivityAt = Date(timeIntervalSince1970: 11) }
         #expect(hub.lastSeq == seq + 2)
-        #expect(clock.sleeperCount == 0, "no window is ever opened")
+        // The one sleeper is the deferred save's timer (#646, #760); an upsert window would be a second.
+        await clock.waitForSleepers(1)
+        #expect(clock.sleeperCount == 1, "no window is ever opened")
+        clock.advance(by: StateStore.defaultSaveDelay)
     }
 
     @Test func eachSessionHasItsOwnWindow() async throws {

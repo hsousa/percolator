@@ -89,10 +89,11 @@ if [[ -z "$lcov" ]]; then
   done
   [[ ${#objects[@]} -gt 0 ]] || { echo "diff-coverage: no test bundle in $bin" >&2; exit 2; }
   lcov="$work/coverage.lcov"
-  # One ticket for merge + export. Cap via env, not --max-run: an older xcslot on PATH rejects the flag.
+  # One ticket for merge + export, pool tests (#759): seconds of CPU, < 100 MB; in the xcode pool it waited minutes
+  # behind builds. Cap via env, not --max-run: an older xcslot on PATH rejects the flag.
   # shellcheck disable=SC2016
   rc=0
-  XCSLOT_MAX_RUN=10m "$root/scripts/xcslot" run --weight auto:1 --label "coverage $package" -- bash -c '
+  XCSLOT_MAX_RUN=10m "$root/scripts/xcslot" run --pool tests --weight 1 --label "coverage $package" -- bash -c '
       set -e
       [[ -z "$1" ]] || xcrun llvm-profdata merge -sparse -o "$2" "$1"
       shift

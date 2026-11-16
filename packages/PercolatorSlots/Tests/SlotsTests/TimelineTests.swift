@@ -119,6 +119,36 @@ struct TimelineTests {
         #expect(lines.drain().droppedLines == 0)
     }
 
+    @Test func failedTestsOutliveDrainsDedupeAndStayBounded() {
+        var lines = TimelineLines()
+        #expect(lines.failedTests == FailedTests())
+        lines.feed(Array("◇ Test bar() started.\n✘ Test bar() failed after 0.2 seconds with 1 issue.\n".utf8), source: 1)
+        _ = lines.drain()
+        let more = """
+            ◇ Suite S started.
+            ✘ Suite S failed after 0.3 seconds with 1 issue.
+            Test Case '-[M.C testA]' started.
+            Test Case '-[M.C testA]' failed (0.1 seconds).
+            ◇ Test bar() started.
+            ✘ Test bar() failed after 0.2 seconds with 1 issue.
+            ◇ Test ok() started.
+            ✔ Test ok() passed after 0.1 seconds.
+
+            """
+        lines.feed(Array(more.utf8), source: 1)
+        #expect(lines.failedTests.names == ["bar()", "-[M.C testA]"])
+        #expect(lines.failedTests.count == 2)
+
+        var bounded = FailedTests()
+        for index in 0..<(FailedTests.maxNames + 5) {
+            bounded.add(.init(kind: .test, name: "t\(index)", result: .failed))
+        }
+        bounded.add(.init(kind: .test, name: "t0", result: .failed))
+        #expect(bounded.names.count == FailedTests.maxNames)
+        #expect(bounded.names.first == "t0")
+        #expect(bounded.count == FailedTests.maxNames + 5)
+    }
+
     @Test func testTransitionsFromSwiftTestingAndXCTest() throws {
         var lines = TimelineLines()
         let text = """

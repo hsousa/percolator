@@ -40,12 +40,16 @@ public struct RunRecord: Codable, Sendable, Equatable {
     public var qos: String?
     /// The ticket's `cold` (#751); nil = unknown or an older writer, keyed as warm.
     public var cold: Bool?
+    /// Distinct failed tests (first `FailedTests.maxNames`) and how many in all (#759); nil = output not captured or an
+    /// older writer.
+    public var failedTests: [String]?
+    public var failedTestCount: Int?
 
     public init(
         formatVersion: Int = RunRecord.currentFormatVersion, pool: String, seq: UInt64, pid: Int32, label: String, command: String,
         project: String, worktree: String, weight: Int, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?,
         startedAt: Date? = nil, enqueuedAt: Date, admittedAt: Date?, endedAt: Date, exit: Int32, cpuSeconds: Double?,
-        peakMemoryBytes: UInt64?, qos: String? = nil, cold: Bool? = nil
+        peakMemoryBytes: UInt64?, qos: String? = nil, cold: Bool? = nil, failedTests: [String]? = nil, failedTestCount: Int? = nil
     ) {
         self.formatVersion = formatVersion
         self.pool = pool
@@ -69,18 +73,20 @@ public struct RunRecord: Codable, Sendable, Equatable {
         self.peakMemoryBytes = peakMemoryBytes
         self.qos = qos
         self.cold = cold
+        self.failedTests = failedTests
+        self.failedTestCount = failedTestCount
     }
 
     /// The record of `ticket` (admitted) ending now.
     public init(
         ticket: Ticket, startedAt: Date?, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?, endedAt: Date, exit: Int32,
-        cpuSeconds: Double?, peakMemoryBytes: UInt64?, qos: String? = nil
+        cpuSeconds: Double?, peakMemoryBytes: UInt64?, qos: String? = nil, failed: FailedTests? = nil
     ) {
         self.init(
             pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, label: ticket.label, command: ticket.command, project: ticket.project,
             worktree: ticket.worktree, weight: ticket.weight, budget: budget, usedAtAdmission: usedAtAdmission, jobs: jobs, cores: cores,
             startedAt: startedAt, enqueuedAt: ticket.enqueuedAt, admittedAt: ticket.admittedAt, endedAt: endedAt, exit: exit, cpuSeconds: cpuSeconds,
-            peakMemoryBytes: peakMemoryBytes, qos: qos, cold: ticket.cold
+            peakMemoryBytes: peakMemoryBytes, qos: qos, cold: ticket.cold, failedTests: failed?.names, failedTestCount: failed?.count
         )
     }
 
@@ -96,6 +102,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case formatVersion, pool, seq, pid, label, command, project, worktree, weight, budget, usedAtAdmission, jobs, cores
         case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes, qos, cold
+        case failedTests, failedTestCount
     }
 
     public init(from decoder: any Decoder) throws {
@@ -123,6 +130,8 @@ public struct RunRecord: Codable, Sendable, Equatable {
         peakMemoryBytes = optional(.peakMemoryBytes)
         qos = optional(.qos)
         cold = optional(.cold)
+        failedTests = optional(.failedTests)
+        failedTestCount = optional(.failedTestCount)
     }
 }
 
@@ -230,7 +239,7 @@ public struct RunHistory: Sendable {
 
     /// `xcslot history`: one row per record (oldest first): ended, pool, project/worktree, label, weight/budget, the
     /// key's suggested weight (`suggestions`, `-` = none), wait, run, exit, CPU, peak memory. Columns padded to their
-    /// widest cell.
+    /// widest cell. A record with failed tests is followed by a `failedLine`.
     public static func table(
         _ records: [RunRecord], suggestions: [WeightSuggestion.Key: Int] = [:], timeZone: TimeZone = .current
     ) -> String {
@@ -253,11 +262,22 @@ public struct RunHistory: Sendable {
         let all = [header] + rows
         // Characters, not UTF-16 units (`padding(toLength:)` would cut an emoji label).
         let widths = header.indices.map { column in all.map { $0[column].count }.max() ?? 0 }
-        return all.map { row in
+        let lines = all.map { row in
             row.enumerated().map { column, text in
                 column == row.count - 1 ? text : text + String(repeating: " ", count: widths[column] - text.count)
             }.joined(separator: "  ")
-        }.joined(separator: "\n")
+        }
+        // A row with failed tests gets them on the next line (#759).
+        return ([lines[0]] + zip(records, lines.dropFirst()).flatMap { record, line in [line] + (failedLine(record).map { [$0] } ?? []) })
+            .joined(separator: "\n")
+    }
+
+    /// `  failed 5: a(), b(), +3 more`; nil when none failed or unknown.
+    static func failedLine(_ record: RunRecord) -> String? {
+        guard let names = record.failedTests, !names.isEmpty else { return nil }
+        let count = max(record.failedTestCount ?? names.count, names.count)
+        let more = count > names.count ? ", +\(count - names.count) more" : ""
+        return "  failed \(count): " + names.joined(separator: ", ") + more
     }
 
     /// `512M`, `1.5G`.

@@ -165,7 +165,9 @@ struct RunCommand {
         let exit = watchdog?.verdict == nil ? outcome.status : ExitCode.hung
         let ran = max(0, Date().timeIntervalSince(ticket.admittedAt ?? Date()))
         timeline?.finish([TimelineEvent(at: Date(), kind: .exit, exit: exit, seconds: ran)])
-        let cost = RunCost(budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter)
+        // Failed tests only when the output was parsed: nil = unknown, never "none failed".
+        let failed = captured ? timeline?.failedTests : nil
+        let cost = RunCost(budget: budget, used: held.usedAtAdmission, jobs: jobs, qos: qos.qos, meter: meter, failed: failed)
         record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit, store: store)
         if let verdict = watchdog?.verdict {
             BoundedStderr(wall: 3).write(verdict.message)
@@ -181,7 +183,7 @@ struct RunCommand {
         let record = RunRecord(
             ticket: ticket, startedAt: startedAt, budget: cost.budget, usedAtAdmission: cost.used, jobs: cost.jobs,
             cores: ProcessInfo.processInfo.activeProcessorCount, endedAt: Date(), exit: exit, cpuSeconds: cost.meter.cpuSeconds,
-            peakMemoryBytes: cost.meter.peakBytes, qos: cost.qos.rawValue
+            peakMemoryBytes: cost.meter.peakBytes, qos: cost.qos.rawValue, failed: cost.failed
         )
         try? store.history.append(record)
     }
@@ -193,6 +195,7 @@ struct RunCommand {
         var jobs: Int
         var qos: RunQoS
         var meter: RunMeter
+        var failed: FailedTests?
     }
 
     enum WaitOutcome {

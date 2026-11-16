@@ -27,6 +27,8 @@ public struct TimelineLines: Sendable {
     private var splitter = LineSplitter()
     private var progress = TestProgress()
     private var batch = Batch()
+    /// Every failed test of the run so far (kept across drains; the run history records it, #759).
+    public private(set) var failedTests = FailedTests()
 
     public init(maxBuffered: Int = TimelineLines.defaultMaxBuffered) {
         self.maxBuffered = max(1, maxBuffered)
@@ -52,7 +54,9 @@ public struct TimelineLines: Sendable {
     }
 
     private mutating func complete(_ line: [UInt8]) {
-        batch.tests += progress.consume(line)
+        let transitions = progress.consume(line)
+        for transition in transitions { failedTests.add(transition) }
+        batch.tests += transitions
         if TestProgress.contains(line, OutputLog.timeLimitMarker) { batch.timeLimitHits += 1 }
         batch.lines.append(TerminalText.clean(line))
         // In bulk at twice the bound: a stalled writer costs O(1) per line, not a shift of the whole buffer.
@@ -66,6 +70,24 @@ public struct TimelineLines: Sendable {
         let excess = batch.lines.count - count
         batch.lines.removeFirst(excess)
         batch.droppedLines += excess
+    }
+}
+
+/// The distinct tests (not suites) a run reported failed, first `maxNames` names in failure order, plus how many failed
+/// in all (#759: run history keeps them so flaky tests can be counted).
+public struct FailedTests: Sendable, Equatable {
+    public static let maxNames = 20
+
+    public private(set) var names: [String] = []
+    public private(set) var count = 0
+    private var seen: Set<String> = []
+
+    public init() {}
+
+    public mutating func add(_ transition: TestProgress.Transition) {
+        guard transition.kind == .test, transition.result == .failed, seen.insert(transition.name).inserted else { return }
+        count += 1
+        if names.count < Self.maxNames { names.append(transition.name) }
     }
 }
 

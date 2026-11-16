@@ -215,6 +215,51 @@ struct RunHistoryTests {
         #expect(lines[2].suffix(6).first == "-")
     }
 
+    @Test func failedTestsAreOptionalAndTolerant() throws {
+        let missing = #"{"pool":"xcode","seq":1,"endedAt":"2027-01-15T08:00:00.000Z"}"#
+        let bare = try StoreCoding.decoder().decode(RunRecord.self, from: Data(missing.utf8))
+        #expect(bare.failedTests == nil && bare.failedTestCount == nil)
+        let mistyped = #"{"pool":"xcode","seq":1,"endedAt":"2027-01-15T08:00:00.000Z","failedTests":"x","failedTestCount":"y"}"#
+        let wrong = try StoreCoding.decoder().decode(RunRecord.self, from: Data(mistyped.utf8))
+        #expect(wrong.failedTests == nil && wrong.failedTestCount == nil)
+        var failing = record(seq: 1, endedAt: now, exit: 1)
+        failing.failedTests = ["a()", "b()"]
+        failing.failedTestCount = 3
+        #expect(try StoreCoding.decoder().decode(RunRecord.self, from: Data(try line(failing).utf8)) == failing)
+        #expect(!(try line(record(seq: 1, endedAt: now)).contains("failedTests")))
+    }
+
+    @Test func recordFromTicketTakesTheFailedTests() {
+        let ticket = Ticket(
+            seq: 1, pid: 2, pool: "xcode", weight: 1, project: "p", worktree: "/w", label: "test", command: "c", enqueuedAt: now, admittedAt: now
+        )
+        var failed = FailedTests()
+        failed.add(.init(kind: .test, name: "a()", result: .failed))
+        let record = RunRecord(
+            ticket: ticket, startedAt: nil, budget: 3, usedAtAdmission: 0, jobs: 6, cores: 18, endedAt: now, exit: 1,
+            cpuSeconds: nil, peakMemoryBytes: nil, failed: failed
+        )
+        #expect(record.failedTests == ["a()"] && record.failedTestCount == 1)
+        let unknown = RunRecord(
+            ticket: ticket, startedAt: nil, budget: 3, usedAtAdmission: 0, jobs: 6, cores: 18, endedAt: now, exit: 1,
+            cpuSeconds: nil, peakMemoryBytes: nil
+        )
+        #expect(unknown.failedTests == nil && unknown.failedTestCount == nil)
+    }
+
+    @Test func tableListsFailedTestsUnderTheirRow() throws {
+        var failing = record(seq: 1, endedAt: now, exit: 1)
+        failing.failedTests = ["a()", "b()"]
+        failing.failedTestCount = 5
+        var none = record(seq: 2, endedAt: now)
+        none.failedTests = []
+        none.failedTestCount = 0
+        let lines = RunHistory.table([failing, none], timeZone: TimeZone(identifier: "UTC")!).split(separator: "\n").map(String.init)
+        try #require(lines.count == 4)
+        #expect(lines[2] == "  failed 5: a(), b(), +3 more")
+        #expect(lines[3].hasPrefix("01-15 08:00"))
+    }
+
     @Test func historyEntryEncodesTheRecordPlusItsSuggestion() throws {
         let entry = RunHistory.Entry(record: record(seq: 1, endedAt: now), suggestedWeight: 2)
         let object = try #require(try JSONSerialization.jsonObject(with: try StoreCoding.encoder().encode(entry)) as? [String: Any])

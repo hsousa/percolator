@@ -128,8 +128,8 @@ check "run: tests instrument through compiler flags in .build/coverage, profiles
 logged "^swift build --package-path $repo/packages/Pkg --scratch-path $scratch --show-bin-path\$"
 check "run: test bundles come from the coverage scratch path" $?
 ! logged 'enable-code-coverage'; check "run: never --enable-code-coverage (SwiftPM's unbounded JSON export)" $?
-logged "^xcslot run --weight auto:1 --label coverage Pkg -- bash MAX_RUN=10m\$"
-check "run: merge + export queue through xcslot (weight 1, label 'coverage Pkg', 10m cap)" $?
+logged "^xcslot run --pool tests --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$"
+check "run: merge + export queue in pool tests, not xcode (#759: seconds of work waited minutes behind builds; weight 1, label 'coverage Pkg', 10m cap)" $?
 [[ $(grep -c '^xcslot' "$work/log") == 1 ]]; check "run: one ticket for merge + export" $?
 logged "^xcrun llvm-profdata merge -sparse -o $covdir/coverage.profdata $covdir/raw\$"; check "run: merges the raw profiles" $?
 logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata .*$work/products/PkgTests.xctest/Contents/MacOS/PkgTests\$"
@@ -141,7 +141,7 @@ check "--no-run: exit 0 from the last run's profile" $([[ $rc -eq 0 ]]; echo $?)
 ! logged 'llvm-profdata'; check "--no-run: merges nothing" $?
 logged "^swift build --package-path $repo/packages/Pkg --scratch-path $scratch --show-bin-path\$"
 check "--no-run: test bundles from the coverage scratch path" $?
-logged "^xcslot run --weight auto:1 --label coverage Pkg -- bash MAX_RUN=10m\$" \
+logged "^xcslot run --pool tests --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$" \
   && logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata "
 check "--no-run: the export of the kept profile still queues" $?
 

@@ -33,6 +33,23 @@ struct HistoryCLITests {
         #expect(box.tickets().isEmpty)
     }
 
+    @Test func aRunRecordsItsFailedTestsOnlyWhenItsTimelineParsedTheOutput() async throws {
+        let box = try CLISandbox()
+        let output = """
+            ◇ Test bar() started.
+            ✘ Test bar() failed after 0.2 seconds with 1 issue.
+            ◇ Test ok() started.
+            ✔ Test ok() passed after 0.1 seconds.
+            """
+        #expect(try await box.run(["run", "--", "/bin/sh", "-c", "printf '%s\\n' \"$0\"; exit 1", output]).status == 1)
+        #expect(try await box.run(["run", "--", "/bin/sh", "-c", "echo fine"]).status == 0)
+        // Timeline off: nothing parsed the output, so unknown (nil), never "none failed".
+        #expect(try await box.run(["run", "--", "/bin/sh", "-c", "printf '%s\\n' \"$0\"", output], env: ["XCSLOT_TIMELINE": "0"]).status == 0)
+        let records = box.store.history.records()
+        #expect(records.map(\.failedTests) == [["bar()"], [], nil])
+        #expect(records.map(\.failedTestCount) == [1, 0, nil])
+    }
+
     @Test func aRunBesideAnotherRecordsTheWeightInUse() async throws {
         let box = try CLISandbox(budget: 3)
         let holder = try box.launch(["run", "--weight", "2", "--"] + box.blocker("h"))

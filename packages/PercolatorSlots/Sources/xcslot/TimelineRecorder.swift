@@ -88,6 +88,12 @@ final class TimelineRecorder: Sendable {
         buffer.withLock { $0.lines.feed(data, source: source) }
     }
 
+    /// The failed tests parsed so far (complete once `finish` returned within its wait); nil once the recorder turned off.
+    var failedTests: FailedTests? {
+        guard active.load(ordering: .relaxed) else { return nil }
+        return buffer.withLock { $0.lines.failedTests }
+    }
+
     /// Regular-file fd 1/2: what is appended from `startSize` on is read back on each flush (reopened read-only by path).
     func follow(files followed: [(fd: Int32, startSize: Int64)]) {
         var opened: [FollowedFile] = []

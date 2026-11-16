@@ -10,7 +10,7 @@ Integrate the current branch straight into `main` and push. **Never open a PR. D
 
 - `git branch --show-current`: refuse on `main`/`master`. Never integrate a branch you didn't create (`claude/<n>-…`).
 - Issue numbers: from the branch name (`claude/<n>-…`) and every `(#N)` in `git log --oneline main..HEAD`. If none, create the issue with `/ptr:create-issue`, then add `(#N)` to each subject via the squash in step 4.
-- `git status`: a dirty tree is not a stop. Run the `/ptr:commit` flow first (one commit, `type: description (#issue)`), then continue.
+- `git status`: a dirty tree is not a stop. Run the `/ptr:commit` flow first (one commit, `type: description (#issue)`, no tests: step 3 verifies), then continue.
 - Release note: for every issue number found, check that `release-notes/next/` has a fragment covering it (`grep -l "#<n>" release-notes/next/*.txt`, also matches merged `(#1, #2)` lines, or compiled `release-notes/<platform>/*.md`). Missing → run the `/ptr:release-note <n>` flow (`INTERNAL` when the change is invisible to every shipped platform), commit the fragment with the change as its own commit tagged `(#<n>)` so step 4 folds it in. Never ask; the note is always created.
 
 ## 2. Worktree or main checkout?
@@ -48,9 +48,11 @@ git rebase origin/main
 
 Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort` and report the files and why.
 
-After the rebase, verify (step 3's lane commands) only what it can have broken:
-- **Conflicts:** the lanes of `scripts/affected-packages.sh -- <every conflicted file>`, plus the shared lanes below (main's other changes can still break the branch).
-- **Semantic conflicts (every rebase):** lanes of `scripts/affected-packages.sh --range <vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from above) that also appear in this branch's `scripts/affected-packages.sh` (`all` on either side = every lane of the other; `build:X` on one side and `X` or `build:X` on the other = shared, run `build:X`). Run the shared lanes (usually at least `guards`: two AGENTS.md additions can pass the budget only apart), then `scripts/build.sh`; none shared → `scripts/build.sh` only.
+After the rebase, verify (step 3's lane commands) only what it can have broken. With parallel worktrees `main` has nearly always moved, so this runs on almost every `/ptr:done`; keep it to compile-level unless the two sides touched the same code (#759):
+- **Conflicts:** the lanes of `scripts/affected-packages.sh -- <every conflicted file>`, plus the semantic check below.
+- **Semantic conflicts (every rebase):** `R` = `<vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from above). Same code = a package dir (`packages/<P>/`, `tools/<P>/`, `helpers/browser-host/`, `apps/<a>/`) that both `git diff --name-only R` and `git diff --name-only origin/main...HEAD` touch. Then:
+  - `guards` always (two AGENTS.md additions can pass the budget only apart), `scripts/build.sh` always.
+  - Each lane shared by `scripts/affected-packages.sh --range R` and this branch's `scripts/affected-packages.sh` (`all` on either side = every lane of the other): a package touched on both sides → its full lane (`scripts/test.sh <P>`; an app → `--mac`/`--ios`); otherwise a package lane → `scripts/test.sh <P> --build` (compiles its tests: renamed/removed API shows), `--mac` → covered by `build.sh`, `--ios`/`build:--ios` → `scripts/build.sh --ios`, `--host` → `scripts/test.sh --host`, `scripts/tests/<t>.sh` → run it (seconds).
 
 ## 5. Integrate and push
 
@@ -70,7 +72,7 @@ git push origin "$SHA":main
 
 Non-fast-forward (`main` moved during verify): catch up and retry, at most 3 pushes in total. Each retry:
 1. `PREV=$(git rev-parse origin/main)` (the tip you last rebased onto), `git fetch origin main`, `git rebase origin/main` (conflicts as in step 4).
-2. Verify step 4's way, but only the new commits: lanes of `scripts/affected-packages.sh --range $PREV..origin/main` shared with the branch's lanes, plus conflict lanes, then `scripts/build.sh`.
+2. Verify step 4's way with `R` = `$PREV..origin/main` (only the new commits), plus conflict lanes.
 3. Push the new tip again.
 
 After the 3rd rejection, or on any other push failure (hook, network, auth): stop and report. Never `--no-verify` or `--force`. Until a push succeeds, do NOT delete the branch or close issues.

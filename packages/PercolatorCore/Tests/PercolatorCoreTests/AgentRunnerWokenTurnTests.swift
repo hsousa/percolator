@@ -15,11 +15,12 @@ import PercolatorProtocol
         let temp: TempDir
         let fake: FakeClaude
         let hub = ConversationHub()
-        let log = UpdateLog()
+        let log: UpdateLog
         let book = TaskBook(agent: AgentRunnerWokenTurnTests.agent, log: nil, now: Date(timeIntervalSince1970: 1_792_000_000))
         let runner: AgentRunner
 
-        init() throws {
+        init(includeStatus: Bool = false) throws {
+            log = UpdateLog(includeStatus: includeStatus)
             temp = try TempDir()
             fake = try FakeClaude.make(in: temp.url)
             runner = AgentRunner(agentID: AgentRunnerWokenTurnTests.agent, hub: hub, tasks: book, report: log.reporter)
@@ -96,6 +97,40 @@ import PercolatorProtocol
         #expect(turns == [.turnStarted, .turnEnded(succeeded: true), .turnStarted, .turnEnded(succeeded: true)])
         #expect(f.book.tasks.map(\.status) == [.completed])
         await f.runner.stop()
+    }
+
+    /// #757: a resumed process reports a background command the last one left running as a task notification and runs it
+    /// as a turn of its own (`init`, a `result` with task-notification origin) before the prompt it was sent. That result
+    /// isn't the prompt's: the turn goes on until the prompt's own (here `/compact`'s, after its boundary).
+    @Test(.timeLimit(.minutes(1)))
+    func aRecordedNotificationARelaunchRunsAheadOfThePromptDoesNotEndItsTurn() async throws {
+        let f = try Fixture(includeStatus: true)
+        defer { f.temp.remove() }
+        let recorded = try ClaudeFixtures.lines("orphan-relaunch-compact").map { String(decoding: $0, as: UTF8.self) }
+        try f.fake.enqueue(["#await"] + recorded)
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start("/compact")
+        let turn = await updates.collect { $0 == .turnEnded(succeeded: true) }
+        #expect(turn.filter(Self.isTurnState) == [.turnStarted, .turnEnded(succeeded: true)])
+        #expect(turn.contains(.contextUsage(8807)), "the turn ends after the compaction, not at the notification's result")
+        #expect(await !f.runner.isInTurn)
+        await f.runner.stop()
+    }
+
+    /// The process exiting between the notification's result and the prompt's ends the turn as the crash it is.
+    @Test(.timeLimit(.minutes(1)))
+    func aCrashAfterANotificationAheadOfThePromptIsACrash() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let recorded = try ClaudeFixtures.lines("orphan-relaunch-compact").map { String(decoding: $0, as: UTF8.self) }
+        let firstResult = try #require(recorded.firstIndex { $0.contains(#""type":"result""#) })
+        try f.fake.enqueue(["#await"] + recorded[...firstResult] + ["#exit 3"])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start()
+        let rest = await updates.collect { if case .exited = $0 { true } else { false } }
+        #expect(rest.filter(Self.isTurnState) == [.turnStarted])
+        guard case let .exited(info?)? = rest.last else { Issue.record("expected a crash exit, got \(String(describing: rest.last))"); return }
+        #expect(info.reason == .crashed)
     }
 
     /// A prompt can reach the runner after the caller saw it idle and a woken turn began: it waits for that turn, then runs.

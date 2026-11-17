@@ -1280,7 +1280,9 @@ extension AgentSupervisor {
             await idleCompactor.cancel(agentID)
         case .turnEnded, .quietTurnEnded:
             guard stored.status != .archived, let agent = stored.agents.first(where: { $0.id == agentID }) else { return }
-            await idleCompactor.arm(agentID, endedAt: timestamp, cacheTTL: cacheTTLs[agentID], contextTokens: agent.context?.usedTokens)
+            let arming = await idleCompactor.arm(agentID, endedAt: timestamp, cacheTTL: cacheTTLs[agentID], contextTokens: agent.context?.usedTokens)
+            // Default level, which macOS keeps (#757): whether a session was due a compaction is asked after the fact.
+            Self.logger.log("idle compaction of \(agentID.local, privacy: .public) \(arming.description, privacy: .public)")
         case .exited(.some):
             await idleCompactor.cancel(agentID)
         default:
@@ -1296,7 +1298,8 @@ extension AgentSupervisor {
             for agent in session.agents where agent.mode == .rendered && hasIdleCompaction(agent) {
                 guard let used = agent.context?.usedTokens, used >= IdleCompactor.minimumContextTokens,
                       let last = turnLog(for: session)?.lastTurn(agent.id) else { continue }
-                await idleCompactor.arm(agent.id, endedAt: last.at, cacheTTL: last.cacheTTL, contextTokens: used)
+                let arming = await idleCompactor.arm(agent.id, endedAt: last.at, cacheTTL: last.cacheTTL, contextTokens: used)
+                Self.logger.log("idle compaction of \(agent.id.local, privacy: .public) at startup \(arming.description, privacy: .public)")
             }
         }
     }

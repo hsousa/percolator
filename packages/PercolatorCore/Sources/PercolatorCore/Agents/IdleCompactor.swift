@@ -32,21 +32,54 @@ actor IdleCompactor {
     /// The agents with a timer armed (tests).
     var armedAgents: Set<AgentID> { Set(timers.keys) }
 
-    /// How long from `now` until a turn that ended at `endedAt` is compacted; nil when it never is (no 1 h TTL, too little
-    /// context, or the fire time already passed).
-    static func delay(endedAt: Date, cacheTTL: Int?, contextTokens: Int?, now: Date) -> Duration? {
-        guard let cacheTTL, cacheTTL >= minimumCacheTTL, let contextTokens, contextTokens >= minimumContextTokens else { return nil }
-        let remaining = endedAt.addingTimeInterval(Double(cacheTTL) * fireFraction).timeIntervalSince(now)
-        guard remaining > 0 else { return nil }
-        return .milliseconds(Int64((remaining * 1000).rounded(.up)))
+    /// Why a turn's end armed no timer.
+    enum NotArmed: Equatable, Sendable {
+        /// The turn's replies wrote no 1 h cache (the TTL they wrote with, nil when unknown).
+        case cacheTTL(Int?)
+        /// Less than `minimumContextTokens` left (nil: no usage known).
+        case context(Int?)
+        /// The fire time (this date) passed already.
+        case firePassed(Date)
     }
 
-    /// Replaces the agent's timer with one for a turn that ended at `endedAt`; a turn that doesn't qualify (`delay`) leaves
-    /// none. Returns whether one is armed.
+    /// What arming decided; its description is the log line (#757).
+    enum Arming: Equatable, Sendable, CustomStringConvertible {
+        case armed(firesAt: Date)
+        case notArmed(NotArmed)
+
+        var isArmed: Bool {
+            if case .armed = self { true } else { false }
+        }
+
+        var description: String {
+            let stamp = { (date: Date) in date.formatted(.iso8601) }
+            switch self {
+            case let .armed(fire): return "armed, fires at \(stamp(fire))"
+            case .notArmed(.cacheTTL(nil)): return "not armed: no cache TTL (needs \(IdleCompactor.minimumCacheTTL) s)"
+            case let .notArmed(.cacheTTL(ttl?)): return "not armed: cache TTL \(ttl) s (needs \(IdleCompactor.minimumCacheTTL) s)"
+            case .notArmed(.context(nil)): return "not armed: no context usage (needs \(IdleCompactor.minimumContextTokens) tokens)"
+            case let .notArmed(.context(used?)): return "not armed: context \(used) tokens (needs \(IdleCompactor.minimumContextTokens))"
+            case let .notArmed(.firePassed(fire)): return "not armed: fire time \(stamp(fire)) already passed"
+            }
+        }
+    }
+
+    /// When a turn that ended at `endedAt` is compacted, or why it never is.
+    static func plan(endedAt: Date, cacheTTL: Int?, contextTokens: Int?, now: Date) -> Arming {
+        guard let cacheTTL, cacheTTL >= minimumCacheTTL else { return .notArmed(.cacheTTL(cacheTTL)) }
+        guard let contextTokens, contextTokens >= minimumContextTokens else { return .notArmed(.context(contextTokens)) }
+        let fire = endedAt.addingTimeInterval(Double(cacheTTL) * fireFraction)
+        return fire > now ? .armed(firesAt: fire) : .notArmed(.firePassed(fire))
+    }
+
+    /// Replaces the agent's timer with one for a turn that ended at `endedAt`; a turn that doesn't qualify (`plan`) leaves
+    /// none.
     @discardableResult
-    func arm(_ agent: AgentID, endedAt: Date, cacheTTL: Int?, contextTokens: Int?) -> Bool {
+    func arm(_ agent: AgentID, endedAt: Date, cacheTTL: Int?, contextTokens: Int?) -> Arming {
         cancel(agent)
-        guard let delay = Self.delay(endedAt: endedAt, cacheTTL: cacheTTL, contextTokens: contextTokens, now: now()) else { return false }
+        let arming = Self.plan(endedAt: endedAt, cacheTTL: cacheTTL, contextTokens: contextTokens, now: now())
+        guard case let .armed(fire) = arming else { return arming }
+        let delay = Duration.milliseconds(Int64((fire.timeIntervalSince(now()) * 1000).rounded(.up)))
         let token = UUID()
         let clock = clock
         let task = Task { [weak self] in
@@ -56,7 +89,7 @@ actor IdleCompactor {
             await handler(agent)
         }
         timers[agent] = (token, task)
-        return true
+        return arming
     }
 
     func cancel(_ agent: AgentID) {

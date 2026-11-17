@@ -1,6 +1,6 @@
 # Agents (daemon)
 
-Fixtures: agent tests use `FakeClaude` (`Tests/PercolatorCoreTests/Support`), no tokens; sign-in tests use its `#partial`, `#waitfile`/`touch`, `#signal`, `#browser` steps (`LoginFixture`). Refresh recordings with `scripts/record-claude-fixture.sh`; never hand-edit fixtures. Codex: `Providers/Codex/AGENTS.md`.
+Fixtures: agent tests use `FakeClaude` (`Tests/PercolatorCoreTests/Support`), no tokens; sign-in tests: `LoginFixture`. Refresh recordings with `scripts/record-claude-fixture.sh`; never hand-edit fixtures. Codex: `Providers/Codex/AGENTS.md`.
 
 Read `docs/internals/agents.md` before changing environment capture/retries, woken (task-notification) turns, task `isBackground`, the Claude project-files trust flag, the transcript fork cut, or windows/loads.
 
@@ -29,7 +29,8 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 
 ## Idle compaction (#449)
 - `IdleCompactor`: a turn on the 1 h cache (`ProviderOutput.cacheTTL`) ending at >= 200k context fires `SessionManager.idleCompact` at 90% TTL (re-armed at startup); unless `IdleCompactionRules` skip, `startTurn(kind: .idleCompaction)` sends `idleCompactionPrompt` (Claude `/compact`).
-- Housekeeping turn (`.housekeeping` bracket, `silentTurns`): no turn state/rows/exit/notification; settles succeeded; failures only logged. `TurnLog` idle line has no `result`; rebuild swaps in its notice.
+- Housekeeping turn (`.housekeeping` bracket, `silentTurns`): no turn state/rows/exit/notification; settles succeeded; outcome only logged. `TurnLog` idle line has no `result`; rebuild swaps in its notice.
+- Arm/skip/outcome logs: default level, never `info` (unpersisted, #757).
 
 ## Settings and usage
 - `AgentSettings.resolved(agent:config:provider:)` per field: agent pick > config `agent.model/effort/permissionMode` > CLI default; a config field failing `validationError(for:)` for the agent's provider is dropped alone; all resolution sites use it.

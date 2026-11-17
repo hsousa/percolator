@@ -55,7 +55,12 @@ extension SessionManager {
     @discardableResult
     func idleCompact(_ agentID: AgentID) async -> IdleCompactionSkip? {
         let skip = await startIdleCompaction(agentID)
-        if let skip { idleLogger.info("idle compaction of \(agentID.local, privacy: .public) skipped: \(String(describing: skip), privacy: .public)") }
+        // Default level, which macOS keeps (#757): why a session wasn't compacted is asked about after the fact.
+        if let skip {
+            idleLogger.log("idle compaction of \(agentID.local, privacy: .public) skipped: \(String(describing: skip), privacy: .public)")
+        } else {
+            idleLogger.log("idle compaction of \(agentID.local, privacy: .public) started")
+        }
         return skip
     }
 

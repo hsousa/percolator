@@ -96,6 +96,28 @@ import PercolatorProtocol
         #expect(await rig.f.agents.idleCompactor.armedAgents.isEmpty, "the compaction re-arms nothing")
     }
 
+    /// #757: Claude runs a task notification it queued itself (a background command an earlier process left running) ahead
+    /// of `/compact`. Its result isn't the compaction's end: the process stays until `/compact` has compacted, and the turn
+    /// log keeps the compaction.
+    @Test func aNotificationClaudeRunsAheadOfTheCompactionDoesNotCutItShort() async throws {
+        let rig = try await rig()
+        defer { rig.f.temp.remove() }
+        let relaunch = try ClaudeFixtures.lines("orphan-relaunch-compact").map { String(decoding: $0, as: UTF8.self) }
+        try rig.f.fake.enqueue(Self.bigTurn + ["#await"] + relaunch)
+        try await firstTurn(rig)
+        #expect(await TerminalProbe.eventually { await rig.f.agents.idleCompactor.armedAgents == [rig.agent] })
+        await rig.clock.waitForSleepers(1)
+        rig.clock.advance(by: Self.fireAfter)
+        #expect(await TerminalProbe.eventually { await !rig.f.agents.isProcessRunning(rig.agent) }, "the process retires after it")
+        #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
+        #expect(Self.prompts(rig.f.fake) == ["hello", "/compact"])
+        let log = ConversationRebuildTests.log(for: rig.session, in: rig.f)
+        #expect(log.readIdleCompactions(rig.agent).map(\.compaction.notice.text) == ["Compacted while idle · 30k → 8.8k tokens"])
+        #expect(Self.kinds(await rig.f.agents.conversation(of: rig.agent))
+            == ["user:hello", "assistant", "result", "notice:Compacted while idle · 30k → 8.8k tokens"], "no row for the notification's turn")
+        #expect(log.read(rig.agent).count == 1, "neither the notification's result nor the compaction's is a turn")
+    }
+
     @Test func aPromptSentDuringTheCompactionWaitsForIt() async throws {
         let rig = try await rig()
         defer { rig.f.temp.remove() }
@@ -123,6 +145,8 @@ import PercolatorProtocol
     @Test(arguments: [
         ["#await", FakeLine.errorResult("API Error: 500")],
         ["#await", "#exit 1"],
+        // A success without a compaction boundary (#757: logged as "ended without compacting").
+        ["#await", FakeLine.result("")],
     ])
     func aFailedCompactionLeavesNoTrace(_ failure: [String]) async throws {
         let rig = try await rig()

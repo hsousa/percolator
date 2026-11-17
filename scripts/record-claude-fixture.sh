@@ -16,6 +16,9 @@
 #   --notes TEXT         AskUserQuestion answers also carry `annotations`: TEXT as each question's notes, plus the first
 #                        option's preview when it has one
 #   --transcript         also write Claude's own session transcript (scrubbed the same way) as transcript-NAME.jsonl
+#   --relaunch PROMPT    after the first result, SIGTERM claude (as an idle retirement does, so a background command still
+#                        running is orphaned), resume the conversation in a new process and send PROMPT; the fixture is
+#                        only the new process's output (its startup notification turn for the orphan, then PROMPT's)
 #
 # AskUserQuestion requests are answered with each question's first option.
 # Output: packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/NAME.jsonl, scrubbed of
@@ -26,7 +29,7 @@ set -euo pipefail
 root=${0:A:h:h}
 name=$1 prompt=$2
 shift 2
-mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 idle=0 extra=()
+mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 idle=0 relaunch="" extra=()
 while (( $# )); do
   case $1 in
     --mode) mode=$2; shift 2 ;;
@@ -38,6 +41,7 @@ while (( $# )); do
     --model) model=$2; shift 2 ;;
     --notes) notes=$2; shift 2 ;;
     --transcript) transcript=1; shift ;;
+    --relaunch) relaunch=$2; shift 2 ;;
     --) shift; extra=("$@"); break ;;
     *) print -u2 "unknown option $1"; exit 2 ;;
   esac
@@ -59,57 +63,75 @@ args+=("${extra[@]}")
 
 # As the daemon launches it (`ClaudeLaunch.strippedVariables`): a recording made from inside a Claude session isn't a nested one.
 unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT
-coproc command claude "${args[@]}" 2>"$work/stderr"
-claude_pid=$!
-jq -cn --arg p "$prompt" '{type:"user",message:{role:"user",content:$p}}' >&p
-interrupted=0 results=0 deadline=0
-while true; do
-  if (( deadline )); then
-    (( SECONDS < deadline )) || break
-    # A failed read under `set -e` must not end the script. zsh's `read -t` fails the same way on a timeout and at the end
-    # of output: a timeout while claude lives keeps waiting, claude gone stops.
-    if IFS= read -r -t 2 line <&p; then :
-    elif kill -0 $claude_pid 2>/dev/null; then continue
-    else break
+record() {
+  coproc command claude "${args[@]}" "${@:2}" 2>"$work/stderr"
+  claude_pid=$!
+  jq -cn --arg p "$1" '{type:"user",message:{role:"user",content:$p}}' >&p
+  interrupted=0 results=0 deadline=0
+  while true; do
+    if (( deadline )); then
+      (( SECONDS < deadline )) || break
+      # A failed read under `set -e` must not end the script. zsh's `read -t` fails the same way on a timeout and at the end
+      # of output: a timeout while claude lives keeps waiting, claude gone stops.
+      if IFS= read -r -t 2 line <&p; then :
+      elif kill -0 $claude_pid 2>/dev/null; then continue
+      else break
+      fi
+    else
+      IFS= read -r line <&p || break
     fi
-  else
-    IFS= read -r line <&p || break
-  fi
-  print -r -- "$line" >> "$raw"
-  kind=$(print -r -- "$line" | jq -r '.type + "/" + (.request.subtype // .subtype // .event.type // "")')
-  case $kind in
-    stream_event/content_block_delta)
-      if (( interrupt && !interrupted )); then
-        interrupted=1
-        jq -cn '{type:"control_request",request_id:"recorder-interrupt",request:{subtype:"interrupt"}}' >&p
-      fi ;;
-    control_request/can_use_tool)
-      print -r -- "$line" | jq -c --argjson deny $deny --arg notes "$notes" '
-        .request as $r
-        | {type:"control_response",response:{subtype:"success",request_id:.request_id,response:(
-            if $r.tool_name == "AskUserQuestion" then
-              {behavior:"allow",updatedInput:($r.input + {answers:($r.input.questions | map({key:.question,value:.options[0].label}) | from_entries)}
-                + (if $notes == "" then {} else {annotations:($r.input.questions | map({key:.question,value:(
-                    {notes:$notes} + (if .options[0].preview then {preview:.options[0].preview} else {} end))}) | from_entries)} end))}
-            elif $deny == 1 then {behavior:"deny",message:"User denied"}
-            else {behavior:"allow",updatedInput:$r.input} end)}}' >&p ;;
-    system/task_started)
-      if (( stoptask && !stopped )) && [[ $(print -r -- "$line" | jq -r '.task_type') == local_bash ]]; then
-        stopped=1
-        jq -cn --arg id "$(print -r -- "$line" | jq -r '.task_id')" \
-          '{type:"control_request",request_id:"recorder-stop-task",request:{subtype:"stop_task",task_id:$id}}' >&p
-      fi ;;
-    result/*)
-      results=$((results + 1))
-      if (( results == 1 )) && [[ -n $followup ]]; then
-        jq -cn --arg p "$followup" '{type:"user",message:{role:"user",content:$p}}' >&p
-      elif (( idle && !deadline )); then
-        deadline=$((SECONDS + idle))
-      elif (( !deadline )); then
-        break
-      fi ;;
-  esac
-done
+    print -r -- "$line" >> "$raw"
+    kind=$(print -r -- "$line" | jq -r '.type + "/" + (.request.subtype // .subtype // .event.type // "")')
+    case $kind in
+      stream_event/content_block_delta)
+        if (( interrupt && !interrupted )); then
+          interrupted=1
+          jq -cn '{type:"control_request",request_id:"recorder-interrupt",request:{subtype:"interrupt"}}' >&p
+        fi ;;
+      control_request/can_use_tool)
+        print -r -- "$line" | jq -c --argjson deny $deny --arg notes "$notes" '
+          .request as $r
+          | {type:"control_response",response:{subtype:"success",request_id:.request_id,response:(
+              if $r.tool_name == "AskUserQuestion" then
+                {behavior:"allow",updatedInput:($r.input + {answers:($r.input.questions | map({key:.question,value:.options[0].label}) | from_entries)}
+                  + (if $notes == "" then {} else {annotations:($r.input.questions | map({key:.question,value:(
+                      {notes:$notes} + (if .options[0].preview then {preview:.options[0].preview} else {} end))}) | from_entries)} end))}
+              elif $deny == 1 then {behavior:"deny",message:"User denied"}
+              else {behavior:"allow",updatedInput:$r.input} end)}}' >&p ;;
+      system/task_started)
+        if (( stoptask && !stopped )) && [[ $(print -r -- "$line" | jq -r '.task_type') == local_bash ]]; then
+          stopped=1
+          jq -cn --arg id "$(print -r -- "$line" | jq -r '.task_id')" \
+            '{type:"control_request",request_id:"recorder-stop-task",request:{subtype:"stop_task",task_id:$id}}' >&p
+        fi ;;
+      result/*)
+        results=$((results + 1))
+        if (( results == 1 )) && [[ -n $followup ]]; then
+          jq -cn --arg p "$followup" '{type:"user",message:{role:"user",content:$p}}' >&p
+        elif (( results < ${results_wanted:-1} )); then
+          # A result that may be the last one (`--relaunch`): wait for the next a while, not forever.
+          (( deadline )) || deadline=$((SECONDS + 120))
+        elif (( idle && !deadline )); then
+          deadline=$((SECONDS + idle))
+        elif (( !deadline || ${results_wanted:-1} > 1 )); then
+          break
+        fi ;;
+    esac
+  done
+}
+
+if [[ -n $relaunch ]]; then
+  # The first process is only the setup: the fixture is what the resumed one prints.
+  record "$prompt"
+  session=$(jq -r 'select(.type == "system" and .subtype == "init") | .session_id' "$raw" | head -1)
+  kill -TERM $claude_pid 2>/dev/null || true
+  wait $claude_pid 2>/dev/null || true
+  : > "$raw"
+  # Two results: the orphan's notification turn Claude runs first, then PROMPT's.
+  results_wanted=2 record "$relaunch" --resume "$session"
+else
+  record "$prompt"
+fi
 
 out="$root/packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/$name.jsonl"
 mkdir -p "${out:h}"

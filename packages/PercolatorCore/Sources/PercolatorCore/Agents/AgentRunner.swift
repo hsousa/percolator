@@ -1029,6 +1029,11 @@ actor AgentRunner {
         // Never apply output from a process that has been replaced or retired.
         guard source === process else { return }
         switch message {
+        case .event(.turnCompleted) where inTurn && wokenTurn == nil && taskNotificationResult:
+            // A task notification Claude queued ahead of the prompt (#757: a relaunched process reporting a background
+            // command the last one left running) ran as a turn of its own. Its result isn't the prompt's, which follows.
+            taskNotificationResult = false
+            Self.logger.log("\(self.name, privacy: .public) ran a task notification ahead of the prompt for \(self.agentID.local, privacy: .public); the turn goes on")
         case .event(let event):
             // A housekeeping turn shows no result row; its compaction notice (the first notice with an id) is logged at its end.
             if silentTurn, case .turnCompleted = event {} else { hub.publish(event, for: agentID) }
@@ -1153,10 +1158,16 @@ actor AgentRunner {
     }
 
     /// A housekeeping turn's end: its compaction notice goes to the turn log (a rebuilt history shows it as it was shown
-    /// live), never its result. A failed one is only logged (#449: no row, no retry).
+    /// live), never its result. A failed one is only logged (#449: no row, no retry). Every outcome is logged at the default
+    /// level, which macOS keeps (#757: an `info` line is gone by the time anyone asks why a session wasn't compacted).
     private func recordSilentTurn(_ result: TurnResult) {
+        let agent = agentID.local
         if result.isError {
-            Self.logger.info("idle compaction of \(self.agentID.local, privacy: .public) failed: \(result.text ?? result.subtype, privacy: .public)")
+            Self.logger.log("idle compaction of \(agent, privacy: .public) failed: \(result.text ?? result.subtype, privacy: .public)")
+        } else if let notice = silentNotice {
+            Self.logger.log("idle compaction of \(agent, privacy: .public) done: \(notice.text, privacy: .public)")
+        } else {
+            Self.logger.log("idle compaction of \(agent, privacy: .public) ended without compacting")
         }
         guard let turnLog, let notice = silentNotice else { return }
         do {
@@ -1189,7 +1200,7 @@ actor AgentRunner {
         // `.housekeeping(false)` follows the exit below.
         let silent = silentTurn
         defer { endSilentTurn() }
-        if silent { Self.logger.info("idle compaction of \(self.agentID.local, privacy: .public) ended with its process") }
+        if silent { Self.logger.log("idle compaction of \(self.agentID.local, privacy: .public) ended with its process") }
         let wasInTurn = inTurn
         inTurn = false
         endWokenTurn()

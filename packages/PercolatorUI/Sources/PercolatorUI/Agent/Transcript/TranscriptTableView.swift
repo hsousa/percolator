@@ -57,6 +57,43 @@ final class TranscriptTableView: NSTableView {
     }
 }
 
+/// The transcript's row view: its cell always fills it (#764). An animated `noteHeightOfRows` resizes the row view but
+/// could leave the cell at its old height: the expanded body drew nothing and its regions lay outside the cell, so
+/// XCUITest found a tool picture's button not hittable.
+final class TranscriptTableRowView: NSTableRowView {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("transcript-row")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = Self.reuseIdentifier
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        fitCell()
+    }
+
+    override func layout() {
+        super.layout()
+        fitCell()
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        fitCell()
+    }
+
+    private func fitCell() {
+        for cell in subviews where cell is TranscriptDrawnCell || cell is TranscriptPlaceholderCell
+            || cell is TranscriptLoadEarlierCell {
+            if cell.frame != bounds { cell.frame = bounds }
+        }
+    }
+}
+
 /// A row whose first layout hasn't landed yet: an empty view at `TranscriptColumn.placeholderHeight`, replaced by its
 /// drawn cell when the layout lands.
 final class TranscriptPlaceholderCell: NSView {

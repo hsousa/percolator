@@ -380,6 +380,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         }
     }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        tableView.makeView(withIdentifier: TranscriptTableRowView.reuseIdentifier, owner: nil) as? TranscriptTableRowView
+            ?? TranscriptTableRowView(frame: .zero)
+    }
+
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) { scheduleChromeRefresh() }

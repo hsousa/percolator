@@ -315,6 +315,58 @@ import Testing
         #expect(color.redComponent > 0.9 && color.alphaComponent > 0.9)
     }
 
+    /// #764: a Read of a picture expanded in the table (animated, pinned, as `TranscriptFileLinksUITests` does) draws the
+    /// picture and its button answers the window's hit test at its centre.
+    @Test func anExpandedPictureInTheTableIsDrawnAndHittable() async throws {
+        let data = try Layouts.png(width: 240, height: 160)
+        let tool = Layouts.tool("Read", id: "p", input: .object(["file_path": .string("/s.png")]),
+                                result: Layouts.result("", id: "p", images: [ToolResultImage(mimeType: "image/png", data: data,
+                                                                                             width: 240, height: 160)]))
+        // As the UI test: a prompt, the Read, an answer with an inline image; expanded, the Read's header leaves the top.
+        let rows = Rows.proseRows(1) + [.tool(tool), Prose.imageReply(), .text(id: "after", text: "THE-END-MARKER", isStreaming: false)]
+        let (probe, _) = await Prose.probe(rows, files: Prose.files { _ in data })
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        coordinator.reduceMotionOverride = false
+        coordinator.rowState.toggle("p", default: false)
+        await probe.settle()
+        let row = try #require(coordinator.tableRow(forID: "p"))
+        #expect(table.rowView(atRow: row, makeIfNecessary: false) is TranscriptTableRowView)
+        // XCUITest scrolls the picture into view.
+        await probe.scroll(to: table.rect(ofRow: row).minY)
+        let cell = try #require(Rows.drawnCells(probe)["p"])
+        #expect(cell.isExpanded)
+        #expect(abs(cell.frame.height - table.rect(ofRow: row).height) < 0.5,
+                "cell \(cell.frame.height) high in a \(table.rect(ofRow: row).height) row")
+        let button = try #require(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-picture-p-0" })
+        let frame = button.accessibilityFrame()
+        let centre = CGPoint(x: frame.midX, y: frame.midY)
+        // Drawn: the picture's pixels at its centre.
+        let inHost = probe.host.convert(probe.window.convertPoint(fromScreen: centre), from: nil)
+        let rep = try #require(probe.host.bitmapImageRepForCachingDisplay(in: probe.host.bounds))
+        probe.host.cacheDisplay(in: probe.host.bounds, to: rep)
+        let scale = Double(rep.pixelsWide) / Double(probe.host.bounds.width)
+        let color = try #require(rep.colorAt(x: Int(inHost.x * scale), y: Int(inHost.y * scale)))
+        #expect(color.redComponent > 0.8 && color.blueComponent < 0.3, "not the picture at its centre: \(color); cell \(cell.frame) in row \(table.rect(ofRow: row))")
+        let hit = probe.window.accessibilityHitTest(centre)
+        #expect((hit as AnyObject?) === button, "the window's hit test found \(String(describing: hit))")
+    }
+
+    /// #764: a cell fills its row view, however it was added or resized. In the app an animated expansion grew the row
+    /// view but left the cell at its collapsed height: the body drew nothing and the picture's button lay outside its
+    /// cell (XCUITest: not hittable).
+    @Test func aDrawnCellFillsItsRowView() throws {
+        let rowView = TranscriptTableRowView(frame: NSRect(x: 0, y: 0, width: Self.width, height: 24))
+        let cell = TranscriptDrawnCell(frame: .zero)
+        rowView.addSubview(cell)
+        #expect(cell.frame == rowView.bounds, "added: cell \(cell.frame) in a \(rowView.bounds) row view")
+        rowView.setFrameSize(NSSize(width: Self.width, height: 290))
+        #expect(cell.frame == rowView.bounds, "grown: cell \(cell.frame) in a \(rowView.bounds) row view")
+        cell.frame = NSRect(x: 0, y: -0.08, width: Self.width, height: 24)
+        rowView.layout()
+        #expect(cell.frame == rowView.bounds, "laid out: cell \(cell.frame) in a \(rowView.bounds) row view")
+    }
+
     /// Highlighted diff runs draw in their `SyntaxPalette` colour, washes in the diff colours.
     @Test func syntaxRolesHaveTheirPaletteColours() {
         #expect(TranscriptDrawnCell.color(TextRole.keyword) != TranscriptDrawnCell.color(TextRole.primary))

@@ -178,6 +178,9 @@ extension TranscriptDrawnCell {
         init(cell: TranscriptDrawnCell) {
             self.cell = cell
             super.init()
+            // An element is disabled by default (#765: XCUITest read a toggle as Disabled, VoiceOver "dimmed"); a strip
+            // item sets its own.
+            setAccessibilityEnabled(true)
         }
 
         override func accessibilityFrame() -> NSRect {

@@ -286,6 +286,120 @@ import Testing
         #expect(button.isHidden, "folded away with the block")
     }
 
+    /// #765: a drawn row's elements read as enabled (an element's default is disabled: VoiceOver said "dimmed", XCUITest
+    /// "Disabled"), the header toggle and its links alike.
+    @Test func aDrawnRowsElementsAreEnabled() throws {
+        let block = try Self.layout(.tool(Layouts.subagent([])))
+        let cell = Self.cell(block)
+        let toggle = try #require(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-line-s" })
+        #expect(toggle.accessibilityRole() == .button)
+        #expect(cell.accessibilityRegions.allSatisfy { $0.isAccessibilityEnabled() })
+    }
+
+    /// #764/#765: after an animated expansion the cell has its row's height (it stayed collapsed-tall, clipped, so a click on
+    /// Open in Tasks below it reached nothing), the click lands on the cell and its press opens the task.
+    @Test func aClickOnOpenInTasksInTheTableReachesTheCellAndOpensTheTask() async throws {
+        let row = TranscriptRow.tool(Layouts.subagent([], result: Layouts.result("done", id: "s")))
+        let (probe, store) = await Prose.probe(Rows.proseRows(1) + [row])
+        var opened: [String] = []
+        probe.model.openTask = { opened.append($0) }
+        probe.model.taskKeys = ["s": "task-1"]
+        await Rows.settleLaidOut(probe, store)
+        let coordinator = try #require(probe.coordinator), table = try #require(probe.table)
+        coordinator.reduceMotionOverride = false
+        try #require(Rows.drawnCells(probe)["s"]).onToggle?("s#subagent", false)
+        await Rows.settleLaidOut(probe, store)
+        let rowRect = table.rect(ofRow: try #require(coordinator.tableRow(forID: "s")))
+        // The expansion animates the row's height: the cell grows with its row (it stayed at the collapsed height,
+        // clipped, its lower part never hit).
+        await probe.settle { abs((Rows.drawnCells(probe)["s"]?.frame.height ?? 0) - rowRect.height) < 0.5 }
+        let cell = try #require(Rows.drawnCells(probe)["s"])
+        try #require(abs(cell.frame.height - rowRect.height) < 0.5, "cell \(cell.frame.height), row \(rowRect.height)")
+        let button = try #require(cell.openTaskButton)
+        #expect(!button.isHidden)
+        let centre = CGPoint(x: button.frame.midX, y: button.frame.midY)
+        // The window's hit is the cell (the table lets it take the mouse-down), never the button.
+        let frameView = try #require(probe.window.contentView?.superview)
+        let hit = frameView.hitTest(frameView.convert(cell.convert(centre, to: nil), from: nil))
+        #expect(hit === cell, "got \(String(describing: hit))")
+        #expect(cell.press(at: centre) == .openTask("task-1"))
+        #expect(cell.click(at: centre))
+        #expect(opened == ["task-1"])
+        #expect(!cell.click(at: CGPoint(x: button.frame.maxX + 40, y: centre.y)), "beside it: nothing")
+    }
+
+
+    /// #764/#765: rows are `TranscriptTableRowView`s whose cell follows them both ways: an animated collapse leaves the cell at the
+    /// collapsed height (it shrinks with its row: the wipe), never stuck tall.
+    @Test func anAnimatedCollapseLeavesTheCellAtItsRowsHeight() async throws {
+        let row = TranscriptRow.tool(Layouts.subagent([], result: Layouts.result("done", id: "s")))
+        let (probe, store) = await Prose.probe(Rows.proseRows(1) + [row])
+        let coordinator = try #require(probe.coordinator), table = try #require(probe.table)
+        coordinator.reduceMotionOverride = false
+        let tableRow = try #require(coordinator.tableRow(forID: "s"))
+        #expect(table.rowView(atRow: tableRow, makeIfNecessary: false) is TranscriptTableRowView)
+        func cellHeight() -> Double { Double(Rows.drawnCells(probe)["s"]?.frame.height ?? 0) }
+        try #require(Rows.drawnCells(probe)["s"]).onToggle?("s#subagent", false)
+        await Rows.settleLaidOut(probe, store)
+        let expanded = Double(table.rect(ofRow: tableRow).height)
+        await probe.settle { abs(cellHeight() - expanded) < 0.5 }
+        try #require(abs(cellHeight() - expanded) < 0.5)
+        try #require(Rows.drawnCells(probe)["s"]).onToggle?("s#subagent", false)
+        await Rows.settleLaidOut(probe, store)
+        let collapsed = Double(table.rect(ofRow: tableRow).height)
+        #expect(collapsed < expanded - 0.5)
+        await probe.settle { abs(cellHeight() - collapsed) < 0.5 }
+        #expect(abs(cellHeight() - collapsed) < 0.5, "cell \(cellHeight()), row \(collapsed)")
+        #expect(Rows.drawnCells(probe)["s"]?.isExpanded == false, "the collapse reached its height: collapsed state shown")
+    }
+
+    /// #765: a double-click on Open in Tasks opens it once; a press highlights the button until release.
+    @Test func openInTasksOpensOncePerDoubleClickAndHighlightsWhilePressed() throws {
+        let block = try Self.layout(.tool(Layouts.subagent([])))
+        let cell = Self.cell(block, expansion: ["s#subagent": true])
+        var opened: [String] = []
+        cell.openTask = { opened.append($0) }
+        cell.taskKeys = ["s": "task-1"]
+        let button = try #require(cell.openTaskButton)
+        let window = NSWindow(contentRect: cell.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = cell
+        let location = cell.convert(CGPoint(x: button.frame.midX, y: button.frame.midY), to: nil)
+        func event(_ type: NSEvent.EventType, clicks: Int, at point: NSPoint? = nil) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point ?? location, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: clicks, pressure: 1))
+        }
+        cell.mouseDown(with: try event(.leftMouseDown, clicks: 1))
+        #expect(button.isHighlighted)
+        cell.mouseDragged(with: try event(.leftMouseDragged, clicks: 1, at: cell.convert(CGPoint(x: 1, y: 1), to: nil)))
+        #expect(!button.isHighlighted, "dragged off")
+        cell.mouseDragged(with: try event(.leftMouseDragged, clicks: 1))
+        #expect(button.isHighlighted, "back on")
+        cell.mouseUp(with: try event(.leftMouseUp, clicks: 1))
+        #expect(!button.isHighlighted)
+        cell.mouseDown(with: try event(.leftMouseDown, clicks: 2))
+        cell.mouseUp(with: try event(.leftMouseUp, clicks: 2))
+        #expect(opened == ["task-1"])
+    }
+
+    /// #765: Retry is pressed through the cell too (its button never takes the mouse); without `retry` it is no press.
+    @Test func retryIsPressedThroughTheCell() throws {
+        let (cell, _) = try TranscriptDrawnStatusTests.cell(.exit(id: "x", ProcessExit(status: 9, signaled: true, message: nil)))
+        #expect(cell.press(at: CGPoint(x: cell.bounds.maxX - 30, y: cell.bounds.midY)) != .retry, "no retry: no press")
+        var retries = 0
+        cell.retry = { retries += 1 }
+        let button = try #require(cell.retryButton)
+        #expect(!button.isHidden && button.hitTest(CGPoint(x: button.frame.midX, y: button.frame.midY)) == nil)
+        let centre = CGPoint(x: button.frame.midX, y: button.frame.midY)
+        #expect(cell.press(at: centre) == .retry)
+        #expect(cell.click(at: centre))
+        #expect(retries == 1)
+        button.performClick(nil)
+        #expect(retries == 2, "its native press still resends")
+    }
+
     /// A picture click (or its button's press) opens it in the viewer with its bytes and file; without files nothing.
     @Test func aPictureOpensTheViewer() throws {
         let data = try Layouts.png(width: 64, height: 32)

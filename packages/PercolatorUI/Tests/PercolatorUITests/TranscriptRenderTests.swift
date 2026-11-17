@@ -298,6 +298,9 @@ import Testing
         var files: TranscriptFiles?
         /// Where Copy writes (tests record; never the clipboard).
         var pasteboard = MessagePasteboard { _ in }
+        /// The surface's Open in Tasks (nil: none) and its task keys by tool call.
+        var openTask: ((String) -> Void)?
+        var taskKeys: [String: String] = [:]
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
             self.rows = rows
@@ -329,6 +332,8 @@ import Testing
                 .environment(\.composerTypeAheadLink, model.typeAheadLink)
                 .environment(\.transcriptLayouts, model.layouts)
                 .environment(\.transcriptFiles, model.files)
+                .environment(\.openTask, model.openTask)
+                .environment(\.taskKeysByToolUse, model.taskKeys)
                 .frame(width: model.width, height: model.height)
                 .frame(width: 764, height: 502, alignment: .top)
         }

@@ -1,0 +1,1 @@
+INTERNAL: Open in Tasks and Retry in drawn transcript rows are pressed through the row (one press per double-click, highlighted while held); drawn toggles no longer read as disabled to VoiceOver. (#765)

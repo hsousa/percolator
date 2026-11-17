@@ -14,6 +14,9 @@ extension TranscriptDrawnCell {
         case link(URL)
         /// A loaded file image (with files): opens the viewer.
         case image(String)
+        /// Retry (with `retry`) and Open in Tasks (its task key): native buttons that take no mouse (#765).
+        case retry
+        case openTask(String)
     }
 
     /// The loaded file images' fitted frames (cell coordinates), with their paths: what a click opens.
@@ -60,12 +63,22 @@ extension TranscriptDrawnCell {
             guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
             copyButtons[index].press()
             return true
+        case .retry, .openTask:
+            // The button's own action: one implementation for a click, VoiceOver and the keyboard.
+            guard let button = button(for: press), !button.isHidden else { return false }
+            button.performClick(nil)
+            return true
         }
     }
 
-    /// The Copy, image, toggle, picture or link under `point` (cell coordinates): the innermost (last laid out) wins.
+    /// The Retry, Open in Tasks, Copy, image, toggle, picture or link under `point` (cell coordinates): the innermost
+    /// (last laid out) wins.
     func press(at point: CGPoint) -> Press? {
         guard let rowLayout else { return nil }
+        if let retryButton, !retryButton.isHidden, retryButton.frame.contains(point) { return .retry }
+        if let openTaskButton, !openTaskButton.isHidden, openTaskButton.frame.contains(point), let openTaskKey {
+            return .openTask(openTaskKey)
+        }
         let x = Self.contentX(width: Double(bounds.width))
         if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
         if let image = imageFrames.first(where: { $0.rect.contains(point) }) { return .image(image.path) }
@@ -87,6 +100,15 @@ extension TranscriptDrawnCell {
         return nil
     }
 
+    /// Retry's or Open in Tasks' button for its press; nil for the drawn ones.
+    private func button(for press: Press) -> NSButton? {
+        switch press {
+        case .retry: retryButton
+        case .openTask: openTaskButton
+        default: nil
+        }
+    }
+
     /// Opens a picture in the viewer (`TranscriptFiles`); false without files.
     @discardableResult
     func openPicture(_ slot: PictureSlot) -> Bool {
@@ -101,6 +123,9 @@ extension TranscriptDrawnCell {
         // A double-click's second click opens nothing again (one link open, one viewer per double-click): it selects.
         if event.clickCount > 1, case .link? = pressed { pressed = nil }
         if event.clickCount > 1, case .image? = pressed { pressed = nil }
+        // Nor Retry or Open in Tasks (one resend, one open per double-click).
+        if event.clickCount > 1, let press = pressed, button(for: press) != nil { pressed = nil }
+        pressed.flatMap(button(for:))?.highlight(true)
         // On no control: text selection (#740).
         if pressed == nil {
             beginSelection(at: point, clickCount: event.clickCount, extending: event.modifierFlags.contains(.shift))
@@ -108,6 +133,10 @@ extension TranscriptDrawnCell {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let pressed, let button = button(for: pressed) {
+            // Pressed while the pointer stays on it, as a native button tracks.
+            button.highlight(press(at: convert(event.locationInWindow, from: nil)) == pressed)
+        }
         guard selectionDrag != nil else { return super.mouseDragged(with: event) }
         autoscroll(with: event)
         dragSelection(to: convert(event.locationInWindow, from: nil))
@@ -117,6 +146,7 @@ extension TranscriptDrawnCell {
         if selectionDrag != nil { return endSelection() }
         guard let pressed else { return super.mouseUp(with: event) }
         self.pressed = nil
+        button(for: pressed)?.highlight(false)
         if press(at: convert(event.locationInWindow, from: nil)) == pressed {
             _ = perform(pressed, commandDown: event.modifierFlags.contains(.command))
         }

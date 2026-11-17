@@ -258,7 +258,7 @@ final class TranscriptDrawnCell: NSView {
         placeOpenTask(openRect)
         if let retryRect, retry != nil {
             let button = retryButton ?? {
-                let button = NSButton(title: String(localized: "Retry", bundle: .module), target: self,
+                let button = TranscriptCellButton(title: String(localized: "Retry", bundle: .module), target: self,
                                       action: #selector(retryPressed))
                 button.bezelStyle = .push
                 button.setAccessibilityIdentifier("agent-retry")
@@ -354,7 +354,7 @@ final class TranscriptDrawnCell: NSView {
     @objc private func retryPressed() { retry?() }
 
     /// The task key Open in Tasks opens.
-    private var openTaskKey: String?
+    private(set) var openTaskKey: String?
 
     private func placeOpenTask(_ placement: (CGRect, String)?) {
         guard let (rect, key) = placement else {
@@ -363,7 +363,7 @@ final class TranscriptDrawnCell: NSView {
             return
         }
         let button = openTaskButton ?? {
-            let button = NSButton(title: String(localized: "Open in Tasks", bundle: .module), target: self,
+            let button = TranscriptCellButton(title: String(localized: "Open in Tasks", bundle: .module), target: self,
                                   action: #selector(openTaskPressed))
             button.isBordered = false
             button.contentTintColor = .controlAccentColor
@@ -382,6 +382,12 @@ final class TranscriptDrawnCell: NSView {
 
     @objc private func openTaskPressed() {
         if let openTaskKey { openTask?(openTaskKey) }
+    }
+
+    /// Retry's and Open in Tasks' button: drawn and pressed (VoiceOver, keyboard) natively, but its clicks are the
+    /// cell's (`Press.retry`, `.openTask`), as Copy's: one press path for every click in a drawn row (#765).
+    final class TranscriptCellButton: NSButton {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     // MARK: Elapsed time

@@ -131,6 +131,7 @@ enum ToolLayout {
         var regions: [AccessibleRegion] = []
         var backdrops: [RowLayout.Backdrop] = []
         var pieceKeys: [TranscriptPieceCache.Key] = []
+        var streams: [String] = []
 
         init(top: Double) { y = top }
 
@@ -148,6 +149,7 @@ enum ToolLayout {
             backdrops += layout.backdrops.map { .init(rect: $0.rect.offsetBy(dx: origin.x, dy: origin.y), radius: $0.radius,
                                                       kind: $0.kind) }
             pieceKeys += layout.pieceKeys
+            streams += layout.streams
             let own = layout.regions.isEmpty ? layout.textRegions() : layout.regions
             regions += own.map { region in
                 var moved = AccessibleRegion(id: region.id, rect: region.rect.offsetBy(dx: origin.x, dy: origin.y),
@@ -163,6 +165,7 @@ enum ToolLayout {
                                 pieceKeys: pieceKeys, regions: regions)
             row.folds = folds
             row.backdrops = backdrops
+            row.streams = streams
             return row
         }
     }
@@ -574,6 +577,7 @@ extension RowLayout {
         row.folds = [Fold(key: expansionID, expandsByDefault: false, start: end - (height - collapsedHeight), end: end,
                           toggle: toggle, chevron: chevron)]
         row.backdrops = backdrops
+        row.streams = streams
         return row
     }
 

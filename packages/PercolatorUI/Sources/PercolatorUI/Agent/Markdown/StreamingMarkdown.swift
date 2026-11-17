@@ -11,7 +11,8 @@ import Foundation
 /// finished stream is exactly the finished render and the row does not jump when streaming ends.
 /// A stream only appends: a text that changed in its first `checkedHead` bytes or in the scanned lines not yet
 /// kept starts over; kept chunks past the head are not compared again (per-update cost stays with the tail).
-/// Not thread-safe: one per streaming row, used on the main actor.
+/// Not thread-safe: one per streaming row, one caller at a time (`MarkdownBlock` on main; layouts behind a `Mutex` in
+/// `TranscriptPieceCache`).
 final class StreamingMarkdown {
     private var text = ""
     private var result: [AgentMarkdownBlock] = []
@@ -39,6 +40,12 @@ final class StreamingMarkdown {
     private(set) var tailParses = 0
     /// UTF-8 length of the last tail parsed.
     private(set) var lastTailLength = 0
+    /// Whether the last whole non-blank line of the text closed a fenced code block (indented at most 3 spaces, as
+    /// cmark closes one): that block is done. A closer still on its line (it may grow into content), an open fence, a
+    /// fence the scan doesn't see (in a quote), a closer cmark may not take (indented 4+: a list's fence) or any other
+    /// last block: not (#738 keeps such a block plain while it is last). The line being written doesn't count: a
+    /// held-back marker (`-`) leaves the code block last.
+    private(set) var endsAfterClosedFence = false
 
     func blocks(for new: String) -> [AgentMarkdownBlock] {
         let bytes = new.utf8
@@ -67,6 +74,12 @@ final class StreamingMarkdown {
         return result
     }
 
+    /// Whether `new` is an older text of this stream: a strict prefix of the last text (a stale build of an earlier
+    /// version). Parsing it here would start the stream over.
+    func isAhead(of new: String) -> Bool {
+        text.utf8.count > new.utf8.count && text.utf8.starts(with: new.utf8)
+    }
+
     /// The blocks last streamed if they were for `finished` (the stream ended on exactly that text), without parsing:
     /// what the row keeps showing until the finished parse lands (#629). Nil otherwise.
     func lastBlocks(for finished: String) -> [AgentMarkdownBlock]? {
@@ -83,6 +96,7 @@ final class StreamingMarkdown {
         blankEnd = nil
         htmlEnd = nil
         chunking = true
+        endsAfterClosedFence = false
     }
 
     /// Whether `new` keeps the scanned text: same head, same scanned lines past the kept chunks.
@@ -105,7 +119,10 @@ final class StreamingMarkdown {
     /// One whole line (without its newline) ending at UTF-8 offset `end` (past the newline).
     private func scan(_ line: Substring, end: Int) {
         if let open = fence {
-            if open.isClosed(by: line) { fence = nil }
+            if open.isClosed(by: line) {
+                fence = nil
+                endsAfterClosedFence = line.prefix { $0 == " " }.count <= 3
+            }
             return
         }
         if let marker = htmlEnd {
@@ -116,6 +133,7 @@ final class StreamingMarkdown {
             blankEnd = end
             return
         }
+        endsAfterClosedFence = false
         if Self.isReferenceDefinition(line) { stopChunking() }
         if let blankEnd, let first = line.first, Self.startsTopLevelBlock(first) { boundary = blankEnd }
         blankEnd = nil

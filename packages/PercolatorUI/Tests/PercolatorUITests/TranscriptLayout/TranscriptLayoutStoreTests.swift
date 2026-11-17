@@ -442,6 +442,27 @@ import Testing
         #expect(await waitUntil { store.isIdle })
         #expect(store.pieceCount == TranscriptLayoutStore.minSweepCount + 2, "the old 64 swept")
     }
+
+    /// A streaming reply's parser (#738) lives while its row is kept, a subagent's nested reply's too: a row no window
+    /// shows any more drops its parser right away, a sweep keeps every kept layout's, closing drops all.
+    @Test func streamingParsersGoWithTheirRows() async {
+        let store = TranscriptLayoutStore()
+        let owner = NSObject()
+        let child = TranscriptRow.text(id: "c", text: "Child", isStreaming: true)
+        let tool = ToolRow(id: "s", name: "Task", input: .object(["description": .string("review")]), result: nil,
+                           children: [child], activity: nil)
+        let rows: [TranscriptRow] = [.text(id: "a", text: "A", isStreaming: true), .text(id: "b", text: "B", isStreaming: true),
+                                     .tool(tool)]
+        store.request(rows, in: Self.context, for: owner) { _ in }
+        #expect(await waitUntil { store.isIdle })
+        #expect(store.streamCount == 3)
+        store.retain(ids: ["a", "s"], for: owner)
+        #expect(store.streamCount == 2, "b is gone")
+        store.sweepNow()
+        #expect(store.streamCount == 2, "the nested reply's parser stays with its tool row")
+        store.close()
+        #expect(store.streamCount == 0)
+    }
 }
 
 /// Whether the caller runs on the main thread (callable from async code, unlike `Thread.isMainThread`).

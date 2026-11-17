@@ -197,6 +197,9 @@ struct RowLayout: Sendable {
     var folds: [Fold] = []
     /// Drawn under the pieces, following the folds.
     var backdrops: [Backdrop] = []
+    /// The streaming replies (row ids: this one, a subagent's nested ones) whose parsers this layout uses: the store
+    /// keeps them while the row is kept (#738).
+    var streams: [String] = []
 
     var expansionID: String { expansionKey ?? id }
 

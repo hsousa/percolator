@@ -73,6 +73,8 @@ import PercolatorProtocol
     var pieceBuilds: Int { pieces.builds }
     /// Pieces kept.
     var pieceCount: Int { pieces.count }
+    /// Streaming replies' parsers kept.
+    var streamCount: Int { pieces.streamCount }
     /// Nothing queued or laying out.
     var isIdle: Bool { queue.isEmpty && running == 0 }
 
@@ -165,6 +167,7 @@ import PercolatorProtocol
         wanted = wanted.filter { keep.contains($0.key.id) }
         landed = landed.filter { keep.contains($0.key.id) }
         queue.removeAll { !keep.contains($0.slot.id) }
+        pieces.retainStreams(streamingRows())
     }
 
     /// Stops laying out and forgets everything (the agent's session stopped): nothing lands after this.
@@ -177,7 +180,7 @@ import PercolatorProtocol
         contexts.removeAll()
         holders.removeAll()
         shown.removeAll()
-        pieces.retain([])
+        pieces.retain([], rows: [])
     }
 
     private static func version(_ row: TranscriptRow) -> Int { TranscriptItem.row(row).contentVersion }
@@ -231,14 +234,22 @@ import PercolatorProtocol
         sweepIfDue()
     }
 
-    /// Lets go of pieces no kept row uses (a replaced version's, an evicted context's) once idle and the cache has grown
-    /// to twice what the last sweep kept: amortized, never a scan per streamed chunk.
+    /// Lets go of pieces no kept row uses (a replaced version's, an evicted context's) and parsers of rows not kept, once
+    /// idle and the cache has grown to twice what the last sweep kept: amortized, never a scan per streamed chunk.
     private func sweepIfDue() {
         guard isIdle, !isClosed, pieces.count >= sweepAt else { return }
         var keep = Set<TranscriptPieceCache.Key>()
         for entry in entries.values { keep.formUnion(entry.layout?.pieceKeys ?? []) }
-        pieces.retain(keep)
+        pieces.retain(keep, rows: streamingRows())
         sweepAt = max(Self.minSweepCount, keep.count * 2)
+    }
+
+    /// The streaming replies whose parsers stay: those kept layouts use (nested ones included), and rows still laying
+    /// out (a first streamed version not landed yet).
+    private func streamingRows() -> Set<String> {
+        var rows = Set(wanted.keys.map(\.id))
+        for entry in entries.values { rows.formUnion(entry.layout?.streams ?? []) }
+        return rows
     }
 
     // MARK: Test hooks

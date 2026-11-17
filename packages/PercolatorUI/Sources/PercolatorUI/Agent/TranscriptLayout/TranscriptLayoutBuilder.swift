@@ -19,9 +19,23 @@ final class TranscriptPieceCache: Sendable {
         let bodySize: Double
     }
 
+    /// A streaming reply's blocks (`StreamingMarkdown`) and whether its last block is a code block whose fence closed.
+    struct StreamedBlocks: Sendable {
+        let blocks: [AgentMarkdownBlock]
+        let endsAfterClosedFence: Bool
+    }
+
+    /// One streaming reply's parser: two versions of a row may build at once.
+    private final class Stream: Sendable {
+        let parser = Mutex(StreamingMarkdown())
+    }
+
     private struct State {
         var pieces: [Key: PieceLayout] = [:]
         var builds = 0
+        /// Streaming replies' parsers by row id. A stale streaming build after its reply finished may add one back: the
+        /// next `retainStreams` drops it (the finished layout names none).
+        var streams: [String: Stream] = [:]
     }
 
     private let state = Mutex(State())
@@ -41,9 +55,50 @@ final class TranscriptPieceCache: Sendable {
         return piece
     }
 
-    /// Drops every piece but `keys`.
-    func retain(_ keys: Set<Key>) {
-        state.withLock { state in state.pieces = state.pieces.filter { keys.contains($0.key) } }
+    func contains(_ key: Key) -> Bool { state.withLock { $0.pieces[key] != nil } }
+
+    /// Drops every piece but `keys`, and the parsers of streaming replies but `rows`'.
+    func retain(_ keys: Set<Key>, rows: Set<String>) {
+        state.withLock { state in
+            state.pieces = state.pieces.filter { keys.contains($0.key) }
+            state.streams = state.streams.filter { rows.contains($0.key) }
+        }
+    }
+
+    /// Drops the parsers of streaming replies but `rows`'.
+    func retainStreams(_ rows: Set<String>) {
+        state.withLock { state in state.streams = state.streams.filter { rows.contains($0.key) } }
+    }
+
+    /// Streaming reply `id`'s blocks at `text`, parsed incrementally (#738): only the tail after its last block boundary
+    /// is parsed per call. Its streamed blocks of the complete text equal the finished parse (`StreamingMarkdown`).
+    func streamingBlocks(id: String, text: String) -> StreamedBlocks {
+        let stream = state.withLock { state in
+            if let stream = state.streams[id] { return stream }
+            let stream = Stream()
+            state.streams[id] = stream
+            return stream
+        }
+        func parse(_ parser: StreamingMarkdown) -> StreamedBlocks {
+            StreamedBlocks(blocks: parser.blocks(for: text), endsAfterClosedFence: parser.endsAfterClosedFence)
+        }
+        // A stale build of an older version parses on its own: the shared parser stays with the newest text.
+        let shared = stream.parser.withLock { parser -> StreamedBlocks? in parser.isAhead(of: text) ? nil : parse(parser) }
+        return shared ?? parse(StreamingMarkdown())
+    }
+
+    /// Reply `id` finished: its parser goes.
+    func endStream(id: String) {
+        state.withLock { state in _ = state.streams.removeValue(forKey: id) }
+    }
+
+    /// Parsers kept.
+    var streamCount: Int { state.withLock { $0.streams.count } }
+
+    /// UTF-8 length of the tail reply `id`'s parser last parsed; nil without a parser.
+    func lastTailLength(of id: String) -> Int? {
+        guard let stream = state.withLock({ $0.streams[id] }) else { return nil }
+        return stream.parser.withLock { $0.lastTailLength }
     }
 }
 
@@ -85,11 +140,19 @@ enum TranscriptLayoutBuilder {
     /// its action strip.
     private static func reply(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext,
                               pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
-        // A streaming reply's text changes every chunk: its parses would flood the shared cache (#553). Its unfinished end
-        // is closed as the streaming render closes it. Whole text per chunk for now: #738 parses only the tail.
-        let blocks = isStreaming
-            ? AgentMarkdown.parse(MarkdownTail.close(text), imageScheme: nil)
-            : markdown.cached(text, linkingFiles: context.linkingFiles) ?? markdown.parse(text, linkingFiles: context.linkingFiles)
+        // A streaming reply's text changes every chunk: its parses would flood the shared cache (#553). Its parser (#738)
+        // parses only the tail after its last block boundary, its unfinished end closed as the streaming render closes it.
+        let blocks: [AgentMarkdownBlock]
+        var endsAfterClosedFence = false
+        if isStreaming {
+            let streamed = pieces.streamingBlocks(id: id, text: text)
+            blocks = streamed.blocks
+            endsAfterClosedFence = streamed.endsAfterClosedFence
+        } else {
+            pieces.endStream(id: id)
+            blocks = markdown.cached(text, linkingFiles: context.linkingFiles)
+                ?? markdown.parse(text, linkingFiles: context.linkingFiles)
+        }
         let inset = TranscriptRowInsets.standard
         var y = inset
         var placed: [RowLayout.PlacedPiece] = []
@@ -122,8 +185,9 @@ enum TranscriptLayoutBuilder {
                                                     text: RowLayout.text(of: Array(placed[first...]))))
                 }
             case .code(let code, let language):
-                // A streaming reply's last block is still being written: plain until it finishes (no parse per chunk).
-                let highlights = !isStreaming || blockIndex < blocks.count - 1
+                // A streaming reply's last code block is still being written: plain (no parse per chunk) until its
+                // fence's closing line ends, then highlighted once: later chunks and the finished reply reuse that piece.
+                let highlights = !isStreaming || blockIndex < blocks.count - 1 || endsAfterClosedFence
                 let piece = cached(.code(code, language: language, highlighted: highlights)) {
                     CodeBlockLayout.make(code: code, language: language, context: context, highlights: highlights)
                 }
@@ -157,8 +221,10 @@ enum TranscriptLayoutBuilder {
                 y += height
             }
         }
-        return RowLayout(id: id, version: version, context: context, pieces: placed, height: y + inset + context.actionStrip,
-                         pieceKeys: keys, regions: regions)
+        var row = RowLayout(id: id, version: version, context: context, pieces: placed,
+                            height: y + inset + context.actionStrip, pieceKeys: keys, regions: regions)
+        if isStreaming { row.streams = [id] }
+        return row
     }
 
     /// A thematic break's line (`Divider`'s thickness).

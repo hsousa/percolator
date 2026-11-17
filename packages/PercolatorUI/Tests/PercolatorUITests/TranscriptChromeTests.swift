@@ -59,7 +59,7 @@ import Testing
         coordinator.refreshChrome()
         let overlay = try #require(coordinator.chromeOverlay)
         #expect(overlay.superview === probe.scrollView?.contentView, "above the rows, scrolling with them")
-        #expect(coordinator.counters.cellsMade == 0, "no hosting root per row")
+        #expect(coordinator.showsNoHostingRoot, "no hosting root per row")
         #expect(coordinator.chromeModel.strips.map(\.id) == ["p", "reply", Self.queued.id], "message rows only: no thought")
         #expect(coordinator.chromeModel.strips.map(\.alignment) == [.trailing, .leading, .trailing])
 

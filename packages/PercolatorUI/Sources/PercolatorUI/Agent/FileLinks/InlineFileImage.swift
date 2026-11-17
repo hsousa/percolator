@@ -3,7 +3,7 @@ import SwiftUI
 
 /// An agent's inline picture (#477): a fixed-height thumbnail read through the daemon (`TranscriptFiles.thumbnail`), a
 /// click opens the viewer sheet. While it loads a same-height placeholder holds the row's height
-/// (`InlineImageMetrics.thumbnailHeight`, also the estimator's); a picture that can't be read is a compact line.
+/// (`InlineImageMetrics.thumbnailHeight`, also the drawn slot's); a picture that can't be read is a compact line.
 struct InlineFileImage: View {
     let path: String?
     let caption: String?

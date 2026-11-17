@@ -400,7 +400,7 @@ final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe
 
     /// How many texts this cache has parsed (misses).
     var parses: Int { counts.withLock { $0.parses } }
-    /// How many of those parsed on the main thread (only a transcript's first fill does, `MarkdownParses.parseNow`).
+    /// How many of those parsed on the main thread (only a host that parses on a miss does, `markdownParsesOnMiss`).
     var mainThreadParses: Int { counts.withLock { $0.onMain } }
 
     /// `text`'s blocks if parsed; never parses.
@@ -414,8 +414,8 @@ final class MarkdownBlockCache: @unchecked Sendable {  // NSCache is thread-safe
     }
 
     /// Parses `text` and caches its blocks; `linkingFiles`: its file links and images rewritten first
-    /// (`TranscriptFileLinks.rewrite`). Off the main thread (`MarkdownParses.request`, `MarkdownPrewarm`) except a
-    /// transcript's first fill.
+    /// (`TranscriptFileLinks.rewrite`). Off the main thread (`MarkdownParses.request`, `MarkdownPrewarm`, the transcript
+    /// layout builder) except in a host that parses on a miss (`markdownParsesOnMiss`).
     func parse(_ text: String, linkingFiles: Bool) -> [AgentMarkdownBlock] {
         let onMain = Thread.isMainThread
         let signpost = Perf.transcript.beginInterval(Perf.Name.markdownParse, id: Perf.transcript.makeSignpostID(),

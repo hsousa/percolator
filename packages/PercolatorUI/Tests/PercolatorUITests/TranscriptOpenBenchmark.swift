@@ -7,7 +7,7 @@ import Testing
 
 /// Time to open a transcript: to its first settled draw (the scroll position and content height held still) for the
 /// app-shaped conversation and the long table-heavy one; what the first frames cost by stage for short and long
-/// coding-agent conversations (#456); one hosted row's measurement by kind (#376).
+/// coding-agent conversations (#456).
 /// Opt-in, timing only: `PERCOLATOR_BENCHMARK=1 scripts/test.sh PercolatorUI --filter TranscriptOpenBenchmark`.
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_BENCHMARK"] == "1"), .timeLimit(.minutes(5)))
@@ -52,7 +52,6 @@ struct TranscriptOpenBenchmark {
         var items: [TranscriptItem] = []
         let itemsMS = Self.ms { items = TranscriptItem.items(rows: rows, showsLoadEarlier: true) }
         let versionMS = Self.ms { _ = items.map(\.contentVersion) }
-        let estimateMS = Self.ms { for item in items { _ = RowHeightEstimator.height(for: item, width: 764) } }
         let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}).frame(width: 764, height: 700))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 764, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -72,26 +71,8 @@ struct TranscriptOpenBenchmark {
         }
         let counters = (TranscriptRenderTests.Probe.find(NSTableView.self, in: host) as? TranscriptTableView)?.coordinator?.counters
         print("TranscriptOpenBenchmark \(rows.count) rows: items \(Int(itemsMS)) ms, versions \(Int(versionMS)) ms, "
-            + "estimates \(Int(estimateMS)) ms, first frame \(Int(firstMS)) ms, next turn \(Int(nextMS)) ms, "
-            + "measurements \(counters?.measurements ?? -1), cells made \(counters?.cellsMade ?? -1)")
-    }
-
-    /// One row measured off the table, by kind: what each hosted row costs (input to the Markdown library choice, #376).
-    @Test func measuringOneRowByKind() {
-        let coordinator = TranscriptTableCoordinator()
-        let turn = Self.turn(0)
-        let kinds: [(String, TranscriptRow)] = [
-            ("prompt", turn[0]), ("short reply", turn[1]), ("read (collapsed)", turn[2]), ("edit (expanded)", turn[3]),
-            ("write (expanded)", turn[4]), ("bash", turn[5]), ("markdown + code", turn[6]), ("turn footer", turn[7]),
-            ("table report", .text(id: "table", text: TranscriptScrollBenchmark.contextMessage(tables: true), isStreaming: false)),
-        ]
-        _ = coordinator.measuredHeight(of: turn[6], width: 764)  // warm up
-        for (name, row) in kinds {
-            let times = (0 ..< 5).map { _ in Self.ms { _ = coordinator.measuredHeight(of: row, width: 764) } }.sorted()
-            let estimates = (0 ..< 5).map { _ in Self.ms { _ = RowHeightEstimator.height(for: .row(row), width: 764) } }.sorted()
-            print("TranscriptOpenBenchmark measure \(name): median \(times[2].formatted(.number.precision(.fractionLength(1)))) ms, "
-                + "estimate \(estimates[2].formatted(.number.precision(.fractionLength(2)))) ms")
-        }
+            + "first frame \(Int(firstMS)) ms, next turn \(Int(nextMS)) ms, "
+            + "drawn cells made \(counters?.drawnCellsMade ?? -1), placeholders \(counters?.placeholders ?? -1)")
     }
 
     /// Seconds until the first pass of a run of `stablePasses` passes with the same geometry.
@@ -139,9 +120,8 @@ struct TranscriptOpenBenchmark {
 
     /// A session switch over row layouts (ADR 0014, #733): a fresh table in a window, laid out, drawn and committed: main
     /// thread to that first frame, cold (empty store: rows wait at placeholder heights while they lay out off main) and
-    /// warm (the agent's store already holds every layout: no layout, no estimate). Cold also reports when the last
-    /// layout landed. Rows the layout core leaves (tools, prompts, code, tables until #735-#737) are hosted and measured
-    /// as before, warm in the first frame. Spike #731 measured 348 ms (SwiftUI cells) vs 9.7 ms warm on LargeTranscript's newest 167 rows.
+    /// warm (the agent's store already holds every layout: nothing laid out). Cold also reports when the last layout
+    /// landed. Spike #731 measured 348 ms (SwiftUI cells) vs 9.7 ms warm on LargeTranscript's newest 167 rows.
     func switchMS(_ rows: [TranscriptRow], stores: TranscriptLayoutStores) async -> (first: Double, landed: Double) {
         let model = TranscriptRenderTests.Model(rows, hasMore: true)
         model.layouts = TranscriptLayoutSource(stores: stores, agent: AgentID(host: HostID(rawValue: "h"), local: "bench"))

@@ -15,14 +15,6 @@ import Testing
 
     static func rows() -> [TranscriptRow] { TranscriptRenderTests.appShapedRows() }
 
-    /// `rows()` with a row that keeps its hosting cell (unrecognized output, until #742) after every third and at the
-    /// end: the cell plumbing tests need hosted cells in view whatever has been laid out (every other app-shaped row
-    /// draws, ADR 0014).
-    static func hostedRows() -> [TranscriptRow] {
-        func hosted(_ index: Int) -> TranscriptRow { .notice(id: "hosted-\(index)", .object(["type": .string("mystery")])) }
-        return rows().enumerated().flatMap { index, row in index % 3 == 2 ? [row, hosted(index)] : [row] } + [hosted(-1)]
-    }
-
     /// Reading back: scrolled to the middle, so not pinned.
     static func unpinnedProbe(_ rows: [TranscriptRow] = rows()) async throws -> Probe {
         let probe = await Probe(Model(rows, hasMore: false))
@@ -43,119 +35,6 @@ import Testing
     }
 
     // MARK: Message actions
-
-    private static func firstCell(_ probe: Probe) -> TranscriptCell? {
-        // Pinned at the bottom, so the top rows have no cell: take one that shows.
-        guard let table = probe.table else { return nil }
-        let shown = table.rows(in: table.visibleRect)
-        return (shown.location ..< shown.location + shown.length).lazy
-            .compactMap { table.view(atColumn: 0, row: $0, makeIfNecessary: false) as? TranscriptCell }.first
-    }
-
-    @Test func cellsCarryTheEnvironmentsReader() async throws {
-        let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
-        let model = Model(Self.hostedRows(), hasMore: false)
-        model.reader = reader
-        let probe = await Probe(model)
-        let cell = try #require(Self.firstCell(probe))
-        #expect(cell.rootView.messageActionContext.reader === reader)
-    }
-
-    @Test func changingTheReaderRefreshesExistingCells() async throws {
-        let first = MessageReader(synthesizer: SilentSpeechSynthesizer())
-        let second = MessageReader(synthesizer: SilentSpeechSynthesizer())
-        let model = Model(Self.hostedRows(), hasMore: false)
-        model.reader = first
-        let probe = await Probe(model)
-        try #require(Self.firstCell(probe)?.rootView.messageActionContext.reader === first)
-        model.reader = second
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.messageActionContext.reader === second)
-        model.reader = nil
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.messageActionContext.reader == nil)
-    }
-
-    @Test func changingTheProviderInfoRefreshesExistingCells() async throws {
-        let codex = ProviderInfo(id: ProviderID("codex"), displayName: "Codex", available: true, cost: false)
-        let model = Model(Self.hostedRows(), hasMore: false)
-        model.providerInfo = codex
-        let probe = await Probe(model)
-        try #require(Self.firstCell(probe)?.rootView.providerInfo == codex)
-        model.providerInfo = nil
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.providerInfo == nil)
-        model.providerInfo = codex
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.providerInfo == codex)
-    }
-
-    private static func previewer() -> LinkPreviewer {
-        LinkPreviewer(hostName: nil, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _, _ in })
-    }
-
-    @Test func aNewLinkPreviewerReachesExistingCells() async throws {
-        let first = Self.previewer()
-        let second = Self.previewer()
-        let model = Model(Self.hostedRows(), hasMore: false)
-        model.linkPreviewer = first
-        let probe = await Probe(model)
-        try #require(Self.firstCell(probe)?.rootView.linkPreviewer === first)
-        model.linkPreviewer = second
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.linkPreviewer === second)
-        model.linkPreviewer = nil
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.linkPreviewer == nil)
-    }
-
-    /// Identity-compared: handing the table the same previewer again doesn't refresh the cells (a cell marked with
-    /// another previewer keeps it).
-    @Test func theSameLinkPreviewerDoesNotRefreshCells() async throws {
-        let previewer = Self.previewer()
-        let model = Model(Self.hostedRows(), hasMore: false)
-        model.linkPreviewer = previewer
-        let probe = await Probe(model)
-        let cell = try #require(Self.firstCell(probe))
-        let marker = Self.previewer()
-        cell.rootView.linkPreviewer = marker
-        model.linkPreviewer = previewer
-        await probe.settle()
-        #expect(cell.rootView.linkPreviewer === marker)
-        model.linkPreviewer = Self.previewer()
-        await probe.settle()
-        #expect(cell.rootView.linkPreviewer !== marker)
-    }
-
-    private static func queueActions(canEdit: Bool, revision: Int) -> QueueActions {
-        QueueActions(sendNow: { _ in }, cancel: { _ in }, edit: { _ in }, canEdit: canEdit, revision: revision)
-    }
-
-    @Test func changingTheQueueActionsRevisionRefreshesExistingCells() async throws {
-        let model = Model(Self.hostedRows(), hasMore: false)
-        model.queue = Self.queueActions(canEdit: true, revision: 1)
-        let probe = await Probe(model)
-        try #require(Self.firstCell(probe)?.rootView.messageActionContext.queue?.canEdit == true)
-        model.queue = Self.queueActions(canEdit: false, revision: 2)
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.messageActionContext.queue?.canEdit == false)
-        model.queue = nil
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.messageActionContext.queue == nil)
-    }
-
-    @Test func changingTheForkActionRevisionRefreshesExistingCells() async throws {
-        let model = Model(Self.hostedRows(), hasMore: false)
-        model.fork = ForkAction(perform: { _ in }, revision: 0)
-        let probe = await Probe(model)
-        try #require(Self.firstCell(probe)?.rootView.messageActionContext.fork?.revision == 0)
-        model.fork = ForkAction(perform: { _ in }, revision: 1)
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.messageActionContext.fork?.revision == 1)
-        model.fork = nil
-        await probe.settle()
-        #expect(Self.firstCell(probe)?.rootView.messageActionContext.fork == nil)
-    }
 
     @Test func removingTheSpeakingRowStopsReading() async throws {
         let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
@@ -493,7 +372,7 @@ import Testing
         let table = try #require(probe.table)
         probe.model.replace(rows + [.text(id: "after", text: "Done.", isStreaming: false)], hasMore: false)
         await probe.settle()
-        #expect(coordinator.counters.heightAnimations == 0, "a measurement animated: \(coordinator.counters)")
+        #expect(coordinator.counters.heightAnimations == 0, "new output animated: \(coordinator.counters)")
         Self.expectFollowing(probe)
         coordinator.reduceMotionOverride = false
         let row = try #require(coordinator.tableRow(forID: "last-tool"))
@@ -580,22 +459,37 @@ import Testing
 
     // MARK: Context
 
-    /// A context change (here: Retry offered or not) reaches every cell that exists, shown, prefetched or prepared,
-    /// and cells made later.
+    /// A context change (here: Retry offered or not) reaches every drawn cell that exists, and cells made later.
     @Test func aContextChangeReachesEveryCell() async throws {
-        let probe = try await Self.unpinnedProbe(Self.hostedRows())
+        let probe = try await Self.unpinnedProbe()
         let table = try #require(probe.table)
-        let coordinator = try #require(probe.coordinator)
+        func cells() -> [TranscriptDrawnCell] {
+            var cells: [TranscriptDrawnCell] = []
+            table.enumerateAvailableRowViews { rowView, _ in cells += rowView.subviews.compactMap { $0 as? TranscriptDrawnCell } }
+            return cells
+        }
+        try #require(cells().contains { $0.retry != nil })
         probe.model.offersRetry = false
         await probe.settle()
-        var cells: [TranscriptCell] = Array(coordinator.prepared.values)
-        table.enumerateAvailableRowViews { rowView, _ in cells += rowView.subviews.compactMap { $0 as? TranscriptCell } }
-        #expect(!cells.isEmpty)
-        #expect(cells.allSatisfy { $0.rootView.retry == nil }, "a cell kept the old context")
+        #expect(cells().allSatisfy { $0.retry == nil }, "a cell kept the old context")
         await probe.scrollToTop()
-        var later: [TranscriptCell] = []
-        table.enumerateAvailableRowViews { rowView, _ in later += rowView.subviews.compactMap { $0 as? TranscriptCell } }
-        #expect(later.allSatisfy { $0.rootView.retry == nil }, "a cell made after the change has the old context")
+        #expect(cells().allSatisfy { $0.retry == nil }, "a cell made after the change has the old context")
+    }
+
+    /// Load earlier's cell follows a page loading: disabled while it loads.
+    @Test func loadEarlierFollowsTheLoad() async throws {
+        let model = Model(Self.rows(), hasMore: true)
+        let probe = await Probe(model)
+        await probe.scrollToTop()
+        let table = try #require(probe.table)
+        let cell = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: false) as? TranscriptLoadEarlierCell)
+        #expect(cell.button.isEnabled)
+        model.isLoadingOlder = true
+        await probe.settle()
+        #expect(!cell.button.isEnabled)
+        model.isLoadingOlder = false
+        await probe.settle()
+        #expect(cell.button.isEnabled)
     }
 
     // MARK: Accessibility
@@ -605,135 +499,24 @@ import Testing
         for row in 0 ..< table.numberOfRows { _ = table.view(atColumn: 0, row: row, makeIfNecessary: true) }
     }
 
-    /// A hosted row the walk left a placeholder, scrolled into view while that row view still exists, gets its hosted
-    /// cell in place (the placeholder is upgraded, not left showing).
-    @Test func aWalkedPlaceholderScrolledIntoViewIsUpgradedInPlace() async throws {
-        // Every row hosted (unrecognized output, #742).
-        let rows = (0 ..< 120).map { TranscriptRow.notice(id: "hosted-\($0)", .object(["type": .string("mystery \($0)")])) }
-        let probe = await Probe(Model(rows, hasMore: false))
-        let table = try #require(probe.table)
-        let coordinator = try #require(probe.coordinator)
-        let clip = try #require(probe.scrollView?.contentView)
-        await probe.settle { coordinator.layoutStore.isIdle && !coordinator.hasPendingLandings }
-        Self.realizeEveryRow(table)
-        #expect(coordinator.counters.placeholders > 0)
-        clip.scroll(to: NSPoint(x: 0, y: table.bounds.height / 2))
-        probe.scrollView?.reflectScrolledClipView(clip)
-        await probe.settle()
-        #expect(coordinator.counters.upgrades > 0, "\(coordinator.counters)")
-        let visible = table.rows(in: table.visibleRect)
-        let shown = (visible.lowerBound ..< visible.upperBound).filter { $0 > 0 && $0 <= rows.count }
-            .map { table.view(atColumn: 0, row: $0, makeIfNecessary: false) }
-        #expect(!shown.isEmpty && shown.allSatisfy { $0 is TranscriptCell })
-    }
-
-    /// An accessibility walk (every row's view asked for) makes no hosted cell for rows far from the viewport and
-    /// schedules no measurement: they get placeholders.
-    @Test func anAccessibilityWalkHostsNoRowFarFromTheViewport() async throws {
+    /// An accessibility walk (every row's view asked for) makes no hosting root and schedules no height pass: every
+    /// row is a drawn cell (or Load earlier), cheap at any distance (ADR 0014).
+    @Test func anAccessibilityWalkMakesNoHostingRoot() async throws {
         let probe = await Probe(Model(TranscriptLargeConversation.rows(), hasMore: true))
         let table = try #require(probe.table)
         let coordinator = try #require(probe.coordinator)
+        await probe.settle { coordinator.layoutStore.isIdle && !coordinator.hasPendingLandings }
         coordinator.counters = .init()
         Self.realizeEveryRow(table)
-        #expect(coordinator.counters.cellsMade <= 4, "the walk hosted \(coordinator.counters.cellsMade) new cells")
-        // Far hosted rows get placeholders; drawn rows need none.
-        #expect(coordinator.counters.placeholders > 0, "no placeholders")
-        let visible = table.visibleRect
-        for row in 1 ..< table.numberOfRows - 1 where !table.rect(ofRow: row).intersects(visible.insetBy(dx: 0, dy: -2 * visible.height)) {
-            let view = table.view(atColumn: 0, row: row, makeIfNecessary: false)
-            // A drawn cell is a view and a finished layout, no hosting root: cheap at any distance (ADR 0014).
-            #expect(!(view is TranscriptCell), "row \(row), far away, is \(String(describing: view))")
-        }
+        #expect(coordinator.showsNoHostingRoot)
+        #expect(coordinator.counters.placeholders == 0, "every row laid out: \(coordinator.counters)")
         await runMainLoop(for: 0.3)
-        // Only rows near the viewport that had no view yet are hosted, and only they are measured.
-        #expect(coordinator.counters.measurements <= coordinator.counters.cellsMade, "the walk measured far rows: \(coordinator.counters)")
-    }
-
-    /// Rows that got placeholders during a walk, scrolled into view while those row views still exist, are hosted,
-    /// drawn and measured, and the reading position holds.
-    @Test func placeholderedRowsScrolledIntoViewAreHostedAndDrawn() async throws {
-        // Rows that stay hosted (unrecognized output, #742) among drawn ones: those get placeholders far away.
-        let rows = TranscriptLargeConversation.rows().enumerated().flatMap { index, row in
-            [row, TranscriptRow.notice(id: "hosted-\(index)", .object(["type": .string("mystery")]))]
-        }
-        let probe = await Probe(Model(rows, hasMore: true))
-        let table = try #require(probe.table)
-        let coordinator = try #require(probe.coordinator)
-        let clip = try #require(probe.scrollView?.contentView)
-        // Every row resolved (drawn or hosted): a row still waiting for its layout keeps its placeholder by design.
-        await probe.settle { coordinator.layoutStore.isIdle && !coordinator.hasPendingLandings }
-        Self.realizeEveryRow(table)
-        // Same turn: the table still holds the placeholder row views when the rows come into view.
-        clip.scroll(to: NSPoint(x: 0, y: table.bounds.height / 2))
-        probe.scrollView?.reflectScrolledClipView(clip)
-        let row = table.row(at: NSPoint(x: 0, y: table.visibleRect.minY + 1))
-        let before = table.rect(ofRow: row).minY - table.visibleRect.minY
-        await probe.settle()
-        let after = table.rect(ofRow: row).minY - table.visibleRect.minY
-        #expect(abs(after - before) <= 2, "the first visible row moved from \(before) to \(after)")
-        // The walk left placeholders; none stays in view (below), whether its row view was upgraded in place or remade.
-        #expect(coordinator.counters.placeholders > 0, "the walk made no placeholder: \(coordinator.counters)")
-        var shown: [NSView?] = []
-        let visible = table.rows(in: table.visibleRect)
-        for index in visible.lowerBound ..< visible.upperBound where index > 0 && index < table.numberOfRows - 1 {
-            shown.append(table.view(atColumn: 0, row: index, makeIfNecessary: false))
-        }
-        // Hosted, or drawn from its layout (ADR 0014): never a placeholder left in view.
-        #expect(!shown.isEmpty && shown.allSatisfy { $0 is TranscriptCell || $0 is TranscriptDrawnCell },
-                "rows in view: \(shown.map { String(describing: $0.map { type(of: $0) }) })")
-        #expect(probe.ink() > 1000, "the placeholdered rows drew nothing")
-        for index in visible.lowerBound ..< visible.upperBound where index > 0 && index < table.numberOfRows - 1
-            && table.view(atColumn: 0, row: index, makeIfNecessary: false) is TranscriptCell {
-            guard case .row(let item) = coordinator.items[index - 1], let measured = coordinator.measuredHeight(of: item, width: 764) else { continue }
-            // Measured, not estimated: within 1% (a hosted 7,200-point table settles a few points from a fresh measure).
-            #expect(abs(table.rect(ofRow: index).height - measured) <= measured / 100, "row \(index) is \(table.rect(ofRow: index).height) high, measured \(measured)")
-        }
-    }
-
-    /// Rows that render far shorter than their estimate: lines starting with `|` but no table (no separator row), which
-    /// the estimator counts as table rows and markdown joins into one paragraph.
-    static func overestimatedRows(_ count: Int) -> [TranscriptRow] {
-        (0 ..< count).map { .text(id: "pipe-\($0)", text: String(repeating: "|pipe \($0)\n", count: 120), isStreaming: false) }
-    }
-
-    /// After a walk, visible rows measuring much shorter than their estimates pull rows that got placeholders into view
-    /// with no scroll (the anchor, at the top, stays put): those rows are hosted and drawn too.
-    @Test func placeholderedRowsPulledIntoViewByShrinkingRowsAreHosted() async throws {
-        let rows = Self.overestimatedRows(40)
-        let probe = await Probe(Model(rows, hasMore: false))
-        let table = try #require(probe.table)
-        let coordinator = try #require(probe.coordinator)
-        let clip = try #require(probe.scrollView?.contentView)
-        let measured = try #require(coordinator.measuredHeight(of: rows[0], width: 764))
-        let estimate = RowHeightEstimator.height(for: .row(rows[0]), width: 764)
-        try #require(estimate > measured * 4, "the fixture isn't overestimated: \(estimate) vs \(measured)")
-        Self.realizeEveryRow(table)
-        // Same turn: to the top, where the rows are still estimates; measuring them shrinks them by many viewports.
-        clip.scroll(to: .zero)
-        probe.scrollView?.reflectScrolledClipView(clip)
-        // The scroll is the person's: its tick measures within a budget (#629), so at once only the first rows may have
-        // shrunk; settled, the rest have.
-        func expectHosted(_ label: String, atLeast minimum: Int) {
-            var shown: [NSView?] = []
-            let visible = table.rows(in: table.visibleRect)
-            for index in visible.lowerBound ..< visible.upperBound where index > 0 && index < table.numberOfRows - 1 {
-                shown.append(table.view(atColumn: 0, row: index, makeIfNecessary: false))
-            }
-            #expect(shown.count >= minimum && shown.allSatisfy { $0 is TranscriptCell || $0 is TranscriptDrawnCell },
-                    "\(label): rows in view: \(shown.map { String(describing: $0.map { type(of: $0) }) })")
-        }
-        // Before the run loop turns: nothing else (a cell's late report, say) may be what upgrades them.
-        probe.host.layoutSubtreeIfNeeded()
-        expectHosted("at once", atLeast: 1)
-        await probe.settle()
-        #expect(table.visibleRect.minY == 0)
-        expectHosted("settled", atLeast: 3)
-        #expect(probe.ink() > 1000, "the rows in view drew nothing")
+        #expect(coordinator.counters.heightPasses == 0, "the walk changed heights: \(coordinator.counters)")
     }
 
     /// The app's large conversation goes idle once it has settled, at the bottom and after a 4000-point scroll up (one
-    /// scroll-wheel step of the UI test): no height pass, measurement, scroll or run-loop block keeps the main thread
-    /// busy, and the scroll makes a bounded number of cells.
+    /// scroll-wheel step of the UI test): no height pass, scroll or run-loop block keeps the main thread busy, and the
+    /// scroll makes a bounded number of cells.
     @Test func theLargeConversationGoesIdleAfterSettlingAndScrolling() async throws {
         let probe = await Probe(Model(TranscriptLargeConversation.rows(), hasMore: true))
         let coordinator = try #require(probe.coordinator)
@@ -742,7 +525,7 @@ import Testing
             coordinator.counters = .init()
             await runMainLoop(for: 1)
             let work = coordinator.counters
-            #expect(work.heightPasses == 0 && work.measurements == 0 && work.heightChanges == 0 && work.scrolls == 0
+            #expect(work.heightPasses == 0 && work.heightChanges == 0 && work.scrolls == 0
                 && work.nextTurnBlocks == 0 && work.animationSteps == 0, "\(label): still working \(work)")
         }
         await expectIdle("at the bottom")
@@ -750,11 +533,11 @@ import Testing
         clip.scroll(to: NSPoint(x: 0, y: max(0, clip.bounds.minY - 4000)))
         probe.scrollView?.reflectScrolledClipView(clip)
         await probe.settle()
-        #expect(coordinator.counters.cellsMade <= 20, "the scroll made \(coordinator.counters.cellsMade) cells")
+        #expect(coordinator.counters.drawnCellsMade <= 20, "the scroll made \(coordinator.counters.drawnCellsMade) cells")
         await expectIdle("after scrolling")
         var rowViews = 0
         probe.table?.enumerateAvailableRowViews { _, _ in rowViews += 1 }
-        #expect(rowViews + coordinator.prepared.count <= 40, "\(rowViews) row views and \(coordinator.prepared.count) prepared cells")
+        #expect(rowViews <= 40, "\(rowViews) row views")
     }
 
     // MARK: Travelling with the wheel
@@ -780,9 +563,8 @@ import Testing
 
     /// The trip `TranscriptScrollPerfUITests` makes, with legacy scrollers as in the VM lane: the large conversation,
     /// walked like an accessibility client after every wheel gesture, scrolled to the top, one earlier page loaded there
-    /// (the last one, as `AgentSession` gives it), on to the top again, then back down. On the way down every row is
-    /// measured, so each gesture must move its full distance (nothing restores an older position) until the bottom, where
-    /// the last row is in view, hosted and drawn.
+    /// (the last one, as `AgentSession` gives it), on to the top again, then back down. Each gesture must move its full
+    /// distance (nothing restores an older position) until the bottom, where the last row is in view and drawn.
     @Test func theLargeConversationTravelsToTheTopAndBackWithTheWheel() async throws {
         let model = Model(TranscriptLargeConversation.rows(), hasMore: true)
         model.loadOlder = { [model] in
@@ -829,24 +611,26 @@ import Testing
         let last = try #require(coordinator.tableRow(forID: "last"))
         #expect(table.rect(ofRow: last).intersects(table.visibleRect), "the last row is not in view: \(table.rect(ofRow: last)) vs \(table.visibleRect)")
         let view = table.view(atColumn: 0, row: last, makeIfNecessary: false)
-        #expect(view is TranscriptCell || view is TranscriptDrawnCell, "the last row is \(String(describing: view))")
+        #expect(view is TranscriptDrawnCell, "the last row is \(String(describing: view))")
         #expect(probe.ink() > 1000, "the bottom drew nothing")
     }
 
     // MARK: Focus
 
     /// Clicking blank transcript space must not take focus from the Composer: the table never becomes first responder
-    /// and only what lives inside a row may. (Whether a row's hosting view takes focus on a blank click is for the UI run.)
+    /// and only what lives inside a row may: a drawn cell, Load earlier's button.
     @Test func theTableNeverTakesFocusItself() async throws {
-        let probe = await Probe(Model(Self.hostedRows(), hasMore: false))
+        let probe = await Probe(Model(Self.rows(), hasMore: true))
         let table = try #require(probe.table)
         #expect(!table.acceptsFirstResponder)
         #expect(!table.validateProposedFirstResponder(table, for: nil))
-        var cell: TranscriptCell?
-        table.enumerateAvailableRowViews { rowView, _ in cell = cell ?? rowView.subviews.compactMap { $0 as? TranscriptCell }.first }
-        let hosted = try #require(cell?.subviews.first)
-        #expect(table.validateProposedFirstResponder(hosted, for: nil))
-        let rowView = try #require(cell?.superview)
+        var cell: TranscriptDrawnCell?
+        table.enumerateAvailableRowViews { rowView, _ in cell = cell ?? rowView.subviews.compactMap { $0 as? TranscriptDrawnCell }.first }
+        let drawn = try #require(cell)
+        #expect(table.validateProposedFirstResponder(drawn, for: nil))
+        let rowView = try #require(drawn.superview)
         #expect(!table.validateProposedFirstResponder(rowView, for: nil))
+        let loadEarlier = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? TranscriptLoadEarlierCell)
+        #expect(table.validateProposedFirstResponder(loadEarlier.button, for: nil))
     }
 }

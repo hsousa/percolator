@@ -81,10 +81,10 @@ import Testing
     /// A thought collapsed after selecting it copies nothing (what doesn't show isn't copied); expanded again it does.
     @Test func copyFollowsTheRowsExpansion() throws {
         let fixture = Fixture()
-        let row = try #require(TranscriptLayoutBuilder.layout(.thinking(id: "t", text: "a thought", isStreaming: false),
+        let row = TranscriptLayoutBuilder.layout(.thinking(id: "t", text: "a thought", isStreaming: false),
                                                               version: 1, context: ProseBlockLayoutTests.context,
                                                               pieces: TranscriptPieceCache(),
-                                                              markdown: MarkdownBlockCache(countLimit: 5)))
+                                                              markdown: MarkdownBlockCache(countLimit: 5))
         fixture.layouts["t"] = row
         fixture.expansion = [row.expansionID: true]
         let controller = Self.make(fixture)

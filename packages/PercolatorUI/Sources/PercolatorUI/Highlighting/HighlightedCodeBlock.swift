@@ -95,7 +95,7 @@ enum HighlightedText {
     }
 }
 
-/// What `HighlightedCodeBlock` draws, shared with `RowHeightEstimator.markdown`.
+/// What `HighlightedCodeBlock` draws, shared with the drawn code block (`CodeBlockLayout`).
 enum CodeBlockMetrics {
     /// Inset left, right and below the code (#660).
     static let padding = Double(Spacing.l)
@@ -103,13 +103,8 @@ enum CodeBlockMetrics {
     static let topPadding = Double(Spacing.xs)
     /// Extra space between code lines (12/18 on macOS).
     static let lineSpacing = 3.0
-    /// One line of `.callout.monospaced()` on macOS (about 14.2) with its line spacing (taller on iOS: the estimate only
-    /// errs short).
-    static let lineHeight = 14.0 + lineSpacing
-    /// The language + copy strip above the code (`CodeBlockHeader`, #92), fixed so the estimate stays exact.
+    /// The language + copy strip above the code (`CodeBlockHeader`, #92).
     static let headerHeight = 22.0
-    /// Everything a block adds around its lines: header, insets, less the line spacing the last line doesn't take.
-    static let chrome = headerHeight + topPadding + padding - lineSpacing
 }
 
 /// Shows its cached highlight at once; on a miss plain monospaced text, then the highlighted text when the background

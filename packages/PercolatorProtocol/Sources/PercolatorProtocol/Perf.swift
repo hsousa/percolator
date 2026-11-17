@@ -45,8 +45,7 @@ public enum Perf {
         // Transcript intervals.
         public static let transcriptRows: StaticString = "transcript.rows"
         public static let transcriptUpdate: StaticString = "transcript.update"
-        public static let transcriptMeasure: StaticString = "transcript.measure"
-        /// Message: `main` or `background` (only a transcript's first fill parses on main, #629).
+        /// Message: `main` or `background` (only a host that parses on a miss parses on main: the iOS stack, #629).
         public static let markdownParse: StaticString = "markdown.parse"
         // Daemon intervals.
         public static let request: StaticString = "request"

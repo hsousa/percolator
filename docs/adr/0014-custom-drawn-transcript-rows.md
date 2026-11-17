@@ -1,6 +1,6 @@
 # 0014. Transcript rows are CoreText layouts built off main, drawn by thin cells
 
-- Status: Accepted; implemented by #729 (until it lands, ADRs 0009 and 0010 describe the code)
+- Status: Accepted; implemented by #729 (Mac, #742); iOS host #643
 - Issue: #729 (spike #731)
 
 ## Context

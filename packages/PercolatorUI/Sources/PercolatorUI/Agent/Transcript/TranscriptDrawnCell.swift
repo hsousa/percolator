@@ -3,8 +3,8 @@ import AppKit
 import CoreText
 
 /// A custom-drawn row's cell (ADR 0014): places and draws a finished `RowLayout` (laid out off main), nothing else: no
-/// hosting root, no measuring. Content sits in the conversation column as `TranscriptCellContent`'s does (centred,
-/// `RowHeightEstimator.horizontalPadding` inside it). Colours resolve per `TextRole` at draw time. Besides drawing it
+/// hosting root, no measuring. Content sits in the conversation column (centred, `TranscriptColumn.horizontalPadding`
+/// inside it). Colours resolve per `TextRole` at draw time. Besides drawing it
 /// fetches its file images' thumbnails and reports clicks on its expansion toggle.
 final class TranscriptDrawnCell: NSView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("transcript-drawn-cell")
@@ -454,7 +454,7 @@ final class TranscriptDrawnCell: NSView {
     /// Where the layout's x = 0 falls in a cell `width` wide.
     static func contentX(width: Double) -> Double {
         let column = min(width, Double(ContentWidth.conversation))
-        return (width - column) / 2 + RowHeightEstimator.horizontalPadding / 2
+        return (width - column) / 2 + TranscriptColumn.horizontalPadding / 2
     }
 
     // MARK: Thumbnails

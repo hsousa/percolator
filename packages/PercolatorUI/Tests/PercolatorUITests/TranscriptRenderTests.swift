@@ -216,25 +216,19 @@ import Testing
         }
     }
 
-    /// Each row's height in the table is what its hosted cell lays out at the width it draws at, or a drawn row's
-    /// current layout's (ADR 0014).
+    /// Each row's height in the table is its drawn cell's current layout's (ADR 0014).
     private func expectRowsFit(_ probe: Probe, ids: [String], when: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
         let coordinator = try #require(probe.coordinator, sourceLocation: sourceLocation)
         let table = try #require(probe.table, sourceLocation: sourceLocation)
         for id in ids {
             let row = try #require(coordinator.tableRow(forID: id), sourceLocation: sourceLocation)
             let view = table.view(atColumn: 0, row: row, makeIfNecessary: false)
-            let natural: Double
-            if let drawn = view as? TranscriptDrawnCell {
-                let layout = try #require(drawn.rowLayout, sourceLocation: sourceLocation)
-                #expect(layout.version == coordinator.versions[row - 1] && layout.context == coordinator.layoutContext,
-                        "\(when): \(id) draws an old layout", sourceLocation: sourceLocation)
-                natural = layout.height(drawn.expansion)
-            } else {
-                let cell = try #require(view as? TranscriptCell, "\(when): \(id) is \(String(describing: view))", sourceLocation: sourceLocation)
-                // At the width the cell draws at: what shows is its layout there.
-                natural = try #require(cell.fittingHeight(width: Double(cell.bounds.width)), sourceLocation: sourceLocation)
-            }
+            let drawn = try #require(view as? TranscriptDrawnCell, "\(when): \(id) is \(String(describing: view))",
+                                     sourceLocation: sourceLocation)
+            let layout = try #require(drawn.rowLayout, sourceLocation: sourceLocation)
+            #expect(layout.version == coordinator.versions[row - 1] && layout.context == coordinator.layoutContext,
+                    "\(when): \(id) draws an old layout", sourceLocation: sourceLocation)
+            let natural = layout.height(drawn.expansion)
             let height = Double(table.rect(ofRow: row).height)
             #expect(abs(height - natural) < 1, "\(when): \(id) is \(height) high, its content \(natural) (table \(table.bounds.width))", sourceLocation: sourceLocation)
         }
@@ -254,18 +248,6 @@ import Testing
         let after = table.rect(ofRow: row).minY - table.visibleRect.minY
         #expect(abs(after - before) <= Spacing.m, "the anchor row moved from \(before) to \(after) points below the top")
         #expect(probe.ink() > 1000)
-    }
-
-    /// The estimator is close enough that unmeasured rows place the scroller sensibly: within 2x of the measured heights.
-    @Test func estimatesAreWithinTwiceTheMeasuredHeights() async throws {
-        let fixture = Self.appShapedRows()
-        let probe = await Probe(Model(Self.shortRows, hasMore: false))
-        let coordinator = try #require(probe.coordinator)
-        for row in fixture {
-            let measured = try #require(coordinator.measuredHeight(of: row, width: 764), "\(row.id) did not measure")
-            let estimate = RowHeightEstimator.height(for: .row(row), width: 764)
-            #expect(estimate <= measured * 2 && measured <= estimate * 2, "\(row.id): estimated \(estimate), measured \(measured)")
-        }
     }
 
     /// In the AppKit view tree, `transcript` is on the table's scroll view and no other view. What SwiftUI's own
@@ -297,6 +279,7 @@ import Testing
         /// The transcript's height (the room a growing strip below it leaves).
         var height: CGFloat = 502
         var loadOlder: (@MainActor @Sendable () async -> Bool) = { false }
+        var isLoadingOlder = false
         var followRequest = 0
         var isTurnActive = false
         var offersRetry = true
@@ -335,7 +318,7 @@ import Testing
                 if model.showsTranscript {
                     TranscriptView(
                         rows: model.rows, isTurnActive: model.isTurnActive, retry: model.offersRetry ? { [model] in model.retries += 1 } : nil, hasMore: model.hasMore,
-                        loadOlder: model.loadOlder, followRequest: model.followRequest
+                        isLoadingOlder: model.isLoadingOlder, loadOlder: model.loadOlder, followRequest: model.followRequest
                     )
                 }
             }

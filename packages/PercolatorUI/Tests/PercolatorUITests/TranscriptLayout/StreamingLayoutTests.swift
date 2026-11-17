@@ -166,7 +166,7 @@ import Testing
         let tool = ToolRow(id: "s", name: "Task", input: .object(["description": .string("review")]), result: nil,
                            children: [child], activity: nil)
         let pieces = TranscriptPieceCache()
-        let row = try #require(TranscriptLayoutBuilder.layout(.tool(tool), version: 1, context: Self.context, pieces: pieces))
+        let row = TranscriptLayoutBuilder.layout(.tool(tool), version: 1, context: Self.context, pieces: pieces)
         #expect(row.streams == ["c"])
         #expect(pieces.lastTailLength(of: "c") != nil)
     }

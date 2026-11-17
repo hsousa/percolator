@@ -40,7 +40,7 @@ import Testing
         let layout = try #require(store.layout(for: Self.thought, in: coordinator.layoutContext))
         let collapsed = try #require(layout.collapsedHeight)
         let cell = try #require(Rows.drawnCells(probe)["t"])
-        #expect(coordinator.counters.cellsMade == 0, "no hosting root for a thought")
+        #expect(coordinator.showsNoHostingRoot, "no hosting root for a thought")
         #expect(abs(try Self.rowHeight(probe, "t") - collapsed) < 0.5)
         #expect(!cell.isExpanded)
 
@@ -52,7 +52,6 @@ import Testing
         #expect(Rows.drawnCells(probe)["t"]?.chevronAnimated == true, "the chevron turns animated (no Reduce Motion)")
         #expect(coordinator.counters.layoutRequests == requests, "a toggle lays nothing out")
         #expect(coordinator.counters.heightAnimations == animations + 1, "the height change animates")
-        #expect(coordinator.counters.measurements == 0)
 
         coordinator.rowState.toggle("t", default: false)
         await probe.settle()
@@ -96,7 +95,7 @@ import Testing
     /// the bar beside it is.
     @Test func anExpandedThoughtDrawsItsBar() throws {
         let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
-        let layout = try #require(TranscriptLayoutBuilder.layout(Self.thought, version: 1, context: context, pieces: TranscriptPieceCache()))
+        let layout = TranscriptLayoutBuilder.layout(Self.thought, version: 1, context: context, pieces: TranscriptPieceCache())
         let body = try #require(layout.pieces.last)
         let bar = try #require(body.layout.decorations.first.flatMap { if case .thoughtBar(let rect) = $0 { rect } else { nil } })
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
@@ -152,7 +151,7 @@ import Testing
         let (probe, store) = await Self.probe([Self.imageReply()], files: files)
         let coordinator = try #require(probe.coordinator)
         let layout = try #require(store.layout(for: Self.imageReply(), in: coordinator.layoutContext))
-        #expect(coordinator.counters.cellsMade == 0)
+        #expect(coordinator.showsNoHostingRoot)
         #expect(abs(try Self.rowHeight(probe, "img") - layout.height) < 0.5)
         let cell = try #require(Rows.drawnCells(probe)["img"])
         await probe.settle { cell.thumbnail(for: "/tmp/a.png") != .loading }
@@ -183,7 +182,7 @@ import Testing
         }
         let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: true)
         func layout(_ row: TranscriptRow) throws -> RowLayout {
-            try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+            TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
         }
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: 300))
         cell.files = files
@@ -200,7 +199,7 @@ import Testing
 
     static func layout(_ row: TranscriptRow, linkingFiles: Bool = true) throws -> RowLayout {
         let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: linkingFiles)
-        return try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+        return TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
     }
 
     /// No `TranscriptFiles` (nothing to read through): the image is unavailable at once, nothing loads.

@@ -1,6 +1,6 @@
 # 0010. Lists and quotes are rows, each its own Text
 
-- Status: Accepted; superseded by 0014 once #729 lands (current code until then)
+- Status: Superseded by 0014 (Mac transcript, #742); still the rule of the SwiftUI renderer (iOS transcript until #643, preview tabs)
 - Issue: #555
 
 ## Context

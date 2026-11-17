@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// A prompt's bubble measured the way the table measures a cell: a long prompt clamps (with the Show more row) whatever
+/// A prompt's SwiftUI bubble (`PromptBlock`, the iOS stack's) measured as one row: a long prompt clamps (with the Show more row) whatever
 /// its length and grows when expanded through `TranscriptRowState`; a short one is its text plus padding, no toggle; the
 /// bubble is proposed 85% of the row. In process SwiftUI builds no accessibility tree, so the toggle's absence shows as
 /// the height it would add; `AgentSurfaceUITests` checks the ids.
@@ -14,11 +14,7 @@ import Testing
     private static let width = 700.0
 
     private func cellHeight(_ row: TranscriptRow, rowState: TranscriptRowState?) throws -> Double {
-        let content = TranscriptCellContent(
-            item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {},
-            openTask: nil, taskKeys: [:], messageActionContext: MessageActionContext(), report: nil
-        )
-        return try #require(TranscriptCell(rootView: content).fittingHeight(width: Self.width))
+        SwiftUIRowHeight.height(row, width: Self.width, rowState: rowState)
     }
 
     private func fittingSize<V: View>(_ view: V, width: Double) -> CGSize {
@@ -101,30 +97,6 @@ import Testing
         // Narrower than the full row, so it wraps to more lines there than across the whole width.
         let fullWidth = fittingSize(Text(verbatim: text), width: 600)
         #expect(laidOut.height > fullWidth.height)
-    }
-
-    // MARK: Estimator agreement
-
-    @Test func theEstimatorsInsetsAndLineHeightMatchTheCell() {
-        #expect(RowHeightEstimator.horizontalPadding == Double(2 * Spacing.xxl), "\(RowHeightEstimator.horizontalPadding) vs \(Spacing.xxl)")
-        let one = textHeight("line")
-        let five = textHeight(lines(5))
-        #expect(abs(one - RowHeightEstimator.proseLineHeight) < 0.5, "one line: \(one)")
-        let perLine = RowHeightEstimator.proseLineHeight + RowHeightEstimator.proseLineSpacing
-        #expect(abs((five - one) / 4 - perLine) < 0.5, "per line: \((five - one) / 4)")
-    }
-
-    /// The estimator and the cell agree on where a prompt starts to clamp.
-    @Test func theEstimatorClampsWhereTheCellDoes() throws {
-        let clampedEstimate = RowHeightEstimator.rowInsets + 2 * PromptBubbleMetrics.verticalPadding
-            + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight + MessageActions.stripHeight
-        let clampedCell = chrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight
-        for count in [10, 13, 14, 20] {
-            let row = prompt(lines(count))
-            let cellClamps = abs(try cellHeight(row, rowState: nil) - clampedCell) < 0.5
-            let estimateClamps = RowHeightEstimator.height(for: .row(row), width: Self.width) == clampedEstimate
-            #expect(cellClamps == estimateClamps, "\(count) lines: cell \(cellClamps), estimate \(estimateClamps)")
-        }
     }
 
     // MARK: Placement

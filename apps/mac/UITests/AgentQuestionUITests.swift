@@ -16,6 +16,14 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         element("composer-send").click()
     }
 
+    /// A drawn transcript region (#742: the answered card) reads its text as its value, a SwiftUI one as its label.
+    private func waitForText(_ element: XCUIElement, containing text: String, timeout: TimeInterval = 10) {
+        let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text),
+                                              object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: timeout), .completed,
+                       "\(element.identifier) reads \"\(element.label)\" / \"\(String(describing: element.value))\"")
+    }
+
     private func waitForLabel(_ element: XCUIElement, containing text: String, timeout: TimeInterval = 10) {
         let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: element)
         XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: timeout), .completed, "\(element.identifier) label is \"\(element.label)\"")
@@ -33,14 +41,14 @@ final class AgentQuestionUITests: PercolatorUITestCase {
     private func assertAnsweredCard(_ toolUseID: String, timeout: TimeInterval = 20) {
         let card = element("answered-questions-\(toolUseID)")
         XCTAssertTrue(card.waitForExistence(timeout: timeout), "no answered card")
-        waitForLabel(element("answered-answer-\(toolUseID)-0"), containing: "Stacked")
-        waitForLabel(element("answered-notes-\(toolUseID)-0"), containing: Self.notes)
+        waitForText(element("answered-answer-\(toolUseID)-0"), containing: "Stacked")
+        waitForText(element("answered-notes-\(toolUseID)-0"), containing: Self.notes)
         let toggle = element("answered-preview-toggle-\(toolUseID)-0")
         XCTAssertTrue(toggle.exists, "no preview disclosure")
         toggle.click()
         let preview = element("answered-preview-\(toolUseID)-0")
         XCTAssertTrue(preview.waitForExistence(timeout: 5), "the preview didn't open")
-        waitForLabel(preview, containing: "Body text and details")
+        waitForText(preview, containing: "Body text and details")
     }
 
     func testAQuestionWithPreviewsAndNotesRoundTripsAndItsAnsweredCardSurvivesARebuild() async throws {

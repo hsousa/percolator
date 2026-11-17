@@ -15,7 +15,7 @@ import Testing
     typealias Layouts = ToolRowLayoutTests
 
     static let width = 760.0
-    static let context = TranscriptLayoutContext(width: RowHeightEstimator.contentWidth(forColumn: width),
+    static let context = TranscriptLayoutContext(width: TranscriptColumn.contentWidth(forColumn: width),
                                                  bodySize: TranscriptType.defaultBodySize, linkingFiles: true)
 
     static let bash = TranscriptRow.tool(Layouts.tool(id: "u", result: Layouts.result(
@@ -26,8 +26,8 @@ import Testing
         result: Layouts.result("ok", id: "e")))
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
-        try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache(),
-                                                    markdown: MarkdownBlockCache(countLimit: 50)))
+        TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache(),
+                                                    markdown: MarkdownBlockCache(countLimit: 50))
     }
 
     static func cell(_ layout: RowLayout, expansion: Expansion = [:]) -> TranscriptDrawnCell {
@@ -50,7 +50,7 @@ import Testing
         let (probe, store) = await Prose.probe(rows)
         let coordinator = try #require(probe.coordinator)
         coordinator.reduceMotionOverride = false
-        #expect(coordinator.counters.cellsMade == 0, "no hosting root for a tool row")
+        #expect(coordinator.showsNoHostingRoot, "no hosting root for a tool row")
         let bash = try #require(store.layout(for: Self.bash, in: coordinator.layoutContext))
         let edit = try #require(store.layout(for: Self.edit, in: coordinator.layoutContext))
         #expect(abs(try Prose.rowHeight(probe, "u") - bash.height(["u": false])) < 0.5)
@@ -74,7 +74,6 @@ import Testing
         coordinator.rowState.toggle("e", default: true)
         await probe.settle()
         #expect(abs(try Prose.rowHeight(probe, "e") - edit.height(["e": false])) < 0.5, "toggled from its default")
-        #expect(coordinator.counters.measurements == 0)
     }
 
     /// The expansion lives in the row state: a reload (cell reuse) shows the call expanded, its clamp open.

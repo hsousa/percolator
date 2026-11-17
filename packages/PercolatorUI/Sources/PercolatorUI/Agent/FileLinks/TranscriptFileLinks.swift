@@ -92,7 +92,7 @@ enum TranscriptFileLinks {
         return validated(path)
     }
 
-    /// Images in one source line whose destination is a file (the estimator's count; no parse).
+    /// Images in one source line whose destination is a file (counted without a parse).
     static func fileImages(inLine line: some StringProtocol) -> Int {
         guard line.contains("![") else { return 0 }
         return String(line).matches(of: imageTarget).count { match in

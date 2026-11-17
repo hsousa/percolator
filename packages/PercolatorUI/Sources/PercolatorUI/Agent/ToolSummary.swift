@@ -159,8 +159,8 @@ public struct ToolSummary: Equatable, Sendable {
         return verbs.first { title.hasPrefix($0 + " ") }
     }
 
-    /// `expandsByDefault` alone, without the rest of the summary: the height estimator asks it of every row on a
-    /// transcript's open (#456), so a large edit is ruled out by counting lines, never by diffing it.
+    /// `expandsByDefault` alone, without the rest of the summary: a tool row's fold default (`ToolLayout`), so a large
+    /// edit is ruled out by counting lines, never by diffing it (#456).
     static func opensExpanded(_ tool: ToolRow) -> Bool {
         if let name = percolatorTool(tool) {
             if browserTools.contains(name) { return name == "browser_screenshot" && tool.result?.images?.isEmpty == false }

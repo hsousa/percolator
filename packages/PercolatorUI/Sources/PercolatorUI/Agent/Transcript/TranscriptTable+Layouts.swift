@@ -3,25 +3,21 @@ import AppKit
 import PercolatorClient
 import PercolatorProtocol
 
-/// Rows over layouts (ADR 0014, #733): what each row shows (drawn, hosted or waiting for its layout), asking the agent's
-/// store for layouts and applying them as they land, together, keeping the pinned bottom or the reading position.
+/// Rows over layouts (ADR 0014, #733): what each row shows (drawn or waiting for its layout), asking the agent's store
+/// for layouts and applying them as they land, together, keeping the pinned bottom or the reading position.
 extension TranscriptTableCoordinator {
     /// How a row shows now.
     enum RowKind {
         /// Laid out at its content and the column: a drawn cell at the layout's height.
         case drawn(RowLayout)
-        /// Not custom drawn (the layout core leaves it, or it is Load earlier): the hosted SwiftUI cell, measured.
-        case hosted
-        /// Not laid out yet at its content or the column: the layout it last drew (until its own lands), else a
-        /// placeholder at an estimated height.
+        /// Not laid out yet at its content or the column: the layout it last drew (until its own lands), else an empty
+        /// placeholder at `TranscriptColumn.placeholderHeight`.
         case waiting(RowLayout?)
     }
 
     struct LayoutState {
         /// The layout each drawn row last showed (any version or column): shown until its current one lands.
         var drawn: [String: RowLayout] = [:]
-        /// Rows last shown hosted: a new version stays hosted until its layout lands.
-        var hosted = Set<String>()
         var pendingLandings = Set<String>(), landingPassScheduled = false
         /// The context and store every row was last asked in (weak: a dropped store's successor may reuse its
         /// address); partially: a live resize step asked only rows near the viewport.
@@ -38,8 +34,8 @@ extension TranscriptTableCoordinator {
     /// What every row's layout depends on now. Before the table has a width: the conversation column's.
     var layoutContext: TranscriptLayoutContext {
         TranscriptLayoutContext(
-            width: RowHeightEstimator.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation)),
-            bodySize: TranscriptType.defaultBodySize, linkingFiles: linksFiles, actionStrip: RowHeightEstimator.messageStrip,
+            width: TranscriptColumn.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation)),
+            bodySize: TranscriptType.defaultBodySize, linkingFiles: linksFiles, actionStrip: TranscriptColumn.messageStrip,
             showsCost: ProviderInfo.showsCost(providerInfo)
         )
     }
@@ -47,26 +43,14 @@ extension TranscriptTableCoordinator {
     /// Layouts landed but not applied yet.
     var hasPendingLandings: Bool { !layouts.pendingLandings.isEmpty || layouts.landingPassScheduled }
 
+    /// How transcript row `index` (an item that is a `.row`) shows now.
     func kind(ofItem index: Int) -> RowKind {
-        guard case .row = items[index] else { return .hosted }
         let id = items[index].id
         // Landed but not applied (a Jump to latest holds it): the row stays as shown, whatever the table asks when (it
         // asks a row's height lazily, as it scrolls into view): the landing pass moves it.
-        if layouts.pendingLandings.contains(id) {
-            return layouts.hosted.contains(id) ? .hosted : .waiting(layouts.drawn[id])
-        }
-        switch readableLayoutStore?.resolution(id: id, version: versions[index], in: layoutContext) {
-        case .some(.some(let layout)): return .drawn(layout)
-        case .some(.none): return .hosted
-        case .none:
-            // A hosted row whose content changed stays hosted (updated in place, as before) until its layout says otherwise.
-            if layouts.hosted.contains(id) { return .hosted }
-            return .waiting(layouts.drawn[id])
-        }
-    }
-
-    func isHosted(_ index: Int) -> Bool {
-        if case .hosted = kind(ofItem: index) { true } else { false }
+        if layouts.pendingLandings.contains(id) { return .waiting(layouts.drawn[id]) }
+        if let layout = readableLayoutStore?.layout(id: id, version: versions[index], in: layoutContext) { return .drawn(layout) }
+        return .waiting(layouts.drawn[id])
     }
 
     /// Asks the store for the layouts of `indices` (nil: every row, and the rows are then all asked in this context and
@@ -137,25 +121,14 @@ extension TranscriptTableCoordinator {
         var rows = IndexSet()
         for id in ids {
             // A row gone, or a landing for a column left behind since: nothing to show.
-            guard let index = indexByID[id] else { continue }
-            switch kind(ofItem: index) {
-            case .drawn(let layout):
-                layouts.drawn[id] = layout
-                layouts.hosted.remove(id)
-                prepared[id] = nil
-            case .hosted:
-                layouts.drawn[id] = nil
-                layouts.hosted.insert(id)
-            case .waiting: continue
-            }
+            guard let index = indexByID[id], case .drawn(let layout) = kind(ofItem: index) else { continue }
+            layouts.drawn[id] = layout
             rows.insert(index + 1)
         }
         guard !rows.isEmpty else { return }
         counters.landings += rows.count
         refreshDrawnCells(rows)
         changeHeights(rows)
-        // Rows that turned out hosted are measured like any hosted row near the viewport.
-        measureNearViewport()
     }
 
     /// Shown cells take their rows' current kind: a drawn cell its layout; a cell of the wrong kind is replaced.
@@ -164,7 +137,7 @@ extension TranscriptTableCoordinator {
         guard let tableView else { return }
         var replace = IndexSet()
         tableView.enumerateAvailableRowViews { rowView, row in
-            guard row > 0, row <= items.count, only?.contains(row) ?? true else { return }
+            guard row > 0, row <= items.count, only?.contains(row) ?? true, case .row = items[row - 1] else { return }
             let view = rowView.view(atColumn: 0)
             switch kind(ofItem: row - 1) {
             case .drawn(let layout), .waiting(.some(let layout)):
@@ -177,11 +150,6 @@ extension TranscriptTableCoordinator {
                 }
             case .waiting(.none):
                 if !(view is TranscriptPlaceholderCell) { replace.insert(row) }
-            case .hosted:
-                // A placeholder far from the viewport stays one until it comes near (`upgradePlaceholdersNearViewport`).
-                if view is TranscriptDrawnCell || (view is TranscriptPlaceholderCell && rowView.frame.intersects(nearViewport)) {
-                    replace.insert(row)
-                }
             }
         }
         guard !replace.isEmpty else { return }
@@ -191,8 +159,6 @@ extension TranscriptTableCoordinator {
     /// A drawn cell for `layout` (reused, else made).
     func drawnCell(_ layout: RowLayout, id: String) -> TranscriptDrawnCell {
         layouts.drawn[id] = layout
-        layouts.hosted.remove(id)
-        prepared[id] = nil  // a hosting cell measured ahead for it, while it was hosted
         let cell = tableView?.makeView(withIdentifier: TranscriptDrawnCell.reuseIdentifier, owner: nil) as? TranscriptDrawnCell
             ?? {
                 counters.drawnCellsMade += 1
@@ -257,7 +223,6 @@ extension TranscriptTableCoordinator {
     func pruneLayouts(keeping ids: Set<String>) {
         readableLayoutStore?.retain(ids: ids, for: self)
         layouts.drawn = layouts.drawn.filter { ids.contains($0.key) }
-        layouts.hosted.formIntersection(ids)
         layouts.pendingLandings.formIntersection(ids)
         textSelection.retain(ids: ids)
     }

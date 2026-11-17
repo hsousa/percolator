@@ -10,5 +10,5 @@ import Testing
     #expect(ContentWidth.conversation == 760)
     #expect(ContentWidth.statePanel == 420)
     // The transcript row's padding (both sides) lives inside the column and leaves room for text.
-    #expect(ContentWidth.conversation > 2 * Spacing.xxl + CGFloat(RowHeightEstimator.minimumWidth))
+    #expect(ContentWidth.conversation > 2 * Spacing.xxl + CGFloat(TranscriptColumn.minimumWidth))
 }

@@ -58,18 +58,6 @@ import Testing
         #expect(parses.inFlight == 0)
     }
 
-    @Test func parsingNowCountsAsAMainThreadParseAndLands() {
-        let parses = Self.parses()
-        let blocks = parses.parseNow("now", linkingFiles: false)
-        #expect(blocks == AgentMarkdown.parse("now", imageScheme: nil))
-        #expect(parses.cache.mainThreadParses == 1)
-        #expect(parses.landed == 1)
-        // Cached: a second call neither parses nor lands.
-        _ = parses.parseNow("now", linkingFiles: false)
-        #expect(parses.cache.parses == 1)
-        #expect(parses.landed == 1)
-    }
-
     @Test func aPrewarmBatchLandsOnceWhenItFinishes() async {
         let parses = Self.parses()
         MarkdownPrewarm.schedule(["one", "two", "three"], linkingFiles: false, parses: parses)
@@ -92,13 +80,17 @@ import Testing
         #expect(PendingMarkdownShown.choose(cached: nil, streamed: nil) == .skeleton)
     }
 
-    @Test func theSkeletonIsAsTallAsTheEstimateAtTheWidthItGets() {
-        let text = "# Title\n\nA paragraph long enough to wrap over more than one line at this width, surely.\n\n- one\n- two"
+    /// A line per source line (at least one, at most `maxLines`), at the width it gets.
+    @Test func theSkeletonHasALinePerSourceLine() {
+        let text = "# Title\n\nA paragraph.\n\n- one\n- two"
         for width in [300.0, 600.0] {
             let size = MarkdownSkeletonLayout(text: text).sizeThatFits(width: width)
             #expect(Double(size.width) == width)
-            #expect(Double(size.height) == RowHeightEstimator.markdown(text, width: width))
+            #expect(Double(size.height) == 6 * MarkdownSkeleton.lineHeight)
         }
+        let long = String(repeating: "line\n", count: 100)
+        #expect(Double(MarkdownSkeletonLayout(text: long).sizeThatFits(width: 300).height)
+            == Double(MarkdownSkeleton.maxLines) * MarkdownSkeleton.lineHeight)
     }
 
     @Observable @MainActor final class Shown {
@@ -163,7 +155,7 @@ import Testing
         defer { window.close() }
         func height() -> Double { Double(host.sizeThatFits(in: CGSize(width: 500, height: 0)).height) }
         #expect(await HostFixtures.eventually { parses.inFlight == 1 })
-        #expect(abs(height() - RowHeightEstimator.markdown(text, width: 500)) < 0.5)
+        #expect(abs(height() - Double(MarkdownSkeletonLayout(text: text).sizeThatFits(width: 500).height)) < 0.5)
         #expect(parses.cache.mainThreadParses == 0)
         parses.holdsParses = false
         #expect(await HostFixtures.eventually { parses.inFlight == 0 })

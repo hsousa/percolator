@@ -84,8 +84,8 @@ import AppKit
         layout(.thinking(id: "t", text: text, isStreaming: streaming))
     }
 
-    /// A thought lays out both states: collapsed is its label line between compact insets (the height the estimator
-    /// gives it), expanded adds the thought under it. The label and chevron are the toggle.
+    /// A thought lays out both states: collapsed is its label line between compact insets, expanded adds the thought
+    /// under it. The label and chevron are the toggle.
     @Test func aThoughtLaysOutCollapsedAndExpanded() throws {
         let row = try #require(Self.thinking("I should read the file first.\nThen edit it."))
         let collapsed = try #require(row.collapsedHeight)
@@ -95,7 +95,6 @@ import AppKit
         #expect(!label.expandedOnly)
         #expect(Double(label.origin.y) == TranscriptRowInsets.compact)
         #expect(collapsed == TranscriptRowInsets.compact * 2 + label.layout.height)
-        #expect(abs(collapsed - RowHeightEstimator.thinkingLineHeight) <= 1, "estimate \(RowHeightEstimator.thinkingLineHeight) vs \(collapsed)")
         #expect(row.height(expanded: false) == collapsed)
 
         let body = try #require(row.pieces.last)
@@ -146,7 +145,7 @@ import AppKit
     /// A thought has no message action strip, whatever the context reserves for replies.
     @Test func aThoughtLeavesNoRoomForAnActionStrip() throws {
         var context = Self.context
-        context.actionStrip = RowHeightEstimator.messageStrip
+        context.actionStrip = TranscriptColumn.messageStrip
         let row = try #require(Self.layout(.thinking(id: "t", text: "", isStreaming: false), context: context))
         #expect(row.height == TranscriptRowInsets.compact * 2 + row.pieces[0].layout.height)
     }

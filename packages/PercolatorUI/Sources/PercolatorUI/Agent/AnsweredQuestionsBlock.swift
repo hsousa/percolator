@@ -22,16 +22,10 @@ enum AnsweredQuestions {
     }
 }
 
-/// The card's fixed parts: the view draws with them and `RowHeightEstimator` estimates with them.
+/// The card's fixed parts: the view and the drawn card (`CardRowLayout.answered`) both use them.
 enum AnsweredQuestionsMetrics {
-    /// The "Answered" caption line (metadata).
-    static let headerHeight = 14.0
     /// Space between the caption and each entry, and between an entry's lines.
     static let spacing = Double(Spacing.s)
-    /// The header caption above a question.
-    static let entryHeaderHeight = 14.0
-    /// The collapsed "Preview" disclosure line of an entry with a preview.
-    static let previewToggleHeight = 20.0
     /// The icon tile, and its gap before the text column.
     static let iconTile = 18.0
     static let iconGap = Double(Spacing.m)

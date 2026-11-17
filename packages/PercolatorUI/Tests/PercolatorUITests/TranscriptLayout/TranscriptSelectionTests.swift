@@ -187,10 +187,10 @@ import Testing
     }
 
     @Test func aFoldedAwayTextHasNoHighlightAndCopiesNothing() throws {
-        let row = try #require(TranscriptLayoutBuilder.layout(.thinking(id: "r", text: "a thought", isStreaming: false),
+        let row = TranscriptLayoutBuilder.layout(.thinking(id: "r", text: "a thought", isStreaming: false),
                                                               version: 1, context: ProseBlockLayoutTests.context,
                                                               pieces: TranscriptPieceCache(),
-                                                              markdown: MarkdownBlockCache(countLimit: 5)))
+                                                              markdown: MarkdownBlockCache(countLimit: 5))
         let selection = TranscriptSelection(Self.position(0, 0), Self.position(0, 9))
         let collapsed = Self.map(row)
         // The label is chrome: only the thought is selectable, and it shows only expanded.
@@ -262,10 +262,10 @@ import Testing
 
     /// The settled map (a row off screen) shows what the row's expansion shows.
     @Test func theSettledMapFollowsTheExpansion() throws {
-        let row = try #require(TranscriptLayoutBuilder.layout(.thinking(id: "r", text: "a thought", isStreaming: false),
+        let row = TranscriptLayoutBuilder.layout(.thinking(id: "r", text: "a thought", isStreaming: false),
                                                               version: 1, context: ProseBlockLayoutTests.context,
                                                               pieces: TranscriptPieceCache(),
-                                                              markdown: MarkdownBlockCache(countLimit: 5)))
+                                                              markdown: MarkdownBlockCache(countLimit: 5))
         #expect(RowTextMap(row, expansion: [:]).shown.isEmpty)
         #expect(RowTextMap(row, expansion: [row.expansionID: true]).shown.map(\.index) == [0])
     }

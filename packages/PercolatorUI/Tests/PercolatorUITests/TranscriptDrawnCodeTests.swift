@@ -99,8 +99,8 @@ import Testing
         clip.contentView.scroll(to: NSPoint(x: 50, y: 0))
         let grown = TranscriptRow.text(id: "w", text: "Wide:\n\n```swift\nlet a = \"\(Self.wideLine)\"\nlet b = 2\n```",
                                        isStreaming: true)
-        cell.show(try #require(TranscriptLayoutBuilder.layout(grown, version: 2, context: Tools.context,
-                                                               pieces: TranscriptPieceCache())))
+        cell.show(TranscriptLayoutBuilder.layout(grown, version: 2, context: Tools.context,
+                                                               pieces: TranscriptPieceCache()))
         #expect(clip.contentView.bounds.minX == 50)
     }
 
@@ -231,7 +231,7 @@ import Testing
         let store = stores.store(for: Rows.agent)
         await Rows.settleLaidOut(probe, store)
         let coordinator = try #require(probe.coordinator)
-        #expect(coordinator.counters.cellsMade == 0, "no hosting root for code or tables")
+        #expect(coordinator.showsNoHostingRoot, "no hosting root for code or tables")
         let layout = try #require(store.layout(for: Self.narrow, in: coordinator.layoutContext))
         #expect(abs(try Prose.rowHeight(probe, "n") - layout.height) < 0.5)
         let cell = try #require(Rows.drawnCells(probe)["n"])

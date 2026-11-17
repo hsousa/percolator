@@ -37,7 +37,7 @@ import Testing
         #expect(!large.expandsByDefault)
     }
 
-    /// The estimator and the tool line ask only whether a row opens expanded (#456): same answer as the full summary,
+    /// The drawn and SwiftUI tool lines ask only whether a row opens expanded (#456): same answer as the full summary,
     /// for small and large edits, writes, multi-edits, malformed input and other tools.
     @Test(arguments: [
         tool("Edit", ["old_string": .string("a\nb"), "new_string": .string("a\nc\nd")]),

@@ -5,11 +5,10 @@ import PercolatorProtocol
 /// `HostScope`). Rows are laid out off main, in parallel, newest first (a pinned open shows the bottom first), and land
 /// on main one by one. One layout per (row, context): two windows at two widths each keep theirs, up to `maxContexts`
 /// contexts (the least recently asked goes first, never one a live window is on). A result for an older version than
-/// the newest asked is dropped; a row whose version changes lays out again, its unchanged pieces from the piece cache. A row that isn't custom drawn yet is
-/// kept as "no layout", so it isn't built again either.
+/// the newest asked is dropped; a row whose version changes lays out again, its unchanged pieces from the piece cache.
 @MainActor final class TranscriptLayoutStore {
-    /// Lays out one row off main: (row, version, context, piece cache) -> layout, nil = not custom drawn.
-    typealias Build = @Sendable (TranscriptRow, Int, TranscriptLayoutContext, TranscriptPieceCache) async -> RowLayout?
+    /// Lays out one row off main: (row, version, context, piece cache) -> layout.
+    typealias Build = @Sendable (TranscriptRow, Int, TranscriptLayoutContext, TranscriptPieceCache) async -> RowLayout
 
     /// Contexts kept at once: a window or two, plus the width a resize leaves behind.
     static let maxContexts = 3
@@ -34,7 +33,7 @@ import PercolatorProtocol
 
     private struct Entry {
         let version: Int
-        let layout: RowLayout?
+        let layout: RowLayout
     }
 
     private let build: Build
@@ -90,26 +89,16 @@ import PercolatorProtocol
         }
     }
 
-    /// `row`'s layout at its current content in `context`, if laid out; nil also while it lays out, or when it isn't
-    /// custom drawn (`isResolved` tells those apart).
+    /// `row`'s layout at its current content in `context`; nil while it lays out.
     func layout(for row: TranscriptRow, in context: TranscriptLayoutContext) -> RowLayout? {
         layout(id: row.id, version: Self.version(row), in: context)
     }
 
-    /// Whether `row` at its current content in `context` has been laid out (with or without a layout).
-    func isResolved(_ row: TranscriptRow, in context: TranscriptLayoutContext) -> Bool {
-        resolution(id: row.id, version: Self.version(row), in: context) != nil
-    }
-
-    /// Row `id`'s layout at `version` (its `TranscriptItem.contentVersion`, which a host already holds).
+    /// Row `id`'s layout at `version` (its `TranscriptItem.contentVersion`, which a host already holds); nil: not laid
+    /// out at it yet.
     func layout(id: String, version: Int, in context: TranscriptLayoutContext) -> RowLayout? {
-        resolution(id: id, version: version, in: context) ?? nil
-    }
-
-    /// Row `id` at `version` in `context`: nil = not laid out yet; `.some(nil)` = laid out, not custom drawn.
-    func resolution(id: String, version: Int, in context: TranscriptLayoutContext) -> RowLayout?? {
         guard let entry = entries[Slot(id: id, context: context)], entry.version == version else { return nil }
-        return .some(entry.layout)
+        return entry.layout
     }
 
     /// Lays out every row of `rows` (top to bottom) not laid out at its content in `context`, newest first, ahead of
@@ -217,11 +206,11 @@ import PercolatorProtocol
         }
     }
 
-    @concurrent private nonisolated static func run(_ build: Build, _ job: Job, _ pieces: TranscriptPieceCache) async -> RowLayout? {
+    @concurrent private nonisolated static func run(_ build: Build, _ job: Job, _ pieces: TranscriptPieceCache) async -> RowLayout {
         await build(job.row, job.version, job.slot.context, pieces)
     }
 
-    private func finished(_ job: Job, _ layout: RowLayout?) {
+    private func finished(_ job: Job, _ layout: RowLayout) {
         running -= 1
         inFlight.remove(JobKey(slot: job.slot, version: job.version))
         rowBuilds += 1
@@ -239,7 +228,7 @@ import PercolatorProtocol
     private func sweepIfDue() {
         guard isIdle, !isClosed, pieces.count >= sweepAt else { return }
         var keep = Set<TranscriptPieceCache.Key>()
-        for entry in entries.values { keep.formUnion(entry.layout?.pieceKeys ?? []) }
+        for entry in entries.values { keep.formUnion(entry.layout.pieceKeys) }
         pieces.retain(keep, rows: streamingRows())
         sweepAt = max(Self.minSweepCount, keep.count * 2)
     }
@@ -248,7 +237,7 @@ import PercolatorProtocol
     /// out (a first streamed version not landed yet).
     private func streamingRows() -> Set<String> {
         var rows = Set(wanted.keys.map(\.id))
-        for entry in entries.values { rows.formUnion(entry.layout?.streams ?? []) }
+        for entry in entries.values { rows.formUnion(entry.layout.streams) }
         return rows
     }
 

@@ -13,7 +13,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
     static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false, actionStrip: 30)
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
-        return try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+        return TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
     }
 
     static func prompt(_ text: String, attachments: [PromptAttachment]? = nil) -> TranscriptRow {

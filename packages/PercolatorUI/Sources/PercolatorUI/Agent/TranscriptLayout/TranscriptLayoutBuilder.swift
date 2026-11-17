@@ -102,11 +102,10 @@ final class TranscriptPieceCache: Sendable {
     }
 }
 
-/// Row -> layout (ADR 0014), off main. nil = the row isn't custom drawn yet: its SwiftUI cell draws it (#729 moves kinds
-/// over one sub-issue at a time).
+/// Row -> layout (ADR 0014), off main. Every row kind is drawn (#742).
 enum TranscriptLayoutBuilder {
     static func layout(_ row: TranscriptRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
-                       markdown: MarkdownBlockCache = .shared) -> RowLayout? {
+                       markdown: MarkdownBlockCache = .shared) -> RowLayout {
         switch row {
         case .text(let id, let text, let isStreaming, _, _):
             reply(id: id, text: text, isStreaming: isStreaming, version: version, context: context, pieces: pieces,
@@ -130,8 +129,7 @@ enum TranscriptLayoutBuilder {
             StatusRowLayout.notice(id: id, notice: notice, version: version, context: context)
         case .activity(let activity):
             StatusRowLayout.activity(activity, version: version, context: context)
-        // Unrecognized output scrolls its JSON past a cap: hosted until #742.
-        case .notice: nil
+        case .notice(let id, let value): CardRowLayout.notice(id: id, value: value, version: version, context: context)
         case .tool(let tool): ToolLayout.make(tool, version: version, context: context, pieces: pieces, markdown: markdown)
         }
     }

@@ -9,9 +9,9 @@ public final class TranscriptRowState {
     /// Suffix of the key a subagent block uses beside its tool call's own (`ToolLine`) key.
     nonisolated static let subagentSuffix = "#subagent"
     /// Infix of an answered question's preview key (`previewKey`), one per entry of an `AnsweredQuestionsBlock` row.
-    static let previewInfix = "#preview-"
+    nonisolated static let previewInfix = "#preview-"
 
-    static func previewKey(_ id: String, entry: Int) -> String { id + previewInfix + String(entry) }
+    nonisolated static func previewKey(_ id: String, entry: Int) -> String { id + previewInfix + String(entry) }
 
     /// The row a key belongs to: `<id>#subagent`, `<id>#output` (`ToolLayout.outputSuffix`) and `<id>#preview-<n>` live
     /// (and re-measure) with `<id>`.

@@ -227,17 +227,6 @@ import AppKit
         #expect(!local && state.isExpanded("th", default: false))
     }
 
-    /// A Thought row in a transcript cell (insets included) is what the estimator gives it, so it never clips or leaves
-    /// a gap before it is measured.
-    @Test(arguments: ["", "a thought"])
-    func aCollapsedThoughtRowMatchesItsEstimate(text: String) async throws {
-        let coordinator = TranscriptTableCoordinator()
-        let row = TranscriptRow.thinking(id: "th", text: text, isStreaming: false)
-        let measured = try #require(coordinator.measuredHeight(of: row, width: 764))
-        let estimate = RowHeightEstimator.height(for: .row(row), width: 764)
-        #expect(abs(measured - estimate) < 0.5, "measured \(measured), estimated \(estimate)")
-    }
-
     @Test func aToolLineToggledThroughTheStoreGrowsAndFiresOnChange() async {
         let state = TranscriptRowState()
         var fired: [String] = []

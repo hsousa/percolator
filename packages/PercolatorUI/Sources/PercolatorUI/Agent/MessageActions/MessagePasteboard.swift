@@ -74,8 +74,8 @@ public struct MessagePasteboard: Sendable {
     }
 }
 
-/// What the host supplies to message actions. Later actions add optional closures (nil hides the action); a cell is a
-/// hosting root of its own, so a field without a usable default must then be passed on in `TranscriptCellContent`.
+/// What the host supplies to message actions. Later actions add optional closures (nil hides the action); the
+/// transcript table hands it to its chrome overlay (a hosting root of its own).
 public struct MessageActionContext: Sendable {
     public var pasteboard: MessagePasteboard
     /// Read Aloud's speaker; nil hides the action.

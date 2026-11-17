@@ -188,7 +188,7 @@ enum ImageViewerLayout {
     }
 }
 
-/// Inline image metrics shared with `RowHeightEstimator`.
+/// Inline image metrics shared by `InlineFileImage` and the drawn image slot.
 enum InlineImageMetrics {
     /// Height an inline image thumbnail draws at (its width follows the picture, up to the column).
     static let thumbnailHeight = 180.0

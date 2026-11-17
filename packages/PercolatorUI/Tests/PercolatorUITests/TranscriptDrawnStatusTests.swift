@@ -17,7 +17,7 @@ import Testing
     typealias Prompts = PromptRowLayoutTests
 
     static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false,
-                                                 actionStrip: RowHeightEstimator.messageStrip)
+                                                 actionStrip: TranscriptColumn.messageStrip)
     static let width = 760.0
     static let done = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1200, costUSD: 0.5)
     static let longPrompt = (1 ... 40).map { "line \($0)" }.joined(separator: "\n")
@@ -27,7 +27,7 @@ import Testing
         if case .queued(let prompt, let paused) = row {
             return PromptLayout.queued(prompt, paused: paused, rowID: row.id, version: version, context: context)
         }
-        return try #require(TranscriptLayoutBuilder.layout(row, version: version, context: context, pieces: TranscriptPieceCache()))
+        return TranscriptLayoutBuilder.layout(row, version: version, context: context, pieces: TranscriptPieceCache())
     }
 
     // MARK: Review regressions
@@ -187,7 +187,7 @@ import Testing
         let probe = await Probe(model)
         await Rows.settleLaidOut(probe, store)
         let coordinator = try Rows.coordinator(probe)
-        #expect(coordinator.counters.cellsMade == 0, "no hosting root, the queued prompt's neither (its actions: #739)")
+        #expect(coordinator.showsNoHostingRoot, "no hosting root, the queued prompt's neither (its actions: #739)")
         #expect(Set(Rows.drawnCells(probe).keys) == Set((rows + [queued]).map(\.id)))
         try Rows.expectHeightsAreLayouts(probe, rows + [queued], store: store)
         // The table's Retry reaches the exit row's button, through the surface's current closure.

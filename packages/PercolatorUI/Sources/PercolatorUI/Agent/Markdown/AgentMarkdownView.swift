@@ -76,16 +76,20 @@ struct PendingMarkdown: View {
     }
 }
 
-/// Stand-in lines for text not parsed yet, as tall as the estimate for it at the width it gets
-/// (`RowHeightEstimator.markdown`), so the row keeps the height the table gave it while it waits.
+/// Stand-in lines for text not parsed yet: a line per source line, up to `maxLines` (a preview tab waiting on a long
+/// file's parse, #629).
 struct MarkdownSkeleton: View {
     let text: String
+    /// One prose line and its spacing at the design size, and a bar's height on it.
+    nonisolated static let lineHeight = 17 + TranscriptType.lineSpacing(bodySize: TranscriptType.designBodySize)
+    nonisolated static let barHeight = 17 * 0.6
+    nonisolated static let maxLines = 12
 
     var body: some View {
         MarkdownSkeletonLayout(text: text) {
             Canvas { context, size in
-                let line = RowHeightEstimator.markdownLineHeight
-                let bar = RowHeightEstimator.proseLineHeight * 0.6
+                let line = Self.lineHeight
+                let bar = Self.barHeight
                 var top = 0.0
                 var index = 0
                 while top + line <= size.height + 0.5 {
@@ -103,29 +107,30 @@ struct MarkdownSkeleton: View {
     }
 }
 
-/// Lays its one child out at the proposed width and the Markdown estimate's height there; reads no text layout.
+/// Lays its one child out at the proposed width and a line per source line (at most `MarkdownSkeleton.maxLines`);
+/// reads no text layout.
 struct MarkdownSkeletonLayout: Layout {
-    let text: String
+    /// Lines shown: counted once, stopping at `maxLines` (a long file is never scanned whole).
+    let lines: Int
 
-    /// The last width asked and its height: layout asks several times per pass, the estimate scans the whole text.
-    struct Cache {
-        var width: Double?
-        var height = 0.0
+    init(text: String) {
+        var lines = 1
+        for character in text.utf8 where character == UInt8(ascii: "\n") {
+            lines += 1
+            if lines >= MarkdownSkeleton.maxLines { break }
+        }
+        self.lines = lines
     }
-
-    func makeCache(subviews: Subviews) -> Cache { Cache() }
 
     func sizeThatFits(width: Double) -> CGSize {
-        CGSize(width: width, height: RowHeightEstimator.markdown(text, width: width))
+        CGSize(width: width, height: Double(lines) * MarkdownSkeleton.lineHeight)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        let width = Double(proposal.width ?? ContentWidth.conversation)
-        if cache.width != width { cache = Cache(width: width, height: Double(sizeThatFits(width: width).height)) }
-        return CGSize(width: width, height: cache.height)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        sizeThatFits(width: Double(proposal.width ?? ContentWidth.conversation))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for subview in subviews { subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 }

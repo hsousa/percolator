@@ -5,19 +5,15 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// The strip is reserved under top-level prompts and replies only (streaming included), measured the way the table
-/// measures a cell, and never for a subagent's nested messages.
+/// The SwiftUI rows' strip (`MessageChrome`, the iOS stack's rows) is reserved under top-level prompts and replies only
+/// (streaming included), never for a subagent's nested messages.
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct MessageChromeLayoutTests {
     private static let width = 700.0
 
-    /// A row as the table measures it: through `TranscriptCellContent`, which enables actions for its row.
+    /// A row as a hosting root with actions on (`SwiftUIRowHeight`).
     private func cellHeight(_ row: TranscriptRow, rowState: TranscriptRowState? = nil) throws -> Double {
-        let content = TranscriptCellContent(
-            item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {},
-            openTask: nil, taskKeys: [:], messageActionContext: MessageActionContext(), report: nil
-        )
-        return try #require(TranscriptCell(rootView: content).fittingHeight(width: Self.width))
+        SwiftUIRowHeight.height(row, width: Self.width, rowState: rowState)
     }
 
     /// The same row content with actions off, measured the same way (cell insets and `fixedSize` included). A prompt
@@ -70,14 +66,6 @@ import Testing
         #expect(abs(try cellHeight(queued) - baseline - MessageActions.stripHeight) < 0.5)
     }
 
-    /// `RowHeightEstimator.queuedCaptionHeight` is what the caption really adds over the same prompt (the estimator only
-    /// guesses before a row is measured, so a close value keeps the first layout of a queued row from jumping).
-    @Test func theEstimatedQueuedCaptionMatchesTheRealOne() {
-        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "hello", queuedAt: .now), paused: false)
-        let measured = baselineHeight(queued) - baselineHeight(prompt)
-        #expect(abs(measured - RowHeightEstimator.queuedCaptionHeight) <= 1, "the caption adds \(measured)")
-    }
-
     @Test func pausingNeverChangesAQueuedRowsHeight() throws {
         let prompt = QueuedPrompt(id: "q", text: "hello", queuedAt: .now)
         #expect(abs(try cellHeight(.queued(prompt, paused: true)) - cellHeight(.queued(prompt, paused: false))) < 0.5)
@@ -91,37 +79,6 @@ import Testing
     @Test func otherRowsNeverGetTheStrip() throws {
         let thinking = TranscriptRow.thinking(id: "th", text: "hmm", isStreaming: false)
         #expect(abs(try cellHeight(thinking) - baselineHeight(thinking)) < 0.5)
-    }
-
-    /// One-liners measure as the estimator guesses them (#660): a first layout of a tool run never jumps.
-    @Test func oneLinersMeasureAsEstimated() throws {
-        let tool = TranscriptRow.tool(ToolRow(id: "b", name: "Bash", input: .object(["command": .string("ls")]),
-                                              result: ToolResult(toolUseID: "b", content: "a\nb", isError: false, truncated: false),
-                                              children: []))
-        let thinking = TranscriptRow.thinking(id: "th", text: "hmm", isStreaming: false)
-        let turn = TranscriptRow.turn(id: "u", TurnResult(isError: false, subtype: "success", text: nil, durationMs: 4200, costUSD: nil),
-                                      limit: nil)
-        for row in [tool, thinking, turn] {
-            let estimate = RowHeightEstimator.height(for: .row(row), width: Self.width)
-            let cell = try cellHeight(row)
-            #expect(abs(cell - estimate) < 0.5, "\(row.id): cell \(cell), estimate \(estimate)")
-        }
-    }
-
-    /// An answered question card (prose question and answer, #660) is estimated close to what it measures, never far over.
-    @Test func anAnsweredCardMeasuresCloseToItsEstimate() throws {
-        let cards: [[QuestionAnswer]] = [
-            [QuestionAnswer(question: "Layout?", answer: "Stacked")],
-            [QuestionAnswer(question: "Layout?", answer: "Stacked", notes: "keep it tight")],
-            [QuestionAnswer(question: String(repeating: "Which layout reads best? ", count: 8), answer: "Stacked"),
-             QuestionAnswer(question: "Color?", answer: "Blue")],
-        ]
-        for answers in cards {
-            let row = TranscriptRow.tool(AnsweredQuestionsTests.row(answers: answers))
-            let estimate = RowHeightEstimator.height(for: .row(row), width: Self.width)
-            let cell = try cellHeight(row)
-            #expect(estimate <= cell + 1 && cell - estimate <= 12, "\(answers.count) answers: cell \(cell), estimate \(estimate)")
-        }
     }
 
     @Test func aSubagentsNestedMessagesGetNoStrip() throws {

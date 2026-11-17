@@ -73,7 +73,7 @@ struct CodeBlockHeader: View {
         }
         .padding(.leading, CodeBlockMetrics.padding)
         .padding(.trailing, Spacing.xs)
-        // At least the estimator's height (macOS caption fits it); larger Dynamic Type only grows the row.
+        // At least the drawn header's height (macOS caption fits it); larger Dynamic Type only grows the row.
         .frame(minHeight: CodeBlockMetrics.headerHeight)
         .onDisappear { flash.reset() }
     }

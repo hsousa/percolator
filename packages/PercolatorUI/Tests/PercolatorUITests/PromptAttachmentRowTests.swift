@@ -116,25 +116,22 @@ import Testing
         #expect(badge.minX >= max(name.maxX, size.maxX) - 0.5)
     }
 
-    // MARK: Rendered height against the estimate
+    // MARK: Rendered height (the SwiftUI row, `SwiftUIRowHeight`)
 
     @MainActor private func measured(_ message: UserMessage) throws -> Double {
-        try #require(TranscriptTableCoordinator().measuredHeight(of: .prompt(message), width: 764))
+        SwiftUIRowHeight.height(.prompt(message), width: 764)
     }
-
-    private func estimated(_ message: UserMessage) -> Double { RowHeightEstimator.height(for: .row(.prompt(message)), width: 764) }
 
     private func message(_ text: String, _ attachments: [PromptAttachment]) -> UserMessage {
         UserMessage(id: "p", text: text, parentToolUseID: nil, attachments: attachments.isEmpty ? nil : attachments)
     }
 
-    /// The row adds its height and the spacing to what the text alone measures, as the estimate says.
-    @MainActor @Test func oneAttachmentAddsWhatTheEstimateSays() throws {
+    /// The row adds its height and the spacing to what the text alone measures.
+    @MainActor @Test func oneAttachmentAddsItsRowAndSpacing() throws {
         let plain = try measured(message("hi", []))
         let with = try measured(message("hi", [Self.entry(1, "a")]))
         let added = PromptBubbleMetrics.attachmentRowHeight + PromptBubbleMetrics.attachmentRowSpacing
-        #expect(abs((with - plain) - added) < 1, "rendered \(with - plain), estimated \(added)")
-        #expect(abs(estimated(message("hi", [Self.entry(1, "a")])) - with) < 1)
+        #expect(abs((with - plain) - added) < 1, "rendered \(with - plain), expected \(added)")
     }
 
     @MainActor @Test func manyOverflowingAttachmentsStayOneRowTall() throws {
@@ -142,7 +139,6 @@ import Testing
         let one = try measured(message("hi", [Self.entry(1, "a")]))
         let lots = try measured(message("hi", many))
         #expect(abs(lots - one) < 1, "40 attachments rendered \(lots), one \(one)")
-        #expect(abs(estimated(message("hi", many)) - lots) < 6)
     }
 
     @MainActor @Test func aClampedLongPromptKeepsItsAttachmentRowBelowTheClamp() throws {
@@ -150,12 +146,7 @@ import Testing
         let plain = try measured(message(long, []))
         let with = try measured(message(long, [Self.entry(1, "a"), Self.entry(2, "b")]))
         let added = PromptBubbleMetrics.attachmentRowHeight + PromptBubbleMetrics.attachmentRowSpacing
-        #expect(abs((with - plain) - added) < 1, "rendered \(with - plain), estimated \(added)")
-        #expect(abs(estimated(message(long, [Self.entry(1, "a")])) - estimated(message(long, [])) - added) < 0.001)
+        #expect(abs((with - plain) - added) < 1, "rendered \(with - plain), expected \(added)")
     }
 
-    @MainActor @Test func anAttachmentOnlyPromptMeasuresAsEstimated() throws {
-        let only = message("", [Self.entry(1, "a")])
-        #expect(abs(estimated(only) - (try measured(only))) < 1)
-    }
 }

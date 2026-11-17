@@ -174,29 +174,4 @@ import Testing
         #expect(texts.first == "t\(MarkdownPrewarm.batchLimit + 9)")
     }
 
-    @Test func theTablePreparesTheFinishedRepliesItInsertedOrChanged() {
-        let old: [TranscriptItem] = [
-            .row(.text(id: "a", text: "kept", isStreaming: false)),
-            .row(.text(id: "b", text: "stream", isStreaming: true)),
-            .bottom,
-        ]
-        let new: [TranscriptItem] = [
-            .row(.text(id: "p", text: "page", isStreaming: false)),
-            .row(.text(id: "a", text: "kept", isStreaming: false)),
-            .row(.text(id: "b", text: "stream done", isStreaming: false)),
-            .row(.text(id: "c", text: "next", isStreaming: true)),
-            .bottom,
-        ]
-        #expect(MarkdownPrewarm.texts(new, TranscriptItemDiff.between(old, new)) == ["stream done", "page"])
-    }
-
-    @Test func itemsPickTheChangedRowsOnly() {
-        let items: [TranscriptItem] = [
-            .loadEarlier,
-            .row(.text(id: "a", text: "old", isStreaming: false)),
-            .row(.text(id: "b", text: "new", isStreaming: false)),
-            .bottom,
-        ]
-        #expect(MarkdownPrewarm.rows(items, at: IndexSet([0, 2, 3])).map(\.id) == ["b"])
-    }
 }

@@ -9,14 +9,14 @@ final class TranscriptTableView: NSTableView {
     /// focus from the Composer.
     override var acceptsFirstResponder: Bool { false }
 
-    /// Lets what lives inside a row (selectable text, buttons, a drawn cell and its toggles, Retry, tiles) take a click;
-    /// never the table or a row view itself. Refused, the table keeps the mouse-down and the view never sees it.
+    /// Lets what lives inside a row (a drawn cell and its toggles, Retry, tiles, Load earlier) take a click; never the
+    /// table or a row view itself. Refused, the table keeps the mouse-down and the view never sees it.
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
         guard let view = responder as? NSView else { return false }
         if view is TranscriptDrawnCell { return true }
         var ancestor = view.superview
         while let current = ancestor, current !== self {
-            if current is TranscriptCell || current is TranscriptDrawnCell { return true }
+            if current is TranscriptDrawnCell || current is TranscriptLoadEarlierCell { return true }
             ancestor = current.superview
         }
         return false
@@ -57,9 +57,8 @@ final class TranscriptTableView: NSTableView {
     }
 }
 
-/// What a row far from the viewport gets when something asks for its view anyway (an accessibility client walking
-/// every row has the table make each one): an empty view, no hosted SwiftUI, never measured. It becomes the hosted
-/// cell once the row comes near the viewport (`TranscriptTableCoordinator.upgradePlaceholdersNearViewport`).
+/// A row whose first layout hasn't landed yet: an empty view at `TranscriptColumn.placeholderHeight`, replaced by its
+/// drawn cell when the layout lands.
 final class TranscriptPlaceholderCell: NSView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("transcript-placeholder")
 

@@ -286,6 +286,26 @@ import UniformTypeIdentifiers
     }
 
     /// A nested thought becomes a fold of its own (key = its id) with its chevron; its label is a toggle element.
+    /// A nested row whose toggle can't become a fold (a clamped queued prompt keeps its bubble) is placed in its settled
+    /// collapsed state: no state-only pieces, no toggle without a fold, its collapsed height.
+    @Test func aNestedRowThatCantFoldIsPlacedCollapsed() throws {
+        let long = (0 ..< 40).map { "line \($0)" }.joined(separator: "\n")
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: long, queuedAt: Date(timeIntervalSince1970: 0)), paused: false)
+        var nested = Self.context
+        nested.width -= Double(Spacing.xl)
+        nested.nested = true
+        let standalone = TranscriptLayoutBuilder.layout(queued, version: 1, context: nested, pieces: TranscriptPieceCache())
+        let collapsed = try #require(standalone.collapsedHeight)
+        try #require(standalone.foldable() == nil)
+        let row = try #require(Self.layout(Self.subagent([queued])))
+        #expect(!row.pieces.contains { $0.collapsedOnly || $0.expandedOnly })
+        let foldKeys = Set(row.folds.map(\.key))
+        #expect(row.regions.allSatisfy { $0.kind != .toggle || foldKeys.contains($0.key ?? "") })
+        let open = row.height(["s#subagent": true]), shut = row.height(["s#subagent": false])
+        #expect(open - shut > collapsed - 2 * TranscriptRowInsets.vertical(for: .row(queued)) - 0.5)
+        #expect(open - shut < standalone.height - 2 * TranscriptRowInsets.vertical(for: .row(queued)))
+    }
+
     @Test func aNestedThoughtFoldsUnderItsLabel() throws {
         let thought = TranscriptRow.thinking(id: "t", text: "Hmm.\nYes.", isStreaming: false)
         let row = try #require(Self.layout(Self.subagent([thought])))
@@ -293,19 +313,9 @@ import UniformTypeIdentifiers
         #expect(!fold.expandsByDefault && fold.chevron != nil)
         #expect(!row.pieces.contains { $0.expandedOnly || $0.layout.decorations.contains { if case .chevron = $0 { true } else { false } } })
         #expect(row.regions.contains { $0.kind == .toggle && $0.key == "t" && $0.text == "Thought" })
-        let standalone = try #require(TranscriptLayoutBuilder.layout(thought, version: 1, context: Self.context,
-                                                                     pieces: TranscriptPieceCache()))
+        let standalone = TranscriptLayoutBuilder.layout(thought, version: 1, context: Self.context,
+                                                                     pieces: TranscriptPieceCache())
         #expect(fold.height == standalone.height - (standalone.collapsedHeight ?? 0))
-    }
-
-    /// A nested row that isn't drawn yet (unrecognized output until #742) keeps the whole block hosted; so does an
-    /// answered question.
-    @Test func undrawnNestedRowsKeepTheBlockHosted() {
-        let notice = TranscriptRow.notice(id: "n", .string("unrecognized"))
-        #expect(Self.layout(Self.subagent([notice])) == nil)
-        let question = Self.tool("AskUserQuestion", input: .object(["questions": .array([])]),
-                                 result: Self.result("User has answered your questions: \"Q?\"=\"A\"."))
-        if AnsweredQuestions.entries(for: question) != nil { #expect(Self.layout(question) == nil) }
     }
 
     /// A running subagent shows its spinner; a failed one its warning.

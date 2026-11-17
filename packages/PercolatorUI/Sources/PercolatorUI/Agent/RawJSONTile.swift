@@ -12,23 +12,14 @@ extension JSONValue {
     }
 }
 
-/// What `RawJSONTile` draws, shared with `RowHeightEstimator` (an Unrecognized output row, #587).
+/// What `RawJSONTile` draws, shared with the drawn tile (`CardRowLayout.notice`, an Unrecognized output row, #587).
 enum RawJSONTileMetrics {
     /// Inset around the tile's content, each side.
     static let padding = Spacing.m
     /// Gap between the caption and the JSON.
     static let spacing = Spacing.xs
-    /// One line of `.caption` (the caption) and of `.caption.monospaced()` (the JSON) on macOS.
-    static let captionHeight = 13.0
-    static let lineHeight = 13.0
     /// The JSON scrolls past this height.
     static let maxBodyHeight = 160.0
-
-    /// The tile's height for `lines` lines of JSON (long lines wrap: the tile only renders taller).
-    static func height(lines: Int, captioned: Bool) -> Double {
-        let body = min(Double(max(lines, 1)) * lineHeight, maxBodyHeight)
-        return 2 * padding + (captioned ? captionHeight + spacing : 0) + body
-    }
 }
 
 /// A compact solid tile with the raw JSON of something this build doesn't render.

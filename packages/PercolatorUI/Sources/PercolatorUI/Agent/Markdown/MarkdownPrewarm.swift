@@ -1,8 +1,8 @@
 import Foundation
 
 /// Finished agent text parsed into `MarkdownBlockCache` and its code blocks highlighted into `CodeHighlightCache` off
-/// the main thread when rows arrive or a page of history loads (#556), so a row scrolling into view finds its blocks. A
-/// row shown before its pass finishes waits for its own off-main parse (`MarkdownParses`, #629).
+/// the main thread when the iOS stack's rows arrive or a page of history loads (#556), so a row scrolling into view
+/// finds its blocks.
 enum MarkdownPrewarm {
     /// Most texts one batch prepares: well under the caches' count limits, so the oldest of a big batch never evict
     /// the newest (shown first).
@@ -23,27 +23,13 @@ enum MarkdownPrewarm {
         }
     }
 
-    /// What `TranscriptTable.apply` prepares for `diff`: the finished replies it inserted or changed.
-    static func texts(_ items: [TranscriptItem], _ diff: TranscriptItemDiff, limit: Int = batchLimit) -> [String] {
-        texts(rows(items, at: diff.inserted.union(diff.reloaded)), limit: limit)
-    }
-
     /// How many finished replies `rows` holds (no copies).
     static func finishedCount(_ rows: some Collection<TranscriptRow>) -> Int {
         rows.count { if case .text(_, _, false, _, _) = $0 { true } else { false } }
     }
 
-    /// The transcript rows at `indexes` of `items`.
-    static func rows(_ items: [TranscriptItem], at indexes: IndexSet) -> [TranscriptRow] {
-        indexes.compactMap { index in
-            guard items.indices.contains(index), case .row(let row) = items[index] else { return nil }
-            return row
-        }
-    }
-
     /// Parses and highlights `texts` in order on a detached low-priority task (`MarkdownParses.prewarm`), then lands
-    /// (a view waiting on one of them looks again). Fire and forget (never cancelled): it only fills caches. Rows near
-    /// the viewport don't wait for it: the table asks `MarkdownParses` for those at `.userInitiated` (#629).
+    /// (a view waiting on one of them looks again). Fire and forget (never cancelled): it only fills caches.
     @MainActor static func schedule(_ texts: [String], linkingFiles: Bool, parses: MarkdownParses = .shared) {
         parses.prewarm(texts, linkingFiles: linkingFiles)
     }

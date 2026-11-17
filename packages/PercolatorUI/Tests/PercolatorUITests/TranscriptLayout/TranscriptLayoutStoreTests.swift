@@ -389,17 +389,17 @@ import Testing
         withExtendedLifetime((older, third)) {}
     }
 
-    @Test func aRowNotCustomDrawnIsCachedAsNoLayout() async {
+    /// #742: every row kind lays out (unrecognized output included), once per version.
+    @Test func everyRowKindLaysOutOnce() async {
         let store = TranscriptLayoutStore()
-        let hosted = TranscriptRow.notice(id: "p", .string("unrecognized"))
+        let notice = TranscriptRow.notice(id: "p", .string("unrecognized"))
         var landed: [String] = []
-        store.request([hosted], in: Self.context) { landed.append($0) }
-        #expect(!store.isResolved(hosted, in: Self.context))
+        store.request([notice], in: Self.context) { landed.append($0) }
+        #expect(store.layout(for: notice, in: Self.context) == nil, "not laid out before it lands")
         #expect(await waitUntil { store.isIdle })
-        #expect(landed == ["p"], "the host learns the row stays a SwiftUI cell")
-        #expect(store.layout(for: hosted, in: Self.context) == nil)
-        #expect(store.isResolved(hosted, in: Self.context))
-        store.request([hosted], in: Self.context) { _ in }
+        #expect(landed == ["p"])
+        #expect(store.layout(for: notice, in: Self.context) != nil)
+        store.request([notice], in: Self.context) { _ in }
         #expect(store.rowBuilds == 1)
     }
 

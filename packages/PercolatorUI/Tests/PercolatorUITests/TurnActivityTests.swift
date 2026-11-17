@@ -200,12 +200,15 @@ import Testing
     // MARK: Row
 
     @Test func theRowHasOneHeightWhateverItSays() {
-        let short = TranscriptItem.row(.activity(TurnActivity(status: .working, startedAt: nil)))
-        let long = TranscriptItem.row(.activity(TurnActivity(status: .tool(String(repeating: "x", count: 500)), startedAt: Self.started)))
-        let height = RowHeightEstimator.height(for: short, width: 300)
-        #expect(height == RowHeightEstimator.rowInsets + TurnActivityMetrics.contentHeight)
-        #expect(RowHeightEstimator.height(for: long, width: 300) == height)
-        #expect(RowHeightEstimator.height(for: long, width: 2000) == height)
+        let short = TranscriptRow.activity(TurnActivity(status: .working, startedAt: nil))
+        let long = TranscriptRow.activity(TurnActivity(status: .tool(String(repeating: "x", count: 500)), startedAt: Self.started))
+        func height(_ row: TranscriptRow, width: Double) -> Double {
+            TranscriptLayoutBuilder.layout(row, version: 1, context: TranscriptLayoutContext(width: width, bodySize: 14, linkingFiles: false),
+                                           pieces: TranscriptPieceCache()).height
+        }
+        let shortHeight = height(short, width: 300)
+        #expect(height(long, width: 300) == shortHeight)
+        #expect(height(long, width: 2000) == shortHeight)
     }
 
     @Test func theRowsVersionChangesWithItsStatusAndStartOnly() {

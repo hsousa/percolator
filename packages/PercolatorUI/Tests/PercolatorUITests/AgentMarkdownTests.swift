@@ -641,51 +641,6 @@ import Testing
     }
 }
 
-/// Prose of several lines or blocks, and fenced code, is estimated no taller than it renders: rows measured smaller than estimated near
-/// the bottom pull a Jump to latest back up (`TranscriptTableBehaviourTests.newOutputDuringJumpToLatestDoesNotJitter`).
-/// Not pinned here: a single line (3 pt over: `markdownLineHeight` includes line spacing).
-@Suite(.timeLimit(.minutes(1))) @MainActor struct AgentMarkdownHeightTests {
-    private func rendered(_ text: String, width: Double) -> Double {
-        let host = NSHostingView(rootView: MarkdownBlock(text: text, isStreaming: false).frame(width: width))
-        host.layoutSubtreeIfNeeded()
-        return host.fittingSize.height
-    }
-
-    private static let samples = [
-        "# H\n\npara",
-        "- a\n- b\n  - c\n\n1. x\n2. y",
-        "> quoted\n> more\n\nafter",
-        "Intro:\n- a\n- b\n# Title\nText",
-        "Wrapped source\nlines of one\nparagraph.\n\n- loose\n\n- list\n\n  later paragraph\n\nAfter.",
-        "> a quote\n>\n> - quoted item\n\n- item\n\n  > quote in an item\n\n10. ten\n11. eleven",
-        // Indented items wrap at a narrower width than the estimate assumes: they only grow taller.
-        "- " + String(repeating: "Wrapped Item, Mixed WORDS 42; ", count: 14) + "\n  - " + String(repeating: "Nested Item OK ", count: 20)
-            + "\n\nAfter.",
-        // Fenced code (#558): lines at the code block's font, long lines scroll sideways instead of wrapping.
-        "```swift\n" + (1...40).map { "let value\($0) = compute(\($0))" }.joined(separator: "\n") + "\n```",
-        "Before:\n\n```\none\ntwo\n```\n\nBetween.\n\n~~~\n" + String(repeating: "wide ", count: 60) + "\n~~~\n\nAfter.",
-        "- item\n\n  ```\n  nested\n  ```",
-        "Intro.\n\n---\n\nAfter the rule.\n\n***\n\n# Heading",
-    ]
-
-    @Test func theEstimateIsNoTallerThanTheRenderedText() {
-        let texts = Self.samples + [
-            TranscriptRenderTests.paragraph(7),
-            TranscriptScrollBenchmark.contextMessage(tables: true),
-            TranscriptScrollBenchmark.contextMessage(tables: false),
-        ]
-        for text in texts {
-            check(text)
-        }
-    }
-
-    private func check(_ text: String) {
-        let estimate = RowHeightEstimator.markdown(text, width: 700)
-        let height = rendered(text, width: 700)
-        #expect(estimate <= height, "estimate \(estimate) > rendered \(height) for \(text.prefix(30).debugDescription)")
-    }
-}
-
 /// Wrapped list items and quote lines start under their text, not at the left edge (#555).
 @Suite(.timeLimit(.minutes(1))) @MainActor struct ProseRowsTests {
     nonisolated private static let words = String(repeating: "wrapping words ", count: 12)

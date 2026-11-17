@@ -31,7 +31,7 @@ public struct TurnActivity: Equatable, Hashable, Sendable {
     }
 }
 
-/// The row's one fixed height, so its words changing never moves the transcript end (`RowHeightEstimator`).
+/// The row's one fixed height, so its words changing never moves the transcript end.
 enum TurnActivityMetrics {
     static let contentHeight = 16.0
     static let markSize = 12.0

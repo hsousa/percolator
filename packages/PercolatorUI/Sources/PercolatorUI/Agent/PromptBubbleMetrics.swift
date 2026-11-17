@@ -1,5 +1,5 @@
-/// The prompt bubble's geometry, shared by `PromptBlock` (the view) and `RowHeightEstimator` (its height guess), so the
-/// two agree. Points.
+/// The prompt bubble's geometry, shared by `PromptBlock` (the view) and `PromptLayout` (the drawn bubble), so the two
+/// agree. Points.
 enum PromptBubbleMetrics {
     /// The bubble's widest, as a fraction of the row's content width; it hugs shorter text.
     static let widthFraction = 0.85

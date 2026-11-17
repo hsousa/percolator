@@ -35,9 +35,10 @@ enum ToolLayout {
     static let tileRadius = 5.0
 
     static func make(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
-                     markdown: MarkdownBlockCache) -> RowLayout? {
-        // An answered question is a card (`AnsweredQuestionsBlock`): hosted.
-        if AnsweredQuestions.entries(for: tool) != nil { return nil }
+                     markdown: MarkdownBlockCache) -> RowLayout {
+        if let entries = AnsweredQuestions.entries(for: tool) {
+            return CardRowLayout.answered(tool, entries: entries, version: version, context: context)
+        }
         if ToolSummary.isSubagent(tool.name) {
             return subagent(tool, version: version, context: context, pieces: pieces, markdown: markdown)
         }
@@ -69,9 +70,9 @@ enum ToolLayout {
     // MARK: Subagent
 
     /// `◇ Subagent name · 3 tools · done` over its rows (`SubagentBlock`): Open in Tasks, then each nested row without
-    /// its insets, `Spacing.m` apart, `Spacing.xl` in behind a 1 pt bar. nil when a nested row isn't drawn yet.
+    /// its insets, `Spacing.m` apart, `Spacing.xl` in behind a 1 pt bar.
     private static func subagent(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
-                                 markdown: MarkdownBlockCache) -> RowLayout? {
+                                 markdown: MarkdownBlockCache) -> RowLayout {
         let inset = TranscriptRowInsets.compact
         let key = tool.id + TranscriptRowState.subagentSuffix
         let indent = Double(Spacing.xl)
@@ -79,13 +80,10 @@ enum ToolLayout {
         nested.width = max(context.width - indent, 1)
         nested.nested = true
         nested.actionStrip = 0
-        // Every nested row drawable, or the block stays hosted: checked before anything is placed.
-        var children: [(TranscriptRow, RowLayout)] = []
-        for child in tool.children {
-            guard let layout = TranscriptLayoutBuilder.layout(child, version: version, context: nested, pieces: pieces,
-                                                               markdown: markdown),
-                  let foldable = layout.foldable() else { return nil }
-            children.append((child, foldable))
+        // A nested row's own toggle becomes a fold; one that can't (a clamped queued prompt) is placed collapsed.
+        let children = tool.children.map { child in
+            let layout = TranscriptLayoutBuilder.layout(child, version: version, context: nested, pieces: pieces, markdown: markdown)
+            return (child, layout.foldable() ?? layout.settledCollapsed())
         }
         let header = Header.subagent(tool, context: context)
         var build = Build(top: inset)
@@ -422,35 +420,9 @@ enum ToolLayout {
             build.y = first ? top - Double(Spacing.s) : y
         }
 
-        /// `text` at (`x`, `top`); taller than `cap`: a fold cuts it at `cap` (faded) with Show more / Show less under
-        /// it. Returns the bottom (all open).
         private func clamp(_ text: TextLayout, x: Double, top: Double, cap: Double, into build: inout Build) -> Double {
-            build.add(PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height),
-                      at: CGPoint(x: x, y: top))
-            build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: x, y: top, width: context.width - 2 * x,
-                                                                       height: text.height), text: text.string.string))
-            guard text.height > cap + 0.5 else { return top + text.height }
-            let key = tool.id + ToolLayout.outputSuffix
-            let labelFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
-            let label = { (string: String) in
-                TextLayout(TranscriptText.plain(string, font: labelFont, role: .secondary), x: 0,
-                           width: .greatestFiniteMagnitude, lineSpacing: 0)
-            }
-            let more = label(String(localized: "Show more", bundle: .module))
-            let less = label(String(localized: "Show less", bundle: .module))
-            let labelY = top + text.height + Double(Spacing.s)
-            for (layout, expanded) in [(more, false), (less, true)] {
-                build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: .body)], quoteBar: nil,
-                                      height: layout.height),
-                          at: CGPoint(x: x, y: labelY), shownWhen: FoldCondition(key: key, expanded: expanded))
-            }
-            let toggle = CGRect(x: x, y: labelY, width: max(more.lines.first?.width ?? 0, less.lines.first?.width ?? 0),
-                                height: max(more.height, less.height))
-            build.folds.append(Fold(key: key, expandsByDefault: false, start: top + cap, end: top + text.height,
-                                    toggle: toggle))
-            build.regions.append(AccessibleRegion(id: "tool-output-\(tool.id)", rect: toggle, text: less.string.string,
-                                                  kind: .toggle, collapsedText: more.string.string, key: key))
-            return toggle.maxY
+            ToolLayout.clamp(text, x: x, top: top, cap: cap, key: tool.id + ToolLayout.outputSuffix,
+                             toggleID: "tool-output-\(tool.id)", context: context, into: &build)
         }
 
         /// The result's decodable pictures, each fitted in the row's width and `maxContentHeight` (as `ToolBody`'s
@@ -467,6 +439,37 @@ enum ToolLayout {
             }
             return slots
         }
+    }
+
+    /// `text` at (`x`, `top`); taller than `cap`: a fold cuts it at `cap` (faded) with Show more / Show less under
+    /// it. Returns the bottom (all open).
+    static func clamp(_ text: TextLayout, x: Double, top: Double, cap: Double, key: String, toggleID: String,
+                      context: TranscriptLayoutContext, into build: inout Build) -> Double {
+        build.add(PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height),
+                  at: CGPoint(x: x, y: top))
+        build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: x, y: top, width: context.width - 2 * x,
+                                                                   height: text.height), text: text.string.string))
+        guard text.height > cap + 0.5 else { return top + text.height }
+        let labelFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+        let label = { (string: String) in
+            TextLayout(TranscriptText.plain(string, font: labelFont, role: .secondary), x: 0,
+                       width: .greatestFiniteMagnitude, lineSpacing: 0)
+        }
+        let more = label(String(localized: "Show more", bundle: .module))
+        let less = label(String(localized: "Show less", bundle: .module))
+        let labelY = top + text.height + Double(Spacing.s)
+        for (layout, expanded) in [(more, false), (less, true)] {
+            build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: .body)], quoteBar: nil,
+                                  height: layout.height),
+                      at: CGPoint(x: x, y: labelY), shownWhen: FoldCondition(key: key, expanded: expanded))
+        }
+        let toggle = CGRect(x: x, y: labelY, width: max(more.lines.first?.width ?? 0, less.lines.first?.width ?? 0),
+                            height: max(more.height, less.height))
+        build.folds.append(Fold(key: key, expandsByDefault: false, start: top + cap, end: top + text.height,
+                                toggle: toggle))
+        build.regions.append(AccessibleRegion(id: toggleID, rect: toggle, text: less.string.string,
+                                              kind: .toggle, collapsedText: more.string.string, key: key))
+        return toggle.maxY
     }
 
     /// An image's pixel size from its header (no decode); nil: unreadable.
@@ -581,6 +584,26 @@ extension RowLayout {
                             })
         row.folds = [Fold(key: expansionID, expandsByDefault: false, start: end - (height - collapsedHeight), end: end,
                           toggle: toggle, chevron: chevron)]
+        row.backdrops = backdrops
+        row.streams = streams
+        return row
+    }
+
+    /// This row fixed in its collapsed state, without its toggle (a nested row `foldable()` can't turn into a fold):
+    /// collapsed-only pieces shown, expanded-only ones dropped, the collapsed height, regions where they sit collapsed.
+    func settledCollapsed() -> RowLayout {
+        let shown = pieces.filter { !$0.expandedOnly }.map { placed -> PlacedPiece in
+            var placed = placed
+            placed.collapsedOnly = false
+            return placed
+        }
+        let kept = regions.filter { !$0.expandedOnly && !($0.kind == .toggle && $0.key == nil) }.map { region in
+            AccessibleRegion(id: region.id, rect: region.rect(expanded: false), text: region.text(expanded: false),
+                             kind: region.kind, key: region.key)
+        }
+        var row = RowLayout(id: id, version: version, context: context, pieces: shown, height: collapsedHeight ?? height,
+                            pieceKeys: pieceKeys, regions: kept)
+        row.folds = folds
         row.backdrops = backdrops
         row.streams = streams
         return row

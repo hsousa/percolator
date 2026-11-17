@@ -4,9 +4,9 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-/// The table over row layouts (ADR 0014, #733): rows the layout core lays out are drawn by thin cells at their layout's
-/// height (no hosting root, no measuring), rows it leaves keep their hosted SwiftUI cell, and rows not laid out yet hold
-/// a placeholder height that is swapped for the layout's without moving the pinned bottom or the reading position.
+/// The table over row layouts (ADR 0014, #733, #742): every row is drawn by a thin cell at its layout's height (no
+/// hosting root, no measuring), and a row not laid out yet holds `TranscriptColumn.placeholderHeight` (or the layout it
+/// last drew) until its layout lands, without moving the pinned bottom or the reading position.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptDrawnRowsTests {
     typealias Probe = TranscriptRenderTests.Probe
@@ -42,7 +42,7 @@ import Testing
         return cells
     }
 
-    /// Every laid-out row's table height equals its layout's (none an estimate).
+    /// Every laid-out row's table height equals its layout's in its expansion (none an estimate).
     static func expectHeightsAreLayouts(_ probe: Probe, _ rows: [TranscriptRow], store: TranscriptLayoutStore,
                                         sourceLocation: SourceLocation = #_sourceLocation) throws {
         let coordinator = try coordinator(probe)
@@ -51,7 +51,8 @@ import Testing
         for row in rows {
             let layout = try #require(store.layout(for: row, in: context), "\(row.id) not laid out", sourceLocation: sourceLocation)
             let tableRow = try #require(coordinator.tableRow(forID: row.id))
-            #expect(abs(Double(table.rect(ofRow: tableRow).height) - layout.height) < 0.5, "\(row.id)", sourceLocation: sourceLocation)
+            let height = layout.height(coordinator.expansion(of: layout))
+            #expect(abs(Double(table.rect(ofRow: tableRow).height) - height) < 0.5, "\(row.id)", sourceLocation: sourceLocation)
         }
     }
 
@@ -63,10 +64,9 @@ import Testing
         let probe = await Probe(Self.model(rows, stores: stores))
         let store = stores.store(for: Self.agent)
         await Self.settleLaidOut(probe, store)
-        let counters = try Self.coordinator(probe).counters
-        #expect(counters.cellsMade == 0, "\(counters.cellsMade) hosting cells")
-        #expect(counters.measurements == 0)
-        #expect(counters.drawnCellsMade > 0)
+        let coordinator = try Self.coordinator(probe)
+        #expect(coordinator.showsNoHostingRoot)
+        #expect(coordinator.counters.drawnCellsMade > 0)
         #expect(!Self.drawnCells(probe).isEmpty)
         try Self.expectHeightsAreLayouts(probe, rows, store: store)
         await probe.expectPinnedAndDrawn()
@@ -83,7 +83,7 @@ import Testing
         #expect(longCells <= 40, "long \(longCells), short \(shortCells)")
     }
 
-    @Test func aSwitchBackToAWarmAgentLaysNothingOutAndEstimatesNothing() async throws {
+    @Test func aSwitchBackToAWarmAgentLaysNothingOut() async throws {
         let stores = TranscriptLayoutStores()
         let rows = Self.proseRows(60)
         let model = Self.model(rows, stores: stores)
@@ -94,10 +94,10 @@ import Testing
         }
         let builds = store.rowBuilds
         let second = await Probe(Self.model(rows, stores: stores))
-        let counters = try Self.coordinator(second).counters
+        let coordinator = try Self.coordinator(second)
         #expect(store.rowBuilds == builds)
-        #expect(counters.estimates == 0, "\(counters.estimates) estimates")
-        #expect(counters.cellsMade == 0)
+        #expect(coordinator.counters.placeholders == 0, "every row drawn in the first frame")
+        #expect(coordinator.showsNoHostingRoot)
         try Self.expectHeightsAreLayouts(second, rows, store: store)
         await second.expectPinnedAndDrawn()
     }
@@ -111,7 +111,15 @@ import Testing
         let rows = Self.proseRows(50)
         let probe = await Probe(Self.model(rows, stores: stores))
         #expect(Self.drawnCells(probe).isEmpty, "nothing laid out yet")
-        #expect(try Self.coordinator(probe).counters.cellsMade == 0, "no hosting root while waiting")
+        let coordinator = try Self.coordinator(probe)
+        #expect(coordinator.showsNoHostingRoot, "no hosting root while waiting")
+        // Each waiting row holds the placeholder height (no estimate from its content).
+        let table = try #require(probe.table)
+        for row in rows {
+            let tableRow = try #require(coordinator.tableRow(forID: row.id))
+            #expect(abs(Double(table.rect(ofRow: tableRow).height) - TranscriptColumn.placeholderHeight) < 0.5, "\(row.id)")
+        }
+        #expect(coordinator.scroller.pin.isPinned)
         store.holdsBuilds = false
         await Self.settleLaidOut(probe, store)
         try Self.expectHeightsAreLayouts(probe, rows, store: store)
@@ -218,29 +226,57 @@ import Testing
 
     // MARK: Kinds
 
-    @Test func aRowTheLayoutCoreLeavesKeepsItsHostedCell() async throws {
+    /// #742: every row kind is drawn: unrecognized output, an answered question, a subagent holding them; none keeps a
+    /// hosting root.
+    @Test func everyRowKindIsDrawn() async throws {
         let stores = TranscriptLayoutStores()
         let store = stores.store(for: Self.agent)
-        // Unrecognized output scrolls its JSON: hosted until #742.
-        let tool = TranscriptRow.notice(id: "tool", .object(["type": .string("mystery")]))
-        let prose = Self.proseRows(3)
-        let probe = await Probe(Self.model([prose[0], tool] + prose.dropFirst(), stores: stores))
+        let notice = TranscriptRow.notice(id: "notice", .object(["type": .string("mystery")]))
+        let answered = TranscriptRow.tool(AnsweredQuestionsTests.row(answers: [QuestionAnswer(question: "Layout?", answer: "Stacked")]))
+        let subagent = TranscriptRow.tool(ToolRow(id: "sub", name: "Task", input: .object(["description": .string("Look")]),
+                                                  result: nil, children: [.notice(id: "inner", .string("x"))]))
+        let prose = Self.proseRows(2)
+        let rows = [prose[0], notice, answered, subagent, prose[1]]
+        let probe = await Probe(Self.model(rows, stores: stores))
+        await Self.settleLaidOut(probe, store)
+        let coordinator = try Self.coordinator(probe)
+        #expect(Set(Self.drawnCells(probe).keys) == Set(rows.map(\.id)))
+        #expect(coordinator.showsNoHostingRoot)
+        try Self.expectHeightsAreLayouts(probe, rows, store: store)
+    }
+
+    /// Load earlier is a native button row (`load-earlier`), not a hosting root; a press loads the older page.
+    @Test func loadEarlierIsANativeButton() async throws {
+        let stores = TranscriptLayoutStores()
+        let store = stores.store(for: Self.agent)
+        let model = Model(Self.proseRows(3), hasMore: true)
+        model.layouts = TranscriptLayoutSource(stores: stores, agent: Self.agent)
+        let loads = Counter()
+        model.loadOlder = {
+            loads.count += 1
+            return false
+        }
+        let probe = await Probe(model)
         await Self.settleLaidOut(probe, store)
         let coordinator = try Self.coordinator(probe)
         let table = try #require(probe.table)
-        let toolRow = try #require(coordinator.tableRow(forID: "tool"))
-        #expect(table.view(atColumn: 0, row: toolRow, makeIfNecessary: false) is TranscriptCell)
-        #expect(coordinator.counters.cellsMade == 1)
-        #expect(Set(Self.drawnCells(probe).keys) == Set(prose.map(\.id)))
-        try Self.expectHeightsAreLayouts(probe, prose, store: store)
+        let cell = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? TranscriptLoadEarlierCell)
+        #expect(cell.button.accessibilityIdentifier() == "load-earlier")
+        #expect(cell.button.isEnabled)
+        #expect(abs(Double(table.rect(ofRow: 1).height) - TranscriptLoadEarlierCell.height) < 0.5)
+        #expect(coordinator.showsNoHostingRoot)
+        cell.button.performClick(nil)
+        #expect(await waitUntil { loads.count == 1 })
     }
+
+    @MainActor final class Counter { var count = 0 }
 
     /// A drawn quote: its bar (piece-relative in the layout) lands in the cell's content column, joined across the
     /// quote's lines; the cell's accessibility value is the row's text.
     @Test func aDrawnQuoteDrawsItsBarInTheColumn() throws {
         let row = TranscriptRow.text(id: "quote", text: "> first quoted paragraph\n>\n> second quoted paragraph", isStreaming: false)
         let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
-        let layout = try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+        let layout = TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
         let bars = layout.pieces.compactMap { piece in piece.layout.quoteBar.map { ($0, piece) } }
         try #require(!bars.isEmpty, "no quote bar in the layout")
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
@@ -261,7 +297,7 @@ import Testing
     @Test func aDrawnStrikethroughDrawsItsStrike() throws {
         let row = TranscriptRow.text(id: "strike", text: "~~a          b~~", isStreaming: false)
         let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
-        let layout = try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+        let layout = TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
         let piece = try #require(layout.pieces.first)
         let text = try #require(piece.layout.texts.first)
         let strike = try #require(text.layout.strikes.first)
@@ -396,33 +432,12 @@ import Testing
         await probe.expectPinnedAndDrawn()
     }
 
-    // MARK: Hosted cells
-
-    /// A row prepared (measured ahead in a hosting cell) that turns out drawn lets that cell go.
-    @Test func aPreparedHostingCellGoesWhenItsRowTurnsDrawn() async throws {
-        let stores = TranscriptLayoutStores()
-        let store = stores.store(for: Self.agent)
-        // Unrecognized output stays hosted (#742); then the same row turns prose (drawn).
-        let hosted = TranscriptRow.notice(id: "code", .object(["type": .string("mystery")]))
-        let tall = TranscriptRow.text(id: "tall", text: (0 ..< 40).map { "Paragraph \($0) of a long reply." }.joined(separator: "\n\n"),
-                                      isStreaming: false)
-        let head = Self.proseRows(20)
-        let probe = await Probe(Self.model(head + [hosted, tall], stores: stores))
-        await Self.settleLaidOut(probe, store)
-        let coordinator = try Self.coordinator(probe)
-        coordinator.measureNearViewport(reach: TranscriptTableCoordinator.idleReach)
-        try #require(coordinator.prepared["code"] != nil, "the code row was not prepared")
-        probe.model.rows = head + [.text(id: "code", text: "Now plain prose.", isStreaming: false), tall]
-        await Self.settleLaidOut(probe, store)
-        #expect(coordinator.prepared["code"] == nil)
-    }
-
     @Test func withoutASourceTheTableKeepsAStoreOfItsOwn() async throws {
         let rows = Self.proseRows(10)
         let probe = await Probe(Model(rows, hasMore: false))
         let coordinator = try Self.coordinator(probe)
         await Self.settleLaidOut(probe, coordinator.layoutStore)
-        #expect(coordinator.counters.cellsMade == 0)
+        #expect(coordinator.showsNoHostingRoot)
         try Self.expectHeightsAreLayouts(probe, rows, store: coordinator.layoutStore)
     }
 }

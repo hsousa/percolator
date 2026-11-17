@@ -5,7 +5,7 @@ import SwiftUI
 /// `PromptBubbleMetrics.widthFraction` of the row wide and hugging shorter text. A prompt taller than the clamp shows
 /// its top under a fade with a Show more toggle; expanded, all of it with Show less. Whether it overflows is decided at
 /// layout time (`ViewThatFits`), so a reused cell lays out right on its first pass. Geometry: `PromptBubbleMetrics`,
-/// which `RowHeightEstimator` shares.
+/// which the drawn bubble (`PromptLayout`) shares.
 public struct PromptBlock: View {
     let message: UserMessage
     /// Used where no `TranscriptRowState` is in the environment.

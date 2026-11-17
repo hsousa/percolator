@@ -63,18 +63,12 @@ import Testing
         #expect(text.layout.lines.allSatisfy { $0.width <= TranscriptType.proseWidth(bodySize: 14) + 0.5 })
     }
 
-    @Test func rowsNotCustomDrawnYetAreNil() {
-        let pieces = TranscriptPieceCache()
-        let notice = TranscriptRow.notice(id: "n", .string("unrecognized"))
-        #expect(TranscriptLayoutBuilder.layout(notice, version: 1, context: Self.context, pieces: pieces) == nil)
-    }
-
     /// #739: a queued prompt is drawn (its Edit, Cancel and Send now are the table overlay's strip).
     @Test func aQueuedPromptLaysOutAsAQueuedBubble() throws {
         let prompt = QueuedPrompt(id: "q", text: "later", queuedAt: Date(timeIntervalSince1970: 0))
         let queued = TranscriptRow.queued(prompt, paused: false)
-        let layout = try #require(TranscriptLayoutBuilder.layout(queued, version: 1, context: Self.context,
-                                                                 pieces: TranscriptPieceCache()))
+        let layout = TranscriptLayoutBuilder.layout(queued, version: 1, context: Self.context,
+                                                                 pieces: TranscriptPieceCache())
         let direct = PromptLayout.queued(prompt, paused: false, rowID: queued.id, version: 1, context: Self.context)
         #expect(layout.id == queued.id && layout.expansionID == "q" && layout.fadesIn)
         #expect(layout.height == direct.height)
@@ -108,19 +102,19 @@ import Testing
         #expect(cache.parses == 1)
     }
 
-    /// The row's height includes its message action strip (macOS top-level), as `RowHeightEstimator` does.
+    /// The row's height includes its message action strip (macOS top-level).
     @Test func aReplyLeavesRoomForItsActionStrip() throws {
         var context = Self.context
         let bare = try #require(Self.layout("Hello", context: context))
-        context.actionStrip = RowHeightEstimator.messageStrip + 20
+        context.actionStrip = TranscriptColumn.messageStrip + 20
         let withStrip = try #require(Self.layout("Hello", context: context))
         #expect(withStrip.height == bare.height + context.actionStrip)
     }
 
     /// A streaming reply's open end is closed as the streaming render closes it: no literal `**` before the closer arrives.
     @Test func aStreamingReplysOpenSpansAreClosed() throws {
-        let row = try #require(TranscriptLayoutBuilder.layout(
-            .text(id: "r", text: "see **impor", isStreaming: true), version: 1, context: Self.context, pieces: TranscriptPieceCache()))
+        let row = TranscriptLayoutBuilder.layout(
+            .text(id: "r", text: "see **impor", isStreaming: true), version: 1, context: Self.context, pieces: TranscriptPieceCache())
         let text = try #require(row.pieces.first?.layout.texts.first?.layout.string)
         #expect(text.string == "see impor")
         let font = text.attribute(TranscriptText.fontKey, at: 4, effectiveRange: nil) as! CTFont  // swiftlint:disable:this force_cast

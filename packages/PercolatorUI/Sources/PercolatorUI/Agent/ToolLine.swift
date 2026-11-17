@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A tool call as a one-liner (icon tile, monospaced summary, trailing result) that expands to its body.
 public struct ToolLine: View {
-    /// The symbol tile: the line's height (`RowHeightEstimator.toolLineHeight`).
+    /// The symbol tile: the line's height.
     nonisolated static let tileSize = 18.0
     let tool: ToolRow
     /// Used where no `TranscriptRowState` is in the environment.
@@ -79,7 +79,7 @@ public struct ToolLine: View {
     }
 }
 
-/// Sizes of an expanded tool body shared with `RowHeightEstimator` so the estimate cannot drift from the view.
+/// Sizes of an expanded tool body shared by `ToolBody` and the drawn body (`ToolLayout`).
 enum ToolBodyMetrics {
     /// Tallest a result picture or the result text may draw, points.
     static let maxContentHeight = 240.0

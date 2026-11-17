@@ -11,7 +11,7 @@ import Testing
     static let inset = TranscriptRowInsets.standard
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
-        try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+        TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
     }
 
     static func texts(_ row: RowLayout) -> [String] {
@@ -187,13 +187,5 @@ import Testing
     @Test func theActivityVersionIgnoresTheClock() {
         let activity = TurnActivity(status: .writing, startedAt: Date(timeIntervalSince1970: 100))
         #expect(TranscriptItem.row(.activity(activity)).contentVersion == TranscriptItem.row(.activity(activity)).contentVersion)
-    }
-
-    // MARK: Hosted
-
-    /// Unrecognized output keeps its SwiftUI cell (its JSON scrolls) until clip views exist.
-    @Test func unrecognizedOutputStaysHosted() {
-        #expect(TranscriptLayoutBuilder.layout(.notice(id: "n", .string("x")), version: 1, context: Self.context,
-                                               pieces: TranscriptPieceCache()) == nil)
     }
 }

@@ -33,11 +33,18 @@ extension TranscriptDrawnCell {
         contextMenu(at: convert(event.locationInWindow, from: nil)) ?? super.menu(for: event)
     }
 
-    /// The right-click menu at `point` (cell coordinates): over a link Open Link and Copy Link, then the message's
-    /// actions; nil when there is neither (the default menu).
+    /// The right-click menu at `point` (cell coordinates): Copy while the row holds a selection (#740), over a link Open
+    /// Link and Copy Link, then the message's actions; nil when there is none of them (the default menu).
     func contextMenu(at point: CGPoint) -> NSMenu? {
         var items: [NSMenuItem] = []
+        if selection != nil, let text = selectedText {
+            let pasteboard = pasteboard
+            items.append(MenuAction.item(String(localized: "Copy", bundle: .module), symbol: "doc.on.doc") {
+                pasteboard.setString(text)
+            })
+        }
         if let url = link(at: point) {
+            if !items.isEmpty { items.append(.separator()) }
             if let openLink {
                 items.append(MenuAction.item(String(localized: "Open Link", bundle: .module), symbol: "arrow.up.right.square") {
                     openLink(url, false)

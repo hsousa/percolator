@@ -94,6 +94,8 @@ struct PieceLayout: Sendable {
     enum Role: Sendable {
         case body
         case marker
+        /// Drawn as body, never selected or copied (#740): a code block's language, Show more/less, a thought's label.
+        case chrome
     }
 
     struct PlacedText: Sendable {

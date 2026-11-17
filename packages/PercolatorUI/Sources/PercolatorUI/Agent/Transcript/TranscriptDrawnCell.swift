@@ -104,6 +104,16 @@ final class TranscriptDrawnCell: NSView {
     private var thumbnailLoads: [String: Task<Void, Never>] = [:]
     /// What the mouse went down on: released on it, it acts.
     var pressed: Press?
+    /// The selection drawn in this row (#740): the table's (`selectionController`) for this row, else the cell's own.
+    var selection: TranscriptSelection? {
+        didSet { if selection != oldValue { selectionDidChange() } }
+    }
+    /// The table's selection, which outlives the cell; nil: the cell keeps its own (tests).
+    weak var selectionController: TranscriptSelectionController?
+    /// A drag selecting text: what the click selected, and by what it grows.
+    var selectionDrag: (anchor: TranscriptSelection, granularity: SelectionGranularity)?
+    /// Set while the cell makes itself first responder: it takes focus only for a selection, never on a click.
+    var takingFocus = false
     /// Disclosure chevrons, one per toggle that has one: own views, so their turns animate (`frameCenterRotation`).
     private var chevrons: [NSImageView] = []
     /// Where each chevron sits (unturned) and the key it shows.
@@ -146,6 +156,7 @@ final class TranscriptDrawnCell: NSView {
         if newRow {
             dropThumbnails()
             copyButtons.forEach { $0.resetFlash() }
+            selectionDrag = nil
         }
         let turned = newRow ? [] : Set(expansion.keys.filter { expansion[$0] != self.expansion[$0] })
         if !newRow, !turned.isEmpty, layout.height(expansion) < layout.height(self.expansion) - 0.5 {
@@ -155,6 +166,8 @@ final class TranscriptDrawnCell: NSView {
         }
         rowLayout = layout
         self.expansion = expansion
+        // Another row: its own selection (the table's), never the last row's.
+        if newRow { selection = selectionController?.selection(in: layout.id) }
         updateAccessibility()
         placeChevrons(turned: animated ? turned : [])
         placeSubviews()
@@ -291,6 +304,7 @@ final class TranscriptDrawnCell: NSView {
         }
         placeClips(clips)
         placeCopies(copies)
+        updateClipHighlights()
         updateAccessibilityChildren()
         rowLinks = rowLayout?.links(geometry: geometry, isShown: isShown) ?? []
         window?.invalidateCursorRects(for: self)
@@ -741,6 +755,8 @@ final class TranscriptDrawnCell: NSView {
         defer { context.restoreGState() }
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         let geometry = self.geometry
+        // The selection's highlight (#740), under each piece's text.
+        let highlights = selectionHighlights
         for backdrop in rowLayout.backdrops {
             let rect = geometry.rect(backdrop.rect).offsetBy(dx: x, dy: 0)
             guard rect.height > 0.5, rect.intersects(dirtyRect) else { continue }
@@ -777,6 +793,12 @@ final class TranscriptDrawnCell: NSView {
                     let height = min(PromptBubbleMetrics.fadeHeight, cut)
                     return CGRect(x: 0, y: cut - height, width: bounds.width, height: height)
                 }
+            let band = pieceY..<(pieceY + placed.layout.height)
+            let pieceHighlights = highlights.filter { band.contains($0.midY) }
+            if !pieceHighlights.isEmpty {
+                context.setFillColor(selectionColor.cgColor)
+                pieceHighlights.forEach { context.fill($0.offsetBy(dx: x, dy: 0)) }
+            }
             if fade != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
             for text in placed.layout.texts {
                 Self.drawText(text.layout, at: CGPoint(x: pieceX + text.origin.x, y: pieceY + text.origin.y),

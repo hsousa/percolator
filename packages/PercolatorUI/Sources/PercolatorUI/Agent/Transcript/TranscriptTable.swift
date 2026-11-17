@@ -109,10 +109,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private(set) var messageActionContext = MessageActionContext()
     private(set) var providerInfo: ProviderInfo?
     private(set) var linkPreviewer: LinkPreviewer?
-    private(set) var transcriptAttachments: TranscriptAttachments?
-    private(set) var transcriptFiles: TranscriptFiles?
-    /// Drawn rows' chrome (#739, `TranscriptTable+Chrome.swift`).
+    private(set) var transcriptAttachments: TranscriptAttachments?, transcriptFiles: TranscriptFiles?
+    /// Drawn rows' chrome (#739, `TranscriptTable+Chrome.swift`); their text selection (#740), outliving the cells.
     var chrome = ChromeState()
+    private(set) lazy var textSelection = makeTextSelection()
     private var isLoadingOlder = false
     var linksFiles: Bool { transcriptFiles != nil }
 

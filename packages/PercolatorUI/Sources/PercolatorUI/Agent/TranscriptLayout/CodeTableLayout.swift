@@ -29,7 +29,7 @@ enum CodeBlockLayout {
             let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
             let layout = TextLayout(TranscriptText.plain(label, font: font, role: .secondary), x: 0,
                                     width: max(copy.minX - Double(Spacing.s) - labelX, 1), lineSpacing: 0, maxLines: 1)
-            texts.append(.init(layout: layout, origin: CGPoint(x: labelX, y: (header - layout.height) / 2), role: .body))
+            texts.append(.init(layout: layout, origin: CGPoint(x: labelX, y: (header - layout.height) / 2), role: .chrome))
         }
         chrome.append(.copyCode(copy, code: code))
         let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: context.bodySize))

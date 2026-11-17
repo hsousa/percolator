@@ -48,8 +48,24 @@ final class TranscriptClipView: NSScrollView {
     /// Where the pointing hand shows over the content's links (its document's cursor rects).
     var linkCursorRects: [CGRect] { content.linkRects }
 
+    /// The selection's highlight over the content (#740), in its coordinates (it scrolls with the text), in `color`.
+    func highlight(_ rects: [CGRect], color: NSColor) {
+        guard rects != content.highlights || color != content.highlightColor else { return }
+        content.highlights = rects
+        content.highlightColor = color
+        content.needsDisplay = true
+    }
+
+    /// The highlight drawn now (tests).
+    var highlights: [CGRect] { content.highlights }
+
+    /// How far the content is scrolled sideways.
+    var scrollOffset: Double { Double(contentView.bounds.minX) }
+
     private final class ContentView: NSView {
         var piece: PieceLayout?
+        var highlights: [CGRect] = []
+        var highlightColor = NSColor.selectedTextBackgroundColor
 
         override var isFlipped: Bool { true }
 
@@ -65,6 +81,10 @@ final class TranscriptClipView: NSScrollView {
             context.saveGState()
             defer { context.restoreGState() }
             context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            if !highlights.isEmpty {
+                context.setFillColor(highlightColor.cgColor)
+                highlights.forEach { context.fill($0) }
+            }
             TranscriptDrawnCell.drawContent(piece, at: .zero, dirty: dirtyRect, in: context)
         }
     }

@@ -130,7 +130,7 @@ enum PromptLayout {
                         // The label sits at the bottom of the toggle's band (`frame(height:alignment: .bottom)`).
                         let labelOrigin = CGPoint(x: Metrics.horizontalPadding,
                                                   y: Metrics.verticalPadding + shown + Metrics.toggleHeight - toggleLabel.height)
-                        var texts: [PieceLayout.PlacedText] = [.init(layout: toggleLabel, origin: labelOrigin, role: .body)]
+                        var texts: [PieceLayout.PlacedText] = [.init(layout: toggleLabel, origin: labelOrigin, role: .chrome)]
                         if expanded { texts.insert(.init(layout: text, origin: textOrigin, role: .body), at: 0) }
                         let frame = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: [.bubble(bubble)])
                         block.pieces.append(.init(layout: frame, origin: CGPoint(x: bubbleX, y: top), quoteBarAbove: 0,

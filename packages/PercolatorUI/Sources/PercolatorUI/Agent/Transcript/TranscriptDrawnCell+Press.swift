@@ -96,14 +96,25 @@ extension TranscriptDrawnCell {
     }
 
     override func mouseDown(with event: NSEvent) {
-        pressed = press(at: convert(event.locationInWindow, from: nil))
-        // A double-click's second click opens nothing again (one link open, one viewer per double-click).
+        let point = convert(event.locationInWindow, from: nil)
+        pressed = press(at: point)
+        // A double-click's second click opens nothing again (one link open, one viewer per double-click): it selects.
         if event.clickCount > 1, case .link? = pressed { pressed = nil }
         if event.clickCount > 1, case .image? = pressed { pressed = nil }
-        if pressed == nil { super.mouseDown(with: event) }
+        // On no control: text selection (#740).
+        if pressed == nil {
+            beginSelection(at: point, clickCount: event.clickCount, extending: event.modifierFlags.contains(.shift))
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard selectionDrag != nil else { return super.mouseDragged(with: event) }
+        autoscroll(with: event)
+        dragSelection(to: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
+        if selectionDrag != nil { return endSelection() }
         guard let pressed else { return super.mouseUp(with: event) }
         self.pressed = nil
         if press(at: convert(event.locationInWindow, from: nil)) == pressed {

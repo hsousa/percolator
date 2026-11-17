@@ -171,6 +171,7 @@ extension TranscriptTableCoordinator {
                 if let cell = view as? TranscriptDrawnCell {
                     configure(cell)
                     cell.show(layout, expansion: expansion(of: layout), animated: turning)
+                    cell.selection = textSelection.selection(in: layout.id)
                 } else {
                     replace.insert(row)
                 }
@@ -203,6 +204,7 @@ extension TranscriptTableCoordinator {
         cell.messageActions = messageActions(forID: id)
         cell.stripReport = chrome.reports[id]
         cell.show(layout, expansion: expansion(of: layout))
+        cell.selection = textSelection.selection(in: id)
         return cell
     }
 
@@ -218,6 +220,28 @@ extension TranscriptTableCoordinator {
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
         cell.taskKeys = taskKeys
         cell.pasteboard = messageActionContext.pasteboard
+        cell.selectionController = textSelection
+    }
+
+    /// The table's text selection (#740): drawn rows' layouts and expansion; a change re-shows the rows it touched.
+    func makeTextSelection() -> TranscriptSelectionController {
+        let controller = TranscriptSelectionController(
+            pasteboard: { [weak self] in self?.messageActionContext.pasteboard ?? MessagePasteboard { _ in } },
+            layout: { [weak self] id in self?.layouts.drawn[id] },
+            expansion: { [weak self] layout in self?.expansion(of: layout) ?? [:] })
+        controller.onChange = { [weak self] old, new in self?.selectionChanged(from: old, to: new) }
+        return controller
+    }
+
+    /// Shown drawn cells of the rows `old` and `new` take the selection.
+    private func selectionChanged(from old: TranscriptSelection?, to new: TranscriptSelection?) {
+        guard let tableView else { return }
+        let rows = Set([old?.row, new?.row].compactMap { $0 })
+        tableView.enumerateAvailableRowViews { rowView, _ in
+            guard let cell = rowView.view(atColumn: 0) as? TranscriptDrawnCell, let id = cell.rowLayout?.id,
+                  rows.contains(id) else { return }
+            cell.selection = textSelection.selection(in: id)
+        }
     }
 
     /// A drawn row's expansion (`TranscriptRowState`, each key's default: thoughts and prompts start collapsed, a tool
@@ -232,6 +256,7 @@ extension TranscriptTableCoordinator {
         layouts.drawn = layouts.drawn.filter { ids.contains($0.key) }
         layouts.hosted.formIntersection(ids)
         layouts.pendingLandings.formIntersection(ids)
+        textSelection.retain(ids: ids)
     }
 
 }

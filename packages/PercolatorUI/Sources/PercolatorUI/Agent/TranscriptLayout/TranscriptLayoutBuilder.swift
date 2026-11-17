@@ -246,7 +246,7 @@ enum ThinkingLayout {
                                width: .greatestFiniteMagnitude, lineSpacing: 0)
         let labelWidth = label.lines.first?.width ?? 0
         guard !text.isEmpty else {
-            let piece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .body)], quoteBar: nil, height: label.height)
+            let piece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .chrome)], quoteBar: nil, height: label.height)
             return RowLayout(id: id, version: version, context: context,
                              pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
                              height: inset + label.height + inset)
@@ -254,7 +254,7 @@ enum ThinkingLayout {
         let chevronSize = TranscriptType.thinkingChevronSize(bodySize: context.bodySize)
         let chevron = CGRect(x: labelWidth + Double(Spacing.s), y: (label.height - chevronSize) / 2, width: chevronSize,
                              height: chevronSize)
-        let labelPiece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .body)], quoteBar: nil,
+        let labelPiece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .chrome)], quoteBar: nil,
                                      height: label.height, decorations: [.chevron(chevron)])
         let thoughtFont = TranscriptFonts.system(size: TranscriptType.thinkingSize(bodySize: context.bodySize))
         let indent = Double(Spacing.l)

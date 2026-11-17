@@ -315,9 +315,13 @@ private final class LastValue: Sendable {
         let layer = CALayer()
         let renderer = RingRenderer(ringName: ring.name, layer: layer)
         defer { renderer.stop() }
+        // Exact counts need no publish between a tick's counter read and its copy (that frame is copied twice, #755):
+        // frame 1 is in the ring before the first tick, each later one lands after the previous counter was consumed,
+        // so a racing tick sees an unchanged counter and copies nothing.
+        ring.publish(byte: 1)
         renderer.start()
         for byte in UInt8(1)...5 {
-            ring.publish(byte: byte)
+            if byte > 1 { ring.publish(byte: byte) }
             #expect(await waitUntil { shows(layer, byte: byte) })
         }
         let stats = renderer.stats
@@ -341,8 +345,8 @@ private final class LastValue: Sendable {
         let layer = CALayer()
         let renderer = RingRenderer(ringName: ring.name, layer: layer)
         defer { renderer.stop() }
-        renderer.start()
         ring.publish(byte: 1)
+        renderer.start()
         #expect(await waitUntil { shows(layer, byte: 1) })
         // Four publishes with no await in between: no tick can run on this thread's behalf, but the timer queue can
         // observe any prefix; whatever it sees, the counter delta keeps the total.
@@ -370,8 +374,10 @@ private final class LastValue: Sendable {
         ring.publish(byte: 8)
         #expect(await waitUntil { shows(layer, byte: 8) })
         stats = renderer.stats
-        #expect(stats.copies == 1)
-        #expect(stats.presents == 1)
+        // Ticks keep retrying the unconsumed counter: one mid-copy when the publish lands copies 8 under the old
+        // counter, so the next tick copies it again (#755).
+        #expect((1...2).contains(stats.copies))
+        #expect(stats.presents == stats.copies)
     }
 
     @Test func aBackSurfaceStillInUseCountsInUseSkips() async throws {
@@ -380,8 +386,8 @@ private final class LastValue: Sendable {
         let layer = CALayer()
         let renderer = RingRenderer(ringName: ring.name, layer: layer)
         defer { renderer.stop() }
-        renderer.start()
         ring.publish(byte: 1)
+        renderer.start()
         #expect(await waitUntil { shows(layer, byte: 1) })
         let first = try #require(surface(layer))
         // Surfaces cycle: after one full round the next back surface is `first`.
@@ -405,8 +411,8 @@ private final class LastValue: Sendable {
         defer { ring.close() }
         let layer = CALayer()
         let renderer = RingRenderer(ringName: ring.name, layer: layer)
-        renderer.start()
         ring.publish(byte: 1)
+        renderer.start()
         #expect(await waitUntil { shows(layer, byte: 1) })
         renderer.rebind(ringName: TestRing.makeName())
         renderer.stop()
@@ -448,8 +454,8 @@ private final class LastValue: Sendable {
         let layer = CALayer()
         let renderer = RingRenderer(ringName: ring.name, layer: layer)
         defer { renderer.stop() }
-        renderer.start()
         ring.publish(byte: 1)
+        renderer.start()
         blockUntilCopied(renderer)
         #expect(renderer.stats.copies == 1)
         renderer.rebind(ringName: TestRing.makeName())

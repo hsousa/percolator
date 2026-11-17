@@ -91,7 +91,8 @@ public final class RingRenderer: @unchecked Sendable {
         /// Distinct `frameCounter` values seen = worker publishes as observed: each move adds its delta, so frames
         /// skipped between ticks count; the first sight of a mapping counts 1 if its counter is above 0.
         public var ringFrames = 0
-        /// Successful `copyLatestStable` calls.
+        /// Successful `copyLatestStable` calls. Not exactly one per frame: a frame published between a tick's counter
+        /// read and its copy is copied under the older counter, then again next tick (#755).
         public var copies = 0
         /// Copies that returned nil (torn or nothing stable); retried next tick.
         public var tornOrEmpty = 0

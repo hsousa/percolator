@@ -190,4 +190,52 @@ import Testing
         #expect(broken.index(at: CGPoint(x: 300, y: broken.lines[0].origin.y)) == 3, "before the newline, not past it")
         #expect(broken.index(at: CGPoint(x: 300, y: broken.lines[1].origin.y)) == 7)
     }
+
+    /// #763: CoreText's line break search over text without a break opportunity runs to the paragraph's end, so one
+    /// unbroken 1 MB thought took ~40 s (quadratic) and stalled the app; typeset in windows it is linear (~1 s Debug).
+    @Test func anUnbrokenMegabyteLaysOutInLinearTime() {
+        let string = Self.plain(String(repeating: "x", count: 1_000_000))
+        let elapsed = ContinuousClock().measure { _ = TextLayout(string, x: 0, width: 680, lineSpacing: 2) }
+        #expect(elapsed < .seconds(8), "\(elapsed)")
+    }
+
+    /// Typeset in windows, a layout is the whole string's: same lines, runs, links, chips, hit testing and selection.
+    @Test func windowedLinesMatchTheWholeStrings() throws {
+        let markdown = (0 ..< 30).map { "Paragraph \($0) has `code \($0)` and [a link](https://example.com/\($0)) " +
+            String(repeating: "word ", count: $0 * 3) }.joined(separator: "\n\n")
+        let blocks = AgentMarkdown.parse(markdown, imageScheme: nil)
+        guard case .prose(let rows)? = blocks.first else { Issue.record("expected prose"); return }
+        let string = NSMutableAttributedString()
+        for (index, row) in rows.enumerated() {
+            if index > 0 { string.append(NSAttributedString(string: "\n")) }
+            string.append(TranscriptText.attributed(row.text, fonts: Self.fonts))
+        }
+        try #require(string.length > 2_000)
+        let whole = TextLayout(string, x: 7, width: 220, lineSpacing: 3)
+        let windowed = TextLayout(string, x: 7, width: 220, lineSpacing: 3, window: 300, windowMargin: 80)
+        try #require(whole.lines.count > 40)
+        #expect(windowed.lines.map(\.range) == whole.lines.map(\.range))
+        #expect(windowed.lines.map(\.origin) == whole.lines.map(\.origin))
+        #expect(windowed.lines.map(\.width) == whole.lines.map(\.width))
+        #expect(windowed.lines.map { $0.runs.map(\.range) } == whole.lines.map { $0.runs.map(\.range) })
+        #expect(windowed.links == whole.links)
+        #expect(windowed.chips == whole.chips)
+        #expect(windowed.height == whole.height)
+        for line in whole.lines.indices where line.isMultiple(of: 7) {
+            let point = CGPoint(x: 90, y: whole.lines[line].origin.y)
+            #expect(windowed.index(at: point) == whole.index(at: point))
+            let range = NSRange(location: whole.lines[line].range.location + 2, length: 9)
+            #expect(windowed.rects(for: range) == whole.rects(for: range))
+        }
+    }
+
+    /// A line longer than the window (a wide column, no break) is never cut at the window's end: the window grows.
+    @Test func aLineLongerThanTheWindowIsWhole() throws {
+        let string = Self.plain(String(repeating: "x", count: 2_000) + " tail")
+        let windowed = TextLayout(string, x: 0, width: 100_000, lineSpacing: 0, window: 256, windowMargin: 64)
+        try #require(windowed.lines.count == 1)
+        #expect(windowed.lines[0].range == NSRange(location: 0, length: string.length))
+        let narrow = TextLayout(string, x: 0, width: 200, lineSpacing: 0, window: 256, windowMargin: 64)
+        #expect(narrow.lines.map(\.range) == TextLayout(string, x: 0, width: 200, lineSpacing: 0).lines.map(\.range))
+    }
 }

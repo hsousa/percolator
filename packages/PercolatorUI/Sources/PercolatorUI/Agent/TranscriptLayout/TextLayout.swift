@@ -63,22 +63,30 @@ final class TextLayout: @unchecked Sendable {
     /// `maxLines` lines (SwiftUI's `lineLimit`): the last one shown takes the rest of its paragraph, truncated per
     /// `truncation` with an ellipsis, and ends with one whenever text is cut. `alignment` places each line in `width`
     /// by its ink (trailing whitespace out): 0 leading, 0.5 centred, 1 trailing (a table column's).
+    /// `window`/`windowMargin`: see `Window` (tests shrink them).
     init(_ string: NSAttributedString, x: Double, width: Double, lineSpacing: Double, maxLines: Int = .max,
-         truncation: CTLineTruncationType = .end, alignment: Double = 0) {
+         truncation: CTLineTruncationType = .end, alignment: Double = 0, window windowLength: Int = Window.length,
+         windowMargin: Int = Window.margin) {
         self.string = string
         var lines: [Line] = []
         var chips: [CGRect] = []
         var tokens: [CGRect] = []
         var links: [Link] = []
         var strikes: [Strike] = []
-        let typesetter = CTTypesetterCreateWithAttributedString(string)
+        var window = Window(string, from: 0, length: windowLength)
         var start = 0
         var top = 0.0
         while start < string.length, lines.count < maxLines {
-            var count = max(CTTypesetterSuggestLineBreak(typesetter, start, max(width, 1)), 1)
-            var ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
-            // A truncated line is typeset from its own string: its run ranges start at 0, not `start`.
-            var runBase = 0
+            var count = window.suggestLineBreak(at: start, width: width)
+            // A line running into the window's last `windowMargin` units may go on past it: a new window from the
+            // line's start, wider while the line still runs into its margin.
+            while !window.reachesEnd, start + count > window.end - windowMargin {
+                window = Window(string, from: start, length: max(windowLength, 2 * (count + windowMargin)))
+                count = window.suggestLineBreak(at: start, width: width)
+            }
+            var ctLine = CTTypesetterCreateLine(window.typesetter, CFRange(location: start - window.base, length: count))
+            // A line's run ranges start at its typesetter's base; a truncated line is typeset from its own string.
+            var runBase = window.base
             if lines.count == maxLines - 1, start + count < string.length {
                 ctLine = Self.truncatedLine(string, from: start, width: width, truncation: truncation)
                 runBase = start
@@ -131,6 +139,45 @@ final class TextLayout: @unchecked Sendable {
         self.links = links
         self.strikes = strikes
         height = lines.last?.bottom ?? 0
+    }
+
+    /// The typesetter lines are broken with (#763): the whole string when it is at most `length` UTF-16 units, else the
+    /// `length` units from a line start. CoreText's line break search over text without a break opportunity scans to
+    /// the paragraph's end, so one typesetter over an unbroken 1 MB run made layout quadratic (~40 s); windows keep
+    /// each search within `length`. A line is only taken while it ends before the window's last `margin` units (a
+    /// break near the cut may move once the text goes on), so lines match the whole string's (a window starting inside
+    /// a right-to-left paragraph takes its base direction from its own first strong character).
+    struct Window {
+        static let length = 16_384
+        static let margin = 1_024
+
+        let typesetter: CTTypesetter
+        /// The window's first UTF-16 index in the string.
+        let base: Int
+        let end: Int
+        let reachesEnd: Bool
+
+        init(_ string: NSAttributedString, from start: Int, length: Int) {
+            guard start > 0 || string.length > length else {
+                typesetter = CTTypesetterCreateWithAttributedString(string)
+                (base, end, reachesEnd) = (0, string.length, true)
+                return
+            }
+            var end = min(start + max(length, 1), string.length)
+            if end < string.length {
+                // Never cut a composed character (surrogate pair, combining marks).
+                let composed = (string.string as NSString).rangeOfComposedCharacterSequence(at: end)
+                if composed.location > start { end = composed.location }
+            }
+            typesetter = CTTypesetterCreateWithAttributedString(
+                string.attributedSubstring(from: NSRange(location: start, length: end - start)))
+            (base, self.end, reachesEnd) = (start, end, end == string.length)
+        }
+
+        /// The UTF-16 length of the line starting at `start` (a string index), at least 1.
+        func suggestLineBreak(at start: Int, width: Double) -> Int {
+            max(CTTypesetterSuggestLineBreak(typesetter, start - base, max(width, 1)), 1)
+        }
     }
 
     /// The last line shown when text is cut: the rest of `start`'s paragraph, an ellipsis after it when later paragraphs

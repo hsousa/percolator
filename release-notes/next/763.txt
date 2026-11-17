@@ -1,0 +1,1 @@
+Fixed a Mac stall of up to a minute when a transcript held a very long unbroken line, such as a pasted blob in a thought. (#763)

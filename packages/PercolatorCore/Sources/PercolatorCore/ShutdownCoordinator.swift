@@ -13,6 +13,7 @@ public final class ShutdownCoordinator: Sendable {
     private let exit: @Sendable (Int32) -> Void
     private let killGroups: @Sendable () -> Void
     private let requestGrace: Duration
+    private let clock: any Clock<Duration>
 
     /// A requested shutdown's exit code for a restart: launchd's `KeepAlive {SuccessfulExit: false}` starts it again, but
     /// not while the gui domain is in on-demand-only mode, so the daemon's exit hook (`LaunchdSelfRestart`) kickstarts the job first (#238).
@@ -26,7 +27,7 @@ public final class ShutdownCoordinator: Sendable {
     /// - Parameters:
     ///   - killGroups: Called just before a forced `exit(1)` (timeout or repeated signal); in production it
     ///     SIGKILLs every live agent and terminal process group, so none outlives the daemon.
-    ///   - requestGrace: How long a requested shutdown waits before calling `stop`.
+    ///   - requestGrace: How long a requested shutdown waits before calling `stop`, on `clock`.
     ///   - exit: Called with 0 once `stop` returns after a signal or a requested quit, 75 (`restartExitCode`) once it
     ///     returns after a requested restart, 1 on a signal's timeout or a repeated signal; a requested shutdown's
     ///     timeout exits with its requested code.
@@ -34,11 +35,13 @@ public final class ShutdownCoordinator: Sendable {
         timeout: TimeInterval,
         killGroups: @escaping @Sendable () -> Void,
         requestGrace: Duration = ShutdownCoordinator.defaultRequestGrace,
+        clock: any Clock<Duration> = ContinuousClock(),
         stop: @escaping @Sendable () async -> Void,
         exit: @escaping @Sendable (Int32) -> Void
     ) {
         self.killGroups = killGroups
         self.requestGrace = requestGrace
+        self.clock = clock
         self.timeout = timeout
         self.stop = stop
         self.exit = exit
@@ -72,9 +75,9 @@ public final class ShutdownCoordinator: Sendable {
             defer { pending = nil }
             return pending
         }) else { return }
-        let exit = self.exit, killGroups = self.killGroups, stop = self.stop, timeout = self.timeout, grace = requestGrace
+        let exit = self.exit, killGroups = self.killGroups, stop = self.stop, timeout = self.timeout, grace = requestGrace, clock = self.clock
         Task {
-            try? await Task.sleep(for: grace)
+            try? await clock.sleep(for: grace)
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 killGroups()
                 exit(code)

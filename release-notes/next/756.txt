@@ -1,0 +1,1 @@
+INTERNAL: The daemon-shutdown ordering test no longer flakes under whole-package load: the shutdown coordinator's request grace runs on an injected clock, so the test advances it instead of polling with real sleeps. (#756)

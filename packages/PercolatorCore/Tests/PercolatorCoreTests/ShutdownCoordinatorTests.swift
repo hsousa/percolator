@@ -169,15 +169,20 @@ import Testing
 
     /// The answer and the `daemon.stopping` notice go out before the connections close.
     @Test(.timeLimit(.minutes(1))) func theStopWaitsForTheGrace() async {
-        let started = ContinuousClock.now
-        let stoppedAt = Mutex<ContinuousClock.Instant?>(nil)
-        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, requestGrace: .milliseconds(200), stop: {
-            stoppedAt.withLock { $0 = .now }
-        }, exit: { _ in })
+        let clock = ManualClock()
+        let stops = Mutex(0)
+        let codes = Codes()
+        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, requestGrace: .milliseconds(200), clock: clock, stop: {
+            stops.withLock { $0 += 1 }
+        }, exit: codes.record)
         coordinator.requested(restart: false)
         coordinator.releaseRequested()
-        await waitUntil { stoppedAt.withLock { $0 } != nil }
-        #expect(started.duration(to: stoppedAt.withLock { $0 }!) >= .milliseconds(200))
+        await clock.waitForSleepers()
+        clock.advance(by: .milliseconds(199))
+        #expect(clock.sleeperCount == 1 && stops.withLock { $0 } == 0)
+        clock.advance(by: .milliseconds(1))
+        await waitUntil { !codes.all.isEmpty }
+        #expect(stops.withLock { $0 } == 1 && codes.all == [0])
     }
 
     /// The grace runs from the release (after the notice), not from the claim.

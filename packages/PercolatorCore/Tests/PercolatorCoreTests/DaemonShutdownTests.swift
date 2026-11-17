@@ -96,7 +96,8 @@ import Testing
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         let log = Mutex<[String]>([])
-        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, requestGrace: .milliseconds(200), stop: {
+        let clock = ManualClock()
+        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, requestGrace: .milliseconds(200), clock: clock, stop: {
             log.withLock { $0.append("stop") }
         }, exit: { code in log.withLock { $0.append("exit \(code)") } })
         daemon.onShutdownRequest({ coordinator.requested(restart: $0) }, release: { coordinator.releaseRequested() })
@@ -107,7 +108,10 @@ import Testing
         log.withLock { $0.append("answer") }
         #expect(await nextStopping(&events) == DaemonStopping(restart: restart))
         log.withLock { $0.append("notice") }
-        for _ in 0 ..< 500 where log.withLock({ $0.count }) < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        await clock.waitForSleepers()  // the grace holds the stop until it elapses
+        #expect(log.withLock { $0 } == ["answer", "notice"])
+        clock.advance(by: .milliseconds(200))
+        _ = await waitFor { log.withLock { $0.count } >= 4 }
         #expect(log.withLock { $0 } == ["answer", "notice", "stop", "exit \(code)"])
         await client.close()
         await daemon.stop()

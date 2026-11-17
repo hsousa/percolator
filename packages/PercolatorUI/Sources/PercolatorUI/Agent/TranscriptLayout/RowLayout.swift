@@ -62,6 +62,23 @@ struct PieceLayout: Sendable {
         case spinner(CGRect)
         /// The activity row's elapsed time: the cell draws it each second from `start` (never laid out per tick).
         case elapsed(ElapsedSlot)
+        /// A filled (rounded) rect: a tool's symbol tile, a diff line's wash.
+        case fill(CGRect, radius: Double, FillStyle)
+        /// A tool result's picture (#318): the cell decodes and draws it fitted in its rect; a click opens the viewer.
+        case picture(PictureSlot)
+        /// A subagent's Open in Tasks: the cell places a native button here when the surface opens tasks and has one for
+        /// the call (`TranscriptTable.Input.taskKeys`). Always reserved: neither is a layout input.
+        case openInTasks(CGRect, toolID: String)
+    }
+
+    /// What a `.fill` (or a backdrop) paints with; the cell resolves each per appearance.
+    enum FillStyle: Equatable, Sendable {
+        /// SwiftUI `.quaternary`: a tool's symbol tile, a subagent's bar, a diff's border.
+        case quaternary
+        /// `.quaternary.opacity(0.5)`: a raw JSON tile.
+        case quaternaryHalf
+        /// `.diffAdded`/`.diffRemoved` at `InlineDiffView`'s 0.18.
+        case diffAdded, diffRemoved
     }
 
     enum Role: Sendable {
@@ -87,7 +104,7 @@ struct PieceLayout: Sendable {
 struct RowLayout: Sendable {
     struct PlacedPiece: Sendable {
         let layout: PieceLayout
-        let origin: CGPoint
+        var origin: CGPoint
         /// How far the quote bar reaches up past the piece: the space above it when the row above has the same bar.
         let quoteBarAbove: Double
         /// Drawn only while the row is expanded (a thought's text).
@@ -98,6 +115,29 @@ struct RowLayout: Sendable {
         var clipHeight: Double?
         /// Drawn at this opacity as one group (a queued prompt's dimmed block).
         var opacity = 1.0
+        /// Drawn only while this fold is in this state (a tool output's Show more / Show less); nil: always.
+        var shownWhen: FoldCondition?
+
+        /// The piece moved by `offset` (a nested row placed in its subagent).
+        func offsetBy(_ offset: CGPoint) -> PlacedPiece {
+            var piece = self
+            piece.origin = CGPoint(x: origin.x + offset.x, y: origin.y + offset.y)
+            return piece
+        }
+    }
+
+    /// A backdrop under the pieces whose top and bottom follow the folds (a raw JSON tile shrinking with its clamped
+    /// output, a subagent's bar beside its rows, a diff's border): drawn first; a collapse it spans shortens it.
+    struct Backdrop: Equatable, Sendable {
+        enum Kind: Equatable, Sendable {
+            case fill(PieceLayout.FillStyle)
+            /// A 1 pt border inside the rect (`strokeBorder`).
+            case border(PieceLayout.FillStyle)
+        }
+
+        let rect: CGRect
+        let radius: Double
+        let kind: Kind
     }
 
     let id: String
@@ -122,8 +162,35 @@ struct RowLayout: Sendable {
     /// The `TranscriptRowState` key of its expansion when not the row id (a queued prompt: the prompt's, as
     /// `PromptBlock` keys it, so it carries over once sent).
     var expansionKey: String?
+    /// Bands toggles collapse (#736: tool rows, subagents and the rows nested in them), every position and `height`
+    /// laid out with all of them open. Empty: the row has at most its one `collapsedHeight` toggle.
+    var folds: [Fold] = []
+    /// Drawn under the pieces, following the folds.
+    var backdrops: [Backdrop] = []
 
     var expansionID: String { expansionKey ?? id }
+
+    /// The expansion keys the row's height depends on, with each one's default (`TranscriptRowState.isExpanded`).
+    var expansionKeys: [(key: String, default: Bool)] {
+        if !folds.isEmpty { return folds.map { ($0.key, $0.expandsByDefault) } }
+        return collapsedHeight == nil ? [] : [(expansionID, false)]
+    }
+
+    /// This row's state in `isExpanded` (a key and its default -> expanded).
+    func expansion(_ isExpanded: (String, Bool) -> Bool) -> Expansion {
+        Expansion(uniqueKeysWithValues: expansionKeys.map { ($0.key, isExpanded($0.key, $0.default)) })
+    }
+
+    /// The height the row takes in `expansion` (a key absent: its default).
+    func height(_ expansion: Expansion) -> Double {
+        guard !folds.isEmpty else { return height(expanded: expansion[expansionID] ?? false) }
+        return height - FoldGeometry(folds: folds, expansion: expansion).removed
+    }
+
+    /// Whether the row's own (`expansionID`) toggle is expanded in `expansion`.
+    func isExpanded(in expansion: Expansion) -> Bool {
+        expansion[expansionID] ?? folds.first { $0.key == expansionID }?.expandsByDefault ?? false
+    }
 
     init(id: String, version: Int, context: TranscriptLayoutContext, pieces: [PlacedPiece], height: Double,
          pieceKeys: [TranscriptPieceCache.Key] = [], collapsedHeight: Double? = nil, toggle: CGRect? = nil,
@@ -157,6 +224,8 @@ struct AccessibleRegion: Equatable, Sendable {
         case toggle
         /// A group holding one static text child that reads `text` (a prompt bubble, as `PromptBlock`'s container).
         case container
+        /// A button opening a tool result's picture (`text` its label).
+        case picture(PictureSlot)
     }
 
     let id: String?
@@ -167,6 +236,8 @@ struct AccessibleRegion: Equatable, Sendable {
     var kind: Kind = .text
     /// The label for a toggle whose text depends on the state (Show more / Show less), collapsed.
     var collapsedText: String?
+    /// The fold a `.toggle` toggles and whose state it reads; nil: the row's (`expansionID`).
+    var key: String?
 
     func rect(expanded: Bool) -> CGRect { expanded ? rect : collapsedRect ?? rect }
     func text(expanded: Bool) -> String { expanded ? text : collapsedText ?? text }
@@ -175,12 +246,14 @@ struct AccessibleRegion: Equatable, Sendable {
 /// A tinted SF Symbol in a row (a footer's warning, a notice's glyph).
 struct SymbolSlot: Equatable, Sendable {
     enum Tint: Equatable, Sendable {
-        case secondary, tertiary, error, waiting
+        case primary, secondary, tertiary, error, waiting
     }
 
     let name: String
     let rect: CGRect
     let tint: Tint
+    /// Its point size; nil: the rect's width over `StatusRowLayout.symbolWidthRatio`.
+    var pointSize: Double?
 }
 
 /// A prompt's attachment tiles (#130, `PromptAttachmentRow`): `rect` is the row's frame (trailing-aligned while the
@@ -206,4 +279,81 @@ struct ElapsedSlot: Equatable, Sendable {
     let baseline: Double
     let fontSize: Double
     let start: Date
+}
+
+/// A fold's state to show a piece in (`PlacedPiece.shownWhen`).
+struct FoldCondition: Equatable, Sendable {
+    let key: String
+    let expanded: Bool
+}
+
+/// Expanded flags of a row's folds by `TranscriptRowState` key; a key absent takes its fold's default.
+typealias Expansion = [String: Bool]
+
+/// A band of a row a toggle collapses (#736): a tool's body under its header, its output past the clamp, a subagent's
+/// rows. Positions are laid out with every fold open; a collapsed fold removes `start..<end` (what follows moves up by
+/// its height), so a toggle lays nothing out.
+struct Fold: Equatable, Sendable {
+    /// Its `TranscriptRowState` key.
+    let key: String
+    let expandsByDefault: Bool
+    /// The band, row y with every fold open.
+    let start: Double
+    let end: Double
+    /// Where a click toggles it (every fold open).
+    let toggle: CGRect
+    /// Its disclosure chevron, pointing down while expanded; nil: none (Show more / Show less).
+    var chevron: CGRect?
+
+    var height: Double { end - start }
+
+    func offsetBy(_ offset: CGPoint) -> Fold {
+        Fold(key: key, expandsByDefault: expandsByDefault, start: start + offset.y, end: end + offset.y,
+             toggle: toggle.offsetBy(dx: offset.x, dy: offset.y), chevron: chevron?.offsetBy(dx: offset.x, dy: offset.y))
+    }
+}
+
+/// Where a row's all-open positions show in one expansion state: the collapsed bands not inside another one.
+struct FoldGeometry: Equatable, Sendable {
+    /// Collapsed bands, top-down, none inside another (an outer collapse hides what its inner ones would remove).
+    let bands: [Fold]
+
+    init(folds: [Fold], expansion: Expansion) {
+        let collapsed = folds.filter { !(expansion[$0.key] ?? $0.expandsByDefault) }
+            .sorted { $0.start == $1.start ? $0.end > $1.end : $0.start < $1.start }
+        var bands: [Fold] = []
+        for fold in collapsed {
+            if let last = bands.last, fold.start >= last.start, fold.end <= last.end { continue }
+            bands.append(fold)
+        }
+        self.bands = bands
+    }
+
+    /// Height the collapsed bands take away.
+    var removed: Double { bands.reduce(0) { $0 + $1.height } }
+
+    /// Where all-open `y` shows (inside a band: the band's start).
+    func y(_ y: Double) -> Double {
+        var shift = 0.0
+        for band in bands {
+            if y >= band.end { shift += band.height } else if y > band.start { shift += y - band.start }
+        }
+        return y - shift
+    }
+
+    /// `rect` as shown: its top and bottom mapped (a rect a band cuts shortens).
+    func rect(_ rect: CGRect) -> CGRect {
+        let top = y(rect.minY)
+        return CGRect(x: rect.minX, y: top, width: rect.width, height: y(rect.maxY) - top)
+    }
+
+    /// Whether `top..<bottom` lies inside a collapsed band (it isn't shown).
+    func hides(top: Double, bottom: Double) -> Bool {
+        bands.contains { top >= $0.start && bottom <= $0.end && !(top == bottom && top == $0.start) }
+    }
+
+    /// How much of something at `top..<bottom` shows before a band cuts it; nil: uncut.
+    func clipHeight(top: Double, bottom: Double) -> Double? {
+        bands.first { top < $0.start && bottom > $0.start }.map { $0.start - top }
+    }
 }

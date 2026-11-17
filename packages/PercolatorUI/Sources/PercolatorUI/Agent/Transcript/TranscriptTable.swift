@@ -104,8 +104,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var appliedGeneration = 0, appliedLeading = 0
     private(set) var retry: (() -> Void)?
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
-    private var openTask: ((String) -> Void)?
-    private var taskKeys: [String: String] = [:]
+    private(set) var openTask: ((String) -> Void)?
+    private(set) var taskKeys: [String: String] = [:]
     private(set) var messageActionContext = MessageActionContext()
     private(set) var providerInfo: ProviderInfo?
     private var linkPreviewer: LinkPreviewer?
@@ -443,7 +443,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let item = items[index]
         if case .bottom = item { return Self.edgeInset }
         switch kind(ofItem: index) {
-        case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expanded: isExpanded(layout.expansionID))
+        case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expansion(of: layout))
         case .waiting(.none), .hosted: break
         }
         let width = width

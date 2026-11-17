@@ -1,0 +1,269 @@
+#if os(macOS)
+import AppKit
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #736: tool rows in drawn cells (ADR 0014). The table takes a tool row's height from its layout in the row state's
+/// expansion (each fold's key and default), a toggle lays nothing out, the state survives cell reuse; the cell turns the
+/// right chevron, places spinners and Open in Tasks, opens pictures and exposes the header, clamp and pictures.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptDrawnToolTests {
+    typealias Rows = TranscriptDrawnRowsTests
+    typealias Prose = TranscriptDrawnProseTests
+    typealias Layouts = ToolRowLayoutTests
+
+    static let width = 760.0
+    static let context = TranscriptLayoutContext(width: RowHeightEstimator.contentWidth(forColumn: width),
+                                                 bodySize: TranscriptType.defaultBodySize, linkingFiles: true)
+
+    static let bash = TranscriptRow.tool(Layouts.tool(id: "u", result: Layouts.result(
+        (1 ... 60).map { "line \($0)" }.joined(separator: "\n"), id: "u")))
+    static let edit = TranscriptRow.tool(Layouts.tool(
+        "Edit", id: "e", input: .object(["file_path": .string("/a.swift"), "old_string": .string("a"),
+                                          "new_string": .string("b")]),
+        result: Layouts.result("ok", id: "e")))
+
+    static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
+        try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache(),
+                                                    markdown: MarkdownBlockCache(countLimit: 50)))
+    }
+
+    static func cell(_ layout: RowLayout, expansion: Expansion = [:]) -> TranscriptDrawnCell {
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: width, height: 10))
+        cell.show(layout, expansion: expansion)
+        cell.setFrameSize(NSSize(width: width, height: layout.height(cell.expansion)))
+        return cell
+    }
+
+    static func point(_ rect: CGRect, in cell: TranscriptDrawnCell) -> CGPoint {
+        CGPoint(x: TranscriptDrawnCell.contentX(width: Double(cell.bounds.width)) + Double(rect.midX), y: Double(rect.midY))
+    }
+
+    // MARK: Table
+
+    /// A tool row is drawn (no hosting root) at its collapsed height; expanding it through the row state moves the
+    /// height to the expanded one without a layout, animated; a small edit shows expanded by default.
+    @Test func aToolRowIsDrawnAndTogglesWithoutALayout() async throws {
+        let rows = Rows.proseRows(2) + [Self.bash, Self.edit]
+        let (probe, store) = await Prose.probe(rows)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = false
+        #expect(coordinator.counters.cellsMade == 0, "no hosting root for a tool row")
+        let bash = try #require(store.layout(for: Self.bash, in: coordinator.layoutContext))
+        let edit = try #require(store.layout(for: Self.edit, in: coordinator.layoutContext))
+        #expect(abs(try Prose.rowHeight(probe, "u") - bash.height(["u": false])) < 0.5)
+        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height) < 0.5, "a small edit opens expanded")
+        #expect(Rows.drawnCells(probe)["e"]?.isExpanded == true)
+
+        let requests = coordinator.counters.layoutRequests, animations = coordinator.counters.heightAnimations
+        coordinator.rowState.toggle("u", default: false)
+        await probe.settle()
+        #expect(abs(try Prose.rowHeight(probe, "u") - bash.height(["u": true])) < 0.5)
+        #expect(Rows.drawnCells(probe)["u"]?.isExpanded == true)
+        #expect(coordinator.counters.layoutRequests == requests, "a toggle lays nothing out")
+        #expect(coordinator.counters.heightAnimations == animations + 1)
+
+        // The output's clamp: its own key, re-measured with its call.
+        coordinator.rowState.toggle("u" + ToolLayout.outputSuffix, default: false)
+        await probe.settle()
+        #expect(abs(try Prose.rowHeight(probe, "u") - bash.height(["u": true, "u#output": true])) < 0.5)
+        #expect(bash.height(["u": true, "u#output": true]) > bash.height(["u": true]))
+
+        coordinator.rowState.toggle("e", default: true)
+        await probe.settle()
+        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height(["e": false])) < 0.5, "toggled from its default")
+        #expect(coordinator.counters.measurements == 0)
+    }
+
+    /// The expansion lives in the row state: a reload (cell reuse) shows the call expanded, its clamp open.
+    @Test func anExpandedCallSurvivesCellReuse() async throws {
+        let (probe, store) = await Prose.probe(Rows.proseRows(2) + [Self.bash])
+        let coordinator = try #require(probe.coordinator)
+        let layout = try #require(store.layout(for: Self.bash, in: coordinator.layoutContext))
+        coordinator.rowState.setExpanded("u", true)
+        coordinator.rowState.setExpanded("u#output", true)
+        await probe.settle()
+        probe.table?.reloadData()
+        await probe.settle()
+        let cell = try #require(Rows.drawnCells(probe)["u"])
+        #expect(cell.expansion == ["u": true, "u#output": true])
+        #expect(abs(try Prose.rowHeight(probe, "u") - layout.height) < 0.5)
+    }
+
+    /// A click on the header toggles the call with its default; one on Show more its clamp; the cell's table hands
+    /// the default to the row state (a small edit's first click collapses it).
+    @Test func clicksToggleTheHeaderAndTheClamp() async throws {
+        let (probe, store) = await Prose.probe([Self.edit, Self.bash])
+        let coordinator = try #require(probe.coordinator)
+        let edit = try #require(store.layout(for: Self.edit, in: coordinator.layoutContext))
+        let editCell = try #require(Rows.drawnCells(probe)["e"])
+        #expect(editCell.click(at: Self.point(try Layouts.fold(edit, "e").toggle, in: editCell)))
+        #expect(!coordinator.rowState.isExpanded("e", default: true))
+
+        let layout = try Self.layout(Self.bash)
+        let cell = Self.cell(layout, expansion: ["u": true])
+        var toggled: [String] = []
+        cell.onToggle = { key, defaultValue in toggled.append("\(key)=\(defaultValue)") }
+        let output = try Layouts.fold(layout, "u#output")
+        // Collapsed clamp: Show more sits a clamp's height up from its all-open place.
+        let shown = cell.geometry.rect(output.toggle)
+        #expect(Double(shown.minY) == Double(output.toggle.minY) - output.height)
+        #expect(cell.click(at: Self.point(shown, in: cell)))
+        #expect(cell.click(at: Self.point(try Layouts.fold(layout, "u").toggle, in: cell)))
+        #expect(toggled == ["u#output=false", "u=false"])
+        #expect(!cell.click(at: CGPoint(x: 1, y: Double(shown.midY))), "left of the content column")
+    }
+
+    // MARK: Cell
+
+    /// Collapsed, only the header is shown (body pieces, regions and the clamp's labels hidden); the clamp shows Show
+    /// more over the cut output, expanded Show less over all of it.
+    @Test func foldedPiecesAndRegionsAreHidden() throws {
+        let layout = try Self.layout(Self.bash)
+        let cell = Self.cell(layout)
+        #expect(layout.pieces.filter(cell.isShown).count == 1, "the header only")
+        #expect(cell.accessibilityRole() == .group)
+        let regions = cell.accessibilityRegions
+        #expect(regions.map { $0.accessibilityIdentifier() } == ["tool-line-u"])
+        #expect(regions.first?.accessibilityValue() as? String == "Collapsed")
+
+        cell.show(layout, expansion: ["u": true])
+        let labels = layout.pieces.filter { $0.shownWhen != nil && cell.isShown($0) }
+        #expect(labels.map { $0.layout.texts.first?.layout.string.string } == ["Show more"])
+        #expect(cell.accessibilityRegions.first?.accessibilityValue() as? String == "Expanded")
+        let clamp = try #require(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-output-u" })
+        #expect(clamp.accessibilityLabel() == "Show more" && clamp.accessibilityValue() as? String == "Collapsed")
+        let text = try #require(layout.pieces.first { $0.layout.texts.first?.layout.lines.count ?? 0 > 30 })
+        #expect(cell.geometry.clipHeight(top: Double(text.origin.y), bottom: Double(text.origin.y) + text.layout.height)
+                == ToolBodyMetrics.maxContentHeight)
+
+        cell.show(layout, expansion: ["u": true, "u#output": true])
+        #expect(layout.pieces.filter { $0.shownWhen != nil && cell.isShown($0) }
+            .map { $0.layout.texts.first?.layout.string.string } == ["Show less"])
+        #expect(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-output-u" }?.accessibilityLabel()
+                == "Show less")
+    }
+
+    /// A collapse keeps drawing the expanded call until the row has shrunk to its collapsed height (a wipe).
+    @Test func aCollapseWipesBeforeTheStateSwaps() throws {
+        let layout = try Self.layout(Self.bash)
+        let cell = Self.cell(layout, expansion: ["u": true])
+        cell.show(layout, expansion: ["u": false])
+        #expect(cell.shownExpansion["u"] == true, "still the expanded call while the row is tall")
+        cell.setFrameSize(NSSize(width: Self.width, height: layout.height(["u": false])))
+        #expect(cell.shownExpansion["u"] == false)
+        #expect(layout.pieces.filter(cell.isShown).count == 1)
+        cell.show(layout, expansion: ["u": true])
+        #expect(cell.shownExpansion["u"] == true, "expanding: drawn at once")
+    }
+
+    /// A press on a region toggles its own key (the clamp's) with its default.
+    @Test func aRegionPressTogglesItsKey() throws {
+        let layout = try Self.layout(Self.bash)
+        let cell = Self.cell(layout, expansion: ["u": true])
+        var toggled: [String] = []
+        cell.onToggle = { key, _ in toggled.append(key) }
+        let clamp = try #require(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-output-u" })
+        #expect(clamp.accessibilityPerformPress())
+        #expect(cell.accessibilityRegions.first?.accessibilityPerformPress() == true)
+        #expect(toggled == ["u#output", "u"])
+        let text = try #require(cell.accessibilityRegions.first { $0.accessibilityRole() == .staticText })
+        #expect(!text.accessibilityPerformPress(), "a text region does nothing")
+        #expect(toggled == ["u#output", "u"])
+    }
+
+    /// A raw input tile's backdrop draws under its JSON (and shortens with the clamp).
+    @Test func aRawInputTileDrawsItsBackdrop() throws {
+        let layout = try Self.layout(.tool(Layouts.tool("Mystery", id: "m", input: .object(["k": .string("v")]))))
+        let tile = try #require(layout.backdrops.first)
+        let cell = Self.cell(layout, expansion: ["m": true])
+        let rep = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+        cell.cacheDisplay(in: cell.bounds, to: rep)
+        let scale = Double(rep.pixelsWide) / Self.width
+        let x = (TranscriptDrawnCell.contentX(width: Self.width) + Double(tile.rect.maxX) - 4) * scale
+        let color = try #require(rep.colorAt(x: Int(x), y: Int((Double(tile.rect.midY)) * scale)))
+        #expect(color.alphaComponent > 0, "the tile's fill")
+    }
+
+    /// A running call shows a spinner; a subagent's running calls one each while it's open, and every open nested
+    /// chevron is placed, turning only the one toggled.
+    @Test func spinnersAndChevronsPerRunningCallAndFold() throws {
+        let running = try Self.layout(.tool(Layouts.tool(id: "r")))
+        let cell = Self.cell(running)
+        #expect(cell.spinner?.isHidden == false)
+        #expect(cell.spinners.filter { !$0.isHidden }.count == 1)
+        #expect(cell.chevronAngle == 0)
+
+        let subagent = Layouts.subagent([.tool(Layouts.tool(id: "c1")), .tool(Layouts.tool(id: "c2"))])
+        let block = try Self.layout(.tool(subagent))
+        cell.show(block)
+        cell.setFrameSize(NSSize(width: Self.width, height: block.height(cell.expansion)))
+        #expect(cell.spinners.filter { !$0.isHidden }.count == 1, "collapsed: the block's own")
+        #expect(cell.chevronAngle(at: 1) == nil)
+        cell.show(block, expansion: ["s#subagent": true], animated: true)
+        cell.setFrameSize(NSSize(width: Self.width, height: block.height(cell.expansion)))
+        #expect(cell.spinners.filter { !$0.isHidden }.count == 3)
+        #expect(cell.chevronAngle == 90 && cell.chevronAngle(at: 1) == 0 && cell.chevronAngle(at: 2) == 0)
+        #expect(cell.chevronAnimated)
+        cell.show(block, expansion: ["s#subagent": true, "c2": true], animated: true)
+        #expect(cell.chevronAngle(at: 2) == 90 && cell.chevronAngle(at: 1) == 0)
+    }
+
+    /// Open in Tasks shows only with the surface's `openTask` and a task for the call; a press opens that task.
+    @Test func openInTasksNeedsATaskForTheCall() throws {
+        let block = try Self.layout(.tool(Layouts.subagent([])))
+        let cell = Self.cell(block, expansion: ["s#subagent": true])
+        #expect(cell.openTaskButton?.isHidden ?? true)
+        var opened: [String] = []
+        cell.openTask = { opened.append($0) }
+        #expect(cell.openTaskButton?.isHidden ?? true, "no task for the call")
+        cell.taskKeys = ["s": "task-1"]
+        let button = try #require(cell.openTaskButton)
+        #expect(!button.isHidden && button.accessibilityIdentifier() == "open-in-tasks")
+        button.performClick(nil)
+        #expect(opened == ["task-1"])
+        cell.show(block, expansion: ["s#subagent": false])
+        cell.setFrameSize(NSSize(width: Self.width, height: block.height(cell.expansion)))
+        #expect(button.isHidden, "folded away with the block")
+    }
+
+    /// A picture click (or its button's press) opens it in the viewer with its bytes and file; without files nothing.
+    @Test func aPictureOpensTheViewer() throws {
+        let data = try Layouts.png(width: 64, height: 32)
+        let tool = Layouts.tool("Read", id: "p", input: .object(["file_path": .string("/s.png")]),
+                                result: Layouts.result("pic", id: "p", images: [ToolResultImage(mimeType: "image/png", data: data,
+                                                                                                width: 64, height: 32)]))
+        let layout = try Self.layout(.tool(tool))
+        let cell = Self.cell(layout, expansion: ["p": true])
+        let slot = try #require(layout.pieces.lazy.compactMap { placed in
+            placed.layout.decorations.lazy.compactMap { if case .picture(let s) = $0 { s.rect.offsetBy(dx: placed.origin.x, dy: placed.origin.y) } else { nil } }.first
+        }.first)
+        #expect(!cell.click(at: Self.point(slot, in: cell)), "no files: nothing opens")
+        let files = Prose.files { _ in Data() }
+        cell.files = files
+        #expect(cell.click(at: Self.point(slot, in: cell)))
+        #expect(files.viewing?.source == .picture(data, path: "/s.png"))
+        files.viewing = nil
+        let button = try #require(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-picture-p-0" })
+        #expect(button.accessibilityRole() == .button && button.accessibilityPerformPress())
+        #expect(files.viewing?.source == .picture(data, path: "/s.png"))
+        // Drawn: the picture's pixels land in its slot.
+        let rep = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+        cell.cacheDisplay(in: cell.bounds, to: rep)
+        let scale = Double(rep.pixelsWide) / Self.width
+        let centre = Self.point(slot, in: cell)
+        let color = try #require(rep.colorAt(x: Int(centre.x * scale), y: Int(centre.y * scale)))
+        #expect(color.redComponent > 0.9 && color.alphaComponent > 0.9)
+    }
+
+    /// Highlighted diff runs draw in their `SyntaxPalette` colour, washes in the diff colours.
+    @Test func syntaxRolesHaveTheirPaletteColours() {
+        #expect(TranscriptDrawnCell.color(TextRole.keyword) != TranscriptDrawnCell.color(TextRole.primary))
+        #expect(TranscriptDrawnCell.color(TextRole.string) != TranscriptDrawnCell.color(TextRole.keyword))
+        #expect(TranscriptDrawnCell.color(PieceLayout.FillStyle.diffAdded) != TranscriptDrawnCell.color(PieceLayout.FillStyle.diffRemoved))
+        #expect(abs(Double(TranscriptDrawnCell.color(PieceLayout.FillStyle.diffAdded).usingColorSpace(.sRGB)?.alphaComponent ?? 0) - DiffLayout.washOpacity) < 0.01)
+    }
+}
+#endif

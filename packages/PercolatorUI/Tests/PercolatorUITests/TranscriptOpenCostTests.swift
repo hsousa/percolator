@@ -59,8 +59,8 @@ import Testing
         model.width = 500
         await probe.settle()
         let after = try Self.counters(probe).estimates
-        // Rows measured at the new width need no estimate; the rest do.
-        #expect(after > before + rows.count / 2, "\(after - before) new estimates for \(rows.count) rows")
+        // Rows measured or laid out (drawn, ADR 0014) at the new width need no estimate; the hosted rest do.
+        #expect(after > before, "\(after - before) new estimates for \(rows.count) rows")
         await probe.expectPinnedAndDrawn()
     }
 }

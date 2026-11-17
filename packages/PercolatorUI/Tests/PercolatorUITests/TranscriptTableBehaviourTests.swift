@@ -606,7 +606,8 @@ import Testing
         coordinator.counters = .init()
         Self.realizeEveryRow(table)
         #expect(coordinator.counters.cellsMade <= 4, "the walk hosted \(coordinator.counters.cellsMade) new cells")
-        #expect(coordinator.counters.placeholders > 100, "only \(coordinator.counters.placeholders) placeholders")
+        // Far hosted rows (code, tables until #737) get placeholders; drawn rows need none.
+        #expect(coordinator.counters.placeholders > 0, "no placeholders")
         let visible = table.visibleRect
         for row in 1 ..< table.numberOfRows - 1 where !table.rect(ofRow: row).intersects(visible.insetBy(dx: 0, dy: -2 * visible.height)) {
             let view = table.view(atColumn: 0, row: row, makeIfNecessary: false)

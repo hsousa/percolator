@@ -275,8 +275,8 @@ import UniformTypeIdentifiers
             result: ToolResult(toolUseID: "t", content: "", isError: false, truncated: false, images: [picture]), children: [])
         let hosted = Hosted(ToolBody(tool: tool).environment(\.transcriptFiles, files(Reads())))
         #expect(await hosted.until { hosted.height >= 40 })
-        #expect(ToolBody.filePath(of: tool) == "/tmp/a.jpg")
-        #expect(ToolBody.filePath(of: ToolRow(id: "u", name: "Bash", input: .object([:]), result: nil, children: [])) == nil)
+        #expect(ToolFile.path(of: tool) == "/tmp/a.jpg")
+        #expect(ToolFile.path(of: ToolRow(id: "u", name: "Bash", input: .object([:]), result: nil, children: [])) == nil)
     }
 
     static let pictureData = ToolResultPicturesTests.jpeg(width: 64, height: 40)

@@ -221,8 +221,8 @@ import Testing
     @Test func aRowTheLayoutCoreLeavesKeepsItsHostedCell() async throws {
         let stores = TranscriptLayoutStores()
         let store = stores.store(for: Self.agent)
-        let result = ToolResult(toolUseID: "tool", content: "output", isError: false, truncated: false)
-        let tool = TranscriptRow.tool(ToolRow(id: "tool", name: "Bash", input: .object(["command": .string("ls")]), result: result, children: []))
+        // Unrecognized output scrolls its JSON: hosted until clip views (#737).
+        let tool = TranscriptRow.notice(id: "tool", .object(["type": .string("mystery")]))
         let prose = Self.proseRows(3)
         let probe = await Probe(Self.model([prose[0], tool] + prose.dropFirst(), stores: stores))
         await Self.settleLaidOut(probe, store)

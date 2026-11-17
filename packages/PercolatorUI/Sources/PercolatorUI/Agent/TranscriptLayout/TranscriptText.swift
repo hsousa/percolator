@@ -7,6 +7,22 @@ enum TextRole: Int, Sendable {
     case primary, secondary, link, code
     /// A failure's words (`Color.statusError`): a failed turn's footer.
     case error
+    /// Highlighted code (a tool's diff, #736): `SyntaxPalette` per kind.
+    case keyword, string, comment, number, function, type, property
+
+    /// A highlight span's role: its `SyntaxPalette` kind, else the text colour.
+    static func syntax(_ kind: HighlightKind) -> TextRole {
+        switch kind {
+        case .keyword: .keyword
+        case .string: .string
+        case .comment: .comment
+        case .number, .constant: .number
+        case .function: .function
+        case .type: .type
+        case .property: .property
+        case .added, .removed, .operatorSymbol, .punctuation, .plain: .primary
+        }
+    }
 }
 
 extension NSAttributedString.Key {
@@ -66,9 +82,9 @@ struct TranscriptFonts: @unchecked Sendable {
 
     /// The system monospaced design (SF Mono). The trait has no public CoreText constant; its key and value are the
     /// strings AppKit and UIKit's monospaced system fonts carry.
-    static func monospaced(size: Double, semibold: Bool = false) -> CTFont {
+    static func monospaced(size: Double, semibold: Bool = false, weight: Double? = nil) -> CTFont {
         var traits: [CFString: Any] = ["NSCTFontUIFontDesignTrait" as CFString: "NSCTFontUIFontDesignMonospaced"]
-        if semibold { traits[kCTFontWeightTrait] = 0.3 }
+        if let weight = semibold ? 0.3 : weight { traits[kCTFontWeightTrait] = weight }
         let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontTraitsAttribute: traits] as CFDictionary)
         return CTFontCreateCopyWithAttributes(system(size: size), size, nil, descriptor)
     }

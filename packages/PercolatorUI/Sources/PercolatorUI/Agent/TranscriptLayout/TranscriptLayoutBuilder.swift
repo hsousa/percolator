@@ -70,7 +70,7 @@ enum TranscriptLayoutBuilder {
             StatusRowLayout.activity(activity, version: version, context: context)
         // Unrecognized output scrolls its JSON past a cap: hosted until the transcript has clip views (#737, #742).
         case .notice: nil
-        case .tool: nil
+        case .tool(let tool): ToolLayout.make(tool, version: version, context: context, pieces: pieces, markdown: markdown)
         }
     }
 

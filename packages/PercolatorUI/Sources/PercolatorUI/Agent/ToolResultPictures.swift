@@ -36,6 +36,9 @@ enum ToolResultPictures {
         }
     }
 
+    /// One picture of a result, by its slot (`<tool call>|<index>`): a drawn tool row's (`PictureSlot`).
+    static func image(_ picture: ToolResultImage, slot: String) -> CGImage? { cachedImage(picture, slot: slot) }
+
     static func image(_ picture: ToolResultImage) -> CGImage? {
         decodeCount += 1
         guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil) else { return nil }

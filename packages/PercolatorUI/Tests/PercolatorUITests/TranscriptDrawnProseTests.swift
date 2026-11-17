@@ -140,7 +140,7 @@ import Testing
         let layout = try Self.layout(Self.thought, linkingFiles: false)
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
         var toggled: [String] = []
-        cell.onToggle = { toggled.append($0) }
+        cell.onToggle = { key, _ in toggled.append(key) }
         cell.show(layout)
         #expect(cell.accessibilityRole() == .button)
         #expect(cell.accessibilityLabel() == "Thought")
@@ -282,7 +282,7 @@ import Testing
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
         window.contentView?.addSubview(cell)
         var toggled: [String] = []
-        cell.onToggle = { toggled.append($0) }
+        cell.onToggle = { key, _ in toggled.append(key) }
         cell.show(layout)
         let toggle = try #require(layout.toggle)
         func press(_ point: CGPoint) throws {

@@ -59,7 +59,7 @@ import Testing
         // The point a click at the frame's centre reaches toggles the row.
         let centre = cell.convert(window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), from: nil)
         var toggled: [String] = []
-        cell.onToggle = { toggled.append($0) }
+        cell.onToggle = { key, _ in toggled.append(key) }
         #expect(cell.click(at: centre))
         #expect(toggled == ["p"])
         // Accessibility hit tests find the toggle there, the bubble around it.
@@ -111,7 +111,7 @@ import Testing
         #expect(try Self.layout(Prompts.prompt("hi")).expansionID == "p")
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: try #require(layout.collapsedHeight)))
         var toggled: [String] = []
-        cell.onToggle = { toggled.append($0) }
+        cell.onToggle = { key, _ in toggled.append(key) }
         cell.show(layout)
         let more = try #require(layout.toggle(expanded: false))
         #expect(cell.click(at: CGPoint(x: TranscriptDrawnCell.contentX(width: Self.width) + more.midX, y: more.midY)))
@@ -262,7 +262,7 @@ import Testing
         let row = Prompts.prompt(Self.longPrompt)
         let (cell, layout) = try Self.cell(row)
         var toggled: [String] = []
-        cell.onToggle = { toggled.append($0) }
+        cell.onToggle = { key, _ in toggled.append(key) }
         let toggle = try #require(Self.element(cell, "prompt-show-more-p"))
         #expect(toggle.accessibilityRole() == .button)
         #expect(toggle.accessibilityLabel() == "Show more")
@@ -284,7 +284,7 @@ import Testing
     @Test func aClickOnShowMoreToggles() throws {
         let (cell, layout) = try Self.cell(Prompts.prompt(Self.longPrompt))
         var toggled: [String] = []
-        cell.onToggle = { toggled.append($0) }
+        cell.onToggle = { key, _ in toggled.append(key) }
         let x = TranscriptDrawnCell.contentX(width: Self.width)
         let more = try #require(layout.toggle(expanded: false)), less = try #require(layout.toggle(expanded: true))
         #expect(cell.click(at: CGPoint(x: x + more.midX, y: more.midY)))

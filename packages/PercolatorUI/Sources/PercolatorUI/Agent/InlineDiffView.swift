@@ -29,7 +29,7 @@ public struct InlineDiffView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
         .accessibilityElement(children: .contain)
         .task(id: lines) {
-            guard let language, lines.count <= Self.maxHighlightedLines else { highlighted = nil; return }
+            guard let language, lines.count <= DiffLayout.maxHighlightedLines else { highlighted = nil; return }
             let lines = lines
             let result = await HighlightedText.cancellable {
                 lines.map { HighlightedText.attributed($0.text, spans: HighlightedText.highlighter.spans(for: $0.text, language: language)) }
@@ -38,8 +38,6 @@ public struct InlineDiffView: View {
             highlighted = .init(source: lines, text: result)
         }
     }
-
-    static let maxHighlightedLines = 2_000
 
     /// Highlighted lines when they belong to the current `lines`, else none (plain).
     private var styledLines: [AttributedString] {
@@ -56,8 +54,8 @@ public struct InlineDiffView: View {
 
     private static func background(_ kind: DiffLine.Kind) -> Color {
         switch kind {
-        case .added: .diffAdded.opacity(0.18)
-        case .removed: .diffRemoved.opacity(0.18)
+        case .added: .diffAdded.opacity(DiffLayout.washOpacity)
+        case .removed: .diffRemoved.opacity(DiffLayout.washOpacity)
         case .context: .clear
         }
     }

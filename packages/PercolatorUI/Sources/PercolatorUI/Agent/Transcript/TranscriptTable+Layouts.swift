@@ -165,7 +165,7 @@ extension TranscriptTableCoordinator {
             case .drawn(let layout), .waiting(.some(let layout)):
                 if let cell = view as? TranscriptDrawnCell {
                     configure(cell)
-                    cell.show(layout, expanded: isExpanded(layout.expansionID), animated: turning)
+                    cell.show(layout, expansion: expansion(of: layout), animated: turning)
                 } else {
                     replace.insert(row)
                 }
@@ -193,23 +193,28 @@ extension TranscriptTableCoordinator {
                 return TranscriptDrawnCell(frame: .zero)
             }()
         configure(cell)
-        cell.onToggle = { [weak self] id in self?.rowState.toggle(id, default: false) }
+        cell.onToggle = { [weak self] key, defaultValue in self?.rowState.toggle(key, default: defaultValue) }
         cell.onEnter = { [weak self] id in self?.rowState.markEntered(id) ?? false }
-        cell.show(layout, expanded: isExpanded(layout.expansionID))
+        cell.show(layout, expansion: expansion(of: layout))
         return cell
     }
 
-    /// What a drawn cell takes from the surface: files, attachments, Retry, Reduce Motion.
+    /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion.
     private func configure(_ cell: TranscriptDrawnCell) {
         cell.files = transcriptFiles
         cell.attachments = transcriptAttachments
         cell.reduceMotion = reduceMotion
-        // Through the coordinator: the surface's current closure, whichever it hands over later.
+        // Through the coordinator: the surface's current closures, whichever it hands over later.
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
+        cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
+        cell.taskKeys = taskKeys
     }
 
-    /// Whether a drawn row shows expanded (`TranscriptRowState`; thoughts start collapsed).
-    func isExpanded(_ id: String) -> Bool { rowState.isExpanded(id, default: false) }
+    /// A drawn row's expansion (`TranscriptRowState`, each key's default: thoughts and prompts start collapsed, a tool
+    /// per `ToolSummary.opensExpanded`).
+    func expansion(of layout: RowLayout) -> Expansion {
+        layout.expansion { rowState.isExpanded($0, default: $1) }
+    }
 
     /// Forgets layouts and kinds of rows that are gone, here and in the agent's store (unless another window shows them).
     func pruneLayouts(keeping ids: Set<String>) {

@@ -134,7 +134,9 @@ import Testing
         #expect(coordinator.rowState.isExpanded("row-1", default: false))
         #expect(abs(table.rect(ofRow: row).height - expanded) < 1, "the row came back \(table.rect(ofRow: row).height) high, not \(expanded)")
         let cell = try #require(table.view(atColumn: 0, row: row, makeIfNecessary: false))
-        #expect(Probe.find(NSScrollView.self, in: cell) != nil, "the tool row came back without its expanded output")
+        // Drawn (#736): its body shows while expanded; hosted: its output's scroll view.
+        let shown = (cell as? TranscriptDrawnCell)?.isExpanded ?? (Probe.find(NSScrollView.self, in: cell) != nil)
+        #expect(shown, "the tool row came back without its expanded output")
     }
 
     /// The last row growing as it streams, while pinned, keeps the bottom in view.
@@ -227,7 +229,7 @@ import Testing
                 let layout = try #require(drawn.rowLayout, sourceLocation: sourceLocation)
                 #expect(layout.version == coordinator.versions[row - 1] && layout.context == coordinator.layoutContext,
                         "\(when): \(id) draws an old layout", sourceLocation: sourceLocation)
-                natural = layout.height
+                natural = layout.height(drawn.expansion)
             } else {
                 let cell = try #require(view as? TranscriptCell, "\(when): \(id) is \(String(describing: view))", sourceLocation: sourceLocation)
                 // At the width the cell draws at: what shows is its layout there.

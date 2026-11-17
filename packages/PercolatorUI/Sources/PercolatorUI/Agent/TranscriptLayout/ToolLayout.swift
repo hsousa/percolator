@@ -1,0 +1,609 @@
+import CoreGraphics
+import CoreText
+import Foundation
+import ImageIO
+import PercolatorProtocol
+
+/// A tool result's picture in its row (#318): fitted in `rect` (leading, up to `ToolBodyMetrics.maxContentHeight`); the
+/// cell decodes it through `ToolResultPictures` (keyed by `slot`) and a click opens it in the viewer.
+struct PictureSlot: Equatable, Sendable {
+    let rect: CGRect
+    let picture: ToolResultImage
+    /// `ToolResultPictures`' cache slot: `<tool call>|<index in the result>`.
+    let slot: String
+    /// The call's `file_path` (a Read of an image): the viewer's Open in sidebar.
+    let path: String?
+    /// `tool-picture-<tool>-<n>`.
+    let id: String
+}
+
+/// A tool call's row (ADR 0014, #736), as `ToolLine` and `SubagentBlock` draw it: a one-line header (symbol tile,
+/// verb + arguments, trailing result or running activity, chevron) over its body, which a fold collapses
+/// (`ToolSummary.opensExpanded`). Output past its cap (result text `ToolBodyMetrics.maxContentHeight`, raw JSON
+/// `RawJSONTileMetrics.maxBodyHeight`) is clamped under a fade with Show more / Show less, its own fold
+/// (`<id>#output`). A subagent's rows are laid out nested under its header, each keeping its own folds.
+enum ToolLayout {
+    /// The key of a tool output's clamp fold beside its call's own.
+    static let outputSuffix = "#output"
+    /// `ProgressView().controlSize(.small)`.
+    static let spinnerSize = 16.0
+    /// `InlineDiffView`'s gutter column.
+    static let gutterWidth = 12.0
+    /// `InlineDiffView` / `RawJSONTile` rounding.
+    static let cornerRadius = 10.0
+    /// The tool tile's rounding (`ToolLine`).
+    static let tileRadius = 5.0
+
+    static func make(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
+                     markdown: MarkdownBlockCache) -> RowLayout? {
+        // An answered question is a card (`AnsweredQuestionsBlock`): hosted.
+        if AnsweredQuestions.entries(for: tool) != nil { return nil }
+        if ToolSummary.isSubagent(tool.name) {
+            return subagent(tool, version: version, context: context, pieces: pieces, markdown: markdown)
+        }
+        return line(tool, version: version, context: context)
+    }
+
+    // MARK: Tool line
+
+    private static func line(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        let inset = TranscriptRowInsets.compact
+        let summary = ToolSummary(tool)
+        let header = Header.tool(summary, tool: tool, context: context)
+        var build = Build(top: inset)
+        build.add(header.piece, at: CGPoint(x: 0, y: inset))
+        let headerBottom = inset + header.height
+        build.y = headerBottom
+        let body = Body(tool: tool, context: context)
+        body.lay(into: &build, from: headerBottom + Double(Spacing.s))
+        let bodyEnd = build.y
+        let fold = Fold(key: tool.id, expandsByDefault: ToolSummary.opensExpanded(tool), start: headerBottom, end: bodyEnd,
+                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
+                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
+        build.folds.insert(fold, at: 0)
+        build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: fold.toggle, text: header.label, kind: .toggle,
+                                              key: tool.id), at: 0)
+        return build.row(id: tool.id, version: version, context: context, height: bodyEnd + inset)
+    }
+
+    // MARK: Subagent
+
+    /// `◇ Subagent name · 3 tools · done` over its rows (`SubagentBlock`): Open in Tasks, then each nested row without
+    /// its insets, `Spacing.m` apart, `Spacing.xl` in behind a 1 pt bar. nil when a nested row isn't drawn yet.
+    private static func subagent(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
+                                 markdown: MarkdownBlockCache) -> RowLayout? {
+        let inset = TranscriptRowInsets.compact
+        let key = tool.id + TranscriptRowState.subagentSuffix
+        let indent = Double(Spacing.xl)
+        var nested = context
+        nested.width = max(context.width - indent, 1)
+        nested.nested = true
+        nested.actionStrip = 0
+        // Every nested row drawable, or the block stays hosted: checked before anything is placed.
+        var children: [(TranscriptRow, RowLayout)] = []
+        for child in tool.children {
+            guard let layout = TranscriptLayoutBuilder.layout(child, version: version, context: nested, pieces: pieces,
+                                                               markdown: markdown),
+                  let foldable = layout.foldable() else { return nil }
+            children.append((child, foldable))
+        }
+        let header = Header.subagent(tool, context: context)
+        var build = Build(top: inset)
+        build.add(header.piece, at: CGPoint(x: 0, y: inset))
+        let headerBottom = inset + header.height
+        let stackTop = headerBottom + Double(Spacing.s)
+        var y = stackTop
+        // Open in Tasks (caption, borderless): reserved whether or not the surface offers it for this call.
+        let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+        let open = TextLayout(TranscriptText.plain(String(localized: "Open in Tasks", bundle: .module), font: caption,
+                                                   role: .link),
+                              x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
+        let openRect = CGRect(x: indent, y: y, width: open.lines.first?.width ?? 0, height: open.height)
+        build.add(PieceLayout(texts: [], quoteBar: nil, height: open.height,
+                              decorations: [.openInTasks(CGRect(origin: .zero, size: openRect.size), toolID: tool.id)]),
+                  at: openRect.origin)
+        y += open.height
+        for (child, layout) in children {
+            y += Double(Spacing.m)
+            let childInset = TranscriptRowInsets.vertical(for: .row(child))
+            build.embed(layout, at: CGPoint(x: indent, y: y - childInset))
+            y += layout.height - 2 * childInset
+        }
+        let stackEnd = y
+        build.backdrops.append(.init(rect: CGRect(x: 0, y: stackTop, width: 1, height: stackEnd - stackTop), radius: 0,
+                                     kind: .fill(.quaternary)))
+        let fold = Fold(key: key, expandsByDefault: false, start: headerBottom, end: stackEnd,
+                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
+                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
+        build.folds.insert(fold, at: 0)
+        build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: fold.toggle, text: header.label, kind: .toggle,
+                                              key: key), at: 0)
+        return build.row(id: tool.id, version: version, context: context, height: stackEnd + inset)
+    }
+
+    // MARK: Building
+
+    /// A row being stacked: pieces, folds, regions, backdrops at all-open positions.
+    struct Build {
+        var y: Double
+        var pieces: [RowLayout.PlacedPiece] = []
+        var folds: [Fold] = []
+        var regions: [AccessibleRegion] = []
+        var backdrops: [RowLayout.Backdrop] = []
+        var pieceKeys: [TranscriptPieceCache.Key] = []
+
+        init(top: Double) { y = top }
+
+        mutating func add(_ piece: PieceLayout, at origin: CGPoint, shownWhen: FoldCondition? = nil) {
+            var placed = RowLayout.PlacedPiece(layout: piece, origin: origin, quoteBarAbove: 0)
+            placed.shownWhen = shownWhen
+            pieces.append(placed)
+        }
+
+        /// A nested row's layout (made `foldable`) placed with its origin at `origin`; its regions (a row without any:
+        /// its text as one) come along.
+        mutating func embed(_ layout: RowLayout, at origin: CGPoint) {
+            pieces += layout.pieces.map { $0.offsetBy(origin) }
+            folds += layout.folds.map { $0.offsetBy(origin) }
+            backdrops += layout.backdrops.map { .init(rect: $0.rect.offsetBy(dx: origin.x, dy: origin.y), radius: $0.radius,
+                                                      kind: $0.kind) }
+            pieceKeys += layout.pieceKeys
+            let own = layout.regions.isEmpty ? layout.textRegions() : layout.regions
+            regions += own.map { region in
+                var moved = AccessibleRegion(id: region.id, rect: region.rect.offsetBy(dx: origin.x, dy: origin.y),
+                                             text: region.text, kind: region.kind, collapsedText: region.collapsedText,
+                                             key: region.kind == .toggle ? region.key ?? layout.expansionID : region.key)
+                moved.collapsedRect = region.collapsedRect?.offsetBy(dx: origin.x, dy: origin.y)
+                return moved
+            }
+        }
+
+        func row(id: String, version: Int, context: TranscriptLayoutContext, height: Double) -> RowLayout {
+            var row = RowLayout(id: id, version: version, context: context, pieces: pieces, height: height,
+                                pieceKeys: pieceKeys, regions: regions)
+            row.folds = folds
+            row.backdrops = backdrops
+            return row
+        }
+    }
+
+    // MARK: Header
+
+    /// A header line: its piece (relative to the line's top), height, chevron and what it reads as.
+    struct Header {
+        let piece: PieceLayout
+        let height: Double
+        let chevron: CGRect
+        let label: String
+
+        /// `ToolLine`'s: tile, title (verb medium primary, arguments secondary, truncated in the middle), trailing
+        /// (result, failed, or the running activity and a spinner), chevron; `Spacing.m` apart.
+        static func tool(_ summary: ToolSummary, tool: ToolRow, context: TranscriptLayoutContext) -> Header {
+            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
+            let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
+            let gap = Double(Spacing.m)
+            let tile = ToolLine.tileSize
+            var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
+            var spoken = summary.title
+            switch summary.status {
+            case .running:
+                trailing.spinner()
+                if let label = ToolActivityText.label(tool.activity) {
+                    trailing.text(label, size: meta, role: .secondary, spacing: Double(Spacing.s))
+                    spoken += ", " + label
+                }
+            case .failure:
+                let text = summary.trailing ?? String(localized: "failed", bundle: .module)
+                trailing.text(text, size: meta, role: .error, spacing: 0)
+                trailing.symbol("exclamationmark.triangle.fill", size: meta, tint: .error, spacing: Double(Spacing.xs))
+                spoken += ", " + text
+            case .success:
+                if let text = summary.trailing {
+                    trailing.text(text, size: meta, role: .secondary, spacing: 0)
+                    spoken += ", " + text
+                }
+            }
+            let titleX = tile + gap
+            let titleWidth = max(trailing.left - gap - titleX, 1)
+            let title = TextLayout(titleString(summary, size: callout), x: 0, width: titleWidth, lineSpacing: 0, maxLines: 1,
+                                   truncation: .middle)
+            let height = max(tile, title.height, trailing.height)
+            var decorations: [PieceLayout.Decoration] = [
+                .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: ToolLayout.tileRadius, .quaternary),
+                .symbol(SymbolSlot(name: summary.symbol, rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
+                                   tint: .primary, pointSize: TranscriptType.size(.caption, bodySize: context.bodySize))),
+            ]
+            var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),
+                                                         role: .body)]
+            trailing.place(height: height, texts: &texts, decorations: &decorations)
+            return Header(piece: PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations),
+                          height: height, chevron: trailing.chevron(height: height), label: spoken)
+        }
+
+        /// `SubagentBlock`'s: diamond, "Subagent" (medium), its summary (secondary, one line), trailing activity and
+        /// spinner while running or a warning when failed, chevron.
+        static func subagent(_ tool: ToolRow, context: TranscriptLayoutContext) -> Header {
+            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
+            let caption = TranscriptType.size(.caption, bodySize: context.bodySize)
+            let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
+            let gap = Double(Spacing.m)
+            var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
+            let name = String(localized: "Subagent", bundle: .module)
+            let summary = SubagentSummary.text(for: tool)
+            var spoken = name + " " + summary
+            if tool.result == nil {
+                trailing.spinner()
+                if let label = ToolActivityText.label(tool.activity) {
+                    trailing.text(label, size: meta, role: .secondary, spacing: Double(Spacing.s))
+                    spoken += ", " + label
+                }
+            } else if tool.result?.isError == true {
+                trailing.symbol("exclamationmark.triangle.fill", size: caption, tint: .error, spacing: 0)
+                spoken += ", " + String(localized: "failed", bundle: .module)
+            }
+            let diamondWidth = caption * StatusRowLayout.symbolWidthRatio
+            let nameText = TextLayout(TranscriptText.plain(name, font: TranscriptFonts.weighted(size: callout, weight: 0.23)),
+                                      x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
+            let nameX = diamondWidth + gap
+            let summaryX = nameX + (nameText.lines.first?.width ?? 0) + gap
+            let summaryText = TextLayout(
+                TranscriptText.plain(summary, font: TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: callout)),
+                                     role: .secondary),
+                x: 0, width: max(trailing.left - gap - summaryX, 1), lineSpacing: 0, maxLines: 1)
+            let height = max(nameText.height, summaryText.height, trailing.height)
+            var decorations: [PieceLayout.Decoration] = [
+                .symbol(SymbolSlot(name: "diamond", rect: CGRect(x: 0, y: 0, width: diamondWidth, height: height), tint: .secondary,
+                                   pointSize: caption)),
+            ]
+            var texts: [PieceLayout.PlacedText] = [
+                .init(layout: nameText, origin: CGPoint(x: nameX, y: (height - nameText.height) / 2), role: .body),
+                .init(layout: summaryText, origin: CGPoint(x: summaryX, y: (height - summaryText.height) / 2), role: .body),
+            ]
+            trailing.place(height: height, texts: &texts, decorations: &decorations)
+            return Header(piece: PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations),
+                          height: height, chevron: trailing.chevron(height: height), label: spoken)
+        }
+
+        private static func titleString(_ summary: ToolSummary, size: Double) -> NSAttributedString {
+            let regular = TranscriptFonts.monospaced(size: size)
+            guard let lead = summary.lead, summary.title.hasPrefix(lead) else {
+                return TranscriptText.plain(summary.title, font: regular)
+            }
+            let out = NSMutableAttributedString(attributedString: TranscriptText.plain(
+                lead, font: TranscriptFonts.monospaced(size: size, weight: 0.23)))
+            out.append(TranscriptText.plain(String(summary.title.dropFirst(lead.count)), font: regular, role: .secondary))
+            return out
+        }
+    }
+
+    /// A header's trailing items, laid out right to left from the chevron (`Spacing.m` before it).
+    struct Trailing {
+        enum Item {
+            case text(TextLayout)
+            case symbol(String, size: Double, tint: SymbolSlot.Tint)
+            case spinner
+        }
+
+        let context: TranscriptLayoutContext
+        let chevronSize: Double
+        /// Items right to left, each with its x and width.
+        private(set) var items: [(Item, x: Double, width: Double)] = []
+        /// Where the leftmost item starts.
+        private(set) var left: Double
+
+        init(context: TranscriptLayoutContext, chevronSize: Double) {
+            self.context = context
+            self.chevronSize = chevronSize
+            left = context.width - chevronSize - Double(Spacing.m)
+        }
+
+        var height: Double {
+            items.map { item, _, _ in
+                switch item {
+                case .text(let text): text.height
+                case .symbol(_, let size, _): size
+                case .spinner: ToolLayout.spinnerSize
+                }
+            }.max() ?? chevronSize
+        }
+
+        mutating func text(_ string: String, size: Double, role: TextRole, spacing: Double) {
+            let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: size))
+            let text = TextLayout(TranscriptText.plain(string, font: font, role: role), x: 0, width: .greatestFiniteMagnitude,
+                                  lineSpacing: 0, maxLines: 1)
+            push(.text(text), width: text.lines.first?.width ?? 0, spacing: spacing)
+        }
+
+        mutating func symbol(_ name: String, size: Double, tint: SymbolSlot.Tint, spacing: Double) {
+            push(.symbol(name, size: size, tint: tint), width: size * StatusRowLayout.symbolWidthRatio, spacing: spacing)
+        }
+
+        mutating func spinner() { push(.spinner, width: ToolLayout.spinnerSize, spacing: 0) }
+
+        /// `spacing` = the gap to the item on its right.
+        private mutating func push(_ item: Item, width: Double, spacing: Double) {
+            let right = items.isEmpty ? left : left - spacing
+            items.append((item, right - width, width))
+            left = right - width
+        }
+
+        func place(height: Double, texts: inout [PieceLayout.PlacedText], decorations: inout [PieceLayout.Decoration]) {
+            for (item, x, width) in items {
+                switch item {
+                case .text(let text):
+                    texts.append(.init(layout: text, origin: CGPoint(x: x, y: (height - text.height) / 2), role: .body))
+                case .symbol(let name, let size, let tint):
+                    decorations.append(.symbol(SymbolSlot(name: name, rect: CGRect(x: x, y: 0, width: width, height: height),
+                                                          tint: tint, pointSize: size)))
+                case .spinner:
+                    let size = ToolLayout.spinnerSize
+                    decorations.append(.spinner(CGRect(x: x, y: (height - size) / 2, width: size, height: size)))
+                }
+            }
+        }
+
+        func chevron(height: Double) -> CGRect {
+            CGRect(x: context.width - chevronSize, y: (height - chevronSize) / 2, width: chevronSize, height: chevronSize)
+        }
+    }
+
+    // MARK: Body
+
+    /// What a call shows expanded (`ToolBody`): its Edit/Write diff, else its result (pictures, output, "Output
+    /// truncated"), else its raw input; `Spacing.s` apart.
+    struct Body {
+        let tool: ToolRow
+        let context: TranscriptLayoutContext
+
+        func lay(into build: inout Build, from top: Double) {
+            var y = top
+            var first = true
+            func next() {
+                if !first { y += Double(Spacing.s) }
+                first = false
+            }
+            if let diff = EditDiff.lines(for: tool) {
+                next()
+                let language = Languages.canonical(ToolFile.fileExtension(of: tool))
+                let layout = DiffLayout.make(diff, language: language, width: context.width, bodySize: context.bodySize)
+                build.add(layout.piece, at: CGPoint(x: 0, y: y))
+                build.backdrops.append(.init(rect: CGRect(x: 0, y: y, width: context.width, height: layout.piece.height),
+                                             radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
+                build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width,
+                                                                           height: layout.piece.height),
+                                                      text: layout.text))
+                y += layout.piece.height
+            } else if let result = tool.result {
+                for slot in pictures(of: result, width: context.width) {
+                    next()
+                    let rect = slot.rect.offsetBy(dx: 0, dy: y)
+                    build.add(PieceLayout(texts: [], quoteBar: nil, height: slot.rect.height, decorations: [.picture(slot)]),
+                              at: CGPoint(x: 0, y: y))
+                    build.regions.append(context.linkingFiles
+                        ? AccessibleRegion(id: slot.id, rect: rect, text: String(localized: "Open Picture", bundle: .module),
+                                           kind: .picture(slot))
+                        : AccessibleRegion(id: nil, rect: rect, text: String(localized: "Screenshot", bundle: .module)))
+                    y += slot.rect.height
+                }
+                next()
+                let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+                let text = TextLayout(TranscriptText.plain(result.content, font: font), x: 0, width: context.width,
+                                      lineSpacing: 0)
+                y = clamp(text, x: 0, top: y, cap: ToolBodyMetrics.maxContentHeight, into: &build)
+                if result.truncated {
+                    next()
+                    let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+                    let string = String(localized: "Output truncated", bundle: .module)
+                    let note = TextLayout(TranscriptText.plain(string, font: caption, role: .secondary), x: 0,
+                                          width: context.width, lineSpacing: 0)
+                    build.add(PieceLayout(texts: [.init(layout: note, origin: .zero, role: .body)], quoteBar: nil,
+                                          height: note.height), at: CGPoint(x: 0, y: y))
+                    build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width,
+                                                                               height: note.height), text: string))
+                    y += note.height
+                }
+            } else if tool.input != .null {
+                next()
+                // `RawJSONTile` without a caption: the JSON (caption mono, secondary) `RawJSONTileMetrics.padding` in.
+                let padding = Double(RawJSONTileMetrics.padding)
+                let font = TranscriptFonts.monospaced(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+                let text = TextLayout(TranscriptText.plain(tool.input.prettyPrinted, font: font, role: .secondary), x: 0,
+                                      width: max(context.width - 2 * padding, 1), lineSpacing: 0)
+                let tileTop = y
+                let bottom = clamp(text, x: padding, top: y + padding, cap: RawJSONTileMetrics.maxBodyHeight, into: &build)
+                y = bottom + padding
+                build.backdrops.append(.init(rect: CGRect(x: 0, y: tileTop, width: context.width, height: y - tileTop),
+                                             radius: ToolLayout.cornerRadius, kind: .fill(.quaternaryHalf)))
+            }
+            // An empty body (no diff, result or input): the header toggles nothing but its chevron.
+            build.y = first ? top - Double(Spacing.s) : y
+        }
+
+        /// `text` at (`x`, `top`); taller than `cap`: a fold cuts it at `cap` (faded) with Show more / Show less under
+        /// it. Returns the bottom (all open).
+        private func clamp(_ text: TextLayout, x: Double, top: Double, cap: Double, into build: inout Build) -> Double {
+            build.add(PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height),
+                      at: CGPoint(x: x, y: top))
+            build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: x, y: top, width: context.width - 2 * x,
+                                                                       height: text.height), text: text.string.string))
+            guard text.height > cap + 0.5 else { return top + text.height }
+            let key = tool.id + ToolLayout.outputSuffix
+            let labelFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+            let label = { (string: String) in
+                TextLayout(TranscriptText.plain(string, font: labelFont, role: .secondary), x: 0,
+                           width: .greatestFiniteMagnitude, lineSpacing: 0)
+            }
+            let more = label(String(localized: "Show more", bundle: .module))
+            let less = label(String(localized: "Show less", bundle: .module))
+            let labelY = top + text.height + Double(Spacing.s)
+            for (layout, expanded) in [(more, false), (less, true)] {
+                build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: .body)], quoteBar: nil,
+                                      height: layout.height),
+                          at: CGPoint(x: x, y: labelY), shownWhen: FoldCondition(key: key, expanded: expanded))
+            }
+            let toggle = CGRect(x: x, y: labelY, width: max(more.lines.first?.width ?? 0, less.lines.first?.width ?? 0),
+                                height: max(more.height, less.height))
+            build.folds.append(Fold(key: key, expandsByDefault: false, start: top + cap, end: top + text.height,
+                                    toggle: toggle))
+            build.regions.append(AccessibleRegion(id: "tool-output-\(tool.id)", rect: toggle, text: less.string.string,
+                                                  kind: .toggle, collapsedText: more.string.string, key: key))
+            return toggle.maxY
+        }
+
+        /// The result's decodable pictures, each fitted in the row's width and `maxContentHeight` (as `ToolBody`'s
+        /// `scaledToFit`); sized from the image's header, never decoded here.
+        private func pictures(of result: ToolResult, width: Double) -> [PictureSlot] {
+            var slots: [PictureSlot] = []
+            for (index, picture) in (result.images ?? []).enumerated() {
+                guard let size = ToolLayout.pixelSize(picture.data), size.width > 0, size.height > 0 else { continue }
+                let scale = min(width / size.width, ToolBodyMetrics.maxContentHeight / size.height)
+                let fitted = CGSize(width: size.width * scale, height: size.height * scale)
+                slots.append(PictureSlot(rect: CGRect(origin: .zero, size: fitted), picture: picture,
+                                         slot: "\(result.toolUseID)|\(index)", path: ToolFile.path(of: tool),
+                                         id: "tool-picture-\(tool.id)-\(slots.count)"))
+            }
+            return slots
+        }
+    }
+
+    /// An image's pixel size from its header (no decode); nil: unreadable.
+    static func pixelSize(_ data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return CGSize(width: width, height: height)
+    }
+}
+
+/// An Edit/Write diff (`InlineDiffView`): one row per line, its `+`/`−` gutter (secondary, `gutterWidth`) and text
+/// (callout mono, wrapped, highlighted for the file's language up to `maxHighlightedLines`), `Spacing.m` in, added and
+/// removed lines on a wash; the border is the row's backdrop.
+enum DiffLayout {
+    static let maxHighlightedLines = 2_000
+    static let washOpacity = 0.18
+
+    struct Result {
+        let piece: PieceLayout
+        /// What it reads as: each line behind its gutter mark.
+        let text: String
+    }
+
+    static func make(_ lines: [DiffLine], language: String?, width: Double, bodySize: Double) -> Result {
+        let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: bodySize))
+        let padding = Double(Spacing.m)
+        let textX = padding + ToolLayout.gutterWidth + Double(Spacing.s)
+        let textWidth = max(width - textX - padding, 1)
+        let highlights = language != nil && lines.count <= maxHighlightedLines
+        var texts: [PieceLayout.PlacedText] = []
+        var decorations: [PieceLayout.Decoration] = []
+        var spoken: [String] = []
+        var y = 0.0
+        for line in lines {
+            let string = line.text.isEmpty ? " " : line.text
+            let spans = highlights ? HighlightedText.highlighter.spans(for: line.text, language: language) : []
+            let text = TextLayout(attributed(string, spans: spans, font: font), x: 0, width: textWidth, lineSpacing: 0)
+            let mark = InlineDiffView.gutter(line.kind)
+            let gutter = TextLayout(TranscriptText.plain(mark, font: font, role: .secondary), x: 0,
+                                    width: .greatestFiniteMagnitude, lineSpacing: 0)
+            let gutterX = padding + (ToolLayout.gutterWidth - (gutter.lines.first?.width ?? 0)) / 2
+            texts.append(.init(layout: gutter, origin: CGPoint(x: gutterX, y: y), role: .body))
+            texts.append(.init(layout: text, origin: CGPoint(x: textX, y: y), role: .body))
+            switch line.kind {
+            case .added: decorations.append(.fill(CGRect(x: 0, y: y, width: width, height: text.height), radius: 0, .diffAdded))
+            case .removed:
+                decorations.append(.fill(CGRect(x: 0, y: y, width: width, height: text.height), radius: 0, .diffRemoved))
+            case .context: break
+            }
+            spoken.append(mark + " " + line.text)
+            y += text.height
+        }
+        return Result(piece: PieceLayout(texts: texts, quoteBar: nil, height: y, decorations: decorations),
+                      text: spoken.joined(separator: "\n"))
+    }
+
+    /// `text` in `font`, each span's run in its syntax role (out-of-range spans skipped, as `HighlightedText`).
+    static func attributed(_ text: String, spans: [HighlightSpan], font: CTFont) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: TranscriptText.plain(text, font: font))
+        for span in spans where span.range.lowerBound >= 0 && span.range.upperBound <= out.length && !span.range.isEmpty {
+            let role = TextRole.syntax(span.kind)
+            guard role != .primary else { continue }
+            out.addAttribute(.transcriptRole, value: role.rawValue,
+                             range: NSRange(location: span.range.lowerBound, length: span.range.count))
+        }
+        return out
+    }
+}
+
+/// A tool call's `file_path` and its extension (`ToolBody`, `ToolLayout`).
+enum ToolFile {
+    static func path(of tool: ToolRow) -> String? {
+        guard let path = tool.input["file_path"]?.stringValue, !path.isEmpty else { return nil }
+        return path
+    }
+
+    static func fileExtension(of tool: ToolRow) -> String? {
+        guard let path = tool.input["file_path"]?.stringValue else { return nil }
+        let ext = (path as NSString).pathExtension
+        return ext.isEmpty ? nil : ext
+    }
+}
+
+extension RowLayout {
+    /// This row as folds only, to nest in a subagent: a one-toggle row (a thought) becomes a fold over its
+    /// expanded-only pieces; nil when it can't be (a clamped prompt's collapsed-only pieces).
+    func foldable() -> RowLayout? {
+        guard let collapsedHeight else { return self }
+        guard folds.isEmpty, collapsedToggle == nil, !pieces.contains(where: \.collapsedOnly), let toggle else { return nil }
+        let end = pieces.filter(\.expandedOnly).map { $0.origin.y + $0.layout.height }.max() ?? height
+        var chevron: CGRect?
+        let moved = pieces.map { placed -> PlacedPiece in
+            var placed = placed
+            placed.expandedOnly = false
+            for case .chevron(let rect) in placed.layout.decorations {
+                chevron = rect.offsetBy(dx: placed.origin.x, dy: placed.origin.y)
+            }
+            let kept = placed.layout.decorations.filter { if case .chevron = $0 { false } else { true } }
+            return PlacedPiece(layout: PieceLayout(texts: placed.layout.texts, quoteBar: placed.layout.quoteBar,
+                                                   height: placed.layout.height, decorations: kept),
+                               origin: placed.origin, quoteBarAbove: placed.quoteBarAbove, clipHeight: placed.clipHeight,
+                               opacity: placed.opacity, shownWhen: placed.shownWhen)
+        }
+        var row = RowLayout(id: id, version: version, context: context, pieces: moved, height: height, pieceKeys: pieceKeys,
+                            regions: regions.isEmpty ? toggleRegions(toggle) : regions)
+        row.folds = [Fold(key: expansionID, expandsByDefault: false, start: end - (height - collapsedHeight), end: end,
+                          toggle: toggle, chevron: chevron)]
+        row.backdrops = backdrops
+        return row
+    }
+
+    /// A one-toggle row's elements: its toggle (the label above it) and the rest as text.
+    private func toggleRegions(_ toggle: CGRect) -> [AccessibleRegion] {
+        let label = pieces.filter { !$0.expandedOnly }.flatMap { $0.layout.texts.map(\.layout.string.string) }.joined(separator: " ")
+        let body = pieces.filter(\.expandedOnly)
+        var regions = [AccessibleRegion(id: nil, rect: toggle, text: label, kind: .toggle, key: expansionID)]
+        if let top = body.map({ $0.origin.y }).min(), let bottom = body.map({ $0.origin.y + $0.layout.height }).max() {
+            regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: top, width: context.width, height: bottom - top),
+                                            text: body.flatMap { $0.layout.texts.map(\.layout.string.string) }
+                                                .joined(separator: "\n")))
+        }
+        return regions
+    }
+
+    /// A row without regions as one text element over its content (a nested reply).
+    func textRegions() -> [AccessibleRegion] {
+        guard let top = pieces.map({ $0.origin.y }).min() else { return [] }
+        let bottom = pieces.map { $0.origin.y + $0.layout.height }.max() ?? top
+        return [AccessibleRegion(id: nil, rect: CGRect(x: 0, y: top, width: context.width, height: bottom - top),
+                                 text: Self.text(of: pieces))]
+    }
+
+    /// Pieces' text as one string: a list marker before its item's text, an image as its name.
+    static func text(of pieces: [PlacedPiece]) -> String {
+        pieces.map { piece in
+            let texts = piece.layout.texts.sorted { $0.role == .marker && $1.role != .marker }.map(\.layout.string.string)
+            let images = piece.layout.decorations.compactMap { if case .image(let slot) = $0 { slot.name } else { nil } }
+            return (texts + images).joined(separator: " ")
+        }.joined(separator: "\n")
+    }
+}

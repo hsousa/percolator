@@ -92,7 +92,7 @@ struct ToolBody: View {
 
     var body: some View {
         if let diff = EditDiff.lines(for: tool) {
-            InlineDiffView(lines: diff, language: Languages.canonical(Self.fileExtension(of: tool)))
+            InlineDiffView(lines: diff, language: Languages.canonical(ToolFile.fileExtension(of: tool)))
         } else if let result = tool.result {
             let pictures = ToolResultPictures.pictures(of: result)
             ForEach(pictures.indices, id: \.self) { index in
@@ -118,7 +118,7 @@ struct ToolBody: View {
             .scaledToFit()
             .frame(maxWidth: .infinity, maxHeight: ToolBodyMetrics.maxContentHeight, alignment: .leading)
         if let files {
-            Button { files.view(.picture(data, path: Self.filePath(of: tool))) } label: { drawn.contentShape(Rectangle()) }
+            Button { files.view(.picture(data, path: ToolFile.path(of: tool))) } label: { drawn.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .help(Text("Open Picture", bundle: .module))
                 .accessibilityLabel(Text("Open Picture", bundle: .module))
@@ -128,16 +128,4 @@ struct ToolBody: View {
         }
     }
 
-    /// The call's `file_path`, if any.
-    static func filePath(of tool: ToolRow) -> String? {
-        guard let path = tool.input["file_path"]?.stringValue, !path.isEmpty else { return nil }
-        return path
-    }
-
-    /// The extension of the call's `file_path`, if any.
-    static func fileExtension(of tool: ToolRow) -> String? {
-        guard let path = tool.input["file_path"]?.stringValue else { return nil }
-        let ext = (path as NSString).pathExtension
-        return ext.isEmpty ? nil : ext
-    }
 }

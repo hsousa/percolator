@@ -20,8 +20,12 @@ final class TranscriptDrawnCell: NSView {
     }
 
     private(set) var rowLayout: RowLayout?
-    /// Whether the row's expanded-only pieces draw (the table's `TranscriptRowState`).
-    private(set) var isExpanded = false
+    /// The row's expansion (the table's `TranscriptRowState`, per key of its folds or its one toggle).
+    private(set) var expansion: Expansion = [:]
+    /// The state the row had before a collapse: drawn until the row shrinks to its new height (a wipe).
+    private var collapsingFrom: Expansion?
+    /// Whether the row's own toggle is expanded (a thought, a prompt, a tool's header).
+    var isExpanded: Bool { rowLayout?.isExpanded(in: expansion) ?? false }
     /// Thumbnails come from here (the surface's, `TranscriptTable.Input`); nil: images are unavailable. Other files
     /// load the shown row's thumbnails again through them.
     var files: TranscriptFiles? {
@@ -32,8 +36,16 @@ final class TranscriptDrawnCell: NSView {
             needsDisplay = true
         }
     }
-    /// A click on the layout's toggle, with the row's id.
-    var onToggle: ((String) -> Void)?
+    /// A click on a toggle: its `TranscriptRowState` key and default.
+    var onToggle: ((String, Bool) -> Void)?
+    /// Opens a subagent's task (`TranscriptTable.Input.openTask`) by its key in `taskKeys`; nil: no Open in Tasks.
+    var openTask: ((String) -> Void)? {
+        didSet { placeSubviews() }
+    }
+    /// Task keys by tool call (`TranscriptTable.Input.taskKeys`).
+    var taskKeys: [String: String] = [:] {
+        didSet { if taskKeys != oldValue { placeSubviews() } }
+    }
     /// Resends the last prompt (an exit row's Retry); nil: no Retry shows.
     var retry: (() -> Void)? {
         didSet { placeSubviews() }
@@ -54,7 +66,10 @@ final class TranscriptDrawnCell: NSView {
     var now: () -> Date = Date.init
     /// The native views a row may carry, made the first time a row needs one: Retry, the activity spinner, the tiles.
     private(set) var retryButton: NSButton?
-    private(set) var spinner: GlyphSpinnerNSView?
+    /// Spinners: the activity row's, a running tool's (several in a subagent).
+    private(set) var spinners: [GlyphSpinnerNSView] = []
+    var spinner: GlyphSpinnerNSView? { spinners.first { !$0.isHidden } }
+    private(set) var openTaskButton: NSButton?
     private(set) var attachmentRow: TranscriptAttachmentRowView?
     private var elapsedTimer: Timer?
     /// The shown row started a fade-in when it appeared.
@@ -66,10 +81,13 @@ final class TranscriptDrawnCell: NSView {
     private var regionElements: [NSAccessibilityElement] = []
     private var thumbnails: [String: Thumbnail] = [:]
     private var thumbnailLoads: [String: Task<Void, Never>] = [:]
-    private var pressedToggle = false
-    /// The disclosure chevron: its own view, so its turn animates (`frameCenterRotation`).
-    private let chevron = NSImageView()
-    /// Whether the chevron's last turn animated.
+    /// What the mouse went down on: released on it, it acts.
+    private var pressed: Press?
+    /// Disclosure chevrons, one per toggle that has one: own views, so their turns animate (`frameCenterRotation`).
+    private var chevrons: [NSImageView] = []
+    /// Where each chevron sits (unturned) and the key it shows.
+    private var placedChevrons: [(key: String, rect: CGRect)] = []
+    /// Whether the last chevron turn animated.
     private(set) var chevronAnimated = false
 
     override init(frame: NSRect) {
@@ -79,10 +97,6 @@ final class TranscriptDrawnCell: NSView {
         // Until #741 gives each row its text and link elements: the row's text as one element.
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
-        chevron.isHidden = true
-        chevron.imageScaling = .scaleNone
-        chevron.setAccessibilityElement(false)
-        addSubview(chevron)
     }
 
     @available(*, unavailable)
@@ -98,16 +112,27 @@ final class TranscriptDrawnCell: NSView {
     /// Shows `layout`, `expanded` or not (`animated`: the chevron turns over `Motion.toggleDuration`). Reuse is a swap of
     /// layouts; another row's drops the thumbnails (and the loads) of the last one.
     func show(_ layout: RowLayout, expanded: Bool = false, animated: Bool = false) {
-        let expanded = layout.collapsedHeight != nil && expanded
+        show(layout, expansion: layout.collapsedHeight == nil ? [:] : [layout.expansionID: expanded], animated: animated)
+    }
+
+    /// Shows `layout` in `expansion` (a key absent: its default). A collapse keeps drawing the previous state until the
+    /// row is down to its new height.
+    func show(_ layout: RowLayout, expansion: Expansion, animated: Bool = false) {
+        let expansion = layout.expansion { key, defaultValue in expansion[key] ?? defaultValue }
         guard layout.id != rowLayout?.id || layout.version != rowLayout?.version || layout.context != rowLayout?.context
-            || expanded != isExpanded else { return }
+            || expansion != self.expansion else { return }
         let newRow = layout.id != rowLayout?.id
         if newRow { dropThumbnails() }
-        let turns = layout.id == rowLayout?.id && expanded != isExpanded
+        let turned = newRow ? [] : Set(expansion.keys.filter { expansion[$0] != self.expansion[$0] })
+        if !newRow, !turned.isEmpty, layout.height(expansion) < layout.height(self.expansion) - 0.5 {
+            collapsingFrom = collapsingFrom ?? self.expansion
+        } else if newRow || !turned.isEmpty {
+            collapsingFrom = nil
+        }
         rowLayout = layout
-        isExpanded = expanded
+        self.expansion = expansion
         updateAccessibility()
-        placeChevron(animated: turns && animated)
+        placeChevrons(turned: animated ? turned : [])
         placeSubviews()
         updateElapsedTimer()
         loadThumbnails(layout)
@@ -140,34 +165,54 @@ final class TranscriptDrawnCell: NSView {
 
     // MARK: Native subviews
 
-    /// The decorations of the pieces drawn now (the row's expansion state), with their pieces' origins.
+    /// The decorations of the pieces drawn now (the row's expansion state), with their pieces' origins as drawn.
     private func shownDecorations() -> [(PieceLayout.Decoration, RowLayout.PlacedPiece)] {
         guard let rowLayout else { return [] }
-        return rowLayout.pieces.filter(isShown).flatMap { placed in placed.layout.decorations.map { ($0, placed) } }
+        let geometry = self.geometry
+        return rowLayout.pieces.filter(isShown).flatMap { placed in
+            placed.layout.decorations.map { ($0, placed.offsetBy(CGPoint(x: 0, y: geometry.y(placed.origin.y) - placed.origin.y))) }
+        }
     }
 
+    /// The state drawn now: the row's, or while a collapse shrinks the row the state before it.
+    var shownExpansion: Expansion {
+        guard let collapsingFrom, let rowLayout, Double(bounds.height) > rowLayout.height(expansion) + 0.5 else { return expansion }
+        return collapsingFrom
+    }
+
+    /// Where the row's all-open positions draw in the shown state.
+    var geometry: FoldGeometry { FoldGeometry(folds: rowLayout?.folds ?? [], expansion: shownExpansion) }
+
     /// Whether a piece draws in the row's current state (expanded-only and collapsed-only pieces swap once the row is
-    /// back at its collapsed height: a collapse wipes the expanded pieces first).
+    /// back at its collapsed height: a collapse wipes the expanded pieces first); a folded-away piece doesn't.
     func isShown(_ piece: RowLayout.PlacedPiece) -> Bool {
         if piece.expandedOnly { return drawsExpandedPieces }
         if piece.collapsedOnly { return !drawsExpandedPieces }
-        return true
+        if let condition = piece.shownWhen {
+            let fold = rowLayout?.folds.first { $0.key == condition.key }
+            guard (shownExpansion[condition.key] ?? fold?.expandsByDefault ?? false) == condition.expanded else { return false }
+        }
+        return !geometry.hides(top: piece.origin.y, bottom: piece.origin.y + piece.layout.height)
     }
 
-    /// Retry, the spinner and the tiles where the layout put them (hidden when it has none, Retry also without `retry`).
+    /// Retry, the spinners, Open in Tasks and the tiles where the layout put them (hidden when it has none, Retry also
+    /// without `retry`, Open in Tasks without `openTask` or a task for the call).
     func placeSubviews() {
         let x = Self.contentX(width: Double(bounds.width))
-        var retryRect: CGRect?, spinnerRect: CGRect?
+        var retryRect: CGRect?, spinnerRects: [CGRect] = [], openRect: (CGRect, String)?
         var tiles: (AttachmentRowSlot, CGRect, Double)?
         for (decoration, placed) in shownDecorations() {
             let origin = CGPoint(x: x + placed.origin.x, y: placed.origin.y)
             switch decoration {
             case .retry(let rect): retryRect = rect.offsetBy(dx: origin.x, dy: origin.y)
-            case .spinner(let rect): spinnerRect = rect.offsetBy(dx: origin.x, dy: origin.y)
+            case .spinner(let rect): spinnerRects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
             case .attachments(let slot): tiles = (slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y), placed.opacity)
+            case .openInTasks(let rect, let tool):
+                if openTask != nil, let key = taskKeys[tool] { openRect = (rect.offsetBy(dx: origin.x, dy: origin.y), key) }
             default: break
             }
         }
+        placeOpenTask(openRect)
         if let retryRect, retry != nil {
             let button = retryButton ?? {
                 let button = NSButton(title: String(localized: "Retry", bundle: .module), target: self,
@@ -186,21 +231,22 @@ final class TranscriptDrawnCell: NSView {
         } else {
             retryButton?.isHidden = true
         }
-        if let spinnerRect {
-            let view = spinner ?? {
-                let view = GlyphSpinnerNSView()
-                view.setAccessibilityElement(false)
-                addSubview(view)
-                spinner = view
-                return view
-            }()
+        while spinners.count < spinnerRects.count {
+            let view = GlyphSpinnerNSView()
+            view.setAccessibilityElement(false)
+            addSubview(view)
+            spinners.append(view)
+        }
+        var color = NSColor.secondaryLabelColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.secondaryLabelColor.cgColor }
+        for (index, view) in spinners.enumerated() {
+            guard index < spinnerRects.count else {
+                view.isHidden = true
+                continue
+            }
             view.isHidden = false
-            view.frame = spinnerRect
-            var color = NSColor.secondaryLabelColor.cgColor
-            effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.secondaryLabelColor.cgColor }
+            view.frame = spinnerRects[index]
             view.arc.update(color: color, reduceMotion: reduceMotion)
-        } else {
-            spinner?.isHidden = true
         }
         if let (slot, rect, opacity) = tiles {
             let row = attachmentRow ?? {
@@ -220,6 +266,37 @@ final class TranscriptDrawnCell: NSView {
     }
 
     @objc private func retryPressed() { retry?() }
+
+    /// The task key Open in Tasks opens.
+    private var openTaskKey: String?
+
+    private func placeOpenTask(_ placement: (CGRect, String)?) {
+        guard let (rect, key) = placement else {
+            openTaskButton?.isHidden = true
+            openTaskKey = nil
+            return
+        }
+        let button = openTaskButton ?? {
+            let button = NSButton(title: String(localized: "Open in Tasks", bundle: .module), target: self,
+                                  action: #selector(openTaskPressed))
+            button.isBordered = false
+            button.contentTintColor = .controlAccentColor
+            button.font = .preferredFont(forTextStyle: .caption1)
+            button.setAccessibilityIdentifier("open-in-tasks")
+            addSubview(button)
+            openTaskButton = button
+            return button
+        }()
+        openTaskKey = key
+        button.isHidden = false
+        button.sizeToFit()
+        button.frame = CGRect(x: rect.minX, y: rect.midY - button.frame.height / 2, width: button.frame.width,
+                              height: button.frame.height)
+    }
+
+    @objc private func openTaskPressed() {
+        if let openTaskKey { openTask?(openTaskKey) }
+    }
 
     // MARK: Elapsed time
 
@@ -270,17 +347,22 @@ final class TranscriptDrawnCell: NSView {
     /// The expanded-only pieces draw: expanded, or collapsing while the row is still taller than collapsed (the row
     /// shrinks over them, clipped: a wipe, never a blank that shrinks).
     var drawsExpandedPieces: Bool {
-        guard let collapsed = rowLayout?.collapsedHeight else { return false }
-        return isExpanded || Double(bounds.height) > collapsed + 0.5
+        guard let rowLayout, rowLayout.collapsedHeight != nil else { return false }
+        return shownExpansion[rowLayout.expansionID] ?? false
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        let collapsing = !isExpanded && rowLayout?.collapsedHeight != nil && newSize.height < frame.height
-        let shownBefore = drawsExpandedPieces
+        let collapsing = collapsingFrom != nil && newSize.height < frame.height
+        let shownBefore = shownExpansion
         super.setFrameSize(newSize)
         if collapsing { needsDisplay = true }
-        // A collapse that reached the collapsed height swaps to the collapsed pieces (and their tiles, regions).
-        if shownBefore != drawsExpandedPieces { placeSubviews() }
+        // A collapse that reached its height swaps to the collapsed state (pieces, tiles, chevrons, regions).
+        if shownBefore != shownExpansion {
+            collapsingFrom = nil
+            placeChevrons(turned: [])
+            placeSubviews()
+            needsDisplay = true
+        }
     }
 
     /// Where the layout's x = 0 falls in a cell `width` wide.
@@ -364,34 +446,53 @@ final class TranscriptDrawnCell: NSView {
 
     override func accessibilityPerformPress() -> Bool {
         guard let id = rowLayout?.expansionID, rowLayout?.toggle != nil else { return false }
-        onToggle?(id)
+        onToggle?(id, false)
         return true
+    }
+
+    /// Whether `key` shows expanded (its fold's default when unset).
+    func isExpanded(_ key: String) -> Bool {
+        expansion[key] ?? rowLayout?.folds.first { $0.key == key }?.expandsByDefault ?? false
+    }
+
+    /// A toggle region's key and default.
+    func toggleTarget(_ region: AccessibleRegion) -> (String, Bool)? {
+        guard let rowLayout else { return nil }
+        let key = region.key ?? rowLayout.expansionID
+        return (key, rowLayout.folds.first { $0.key == key }?.expandsByDefault ?? false)
     }
 
     /// The region elements for the current state, at their frames in the cell, then the shown native views.
     private func updateAccessibilityChildren() {
         guard let rowLayout, !rowLayout.regions.isEmpty else { return }
         let x = Self.contentX(width: Double(bounds.width))
-        if regionsFor?.id != rowLayout.id || regionsFor?.version != rowLayout.version
-            || regionElements.count != rowLayout.regions.count {
-            regionElements = rowLayout.regions.map { RegionElement(cell: self, region: $0) }
+        let geometry = self.geometry
+        // Folded-away regions aren't elements; the rest as drawn now.
+        let shown = rowLayout.regions.filter { !geometry.hides(top: $0.rect.minY, bottom: $0.rect.maxY) }
+        if regionsFor?.id != rowLayout.id || regionsFor?.version != rowLayout.version || regionElements.count != shown.count
+            || zip(regionElements, shown).contains(where: { ($0 as? RegionElement)?.region != $1 }) {
+            regionElements = shown.map { RegionElement(cell: self, region: $0) }
             regionsFor = (rowLayout.id, rowLayout.version)
         }
-        for case let (element as RegionElement, region) in zip(regionElements, rowLayout.regions) {
+        for case let (element as RegionElement, region) in zip(regionElements, shown) {
             element.region = region
             element.setAccessibilityParent(self)
             element.setAccessibilityIdentifier(region.id)
-            element.rectInCell = region.rect(expanded: isExpanded).offsetBy(dx: x, dy: 0)
-            let text = region.text(expanded: isExpanded)
+            let expanded = region.kind == .toggle ? isExpanded(region.key ?? rowLayout.expansionID) : isExpanded
+            element.rectInCell = geometry.rect(region.rect(expanded: expanded)).offsetBy(dx: x, dy: 0)
+            let text = region.text(expanded: expanded)
             switch region.kind {
             case .text:
                 element.setAccessibilityRole(.staticText)
                 element.setAccessibilityValue(text)
+            case .picture:
+                element.setAccessibilityRole(.button)
+                element.setAccessibilityLabel(text)
             case .toggle:
                 element.setAccessibilityRole(.button)
                 element.setAccessibilityLabel(text)
-                element.setAccessibilityValue(isExpanded ? String(localized: "Expanded", bundle: .module)
-                                                         : String(localized: "Collapsed", bundle: .module))
+                element.setAccessibilityValue(expanded ? String(localized: "Expanded", bundle: .module)
+                                                       : String(localized: "Collapsed", bundle: .module))
             case .container:
                 element.setAccessibilityRole(.group)
                 let child = element.textChild ?? RegionElement(cell: self, region: region)
@@ -406,6 +507,7 @@ final class TranscriptDrawnCell: NSView {
         }
         var views: [NSView] = []
         if let retryButton, !retryButton.isHidden { views.append(retryButton) }
+        if let openTaskButton, !openTaskButton.isHidden { views.append(openTaskButton) }
         if let attachmentRow, !attachmentRow.isHidden { views += attachmentRow.tiles }
         views.forEach { $0.setAccessibilityParent(self) }
         setAccessibilityChildren(regionElements + views)
@@ -422,7 +524,7 @@ final class TranscriptDrawnCell: NSView {
     private func regionHitTest(_ point: NSPoint) -> Any? {
         guard let window, rowLayout?.regions.isEmpty == false else { return super.accessibilityHitTest(point) }
         let inCell = convert(window.convertPoint(fromScreen: point), from: nil)
-        for view in [retryButton as NSView?] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? }) {
+        for view in [retryButton as NSView?, openTaskButton] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? }) {
             guard let view, !view.isHidden, view.convert(view.bounds, to: self).contains(inCell) else { continue }
             return view
         }
@@ -462,90 +564,165 @@ final class TranscriptDrawnCell: NSView {
 
         override func accessibilityPerformPress() -> Bool {
             // Accessibility calls in on main.
-            guard region.kind == .toggle, let cell else { return false }
+            guard let cell else { return false }
+            let region = region
             return MainActor.assumeIsolated {
-                guard let id = cell.rowLayout?.expansionID else { return false }
-                cell.onToggle?(id)
-                return true
+                switch region.kind {
+                case .toggle:
+                    guard let (key, defaultValue) = cell.toggleTarget(region) else { return false }
+                    cell.onToggle?(key, defaultValue)
+                    return true
+                case .picture(let slot):
+                    return cell.openPicture(slot)
+                case .text, .container:
+                    return false
+                }
             }
         }
     }
 
     // MARK: Chevron
 
-    /// The chevron's turn in degrees (90 = pointing down); nil: the row has none.
-    var chevronAngle: Double? { chevron.isHidden ? nil : Double(isExpanded ? 90 : 0) }
+    /// The first chevron's turn in degrees (90 = pointing down); nil: the row has none.
+    var chevronAngle: Double? { chevronAngle(at: 0) }
 
-    /// Where the chevron sits unturned, in the cell; nil: the row has none.
-    private var chevronRect: CGRect? {
-        let x = Self.contentX(width: Double(bounds.width))
-        return rowLayout?.pieces.lazy.compactMap { placed -> CGRect? in
-            for case .chevron(let rect) in placed.layout.decorations {
-                return rect.offsetBy(dx: x + placed.origin.x, dy: placed.origin.y)
-            }
-            return nil
-        }.first
+    /// The `index`th shown chevron's turn; nil: none there.
+    func chevronAngle(at index: Int) -> Double? {
+        guard index < placedChevrons.count else { return nil }
+        return isExpanded(placedChevrons[index].key) ? 90 : 0
     }
 
-    private var placedChevron: CGRect?
-
-    private func placeChevron(animated: Bool) {
-        guard let rect = chevronRect else {
-            chevron.isHidden = true
-            placedChevron = nil
-            return
-        }
-        chevron.isHidden = false
-        chevron.image = Self.symbol("chevron.right", size: rect.height, color: .tertiaryLabelColor)
-        chevron.frameCenterRotation = 0
-        chevron.frame = rect
-        placedChevron = rect
-        // Clockwise on screen in this flipped view, as SwiftUI's `rotationEffect(.degrees(90))`.
-        let angle: CGFloat = isExpanded ? 90 : 0
-        chevronAnimated = animated
-        if animated {
-            chevron.frameCenterRotation = isExpanded ? 0 : 90
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Motion.toggleDuration(reduceMotion: false)
-                chevron.animator().frameCenterRotation = angle
+    /// The chevrons shown now (unturned, in the cell) with their keys: the one-toggle row's, then each fold's not
+    /// folded away.
+    private var chevronPlacements: [(key: String, rect: CGRect)] {
+        guard let rowLayout else { return [] }
+        let x = Self.contentX(width: Double(bounds.width))
+        var result: [(key: String, rect: CGRect)] = []
+        for placed in rowLayout.pieces {
+            for case .chevron(let rect) in placed.layout.decorations {
+                result.append((rowLayout.expansionID, rect.offsetBy(dx: x + placed.origin.x, dy: placed.origin.y)))
             }
-        } else {
-            chevron.frameCenterRotation = angle
         }
+        let geometry = self.geometry
+        for fold in rowLayout.folds {
+            guard let rect = fold.chevron, !geometry.hides(top: rect.minY, bottom: rect.maxY) else { continue }
+            result.append((fold.key, geometry.rect(rect).offsetBy(dx: x, dy: 0)))
+        }
+        return result
+    }
+
+    /// Places the chevrons, turning those of `turned` keys animated.
+    private func placeChevrons(turned: Set<String>) {
+        let placements = chevronPlacements
+        while chevrons.count < placements.count {
+            let view = NSImageView()
+            view.imageScaling = .scaleNone
+            view.setAccessibilityElement(false)
+            addSubview(view)
+            chevrons.append(view)
+        }
+        chevronAnimated = false
+        for (index, view) in chevrons.enumerated() {
+            guard index < placements.count else {
+                view.isHidden = true
+                continue
+            }
+            let (key, rect) = placements[index]
+            view.isHidden = false
+            view.image = Self.symbol("chevron.right", size: rect.height, color: .tertiaryLabelColor)
+            view.frameCenterRotation = 0
+            view.frame = rect
+            // Clockwise on screen in this flipped view, as SwiftUI's `rotationEffect(.degrees(90))`.
+            let expanded = isExpanded(key)
+            let angle: CGFloat = expanded ? 90 : 0
+            if turned.contains(key) {
+                chevronAnimated = true
+                view.frameCenterRotation = expanded ? 0 : 90
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = Motion.toggleDuration(reduceMotion: false)
+                    view.animator().frameCenterRotation = angle
+                }
+            } else {
+                view.frameCenterRotation = angle
+            }
+        }
+        placedChevrons = placements
     }
 
     override func layout() {
         super.layout()
-        // Only a moved chevron (a new width) is placed again: a height change mid-animation leaves its turn alone.
-        if chevronRect != placedChevron { placeChevron(animated: false) }
+        // Only moved chevrons (a new width) are placed again: a height change mid-animation leaves their turns alone.
+        let placements = chevronPlacements
+        if placements.map(\.rect) != placedChevrons.map(\.rect) || placements.map(\.key) != placedChevrons.map(\.key) {
+            placeChevrons(turned: [])
+        }
         placeSubviews()
     }
 
     // MARK: Toggle
 
-    /// A click at `point` (cell coordinates): on the layout's toggle it toggles the row (true), else nothing.
+    /// What a press lands on.
+    enum Press: Equatable {
+        case toggle(key: String, default: Bool)
+        case picture(PictureSlot)
+    }
+
+    /// A click at `point` (cell coordinates): on a toggle it toggles it, on a picture it opens it (true), else nothing.
     @discardableResult
     func click(at point: CGPoint) -> Bool {
-        guard hitsToggle(point), let id = rowLayout?.expansionID else { return false }
-        onToggle?(id)
+        guard let target = press(at: point) else { return false }
+        return perform(target)
+    }
+
+    private func perform(_ press: Press) -> Bool {
+        switch press {
+        case .toggle(let key, let defaultValue):
+            onToggle?(key, defaultValue)
+            return true
+        case .picture(let slot):
+            return openPicture(slot)
+        }
+    }
+
+    /// The toggle or picture under `point` (cell coordinates): the innermost (last laid out) wins.
+    func press(at point: CGPoint) -> Press? {
+        guard let rowLayout else { return nil }
+        let x = Self.contentX(width: Double(bounds.width))
+        let point = CGPoint(x: point.x - x, y: point.y)
+        if files != nil {
+            for case (.picture(let slot), let placed) in shownDecorations()
+            where slot.rect.offsetBy(dx: placed.origin.x, dy: placed.origin.y).contains(point) {
+                return .picture(slot)
+            }
+        }
+        let geometry = self.geometry
+        for fold in rowLayout.folds.reversed() where !geometry.hides(top: fold.toggle.minY, bottom: fold.toggle.maxY) {
+            if geometry.rect(fold.toggle).contains(point) { return .toggle(key: fold.key, default: fold.expandsByDefault) }
+        }
+        if let toggle = rowLayout.toggle(expanded: isExpanded), toggle.contains(point) {
+            return .toggle(key: rowLayout.expansionID, default: false)
+        }
+        return nil
+    }
+
+    /// Opens a picture in the viewer (`TranscriptFiles`); false without files.
+    @discardableResult
+    func openPicture(_ slot: PictureSlot) -> Bool {
+        guard let files else { return false }
+        files.view(.picture(slot.picture.data, path: slot.path))
         return true
     }
 
-    private func hitsToggle(_ point: CGPoint) -> Bool {
-        guard let toggle = rowLayout?.toggle(expanded: isExpanded) else { return false }
-        return toggle.offsetBy(dx: Self.contentX(width: Double(bounds.width)), dy: 0).contains(point)
-    }
-
-    /// The toggle acts like a button: pressed on it, released on it.
+    /// A toggle or picture acts like a button: pressed on it, released on it.
     override func mouseDown(with event: NSEvent) {
-        pressedToggle = hitsToggle(convert(event.locationInWindow, from: nil))
-        if !pressedToggle { super.mouseDown(with: event) }
+        pressed = press(at: convert(event.locationInWindow, from: nil))
+        if pressed == nil { super.mouseDown(with: event) }
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard pressedToggle else { return super.mouseUp(with: event) }
-        pressedToggle = false
-        click(at: convert(event.locationInWindow, from: nil))
+        guard let pressed else { return super.mouseUp(with: event) }
+        self.pressed = nil
+        if press(at: convert(event.locationInWindow, from: nil)) == pressed { _ = perform(pressed) }
     }
 
     // MARK: Drawing
@@ -556,12 +733,21 @@ final class TranscriptDrawnCell: NSView {
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        let geometry = self.geometry
+        for backdrop in rowLayout.backdrops {
+            let rect = geometry.rect(backdrop.rect).offsetBy(dx: x, dy: 0)
+            guard rect.height > 0.5, rect.intersects(dirtyRect) else { continue }
+            Self.draw(backdrop, in: rect, context: context)
+        }
         for placed in rowLayout.pieces where isShown(placed) {
-            let pieceX = x + placed.origin.x, pieceY = placed.origin.y
+            let top = placed.origin.y
+            // A fold cutting the piece (a clamped output): drawn to the cut, fading out above it.
+            let cut = geometry.clipHeight(top: top, bottom: top + placed.layout.height)
+            let pieceX = x + placed.origin.x, pieceY = geometry.y(top)
             guard CGRect(x: 0, y: pieceY - placed.quoteBarAbove, width: bounds.width,
                          height: placed.layout.height + placed.quoteBarAbove).intersects(dirtyRect) else { continue }
             context.saveGState()
-            if let clip = placed.clipHeight {
+            if let clip = [placed.clipHeight, cut].compactMap({ $0 }).min() {
                 context.clip(to: CGRect(x: 0, y: pieceY, width: bounds.width, height: clip))
             }
             // A dimmed piece (a queued prompt) composites as one group, as SwiftUI's `.opacity` on the block does.
@@ -580,6 +766,10 @@ final class TranscriptDrawnCell: NSView {
                                     width: bar.width, height: bar.height + placed.quoteBarAbove))
             }
             let fade = placed.layout.decorations.lazy.compactMap { if case .fade(let rect) = $0 { rect } else { nil } }.first
+                ?? cut.map { cut in
+                    let height = min(PromptBubbleMetrics.fadeHeight, cut)
+                    return CGRect(x: 0, y: cut - height, width: bounds.width, height: height)
+                }
             if fade != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
             for text in placed.layout.texts {
                 Self.drawText(text.layout, at: CGPoint(x: pieceX + text.origin.x, y: pieceY + text.origin.y),
@@ -665,17 +855,57 @@ final class TranscriptDrawnCell: NSView {
                                    cornerHeight: radius, transform: nil))
             context.fillPath()
         case .symbol(let slot):
-            let size = slot.rect.width / StatusRowLayout.symbolWidthRatio
+            let size = slot.pointSize ?? slot.rect.width / StatusRowLayout.symbolWidthRatio
             guard let image = Self.symbol(slot.name, size: size, color: Self.color(slot.tint)) else { return }
             let rect = slot.rect.offsetBy(dx: origin.x, dy: origin.y)
             let imageSize = image.size
             image.draw(in: CGRect(x: rect.midX - imageSize.width / 2, y: rect.midY - imageSize.height / 2,
                                   width: imageSize.width, height: imageSize.height),
                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        case .fill(let rect, let radius, let style):
+            Self.fill(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: Self.color(style), in: context)
+        case .picture(let slot):
+            drawPicture(slot, in: slot.rect.offsetBy(dx: origin.x, dy: origin.y), context: context)
         // The text pass applies the fade; native views and the time draw the rest.
-        case .fade, .attachments, .retry, .spinner, .elapsed:
+        case .fade, .attachments, .retry, .spinner, .elapsed, .openInTasks:
             break
         }
+    }
+
+    private static func fill(_ rect: CGRect, radius: Double, color: NSColor, in context: CGContext) {
+        context.setFillColor(color.cgColor)
+        if radius > 0 {
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+        } else {
+            context.fill(rect)
+        }
+    }
+
+    private static func draw(_ backdrop: RowLayout.Backdrop, in rect: CGRect, context: CGContext) {
+        switch backdrop.kind {
+        case .fill(let style):
+            fill(rect, radius: backdrop.radius, color: color(style), in: context)
+        case .border(let style):
+            let radius = max(backdrop.radius - 0.5, 0)
+            context.setStrokeColor(color(style).cgColor)
+            context.setLineWidth(1)
+            context.addPath(CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius,
+                                   transform: nil))
+            context.strokePath()
+        }
+    }
+
+    /// A tool result's picture in its slot (decoded once per slot, `ToolResultPictures`).
+    private func drawPicture(_ slot: PictureSlot, in rect: CGRect, context: CGContext) {
+        guard let image = ToolResultPictures.image(slot.picture, slot: slot.slot) else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        // CGImage draws bottom-up: flipped back within its frame.
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
     }
 
     /// The thumbnail fitted in the slot (leading, centred vertically, rounded), else a placeholder card while it loads,
@@ -731,52 +961,10 @@ final class TranscriptDrawnCell: NSView {
         return image
     }
 
-    // MARK: Colours (as the SwiftUI cells draw them)
-
-    /// `InlineFileImage`'s rounding.
-    static let imageCornerRadius = 8.0
-    /// Inline code chips: `ProseRenderer`'s primary at `ChipRects.opacity`.
-    static var chipColor: NSColor { NSColor.labelColor.withAlphaComponent(ChipRects.opacity) }
-    /// `ProseRowView`'s quote bar: secondary at half.
-    static var quoteBarColor: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.5) }
-    /// `Divider`.
-    static var ruleColor: NSColor { .separatorColor }
-    /// `PromptBlock`'s `.fill.secondary`.
-    static var bubbleColor: NSColor { .secondarySystemFill }
-    /// `PromptTokenRuns.chipBackground`.
-    static var tokenColor: NSColor { NSColor.labelColor.withAlphaComponent(PromptTokenRuns.chipBackgroundOpacity) }
-
-    static func color(_ tint: SymbolSlot.Tint) -> NSColor {
-        switch tint {
-        case .secondary: .secondaryLabelColor
-        case .tertiary: .tertiaryLabelColor
-        // `Color.statusError` / `.statusWaiting`.
-        case .error: .systemRed
-        case .waiting: .systemOrange
-        }
-    }
-    /// `ThinkingLine`'s bar (`.quaternary`).
-    static var thoughtBarColor: NSColor { .quaternaryLabelColor }
-
-    static func color(_ role: TextRole) -> NSColor {
-        switch role {
-        case .primary, .code: .labelColor
-        case .secondary: .secondaryLabelColor
-        // SwiftUI `Text` links draw in the tint: the accent colour.
-        case .link: .controlAccentColor
-        // `Color.statusError`.
-        case .error: .systemRed
-        }
-    }
-
     /// The row's text as one string (until #741): a list marker before its item's text, an image as its name, a thought
     /// only while expanded.
     static func text(of layout: RowLayout, expanded: Bool = false) -> String {
-        layout.pieces.filter { expanded || !$0.expandedOnly }.map { piece in
-            let texts = piece.layout.texts.sorted { $0.role == .marker && $1.role != .marker }.map(\.layout.string.string)
-            let images = piece.layout.decorations.compactMap { if case .image(let slot) = $0 { slot.name } else { nil } }
-            return (texts + images).joined(separator: " ")
-        }.joined(separator: "\n")
+        RowLayout.text(of: layout.pieces.filter { expanded || !$0.expandedOnly })
     }
 }
 #endif

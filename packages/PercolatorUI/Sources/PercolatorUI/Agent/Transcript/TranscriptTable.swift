@@ -102,14 +102,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// The generation of the rows applied last and whether Load earlier led them: the next rows' change hint applies
     /// only on top of exactly those (#628).
     private var appliedGeneration = 0, appliedLeading = 0
-    private var retry: (() -> Void)?
+    private(set) var retry: (() -> Void)?
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
     private var openTask: ((String) -> Void)?
     private var taskKeys: [String: String] = [:]
     private(set) var messageActionContext = MessageActionContext()
-    private var providerInfo: ProviderInfo?
+    private(set) var providerInfo: ProviderInfo?
     private var linkPreviewer: LinkPreviewer?
-    private var transcriptAttachments: TranscriptAttachments?
+    private(set) var transcriptAttachments: TranscriptAttachments?
     private(set) var transcriptFiles: TranscriptFiles?
     private var isLoadingOlder = false
     var linksFiles: Bool { transcriptFiles != nil }
@@ -443,7 +443,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let item = items[index]
         if case .bottom = item { return Self.edgeInset }
         switch kind(ofItem: index) {
-        case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expanded: isExpanded(item.id))
+        case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expanded: isExpanded(layout.expansionID))
         case .waiting(.none), .hosted: break
         }
         let width = width
@@ -718,6 +718,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         for (id, cell) in prepared {
             if let index = indexByID[id] { cell.rootView = content(for: index) }
         }
+        refreshDrawnCells()  // drawn cells take Retry and the attachments source too
     }
 
     // MARK: Scrolling

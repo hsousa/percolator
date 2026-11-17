@@ -391,15 +391,15 @@ import Testing
 
     @Test func aRowNotCustomDrawnIsCachedAsNoLayout() async {
         let store = TranscriptLayoutStore()
-        let prompt = TranscriptRow.prompt(UserMessage(id: "p", text: "hi", parentToolUseID: nil))
+        let hosted = TranscriptRow.notice(id: "p", .string("unrecognized"))
         var landed: [String] = []
-        store.request([prompt], in: Self.context) { landed.append($0) }
-        #expect(!store.isResolved(prompt, in: Self.context))
+        store.request([hosted], in: Self.context) { landed.append($0) }
+        #expect(!store.isResolved(hosted, in: Self.context))
         #expect(await waitUntil { store.isIdle })
         #expect(landed == ["p"], "the host learns the row stays a SwiftUI cell")
-        #expect(store.layout(for: prompt, in: Self.context) == nil)
-        #expect(store.isResolved(prompt, in: Self.context))
-        store.request([prompt], in: Self.context) { _ in }
+        #expect(store.layout(for: hosted, in: Self.context) == nil)
+        #expect(store.isResolved(hosted, in: Self.context))
+        store.request([hosted], in: Self.context) { _ in }
         #expect(store.rowBuilds == 1)
     }
 

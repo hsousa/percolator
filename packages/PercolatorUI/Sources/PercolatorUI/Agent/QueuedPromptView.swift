@@ -13,9 +13,9 @@ struct QueuedPromptView: View {
     @Environment(\.transcriptRowState) private var rowState
 
     /// The queued look: the prompt's own block, faded so it reads as not sent yet.
-    static let opacity = 0.55
+    nonisolated static let opacity = 0.55
 
-    static func caption(paused: Bool) -> String {
+    nonisolated static func caption(paused: Bool) -> String {
         paused ? String(localized: "Queued · paused", bundle: #bundle) : String(localized: "Queued", bundle: #bundle)
     }
 

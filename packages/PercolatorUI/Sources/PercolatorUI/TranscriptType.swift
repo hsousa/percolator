@@ -39,6 +39,36 @@ enum TranscriptType {
     /// A thought's disclosure chevron (`.caption2`).
     static func thinkingChevronSize(bodySize: Double) -> Double { bodySize * thinkingRatios.chevron / defaultBodySize }
 
+    /// The system text styles the drawn status rows use (ADR 0014), as point sizes scaled by the body size: what the
+    /// SwiftUI rows get from `.callout`, `.caption`, `TranscriptType.metadata`.
+    enum Style: Sendable {
+        case body, callout, caption, caption2, metadata
+    }
+
+    #if os(macOS)
+    // macOS: body 13, callout 12, caption 10, caption2 10, subheadline 11 beside 14 pt prose.
+    private static func designSize(_ style: Style) -> Double {
+        switch style {
+        case .body: 13
+        case .callout: 12
+        case .caption, .caption2: 10
+        case .metadata: 11
+        }
+    }
+    #else
+    // iOS at the default Dynamic Type size: body 17, callout 16, caption 12, caption2 11.
+    private static func designSize(_ style: Style) -> Double {
+        switch style {
+        case .body: 17
+        case .callout: 16
+        case .caption, .metadata: 12
+        case .caption2: 11
+        }
+    }
+    #endif
+
+    static func size(_ style: Style, bodySize: Double) -> Double { bodySize * designSize(style) / defaultBodySize }
+
     /// Body sizes past this add no more line spacing or gap (iOS's largest non-accessibility body).
     static let maxSpacingBodySize = 23.0
     /// Extra space between prose lines at the design size: 14 pt text on 22 pt lines.

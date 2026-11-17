@@ -21,6 +21,26 @@ enum TurnFooterText {
     }
 }
 
+/// What an exit row says (`ExitRow`, the drawn one): the process's exit or the daemon's record of an abnormal end.
+enum ExitRowText {
+    /// The exit message shows at most this many lines.
+    static let messageLineLimit = 6
+
+    static func title(_ exit: ProcessExit) -> String {
+        exit.signaled
+            ? String(localized: "Agent stopped (signal \(exit.status))", bundle: #bundle)
+            : String(localized: "Agent exited (status \(exit.status))", bundle: #bundle)
+    }
+
+    static func title(_ exit: AgentExit) -> String {
+        switch exit.reason {
+        case .crashed: String(localized: "Agent stopped unexpectedly", bundle: #bundle)
+        case .launchFailed: String(localized: "Agent couldn't start", bundle: #bundle)
+        case .daemonRestart: String(localized: "Turn interrupted by a daemon restart", bundle: #bundle)
+        }
+    }
+}
+
 /// The quiet line that ends a turn.
 struct TurnFooter: View {
     let result: TurnResult
@@ -51,24 +71,18 @@ struct TurnFooter: View {
 /// An agent process that died, or a turn the daemon recorded as ended abnormally (`AgentExit`): what happened and an
 /// optional Retry that resends the last prompt.
 struct ExitRow: View {
-    let title: LocalizedStringResource
+    let title: String
     let message: String?
     let retry: (() -> Void)?
 
     init(exit: ProcessExit, retry: (() -> Void)?) {
-        title = exit.signaled
-            ? LocalizedStringResource("Agent stopped (signal \(exit.status))", bundle: #bundle)
-            : LocalizedStringResource("Agent exited (status \(exit.status))", bundle: #bundle)
+        title = ExitRowText.title(exit)
         message = exit.message
         self.retry = retry
     }
 
     init(exit: AgentExit, retry: (() -> Void)?) {
-        title = switch exit.reason {
-        case .crashed: LocalizedStringResource("Agent stopped unexpectedly", bundle: #bundle)
-        case .launchFailed: LocalizedStringResource("Agent couldn't start", bundle: #bundle)
-        case .daemonRestart: LocalizedStringResource("Turn interrupted by a daemon restart", bundle: #bundle)
-        }
+        title = ExitRowText.title(exit)
         message = exit.message
         self.retry = retry
     }
@@ -77,9 +91,9 @@ struct ExitRow: View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError)
             VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(title).font(.callout)
+                Text(verbatim: title).font(.callout)
                 if let message, !message.isEmpty {
-                    Text(verbatim: message).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(6)
+                    Text(verbatim: message).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(ExitRowText.messageLineLimit)
                 }
             }
             Spacer()

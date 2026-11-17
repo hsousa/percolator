@@ -5,6 +5,8 @@ import Foundation
 /// or dark switch lays nothing out again.
 enum TextRole: Int, Sendable {
     case primary, secondary, link, code
+    /// A failure's words (`Color.statusError`): a failed turn's footer.
+    case error
 }
 
 extension NSAttributedString.Key {
@@ -16,6 +18,8 @@ extension NSAttributedString.Key {
     static let transcriptLink = NSAttributedString.Key("percolator.transcript.link")
     /// A strikethrough run: `TextLayout` records a strike over it (CoreText draws none).
     static let transcriptStrike = NSAttributedString.Key("percolator.transcript.strike")
+    /// A prompt attachment token's run (`PromptTokenRuns`): `TextLayout` records its wash.
+    static let transcriptToken = NSAttributedString.Key("percolator.transcript.token")
 }
 
 /// The transcript's CoreText fonts at one body size (#660 `TranscriptType` scale). CTFonts are immutable and safe to
@@ -51,9 +55,12 @@ struct TranscriptFonts: @unchecked Sendable {
         CTFontCreateUIFontForLanguage(.system, size, nil) ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
     }
 
-    static func semibold(size: Double) -> CTFont {
+    static func semibold(size: Double) -> CTFont { weighted(size: size, weight: 0.3) }
+
+    /// The system font at a weight trait (0.23 medium, 0.3 semibold).
+    static func weighted(size: Double, weight: Double) -> CTFont {
         let descriptor = CTFontDescriptorCreateWithAttributes(
-            [kCTFontTraitsAttribute: [kCTFontWeightTrait: 0.3]] as CFDictionary)
+            [kCTFontTraitsAttribute: [kCTFontWeightTrait: weight]] as CFDictionary)
         return CTFontCreateCopyWithAttributes(system(size: size), size, nil, descriptor)
     }
 

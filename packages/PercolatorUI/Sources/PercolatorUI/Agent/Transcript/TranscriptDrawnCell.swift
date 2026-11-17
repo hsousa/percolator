@@ -34,6 +34,36 @@ final class TranscriptDrawnCell: NSView {
     }
     /// A click on the layout's toggle, with the row's id.
     var onToggle: ((String) -> Void)?
+    /// Resends the last prompt (an exit row's Retry); nil: no Retry shows.
+    var retry: (() -> Void)? {
+        didSet { placeSubviews() }
+    }
+    /// Attachment thumbnails and previews (`TranscriptTable.Input`); nil: tiles show icons and open nothing.
+    var attachments: TranscriptAttachments? {
+        didSet {
+            guard attachments !== oldValue else { return }
+            placeSubviews()
+        }
+    }
+    /// Asked once per row the cell starts showing that fades in (`RowLayout.fadesIn`): true = its first appearance
+    /// (`TranscriptRowState.markEntered`), so it fades in.
+    var onEnter: ((String) -> Bool)?
+    /// Reduce Motion (the table's): no fade-in, a still spinner.
+    var reduceMotion = false
+    /// Now, for the activity row's ticking time (tests set it).
+    var now: () -> Date = Date.init
+    /// The native views a row may carry, made the first time a row needs one: Retry, the activity spinner, the tiles.
+    private(set) var retryButton: NSButton?
+    private(set) var spinner: GlyphSpinnerNSView?
+    private(set) var attachmentRow: TranscriptAttachmentRowView?
+    private var elapsedTimer: Timer?
+    /// The shown row started a fade-in when it appeared.
+    private(set) var fadingIn = false
+    /// The shown row fades in once the cell is in a window.
+    private var pendingFade = false
+    /// The rows the region elements were made for: layout passes update them in place (VoiceOver keeps its focus).
+    private var regionsFor: (id: String, version: Int)?
+    private var regionElements: [NSAccessibilityElement] = []
     private var thumbnails: [String: Thumbnail] = [:]
     private var thumbnailLoads: [String: Task<Void, Never>] = [:]
     private var pressedToggle = false
@@ -58,7 +88,10 @@ final class TranscriptDrawnCell: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    isolated deinit { thumbnailLoads.values.forEach { $0.cancel() } }
+    isolated deinit {
+        thumbnailLoads.values.forEach { $0.cancel() }
+        elapsedTimer?.invalidate()
+    }
 
     override var isFlipped: Bool { true }
 
@@ -68,14 +101,170 @@ final class TranscriptDrawnCell: NSView {
         let expanded = layout.collapsedHeight != nil && expanded
         guard layout.id != rowLayout?.id || layout.version != rowLayout?.version || layout.context != rowLayout?.context
             || expanded != isExpanded else { return }
-        if layout.id != rowLayout?.id { dropThumbnails() }
+        let newRow = layout.id != rowLayout?.id
+        if newRow { dropThumbnails() }
         let turns = layout.id == rowLayout?.id && expanded != isExpanded
         rowLayout = layout
         isExpanded = expanded
         updateAccessibility()
         placeChevron(animated: turns && animated)
+        placeSubviews()
+        updateElapsedTimer()
         loadThumbnails(layout)
+        if newRow { fadeInIfEntering(layout) }
         needsDisplay = true
+    }
+
+    /// A row that fades in (a queued prompt) shown for the first time: from clear to opaque over `Motion.toggleDuration`.
+    private func fadeInIfEntering(_ layout: RowLayout) {
+        layer?.removeAnimation(forKey: "opacity")
+        alphaValue = 1
+        fadingIn = false
+        pendingFade = layout.fadesIn
+        startPendingFade()
+    }
+
+    /// The fade waits for a window: a cell made for the table isn't in one yet (an animation there would end at once,
+    /// spending the row's one entrance).
+    private func startPendingFade() {
+        guard pendingFade, window != nil, let id = rowLayout?.id else { return }
+        pendingFade = false
+        guard onEnter?(id) == true, !reduceMotion else { return }
+        fadingIn = true
+        alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.toggleDuration(reduceMotion: false)
+            animator().alphaValue = 1
+        }
+    }
+
+    // MARK: Native subviews
+
+    /// The decorations of the pieces drawn now (the row's expansion state), with their pieces' origins.
+    private func shownDecorations() -> [(PieceLayout.Decoration, RowLayout.PlacedPiece)] {
+        guard let rowLayout else { return [] }
+        return rowLayout.pieces.filter(isShown).flatMap { placed in placed.layout.decorations.map { ($0, placed) } }
+    }
+
+    /// Whether a piece draws in the row's current state (expanded-only and collapsed-only pieces swap once the row is
+    /// back at its collapsed height: a collapse wipes the expanded pieces first).
+    func isShown(_ piece: RowLayout.PlacedPiece) -> Bool {
+        if piece.expandedOnly { return drawsExpandedPieces }
+        if piece.collapsedOnly { return !drawsExpandedPieces }
+        return true
+    }
+
+    /// Retry, the spinner and the tiles where the layout put them (hidden when it has none, Retry also without `retry`).
+    func placeSubviews() {
+        let x = Self.contentX(width: Double(bounds.width))
+        var retryRect: CGRect?, spinnerRect: CGRect?
+        var tiles: (AttachmentRowSlot, CGRect, Double)?
+        for (decoration, placed) in shownDecorations() {
+            let origin = CGPoint(x: x + placed.origin.x, y: placed.origin.y)
+            switch decoration {
+            case .retry(let rect): retryRect = rect.offsetBy(dx: origin.x, dy: origin.y)
+            case .spinner(let rect): spinnerRect = rect.offsetBy(dx: origin.x, dy: origin.y)
+            case .attachments(let slot): tiles = (slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y), placed.opacity)
+            default: break
+            }
+        }
+        if let retryRect, retry != nil {
+            let button = retryButton ?? {
+                let button = NSButton(title: String(localized: "Retry", bundle: .module), target: self,
+                                      action: #selector(retryPressed))
+                button.bezelStyle = .push
+                button.setAccessibilityIdentifier("agent-retry")
+                addSubview(button)
+                retryButton = button
+                return button
+            }()
+            button.isHidden = false
+            button.sizeToFit()
+            let size = button.frame.size
+            button.frame = CGRect(x: retryRect.maxX - size.width, y: retryRect.midY - size.height / 2,
+                                  width: size.width, height: size.height)
+        } else {
+            retryButton?.isHidden = true
+        }
+        if let spinnerRect {
+            let view = spinner ?? {
+                let view = GlyphSpinnerNSView()
+                view.setAccessibilityElement(false)
+                addSubview(view)
+                spinner = view
+                return view
+            }()
+            view.isHidden = false
+            view.frame = spinnerRect
+            var color = NSColor.secondaryLabelColor.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.secondaryLabelColor.cgColor }
+            view.arc.update(color: color, reduceMotion: reduceMotion)
+        } else {
+            spinner?.isHidden = true
+        }
+        if let (slot, rect, opacity) = tiles {
+            let row = attachmentRow ?? {
+                let row = TranscriptAttachmentRowView()
+                addSubview(row)
+                attachmentRow = row
+                return row
+            }()
+            row.isHidden = false
+            row.frame = rect
+            row.alphaValue = opacity
+            row.show(slot, source: attachments)
+        } else {
+            attachmentRow?.isHidden = true
+        }
+        updateAccessibilityChildren()
+    }
+
+    @objc private func retryPressed() { retry?() }
+
+    // MARK: Elapsed time
+
+    /// The activity row's time slot, if the row has one.
+    var elapsedSlot: ElapsedSlot? {
+        shownDecorations().lazy.compactMap { if case .elapsed(let slot) = $0.0 { slot } else { nil } }.first
+    }
+
+    /// What the time slot shows now (nil: under `TurnActivityRules.elapsedThreshold`, or no slot).
+    var elapsedText: String? { elapsedSlot.flatMap { TurnActivityRules.elapsed(since: $0.start, now: now()) } }
+
+    /// Once a second from the turn's start (the seconds change on the second) while the row shows a time slot in a
+    /// window; only the slot redraws, nothing lays out.
+    private func updateElapsedTimer() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        guard let slot = elapsedSlot, window != nil else { return }
+        let fraction = now().timeIntervalSince(slot.start).truncatingRemainder(dividingBy: 1)
+        let timer = Timer(fire: now().addingTimeInterval(1 - max(fraction, 0)), interval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickElapsed() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        elapsedTimer = timer
+    }
+
+    /// Redraws the time slot (the timer's tick).
+    func tickElapsed() {
+        guard let slot = elapsedSlot else { return }
+        let x = Self.contentX(width: Double(bounds.width))
+        let piece = rowLayout?.pieces.first { $0.layout.decorations.contains(.elapsed(slot)) }
+        let top = piece.map { Double($0.origin.y) } ?? 0
+        setNeedsDisplay(CGRect(x: x + slot.x, y: top, width: bounds.width - x - slot.x, height: bounds.height - top))
+    }
+
+    var isTicking: Bool { elapsedTimer?.isValid == true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateElapsedTimer()
+        startPendingFade()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        placeSubviews()  // the spinner's colour resolves per appearance
     }
 
     /// The expanded-only pieces draw: expanded, or collapsing while the row is still taller than collapsed (the row
@@ -87,8 +276,11 @@ final class TranscriptDrawnCell: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         let collapsing = !isExpanded && rowLayout?.collapsedHeight != nil && newSize.height < frame.height
+        let shownBefore = drawsExpandedPieces
         super.setFrameSize(newSize)
         if collapsing { needsDisplay = true }
+        // A collapse that reached the collapsed height swaps to the collapsed pieces (and their tiles, regions).
+        if shownBefore != drawsExpandedPieces { placeSubviews() }
     }
 
     /// Where the layout's x = 0 falls in a cell `width` wide.
@@ -140,8 +332,23 @@ final class TranscriptDrawnCell: NSView {
 
     /// A row with a toggle (a thought) is a disclosure button: its text as the label (the thought only while expanded),
     /// Expanded/Collapsed, a press toggles. Any other row: its text as one static text.
+    /// A row with regions (#735 kinds) is a container: one element per region (`updateAccessibilityChildren`), its
+    /// native views beside them.
     private func updateAccessibility() {
         guard let rowLayout else { return }
+        if !rowLayout.regions.isEmpty {
+            // A group: its regions and native views are its children (an ignored container hides views listed in it).
+            setAccessibilityElement(true)
+            setAccessibilityRole(.group)
+            setAccessibilityLabel(nil)
+            setAccessibilityValue(nil)
+            return
+        }
+        setAccessibilityElement(true)
+        // A reused cell drops the last row's regions.
+        regionElements = []
+        regionsFor = nil
+        setAccessibilityChildren(nil)
         let text = Self.text(of: rowLayout, expanded: isExpanded)
         if rowLayout.toggle != nil {
             setAccessibilityRole(.button)
@@ -156,9 +363,112 @@ final class TranscriptDrawnCell: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let id = rowLayout?.id, rowLayout?.toggle != nil else { return false }
+        guard let id = rowLayout?.expansionID, rowLayout?.toggle != nil else { return false }
         onToggle?(id)
         return true
+    }
+
+    /// The region elements for the current state, at their frames in the cell, then the shown native views.
+    private func updateAccessibilityChildren() {
+        guard let rowLayout, !rowLayout.regions.isEmpty else { return }
+        let x = Self.contentX(width: Double(bounds.width))
+        if regionsFor?.id != rowLayout.id || regionsFor?.version != rowLayout.version
+            || regionElements.count != rowLayout.regions.count {
+            regionElements = rowLayout.regions.map { RegionElement(cell: self, region: $0) }
+            regionsFor = (rowLayout.id, rowLayout.version)
+        }
+        for case let (element as RegionElement, region) in zip(regionElements, rowLayout.regions) {
+            element.region = region
+            element.setAccessibilityParent(self)
+            element.setAccessibilityIdentifier(region.id)
+            element.rectInCell = region.rect(expanded: isExpanded).offsetBy(dx: x, dy: 0)
+            let text = region.text(expanded: isExpanded)
+            switch region.kind {
+            case .text:
+                element.setAccessibilityRole(.staticText)
+                element.setAccessibilityValue(text)
+            case .toggle:
+                element.setAccessibilityRole(.button)
+                element.setAccessibilityLabel(text)
+                element.setAccessibilityValue(isExpanded ? String(localized: "Expanded", bundle: .module)
+                                                         : String(localized: "Collapsed", bundle: .module))
+            case .container:
+                element.setAccessibilityRole(.group)
+                let child = element.textChild ?? RegionElement(cell: self, region: region)
+                element.textChild = child
+                child.region = region
+                child.rectInCell = element.rectInCell
+                child.setAccessibilityParent(element)
+                child.setAccessibilityRole(.staticText)
+                child.setAccessibilityValue(text)
+                element.setAccessibilityChildren([child])
+            }
+        }
+        var views: [NSView] = []
+        if let retryButton, !retryButton.isHidden { views.append(retryButton) }
+        if let attachmentRow, !attachmentRow.isHidden { views += attachmentRow.tiles }
+        views.forEach { $0.setAccessibilityParent(self) }
+        setAccessibilityChildren(regionElements + views)
+    }
+
+    /// The region under a screen point, else the default (a native view, the cell).
+    override nonisolated func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // Accessibility calls in on main; the element only goes back to it.
+        nonisolated(unsafe) var hit: Any?
+        MainActor.assumeIsolated { hit = regionHitTest(point) }
+        return hit
+    }
+
+    private func regionHitTest(_ point: NSPoint) -> Any? {
+        guard let window, rowLayout?.regions.isEmpty == false else { return super.accessibilityHitTest(point) }
+        let inCell = convert(window.convertPoint(fromScreen: point), from: nil)
+        for view in [retryButton as NSView?] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? }) {
+            guard let view, !view.isHidden, view.convert(view.bounds, to: self).contains(inCell) else { continue }
+            return view
+        }
+        // A toggle over the bubble it sits in wins: later regions are on top.
+        let hit = regionElements.reversed().first { ($0 as? RegionElement)?.rectInCell.contains(inCell) == true }
+        return hit ?? super.accessibilityHitTest(point)
+    }
+
+    /// The regions' elements (for tests).
+    var accessibilityRegions: [NSAccessibilityElement] { regionElements }
+
+    /// A region as an element; a toggle's press toggles the row. Its screen frame is computed from the cell each time
+    /// (the cell is flipped, scrolls and moves; a stored parent-space frame would be mirrored or stale).
+    final class RegionElement: NSAccessibilityElement {
+        weak var cell: TranscriptDrawnCell?
+        var region: AccessibleRegion
+        /// Where it is in the cell's (flipped) coordinates.
+        var rectInCell: CGRect = .zero
+        /// A container's text element.
+        var textChild: RegionElement?
+
+        override func accessibilityFrame() -> NSRect {
+            guard let cell else { return .zero }
+            let rect = rectInCell
+            // Accessibility calls in on main.
+            return MainActor.assumeIsolated {
+                guard let window = cell.window else { return .zero }
+                return window.convertToScreen(cell.convert(rect, to: nil))
+            }
+        }
+
+        init(cell: TranscriptDrawnCell, region: AccessibleRegion) {
+            self.cell = cell
+            self.region = region
+            super.init()
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            // Accessibility calls in on main.
+            guard region.kind == .toggle, let cell else { return false }
+            return MainActor.assumeIsolated {
+                guard let id = cell.rowLayout?.expansionID else { return false }
+                cell.onToggle?(id)
+                return true
+            }
+        }
     }
 
     // MARK: Chevron
@@ -208,6 +518,7 @@ final class TranscriptDrawnCell: NSView {
         super.layout()
         // Only a moved chevron (a new width) is placed again: a height change mid-animation leaves its turn alone.
         if chevronRect != placedChevron { placeChevron(animated: false) }
+        placeSubviews()
     }
 
     // MARK: Toggle
@@ -215,13 +526,13 @@ final class TranscriptDrawnCell: NSView {
     /// A click at `point` (cell coordinates): on the layout's toggle it toggles the row (true), else nothing.
     @discardableResult
     func click(at point: CGPoint) -> Bool {
-        guard hitsToggle(point), let id = rowLayout?.id else { return false }
+        guard hitsToggle(point), let id = rowLayout?.expansionID else { return false }
         onToggle?(id)
         return true
     }
 
     private func hitsToggle(_ point: CGPoint) -> Bool {
-        guard let toggle = rowLayout?.toggle else { return false }
+        guard let toggle = rowLayout?.toggle(expanded: isExpanded) else { return false }
         return toggle.offsetBy(dx: Self.contentX(width: Double(bounds.width)), dy: 0).contains(point)
     }
 
@@ -245,10 +556,20 @@ final class TranscriptDrawnCell: NSView {
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for placed in rowLayout.pieces where drawsExpandedPieces || !placed.expandedOnly {
+        for placed in rowLayout.pieces where isShown(placed) {
             let pieceX = x + placed.origin.x, pieceY = placed.origin.y
             guard CGRect(x: 0, y: pieceY - placed.quoteBarAbove, width: bounds.width,
                          height: placed.layout.height + placed.quoteBarAbove).intersects(dirtyRect) else { continue }
+            context.saveGState()
+            if let clip = placed.clipHeight {
+                context.clip(to: CGRect(x: 0, y: pieceY, width: bounds.width, height: clip))
+            }
+            // A dimmed piece (a queued prompt) composites as one group, as SwiftUI's `.opacity` on the block does.
+            let grouped = placed.opacity < 1
+            if grouped {
+                context.setAlpha(placed.opacity)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
             for decoration in placed.layout.decorations {
                 draw(decoration, at: CGPoint(x: pieceX, y: pieceY), in: context)
             }
@@ -258,14 +579,50 @@ final class TranscriptDrawnCell: NSView {
                 context.fill(CGRect(x: pieceX + bar.minX, y: pieceY + bar.minY - placed.quoteBarAbove,
                                     width: bar.width, height: bar.height + placed.quoteBarAbove))
             }
+            let fade = placed.layout.decorations.lazy.compactMap { if case .fade(let rect) = $0 { rect } else { nil } }.first
+            if fade != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
             for text in placed.layout.texts {
                 Self.drawText(text.layout, at: CGPoint(x: pieceX + text.origin.x, y: pieceY + text.origin.y),
                               marker: text.role == .marker, in: context)
             }
+            if let fade {
+                Self.fadeOut(fade.offsetBy(dx: pieceX, dy: pieceY), in: context)
+                context.endTransparencyLayer()
+            }
+            if grouped { context.endTransparencyLayer() }
+            context.restoreGState()
         }
+        drawElapsed(at: x, in: context)
+    }
+
+    /// Erases what was drawn in `rect` progressively, clear at its bottom (a clamped prompt's fade).
+    private static func fadeOut(_ rect: CGRect, in context: CGContext) {
+        guard let gradient = CGGradient(colorSpace: CGColorSpaceCreateDeviceGray(), colorComponents: [0, 0, 0, 1],
+                                        locations: [0, 1], count: 2) else { return }
+        context.saveGState()
+        context.clip(to: rect)
+        context.setBlendMode(.destinationOut)
+        context.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY),
+                                   end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
+        context.restoreGState()
+    }
+
+    /// The activity row's time in its slot (tertiary, monospaced digits), as of now.
+    private func drawElapsed(at x: Double, in context: CGContext) {
+        guard let slot = elapsedSlot, let text = elapsedText,
+              let piece = rowLayout?.pieces.first(where: { $0.layout.decorations.contains(.elapsed(slot)) }) else { return }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: slot.fontSize, weight: .regular)
+        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
+        let line = CTLineCreateWithAttributedString(string)
+        context.textPosition = CGPoint(x: x + piece.origin.x + slot.x, y: piece.origin.y + slot.baseline)
+        CTLineDraw(line, context)
     }
 
     private static func drawText(_ layout: TextLayout, at origin: CGPoint, marker: Bool, in context: CGContext) {
+        if !layout.tokens.isEmpty {
+            context.setFillColor(tokenColor.cgColor)
+            layout.tokens.forEach { context.fill($0.offsetBy(dx: origin.x, dy: origin.y)) }
+        }
         if !layout.chips.isEmpty {
             context.setFillColor(chipColor.cgColor)
             for chip in layout.chips {
@@ -301,6 +658,23 @@ final class TranscriptDrawnCell: NSView {
             break  // its own view (`chevron`), so its turn animates
         case .image(let slot):
             drawImage(slot, in: slot.rect.offsetBy(dx: origin.x, dy: origin.y))
+        case .bubble(let rect):
+            let radius = PromptBubbleMetrics.cornerRadius
+            context.setFillColor(Self.bubbleColor.cgColor)
+            context.addPath(CGPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), cornerWidth: radius,
+                                   cornerHeight: radius, transform: nil))
+            context.fillPath()
+        case .symbol(let slot):
+            let size = slot.rect.width / StatusRowLayout.symbolWidthRatio
+            guard let image = Self.symbol(slot.name, size: size, color: Self.color(slot.tint)) else { return }
+            let rect = slot.rect.offsetBy(dx: origin.x, dy: origin.y)
+            let imageSize = image.size
+            image.draw(in: CGRect(x: rect.midX - imageSize.width / 2, y: rect.midY - imageSize.height / 2,
+                                  width: imageSize.width, height: imageSize.height),
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        // The text pass applies the fade; native views and the time draw the rest.
+        case .fade, .attachments, .retry, .spinner, .elapsed:
+            break
         }
     }
 
@@ -343,11 +717,12 @@ final class TranscriptDrawnCell: NSView {
         }
     }
 
-    /// Configured symbols, made once per name and size (their palette colours resolve when drawn, per appearance).
+    /// Configured symbols, made once per name, size and colour (palette colours resolve when drawn, per appearance).
     private static var symbols: [String: NSImage] = [:]
 
     private static func symbol(_ name: String, size: Double, color: NSColor) -> NSImage? {
-        let key = "\(name)|\(size)"
+        // The colour too: one symbol shows in several tints (a failed footer's red, a warning notice's orange).
+        let key = "\(name)|\(size)|\(color)"
         if let hit = symbols[key] { return hit }
         let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
@@ -366,6 +741,20 @@ final class TranscriptDrawnCell: NSView {
     static var quoteBarColor: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.5) }
     /// `Divider`.
     static var ruleColor: NSColor { .separatorColor }
+    /// `PromptBlock`'s `.fill.secondary`.
+    static var bubbleColor: NSColor { .secondarySystemFill }
+    /// `PromptTokenRuns.chipBackground`.
+    static var tokenColor: NSColor { NSColor.labelColor.withAlphaComponent(PromptTokenRuns.chipBackgroundOpacity) }
+
+    static func color(_ tint: SymbolSlot.Tint) -> NSColor {
+        switch tint {
+        case .secondary: .secondaryLabelColor
+        case .tertiary: .tertiaryLabelColor
+        // `Color.statusError` / `.statusWaiting`.
+        case .error: .systemRed
+        case .waiting: .systemOrange
+        }
+    }
     /// `ThinkingLine`'s bar (`.quaternary`).
     static var thoughtBarColor: NSColor { .quaternaryLabelColor }
 
@@ -375,6 +764,8 @@ final class TranscriptDrawnCell: NSView {
         case .secondary: .secondaryLabelColor
         // SwiftUI `Text` links draw in the tint: the accent colour.
         case .link: .controlAccentColor
+        // `Color.statusError`.
+        case .error: .systemRed
         }
     }
 

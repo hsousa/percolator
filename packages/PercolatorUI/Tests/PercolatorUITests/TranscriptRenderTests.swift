@@ -298,6 +298,8 @@ import Testing
         var followRequest = 0
         var isTurnActive = false
         var offersRetry = true
+        /// Retry presses (the surface's retry closure).
+        @ObservationIgnored var retries = 0
         var reader: MessageReader?
         var queue: QueueActions?
         var fork: ForkAction?
@@ -328,7 +330,7 @@ import Testing
             Group {
                 if model.showsTranscript {
                     TranscriptView(
-                        rows: model.rows, isTurnActive: model.isTurnActive, retry: model.offersRetry ? {} : nil, hasMore: model.hasMore,
+                        rows: model.rows, isTurnActive: model.isTurnActive, retry: model.offersRetry ? { [model] in model.retries += 1 } : nil, hasMore: model.hasMore,
                         loadOlder: model.loadOlder, followRequest: model.followRequest
                     )
                 }

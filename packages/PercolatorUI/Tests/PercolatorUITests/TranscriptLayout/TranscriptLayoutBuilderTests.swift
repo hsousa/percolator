@@ -66,8 +66,12 @@ import Testing
     @Test func rowsNotCustomDrawnYetAreNil() {
         let pieces = TranscriptPieceCache()
         #expect(Self.layout("text\n\n```\ncode\n```") == nil, "code blocks keep the SwiftUI cell until #737")
-        let prompt = TranscriptRow.prompt(UserMessage(id: "p", text: "hi", parentToolUseID: nil))
-        #expect(TranscriptLayoutBuilder.layout(prompt, version: 1, context: Self.context, pieces: pieces) == nil)
+        let notice = TranscriptRow.notice(id: "n", .string("unrecognized"))
+        #expect(TranscriptLayoutBuilder.layout(notice, version: 1, context: Self.context, pieces: pieces) == nil)
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "later", queuedAt: Date(timeIntervalSince1970: 0)),
+                                          paused: false)
+        #expect(TranscriptLayoutBuilder.layout(queued, version: 1, context: Self.context, pieces: pieces) == nil,
+                "queued prompts keep the SwiftUI cell (Edit, Send now, Remove) until #739")
         #expect(Self.layout("text\n\n| a |\n| - |\n| 1 |") == nil, "tables keep the SwiftUI cell until #737")
     }
 

@@ -1,0 +1,199 @@
+import CoreGraphics
+import CoreText
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #735: turn footers, exits, notices and the activity line on the layout core (ADR 0014).
+@Suite(.timeLimit(.minutes(1))) struct StatusRowLayoutTests {
+    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false, actionStrip: 30)
+    static let inset = TranscriptRowInsets.standard
+
+    static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
+        try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
+    }
+
+    static func texts(_ row: RowLayout) -> [String] {
+        row.pieces.flatMap(\.layout.texts).map(\.layout.string.string)
+    }
+
+    static func symbols(_ row: RowLayout) -> [SymbolSlot] {
+        row.pieces.flatMap(\.layout.decorations).compactMap { if case .symbol(let slot) = $0 { slot } else { nil } }
+    }
+
+    static func roles(_ row: RowLayout) -> Set<TextRole> {
+        Set(row.pieces.flatMap(\.layout.texts).flatMap { $0.layout.lines.flatMap(\.runs).map(\.role) })
+    }
+
+    static let done = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 4200, costUSD: 0.126)
+
+    // MARK: Turn footer
+
+    /// A finished turn: duration and cost, secondary, no glyph, no action strip.
+    @Test func aFinishedTurnShowsDurationAndCost() throws {
+        let row = try Self.layout(.turn(id: "t", Self.done, limit: nil))
+        #expect(Self.texts(row) == ["4.2s · $0.13"])
+        #expect(Self.symbols(row).isEmpty)
+        #expect(Self.roles(row) == [.secondary])
+        let text = try #require(row.pieces.first?.layout.texts.first)
+        #expect(near(row.height, 2 * Self.inset + text.layout.height))
+        #expect(row.regions.map(\.text) == ["4.2s · $0.13"])
+    }
+
+    /// The provider doesn't report cost: duration only (`ProviderInfo.showsCost` in the context).
+    @Test func costFollowsTheProvider() throws {
+        var context = Self.context
+        context.showsCost = false
+        #expect(Self.texts(try Self.layout(.turn(id: "t", Self.done, limit: nil), context: context)) == ["4.2s"])
+    }
+
+    /// A failed turn: the warning glyph in error red, its text in the error role; an interrupt says so.
+    @Test func aFailedTurnIsAnErrorLine() throws {
+        let failed = TurnResult(isError: true, subtype: "error", text: "Boom", durationMs: nil, costUSD: nil)
+        let row = try Self.layout(.turn(id: "t", failed, limit: nil))
+        #expect(Self.texts(row) == ["Boom"])
+        #expect(Self.symbols(row).map(\.name) == ["exclamationmark.triangle.fill"])
+        #expect(Self.symbols(row).map(\.tint) == [.error])
+        #expect(Self.roles(row) == [.error])
+        let text = try #require(row.pieces.first?.layout.texts.first)
+        let glyph = try #require(Self.symbols(row).first)
+        #expect(near(text.origin.x, glyph.rect.maxX + Double(Spacing.s)))
+        let interrupted = TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: nil, costUSD: nil)
+        #expect(Self.texts(try Self.layout(.turn(id: "t", interrupted, limit: nil))) == ["Interrupted"])
+    }
+
+    /// A turn waiting on the usage limit: the clock in the waiting tone, "Limit reached" in secondary.
+    @Test func aLimitedTurnWaits() throws {
+        let failed = TurnResult(isError: true, subtype: "error", text: "rate", durationMs: nil, costUSD: nil)
+        let limit = AgentLimit(kind: .session, resetsAt: nil)
+        let row = try Self.layout(.turn(id: "t", failed, limit: limit))
+        #expect(Self.texts(row) == ["Limit reached"])
+        #expect(Self.symbols(row).map(\.name) == ["clock.fill"] && Self.symbols(row).map(\.tint) == [.waiting])
+        #expect(Self.roles(row) == [.secondary])
+    }
+
+    // MARK: Exit
+
+    /// An exit: the error glyph, its title, its message under it in mono (capped at 6 lines), Retry's slot trailing.
+    @Test func anExitShowsTitleMessageAndRetrySlot() throws {
+        let message = (1 ... 10).map { "trace \($0)" }.joined(separator: "\n")
+        let row = try Self.layout(.exit(id: "x", ProcessExit(status: 1, signaled: false, message: message)))
+        let texts = try #require(row.pieces.first?.layout.texts)
+        try #require(texts.count == 2)
+        #expect(texts[0].layout.string.string == ExitRowText.title(ProcessExit(status: 1, signaled: false, message: nil)))
+        #expect(texts[1].layout.lines.count == ExitRowText.messageLineLimit)
+        #expect(near(texts[1].origin.y, texts[0].origin.y + texts[0].layout.height + Double(Spacing.xs)))
+        #expect(Self.symbols(row).map(\.tint) == [.error])
+        let retry = try #require(row.pieces.first?.layout.decorations.compactMap { if case .retry(let r) = $0 { r } else { nil } }.first)
+        #expect(retry.maxX == 700 && retry.height == StatusRowLayout.retryHeight)
+        #expect(texts.allSatisfy { Double($0.origin.x) + ($0.layout.lines.map(\.width).max() ?? 0) <= retry.minX })
+        #expect(row.regions.first?.text.hasPrefix(texts[0].layout.string.string + "\ntrace 1") == true)
+    }
+
+    /// The sixth line ends with an ellipsis when more is cut.
+    @Test func aCutMessageEndsWithAnEllipsis() throws {
+        let message = (1 ... 10).map { "trace \($0)" }.joined(separator: "\n")
+        let row = try Self.layout(.exit(id: "x", ProcessExit(status: 1, signaled: false, message: message)))
+        let text = try #require(row.pieces.first?.layout.texts.last?.layout)
+        let last = try #require(text.lines.last)
+        let runs = CTLineGetGlyphRuns(last.line) as? [CTRun] ?? []
+        let glyphs = runs.reduce(0) { $0 + CTRunGetGlyphCount($1) }
+        #expect(glyphs == "trace 6\u{2026}".count)
+    }
+
+    /// A cut last line maps its own text: rects and caret indices land on it, not at its start.
+    @Test func aCutLastLineMapsItsText() throws {
+        let font = TranscriptFonts.system(size: 12)
+        let text = TextLayout(TranscriptText.plain("one\ntwo three four\nfive", font: font), x: 0, width: 400, lineSpacing: 0,
+                              maxLines: 2)
+        try #require(text.lines.count == 2)
+        let last = text.lines[1]
+        #expect(last.range.location == 4)
+        let rects = text.rects(for: NSRange(location: 8, length: 5))  // "three"
+        try #require(rects.count == 1)
+        #expect(rects[0].minX > 10 && rects[0].width > 10, "\(rects)")
+        let caret = text.index(at: CGPoint(x: rects[0].midX, y: Double(last.origin.y)))
+        #expect((9 ... 12).contains(caret), "\(caret)")
+    }
+
+    /// The daemon's record of an abnormal end, no message: title alone.
+    @Test func anAgentExitHasItsReasonsTitle() throws {
+        let exit = AgentExit(reason: .daemonRestart, message: nil, at: Date(timeIntervalSince1970: 0))
+        let row = try Self.layout(.agentExit(exit))
+        #expect(row.id == "agent-exit")
+        #expect(Self.texts(row) == [ExitRowText.title(exit)])
+    }
+
+    // MARK: Notice
+
+    /// A provider notice: its level's glyph and tint beside the callout text, read as "Level: text" by `agent-notice`.
+    @Test func aNoticeIsAGlyphBesideItsText() throws {
+        for (level, tint) in [(AgentNoticeLevel.info, SymbolSlot.Tint.secondary), (.warning, .waiting), (.error, .error)] {
+            let notice = AgentNotice(level: level, text: "Heads up")
+            let row = try Self.layout(.agentNotice(id: "n", notice))
+            #expect(Self.symbols(row).map(\.name) == [AgentNoticeStyle.symbol(for: level)])
+            #expect(Self.symbols(row).map(\.tint) == [tint])
+            #expect(Self.texts(row) == ["Heads up"])
+            #expect(row.regions.map(\.id) == ["agent-notice"])
+            #expect(row.regions.map(\.text) == [AgentNoticeStyle.accessibilityLabel(for: notice)])
+        }
+    }
+
+    /// A long notice wraps beside the glyph; the row grows with it.
+    @Test func aLongNoticeWraps() throws {
+        let row = try Self.layout(.agentNotice(id: "n", AgentNotice(level: .info, text: String(repeating: "word ", count: 200))))
+        let text = try #require(row.pieces.first?.layout.texts.first)
+        #expect(text.layout.lines.count > 1)
+        #expect(near(row.height, 2 * Self.inset + text.layout.height))
+    }
+
+    // MARK: Activity
+
+    /// The activity line: spinner, words, and a time slot after them on their baseline; one fixed height.
+    @Test func theActivityLineHasSpinnerWordsAndTimeSlot() throws {
+        let start = Date(timeIntervalSince1970: 100)
+        let row = try Self.layout(.activity(TurnActivity(status: .thinking, startedAt: start)))
+        #expect(row.id == TurnActivity.rowID)
+        let piece = try #require(row.pieces.first)
+        let text = try #require(piece.layout.texts.first)
+        #expect(text.layout.string.string == TurnActivityRules.text(.thinking))
+        let decorations = piece.layout.decorations
+        let spinner = try #require(decorations.compactMap { if case .spinner(let r) = $0 { r } else { nil } }.first)
+        #expect(spinner.width == TurnActivityMetrics.markSize && spinner.minX == 0)
+        let elapsed = try #require(decorations.compactMap { if case .elapsed(let slot) = $0 { slot } else { nil } }.first)
+        #expect(elapsed.start == start)
+        #expect(near(elapsed.x, text.origin.x + PromptLayout.inkWidth(text.layout) + Double(Spacing.s)))
+        #expect(near(elapsed.baseline, text.origin.y + text.layout.lines[0].origin.y))
+        #expect(piece.layout.height >= TurnActivityMetrics.contentHeight)
+        #expect(near(row.height, 2 * Self.inset + piece.layout.height))
+        #expect(row.regions.map(\.id) == [TurnActivity.rowID])
+    }
+
+    /// No start time: no time slot. Long words stay on one line, cut in the middle.
+    @Test func longActivityWordsStayOnOneLine() throws {
+        var context = Self.context
+        context.width = 160
+        let row = try Self.layout(.activity(TurnActivity(status: .tool(String(repeating: "x", count: 200)), startedAt: nil)),
+                                  context: context)
+        let piece = try #require(row.pieces.first)
+        #expect(!piece.layout.decorations.contains { if case .elapsed = $0 { true } else { false } })
+        let text = try #require(piece.layout.texts.first)
+        try #require(text.layout.lines.count == 1)
+        #expect(text.layout.lines[0].width <= 160 - Double(text.origin.x) + 0.5)
+    }
+
+    /// The time is not part of the row's version: a tick lays nothing out.
+    @Test func theActivityVersionIgnoresTheClock() {
+        let activity = TurnActivity(status: .writing, startedAt: Date(timeIntervalSince1970: 100))
+        #expect(TranscriptItem.row(.activity(activity)).contentVersion == TranscriptItem.row(.activity(activity)).contentVersion)
+    }
+
+    // MARK: Hosted
+
+    /// Unrecognized output keeps its SwiftUI cell (its JSON scrolls) until clip views exist.
+    @Test func unrecognizedOutputStaysHosted() {
+        #expect(TranscriptLayoutBuilder.layout(.notice(id: "n", .string("x")), version: 1, context: Self.context,
+                                               pieces: TranscriptPieceCache()) == nil)
+    }
+}

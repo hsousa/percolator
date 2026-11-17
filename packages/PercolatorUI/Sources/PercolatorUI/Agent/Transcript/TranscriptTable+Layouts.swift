@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+import PercolatorClient
+import PercolatorProtocol
 
 /// Rows over layouts (ADR 0014, #733): what each row shows (drawn, hosted or waiting for its layout), asking the agent's
 /// store for layouts and applying them as they land, together, keeping the pinned bottom or the reading position.
@@ -37,7 +39,8 @@ extension TranscriptTableCoordinator {
     var layoutContext: TranscriptLayoutContext {
         TranscriptLayoutContext(
             width: RowHeightEstimator.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation)),
-            bodySize: TranscriptType.defaultBodySize, linkingFiles: linksFiles, actionStrip: RowHeightEstimator.messageStrip
+            bodySize: TranscriptType.defaultBodySize, linkingFiles: linksFiles, actionStrip: RowHeightEstimator.messageStrip,
+            showsCost: ProviderInfo.showsCost(providerInfo)
         )
     }
 
@@ -161,8 +164,8 @@ extension TranscriptTableCoordinator {
             switch kind(ofItem: row - 1) {
             case .drawn(let layout), .waiting(.some(let layout)):
                 if let cell = view as? TranscriptDrawnCell {
-                    cell.files = transcriptFiles
-                    cell.show(layout, expanded: isExpanded(layout.id), animated: turning)
+                    configure(cell)
+                    cell.show(layout, expanded: isExpanded(layout.expansionID), animated: turning)
                 } else {
                     replace.insert(row)
                 }
@@ -189,10 +192,20 @@ extension TranscriptTableCoordinator {
                 counters.drawnCellsMade += 1
                 return TranscriptDrawnCell(frame: .zero)
             }()
-        cell.files = transcriptFiles
+        configure(cell)
         cell.onToggle = { [weak self] id in self?.rowState.toggle(id, default: false) }
-        cell.show(layout, expanded: isExpanded(id))
+        cell.onEnter = { [weak self] id in self?.rowState.markEntered(id) ?? false }
+        cell.show(layout, expanded: isExpanded(layout.expansionID))
         return cell
+    }
+
+    /// What a drawn cell takes from the surface: files, attachments, Retry, Reduce Motion.
+    private func configure(_ cell: TranscriptDrawnCell) {
+        cell.files = transcriptFiles
+        cell.attachments = transcriptAttachments
+        cell.reduceMotion = reduceMotion
+        // Through the coordinator: the surface's current closure, whichever it hands over later.
+        cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
     }
 
     /// Whether a drawn row shows expanded (`TranscriptRowState`; thoughts start collapsed).

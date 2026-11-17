@@ -25,6 +25,8 @@ final class TextLayout: @unchecked Sendable {
         let width: Double
         /// Runs in order with their role, for the cell to colour.
         let runs: [Run]
+        /// Where the CTLine's own index 0 sits in the layout's string: a cut last line is typeset from its own string.
+        let stringOffset: Int
 
         var top: Double { origin.y - ascent }
         var bottom: Double { origin.y + descent + leading }
@@ -48,42 +50,58 @@ final class TextLayout: @unchecked Sendable {
     let strikes: [Strike]
     /// Inline code chips: one per span per line, padded `ChipRects.verticalPadding` above and below.
     let chips: [CGRect]
+    /// Prompt attachment tokens (`[Image #n]` drawn as `Image #n`, `PromptTokenRuns`): one wash per token per line,
+    /// unpadded (a SwiftUI run background).
+    let tokens: [CGRect]
     let links: [Link]
     /// Top of the first line to the bottom of the last (descent and leading included): what the text draws over.
     let height: Double
 
     var length: Int { string.length }
 
-    /// `string` typeset in `width` points from `x`, `lineSpacing` points between lines (none after the last).
-    init(_ string: NSAttributedString, x: Double, width: Double, lineSpacing: Double) {
+    /// `string` typeset in `width` points from `x`, `lineSpacing` points between lines (none after the last). At most
+    /// `maxLines` lines (SwiftUI's `lineLimit`): the last one shown takes the rest of its paragraph, truncated per
+    /// `truncation` with an ellipsis, and ends with one whenever text is cut.
+    init(_ string: NSAttributedString, x: Double, width: Double, lineSpacing: Double, maxLines: Int = .max,
+         truncation: CTLineTruncationType = .end) {
         self.string = string
         var lines: [Line] = []
         var chips: [CGRect] = []
+        var tokens: [CGRect] = []
         var links: [Link] = []
         var strikes: [Strike] = []
         let typesetter = CTTypesetterCreateWithAttributedString(string)
         var start = 0
         var top = 0.0
-        while start < string.length {
-            let count = max(CTTypesetterSuggestLineBreak(typesetter, start, max(width, 1)), 1)
+        while start < string.length, lines.count < maxLines {
+            var count = max(CTTypesetterSuggestLineBreak(typesetter, start, max(width, 1)), 1)
+            var ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+            // A truncated line is typeset from its own string: its run ranges start at 0, not `start`.
+            var runBase = 0
+            if lines.count == maxLines - 1, start + count < string.length {
+                ctLine = Self.truncatedLine(string, from: start, width: width, truncation: truncation)
+                runBase = start
+                count = string.length - start
+            }
             let range = NSRange(location: start, length: count)
-            let ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let lineWidth = CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading)
             if !lines.isEmpty { top += lineSpacing }
             let origin = CGPoint(x: x, y: top + ascent)
             var runs: [Run] = []
             var chipRuns: [(CGRect, Bool)] = []
+            var tokenRuns: [(CGRect, Bool)] = []
             // Links merge only within a line (a wrapped link is one per line), whatever fonts its runs use.
             let lineLinks = links.count
             for ctRun in CTLineGetGlyphRuns(ctLine) as? [CTRun] ?? [] {
                 let cfRange = CTRunGetStringRange(ctRun)
-                let runRange = NSRange(location: cfRange.location, length: cfRange.length)
+                let runRange = NSRange(location: runBase + cfRange.location, length: cfRange.length)
                 let attributes = CTRunGetAttributes(ctRun) as NSDictionary
                 let role = (attributes[NSAttributedString.Key.transcriptRole] as? Int).flatMap(TextRole.init) ?? .primary
                 runs.append(Run(range: runRange, role: role))
                 let rect = Self.rect(of: ctRun, range: cfRange, in: ctLine, origin: origin)
                 chipRuns.append((rect, attributes[NSAttributedString.Key.transcriptChip] as? Bool == true))
+                tokenRuns.append((rect, attributes[NSAttributedString.Key.transcriptToken] as? Bool == true))
                 if attributes[NSAttributedString.Key.transcriptStrike] as? Bool == true {
                     strikes.append(Self.strike(over: rect, run: ctRun, attributes: attributes, baseline: origin.y, role: role))
                 }
@@ -98,16 +116,34 @@ final class TextLayout: @unchecked Sendable {
                 }
             }
             chips += ChipRects.merge(chipRuns)
+            tokens += ChipRects.merge(tokenRuns).map { $0.insetBy(dx: 0, dy: ChipRects.verticalPadding) }
             lines.append(Line(line: ctLine, origin: origin, range: range, ascent: ascent, descent: descent, leading: leading,
-                              width: lineWidth, runs: runs))
+                              width: lineWidth, runs: runs, stringOffset: runBase))
             top = origin.y + descent + leading
             start += count
         }
         self.lines = lines
         self.chips = chips
+        self.tokens = tokens
         self.links = links
         self.strikes = strikes
         height = lines.last?.bottom ?? 0
+    }
+
+    /// The last line shown when text is cut: the rest of `start`'s paragraph, an ellipsis after it when later paragraphs
+    /// are cut, truncated to `width` (the ellipsis in the attributes of the text it follows).
+    private static func truncatedLine(_ string: NSAttributedString, from start: Int, width: Double,
+                                      truncation: CTLineTruncationType) -> CTLine {
+        let text = string.string as NSString
+        let newline = text.range(of: "\n", range: NSRange(location: start, length: string.length - start)).location
+        let end = newline == NSNotFound ? string.length : newline
+        let rest = NSMutableAttributedString(attributedString: string.attributedSubstring(
+            from: NSRange(location: start, length: end - start)))
+        let attributes = string.attributes(at: max(min(end, string.length) - 1, start), effectiveRange: nil)
+        let ellipsis = NSAttributedString(string: "\u{2026}", attributes: attributes)
+        if end < string.length { rest.append(ellipsis) }
+        let full = CTLineCreateWithAttributedString(rest)
+        return CTLineCreateTruncatedLine(full, max(width, 1), truncation, CTLineCreateWithAttributedString(ellipsis)) ?? full
     }
 
     private static func strike(over rect: CGRect, run: CTRun, attributes: NSDictionary, baseline: Double,
@@ -144,7 +180,7 @@ final class TextLayout: @unchecked Sendable {
         if end > line.range.location, (string.string as NSString).character(at: end - 1) == 0x0A { end -= 1 }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
         guard index != kCFNotFound else { return line.range.location }
-        return min(max(index, line.range.location), end)
+        return min(max(index + line.stringOffset, line.range.location), end)
     }
 
     /// Highlight rects for `range`: one per line it touches, each the line's full band.
@@ -154,8 +190,8 @@ final class TextLayout: @unchecked Sendable {
             let start = max(range.location, line.range.location)
             let end = min(NSMaxRange(range), NSMaxRange(line.range))
             guard start < end else { return nil }
-            let x0 = CTLineGetOffsetForStringIndex(line.line, start, nil)
-            let x1 = CTLineGetOffsetForStringIndex(line.line, end, nil)
+            let x0 = CTLineGetOffsetForStringIndex(line.line, start - line.stringOffset, nil)
+            let x1 = CTLineGetOffsetForStringIndex(line.line, end - line.stringOffset, nil)
             return CGRect(x: line.origin.x + min(x0, x1), y: line.top, width: abs(x1 - x0), height: line.bottom - line.top)
         }
     }

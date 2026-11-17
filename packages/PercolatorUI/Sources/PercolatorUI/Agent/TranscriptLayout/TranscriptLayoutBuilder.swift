@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PercolatorProtocol
 import Synchronization
 
 /// Laid-out pieces shared by one agent's rows (ADR 0014, #731: cache per block, not per row): a reply that grows lays out
@@ -50,7 +51,26 @@ enum TranscriptLayoutBuilder {
                   markdown: markdown)
         case .thinking(let id, let text, let isStreaming):
             ThinkingLayout.make(id: id, text: text, isStreaming: isStreaming, version: version, context: context)
-        default: nil
+        case .prompt(let message):
+            PromptLayout.make(id: row.id, message: message, version: version, context: context)
+        // Edit, Send now and Remove live in its action strip: hosted until the strip is drawn (#739), which lays it out
+        // with `PromptLayout.queued`.
+        case .queued: nil
+        case .turn(let id, let result, let limit):
+            StatusRowLayout.turn(id: id, result: result, limit: limit, version: version, context: context)
+        case .exit(let id, let exit):
+            StatusRowLayout.exit(id: id, title: ExitRowText.title(exit), message: exit.message, version: version,
+                                 context: context)
+        case .agentExit(let exit):
+            StatusRowLayout.exit(id: row.id, title: ExitRowText.title(exit), message: exit.message, version: version,
+                                 context: context)
+        case .agentNotice(let id, let notice):
+            StatusRowLayout.notice(id: id, notice: notice, version: version, context: context)
+        case .activity(let activity):
+            StatusRowLayout.activity(activity, version: version, context: context)
+        // Unrecognized output scrolls its JSON past a cap: hosted until the transcript has clip views (#737, #742).
+        case .notice: nil
+        case .tool: nil
         }
     }
 

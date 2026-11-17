@@ -151,7 +151,7 @@ struct AttachmentTile: View {
     }
 
     /// The file chip's width, as in the mockup (composer and transcript alike).
-    static let fileChipWidth: CGFloat = 184
+    nonisolated static let fileChipWidth: CGFloat = 184
     static let space = "attachment-tile"
 
     /// The parts of a file chip whose frames layout tests read.

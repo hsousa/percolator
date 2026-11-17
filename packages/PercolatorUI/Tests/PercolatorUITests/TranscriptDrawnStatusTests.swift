@@ -37,9 +37,9 @@ import Testing
         let (cell, _) = try Self.cell(Prompts.prompt(Self.longPrompt))
         #expect(!(cell.accessibilityChildren() ?? []).isEmpty)
         cell.show(try Self.layout(.text(id: "r", text: "Hello", isStreaming: false)))
-        #expect((cell.accessibilityChildren() ?? []).isEmpty)
-        #expect(cell.accessibilityRegions.isEmpty)
-        #expect(cell.isAccessibilityElement() && cell.accessibilityValue() as? String == "Hello")
+        #expect(cell.accessibilityRegions.map { $0.accessibilityValue() as? String } == ["Hello"])
+        #expect(cell.accessibilityRegions.allSatisfy { $0.accessibilityIdentifier()?.hasPrefix("prompt-") != true })
+        #expect(cell.accessibilityChildren()?.count == 1, "the reply's one region, nothing of the prompt's")
     }
 
     /// A region's screen frame is where the cell draws it (the cell is flipped; screen space isn't): a click at its

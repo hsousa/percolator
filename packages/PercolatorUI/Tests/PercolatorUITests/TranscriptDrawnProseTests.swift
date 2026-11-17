@@ -134,31 +134,6 @@ import Testing
         #expect(cell.chevronAngle == nil, "a thought without text has no chevron")
     }
 
-    /// A thought is a disclosure for accessibility: its label, Expanded/Collapsed, a press toggles; the thought's text
-    /// is read while expanded.
-    @Test func aThoughtIsAnAccessibleDisclosure() throws {
-        let layout = try Self.layout(Self.thought, linkingFiles: false)
-        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
-        var toggled: [String] = []
-        cell.onToggle = { key, _ in toggled.append(key) }
-        cell.show(layout)
-        #expect(cell.accessibilityRole() == .button)
-        #expect(cell.accessibilityLabel() == "Thought")
-        #expect(cell.accessibilityValue() as? String == "Collapsed")
-        #expect(cell.accessibilityPerformPress())
-        #expect(toggled == ["t"])
-        cell.show(layout, expanded: true)
-        #expect(cell.accessibilityValue() as? String == "Expanded")
-        #expect(cell.accessibilityLabel()?.contains("Then edit it.") == true)
-
-        let reply = try Self.layout(.text(id: "r", text: "Hello", isStreaming: false), linkingFiles: false)
-        cell.show(reply)
-        #expect(cell.accessibilityRole() == .staticText)
-        #expect(cell.accessibilityValue() as? String == "Hello")
-        #expect(!cell.accessibilityPerformPress())
-        #expect(toggled == ["t"])
-    }
-
     // MARK: File images
 
     static func files(read: @escaping @MainActor (String) async throws -> Data) -> TranscriptFiles {

@@ -113,6 +113,33 @@ import Testing
         #expect(overlay.isInStrip(table.convert(CGPoint(x: reply.midX, y: reply.midY), to: clip)))
     }
 
+    /// The overlay's accessibility hit test between strips answers the row under its frame (#741): XCUITest calls an
+    /// element under it hittable only when the hit test there finds it. (The system's descent from the scroll view needs
+    /// an on-screen window: UI tests cover that.)
+    @Test func theOverlaysAccessibilityHitTestBetweenStripsAnswersTheRow() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        coordinator.refreshChrome()
+        let overlay = try #require(coordinator.chromeOverlay)
+        let clip = try #require(overlay.superview)
+        let table = try #require(probe.table)
+        let frames = try Self.stripFrames(coordinator)
+        let prompt = try #require(frames["p"]), reply = try #require(frames["reply"])
+        let cell = try #require(Rows.drawnCells(probe)["reply"])
+        let text = try #require(cell.accessibilityRegions.first)
+        let frame = text.accessibilityFrame()
+        let inTable = table.convert(table.window?.convertFromScreen(frame) ?? .zero, from: nil)
+        #expect(inTable.midY > prompt.maxY && inTable.midY < reply.minY, "the text lies between the strips")
+        #expect(table.convert(overlay.frame, from: clip).contains(CGPoint(x: inTable.midX, y: inTable.midY)), "under the overlay")
+        let hit = overlay.accessibilityHitTest(CGPoint(x: frame.midX, y: frame.midY))
+        #expect((hit as AnyObject?) === text, "hit: \(String(describing: hit))")
+        // Over a strip the overlay keeps its own answer (the hosted strip), never the row under it.
+        let strip = Self.screen(reply, in: table)
+        let onStrip = overlay.accessibilityHitTest(CGPoint(x: strip.midX, y: strip.midY)) as AnyObject?
+        #expect(onStrip != nil)
+        #expect(!(onStrip is TranscriptDrawnCell.RegionElement) && !(onStrip is TranscriptDrawnCell))
+    }
+
     // MARK: Accessibility
 
     /// The cell's strip element (`message-toolbar-<row>`), nil on a row without one.

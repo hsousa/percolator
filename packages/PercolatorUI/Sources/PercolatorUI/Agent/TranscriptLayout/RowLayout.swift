@@ -187,7 +187,7 @@ struct RowLayout: Sendable {
     let toggle: CGRect?
     /// Where the toggle sits while collapsed, when it moves (a clamped prompt's Show more); nil: at `toggle`.
     let collapsedToggle: CGRect?
-    /// The row's accessibility elements (until #741 for every kind); empty: the row's text as one element.
+    /// The row's accessibility elements in reading order (#741); empty: the cell reads the row's text as one region.
     let regions: [AccessibleRegion]
     /// Fades in the first time it shows (a queued prompt joining the queue; `TranscriptRowState.markEntered`).
     var fadesIn = false
@@ -261,6 +261,8 @@ struct AccessibleRegion: Equatable, Sendable {
         case container
         /// A button opening a tool result's picture (`text` its label).
         case picture(PictureSlot)
+        /// A reply's file image (`InlineFileImage`): the cell resolves it by its thumbnail (none while loading).
+        case image(InlineImageSlot)
     }
 
     let id: String?
@@ -273,13 +275,15 @@ struct AccessibleRegion: Equatable, Sendable {
     var collapsedText: String?
     /// The fold a `.toggle` toggles and whose state it reads; nil: the row's (`expansionID`).
     var key: String?
+    /// An element only while the row is expanded (a thought's text).
+    var expandedOnly = false
 
     func rect(expanded: Bool) -> CGRect { expanded ? rect : collapsedRect ?? rect }
 
     /// The region moved down by `dy` (a piece's regions placed in its row).
     func offsetBy(dy: Double) -> AccessibleRegion {
         AccessibleRegion(id: id, rect: rect.offsetBy(dx: 0, dy: dy), collapsedRect: collapsedRect?.offsetBy(dx: 0, dy: dy),
-                         text: text, kind: kind, collapsedText: collapsedText, key: key)
+                         text: text, kind: kind, collapsedText: collapsedText, key: key, expandedOnly: expandedOnly)
     }
     func text(expanded: Bool) -> String { expanded ? text : collapsedText ?? text }
 }

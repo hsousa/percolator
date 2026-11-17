@@ -70,6 +70,9 @@ final class TranscriptDrawnCell: NSView {
     var openLink: ((URL, _ commandDown: Bool) -> Void)?
     /// The row's message actions, asked when they show (context menu, accessibility actions); nil: not a message row.
     var messageActions: (() -> [MessageAction])?
+    /// The message's send date (`MessageTarget.sentAt`): its regions read it as custom content ("Sent", as the hosted
+    /// `MessageChrome`'s), on a message row only.
+    var sentAt: Date?
     /// What the table overlay's strip of this row shows (#739): the cell carries it as accessibility elements
     /// (`stripElement`), where XCUITest and VoiceOver reach it.
     var stripReport: MessageStripReport? {
@@ -98,8 +101,8 @@ final class TranscriptDrawnCell: NSView {
     /// The shown row fades in once the cell is in a window.
     private var pendingFade = false
     /// The rows the region elements were made for: layout passes update them in place (VoiceOver keeps its focus).
-    private var regionsFor: (id: String, version: Int)?
-    private var regionElements: [NSAccessibilityElement] = []
+    var regionsFor: (id: String, version: Int)?
+    var regionElements: [NSAccessibilityElement] = []
     private var thumbnails: [String: Thumbnail] = [:]
     private var thumbnailLoads: [String: Task<Void, Never>] = [:]
     /// What the mouse went down on: released on it, it acts.
@@ -125,9 +128,9 @@ final class TranscriptDrawnCell: NSView {
         super.init(frame: frame)
         identifier = Self.reuseIdentifier
         clipsToBounds = true
-        // Until #741 gives each row its text and link elements: the row's text as one element.
+        // A group of its regions (#741), each with its links.
         setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
+        setAccessibilityRole(.group)
     }
 
     @available(*, unavailable)
@@ -305,8 +308,8 @@ final class TranscriptDrawnCell: NSView {
         placeClips(clips)
         placeCopies(copies)
         updateClipHighlights()
-        updateAccessibilityChildren()
         rowLinks = rowLayout?.links(geometry: geometry, isShown: isShown) ?? []
+        updateAccessibilityChildren()
         window?.invalidateCursorRects(for: self)
     }
 
@@ -480,6 +483,8 @@ final class TranscriptDrawnCell: NSView {
                 self.thumbnailLoads[key] = nil
                 self.thumbnails[key] = image.map(Thumbnail.image) ?? .unavailable
                 self.needsDisplay = true
+                // Loaded: the image's button; unreadable: its note.
+                self.updateAccessibilityChildren()
             }
         }
     }
@@ -491,177 +496,6 @@ final class TranscriptDrawnCell: NSView {
         thumbnailLoads.values.forEach { $0.cancel() }
         thumbnailLoads.removeAll()
         thumbnails.removeAll()
-    }
-
-    // MARK: Accessibility (one element until #741)
-
-    /// A row with a toggle (a thought) is a disclosure button: its text as the label (the thought only while expanded),
-    /// Expanded/Collapsed, a press toggles. Any other row: its text as one static text.
-    /// A row with regions (#735 kinds) is a container: one element per region (`updateAccessibilityChildren`), its
-    /// native views beside them.
-    private func updateAccessibility() {
-        guard let rowLayout else { return }
-        if !rowLayout.regions.isEmpty || hasStrip {
-            // A group: its regions and native views are its children (an ignored container hides views listed in it).
-            setAccessibilityElement(true)
-            setAccessibilityRole(.group)
-            setAccessibilityLabel(nil)
-            setAccessibilityValue(nil)
-            return
-        }
-        setAccessibilityElement(true)
-        // A reused cell drops the last row's regions.
-        regionElements = []
-        regionsFor = nil
-        setAccessibilityChildren(nil)
-        let text = Self.text(of: rowLayout, expanded: isExpanded)
-        if rowLayout.toggle != nil {
-            setAccessibilityRole(.button)
-            setAccessibilityLabel(text)
-            setAccessibilityValue(isExpanded ? String(localized: "Expanded", bundle: .module)
-                                             : String(localized: "Collapsed", bundle: .module))
-        } else {
-            setAccessibilityRole(.staticText)
-            setAccessibilityLabel(nil)
-            setAccessibilityValue(text)
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard let id = rowLayout?.expansionID, rowLayout?.toggle != nil else { return false }
-        onToggle?(id, false)
-        return true
-    }
-
-    /// Whether `key` shows expanded (its fold's default when unset).
-    func isExpanded(_ key: String) -> Bool {
-        expansion[key] ?? rowLayout?.folds.first { $0.key == key }?.expandsByDefault ?? false
-    }
-
-    /// A toggle region's key and default.
-    func toggleTarget(_ region: AccessibleRegion) -> (String, Bool)? {
-        guard let rowLayout else { return nil }
-        let key = region.key ?? rowLayout.expansionID
-        return (key, rowLayout.folds.first { $0.key == key }?.expandsByDefault ?? false)
-    }
-
-    /// The region elements for the current state, at their frames in the cell, then the shown native views.
-    private func updateAccessibilityChildren() {
-        guard let rowLayout, !rowLayout.regions.isEmpty || hasStrip else { return }
-        let x = Self.contentX(width: Double(bounds.width))
-        let geometry = self.geometry
-        // Folded-away regions aren't elements; the rest as drawn now.
-        let shown = accessibleRegions(of: rowLayout).filter { !geometry.hides(top: $0.rect.minY, bottom: $0.rect.maxY) }
-        if regionsFor?.id != rowLayout.id || regionsFor?.version != rowLayout.version || regionElements.count != shown.count
-            || zip(regionElements, shown).contains(where: { ($0 as? RegionElement)?.region != $1 }) {
-            regionElements = shown.map { RegionElement(cell: self, region: $0) }
-            regionsFor = (rowLayout.id, rowLayout.version)
-        }
-        for case let (element as RegionElement, region) in zip(regionElements, shown) {
-            element.region = region
-            element.setAccessibilityParent(self)
-            element.setAccessibilityIdentifier(region.id)
-            let expanded = region.kind == .toggle ? isExpanded(region.key ?? rowLayout.expansionID) : isExpanded
-            element.rectInCell = geometry.rect(region.rect(expanded: expanded)).offsetBy(dx: x, dy: 0)
-            let text = region.text(expanded: expanded)
-            switch region.kind {
-            case .text:
-                element.setAccessibilityRole(.staticText)
-                element.setAccessibilityValue(text)
-            case .picture:
-                element.setAccessibilityRole(.button)
-                element.setAccessibilityLabel(text)
-            case .toggle:
-                element.setAccessibilityRole(.button)
-                element.setAccessibilityLabel(text)
-                element.setAccessibilityValue(expanded ? String(localized: "Expanded", bundle: .module)
-                                                       : String(localized: "Collapsed", bundle: .module))
-            case .container:
-                element.setAccessibilityRole(.group)
-                let child = element.textChild ?? RegionElement(cell: self, region: region)
-                element.textChild = child
-                child.region = region
-                child.rectInCell = element.rectInCell
-                child.setAccessibilityParent(element)
-                child.setAccessibilityRole(.staticText)
-                child.setAccessibilityValue(text)
-                element.setAccessibilityChildren([child])
-            }
-        }
-        var views: [NSView] = []
-        if let retryButton, !retryButton.isHidden { views.append(retryButton) }
-        if let openTaskButton, !openTaskButton.isHidden { views.append(openTaskButton) }
-        if let attachmentRow, !attachmentRow.isHidden { views += attachmentRow.tiles }
-        views += copyButtons.filter { !$0.isHidden } as [NSView]
-        views.forEach { $0.setAccessibilityParent(self) }
-        setAccessibilityChildren(regionElements + views + (updateStripElement().map { [$0] } ?? []))
-    }
-
-    /// The region under a screen point, else the default (a native view, the cell).
-    override nonisolated func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        // Accessibility calls in on main; the element only goes back to it.
-        nonisolated(unsafe) var hit: Any?
-        MainActor.assumeIsolated { hit = regionHitTest(point) }
-        return hit
-    }
-
-    private func regionHitTest(_ point: NSPoint) -> Any? {
-        guard let window, rowLayout?.regions.isEmpty == false || stripElement != nil else {
-            return super.accessibilityHitTest(point)
-        }
-        let inCell = convert(window.convertPoint(fromScreen: point), from: nil)
-        if let hit = stripHit(inCell) { return hit }
-        for view in [retryButton as NSView?, openTaskButton] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? })
-            + copyButtons.map({ $0 as NSView? }) {
-            guard let view, !view.isHidden, view.convert(view.bounds, to: self).contains(inCell) else { continue }
-            return view
-        }
-        // A toggle over the bubble it sits in wins: later regions are on top.
-        let hit = regionElements.reversed().first { ($0 as? RegionElement)?.rectInCell.contains(inCell) == true }
-        return hit ?? super.accessibilityHitTest(point)
-    }
-
-    /// The regions' elements (for tests).
-    var accessibilityRegions: [NSAccessibilityElement] { regionElements }
-
-    /// A region as an element; a toggle's press toggles the row. Its screen frame is computed from the cell each time
-    /// (the cell is flipped, scrolls and moves; a stored parent-space frame would be mirrored or stale).
-    final class RegionElement: CellElement {
-        var region: AccessibleRegion
-        /// A container's text element.
-        var textChild: RegionElement?
-
-        /// The message's actions wherever VoiceOver lands in its row (#739).
-        override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-            // Accessibility calls in on main; the actions only go back to it.
-            guard let cell else { return nil }
-            nonisolated(unsafe) var actions: [NSAccessibilityCustomAction]?
-            MainActor.assumeIsolated { actions = cell.accessibilityCustomActions() }
-            return actions
-        }
-
-        init(cell: TranscriptDrawnCell, region: AccessibleRegion) {
-            self.region = region
-            super.init(cell: cell)
-        }
-
-        override func accessibilityPerformPress() -> Bool {
-            // Accessibility calls in on main.
-            guard let cell else { return false }
-            let region = region
-            return MainActor.assumeIsolated {
-                switch region.kind {
-                case .toggle:
-                    guard let (key, defaultValue) = cell.toggleTarget(region) else { return false }
-                    cell.onToggle?(key, defaultValue)
-                    return true
-                case .picture(let slot):
-                    return cell.openPicture(slot)
-                case .text, .container:
-                    return false
-                }
-            }
-        }
     }
 
     // MARK: Chevron
@@ -918,12 +752,6 @@ final class TranscriptDrawnCell: NSView {
             NSColor.quaternaryLabelColor.setFill()
             NSBezierPath(roundedRect: card, xRadius: radius, yRadius: radius).fill()
         }
-    }
-
-    /// The row's text as one string (until #741): a list marker before its item's text, an image as its name, a thought
-    /// only while expanded.
-    static func text(of layout: RowLayout, expanded: Bool = false) -> String {
-        RowLayout.text(of: layout.pieces.filter { expanded || !$0.expandedOnly })
     }
 }
 #endif

@@ -63,6 +63,22 @@ final class TranscriptChromeHostingView: NSHostingView<TranscriptChromeOverlay> 
 
     override func hitTest(_ point: NSPoint) -> NSView? { isInStrip(point) ? super.hitTest(point) : nil }
 
+    /// Between strips the rows answer (#741): the frame spans every strip in view, so a row between two (a tool's
+    /// picture) would otherwise never be hittable for XCUITest.
+    override nonisolated func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // Accessibility calls in on main; the element only goes back to it.
+        nonisolated(unsafe) var hit: Any?
+        MainActor.assumeIsolated {
+            guard let window, let superview, let rows = (superview as? NSClipView)?.documentView,
+                  !isInStrip(superview.convert(window.convertPoint(fromScreen: point), from: nil)) else {
+                hit = super.accessibilityHitTest(point)
+                return
+            }
+            hit = rows.accessibilityHitTest(point)
+        }
+        return hit
+    }
+
     /// Between strips the rows' cursor stands (a link's pointing hand under the overlay's frame).
     override func cursorUpdate(with event: NSEvent) {
         guard let superview else { return }

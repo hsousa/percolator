@@ -5,13 +5,25 @@ import Foundation
 struct ShownLink: Equatable, Sendable {
     let rect: CGRect
     let url: URL
+    /// What it reads (its accessibility label): the linked text on this line.
+    let text: String
+    /// Its UTF-16 range in its text: a wrapped link's lines are contiguous (`continues(into:)`).
+    let range: NSRange
+
+    /// Whether `next` is the same link on the following line (one link for accessibility).
+    func continues(into next: ShownLink) -> Bool {
+        url == next.url && range.location != NSNotFound && NSMaxRange(range) == next.range.location
+    }
 }
 
 extension PieceLayout {
     /// Its texts' links, piece-relative.
     var links: [ShownLink] {
         texts.flatMap { text in
-            text.layout.links.map { ShownLink(rect: $0.rect.offsetBy(dx: text.origin.x, dy: text.origin.y), url: $0.url) }
+            text.layout.links.map { link in
+                ShownLink(rect: link.rect.offsetBy(dx: text.origin.x, dy: text.origin.y), url: link.url,
+                          text: text.layout.string.attributedSubstring(from: link.range).string, range: link.range)
+            }
         }
     }
 }
@@ -22,7 +34,9 @@ extension RowLayout {
     func links(geometry: FoldGeometry, isShown: (PlacedPiece) -> Bool) -> [ShownLink] {
         pieces.filter(isShown).flatMap { placed -> [ShownLink] in
             placed.layout.links.compactMap { link in
-                shownRect(link.rect, of: placed, in: geometry).map { ShownLink(rect: $0, url: link.url) }
+                shownRect(link.rect, of: placed, in: geometry).map {
+                    ShownLink(rect: $0, url: link.url, text: link.text, range: link.range)
+                }
             }
         }
     }

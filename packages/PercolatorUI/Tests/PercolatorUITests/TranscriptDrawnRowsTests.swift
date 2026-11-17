@@ -245,7 +245,7 @@ import Testing
         try #require(!bars.isEmpty, "no quote bar in the layout")
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
         cell.show(layout)
-        #expect((cell.accessibilityValue() as? String)?.contains("second quoted paragraph") == true)
+        #expect(cell.accessibilityRegions.contains { ($0.accessibilityValue() as? String)?.contains("second quoted paragraph") == true })
         let rep = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
         cell.cacheDisplay(in: cell.bounds, to: rep)
         let scale = Double(rep.pixelsWide) / 760

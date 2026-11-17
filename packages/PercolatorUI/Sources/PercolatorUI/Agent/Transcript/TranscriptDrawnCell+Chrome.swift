@@ -1,4 +1,5 @@
 #if os(macOS)
+import Accessibility
 import AppKit
 
 /// A drawn row's links and native chrome (#739): links hit where they are drawn (a wide table's in its clip view, at its
@@ -9,7 +10,7 @@ extension TranscriptDrawnCell {
     /// The row's links as drawn now (its expansion, folds and cuts applied), in cell coordinates; a clip view's are its own.
     var shownLinks: [ShownLink] {
         let x = Self.contentX(width: Double(bounds.width))
-        return rowLinks.map { ShownLink(rect: $0.rect.offsetBy(dx: x, dy: 0), url: $0.url) }
+        return rowLinks.map { ShownLink(rect: $0.rect.offsetBy(dx: x, dy: 0), url: $0.url, text: $0.text, range: $0.range) }
     }
 
     /// The link under `point` (cell coordinates): in a shown clip view at its scrolled offset, else the row's.
@@ -104,13 +105,16 @@ extension TranscriptDrawnCell {
     /// A message row: the table overlay shows its strip, the cell carries the strip's elements.
     var hasStrip: Bool { messageActions != nil && (rowLayout?.context.actionStrip ?? 0) > 0 }
 
-    /// The regions that read the row: its own, or on a message row without any one text region over its content (the
-    /// row is a group then, the strip beside its text).
+    /// The regions that read the row: its own, else one text region over its content (above a message row's strip).
     func accessibleRegions(of layout: RowLayout) -> [AccessibleRegion] {
-        guard layout.regions.isEmpty, hasStrip else { return layout.regions }
-        let height = layout.height - layout.context.actionStrip - TranscriptRowInsets.standard
-        return [AccessibleRegion(id: nil, rect: CGRect(x: 0, y: 0, width: layout.context.width, height: max(height, 0)),
-                                 text: Self.text(of: layout))]
+        layout.regions.isEmpty ? layout.textRegions() : layout.regions
+    }
+
+    /// "Sent" with the full send date (`MessageTimestamp.detail`, as the hosted `SentAccessibility`) on a message row.
+    var sentContent: [AXCustomContent] {
+        guard messageActions != nil, let sentAt else { return [] }
+        let detail = MessageTimestamp.detail(sentAt, locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent)
+        return [AXCustomContent(label: String(localized: "Sent", bundle: .module), value: detail)]
     }
 
     /// The strip's rect in the cell: where the overlay places it over this row (`MessageStripPlacement`).
@@ -183,6 +187,46 @@ extension TranscriptDrawnCell {
             return MainActor.assumeIsolated {
                 guard let window = cell.window else { return .zero }
                 return window.convertToScreen(cell.convert(rect, to: nil))
+            }
+        }
+    }
+
+    /// A link drawn in a region (#741): its text as the label, its URL; a press opens it as a click does.
+    final class LinkElement: CellElement {
+        /// In cell coordinates, or the clip's document coordinates for a link in `clip`.
+        let link: ShownLink
+        /// The clip view drawing it (a wide table's): framed at its scrolled offset each read.
+        weak var clip: TranscriptClipView?
+        private let inClip: Bool
+
+        var url: URL { link.url }
+
+        init(cell: TranscriptDrawnCell, link: ShownLink, clip: TranscriptClipView? = nil) {
+            self.link = link
+            self.clip = clip
+            inClip = clip != nil
+            super.init(cell: cell)
+        }
+
+        override var rectInCell: CGRect {
+            get {
+                guard inClip else { return link.rect }
+                guard let cell, let clip else { return .zero }
+                let rect = link.rect
+                // Accessibility calls in on main.
+                return MainActor.assumeIsolated { cell.convert(rect, from: clip.documentView) }
+            }
+            set { _ = newValue }
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            guard let cell else { return false }
+            let url = url
+            // Accessibility calls in on main.
+            return MainActor.assumeIsolated {
+                guard let openLink = cell.openLink else { return false }
+                openLink(url, false)
+                return true
             }
         }
     }

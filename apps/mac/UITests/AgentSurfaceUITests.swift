@@ -117,14 +117,15 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertTrue(typed.contains("z") && typed.contains("q"), "typing after clicking the transcript did not reach the composer; value: \(typed)")
     }
 
-    /// Clicking the reply's text takes focus from the composer; typing then goes to the composer, after its draft (#600).
+    /// Clicking the reply's text never takes focus from the composer (drawn rows take focus only for a selection, #740);
+    /// typing then goes to the composer, after its draft (#600).
     func testTypingAfterClickingTranscriptTextGoesToTheComposer() async throws {
         let (_, _, reply) = try await sendHelloAndWait()
         let field = element("composer-field")
         field.click()
         field.typeText("draft ")
         reply.click()
-        XCTAssertFalse(field.value(forKey: "hasKeyboardFocus") as? Bool ?? true, "clicking the reply's text left the composer focused")
+        XCTAssertTrue(field.value(forKey: "hasKeyboardFocus") as? Bool ?? false, "clicking the reply's text took the composer's focus")
         app.typeText("hi")
         XCTAssertTrue(field.value(forKey: "hasKeyboardFocus") as? Bool ?? false, "typing didn't focus the composer")
         XCTAssertEqual(field.value as? String, "draft hi")

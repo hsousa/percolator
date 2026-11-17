@@ -157,9 +157,8 @@ enum TranscriptLayoutBuilder {
         var y = inset
         var placed: [RowLayout.PlacedPiece] = []
         var keys: [TranscriptPieceCache.Key] = []
-        // A reply with code or a table reads as regions (one per block): its code's label and copy are their own
-        // elements. Without, the row is one element (#741).
-        let readsAsRegions = blocks.contains { if case .code = $0 { true } else if case .table = $0 { true } else { false } }
+        // A reply reads as regions in block order (#741): one per prose row (paragraph run, list item, quote, as
+        // `ProseRow`s), a code block's label and code, a table's cells, a file image.
         var regions: [AccessibleRegion] = []
         func cached(_ source: TranscriptPieceCache.Source, make: () -> PieceLayout) -> PieceLayout {
             let key = TranscriptPieceCache.Key(source: source, width: context.width, bodySize: context.bodySize)
@@ -168,7 +167,6 @@ enum TranscriptLayoutBuilder {
         }
         for (blockIndex, block) in blocks.enumerated() {
             if blockIndex > 0 { y += Double(Spacing.m) }
-            let top = y
             switch block {
             case .prose(let rows):
                 let first = placed.count
@@ -180,9 +178,10 @@ enum TranscriptLayoutBuilder {
                                         quoteBarAbove: ProseRows.barJoinsAbove(index, in: rows) ? space : 0))
                     y += piece.height
                 }
-                if readsAsRegions {
-                    regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: top, width: context.width, height: y - top),
-                                                    text: RowLayout.text(of: Array(placed[first...]))))
+                for placedRow in placed[first...] {
+                    regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: placedRow.origin.y, width: context.width,
+                                                                          height: placedRow.layout.height),
+                                                    text: RowLayout.text(of: [placedRow])))
                 }
             case .code(let code, let language):
                 // A streaming reply's last code block is still being written: plain (no parse per chunk) until its
@@ -214,10 +213,8 @@ enum TranscriptLayoutBuilder {
                                            caption: caption)
                 let piece = PieceLayout(texts: [], quoteBar: nil, height: height, decorations: [.image(slot)])
                 placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
-                if readsAsRegions {
-                    regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width, height: height),
-                                                    text: slot.name))
-                }
+                regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width, height: height),
+                                                text: slot.name, kind: .image(slot)))
                 y += height
             }
         }
@@ -265,11 +262,18 @@ enum ThinkingLayout {
                                decorations: [.thoughtBar(CGRect(x: 0, y: 0, width: barWidth, height: thought.height))])
         let bodyY = inset + label.height + Double(Spacing.s)
         let toggle = CGRect(x: 0, y: inset, width: chevron.maxX, height: max(label.height, chevron.maxY))
+        // As `ThinkingLine`: the label a disclosure button, the thought its own text while expanded.
+        let regions = [
+            AccessibleRegion(id: nil, rect: toggle, text: labelString, kind: .toggle),
+            AccessibleRegion(id: nil, rect: CGRect(x: indent, y: bodyY, width: context.width - indent, height: thought.height),
+                             text: text, expandedOnly: true),
+        ]
         return RowLayout(
             id: id, version: version, context: context,
             pieces: [.init(layout: labelPiece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0),
                      .init(layout: body, origin: CGPoint(x: 0, y: bodyY), quoteBarAbove: 0, expandedOnly: true)],
-            height: bodyY + thought.height + inset, collapsedHeight: inset + label.height + inset, toggle: toggle
+            height: bodyY + thought.height + inset, collapsedHeight: inset + label.height + inset, toggle: toggle,
+            regions: regions
         )
     }
 }

@@ -202,6 +202,9 @@ extension TranscriptTableCoordinator {
         cell.onToggle = { [weak self] key, defaultValue in self?.rowState.toggle(key, default: defaultValue) }
         cell.onEnter = { [weak self] id in self?.rowState.markEntered(id) ?? false }
         cell.messageActions = messageActions(forID: id)
+        cell.sentAt = indexByID[id].flatMap { index in
+            if case .row(let row) = items[index] { MessageTarget(row: row)?.sentAt } else { nil }
+        }
         cell.stripReport = chrome.reports[id]
         cell.show(layout, expansion: expansion(of: layout))
         cell.selection = textSelection.selection(in: id)

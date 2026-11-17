@@ -295,7 +295,7 @@ import Testing
         #expect(cells.first?.rect.origin == CGPoint(x: first.origin.x, y: table.origin.y + first.origin.y))
         let code = try #require(byID["code-block"])
         #expect(abs(Double(code.rect.minY) - (Double(row.pieces[1].origin.y) + CodeBlockMetrics.headerHeight)) < 0.001)
-        #expect(Self.reply("Just prose")?.regions.isEmpty == true)
+        #expect(Self.reply("Just prose")?.regions.map(\.text) == ["Just prose"], "prose alone reads per block too (#741)")
     }
 
     /// Clipped content still reads as the row's text; a file image beside code reads as its name.

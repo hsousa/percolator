@@ -573,25 +573,17 @@ extension RowLayout {
                                opacity: placed.opacity, shownWhen: placed.shownWhen)
         }
         var row = RowLayout(id: id, version: version, context: context, pieces: moved, height: height, pieceKeys: pieceKeys,
-                            regions: regions.isEmpty ? toggleRegions(toggle) : regions)
+                            regions: regions.map { region in
+                                // The fold hides what was expanded-only.
+                                var region = region
+                                region.expandedOnly = false
+                                return region
+                            })
         row.folds = [Fold(key: expansionID, expandsByDefault: false, start: end - (height - collapsedHeight), end: end,
                           toggle: toggle, chevron: chevron)]
         row.backdrops = backdrops
         row.streams = streams
         return row
-    }
-
-    /// A one-toggle row's elements: its toggle (the label above it) and the rest as text.
-    private func toggleRegions(_ toggle: CGRect) -> [AccessibleRegion] {
-        let label = pieces.filter { !$0.expandedOnly }.flatMap { $0.layout.texts.map(\.layout.string.string) }.joined(separator: " ")
-        let body = pieces.filter(\.expandedOnly)
-        var regions = [AccessibleRegion(id: nil, rect: toggle, text: label, kind: .toggle, key: expansionID)]
-        if let top = body.map({ $0.origin.y }).min(), let bottom = body.map({ $0.origin.y + $0.layout.height }).max() {
-            regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: top, width: context.width, height: bottom - top),
-                                            text: body.flatMap { $0.layout.texts.map(\.layout.string.string) }
-                                                .joined(separator: "\n")))
-        }
-        return regions
     }
 
     /// A row without regions as one text element over its content (a nested reply).

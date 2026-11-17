@@ -64,6 +64,16 @@ final class TranscriptDrawnCell: NSView {
     var reduceMotion = false
     /// Now, for the activity row's ticking time (tests set it).
     var now: () -> Date = Date.init
+    /// Where a code block's Copy writes (`TranscriptTable.Input.messageActionContext`).
+    var pasteboard: MessagePasteboard = .system
+    /// The Copy confirmation's clock (tests inject one).
+    var flashClock: any Clock<Duration> = ContinuousClock() {
+        didSet { copyButtons.forEach { $0.clock = flashClock } }
+    }
+    /// Horizontal clip views, one per shown `ClipSlot` (#737), kept for reuse.
+    private(set) var clipViews: [TranscriptClipView] = []
+    /// Code blocks' Copy buttons, one per shown slot, kept for reuse.
+    private(set) var copyButtons: [TranscriptCopyCodeButton] = []
     /// The native views a row may carry, made the first time a row needs one: Retry, the activity spinner, the tiles.
     private(set) var retryButton: NSButton?
     /// Spinners: the activity row's, a running tool's (several in a subagent).
@@ -122,7 +132,10 @@ final class TranscriptDrawnCell: NSView {
         guard layout.id != rowLayout?.id || layout.version != rowLayout?.version || layout.context != rowLayout?.context
             || expansion != self.expansion else { return }
         let newRow = layout.id != rowLayout?.id
-        if newRow { dropThumbnails() }
+        if newRow {
+            dropThumbnails()
+            copyButtons.forEach { $0.resetFlash() }
+        }
         let turned = newRow ? [] : Set(expansion.keys.filter { expansion[$0] != self.expansion[$0] })
         if !newRow, !turned.isEmpty, layout.height(expansion) < layout.height(self.expansion) - 0.5 {
             collapsingFrom = collapsingFrom ?? self.expansion
@@ -201,6 +214,7 @@ final class TranscriptDrawnCell: NSView {
         let x = Self.contentX(width: Double(bounds.width))
         var retryRect: CGRect?, spinnerRects: [CGRect] = [], openRect: (CGRect, String)?
         var tiles: (AttachmentRowSlot, CGRect, Double)?
+        var clips: [(ClipSlot, CGRect)] = [], copies: [(CGRect, String)] = []
         for (decoration, placed) in shownDecorations() {
             let origin = CGPoint(x: x + placed.origin.x, y: placed.origin.y)
             switch decoration {
@@ -209,6 +223,8 @@ final class TranscriptDrawnCell: NSView {
             case .attachments(let slot): tiles = (slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y), placed.opacity)
             case .openInTasks(let rect, let tool):
                 if openTask != nil, let key = taskKeys[tool] { openRect = (rect.offsetBy(dx: origin.x, dy: origin.y), key) }
+            case .clip(let slot): clips.append((slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y)))
+            case .copyCode(let rect, let code): copies.append((rect.offsetBy(dx: origin.x, dy: origin.y), code))
             default: break
             }
         }
@@ -262,7 +278,47 @@ final class TranscriptDrawnCell: NSView {
         } else {
             attachmentRow?.isHidden = true
         }
+        placeClips(clips)
+        placeCopies(copies)
         updateAccessibilityChildren()
+    }
+
+    /// A clip view per slot (made on first need, the rest hidden), in layout order.
+    private func placeClips(_ clips: [(ClipSlot, CGRect)]) {
+        while clipViews.count < clips.count {
+            let view = TranscriptClipView()
+            addSubview(view)
+            clipViews.append(view)
+        }
+        for (index, view) in clipViews.enumerated() {
+            guard index < clips.count, let id = rowLayout?.id else {
+                view.isHidden = true
+                continue
+            }
+            view.isHidden = false
+            view.frame = clips[index].1
+            view.show(clips[index].0, rowID: id)
+        }
+    }
+
+    /// A Copy per code block, its code the block's.
+    private func placeCopies(_ copies: [(CGRect, String)]) {
+        while copyButtons.count < copies.count {
+            let button = TranscriptCopyCodeButton(clock: flashClock)
+            button.onCopy = { [weak self] code in self?.pasteboard.setString(code) }
+            addSubview(button)
+            copyButtons.append(button)
+        }
+        for (index, button) in copyButtons.enumerated() {
+            guard index < copies.count else {
+                button.isHidden = true
+                button.resetFlash()
+                continue
+            }
+            button.isHidden = false
+            button.frame = copies[index].0
+            button.code = copies[index].1
+        }
     }
 
     @objc private func retryPressed() { retry?() }
@@ -509,6 +565,7 @@ final class TranscriptDrawnCell: NSView {
         if let retryButton, !retryButton.isHidden { views.append(retryButton) }
         if let openTaskButton, !openTaskButton.isHidden { views.append(openTaskButton) }
         if let attachmentRow, !attachmentRow.isHidden { views += attachmentRow.tiles }
+        views += copyButtons.filter { !$0.isHidden } as [NSView]
         views.forEach { $0.setAccessibilityParent(self) }
         setAccessibilityChildren(regionElements + views)
     }
@@ -524,7 +581,8 @@ final class TranscriptDrawnCell: NSView {
     private func regionHitTest(_ point: NSPoint) -> Any? {
         guard let window, rowLayout?.regions.isEmpty == false else { return super.accessibilityHitTest(point) }
         let inCell = convert(window.convertPoint(fromScreen: point), from: nil)
-        for view in [retryButton as NSView?, openTaskButton] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? }) {
+        for view in [retryButton as NSView?, openTaskButton] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? })
+            + copyButtons.map({ $0 as NSView? }) {
             guard let view, !view.isHidden, view.convert(view.bounds, to: self).contains(inCell) else { continue }
             return view
         }
@@ -665,6 +723,8 @@ final class TranscriptDrawnCell: NSView {
     enum Press: Equatable {
         case toggle(key: String, default: Bool)
         case picture(PictureSlot)
+        /// A code block's Copy, by its index among the shown ones.
+        case copy(Int)
     }
 
     /// A click at `point` (cell coordinates): on a toggle it toggles it, on a picture it opens it (true), else nothing.
@@ -681,13 +741,18 @@ final class TranscriptDrawnCell: NSView {
             return true
         case .picture(let slot):
             return openPicture(slot)
+        case .copy(let index):
+            guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
+            copyButtons[index].press()
+            return true
         }
     }
 
-    /// The toggle or picture under `point` (cell coordinates): the innermost (last laid out) wins.
+    /// The Copy, toggle or picture under `point` (cell coordinates): the innermost (last laid out) wins.
     func press(at point: CGPoint) -> Press? {
         guard let rowLayout else { return nil }
         let x = Self.contentX(width: Double(bounds.width))
+        if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
         let point = CGPoint(x: point.x - x, y: point.y)
         if files != nil {
             for case (.picture(let slot), let placed) in shownDecorations()
@@ -773,7 +838,7 @@ final class TranscriptDrawnCell: NSView {
             if fade != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
             for text in placed.layout.texts {
                 Self.drawText(text.layout, at: CGPoint(x: pieceX + text.origin.x, y: pieceY + text.origin.y),
-                              marker: text.role == .marker, in: context)
+                              marker: text.role == .marker, dirty: dirtyRect, in: context)
             }
             if let fade {
                 Self.fadeOut(fade.offsetBy(dx: pieceX, dy: pieceY), in: context)
@@ -785,18 +850,6 @@ final class TranscriptDrawnCell: NSView {
         drawElapsed(at: x, in: context)
     }
 
-    /// Erases what was drawn in `rect` progressively, clear at its bottom (a clamped prompt's fade).
-    private static func fadeOut(_ rect: CGRect, in context: CGContext) {
-        guard let gradient = CGGradient(colorSpace: CGColorSpaceCreateDeviceGray(), colorComponents: [0, 0, 0, 1],
-                                        locations: [0, 1], count: 2) else { return }
-        context.saveGState()
-        context.clip(to: rect)
-        context.setBlendMode(.destinationOut)
-        context.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY),
-                                   end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
-        context.restoreGState()
-    }
-
     /// The activity row's time in its slot (tertiary, monospaced digits), as of now.
     private func drawElapsed(at x: Double, in context: CGContext) {
         guard let slot = elapsedSlot, let text = elapsedText,
@@ -806,34 +859,6 @@ final class TranscriptDrawnCell: NSView {
         let line = CTLineCreateWithAttributedString(string)
         context.textPosition = CGPoint(x: x + piece.origin.x + slot.x, y: piece.origin.y + slot.baseline)
         CTLineDraw(line, context)
-    }
-
-    private static func drawText(_ layout: TextLayout, at origin: CGPoint, marker: Bool, in context: CGContext) {
-        if !layout.tokens.isEmpty {
-            context.setFillColor(tokenColor.cgColor)
-            layout.tokens.forEach { context.fill($0.offsetBy(dx: origin.x, dy: origin.y)) }
-        }
-        if !layout.chips.isEmpty {
-            context.setFillColor(chipColor.cgColor)
-            for chip in layout.chips {
-                let rect = chip.offsetBy(dx: origin.x, dy: origin.y)
-                context.addPath(CGPath(roundedRect: rect, cornerWidth: 3, cornerHeight: 3, transform: nil))
-            }
-            context.fillPath()
-        }
-        for line in layout.lines {
-            context.textPosition = CGPoint(x: origin.x + line.origin.x, y: origin.y + line.origin.y)
-            for case let run as CTRun in CTLineGetGlyphRuns(line.line) as NSArray {
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                let role = (attributes[NSAttributedString.Key.transcriptRole] as? Int).flatMap(TextRole.init) ?? .primary
-                context.setFillColor(color(marker ? .secondary : role).cgColor)
-                CTRunDraw(run, context, CFRange(location: 0, length: 0))
-            }
-        }
-        for strike in layout.strikes {
-            context.setFillColor(color(marker ? .secondary : strike.role).cgColor)
-            context.fill(strike.rect.offsetBy(dx: origin.x, dy: origin.y))
-        }
     }
 
     private func draw(_ decoration: PieceLayout.Decoration, at origin: CGPoint, in context: CGContext) {
@@ -866,33 +891,13 @@ final class TranscriptDrawnCell: NSView {
             Self.fill(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: Self.color(style), in: context)
         case .picture(let slot):
             drawPicture(slot, in: slot.rect.offsetBy(dx: origin.x, dy: origin.y), context: context)
-        // The text pass applies the fade; native views and the time draw the rest.
-        case .fade, .attachments, .retry, .spinner, .elapsed, .openInTasks:
+        case .border(let rect, let radius, let style):
+            Self.stroke(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: Self.color(style), in: context)
+        case .languageMark(let rect, let mark):
+            Self.drawMark(mark, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+        // The text pass applies the fade; native views (clip views, Copy) and the time draw the rest.
+        case .fade, .attachments, .retry, .spinner, .elapsed, .openInTasks, .clip, .copyCode:
             break
-        }
-    }
-
-    private static func fill(_ rect: CGRect, radius: Double, color: NSColor, in context: CGContext) {
-        context.setFillColor(color.cgColor)
-        if radius > 0 {
-            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-            context.fillPath()
-        } else {
-            context.fill(rect)
-        }
-    }
-
-    private static func draw(_ backdrop: RowLayout.Backdrop, in rect: CGRect, context: CGContext) {
-        switch backdrop.kind {
-        case .fill(let style):
-            fill(rect, radius: backdrop.radius, color: color(style), in: context)
-        case .border(let style):
-            let radius = max(backdrop.radius - 0.5, 0)
-            context.setStrokeColor(color(style).cgColor)
-            context.setLineWidth(1)
-            context.addPath(CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius,
-                                   transform: nil))
-            context.strokePath()
         }
     }
 
@@ -945,20 +950,6 @@ final class TranscriptDrawnCell: NSView {
             NSColor.quaternaryLabelColor.setFill()
             NSBezierPath(roundedRect: card, xRadius: radius, yRadius: radius).fill()
         }
-    }
-
-    /// Configured symbols, made once per name, size and colour (palette colours resolve when drawn, per appearance).
-    private static var symbols: [String: NSImage] = [:]
-
-    private static func symbol(_ name: String, size: Double, color: NSColor) -> NSImage? {
-        // The colour too: one symbol shows in several tints (a failed footer's red, a warning notice's orange).
-        let key = "\(name)|\(size)|\(color)"
-        if let hit = symbols[key] { return hit }
-        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
-        symbols[key] = image
-        return image
     }
 
     /// The row's text as one string (until #741): a list marker before its item's text, an image as its name, a thought

@@ -18,7 +18,10 @@ import Testing
         /// `sizedAfterRows`: the rows arrive while the table has no width (its first fill waits for one).
         init(_ rows: [TranscriptRow], holdingParses: Bool = false, sizedAfterRows: Bool = false) async {
             self.rows = rows
-            coordinator = TranscriptTableCoordinator(parses: parses, clock: clock)
+            // Every row hosted: these pin the hosted path's parses and measuring (#629), which every reply took until
+            // replies were drawn (ADR 0014, #737) and a row still takes until its layout lands.
+            coordinator = TranscriptTableCoordinator(parses: parses, clock: clock,
+                                                     layoutStore: TranscriptLayoutStore { _, _, _, _ in nil })
             scrollView = coordinator.makeScrollView()
             window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false

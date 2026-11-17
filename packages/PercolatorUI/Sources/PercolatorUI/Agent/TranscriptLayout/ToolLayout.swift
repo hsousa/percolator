@@ -598,12 +598,18 @@ extension RowLayout {
                                  text: Self.text(of: pieces))]
     }
 
-    /// Pieces' text as one string: a list marker before its item's text, an image as its name.
+    /// Pieces' text as one string: a list marker before its item's text, an image as its name, clipped content after.
     static func text(of pieces: [PlacedPiece]) -> String {
         pieces.map { piece in
             let texts = piece.layout.texts.sorted { $0.role == .marker && $1.role != .marker }.map(\.layout.string.string)
-            let images = piece.layout.decorations.compactMap { if case .image(let slot) = $0 { slot.name } else { nil } }
-            return (texts + images).joined(separator: " ")
+            let others = piece.layout.decorations.compactMap { decoration -> String? in
+                switch decoration {
+                case .image(let slot): slot.name
+                case .clip(let slot): slot.text
+                default: nil
+                }
+            }
+            return (texts + others).joined(separator: " ")
         }.joined(separator: "\n")
     }
 }

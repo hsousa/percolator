@@ -6,8 +6,15 @@ import Synchronization
 /// Laid-out pieces shared by one agent's rows (ADR 0014, #731: cache per block, not per row): a reply that grows lays out
 /// only its new pieces, and a finished one never again at the same width. Thread-safe: builders fill it off main.
 final class TranscriptPieceCache: Sendable {
+    /// What a piece is laid out from.
+    enum Source: Hashable, Sendable {
+        case prose(ProseRow)
+        case code(String, language: String?, highlighted: Bool)
+        case table(MarkdownTableModel)
+    }
+
     struct Key: Hashable, Sendable {
-        let row: ProseRow
+        let source: Source
         let width: Double
         let bodySize: Double
     }
@@ -41,7 +48,7 @@ final class TranscriptPieceCache: Sendable {
 }
 
 /// Row -> layout (ADR 0014), off main. nil = the row isn't custom drawn yet: its SwiftUI cell draws it (#729 moves kinds
-/// over one sub-issue at a time; a reply with code or a table waits for #737).
+/// over one sub-issue at a time).
 enum TranscriptLayoutBuilder {
     static func layout(_ row: TranscriptRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                        markdown: MarkdownBlockCache = .shared) -> RowLayout? {
@@ -68,7 +75,7 @@ enum TranscriptLayoutBuilder {
             StatusRowLayout.notice(id: id, notice: notice, version: version, context: context)
         case .activity(let activity):
             StatusRowLayout.activity(activity, version: version, context: context)
-        // Unrecognized output scrolls its JSON past a cap: hosted until the transcript has clip views (#737, #742).
+        // Unrecognized output scrolls its JSON past a cap: hosted until #742.
         case .notice: nil
         case .tool(let tool): ToolLayout.make(tool, version: version, context: context, pieces: pieces, markdown: markdown)
         }
@@ -77,36 +84,61 @@ enum TranscriptLayoutBuilder {
     /// An agent reply: its blocks `Spacing.m` apart (`AgentMarkdownBlocks`) between the row's insets, plus the room for
     /// its action strip.
     private static func reply(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext,
-                              pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout? {
+                              pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
         // A streaming reply's text changes every chunk: its parses would flood the shared cache (#553). Its unfinished end
         // is closed as the streaming render closes it. Whole text per chunk for now: #738 parses only the tail.
         let blocks = isStreaming
             ? AgentMarkdown.parse(MarkdownTail.close(text), imageScheme: nil)
             : markdown.cached(text, linkingFiles: context.linkingFiles) ?? markdown.parse(text, linkingFiles: context.linkingFiles)
-        // Every block drawn, or the row stays hosted: checked before any piece is laid out (or cached) for it.
-        var drawn: [DrawnBlock] = []
-        for block in blocks {
-            guard let block = DrawnBlock(block) else { return nil }
-            drawn.append(block)
-        }
         let inset = TranscriptRowInsets.standard
         var y = inset
         var placed: [RowLayout.PlacedPiece] = []
         var keys: [TranscriptPieceCache.Key] = []
-        for (blockIndex, block) in drawn.enumerated() {
+        // A reply with code or a table reads as regions (one per block): its code's label and copy are their own
+        // elements. Without, the row is one element (#741).
+        let readsAsRegions = blocks.contains { if case .code = $0 { true } else if case .table = $0 { true } else { false } }
+        var regions: [AccessibleRegion] = []
+        func cached(_ source: TranscriptPieceCache.Source, make: () -> PieceLayout) -> PieceLayout {
+            let key = TranscriptPieceCache.Key(source: source, width: context.width, bodySize: context.bodySize)
+            keys.append(key)
+            return pieces.piece(key, make: make)
+        }
+        for (blockIndex, block) in blocks.enumerated() {
             if blockIndex > 0 { y += Double(Spacing.m) }
+            let top = y
             switch block {
             case .prose(let rows):
+                let first = placed.count
                 for index in rows.indices {
                     let space = ProseRows.space(above: index, in: rows, bodySize: context.bodySize)
                     y += space
-                    let key = TranscriptPieceCache.Key(row: rows[index], width: context.width, bodySize: context.bodySize)
-                    let piece = pieces.piece(key) { ProsePieceLayout.make(rows[index], context: context) }
-                    keys.append(key)
+                    let piece = cached(.prose(rows[index])) { ProsePieceLayout.make(rows[index], context: context) }
                     placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y),
                                         quoteBarAbove: ProseRows.barJoinsAbove(index, in: rows) ? space : 0))
                     y += piece.height
                 }
+                if readsAsRegions {
+                    regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: top, width: context.width, height: y - top),
+                                                    text: RowLayout.text(of: Array(placed[first...]))))
+                }
+            case .code(let code, let language):
+                // A streaming reply's last block is still being written: plain until it finishes (no parse per chunk).
+                let highlights = !isStreaming || blockIndex < blocks.count - 1
+                let piece = cached(.code(code, language: language, highlighted: highlights)) {
+                    CodeBlockLayout.make(code: code, language: language, context: context, highlights: highlights)
+                }
+                placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
+                if let label = CodeBlockLayout.labelRect(in: piece), let text = piece.texts.first?.layout.string.string {
+                    regions.append(AccessibleRegion(id: "code-block-language", rect: label.offsetBy(dx: 0, dy: y), text: text))
+                }
+                regions.append(AccessibleRegion(id: "code-block", rect: CodeBlockLayout.codeRect(in: piece).offsetBy(dx: 0, dy: y),
+                                                text: code))
+                y += piece.height
+            case .table(let table):
+                let piece = cached(.table(table)) { TableLayout.make(table, context: context).piece }
+                placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
+                regions += TableLayout.cellRegions(in: piece).map { $0.offsetBy(dy: y) }
+                y += piece.height
             case .rule:
                 let piece = PieceLayout(texts: [], quoteBar: nil, height: ruleThickness,
                                         decorations: [.rule(CGRect(x: 0, y: 0, width: context.width, height: ruleThickness))])
@@ -118,31 +150,19 @@ enum TranscriptLayoutBuilder {
                                            caption: caption)
                 let piece = PieceLayout(texts: [], quoteBar: nil, height: height, decorations: [.image(slot)])
                 placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
+                if readsAsRegions {
+                    regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width, height: height),
+                                                    text: slot.name))
+                }
                 y += height
             }
         }
         return RowLayout(id: id, version: version, context: context, pieces: placed, height: y + inset + context.actionStrip,
-                         pieceKeys: keys)
+                         pieceKeys: keys, regions: regions)
     }
 
     /// A thematic break's line (`Divider`'s thickness).
     static let ruleThickness = 1.0
-
-    /// The reply blocks drawn so far; code and tables join with #737.
-    private enum DrawnBlock {
-        case prose([ProseRow])
-        case rule
-        case image(path: String?, caption: String?)
-
-        init?(_ block: AgentMarkdownBlock) {
-            switch block {
-            case .prose(let rows): self = .prose(rows)
-            case .rule: self = .rule
-            case .image(let path, let caption): self = .image(path: path, caption: caption)
-            case .code, .table: return nil
-            }
-        }
-    }
 }
 
 /// A thought (`ThinkingLine`): its `Thinking…`/`Thought` label and, when it has text, a chevron (together the toggle)

@@ -313,6 +313,8 @@ import Testing
         var layouts: TranscriptLayoutSource?
         /// File links and inline images (#477); nil: none.
         var files: TranscriptFiles?
+        /// Where Copy writes (tests record; never the clipboard).
+        var pasteboard = MessagePasteboard { _ in }
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
             self.rows = rows
@@ -337,7 +339,8 @@ import Testing
                     )
                 }
             }
-                .environment(\.messageActionContext, MessageActionContext(reader: model.reader, queue: model.queue, fork: model.fork))
+                .environment(\.messageActionContext, MessageActionContext(
+                    pasteboard: model.pasteboard, reader: model.reader, queue: model.queue, fork: model.fork))
                 .environment(\.providerInfo, model.providerInfo)
                 .environment(\.linkPreviewer, model.linkPreviewer)
                 .environment(\.composerTypeAheadLink, model.typeAheadLink)

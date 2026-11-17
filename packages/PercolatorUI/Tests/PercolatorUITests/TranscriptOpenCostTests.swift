@@ -52,7 +52,10 @@ import Testing
     }
 
     @Test func aWidthChangeBelowTheColumnEstimatesAgain() async throws {
-        let rows = TranscriptOpenBenchmark.rows(turns: 10)
+        // With rows that stay hosted (unrecognized output, #742) far above the pinned viewport (unmeasured there): drawn
+        // rows need no estimate at the new width.
+        let rows = (0 ..< 5).map { TranscriptRow.notice(id: "hosted-\($0)", .object(["type": .string("mystery")])) }
+            + TranscriptOpenBenchmark.rows(turns: 10)
         let model = Model(rows, hasMore: false)
         let probe = await Probe(model)
         let before = try Self.counters(probe).estimates

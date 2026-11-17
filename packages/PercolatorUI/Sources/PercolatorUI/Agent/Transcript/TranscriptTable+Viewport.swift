@@ -8,6 +8,13 @@ extension TranscriptTableCoordinator {
 
     var isInLiveResize: Bool { liveResizeOverride ?? scrollView?.inLiveResize ?? false }
 
+    /// The document is the table; after heights change its frame must match the rows before scrolling against it.
+    func fitDocument() {
+        guard let tableView, tableView.numberOfRows > 0 else { return }
+        let rowsHeight = tableView.rect(ofRow: tableView.numberOfRows - 1).maxY
+        if abs(tableView.frame.height - rowsHeight) >= 0.5 { tableView.tile() }
+    }
+
     /// The viewport and one viewport (at least the prefetch margin) above and below it: rows here get hosted cells.
     var nearViewport: NSRect {
         guard let scrollView else { return .zero }

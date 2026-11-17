@@ -61,9 +61,10 @@ final class TextLayout: @unchecked Sendable {
 
     /// `string` typeset in `width` points from `x`, `lineSpacing` points between lines (none after the last). At most
     /// `maxLines` lines (SwiftUI's `lineLimit`): the last one shown takes the rest of its paragraph, truncated per
-    /// `truncation` with an ellipsis, and ends with one whenever text is cut.
+    /// `truncation` with an ellipsis, and ends with one whenever text is cut. `alignment` places each line in `width`
+    /// by its ink (trailing whitespace out): 0 leading, 0.5 centred, 1 trailing (a table column's).
     init(_ string: NSAttributedString, x: Double, width: Double, lineSpacing: Double, maxLines: Int = .max,
-         truncation: CTLineTruncationType = .end) {
+         truncation: CTLineTruncationType = .end, alignment: Double = 0) {
         self.string = string
         var lines: [Line] = []
         var chips: [CGRect] = []
@@ -87,7 +88,9 @@ final class TextLayout: @unchecked Sendable {
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let lineWidth = CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading)
             if !lines.isEmpty { top += lineSpacing }
-            let origin = CGPoint(x: x, y: top + ascent)
+            let ink = Self.inkWidth(ctLine, width: lineWidth, string: string, range: NSRange(location: start, length: count),
+                                    base: runBase)
+            let origin = CGPoint(x: x + (alignment > 0 ? max(width - ink, 0) * alignment : 0), y: top + ascent)
             var runs: [Run] = []
             var chipRuns: [(CGRect, Bool)] = []
             var tokenRuns: [(CGRect, Bool)] = []
@@ -162,6 +165,20 @@ final class TextLayout: @unchecked Sendable {
         let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
         let end = CTLineGetOffsetForStringIndex(line, range.location + range.length, nil)
         return CGRect(x: origin.x + min(start, end), y: origin.y - ascent, width: abs(end - start), height: ascent + descent)
+    }
+
+    /// A line's width without its trailing whitespace, except a chip's closing thin space (`AgentMarkdown.thinSpace`):
+    /// the chip draws over it.
+    private static func inkWidth(_ line: CTLine, width: Double, string: NSAttributedString, range: NSRange,
+                                 base: Int) -> Double {
+        let trailing = CTLineGetTrailingWhitespaceWidth(line)
+        guard trailing > 0 else { return width }
+        let text = string.string as NSString
+        var end = NSMaxRange(range)
+        while end > range.location, text.character(at: end - 1) == 0x0A { end -= 1 }
+        guard end > range.location, text.character(at: end - 1) == 0x2009 else { return width - trailing }
+        // Up to the chip's closing thin space, without the line's break.
+        return CTLineGetOffsetForStringIndex(line, end - base, nil)
     }
 
     /// The link under `point`, if any.

@@ -87,7 +87,13 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     /// Scrolls up in steps until a static text containing one of `texts` is in view; nil after 20 steps.
     private func scrollUp(untilOneOf texts: [String], up: CGFloat) -> XCUIElement? {
         for _ in 0 ..< 20 {
-            if let shown = texts.map({ text(containing: $0) }).first(where: { isVisible($0) }) { return shown }
+            // Every match, not the first: drawn rows (ADR 0014) are in the tree however far, and the context tables
+            // repeat their cell names (exchanges 4, 46, 50, 54, 58).
+            let matches = texts.lazy.flatMap { text in
+                self.transcript.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text))
+                    .allElementsBoundByIndex
+            }
+            if let shown = matches.first(where: { isVisible($0) }) { return shown }
             transcript.scroll(byDeltaX: 0, deltaY: up * 400)
         }
         return nil

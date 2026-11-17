@@ -221,7 +221,7 @@ import Testing
     @Test func aRowTheLayoutCoreLeavesKeepsItsHostedCell() async throws {
         let stores = TranscriptLayoutStores()
         let store = stores.store(for: Self.agent)
-        // Unrecognized output scrolls its JSON: hosted until clip views (#737).
+        // Unrecognized output scrolls its JSON: hosted until #742.
         let tool = TranscriptRow.notice(id: "tool", .object(["type": .string("mystery")]))
         let prose = Self.proseRows(3)
         let probe = await Probe(Self.model([prose[0], tool] + prose.dropFirst(), stores: stores))
@@ -372,14 +372,24 @@ import Testing
         let coordinator = try Self.coordinator(probe)
         coordinator.reduceMotionOverride = false
         coordinator.counters = .init()
+        let table = try #require(probe.table)
+        // What the table's height delegate answers for each row before the jump.
+        let heights = (0 ..< table.numberOfRows).map { coordinator.tableView(table, heightOfRow: $0) }
         coordinator.jumpToLatest()
         store.holdsBuilds = false
-        var landedWhileAnimating = false
+        var landedWhileAnimating = false, heightMovedWhileAnimating = false
         while coordinator.isAnimatingScroll {
             await runMainLoop(for: 0.005)
-            if coordinator.isAnimatingScroll, coordinator.counters.landings > 0 { landedWhileAnimating = true }
+            guard coordinator.isAnimatingScroll else { break }
+            if coordinator.counters.landings > 0 { landedWhileAnimating = true }
+            // A landed layout not applied yet: the table asking a row's height (as it does lazily, a row scrolling into
+            // view) still gets the height it shows.
+            if (0 ..< table.numberOfRows).contains(where: { coordinator.tableView(table, heightOfRow: $0) != heights[$0] }) {
+                heightMovedWhileAnimating = true
+            }
         }
         #expect(!landedWhileAnimating)
+        #expect(!heightMovedWhileAnimating)
         await Self.settleLaidOut(probe, store)
         #expect(coordinator.counters.landings > 0)
         try Self.expectHeightsAreLayouts(probe, longer, store: store)
@@ -392,16 +402,17 @@ import Testing
     @Test func aPreparedHostingCellGoesWhenItsRowTurnsDrawn() async throws {
         let stores = TranscriptLayoutStores()
         let store = stores.store(for: Self.agent)
-        let code = { (text: String) in TranscriptRow.text(id: "code", text: text, isStreaming: false) }
+        // Unrecognized output stays hosted (#742); then the same row turns prose (drawn).
+        let hosted = TranscriptRow.notice(id: "code", .object(["type": .string("mystery")]))
         let tall = TranscriptRow.text(id: "tall", text: (0 ..< 40).map { "Paragraph \($0) of a long reply." }.joined(separator: "\n\n"),
                                       isStreaming: false)
         let head = Self.proseRows(20)
-        let probe = await Probe(Self.model(head + [code("```swift\nlet x = 1\n```"), tall], stores: stores))
+        let probe = await Probe(Self.model(head + [hosted, tall], stores: stores))
         await Self.settleLaidOut(probe, store)
         let coordinator = try Self.coordinator(probe)
         coordinator.measureNearViewport(reach: TranscriptTableCoordinator.idleReach)
         try #require(coordinator.prepared["code"] != nil, "the code row was not prepared")
-        probe.model.rows = head + [code("Now plain prose."), tall]
+        probe.model.rows = head + [.text(id: "code", text: "Now plain prose.", isStreaming: false), tall]
         await Self.settleLaidOut(probe, store)
         #expect(coordinator.prepared["code"] == nil)
     }

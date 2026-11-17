@@ -53,7 +53,7 @@ enum Languages {
     /// What a code block's header draws beside the label: a bundled logo (`Languages.xcassets`, devicon v2.18.0, MIT;
     /// coloured, except Rust, Markdown and Bash, black or near-black logos that vanish in dark mode, which are templates
     /// tinted like the label) or an SF Symbol.
-    enum Mark: Equatable {
+    enum Mark: Equatable, Sendable {
         case asset(String)
         case symbol(String)
     }

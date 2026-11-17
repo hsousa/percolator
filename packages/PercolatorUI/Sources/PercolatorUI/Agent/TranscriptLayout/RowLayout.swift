@@ -35,8 +35,8 @@ struct InlineImageSlot: Equatable, Sendable {
     }
 }
 
-/// A cached unit of a row's layout (ADR 0014): one prose row (paragraph run, list item, quote), a rule, a file image, a
-/// thought's label or text; code blocks and tables join with #737. Positions are relative to the piece's top-left; the
+/// A cached unit of a row's layout (ADR 0014): one prose row (paragraph run, list item, quote), a code block, a table, a
+/// rule, a file image, a thought's label or text. Positions are relative to the piece's top-left; the
 /// row places it.
 struct PieceLayout: Sendable {
     /// What a piece draws besides its text, piece-relative; the cell colours each.
@@ -69,6 +69,14 @@ struct PieceLayout: Sendable {
         /// A subagent's Open in Tasks: the cell places a native button here when the surface opens tasks and has one for
         /// the call (`TranscriptTable.Input.taskKeys`). Always reserved: neither is a layout input.
         case openInTasks(CGRect, toolID: String)
+        /// A 1 pt border inside `rect` (`strokeBorder`): a code block's, a table's.
+        case border(CGRect, radius: Double, FillStyle)
+        /// Content wider than its frame (#737): the cell places a horizontal clip view there drawing it at its offset.
+        case clip(ClipSlot)
+        /// A code block's language logo or symbol (`CodeLanguageMark`), tinted secondary when a template.
+        case languageMark(CGRect, Languages.Mark)
+        /// A code block's Copy button: the cell places a native button here that copies `code`.
+        case copyCode(CGRect, code: String)
     }
 
     /// What a `.fill` (or a backdrop) paints with; the cell resolves each per appearance.
@@ -79,6 +87,8 @@ struct PieceLayout: Sendable {
         case quaternaryHalf
         /// `.diffAdded`/`.diffRemoved` at `InlineDiffView`'s 0.18.
         case diffAdded, diffRemoved
+        /// A code block's fill (`SyntaxPalette.fill`).
+        case code
     }
 
     enum Role: Sendable {
@@ -97,6 +107,26 @@ struct PieceLayout: Sendable {
     let quoteBar: CGRect?
     let height: Double
     var decorations: [Decoration] = []
+}
+
+/// Content scrolling sideways inside a piece (#737): a code block's lines, a table's grid wider than the row. `rect` is
+/// the frame (piece-relative), `content` laid out from its own top-left (x = 0 at the frame's left, unscrolled),
+/// `contentWidth` what it scrolls over. Only made when the content is wider than the frame.
+struct ClipSlot: Equatable, Sendable {
+    let rect: CGRect
+    let contentWidth: Double
+    let content: PieceLayout
+
+    /// What it reads as.
+    var text: String { content.texts.map(\.layout.string.string).joined(separator: "\n") }
+
+    static func == (lhs: ClipSlot, rhs: ClipSlot) -> Bool {
+        lhs.rect == rhs.rect && lhs.contentWidth == rhs.contentWidth && lhs.content.height == rhs.content.height
+            && lhs.content.texts.count == rhs.content.texts.count
+            && zip(lhs.content.texts, rhs.content.texts).allSatisfy {
+                $0.layout === $1.layout || ($0.origin == $1.origin && $0.layout.string.isEqual(to: $1.layout.string))
+            }
+    }
 }
 
 /// One row's finished layout (ADR 0014): pieces stacked top-down with the row's insets; `height` is what the table gives
@@ -240,6 +270,12 @@ struct AccessibleRegion: Equatable, Sendable {
     var key: String?
 
     func rect(expanded: Bool) -> CGRect { expanded ? rect : collapsedRect ?? rect }
+
+    /// The region moved down by `dy` (a piece's regions placed in its row).
+    func offsetBy(dy: Double) -> AccessibleRegion {
+        AccessibleRegion(id: id, rect: rect.offsetBy(dx: 0, dy: dy), collapsedRect: collapsedRect?.offsetBy(dx: 0, dy: dy),
+                         text: text, kind: kind, collapsedText: collapsedText, key: key)
+    }
     func text(expanded: Bool) -> String { expanded ? text : collapsedText ?? text }
 }
 

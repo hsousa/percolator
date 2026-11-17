@@ -56,12 +56,16 @@ extension TranscriptDrawnCell {
         case .quaternaryHalf: NSColor.quaternaryLabelColor.withAlphaComponent(0.5)
         case .diffAdded: diffAdded.withAlphaComponent(DiffLayout.washOpacity)
         case .diffRemoved: diffRemoved.withAlphaComponent(DiffLayout.washOpacity)
+        // `SyntaxPalette.fill`.
+        case .code: codeFill
         }
     }
 
     /// `Color.diffAdded` / `.diffRemoved` (the asset catalog's).
     private static let diffAdded = NSColor(Color.diffAdded)
     private static let diffRemoved = NSColor(Color.diffRemoved)
+
+    private static let codeFill = dynamic(SyntaxPalette.fill)
 
     /// `SyntaxPalette` as dynamic colours, made once.
     private static let syntaxColors = (

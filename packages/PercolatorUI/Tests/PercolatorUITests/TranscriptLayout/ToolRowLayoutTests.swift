@@ -298,11 +298,11 @@ import UniformTypeIdentifiers
         #expect(fold.height == standalone.height - (standalone.collapsedHeight ?? 0))
     }
 
-    /// A nested row that isn't drawn yet (a reply with code until #737) keeps the whole block hosted; so does an
+    /// A nested row that isn't drawn yet (unrecognized output until #742) keeps the whole block hosted; so does an
     /// answered question.
     @Test func undrawnNestedRowsKeepTheBlockHosted() {
-        let code = TranscriptRow.text(id: "r", text: "```swift\nlet a = 1\n```", isStreaming: false)
-        #expect(Self.layout(Self.subagent([code])) == nil)
+        let notice = TranscriptRow.notice(id: "n", .string("unrecognized"))
+        #expect(Self.layout(Self.subagent([notice])) == nil)
         let question = Self.tool("AskUserQuestion", input: .object(["questions": .array([])]),
                                  result: Self.result("User has answered your questions: \"Q?\"=\"A\"."))
         if AnsweredQuestions.entries(for: question) != nil { #expect(Self.layout(question) == nil) }

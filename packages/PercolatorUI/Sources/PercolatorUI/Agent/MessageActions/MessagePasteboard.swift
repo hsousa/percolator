@@ -37,6 +37,8 @@ public struct MessagePasteboard: Sendable {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let duration: Duration
+    /// Told after `shown` changes (an AppKit view, which observes nothing: a drawn code block's Copy).
+    @ObservationIgnored var onChange: (@MainActor () -> Void)?
 
     init(clock: any Clock<Duration> = ContinuousClock(), duration: Duration = ConfirmationFlash.duration) {
         self.clock = clock
@@ -45,11 +47,13 @@ public struct MessagePasteboard: Sendable {
 
     func show(_ id: String, animation: Animation?) {
         withAnimation(animation) { shown = id }
+        onChange?()
         timer?.cancel()
         timer = Task { [clock, duration] in
             try? await clock.sleep(for: duration)
             guard !Task.isCancelled else { return }
             withAnimation(animation) { self.shown = nil }
+            self.onChange?()
         }
     }
 
@@ -57,6 +61,7 @@ public struct MessagePasteboard: Sendable {
         timer?.cancel()
         timer = nil
         shown = nil
+        onChange?()
     }
 
     /// 1.5 s, or the `PercolatorMessageConfirmationSeconds` default when positive (UI tests pass it as a launch argument:

@@ -116,7 +116,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// The agent's layouts (ADR 0014); nil: `ownLayoutStore`.
     private(set) var layoutSource: TranscriptLayoutSource?
-    private(set) lazy var ownLayoutStore = TranscriptLayoutStore()
+    /// Used without a source: `init`'s (tests: one laying out nothing keeps rows hosted), else its own.
+    private(set) lazy var ownLayoutStore = givenLayoutStore ?? TranscriptLayoutStore()
+    private let givenLayoutStore: TranscriptLayoutStore?
     /// What rows showed and asked for (`TranscriptTable+Layouts.swift`).
     var layouts = LayoutState()
 
@@ -171,7 +173,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var switchWatch: SessionSwitchWatch
 
     init(switchProbe: SessionSwitchProbe = .shared, parses: MarkdownParses = .shared,
-         clock: any Clock<Duration> = ContinuousClock()) {
+         clock: any Clock<Duration> = ContinuousClock(), layoutStore: TranscriptLayoutStore? = nil) {
+        givenLayoutStore = layoutStore
         switchWatch = SessionSwitchWatch(probe: switchProbe)
         markdown = TranscriptMarkdownWaits(parses: parses)
         pacing = TranscriptMeasurePacing(clock: clock)
@@ -802,7 +805,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         counters.animationSteps += 1
         let progress = min(1, Date().timeIntervalSince(began) / Self.jumpDuration)
         let eased = 1 - pow(1 - progress, 3)
-        scroll(to: start + (bottomOffset - start) * eased)
+        // Only down, capped by the bottom: that can move up under it (a row inserted off screen is sized by the table's
+        // own guess until it scrolls in).
+        scroll(to: min(bottomOffset, max(visibleTop, start + (bottomOffset - start) * eased)))
         guard progress >= 1 else { return }
         endScrollAnimation()
         scroll(to: bottomOffset)
@@ -830,13 +835,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         loadEarlierAnchor = nil
         scrollToBottom(animated: true)
         publishPin()
-    }
-
-    /// The document is the table; after heights change its frame must match the rows before scrolling against it.
-    private func fitDocument() {
-        guard let tableView, tableView.numberOfRows > 0 else { return }
-        let rowsHeight = tableView.rect(ofRow: tableView.numberOfRows - 1).maxY
-        if abs(tableView.frame.height - rowsHeight) >= 0.5 { tableView.tile() }
     }
 
     private func geometry() -> TranscriptPin.Geometry {

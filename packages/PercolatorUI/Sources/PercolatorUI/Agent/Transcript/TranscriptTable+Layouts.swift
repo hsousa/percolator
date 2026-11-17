@@ -50,6 +50,11 @@ extension TranscriptTableCoordinator {
     func kind(ofItem index: Int) -> RowKind {
         guard case .row = items[index] else { return .hosted }
         let id = items[index].id
+        // Landed but not applied (a Jump to latest holds it): the row stays as shown, whatever the table asks when (it
+        // asks a row's height lazily, as it scrolls into view): the landing pass moves it.
+        if layouts.pendingLandings.contains(id) {
+            return layouts.hosted.contains(id) ? .hosted : .waiting(layouts.drawn[id])
+        }
         switch readableLayoutStore?.resolution(id: id, version: versions[index], in: layoutContext) {
         case .some(.some(let layout)): return .drawn(layout)
         case .some(.none): return .hosted
@@ -199,7 +204,7 @@ extension TranscriptTableCoordinator {
         return cell
     }
 
-    /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion.
+    /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion, Copy's pasteboard.
     private func configure(_ cell: TranscriptDrawnCell) {
         cell.files = transcriptFiles
         cell.attachments = transcriptAttachments
@@ -208,6 +213,7 @@ extension TranscriptTableCoordinator {
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
         cell.taskKeys = taskKeys
+        cell.pasteboard = messageActionContext.pasteboard
     }
 
     /// A drawn row's expansion (`TranscriptRowState`, each key's default: thoughts and prompts start collapsed, a tool

@@ -2,10 +2,10 @@ import Foundation
 import Markdown
 
 /// A Markdown table as `MarkdownTableView` draws it: a plain `Grid` of `Text`, no per-cell geometry readers.
-struct MarkdownTableModel: Equatable, Sendable {
-    enum Alignment: Equatable, Sendable { case leading, center, trailing }
+struct MarkdownTableModel: Hashable, Sendable {
+    enum Alignment: Hashable, Sendable { case leading, center, trailing }
 
-    struct Cell: Equatable, Sendable {
+    struct Cell: Hashable, Sendable {
         var text: AttributedString
         var plainText: String { String(text.characters) }
     }

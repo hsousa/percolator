@@ -8,7 +8,7 @@ import UIKit
 /// A language's logo (coloured, or tinted by the foreground style where its catalog entry is a template) or symbol, a
 /// fixed square so labels line up. Decorative: the label beside it names the language.
 struct CodeLanguageMark: View {
-    static let size: CGFloat = 14
+    nonisolated static let size: CGFloat = 14
     let mark: Languages.Mark
 
     var body: some View {

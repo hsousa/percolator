@@ -8,6 +8,13 @@ import XCTest
 final class AgentQuestionUITests: PercolatorUITestCase {
     private static let notes = "Keep the spacing tight"
 
+    /// Running in a virtual machine (the VM lane): the hypervisor's flag.
+    private static let inVirtualMachine: Bool = {
+        var present: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present == 1
+    }()
+
     private func send(_ text: String) {
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -64,8 +71,11 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         let pane = element("question-preview")
         XCTAssertTrue(pane.exists, "no preview pane")
         waitForLabel(pane, containing: "Hover or pick")
-        element("question-option-0-1").hover()
-        waitForLabel(pane, containing: "Details")
+        // #770: in the UI-test VM a hover over an option never reaches it (the local lane checks it).
+        if !Self.inVirtualMachine {
+            element("question-option-0-1").hover()
+            waitForLabel(pane, containing: "Details")
+        }
 
         // A digit picks with no click (the composer let go of the keys); with the pointer off the options the pane shows
         // the chosen option's preview.
@@ -173,7 +183,9 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         XCTAssertLessThanOrEqual(element("question-card").frame.maxX, app.windows.firstMatch.frame.maxX + 1, "card overflows: \(frames)")
         let needed = (question as NSString).boundingRect(
             with: NSSize(width: text.frame.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
-            attributes: [.font: NSFont.preferredFont(forTextStyle: .headline)]
+            // The card's question font (`TranscriptType.prose` semibold, 14 pt since #660); `.headline` is another size
+            // in the VM and asked for more height than the text needs (#766).
+            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold)]
         ).height
         XCTAssertGreaterThanOrEqual(text.frame.height, needed * 0.9, "question is shorter than its text (\(needed)): \(frames)")
         XCTAssertTrue(element("question-submit").isHittable, "Submit is out of reach: \(frames)")

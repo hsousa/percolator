@@ -132,7 +132,9 @@ enum CardRowLayout {
         let bottom = max(y, inset + tile)
         build.regions.insert(AccessibleRegion(id: "answered-questions-\(tool.id)",
                                               rect: CGRect(x: 0, y: inset, width: context.width, height: bottom - inset),
-                                              text: answeredString, kind: .container), at: 0)
+                                              text: answeredString, kind: .container,
+                                              textRect: CGRect(x: x, y: inset, width: width, height: answered.height)),
+                             at: 0)
         return build.row(id: tool.id, version: version, context: context, height: bottom + inset)
     }
 

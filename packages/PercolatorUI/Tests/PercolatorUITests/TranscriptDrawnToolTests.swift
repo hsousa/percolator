@@ -115,6 +115,64 @@ import Testing
         #expect(!cell.click(at: CGPoint(x: 1, y: Double(shown.midY))), "left of the content column")
     }
 
+    /// Every element under `element`, depth first.
+    static func descendants(of element: Any) -> [NSAccessibilityElement] {
+        let children = ((element as? NSAccessibilityElement)?.accessibilityChildren() ?? (element as? NSView)?.accessibilityChildren()) ?? []
+        return children.compactMap { $0 as? NSAccessibilityElement }.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    /// #766: an answered card is one group holding its entries (as `AnsweredQuestionsBlock`'s), its own text at the
+    /// "Answered" title: no element but the toggle's ancestors covers a Preview toggle, so XCUITest clicks its centre
+    /// (a group text over the whole card left it the toggle's bottom edge, a miss). The click opens the preview.
+    @Test func anAnsweredCardNestsItsEntriesAndItsPreviewToggleOpens() async throws {
+        let answered = TranscriptRow.tool(CardRowLayoutTests.answered)
+        let (probe, store) = await Prose.probe(Rows.proseRows(2) + [answered])
+        let coordinator = try #require(probe.coordinator)
+        let layout = try #require(store.layout(for: answered, in: coordinator.layoutContext))
+        let key = TranscriptRowState.previewKey("k", entry: 0)
+        let cell = try #require(Rows.drawnCells(probe)["k"])
+        let top = (cell.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityElement)?.accessibilityIdentifier() }
+        #expect(top == ["answered-questions-k"], "the card's group only: \(top)")
+        let all = Self.descendants(of: cell)
+        let toggle = try #require(all.first { $0.accessibilityIdentifier() == "answered-preview-toggle-k-0" })
+        let card = try #require(all.first { $0.accessibilityIdentifier() == "answered-questions-k" })
+        #expect((toggle.accessibilityParent() as AnyObject?) === card)
+        var ancestors: [AnyObject] = []
+        var parent = toggle.accessibilityParent() as AnyObject?
+        while let current = parent as? NSAccessibilityElement {
+            ancestors.append(current)
+            parent = current.accessibilityParent() as AnyObject?
+        }
+        let frame = toggle.accessibilityFrame()
+        let covering = all.filter { element in
+            element !== toggle && !ancestors.contains { $0 === element } && element.accessibilityFrame().intersects(frame)
+        }
+        #expect(covering.isEmpty, "over the toggle: \(covering.map { $0.accessibilityIdentifier() ?? "\($0.accessibilityRole()?.rawValue ?? "")" })")
+        #expect(all.contains { $0.accessibilityValue() as? String == "Answered" && $0.accessibilityFrame().height < 30 },
+                "the group's text reads Answered at its title")
+
+        let point = Self.point(cell.geometry.rect(try #require(layout.folds.first { $0.key == key }).toggle), in: cell)
+        #expect(cell.click(at: point))
+        await probe.settle()
+        #expect(coordinator.rowState.isExpanded(key, default: false))
+        #expect(abs(try Prose.rowHeight(probe, "k") - layout.height([key: true])) < 0.5)
+        let shown = try #require(Rows.drawnCells(probe)["k"])
+        #expect(Self.descendants(of: shown).contains { $0.accessibilityIdentifier() == "answered-preview-k-0" })
+    }
+
+    /// #766: a link in an answered card's answer is that answer's child, not the card group's (the innermost region).
+    @Test func aLinkInAnAnswerBelongsToTheAnswer() async throws {
+        let input: JSONValue = .object(["questions": .array([.object(["question": .string("Docs?")])])])
+        let result = ToolResult(toolUseID: "l", content: "answered", isError: false, truncated: false,
+                                questionAnswers: [QuestionAnswer(question: "Docs?", answer: "See [the docs](https://example.com/d)")])
+        let row = TranscriptRow.tool(ToolRow(id: "l", name: AnsweredQuestions.toolName, input: input, result: result, children: []))
+        let (probe, _) = await Prose.probe(Rows.proseRows(2) + [row])
+        let cell = try #require(Rows.drawnCells(probe)["l"])
+        let link = try #require(Self.descendants(of: cell).first { $0.accessibilityRole() == .link })
+        let parent = link.accessibilityParent() as? NSAccessibilityElement
+        #expect(parent?.accessibilityIdentifier() == "answered-answer-l-0", "parent: \(String(describing: parent?.accessibilityIdentifier()))")
+    }
+
     // MARK: Cell
 
     /// Collapsed, only the header is shown (body pieces, regions and the clamp's labels hidden); the clamp shows Show

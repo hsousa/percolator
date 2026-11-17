@@ -257,7 +257,8 @@ struct AccessibleRegion: Equatable, Sendable {
         case text
         /// A button toggling the row's expansion: `text` is its label, Expanded/Collapsed its value.
         case toggle
-        /// A group holding one static text child that reads `text` (a prompt bubble, as `PromptBlock`'s container).
+        /// A group holding one static text child that reads `text` (at `textRect`) and the later regions inside its rect
+        /// (a prompt bubble, as `PromptBlock`'s container; an answered card with its entries).
         case container
         /// A button opening a tool result's picture (`text` its label).
         case picture(PictureSlot)
@@ -277,13 +278,16 @@ struct AccessibleRegion: Equatable, Sendable {
     var key: String?
     /// An element only while the row is expanded (a thought's text).
     var expandedOnly = false
+    /// Where a `.container`'s own text sits (an answered card's title); nil: across `rect`.
+    var textRect: CGRect?
 
     func rect(expanded: Bool) -> CGRect { expanded ? rect : collapsedRect ?? rect }
 
     /// The region moved down by `dy` (a piece's regions placed in its row).
     func offsetBy(dy: Double) -> AccessibleRegion {
         AccessibleRegion(id: id, rect: rect.offsetBy(dx: 0, dy: dy), collapsedRect: collapsedRect?.offsetBy(dx: 0, dy: dy),
-                         text: text, kind: kind, collapsedText: collapsedText, key: key, expandedOnly: expandedOnly)
+                         text: text, kind: kind, collapsedText: collapsedText, key: key, expandedOnly: expandedOnly,
+                         textRect: textRect?.offsetBy(dx: 0, dy: dy))
     }
     func text(expanded: Bool) -> String { expanded ? text : collapsedText ?? text }
 }

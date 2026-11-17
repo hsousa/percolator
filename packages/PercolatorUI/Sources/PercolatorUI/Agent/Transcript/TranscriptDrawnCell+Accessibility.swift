@@ -74,12 +74,13 @@ extension TranscriptDrawnCell {
                 let child = element.textChild ?? RegionElement(cell: self, region: region)
                 element.textChild = child
                 child.region = region
-                child.rectInCell = element.rectInCell
+                child.rectInCell = region.textRect.map { geometry.rect($0).offsetBy(dx: x, dy: 0) } ?? element.rectInCell
                 child.setAccessibilityParent(element)
                 child.setAccessibilityRole(.staticText)
                 child.setAccessibilityValue(text)
             }
         }
+        let topLevel = nestInContainers()
         placeLinkElements()
         var views: [NSView] = []
         if let retryButton, !retryButton.isHidden { views.append(retryButton) }
@@ -87,7 +88,27 @@ extension TranscriptDrawnCell {
         if let attachmentRow, !attachmentRow.isHidden { views += attachmentRow.tiles }
         views += copyButtons.filter { !$0.isHidden } as [NSView]
         views.forEach { $0.setAccessibilityParent(self) }
-        setAccessibilityChildren(regionElements + views + (updateStripElement().map { [$0] } ?? []))
+        setAccessibilityChildren(topLevel + views + (updateStripElement().map { [$0] } ?? []))
+    }
+
+    /// A container's later regions laid out inside it (an answered card's entries) become its children, as
+    /// `AnsweredQuestionsBlock`'s group holds them (#766): as the cell's, they were siblings under the group's frame and
+    /// XCUITest found only a toggle's edge uncovered. Returns the cell's own region elements.
+    private func nestInContainers() -> [NSAccessibilityElement] {
+        let regions = regionElements.compactMap { $0 as? RegionElement }
+        regions.forEach { $0.nested = [] }
+        var topLevel: [NSAccessibilityElement] = []
+        var container: RegionElement?
+        for element in regions {
+            if let container, container.region.rect.insetBy(dx: -0.5, dy: -0.5).contains(element.region.rect) {
+                container.nested.append(element)
+                element.setAccessibilityParent(container)
+                continue
+            }
+            container = element.region.kind == .container ? element : nil
+            topLevel.append(element)
+        }
+        return topLevel
     }
 
     /// What a file image region is now (`InlineFileImage`): loaded = a button opening the viewer at the fitted picture,
@@ -124,7 +145,8 @@ extension TranscriptDrawnCell {
         var placed: [ObjectIdentifier: [(link: ShownLink, clip: TranscriptClipView?)]] = [:]
         func place(_ link: ShownLink, at rect: CGRect, clip: TranscriptClipView?) {
             let centre = CGPoint(x: rect.midX, y: rect.midY)
-            let owner = regions.first { $0.rectInCell.contains(centre) }
+            // The innermost region: later ones lie on top (an answered card's entries inside its group).
+            let owner = regions.last { $0.rectInCell.contains(centre) }
                 ?? regions.min { abs($0.rectInCell.midY - centre.y) < abs($1.rectInCell.midY - centre.y) }
             guard let owner else { return }
             placed[ObjectIdentifier(owner), default: []].append((link, clip))
@@ -150,7 +172,7 @@ extension TranscriptDrawnCell {
                 // As a SwiftUI `Text` link run: UI tests read the URL as its identifier.
                 element.setAccessibilityIdentifier(element.link.url.absoluteString)
             }
-            let children: [NSAccessibilityElement] = (region.textChild.map { [$0] } ?? []) + region.linkElements
+            let children: [NSAccessibilityElement] = (region.textChild.map { [$0] } ?? []) + region.linkElements + region.nested
             region.setAccessibilityChildren(children.isEmpty ? nil : children)
         }
     }
@@ -204,6 +226,8 @@ extension TranscriptDrawnCell {
         var region: AccessibleRegion
         /// A container's text element.
         var textChild: RegionElement?
+        /// A container's regions laid out inside it (`nestInContainers`).
+        var nested: [RegionElement] = []
         /// The links drawn in it, in reading order.
         var linkElements: [LinkElement] = []
 

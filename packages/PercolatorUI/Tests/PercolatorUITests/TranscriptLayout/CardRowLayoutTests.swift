@@ -87,7 +87,13 @@ import Testing
         for text in ["Answered", "Card layout", "Layout?", "Stacked", "Notes: tight", "Preview", "Color?", "Blue"] {
             #expect(texts.contains(text), "missing \(text)")
         }
-        #expect(try Self.region(row, "answered-questions-k").kind == .container)
+        let card = try Self.region(row, "answered-questions-k")
+        #expect(card.kind == .container)
+        // #766: the group spans the card, its own text only the "Answered" title (a text over the whole card would
+        // cover the entries for XCUITest, which then clicks a toggle's edge).
+        let title = try #require(card.textRect)
+        #expect(title.minY == card.rect.minY && title.height > 0 && title.height < 30, "title \(title) in \(card.rect)")
+        #expect(row.regions.dropFirst().allSatisfy { !$0.rect.intersects(title) }, "nothing else on the title")
         #expect(try Self.region(row, "answered-question-k-0").text == "Layout?")
         #expect(try Self.region(row, "answered-answer-k-0").text == "Stacked")
         #expect(try Self.region(row, "answered-notes-k-0").text == "Notes: tight")

@@ -23,6 +23,7 @@ struct MessageToolbarTimestamp: View {
                 .accessibilityLabel(Text(verbatim: label))
                 .accessibilityValue(Text(verbatim: detail))
                 .accessibilityIdentifier("message-time-\(rowID)")
+                .messageStripItem(.init(id: "message-time-\(rowID)", role: .text, label: label, value: detail))
         }
     }
 }

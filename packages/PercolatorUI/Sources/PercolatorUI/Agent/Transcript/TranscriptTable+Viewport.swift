@@ -103,6 +103,17 @@ extension TranscriptTableCoordinator {
 
     // MARK: Helpers
 
+    /// Runs `work` on the main run loop's next pass, in every common mode (so live scrolling and resizing don't hold it
+    /// back). A run-loop block rather than the main queue: it also runs inside a nested run of the loop.
+    func onNextTurn(_ work: @escaping @MainActor @Sendable (TranscriptTableCoordinator) -> Void) {
+        counters.nextTurnBlocks += 1
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                if let self { work(self) }
+            }
+        }
+    }
+
     func withoutAnimation(_ change: () -> Void) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0

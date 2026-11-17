@@ -110,8 +110,9 @@ struct TranscriptRowView: View {
 
     var body: some View {
         if messageActionsEnabled, let target = MessageTarget(row: row) {
-            // A prompt's and a queued prompt's toolbar sits under its right-aligned bubble, a reply's at the leading edge.
-            MessageChrome(target: target, toolbarAlignment: target.kind == .reply ? .leading : .trailing) { rowContent }
+            // A prompt's and a queued prompt's toolbar sits under its right-aligned bubble, a reply's at the leading edge
+            // (`MessageStripPlacement`).
+            MessageChrome(target: target) { rowContent }
         } else {
             rowContent
         }

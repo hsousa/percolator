@@ -13,10 +13,6 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
     static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false, actionStrip: 30)
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
-        // Queued prompts stay hosted until their actions are drawn (#739): laid out directly.
-        if case .queued(let prompt, let paused) = row {
-            return PromptLayout.queued(prompt, paused: paused, rowID: row.id, version: 1, context: context)
-        }
         return try #require(TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache()))
     }
 

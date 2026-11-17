@@ -1,34 +1,50 @@
+import CoreGraphics
 import SwiftUI
+
+/// Where a message's action strip sits (#739), for the hosted rows' `MessageChrome` and the drawn rows' table overlay
+/// alike: a reply's toolbar at the leading edge, a prompt's and a queued prompt's under their right-aligned bubble.
+enum MessageStripPlacement {
+    enum Alignment: Equatable, Sendable {
+        case leading, trailing
+
+        var swiftUI: SwiftUI.Alignment { self == .leading ? .leading : .trailing }
+    }
+
+    static func alignment(for kind: MessageKind) -> Alignment { kind == .reply ? .leading : .trailing }
+
+    /// A drawn row's strip in the table: across its content column (`contentX` from the row's leading edge,
+    /// `columnWidth` wide), `height` tall, its row's bottom inset (`TranscriptRowInsets.standard`) below it, as the
+    /// hosted cell's strip sits under its content inside the cell's vertical padding.
+    static func rect(rowFrame: CGRect, contentX: Double, columnWidth: Double, height: Double) -> CGRect {
+        CGRect(x: rowFrame.minX + contentX, y: rowFrame.maxY - TranscriptRowInsets.standard - height,
+               width: columnWidth, height: height)
+    }
+}
 
 /// A top-level message row's content plus its actions: on macOS a fixed strip under the content holding the toolbar,
 /// shown while the row is hovered, while one of its buttons has keyboard focus, or always for kinds that ask; elsewhere
 /// a context menu with the same actions. The strip is always there, so showing the toolbar never changes the row's height.
 struct MessageChrome<Content: View>: View {
     let target: MessageTarget
-    /// Where the toolbar sits in the strip: under the message's bubble or text (a prompt's bubble is on the right).
-    let toolbarAlignment: Alignment
     @ViewBuilder let content: Content
     @Environment(\.messageActionContext) private var context
     #if os(macOS)
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
-    @FocusState private var focusedAction: String?
     #endif
 
     var body: some View {
-        let actions = MessageActions.actions(for: target, context: context)
         #if os(macOS)
         VStack(alignment: .leading, spacing: 0) {
             // VoiceOver reaches the actions on the message itself, without hover.
-            content.accessibilityActions { accessibilityActions(actions) }
+            content.accessibilityActions { accessibilityActions(MessageActions.actions(for: target, context: context)) }
                 .modifier(SentAccessibility(sentAt: target.sentAt))
-            strip(actions)
+            MessageStrip(target: target, isHovered: isHovered)
         }
         .contentShape(.rect)
         .onHover { isHovered = $0 }
         #else
         content.contextMenu {
-            ForEach(actions) { action in
+            ForEach(MessageActions.actions(for: target, context: context)) { action in
                 Button { action.perform() } label: { Label(action.title, systemImage: action.symbol) }
                     .disabled(!action.isEnabled)
             }
@@ -42,6 +58,24 @@ struct MessageChrome<Content: View>: View {
             Button { action.perform() } label: { Text(verbatim: action.title) }.disabled(!action.isEnabled)
         }
     }
+    #endif
+}
+
+#if os(macOS)
+/// A message's action strip (`MessageActions.stripHeight` tall, its row's width): the toolbar shown while `isHovered`,
+/// while one of its buttons has keyboard focus, or always for kinds that ask. Under a hosted row's content
+/// (`MessageChrome`) and in the drawn rows' table overlay (`TranscriptChromeOverlay`).
+struct MessageStrip: View {
+    /// The strip's coordinate space: where its reported items are (`MessageStripReport.Item.frame`).
+    static let space = "message-strip"
+
+    let target: MessageTarget
+    let isHovered: Bool
+    @Environment(\.messageActionContext) private var context
+    @Environment(\.messageStripReporter) private var reporter
+    @State private var items: [MessageStripReport.Item] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focusedAction: String?
 
     private var isShown: Bool {
         isHovered || focusedAction != nil || MessageActions.toolbarAlwaysVisible(for: target.kind)
@@ -51,10 +85,11 @@ struct MessageChrome<Content: View>: View {
     /// An always-present base carries the id, so the strip stays in the accessibility tree while the toolbar on it is
     /// transparent. A transparent toolbar's buttons leave the tree (VoiceOver doesn't land on invisible buttons; the row's
     /// own actions cover it), so a button's presence is what says the toolbar shows. A `.contain` group exposes no value.
-    private func strip(_ actions: [MessageAction]) -> some View {
+    var body: some View {
+        let actions = MessageActions.actions(for: target, context: context)
         Color.clear
             .frame(maxWidth: .infinity, minHeight: MessageActions.stripHeight, maxHeight: MessageActions.stripHeight)
-            .overlay(alignment: toolbarAlignment) {
+            .overlay(alignment: MessageStripPlacement.alignment(for: target.kind).swiftUI) {
                 MessageToolbar(target: target, actions: actions, focusedAction: $focusedAction) {
                     if let sentAt = target.sentAt { MessageToolbarTimestamp(sentAt: sentAt, rowID: target.rowID) }
                 }
@@ -64,13 +99,16 @@ struct MessageChrome<Content: View>: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("message-toolbar-\(target.rowID)")
+            .coordinateSpace(.named(Self.space))
+            .onPreferenceChange(MessageStripItemsKey.self) { items = $0 }
+            .onChange(of: MessageStripReport(isShown: isShown, items: items), initial: true) { _, report in
+                reporter?.report(target.rowID, report)
+            }
             // One mechanism for every reveal (hover, focus): the fade follows `isShown`, immediate under Reduce Motion.
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: isShown)
     }
-    #endif
 }
 
-#if os(macOS)
 /// The full send date as custom accessibility content on the row, so VoiceOver reads it without the toolbar showing.
 /// Custom content leaves the row's label, value and height alone.
 private struct SentAccessibility: ViewModifier {

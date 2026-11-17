@@ -71,7 +71,8 @@ typealias UnitRGB = (red: Double, green: Double, blue: Double)
     /// The key window's size (a sheet is fitted to it); nil when there is none to ask.
     static var keyWindowSize: CGSize? {
         #if os(macOS)
-        (NSApp.keyWindow ?? NSApp.mainWindow)?.frame.size
+        // `NSApp` is nil outside an app (package tests).
+        (NSApp?.keyWindow ?? NSApp?.mainWindow)?.frame.size
         #else
         nil
         #endif

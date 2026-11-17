@@ -67,10 +67,17 @@ import Testing
         let pieces = TranscriptPieceCache()
         let notice = TranscriptRow.notice(id: "n", .string("unrecognized"))
         #expect(TranscriptLayoutBuilder.layout(notice, version: 1, context: Self.context, pieces: pieces) == nil)
-        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "later", queuedAt: Date(timeIntervalSince1970: 0)),
-                                          paused: false)
-        #expect(TranscriptLayoutBuilder.layout(queued, version: 1, context: Self.context, pieces: pieces) == nil,
-                "queued prompts keep the SwiftUI cell (Edit, Send now, Remove) until #739")
+    }
+
+    /// #739: a queued prompt is drawn (its Edit, Cancel and Send now are the table overlay's strip).
+    @Test func aQueuedPromptLaysOutAsAQueuedBubble() throws {
+        let prompt = QueuedPrompt(id: "q", text: "later", queuedAt: Date(timeIntervalSince1970: 0))
+        let queued = TranscriptRow.queued(prompt, paused: false)
+        let layout = try #require(TranscriptLayoutBuilder.layout(queued, version: 1, context: Self.context,
+                                                                 pieces: TranscriptPieceCache()))
+        let direct = PromptLayout.queued(prompt, paused: false, rowID: queued.id, version: 1, context: Self.context)
+        #expect(layout.id == queued.id && layout.expansionID == "q" && layout.fadesIn)
+        #expect(layout.height == direct.height)
     }
 
     @Test func aGrownReplyLaysOutOnlyItsNewPieces() {

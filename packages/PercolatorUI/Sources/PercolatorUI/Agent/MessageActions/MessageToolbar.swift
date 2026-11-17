@@ -39,6 +39,9 @@ struct MessageToolbar<Accessory: View>: View {
         .accessibilityHint(Text(verbatim: action.detail))
         .accessibilityValue(Text(verbatim: confirmed == action.id ? (action.confirmation ?? "") : ""))
         .accessibilityIdentifier("message-action-\(action.id)-\(target.rowID)")
+        .messageStripItem(.init(
+            id: "message-action-\(action.id)-\(target.rowID)", role: .button(actionID: action.id, isEnabled: action.isEnabled),
+            label: action.title, value: confirmed == action.id ? action.confirmation ?? "" : "", hint: action.detail))
     }
 
     private func run(_ action: MessageAction) {

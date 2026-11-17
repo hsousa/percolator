@@ -200,12 +200,16 @@ extension TranscriptTableCoordinator {
         configure(cell)
         cell.onToggle = { [weak self] key, defaultValue in self?.rowState.toggle(key, default: defaultValue) }
         cell.onEnter = { [weak self] id in self?.rowState.markEntered(id) ?? false }
+        cell.messageActions = messageActions(forID: id)
+        cell.stripReport = chrome.reports[id]
         cell.show(layout, expansion: expansion(of: layout))
         return cell
     }
 
-    /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion, Copy's pasteboard.
+    /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion, Copy's pasteboard,
+    /// link clicks (#739).
     private func configure(_ cell: TranscriptDrawnCell) {
+        cell.openLink = { [weak self] url, commandDown in self?.openLink(url, commandDown: commandDown) }
         cell.files = transcriptFiles
         cell.attachments = transcriptAttachments
         cell.reduceMotion = reduceMotion

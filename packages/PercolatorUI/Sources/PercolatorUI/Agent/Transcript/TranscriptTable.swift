@@ -108,9 +108,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private(set) var taskKeys: [String: String] = [:]
     private(set) var messageActionContext = MessageActionContext()
     private(set) var providerInfo: ProviderInfo?
-    private var linkPreviewer: LinkPreviewer?
+    private(set) var linkPreviewer: LinkPreviewer?
     private(set) var transcriptAttachments: TranscriptAttachments?
     private(set) var transcriptFiles: TranscriptFiles?
+    /// Drawn rows' chrome (#739, `TranscriptTable+Chrome.swift`).
+    var chrome = ChromeState()
     private var isLoadingOlder = false
     var linksFiles: Bool { transcriptFiles != nil }
 
@@ -247,6 +249,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         pacing.cancel()
         wheelRouter.stop()
         rowState.onChange = nil
+        chrome.pointerInWindow = nil
+        linkPreviewer?.hover.hover(nil, by: self)
     }
 
     // MARK: Updates
@@ -287,6 +291,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         openTask = input.openTask
         taskKeys = input.taskKeys
         providerInfo = input.providerInfo
+        if input.linkPreviewer !== linkPreviewer { linkPreviewer?.hover.hover(nil, by: self) }  // its bubble: not ours now
         linkPreviewer = input.linkPreviewer
         transcriptAttachments = input.transcriptAttachments
         transcriptFiles = input.transcriptFiles
@@ -307,6 +312,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         requestLayoutsIfStale()
         if jump { jumpToLatest() } else if follow && diff.isEmpty { scrollToBottom(animated: false) }
         publishPin()
+        scheduleChromeRefresh()
         if switchWatch.firstRows(!rows.isEmpty) { switchWatch.endAfterCommit() }
     }
 
@@ -432,6 +438,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        scheduleChromeRefresh()
         // A row that shows unmeasured (scrolled faster than the prefetch, or a jump) is measured on the next turn; a
         // placeholder never is.
         guard row > 0, row <= items.count, !(rowView.view(atColumn: 0) is TranscriptPlaceholderCell), needsMeasure(row - 1) else {
@@ -581,11 +588,13 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // Rows that shrank pull rows below into view without a scroll; `noteHeightOfRows` only moves their existing row
         // views, so one an accessibility walk left as a placeholder must be upgraded here.
         upgradePlaceholdersNearViewport()
+        chromeHeightsChanged(animating: duration > 0)
     }
 
     /// An animated height change finished: the document and, while pinned, the bottom are checked against the final
     /// frames (the clip view may have clamped while the table resized).
     private func heightAnimationEnded() {
+        chromeHeightAnimationEnded()
         guard tableView != nil, !isAnimatingScroll else { return }
         isAdjusting = true
         fitDocument()
@@ -625,17 +634,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard !heightPassScheduled else { return }
         heightPassScheduled = true
         onNextTurn { $0.runHeightPass() }
-    }
-
-    /// Runs `work` on the main run loop's next pass, in every common mode (so live scrolling and resizing don't hold it
-    /// back). A run-loop block rather than the main queue: it also runs inside a nested run of the loop.
-    private func onNextTurn(_ work: @escaping @MainActor @Sendable (TranscriptTableCoordinator) -> Void) {
-        counters.nextTurnBlocks += 1
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in
-            MainActor.assumeIsolated {
-                if let self { work(self) }
-            }
-        }
     }
 
     private func runHeightPass() {
@@ -711,8 +709,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         )
     }
 
-    /// Every cell that exists (shown, prefetched by the table, or prepared ahead) takes the new context.
+    /// Every cell that exists (shown, prefetched by the table, or prepared ahead) takes the new context, the chrome too.
     private func refreshCells() {
+        chromeContextChanged()
         guard let tableView else { return }
         tableView.enumerateAvailableRowViews { _, row in
             guard row > 0, row <= items.count else { return }
@@ -863,6 +862,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     @objc private func boundsDidChange(_ notification: Notification) {
         // Every scroll, ours too (Jump to latest's steps, keeping the anchor): what comes near must not stay blank.
         upgradePlaceholdersNearViewport()
+        // Other rows in view (their strips), other rows under a still pointer.
+        scheduleChromeRefresh()
         guard !isAdjusting else { return }
         let follow = scroller.observe(geometry())
         publishPin()
@@ -876,6 +877,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     @objc private func frameDidChange(_ notification: Notification) {
         viewportHeightChanged()
+        scheduleChromeRefresh()
         // A width change re-measures rows: at most one pass per turn while a live resize sends a frame change per step.
         guard abs(width - lastWidth) >= 0.5, !widthPassScheduled else { return }
         widthPassScheduled = true

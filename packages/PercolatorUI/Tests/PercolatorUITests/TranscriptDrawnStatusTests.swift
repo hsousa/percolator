@@ -187,9 +187,9 @@ import Testing
         let probe = await Probe(model)
         await Rows.settleLaidOut(probe, store)
         let coordinator = try Rows.coordinator(probe)
-        #expect(coordinator.counters.cellsMade == 1, "a hosting root only for the queued prompt (its actions, #739)")
-        #expect(Set(Rows.drawnCells(probe).keys) == Set(rows.map(\.id)))
-        try Rows.expectHeightsAreLayouts(probe, rows, store: store)
+        #expect(coordinator.counters.cellsMade == 0, "no hosting root, the queued prompt's neither (its actions: #739)")
+        #expect(Set(Rows.drawnCells(probe).keys) == Set((rows + [queued]).map(\.id)))
+        try Rows.expectHeightsAreLayouts(probe, rows + [queued], store: store)
         // The table's Retry reaches the exit row's button, through the surface's current closure.
         let exit = try #require(Rows.drawnCells(probe)["x"])
         let button = try #require(exit.retryButton)

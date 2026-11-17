@@ -1,0 +1,385 @@
+#if os(macOS)
+import AppKit
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// #739: drawn rows' chrome (ADR 0014). One SwiftUI overlay per table (never one per row) holds the message action
+/// strips of the drawn message rows in view, each at its row's strip rect (a reply's toolbar leading, a prompt's and a
+/// queued prompt's trailing); the table's pointer says which row is hovered and which link the bubble names.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptChromeTests {
+    typealias Probe = TranscriptRenderTests.Probe
+    typealias Rows = TranscriptDrawnRowsTests
+    typealias Prompts = PromptRowLayoutTests
+    typealias Links = TranscriptDrawnLinkTests
+
+    static let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "next", queuedAt: Date(timeIntervalSince1970: 0)), paused: false)
+    static let rows: [TranscriptRow] = [Prompts.prompt("hi"), Links.reply, .thinking(id: "t", text: "hm", isStreaming: false), queued]
+
+    final class Opened {
+        var links: [(URL, Bool)] = []
+    }
+
+    static func probe(_ rows: [TranscriptRow] = rows, previewer: LinkPreviewer? = nil) async -> (Probe, TranscriptLayoutStore) {
+        let stores = TranscriptLayoutStores()
+        let model = Rows.model(rows, stores: stores)
+        model.linkPreviewer = previewer
+        let probe = await Probe(model)
+        let store = stores.store(for: Rows.agent)
+        await Rows.settleLaidOut(probe, store)
+        return (probe, store)
+    }
+
+    static func previewer(_ opened: Opened) -> LinkPreviewer {
+        LinkPreviewer(hostName: nil, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { opened.links.append(($0, $1)) })
+    }
+
+    /// Strip frames in table coordinates, by row id.
+    static func stripFrames(_ coordinator: TranscriptTableCoordinator) throws -> [String: CGRect] {
+        let overlay = try #require(coordinator.chromeOverlay)
+        let table = try #require(coordinator.tableView)
+        let origin = table.convert(overlay.frame.origin, from: overlay.superview)
+        return Dictionary(uniqueKeysWithValues: coordinator.chromeModel.strips.map {
+            ($0.id, $0.frame.offsetBy(dx: origin.x, dy: origin.y))
+        })
+    }
+
+    static func windowPoint(_ point: CGPoint, in table: NSTableView) -> NSPoint { table.convert(point, to: nil) }
+
+    // MARK: Strips
+
+    @Test func oneOverlayHoldsTheStripsOfTheDrawnMessageRowsInView() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        coordinator.refreshChrome()
+        let overlay = try #require(coordinator.chromeOverlay)
+        #expect(overlay.superview === probe.scrollView?.contentView, "above the rows, scrolling with them")
+        #expect(coordinator.counters.cellsMade == 0, "no hosting root per row")
+        #expect(coordinator.chromeModel.strips.map(\.id) == ["p", "reply", Self.queued.id], "message rows only: no thought")
+        #expect(coordinator.chromeModel.strips.map(\.alignment) == [.trailing, .leading, .trailing])
+
+        let frames = try Self.stripFrames(coordinator)
+        for id in ["p", "reply", Self.queued.id] {
+            let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: id)))
+            let layout = try #require(Rows.drawnCells(probe)[id]?.rowLayout)
+            let frame = try #require(frames[id])
+            #expect(abs(frame.minX - (row.minX + TranscriptDrawnCell.contentX(width: Double(row.width)))) < 0.5, "\(id)")
+            #expect(abs(frame.width - layout.context.width) < 0.5, "\(id): across the content column")
+            #expect(abs(frame.height - MessageActions.stripHeight) < 0.5, "\(id)")
+            #expect(abs(frame.maxY - (row.maxY - TranscriptRowInsets.standard)) < 0.5, "\(id): above the row's bottom inset")
+        }
+        let union = frames.values.reduce(CGRect.null) { $0.union($1) }
+        #expect(table.convert(overlay.frame, from: overlay.superview).equalTo(union), "the overlay spans its strips only")
+    }
+
+    @Test func scrollingKeepsOneOverlayWithTheStripsInView() async throws {
+        let (probe, _) = await Self.probe(Rows.proseRows(30))
+        let coordinator = try #require(probe.coordinator)
+        await probe.scrollToTop()
+        coordinator.refreshChrome()
+        let visible = try #require(probe.scrollView?.contentView.bounds)
+        let table = try #require(probe.table)
+        let top = coordinator.chromeModel.strips.map(\.id)
+        #expect(top.first == "row-0")
+        for (id, frame) in try Self.stripFrames(coordinator) {
+            #expect(table.rect(ofRow: try #require(coordinator.tableRow(forID: id))).intersects(visible), "\(id) in view")
+            _ = frame
+        }
+        await probe.scrollToBottom()
+        coordinator.refreshChrome()
+        #expect(coordinator.chromeModel.strips.map(\.id) != top)
+        #expect(coordinator.chromeModel.strips.last?.id == "row-29")
+        let overlays = probe.scrollView?.contentView.subviews.filter { $0 is TranscriptChromeHostingView } ?? []
+        #expect(overlays.count == 1)
+    }
+
+    /// The overlay takes clicks over its shown strips only: a click on a row between two strips reaches the row.
+    @Test func theOverlayHitTestsItsStripsOnly() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        coordinator.refreshChrome()
+        let overlay = try #require(coordinator.chromeOverlay)
+        let clip = try #require(overlay.superview)
+        let table = try #require(probe.table)
+        let frames = try Self.stripFrames(coordinator)
+        let prompt = try #require(frames["p"]), reply = try #require(frames["reply"])
+        let between = table.convert(CGPoint(x: reply.midX, y: (prompt.maxY + reply.minY) / 2), to: clip)
+        #expect(overlay.hitTest(between) == nil)
+        #expect(overlay.isInStrip(table.convert(CGPoint(x: reply.midX, y: reply.midY), to: clip)))
+    }
+
+    // MARK: Accessibility
+
+    /// The cell's strip element (`message-toolbar-<row>`), nil on a row without one.
+    static func strip(_ cell: TranscriptDrawnCell) -> TranscriptDrawnCell.StripElement? {
+        cell.accessibilityChildren()?.lazy.compactMap { $0 as? TranscriptDrawnCell.StripElement }.first
+    }
+
+    static func itemIDs(_ strip: TranscriptDrawnCell.StripElement?) -> [String] {
+        strip?.accessibilityChildren()?.compactMap { ($0 as? NSAccessibilityElement)?.accessibilityIdentifier() } ?? []
+    }
+
+    static func screen(_ rect: CGRect, in table: NSTableView) -> CGRect {
+        table.window?.convertToScreen(table.convert(rect, to: nil)) ?? .null
+    }
+
+    /// The overlay's elements are never hittable for XCUITest (another hosting view over the rows): each drawn message
+    /// row's cell carries its strip as its own element at the overlay strip's rect, beside the row's text, which stops
+    /// above it. A hidden toolbar's buttons are absent; the strip stays.
+    @Test func aDrawnMessageRowsCellCarriesItsStripElement() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        coordinator.refreshChrome()
+        let cells = Rows.drawnCells(probe)
+        let cell = try #require(cells["reply"])
+        await probe.settle { coordinator.chrome.reports["reply"]?.items.isEmpty == false }
+        let strip = try #require(Self.strip(cell))
+        #expect(strip.accessibilityIdentifier() == "message-toolbar-reply")
+        #expect(strip.accessibilityRole() == .group)
+        let frame = try #require(try Self.stripFrames(coordinator)["reply"])
+        let expected = Self.screen(frame, in: table), actual = strip.accessibilityFrame()
+        #expect(abs(actual.minX - expected.minX) < 0.5 && abs(actual.minY - expected.minY) < 0.5
+                && abs(actual.width - expected.width) < 0.5 && abs(actual.height - expected.height) < 0.5,
+                "where the overlay draws it: \(actual) vs \(expected)")
+        #expect(Self.itemIDs(strip).isEmpty, "not hovered: no buttons")
+        let text = try #require(cell.accessibilityRegions.first)
+        #expect(text.accessibilityRole() == .staticText)
+        #expect((text.accessibilityValue() as? String)?.contains("for more.") == true)
+        #expect(text.accessibilityFrame().minY >= strip.accessibilityFrame().maxY - 0.5, "the text stops above the strip")
+        let thought = try #require(cells["t"])
+        #expect(Self.strip(thought) == nil, "a thought has no strip")
+        let onThought = Self.screen(table.rect(ofRow: try #require(coordinator.tableRow(forID: "t"))), in: table)
+        #expect((thought.accessibilityHitTest(CGPoint(x: onThought.midX, y: onThought.midY)) as AnyObject?) === thought,
+                "no regions, no strip: the row itself")
+        #expect(Self.strip(try #require(cells["p"]))?.accessibilityIdentifier() == "message-toolbar-p")
+    }
+
+    /// Hovered, the strip's buttons are elements where the overlay lays them out, labelled as the toolbar's; a press runs
+    /// the action, an accessibility hit test finds it. Leaving the row hides them again.
+    @Test func hoveringShowsTheStripsButtonsAsElementsThatPress() async throws {
+        let (probe, _) = await Self.probe()
+        let copied = TranscriptDrawnCodeTests.Copied()
+        probe.model.pasteboard = MessagePasteboard { copied.strings.append($0) }
+        await probe.settle()
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        coordinator.refreshChrome()
+        let cell = try #require(Rows.drawnCells(probe)["reply"])
+        let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "reply")))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.minY + 4), in: table))
+        await probe.settle { !Self.itemIDs(Self.strip(cell)).isEmpty }
+        let strip = try #require(Self.strip(cell))
+        #expect(Self.itemIDs(strip).first == "message-action-copy-reply")
+        let copy = try #require(strip.accessibilityChildren()?.first as? TranscriptDrawnCell.StripItemElement)
+        #expect(copy.accessibilityRole() == .button)
+        #expect(copy.accessibilityLabel() == "Copy")
+        #expect(copy.isAccessibilityEnabled())
+        let button = copy.accessibilityFrame()
+        #expect(strip.accessibilityFrame().contains(button) && button.width > 0, "on the strip")
+        #expect(button.minX - strip.accessibilityFrame().minX < 1, "a reply's toolbar is leading")
+        let hit = cell.accessibilityHitTest(CGPoint(x: button.midX, y: button.midY))
+        #expect((hit as AnyObject?) === copy)
+        #expect(copy.accessibilityPerformPress())
+        #expect(copied.strings == ["See [the docs](https://example.com/docs) for more."])
+
+        coordinator.pointerMoved(toWindow: nil)
+        await probe.settle { Self.itemIDs(Self.strip(cell)).isEmpty }
+        #expect(Self.strip(cell) != nil, "the strip stays")
+    }
+
+    /// A queued row's toolbar always shows (no hover): its buttons are elements, Edit's enabled state mirrors the
+    /// toolbar's, and a disabled button's press does nothing.
+    @Test func aQueuedRowsButtonsAreElementsWithoutHover() async throws {
+        let (probe, _) = await Self.probe()
+        let cancelled = TranscriptDrawnCodeTests.Copied()
+        probe.model.queue = QueueActions(sendNow: { _ in }, cancel: { cancelled.strings.append($0) }, edit: { _ in }, canEdit: false,
+                                         revision: 1)
+        await probe.settle()
+        let coordinator = try #require(probe.coordinator)
+        coordinator.refreshChrome()
+        let id = Self.queued.id
+        let cell = try #require(Rows.drawnCells(probe)[id])
+        await probe.settle { Self.itemIDs(Self.strip(cell)).contains("message-action-cancel-\(id)") }
+        let items = Self.strip(cell)?.accessibilityChildren()?.compactMap { $0 as? TranscriptDrawnCell.StripItemElement } ?? []
+        let edit = try #require(items.first { $0.accessibilityIdentifier() == "message-action-edit-\(id)" })
+        #expect(!edit.isAccessibilityEnabled())
+        #expect(!edit.accessibilityPerformPress())
+        let cancel = try #require(items.first { $0.accessibilityIdentifier() == "message-action-cancel-\(id)" })
+        #expect(cancel.accessibilityPerformPress())
+        #expect(cancelled.strings == ["q"])
+    }
+
+    /// The cell mirrors a strip's report as it is: the sent time is static text with its label and full date, a
+    /// button's flashing confirmation is its value, and a report for a reused cell's new row replaces the old one.
+    @Test func aStripReportBecomesTheStripsElements() throws {
+        let (cell, _) = try TranscriptDrawnStatusTests.cell(Links.reply)
+        cell.messageActions = { [MessageAction(id: "copy", title: "Copy", detail: "Copy the text", symbol: "doc.on.doc", perform: {})] }
+        cell.placeSubviews()
+        let strip = try #require(cell.updateStripElement())
+        #expect(Self.itemIDs(strip).isEmpty, "no report yet: the strip only")
+        cell.stripReport = MessageStripReport(isShown: true, items: [
+            .init(id: "message-action-copy-reply", role: .button(actionID: "copy", isEnabled: true),
+                  frame: CGRect(x: 0, y: 2, width: 22, height: 22), label: "Copy", value: "Copied", hint: "Copy the text"),
+            .init(id: "message-time-reply", role: .text, frame: CGRect(x: 30, y: 4, width: 60, height: 16), label: "This minute",
+                  value: "17 November 2026 at 10:00")
+        ])
+        let items = Self.strip(cell)?.accessibilityChildren()?.compactMap { $0 as? TranscriptDrawnCell.StripItemElement } ?? []
+        #expect(items.map { $0.accessibilityIdentifier() } == ["message-action-copy-reply", "message-time-reply"])
+        #expect(items[0].accessibilityValue() as? String == "Copied")
+        #expect(items[0].accessibilityHelp() == "Copy the text")
+        #expect(items[1].accessibilityRole() == .staticText)
+        #expect(items[1].accessibilityLabel() == "This minute")
+        #expect(items[1].accessibilityValue() as? String == "17 November 2026 at 10:00")
+        let rect = try #require(cell.stripRect)
+        #expect(items[1].rectInCell == CGRect(x: rect.minX + 30, y: rect.minY + 4, width: 60, height: 16))
+        #expect(!items[1].accessibilityPerformPress(), "the time is no button")
+        cell.stripReport = MessageStripReport(isShown: false, items: [])
+        #expect(Self.itemIDs(Self.strip(cell)).isEmpty)
+    }
+
+    /// An animated expansion moves rows over its duration while the table already holds the final rects: the strips
+    /// hide until it ends rather than float at the final place, then show at their rows.
+    @Test func stripsHideWhileHeightsAnimate() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = false
+        coordinator.refreshChrome()
+        let overlay = try #require(coordinator.chromeOverlay)
+        #expect(!overlay.isHidden)
+        coordinator.rowState.toggle("t", default: false)
+        await runMainLoop(for: 0.02)
+        #expect(overlay.isHidden, "mid-animation")
+        // The test window is transparent: Core Animation may not complete its animations, so the end is told here as
+        // its completion (`heightAnimationEnded`) tells it in the app (if it did complete too, the count only goes
+        // below zero: still shown).
+        await probe.settle()
+        coordinator.chromeHeightAnimationEnded()
+        await probe.settle { !coordinator.chrome.refreshScheduled }
+        #expect(!overlay.isHidden)
+        let table = try #require(probe.table)
+        let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "reply")))
+        let frame = try #require(try Self.stripFrames(coordinator)["reply"])
+        #expect(abs(frame.maxY - (row.maxY - TranscriptRowInsets.standard)) < 0.5, "back at its row")
+    }
+
+    @Test func aContextChangeReachesTheOverlay() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        probe.model.queue = QueueActions(sendNow: { _ in }, cancel: { _ in }, edit: { _ in }, canEdit: true, revision: 1)
+        await probe.settle()
+        coordinator.refreshChrome()
+        #expect(coordinator.chromeOverlay?.rootView.context.queue?.revision == 1)
+        probe.model.queue = QueueActions(sendNow: { _ in }, cancel: { _ in }, edit: { _ in }, canEdit: false, revision: 2)
+        await probe.settle()
+        #expect(coordinator.chromeOverlay?.rootView.context.queue?.revision == 2)
+    }
+
+    // MARK: Pointer
+
+    @Test func thePointerSaysWhichRowIsHoveredAndWhichLinkTheBubbleNames() async throws {
+        let opened = Opened()
+        let previewer = Self.previewer(opened)
+        let (probe, _) = await Self.probe(previewer: previewer)
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        let cell = try #require(Rows.drawnCells(probe)["reply"])
+        let link = try Links.linkRect(cell)
+
+        coordinator.pointerMoved(toWindow: cell.convert(Links.centre(link), to: nil))
+        #expect(coordinator.chromeModel.hovered == "reply")
+        #expect(previewer.hover.destination == Links.url.absoluteString)
+
+        let promptRow = table.rect(ofRow: try #require(coordinator.tableRow(forID: "p")))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: promptRow.midX, y: promptRow.midY), in: table))
+        #expect(coordinator.chromeModel.hovered == "p")
+        #expect(previewer.hover.destination == nil, "off the link: the bubble goes")
+
+        coordinator.pointerMoved(toWindow: cell.convert(Links.centre(link), to: nil))
+        coordinator.pointerMoved(toWindow: nil)
+        #expect(coordinator.chromeModel.hovered == nil)
+        #expect(previewer.hover.destination == nil)
+    }
+
+    /// The table's own mouse events (its one tracking area) drive the pointer: entered/moved set the row, exited clears.
+    @Test func theTablesMouseEventsDriveThePointer() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table as? TranscriptTableView)
+        let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "reply")))
+        let location = Self.windowPoint(CGPoint(x: row.midX, y: row.midY), in: table)
+        let number = probe.window.windowNumber
+        let moved = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: number, context: nil, eventNumber: 0, clickCount: 0,
+                                                     pressure: 0))
+        func enterExit(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.enterExitEvent(with: type, location: location, modifierFlags: [], timestamp: 0,
+                                                windowNumber: number, context: nil, eventNumber: 0, trackingNumber: 0,
+                                                userData: nil))
+        }
+        table.mouseEntered(with: try enterExit(.mouseEntered))
+        #expect(coordinator.chromeModel.hovered == "reply")
+        table.mouseExited(with: try enterExit(.mouseExited))
+        #expect(coordinator.chromeModel.hovered == nil)
+        table.mouseMoved(with: moved)
+        #expect(coordinator.chromeModel.hovered == "reply")
+    }
+
+    /// A right-click on a drawn row asks its menu (`menu(for:)`), whose items run through their target.
+    @Test func aRightClickAsksTheRowsMenu() async throws {
+        let (probe, _) = await Self.probe()
+        let copied = TranscriptDrawnCodeTests.Copied()
+        probe.model.pasteboard = MessagePasteboard { copied.strings.append($0) }
+        await probe.settle()
+        let cell = try #require(Rows.drawnCells(probe)["reply"])
+        let location = cell.convert(CGPoint(x: 2, y: 2), to: nil)
+        let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: probe.window.windowNumber, context: nil, eventNumber: 0,
+                                                     clickCount: 1, pressure: 1))
+        let menu = try #require(cell.menu(for: event))
+        let copy = try #require(menu.items.first { $0.title == "Copy" })
+        let target = try #require(copy.target as? TranscriptDrawnCell.MenuAction)
+        target.run(copy)
+        #expect(copied.strings == ["See [the docs](https://example.com/docs) for more."])
+    }
+
+    @Test func aThoughtIsHoveredButHasNoStrip() async throws {
+        let (probe, _) = await Self.probe()
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "t")))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.midY), in: table))
+        #expect(coordinator.chromeModel.hovered == "t")
+        #expect(!coordinator.chromeModel.strips.contains { $0.id == "t" })
+    }
+
+    // MARK: Wiring
+
+    @Test func aDrawnLinkClickOpensThroughTheSurfacesPreviewer() async throws {
+        let opened = Opened()
+        let (probe, _) = await Self.probe(previewer: Self.previewer(opened))
+        let cell = try #require(Rows.drawnCells(probe)["reply"])
+        #expect(cell.click(at: Links.centre(try Links.linkRect(cell)), commandDown: true))
+        #expect(opened.links.map(\.0) == [Links.url])
+        #expect(opened.links.map(\.1) == [true])
+    }
+
+    @Test func aDrawnRowsMenuCarriesItsMessageActions() async throws {
+        let (probe, _) = await Self.probe()
+        let copied = TranscriptDrawnCodeTests.Copied()
+        probe.model.pasteboard = MessagePasteboard { copied.strings.append($0) }
+        await probe.settle()
+        let cell = try #require(Rows.drawnCells(probe)["reply"])
+        let menu = try #require(cell.contextMenu(at: CGPoint(x: 2, y: 2)))
+        let copy = try #require(menu.items.first { $0.title == "Copy" })
+        TranscriptDrawnCell.MenuAction.perform(copy)
+        #expect(copied.strings == ["See [the docs](https://example.com/docs) for more."])
+        #expect(Rows.drawnCells(probe)["t"]?.messageActions == nil, "a thought has no message actions")
+    }
+}
+#endif

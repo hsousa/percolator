@@ -90,7 +90,7 @@ struct LinkPreviewsModifier: ViewModifier {
     let files: TranscriptFiles?
     let item: String
     /// The ask before a non-web link (a test seam): true opens it.
-    var confirm: @MainActor (URL) async -> Bool = { await LinkAsk.confirm(.link($0, app: LinkAsk.appName(toOpen: $0))) }
+    var confirm: @MainActor (URL) async -> Bool = LinkOpener.ask
     /// ⌘ held when the link's action runs (a test seam).
     var commandDown: @MainActor () -> Bool = {
         #if os(macOS)
@@ -162,26 +162,8 @@ struct LinkPreviewsModifier: ViewModifier {
     }
 
     private func handle(_ url: URL, previewer: LinkPreviewer?) -> OpenURLAction.Result {
-        switch LinkClickRoute.route(url, commandDown: commandDown(), hasPreviewer: previewer != nil, opensFiles: files != nil) {
-        case .open(let url, let commandDown):
-            state.dismiss()
-            previewer?.open(url, commandDown)
-        case .openFile(let path):
-            state.dismiss()
-            files?.openFile(path)
-        case .passThrough:
-            inherited(url)
-        case .ask(let url):
-            state.dismiss()
-            Task { [confirm, inherited] in
-                if await confirm(url) { inherited(url) }
-            }
-        case .localFile(let url):
-            state.dismiss()
-            files?.openLocal?(url)
-        case .ignore:
-            break
-        }
+        let opener = LinkOpener(previewer: previewer, files: files, inherited: { [inherited] in inherited($0) }, confirm: confirm)
+        if opener.open(url, commandDown: commandDown()).dismissesCard { state.dismiss() }
         return .handled
     }
 

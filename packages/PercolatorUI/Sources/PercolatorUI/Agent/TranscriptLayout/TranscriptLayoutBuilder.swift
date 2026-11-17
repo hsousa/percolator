@@ -115,9 +115,9 @@ enum TranscriptLayoutBuilder {
             ThinkingLayout.make(id: id, text: text, isStreaming: isStreaming, version: version, context: context)
         case .prompt(let message):
             PromptLayout.make(id: row.id, message: message, version: version, context: context)
-        // Edit, Send now and Remove live in its action strip: hosted until the strip is drawn (#739), which lays it out
-        // with `PromptLayout.queued`.
-        case .queued: nil
+        // Edit, Cancel and Send now live in its action strip: the table overlay's (#739).
+        case .queued(let prompt, let paused):
+            PromptLayout.queued(prompt, paused: paused, rowID: row.id, version: version, context: context)
         case .turn(let id, let result, let limit):
             StatusRowLayout.turn(id: id, result: result, limit: limit, version: version, context: context)
         case .exit(let id, let exit):

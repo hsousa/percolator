@@ -58,7 +58,7 @@ enum PromptLayout {
         return row
     }
 
-    /// A queued prompt's row (`TranscriptRow.queued`): hosted until its actions are drawn (#739), laid out here then.
+    /// A queued prompt's row (`TranscriptRow.queued`): the bubble dimmed, its caption; its actions are the table's strip.
     static func queued(_ prompt: QueuedPrompt, paused: Bool, rowID: String, version: Int,
                        context: TranscriptLayoutContext) -> RowLayout {
         make(id: rowID,

@@ -26,6 +26,35 @@ final class TranscriptTableView: NSTableView {
         super.viewDidEndLiveResize()
         coordinator?.liveResizeEnded()
     }
+
+    // MARK: Pointer (#739)
+
+    /// One tracking area for the whole table (never one per row): the hovered row's strip and the link under the pointer.
+    private var pointerArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        coordinator?.pointerMoved(toWindow: event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        coordinator?.pointerMoved(toWindow: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        coordinator?.pointerMoved(toWindow: nil)
+    }
 }
 
 /// What a row far from the viewport gets when something asks for its view anyway (an accessibility client walking

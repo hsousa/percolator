@@ -1,0 +1,114 @@
+#if os(macOS)
+import AppKit
+
+/// What a click in a drawn row does: a toggle toggles, a picture or file image opens the viewer, a code block's Copy
+/// copies, a link opens (#739). Each acts like a button: pressed on it, released on it.
+extension TranscriptDrawnCell {
+    /// What a press lands on.
+    enum Press: Equatable {
+        case toggle(key: String, default: Bool)
+        case picture(PictureSlot)
+        /// A code block's Copy, by its index among the shown ones.
+        case copy(Int)
+        /// A link (with an opener).
+        case link(URL)
+        /// A loaded file image (with files): opens the viewer.
+        case image(String)
+    }
+
+    /// The loaded file images' fitted frames (cell coordinates), with their paths: what a click opens.
+    var imageFrames: [(path: String, rect: CGRect)] {
+        guard files != nil, let rowLayout else { return [] }
+        let x = Self.contentX(width: Double(bounds.width)), geometry = self.geometry
+        var frames: [(path: String, rect: CGRect)] = []
+        for placed in rowLayout.pieces where isShown(placed) {
+            for case .image(let slot) in placed.layout.decorations {
+                // Where the picture draws, cut as the piece is (a fold, a clamp).
+                guard let path = slot.path, case .image(let image)? = thumbnail(for: path),
+                      let fitted = Self.fitted(image, in: slot.rect),
+                      let shown = rowLayout.shownRect(fitted, of: placed, in: geometry) else { continue }
+                frames.append((path, shown.offsetBy(dx: x, dy: 0)))
+            }
+        }
+        return frames
+    }
+
+    /// A click at `point` (cell coordinates): on a toggle it toggles it, on a picture or link it opens it (true), else
+    /// nothing.
+    @discardableResult
+    func click(at point: CGPoint, commandDown: Bool = false) -> Bool {
+        guard let target = press(at: point) else { return false }
+        return perform(target, commandDown: commandDown)
+    }
+
+    private func perform(_ press: Press, commandDown: Bool = false) -> Bool {
+        switch press {
+        case .link(let url):
+            guard let openLink else { return false }
+            openLink(url, commandDown)
+            return true
+        case .image(let path):
+            guard let files else { return false }
+            files.view(.file(path))
+            return true
+        case .toggle(let key, let defaultValue):
+            onToggle?(key, defaultValue)
+            return true
+        case .picture(let slot):
+            return openPicture(slot)
+        case .copy(let index):
+            guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
+            copyButtons[index].press()
+            return true
+        }
+    }
+
+    /// The Copy, image, toggle, picture or link under `point` (cell coordinates): the innermost (last laid out) wins.
+    func press(at point: CGPoint) -> Press? {
+        guard let rowLayout else { return nil }
+        let x = Self.contentX(width: Double(bounds.width))
+        if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
+        if let image = imageFrames.first(where: { $0.rect.contains(point) }) { return .image(image.path) }
+        let point = CGPoint(x: point.x - x, y: point.y)
+        if files != nil {
+            for case (.picture(let slot), let placed) in shownDecorations()
+            where slot.rect.offsetBy(dx: placed.origin.x, dy: placed.origin.y).contains(point) {
+                return .picture(slot)
+            }
+        }
+        let geometry = self.geometry
+        for fold in rowLayout.folds.reversed() where !geometry.hides(top: fold.toggle.minY, bottom: fold.toggle.maxY) {
+            if geometry.rect(fold.toggle).contains(point) { return .toggle(key: fold.key, default: fold.expandsByDefault) }
+        }
+        if let toggle = rowLayout.toggle(expanded: isExpanded), toggle.contains(point) {
+            return .toggle(key: rowLayout.expansionID, default: false)
+        }
+        if openLink != nil, let url = link(at: CGPoint(x: point.x + x, y: point.y)) { return .link(url) }
+        return nil
+    }
+
+    /// Opens a picture in the viewer (`TranscriptFiles`); false without files.
+    @discardableResult
+    func openPicture(_ slot: PictureSlot) -> Bool {
+        guard let files else { return false }
+        files.view(.picture(slot.picture.data, path: slot.path))
+        return true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = press(at: convert(event.locationInWindow, from: nil))
+        // A double-click's second click opens nothing again (one link open, one viewer per double-click).
+        if event.clickCount > 1, case .link? = pressed { pressed = nil }
+        if event.clickCount > 1, case .image? = pressed { pressed = nil }
+        if pressed == nil { super.mouseDown(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let pressed else { return super.mouseUp(with: event) }
+        self.pressed = nil
+        if press(at: convert(event.locationInWindow, from: nil)) == pressed {
+            _ = perform(pressed, commandDown: event.modifierFlags.contains(.command))
+        }
+    }
+}
+#endif

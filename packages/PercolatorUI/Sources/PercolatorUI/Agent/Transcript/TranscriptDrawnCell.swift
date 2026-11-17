@@ -64,8 +64,19 @@ final class TranscriptDrawnCell: NSView {
     var reduceMotion = false
     /// Now, for the activity row's ticking time (tests set it).
     var now: () -> Date = Date.init
-    /// Where a code block's Copy writes (`TranscriptTable.Input.messageActionContext`).
+    /// Where a code block's Copy and Copy Link write (`TranscriptTable.Input.messageActionContext`).
     var pasteboard: MessagePasteboard = .system
+    /// Opens a clicked link, with whether ⌘ was held (#739: `LinkOpener` through the table); nil: links are no press.
+    var openLink: ((URL, _ commandDown: Bool) -> Void)?
+    /// The row's message actions, asked when they show (context menu, accessibility actions); nil: not a message row.
+    var messageActions: (() -> [MessageAction])?
+    /// What the table overlay's strip of this row shows (#739): the cell carries it as accessibility elements
+    /// (`stripElement`), where XCUITest and VoiceOver reach it.
+    var stripReport: MessageStripReport? {
+        didSet { if stripReport != oldValue { updateAccessibilityChildren() } }
+    }
+    /// The strip's element (`message-toolbar-<row>`) on a message row, kept for reuse.
+    var stripElement: StripElement?
     /// The Copy confirmation's clock (tests inject one).
     var flashClock: any Clock<Duration> = ContinuousClock() {
         didSet { copyButtons.forEach { $0.clock = flashClock } }
@@ -92,7 +103,7 @@ final class TranscriptDrawnCell: NSView {
     private var thumbnails: [String: Thumbnail] = [:]
     private var thumbnailLoads: [String: Task<Void, Never>] = [:]
     /// What the mouse went down on: released on it, it acts.
-    private var pressed: Press?
+    var pressed: Press?
     /// Disclosure chevrons, one per toggle that has one: own views, so their turns animate (`frameCenterRotation`).
     private var chevrons: [NSImageView] = []
     /// Where each chevron sits (unturned) and the key it shows.
@@ -179,7 +190,7 @@ final class TranscriptDrawnCell: NSView {
     // MARK: Native subviews
 
     /// The decorations of the pieces drawn now (the row's expansion state), with their pieces' origins as drawn.
-    private func shownDecorations() -> [(PieceLayout.Decoration, RowLayout.PlacedPiece)] {
+    func shownDecorations() -> [(PieceLayout.Decoration, RowLayout.PlacedPiece)] {
         guard let rowLayout else { return [] }
         let geometry = self.geometry
         return rowLayout.pieces.filter(isShown).flatMap { placed in
@@ -281,6 +292,8 @@ final class TranscriptDrawnCell: NSView {
         placeClips(clips)
         placeCopies(copies)
         updateAccessibilityChildren()
+        rowLinks = rowLayout?.links(geometry: geometry, isShown: isShown) ?? []
+        window?.invalidateCursorRects(for: self)
     }
 
     /// A clip view per slot (made on first need, the rest hidden), in layout order.
@@ -474,7 +487,7 @@ final class TranscriptDrawnCell: NSView {
     /// native views beside them.
     private func updateAccessibility() {
         guard let rowLayout else { return }
-        if !rowLayout.regions.isEmpty {
+        if !rowLayout.regions.isEmpty || hasStrip {
             // A group: its regions and native views are its children (an ignored container hides views listed in it).
             setAccessibilityElement(true)
             setAccessibilityRole(.group)
@@ -520,11 +533,11 @@ final class TranscriptDrawnCell: NSView {
 
     /// The region elements for the current state, at their frames in the cell, then the shown native views.
     private func updateAccessibilityChildren() {
-        guard let rowLayout, !rowLayout.regions.isEmpty else { return }
+        guard let rowLayout, !rowLayout.regions.isEmpty || hasStrip else { return }
         let x = Self.contentX(width: Double(bounds.width))
         let geometry = self.geometry
         // Folded-away regions aren't elements; the rest as drawn now.
-        let shown = rowLayout.regions.filter { !geometry.hides(top: $0.rect.minY, bottom: $0.rect.maxY) }
+        let shown = accessibleRegions(of: rowLayout).filter { !geometry.hides(top: $0.rect.minY, bottom: $0.rect.maxY) }
         if regionsFor?.id != rowLayout.id || regionsFor?.version != rowLayout.version || regionElements.count != shown.count
             || zip(regionElements, shown).contains(where: { ($0 as? RegionElement)?.region != $1 }) {
             regionElements = shown.map { RegionElement(cell: self, region: $0) }
@@ -567,7 +580,7 @@ final class TranscriptDrawnCell: NSView {
         if let attachmentRow, !attachmentRow.isHidden { views += attachmentRow.tiles }
         views += copyButtons.filter { !$0.isHidden } as [NSView]
         views.forEach { $0.setAccessibilityParent(self) }
-        setAccessibilityChildren(regionElements + views)
+        setAccessibilityChildren(regionElements + views + (updateStripElement().map { [$0] } ?? []))
     }
 
     /// The region under a screen point, else the default (a native view, the cell).
@@ -579,8 +592,11 @@ final class TranscriptDrawnCell: NSView {
     }
 
     private func regionHitTest(_ point: NSPoint) -> Any? {
-        guard let window, rowLayout?.regions.isEmpty == false else { return super.accessibilityHitTest(point) }
+        guard let window, rowLayout?.regions.isEmpty == false || stripElement != nil else {
+            return super.accessibilityHitTest(point)
+        }
         let inCell = convert(window.convertPoint(fromScreen: point), from: nil)
+        if let hit = stripHit(inCell) { return hit }
         for view in [retryButton as NSView?, openTaskButton] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? })
             + copyButtons.map({ $0 as NSView? }) {
             guard let view, !view.isHidden, view.convert(view.bounds, to: self).contains(inCell) else { continue }
@@ -596,28 +612,23 @@ final class TranscriptDrawnCell: NSView {
 
     /// A region as an element; a toggle's press toggles the row. Its screen frame is computed from the cell each time
     /// (the cell is flipped, scrolls and moves; a stored parent-space frame would be mirrored or stale).
-    final class RegionElement: NSAccessibilityElement {
-        weak var cell: TranscriptDrawnCell?
+    final class RegionElement: CellElement {
         var region: AccessibleRegion
-        /// Where it is in the cell's (flipped) coordinates.
-        var rectInCell: CGRect = .zero
         /// A container's text element.
         var textChild: RegionElement?
 
-        override func accessibilityFrame() -> NSRect {
-            guard let cell else { return .zero }
-            let rect = rectInCell
-            // Accessibility calls in on main.
-            return MainActor.assumeIsolated {
-                guard let window = cell.window else { return .zero }
-                return window.convertToScreen(cell.convert(rect, to: nil))
-            }
+        /// The message's actions wherever VoiceOver lands in its row (#739).
+        override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+            // Accessibility calls in on main; the actions only go back to it.
+            guard let cell else { return nil }
+            nonisolated(unsafe) var actions: [NSAccessibilityCustomAction]?
+            MainActor.assumeIsolated { actions = cell.accessibilityCustomActions() }
+            return actions
         }
 
         init(cell: TranscriptDrawnCell, region: AccessibleRegion) {
-            self.cell = cell
             self.region = region
-            super.init()
+            super.init(cell: cell)
         }
 
         override func accessibilityPerformPress() -> Bool {
@@ -717,78 +728,9 @@ final class TranscriptDrawnCell: NSView {
         placeSubviews()
     }
 
-    // MARK: Toggle
-
-    /// What a press lands on.
-    enum Press: Equatable {
-        case toggle(key: String, default: Bool)
-        case picture(PictureSlot)
-        /// A code block's Copy, by its index among the shown ones.
-        case copy(Int)
-    }
-
-    /// A click at `point` (cell coordinates): on a toggle it toggles it, on a picture it opens it (true), else nothing.
-    @discardableResult
-    func click(at point: CGPoint) -> Bool {
-        guard let target = press(at: point) else { return false }
-        return perform(target)
-    }
-
-    private func perform(_ press: Press) -> Bool {
-        switch press {
-        case .toggle(let key, let defaultValue):
-            onToggle?(key, defaultValue)
-            return true
-        case .picture(let slot):
-            return openPicture(slot)
-        case .copy(let index):
-            guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
-            copyButtons[index].press()
-            return true
-        }
-    }
-
-    /// The Copy, toggle or picture under `point` (cell coordinates): the innermost (last laid out) wins.
-    func press(at point: CGPoint) -> Press? {
-        guard let rowLayout else { return nil }
-        let x = Self.contentX(width: Double(bounds.width))
-        if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
-        let point = CGPoint(x: point.x - x, y: point.y)
-        if files != nil {
-            for case (.picture(let slot), let placed) in shownDecorations()
-            where slot.rect.offsetBy(dx: placed.origin.x, dy: placed.origin.y).contains(point) {
-                return .picture(slot)
-            }
-        }
-        let geometry = self.geometry
-        for fold in rowLayout.folds.reversed() where !geometry.hides(top: fold.toggle.minY, bottom: fold.toggle.maxY) {
-            if geometry.rect(fold.toggle).contains(point) { return .toggle(key: fold.key, default: fold.expandsByDefault) }
-        }
-        if let toggle = rowLayout.toggle(expanded: isExpanded), toggle.contains(point) {
-            return .toggle(key: rowLayout.expansionID, default: false)
-        }
-        return nil
-    }
-
-    /// Opens a picture in the viewer (`TranscriptFiles`); false without files.
-    @discardableResult
-    func openPicture(_ slot: PictureSlot) -> Bool {
-        guard let files else { return false }
-        files.view(.picture(slot.picture.data, path: slot.path))
-        return true
-    }
-
-    /// A toggle or picture acts like a button: pressed on it, released on it.
-    override func mouseDown(with event: NSEvent) {
-        pressed = press(at: convert(event.locationInWindow, from: nil))
-        if pressed == nil { super.mouseDown(with: event) }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let pressed else { return super.mouseUp(with: event) }
-        self.pressed = nil
-        if press(at: convert(event.locationInWindow, from: nil)) == pressed { _ = perform(pressed) }
-    }
+    /// The row's shown links in row coordinates, kept from the last `placeSubviews` (each show and state swap): the
+    /// pointer asks on every move.
+    private(set) var rowLinks: [ShownLink] = []
 
     // MARK: Drawing
 
@@ -913,17 +855,21 @@ final class TranscriptDrawnCell: NSView {
         context.draw(image, in: CGRect(origin: .zero, size: rect.size))
     }
 
+    /// Where a thumbnail draws in its slot `rect`: aspect-fit, leading, centred vertically; nil: an empty image.
+    static func fitted(_ image: CGImage, in rect: CGRect) -> CGRect? {
+        guard image.width > 0, image.height > 0 else { return nil }
+        let scale = min(rect.width / Double(image.width), rect.height / Double(image.height))
+        let size = CGSize(width: Double(image.width) * scale, height: Double(image.height) * scale)
+        return CGRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
     /// The thumbnail fitted in the slot (leading, centred vertically, rounded), else a placeholder card while it loads,
     /// else "Image unavailable" at the slot's top: always inside the slot (`InlineFileImage`'s states).
     private func drawImage(_ slot: InlineImageSlot, in rect: CGRect) {
         let radius = Self.imageCornerRadius
         switch thumbnails[slot.path ?? ""] {
         case .image(let image):
-            guard image.width > 0, image.height > 0 else { return }
-            let scale = min(rect.width / Double(image.width), rect.height / Double(image.height))
-            let size = CGSize(width: Double(image.width) * scale, height: Double(image.height) * scale)
-            let frame = CGRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-            guard let context = NSGraphicsContext.current?.cgContext else { return }
+            guard let frame = Self.fitted(image, in: rect), let context = NSGraphicsContext.current?.cgContext else { return }
             context.saveGState()
             defer { context.restoreGState() }
             context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
@@ -931,7 +877,7 @@ final class TranscriptDrawnCell: NSView {
             // CGImage draws bottom-up: flipped back within its frame.
             context.translateBy(x: frame.minX, y: frame.maxY)
             context.scaleBy(x: 1, y: -1)
-            context.draw(image, in: CGRect(origin: .zero, size: size))
+            context.draw(image, in: CGRect(origin: .zero, size: frame.size))
         case .unavailable:
             let font = NSFont.preferredFont(forTextStyle: .callout)
             let midY = rect.minY + InlineImageMetrics.unavailableHeight / 2

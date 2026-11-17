@@ -39,13 +39,26 @@ final class TranscriptClipView: NSScrollView {
             contentView.scroll(to: .zero)
             reflectScrolledClipView(contentView)
         }
-        if changed { content.needsDisplay = true }
+        if changed {
+            content.needsDisplay = true
+            window?.invalidateCursorRects(for: content)
+        }
     }
+
+    /// Where the pointing hand shows over the content's links (its document's cursor rects).
+    var linkCursorRects: [CGRect] { content.linkRects }
 
     private final class ContentView: NSView {
         var piece: PieceLayout?
 
         override var isFlipped: Bool { true }
+
+        /// Its links' rects (document coordinates): the pointing hand there (#739), scrolling with them.
+        var linkRects: [CGRect] { piece?.links.map(\.rect) ?? [] }
+
+        override func resetCursorRects() {
+            for rect in linkRects { addCursorRect(rect, cursor: .pointingHand) }
+        }
 
         override func draw(_ dirtyRect: NSRect) {
             guard let piece, let context = NSGraphicsContext.current?.cgContext else { return }

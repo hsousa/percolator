@@ -67,8 +67,7 @@ import Testing
         #expect(probe.isOpen, "an empty transcript has drawn nothing of the session")
         coordinator.update(Self.input([.text(id: "a", text: "hello", isStreaming: false)]))
         #expect(probe.isOpen, "ends once the frame is committed, not inside the update")
-        await runMainLoop(for: 0.05)
-        #expect(!probe.isOpen)
+        #expect(await waitUntil { !probe.isOpen })
         coordinator.dismantle()
     }
 
@@ -168,6 +167,138 @@ import Testing
         await runMainLoop(for: 0.05)
         #expect(probe.isOpen)
         coordinator.dismantle()
+    }
+
+    // MARK: The commit that carries the rows (#785)
+
+    /// The table in a window whose content view runs `onLayout` in its layout, like the hosting view's `updateNSView`.
+    final class CommitHost: NSView {
+        var onLayout: (() -> Void)?
+
+        override func layout() {
+            super.layout()
+            let work = onLayout
+            onLayout = nil
+            work?()
+        }
+    }
+
+    /// Whether the switch was still open at a run-loop block queued after the update's own (the chrome refresh among them).
+    @MainActor final class Sample {
+        var openAfterUpdatesBlocks: Bool?
+
+        func take(_ probe: SessionSwitchProbe) {
+            RunLoop.main.perform(inModes: [.common]) { [self] in
+                MainActor.assumeIsolated { openAfterUpdatesBlocks = probe.isOpen }
+            }
+        }
+    }
+
+    /// The probe's next-pass block, held for the test to run, and whether the update had queued none of its own yet.
+    @MainActor final class HeldPass {
+        var work: (@MainActor () -> Void)?
+        var queuedAhead: Bool?
+
+        func run() {
+            work?()
+            work = nil
+        }
+    }
+
+    @MainActor struct Hosted {
+        let probe = SessionSwitchProbe()
+        let coordinator: TranscriptTableCoordinator
+        let host = CommitHost(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        let sample = Sample()
+
+        init() {
+            probe.begin()
+            coordinator = TranscriptTableCoordinator(switchProbe: probe)
+            let scrollView = coordinator.makeScrollView()
+            scrollView.frame = host.bounds
+            host.addSubview(scrollView)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            CATransaction.flush()
+        }
+
+        func fill() {
+            coordinator.update(SessionSwitchProbeTests.input([.text(id: "a", text: "hello", isStreaming: false)]))
+            sample.take(probe)
+        }
+
+        func holdNextPass() -> HeldPass {
+            let held = HeldPass()
+            let before = coordinator.counters.nextTurnBlocks
+            probe.onNextPass = { [coordinator] work in
+                held.work = work
+                held.queuedAhead = coordinator.counters.nextTurnBlocks == before
+            }
+            return held
+        }
+
+        func close() {
+            coordinator.dismantle()
+            window.close()
+        }
+    }
+
+    /// The hosting view's order: the update runs in the layout of the commit that carries its frame. The switch ends
+    /// with that commit, before the run-loop blocks the update queued (the chrome refresh), not a turn later.
+    @Test func anUpdateInsideTheCommitEndsTheSwitchBeforeItsChromeRefresh() async {
+        let hosted = Hosted()
+        var ranInCommit = false
+        hosted.host.onLayout = {
+            hosted.fill()
+            ranInCommit = true
+        }
+        hosted.host.needsLayout = true
+        CATransaction.flush()
+        #expect(ranInCommit, "the flush lays the window out")
+        #expect(await waitUntil { hosted.sample.openAfterUpdatesBlocks != nil })
+        #expect(hosted.sample.openAfterUpdatesBlocks == false)
+        hosted.close()
+    }
+
+    /// The other order: an update before the commit ends nothing until the commit that draws its rows. The next pass's
+    /// block is run by hand: suspended, another test's flush could commit this window first.
+    @Test func anUpdateBeforeTheCommitEndsTheSwitchWithIt() async {
+        let hosted = Hosted()
+        let nextPass = hosted.holdNextPass()
+        hosted.fill()
+        #expect(nextPass.queuedAhead == true, "queued before the update's own run-loop blocks (the chrome refresh)")
+        nextPass.run()
+        #expect(hosted.probe.isOpen, "nothing is committed yet")
+        CATransaction.flush()
+        #expect(await waitUntil { !hosted.probe.isOpen })
+        hosted.close()
+    }
+
+    /// A layout forced ahead of the commit (`layoutSubtreeIfNeeded`) has drawn nothing: the switch stays open until the commit.
+    @Test func aLayoutForcedBeforeTheCommitDoesNotEndTheSwitch() async {
+        let hosted = Hosted()
+        let nextPass = hosted.holdNextPass()
+        hosted.fill()
+        hosted.window.contentView?.layoutSubtreeIfNeeded()
+        nextPass.run()
+        #expect(hosted.probe.isOpen, "laid out, not drawn")
+        CATransaction.flush()
+        #expect(await waitUntil { !hosted.probe.isOpen })
+        hosted.close()
+    }
+
+    /// With the block held, the commit ends nothing inside itself; the block, run right after it, does.
+    @Test func theNextPassAfterTheCommitEndsTheSwitch() {
+        let hosted = Hosted()
+        let nextPass = hosted.holdNextPass()
+        hosted.host.onLayout = { hosted.fill() }
+        hosted.host.needsLayout = true
+        CATransaction.flush()
+        #expect(hosted.probe.isOpen)
+        nextPass.run()
+        #expect(!hosted.probe.isOpen)
+        hosted.close()
     }
 
     static func input(_ rows: [TranscriptRow]) -> TranscriptTableCoordinator.Input {

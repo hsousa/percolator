@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import os
 import PercolatorProtocol
 import QuartzCore
@@ -29,6 +32,12 @@ public final class SessionSwitchProbe {
     }
 
     public var isOpen: Bool { open != nil }
+
+    /// Runs a block on the main run loop's next pass, in every common mode. Tests replace it to run the block themselves:
+    /// a suspended test lets other tests' commits in ahead of the run loop's blocks.
+    var onNextPass: (@escaping @MainActor @Sendable () -> Void) -> Void = { work in
+        RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { work() } }
+    }
 
     /// Points inside a switch (#743), in the order a switch to an Agent tab reaches them.
     public enum Phase: String, CaseIterable, Sendable {
@@ -117,7 +126,7 @@ struct SessionSwitchWatch {
     }
 
     /// True once: the first update with rows while the switch this transcript was made for is still open. The caller
-    /// then calls `end()` once that frame is committed.
+    /// then ends it with that frame's commit (`endWithCommit(of:)`).
     mutating func firstRows(_ hasRows: Bool) -> Bool {
         guard !done, hasRows else { return false }
         done = true
@@ -133,13 +142,41 @@ struct SessionSwitchWatch {
 
     func end() { probe.shown(since: token) }
 
-    /// Ends the switch once the current Core Animation transaction, the one carrying this update's frame, is committed.
+    #if os(macOS)
+    /// Ends the switch with the Core Animation commit that draws this update of `view` (#785), whether the update runs
+    /// inside that commit (the hosting view's `updateNSView`, in its layout phase) or before it. Called at the start of
+    /// the update, before it queues its own run-loop blocks; `endAfterCommit` at its end.
+    ///
+    /// macOS has no commit handler, and a transaction's completion block runs after the run-loop blocks queued before
+    /// the commit ended (the update's chrome refresh): a turn late for an update inside the commit. So `view` is marked
+    /// for layout and display and a run-loop block looks at it on the next pass: both done means the commit that carried
+    /// the update has just ended. Still marked, the commit is yet to come, and `endAfterCommit`'s completion block ends
+    /// the switch right after it (the update's blocks have run by then).
+    func endWithCommit(of view: NSView) {
+        let watch = self
+        view.needsLayout = true
+        view.needsDisplay = true
+        probe.onNextPass {
+            if Self.isCommitted(view) { watch.end() }
+        }
+    }
+
+    /// Ends the switch once the update's Core Animation transaction is committed, if `endWithCommit`'s block hasn't.
+    /// Called at the end of the update, inside the transaction its changes opened: a completion block set with none
+    /// open waits for some later commit.
     func endAfterCommit() {
         let watch = self
         CATransaction.begin()
         CATransaction.setCompletionBlock { MainActor.assumeIsolated { watch.end() } }
         CATransaction.commit()
     }
+
+    /// Laid out and drawn. A layout forced ahead of the commit clears only the first; a view with no layer (in no
+    /// window) is never drawn.
+    private static func isCommitted(_ view: NSView) -> Bool {
+        !view.needsLayout && view.layer?.needsDisplay() == false
+    }
+    #endif
 }
 
 /// A plain key rather than `@Entry`: the default is an optional main-actor class (see `TranscriptRowStateKey`).

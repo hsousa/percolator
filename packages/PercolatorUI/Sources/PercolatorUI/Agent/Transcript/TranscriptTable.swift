@@ -237,6 +237,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         defer { Perf.transcript.endInterval(Perf.Name.transcriptUpdate, signpost) }
         counters.updates += 1
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
+        // Before anything below queues a run-loop block: the switch ends ahead of them (#785).
+        let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
+        if endsSwitch, let scrollView { switchWatch.endWithCommit(of: scrollView) }
         let promptID = input.rows.last { if case .prompt = $0 { true } else { false } }?.id
         var follow = false
         var jump = false
@@ -289,7 +292,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if jump { jumpToLatest() } else if follow && diff.isEmpty { scrollToBottom(animated: false) }
         publishPin()
         scheduleChromeRefresh()
-        if switchWatch.firstRows(!rows.isEmpty) { switchWatch.endAfterCommit() }
+        if endsSwitch { switchWatch.endAfterCommit() }
     }
 
     /// Brings the items in line with `rows`: nothing for the rows applied last, their hint's rows when they follow them (#628), else every item compared.

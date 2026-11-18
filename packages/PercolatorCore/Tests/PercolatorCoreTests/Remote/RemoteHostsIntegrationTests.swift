@@ -21,18 +21,22 @@ private struct HostsHome {
         paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         hostsFile = temp.url.appending(path: "client/hosts.json")
         try paths.createRoot()
-        try configure(port: 0)
+        try configure(port: nil)
     }
 
-    func configure(port: UInt16) throws {
-        try Data(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"], "port": \#(port)}}"#.utf8).write(to: paths.configFile)
+    /// No port: the default one, which `daemon()` never binds (`remoteAnyPort`).
+    func configure(port: UInt16?) throws {
+        let entry = port.map { #", "port": \#($0)"# } ?? ""
+        try Data(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"]\#(entry)}}"#.utf8).write(to: paths.configFile)
     }
 
-    func daemon() async throws -> Daemon {
+    /// `anyPort` false binds the configured port (a restart on the port the daemon bound before).
+    func daemon(anyPort: Bool = true) async throws -> Daemon {
         let home = temp.url.path
         let path = try StubClaude.path(in: temp.url)
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: { ["PATH": path, "HOME": home] }, terminalShell: nil, registry: ProcessGroupRegistry()
+            paths: paths, version: "test", environment: { ["PATH": path, "HOME": home] }, terminalShell: nil, registry: ProcessGroupRegistry(),
+            remoteAnyPort: anyPort
         )
         try await daemon.start()
         return daemon
@@ -152,7 +156,7 @@ private func isBlocked(_ store: DaemonStore) -> Bool {
         await daemon.stop()
         try FileManager.default.removeItem(at: home.paths.remoteRoot)
         try home.configure(port: port)
-        daemon = try await home.daemon()
+        daemon = try await home.daemon(anyPort: false)
         #expect(await daemon.remoteBoundPorts == [port])
         let newKey = try home.publicHostKey()
         #expect(newKey != hostKey)

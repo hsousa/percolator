@@ -30,7 +30,7 @@ import Testing
         #expect(info.project == "app")
         #expect(info.sessions.map(\.name) == ["app", "feature"])
         #expect(info.sessions.allSatisfy { $0.id.hasPrefix("\(info.hostID):") })
-        // The daemon picked its port (config port 0); the fixture reports the one it bound, which the link names too.
+        // The daemon picked its port (`PERCOLATOR_REMOTE_ANY_PORT`); the fixture reports the one it bound, which the link names too.
         #expect(info.remotePort != 0)
         let link = try PairingLink.parse(info.link)
         #expect(link.urls == ["ws://127.0.0.1:\(info.remotePort)"])
@@ -208,8 +208,10 @@ import Testing
         let config = try JSONValue.decode(try Data(contentsOf: home.appending(path: "config.json")))
         #expect(config["remote"]?["enabled"] == .bool(true))
         #expect(config["remote"]?["bind"] == .array([.string("127.0.0.1")]))
-        // Port 0: the daemon binds a port itself (never one the harness found "free" earlier).
-        #expect(config["remote"]?["port"] == .number(0))
+        // No port (0 is refused at load, #780): the knob makes the daemon bind one itself, never one the harness found
+        // "free" earlier.
+        #expect(config["remote"]?["port"] == nil)
+        #expect(FixtureDaemon.environment(home: home)["PERCOLATOR_REMOTE_ANY_PORT"] == "1")
         #expect(config["claude"]?["binaryPath"] == .string(home.appending(path: "claude-stub").path))
         #expect(config["codex"]?["binaryPath"]?.stringValue?.hasPrefix("/nonexistent/") == true)
         #expect(config["linkPreviews"]?["generic"] == .bool(false))

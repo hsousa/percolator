@@ -1,0 +1,1 @@
+INTERNAL: Remote port 0 became test-only: config load rejects it and a debug knob binds any port. (#780)

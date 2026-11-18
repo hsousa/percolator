@@ -191,6 +191,19 @@ public struct RemoteConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case enabled, bind, port, invitationOnly }
 }
 
+extension RemoteConfig {
+    /// A numeric `port` that isn't a whole number in 1-65535 (the range `remote.configure` takes, #780) reads as none
+    /// instead of failing the layer; `ConfigLoader.read` reports it. Port 0 would bind any port: only
+    /// `RemoteAnyPortSwitch` asks for that. Read as a `Double` so a number past `Int` is out of range too, not a throw.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled)
+        bind = try container.decodeIfPresent([String].self, forKey: .bind)
+        port = try container.decodeIfPresent(Double.self, forKey: .port).flatMap { UInt16(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }
+        invitationOnly = try container.decodeIfPresent(Bool.self, forKey: .invitationOnly)
+    }
+}
+
 /// Global-only settings (ignored in repo layers): link previews. `generic` false turns off the OpenGraph fetch;
 /// `ghBinaryPath` is an absolute path to a `gh` off PATH.
 public struct LinkPreviewsConfig: Codable, Sendable, Equatable {

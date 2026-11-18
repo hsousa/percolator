@@ -12,7 +12,7 @@ private struct Home {
     let temp: TempDir
     let paths: PercolatorPaths
 
-    init(remoteConfig: String = #"{"enabled": true, "bind": ["127.0.0.1"], "port": 0}"#) throws {
+    init(remoteConfig: String = #"{"enabled": true, "bind": ["127.0.0.1"]}"#) throws {
         temp = try TempDir()
         paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
@@ -20,7 +20,9 @@ private struct Home {
     }
 
     func daemon() async throws -> Daemon {
-        try await Daemon(paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry())
+        try await Daemon(
+            paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry(), remoteAnyPort: true
+        )
     }
 
     func local() async throws -> DaemonClient {
@@ -176,7 +178,7 @@ private func hello(_ peer: Peer, invitation: InvitationProof?) async throws -> R
     }
 
     @Test func invitationOnlyRefusesUninvitedDevicesButPairsInvitedOnes() async throws {
-        let home = try Home(remoteConfig: #"{"enabled": true, "bind": ["127.0.0.1"], "port": 0, "invitationOnly": true}"#)
+        let home = try Home(remoteConfig: #"{"enabled": true, "bind": ["127.0.0.1"], "invitationOnly": true}"#)
         defer { home.temp.remove() }
         let daemon = try await home.daemon()
         try await daemon.start()

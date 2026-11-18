@@ -200,7 +200,7 @@ public struct ConfigLoader: Sendable {
 
     /// Reads one file; a repo file (`repositoryRoot` set) loses its global-only keys. Its icon is validated either way.
     private func readLayer(_ url: URL, repositoryRoot: URL?, gate: LayerGate, issues: inout [ConfigIssue]) -> Layer {
-        var config = read(url, issues: &issues)
+        var config = read(url, isGlobal: repositoryRoot == nil, issues: &issues)
         if repositoryRoot != nil {
             config = config?.removingGlobalOnlyKeys(file: url.path, issues: &issues)
         }
@@ -211,6 +211,8 @@ public struct ConfigLoader: Sendable {
 
     /// Remote access is on but nothing would listen (also `RemoteStatus.failure`).
     static let remoteWithoutBind = "remote is enabled but no bind address is configured"
+    /// The global config names a port `remote.configure` would refuse (#780); the default port is used.
+    static let remotePortOutOfRange = #""remote.port" isn't a port (1-65535); ignored"#
 
     /// SHA-256 over the items' file, key and value, in a fixed order and unambiguous framing.
     static func hash(of items: [TrustItem]) -> String {
@@ -226,7 +228,7 @@ public struct ConfigLoader: Sendable {
 
     /// A missing file is no layer and no issue; one that exists but can't be read (permissions, a directory, any other
     /// error) is skipped with an issue.
-    private func read(_ url: URL, issues: inout [ConfigIssue]) -> PercolatorConfig? {
+    private func read(_ url: URL, isGlobal: Bool, issues: inout [ConfigIssue]) -> PercolatorConfig? {
         let data: Data
         do {
             data = try Data(contentsOf: url)
@@ -257,6 +259,10 @@ public struct ConfigLoader: Sendable {
                 }
                 if undecodedIcon {
                     issues.append(ConfigIssue(file: url.path, message: #""appearance.icon" isn't a symbol or image icon; ignored"#))
+                }
+                // `RemoteConfig` reads a port outside 1-65535 as none (#780); say so, where `remote` applies at all.
+                if isGlobal, config.remote?.port == nil, (object["remote"] as? [String: Any])?["port"] is NSNumber {
+                    issues.append(ConfigIssue(file: url.path, message: Self.remotePortOutOfRange))
                 }
             }
             return config

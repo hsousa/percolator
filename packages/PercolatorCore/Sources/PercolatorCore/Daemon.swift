@@ -178,6 +178,8 @@ public final class Daemon: Sendable {
     ///     for (the executable passes `AutoNameSwitch.isEnabled()`); without it a session keeps its placeholder name.
     ///   - gitStatus: Whether `start` runs `GitStatusService` (live `Session.git`, one FSEvents watcher per session). Off
     ///     unless asked for (the executable passes `GitStatusSwitch.isEnabled()`), so test daemons that don't care watch nothing.
+    ///   - remoteAnyPort: The remote listener binds port 0 whatever `remote.port` is (#780; the executable passes
+    ///     `RemoteAnyPortSwitch.isEnabled()`, DEBUG only; test daemons pass true so no port is picked for them).
     ///   - protocolVersion: The protocol this daemon speaks: hellos at any other version are refused, and Welcome states
     ///     it. Only the DEBUG executable passes another (`ProtocolVersionOverride`, for UI tests of a mismatch).
     ///   - testProviders: Ids registered as Claude-backed `TestAliasProvider`s after Claude (`TestProviderSwitch.ids()`,
@@ -187,12 +189,13 @@ public final class Daemon: Sendable {
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
-        gitStatus: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil, simulators: SimulatorOverrides = .none
+        gitStatus: Bool = false, remoteAnyPort: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil,
+        simulators: SimulatorOverrides = .none
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
-            testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus,
+            testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus, remoteAnyPort: remoteAnyPort,
             fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory,
             deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot)
         )
@@ -213,7 +216,8 @@ public final class Daemon: Sendable {
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
-        systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
+        systemAccountStatus: Bool = false, gitStatus: Bool = false, remoteAnyPort: Bool = false,
+        linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
         fullDiskAccess: FullDiskAccessProbe? = nil, hostSettingsProbes: HostSettingsService.Probes = .system, xcslotBinary: URL? = XcslotHelper.url,
         simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil,
         simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
@@ -362,7 +366,7 @@ public final class Daemon: Sendable {
         )
         self.attachmentStore = attachmentService.store
         self.server = server
-        remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote)
+        remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote, anyPort: remoteAnyPort)
     }
 
     // swiftlint:disable function_parameter_count - composition root: the init's own parts, split out to keep it short
@@ -566,10 +570,10 @@ public final class Daemon: Sendable {
 
     /// The remote listener, bound to nothing until configured: without a host key no remote connection could be served
     /// (status says why), and `remote.configure` rebinds it live.
-    private static func makeListener(config: ResolvedRemote, server: DaemonServer, remote: RemoteService) -> RemoteListener {
+    private static func makeListener(config: ResolvedRemote, server: DaemonServer, remote: RemoteService, anyPort: Bool) -> RemoteListener {
         var listening = config
         if remote.hostKey == nil { listening.enabled = false }
-        let listener = RemoteListener(config: listening, server: server, service: remote)
+        let listener = RemoteListener(config: listening, server: server, service: remote, bindsAnyPort: anyPort)
         remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
         return listener
     }

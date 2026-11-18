@@ -34,9 +34,10 @@ enum HarnessError: Error, CustomStringConvertible {
 /// test can never touch `~/.percolator-dev`.
 ///
 /// With `remote: .on`, the daemon's remote listener is on (loopback only, `<home>/config.json`), so the app can add it
-/// as a remote host (`remoteURL`) or a harness device (`requestPairing`) can pair with it. The config names port 0: the
-/// daemon binds a port itself and `remoteStatus()` reads it back (`remotePort`); the harness never picks a "free"
-/// port for the daemon to bind later (#777).
+/// as a remote host (`remoteURL`) or a harness device (`requestPairing`) can pair with it. The config names no port and
+/// the daemon runs with `PERCOLATOR_REMOTE_ANY_PORT=1` (DEBUG, #780): it binds a port itself whatever is configured and
+/// `remoteStatus()` reads it back (`remotePort`); the harness never picks a "free" port for the daemon to bind later
+/// (#777). `remote.status.port` is the configured (default) port, never the bound one.
 ///
 /// `@unchecked Sendable`: a test drives it from one task at a time; teardown blocks capture it.
 final class TestDaemon: @unchecked Sendable {
@@ -58,7 +59,7 @@ final class TestDaemon: @unchecked Sendable {
         /// On, bound to `127.0.0.1` on a port the daemon picks.
         case on
         /// Off, with no bind: Settings > Remote access can turn it on for This Mac only, again on a port the daemon picks
-        /// (read it from `remoteStatus().listening`).
+        /// (read it from `remoteStatus().listening`, never `.port`).
         case off
     }
 
@@ -158,8 +159,8 @@ final class TestDaemon: @unchecked Sendable {
         let claude = #""claude":{"binaryPath":"\#(stub.path)"}"#
         let remote = switch access {
         case .none: ""
-        case .on: #","remote":{"enabled":true,"bind":["127.0.0.1"],"port":0}"#
-        case .off: #","remote":{"enabled":false,"port":0}"#
+        case .on: #","remote":{"enabled":true,"bind":["127.0.0.1"]}"#
+        case .off: #","remote":{"enabled":false}"#
         }
         try "{\(claude)\(Self.hostToolsOff)\(remote)}".write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
         if let hostID {
@@ -253,7 +254,7 @@ final class TestDaemon: @unchecked Sendable {
     /// Starts the daemon (again, after `kill`) and waits until it accepts a connection.
     func start() async throws {
         if let process, process.isRunning { throw HarnessError.alreadyStarted }
-        try pinRemotePort()
+        let pinned = try pinRemotePort()
         try? logHandle?.close()
         let process = Process()
         process.executableURL = binary
@@ -278,6 +279,9 @@ final class TestDaemon: @unchecked Sendable {
             "XCSLOT_HOME": slotHome.path,
             "PERCOLATOR_SLOTS_PID_LIVENESS": "1",
         ]
+        // The listener binds port 0 whatever port is configured (#780), except on a restart that must come back on the
+        // port it bound before (`pinRemotePort`).
+        if !pinned { process.environment?["PERCOLATOR_REMOTE_ANY_PORT"] = "1" }
         if !extraProviders.isEmpty { process.environment?["PERCOLATOR_TEST_PROVIDERS"] = extraProviders.joined(separator: ",") }
         if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
         if personGate { process.environment?["PERCOLATOR_PERSON_GATE"] = "1" }
@@ -429,15 +433,17 @@ final class TestDaemon: @unchecked Sendable {
     /// Before a restart: writes the port the listener bound last time into `config.json` (`remote.port`), so the daemon
     /// comes back where the app (or a device) already knows it, as a real daemon restarts on its configured port. The
     /// one place a port is bound again after its holder released it (`scripts/AGENTS.md` Ports): the daemon retries
-    /// the bind with backoff. Nothing to do on a first start, or when a suite replaced the config without `remote`.
-    private func pinRemotePort() throws {
-        guard let remotePort else { return }
+    /// the bind with backoff. Nothing to do (false) on a first start, or when a suite replaced the config without
+    /// `remote`; true = the daemon must bind the configured port, so `start` leaves `PERCOLATOR_REMOTE_ANY_PORT` unset.
+    private func pinRemotePort() throws -> Bool {
+        guard let remotePort else { return false }
         let file = home.appending(path: "config.json")
         guard var config = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
-              var remote = config["remote"] as? [String: Any] else { return }
+              var remote = config["remote"] as? [String: Any] else { return false }
         remote["port"] = Int(remotePort)
         config["remote"] = remote
         try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]).write(to: file, options: .atomic)
+        return true
     }
 
     /// Approves the next device that asks to pair (as the person on this Mac would), returning its request.

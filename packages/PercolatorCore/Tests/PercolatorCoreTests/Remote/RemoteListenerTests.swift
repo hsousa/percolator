@@ -26,12 +26,67 @@ import Testing
 
     private func listener(
         _ f: RemoteFixture, bind: [String] = ["127.0.0.1"], port: UInt16 = 0, made: MadeListeners = MadeListeners(),
-        backoff: [Duration] = [.milliseconds(20)]
+        backoff: [Duration] = [.milliseconds(20)], bindsAnyPort: Bool = false
     ) -> RemoteListener {
         RemoteListener(
             config: ResolvedRemote(enabled: true, bind: bind, port: port), server: f.server, service: f.remote,
-            makeListener: { made.make($0, $1) }, retryBackoff: backoff
+            makeListener: { made.make($0, $1) }, retryBackoff: backoff, bindsAnyPort: bindsAnyPort
         )
+    }
+
+    /// #780: Release ignores the variable; a DEBUG daemon binds any port only for exactly `1`.
+    @Test func theAnyPortSwitchIsDebugOnlyAndOffUnlessAsked() {
+        let name = "PERCOLATOR_REMOTE_ANY_PORT"
+        #expect(RemoteAnyPortSwitch.isEnabled(environment: [name: "1"], debug: true))
+        #expect(!RemoteAnyPortSwitch.isEnabled(environment: [name: "1"], debug: false))
+        #expect(!RemoteAnyPortSwitch.isEnabled(environment: [:], debug: true))
+        #expect(!RemoteAnyPortSwitch.isEnabled(environment: [name: "0"], debug: true))
+        #expect(!RemoteAnyPortSwitch.isEnabled(environment: [name: "true"], debug: true))
+    }
+
+    /// #780: with `bindsAnyPort` every bind asks for port 0, also after a port change; the configured port stays what
+    /// `remote.status` reports.
+    @Test func bindsAnyPortAsksForPortZeroAndKeepsTheConfiguredPortInStatus() async throws {
+        let f = try await RemoteFixture(listening: nil, port: 4242)
+        let made = MadeListeners.onLoopback()
+        let listener = listener(f, port: 4242, made: made, bindsAnyPort: true)
+        await listener.start()
+        let port = try #require(await listener.boundPorts.first)
+        #expect(port != 0 && port != 4242)
+        #expect(made.all.map(\.configuredPort) == [0])
+        let status = await listener.status
+        #expect(status.port == 4242)
+        #expect(status.listening == ["127.0.0.1:\(port)"])
+
+        await listener.reconfigure(config(["127.0.0.1"], port: 4243))
+        #expect(made.all.map(\.configuredPort) == [0, 0])
+        let rebound = try #require(await listener.boundPorts.first)
+        #expect(await listener.status.listening == ["127.0.0.1:\(rebound)"])
+        await listener.stop()
+        await f.finish()
+    }
+
+    /// A failed bind names the port that was asked for (0), not a configured one nothing tried.
+    @Test func aFailedAnyPortBindNamesPortZero() async throws {
+        let f = try await RemoteFixture(listening: nil, port: 4242)
+        let made = MadeListeners { _, _ in .unbindable }
+        let listener = listener(f, port: 4242, made: made, backoff: [.seconds(30)], bindsAnyPort: true)
+        await listener.start()
+        let failure = try #require(await listener.status.failure)
+        #expect(failure.contains("cannot listen on 127.0.0.1:0:"))
+        #expect(!failure.contains("4242"))
+        await listener.stop()
+        await f.finish()
+    }
+
+    @Test func withoutBindsAnyPortTheConfiguredPortIsAskedFor() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners.onLoopback()
+        let listener = listener(f, port: 4242, made: made)
+        await listener.start()
+        #expect(made.all.map(\.configuredPort) == [4242])
+        await listener.stop()
+        await f.finish()
     }
 
     @Test func bindsPortZeroAndReportsTheBoundAddress() async throws {

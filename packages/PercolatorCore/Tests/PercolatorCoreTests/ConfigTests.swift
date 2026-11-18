@@ -660,4 +660,47 @@ import Testing
         try f.write(#"{"remote": {"enabled": false}}"#, to: f.global)
         #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).issues.isEmpty)
     }
+
+    /// A repo file's `remote` is dropped whole: its port gets no issue of its own.
+    @Test func aRemotePortOutOfRangeInARepoLayerIsOnlyReportedAsGlobalOnly() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"remote": {"port": 0}}"#, to: f.repoFile)
+        let (_, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.map(\.message) == [#""remote" is only allowed in the global config; ignored"#])
+    }
+
+    /// #780: as `remote.configure`, a port outside 1-65535 is refused: the default port, an issue, the rest kept.
+    @Test(arguments: ["0", "65536", "-1", "70000", "7777.5", "1e30", "99999999999999999999"])
+    func aRemotePortOutOfRangeIsReportedAndFallsBackToTheDefault(port: String) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"agent": {"model": "g"}, "remote": {"enabled": true, "bind": ["127.0.0.1"], "port": \#(port), "invitationOnly": true}}"#, to: f.global)
+        let result = ConfigLoader(paths: f.paths).loadWithTrust(repositoryRoot: nil, approvedHash: nil)
+        #expect(result.config.remote == ResolvedRemote(enabled: true, bind: ["127.0.0.1"], port: ResolvedRemote.defaultPort, invitationOnly: true))
+        #expect(result.config.agentModel == "g")
+        let issue = ConfigIssue(file: f.paths.configFile.path, message: #""remote.port" isn't a port (1-65535); ignored"#)
+        #expect(result.issues == [issue])
+        #expect(result.layers.globalIssues == [issue])
+    }
+
+    @Test(arguments: [1, 65535] as [UInt16]) func aRemotePortAtTheEdgeOfTheRangeIsKept(port: UInt16) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"], "port": \#(port)}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(config.remote.port == port)
+        #expect(issues.isEmpty)
+    }
+
+    /// A port that isn't a number is still a broken layer, as any other mistyped value.
+    @Test func aRemotePortThatIsNotANumberFailsTheLayer() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"agent": {"model": "g"}, "remote": {"port": "7777"}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(config.agentModel == nil)
+        #expect(issues.count == 1)
+        #expect(issues.first?.message.hasPrefix("Invalid config:") == true)
+    }
 }

@@ -44,6 +44,9 @@ actor RemoteListener {
     private let service: RemoteService
     private let makeListener: MakeListener
     private let retryBackoff: [Duration]
+    /// Every bind asks for port 0 instead of `config.port` (#780: tests and `RemoteAnyPortSwitch` only, so a spawned
+    /// daemon never gets a port picked for it). The configuration, and so `remote.status.port`, is unchanged.
+    private let bindsAnyPort: Bool
     /// The addresses to listen on, deduplicated, in config order; empty when remote access is off.
     private var addresses: [String]
     private var endpoints: [String: Endpoint] = [:]
@@ -60,8 +63,9 @@ actor RemoteListener {
     init(
         config: ResolvedRemote, server: DaemonServer, service: RemoteService,
         makeListener: @escaping MakeListener = { WebSocketListener(host: $0, port: $1) },
-        retryBackoff: [Duration] = [.seconds(1), .seconds(5), .seconds(30)]
+        retryBackoff: [Duration] = [.seconds(1), .seconds(5), .seconds(30)], bindsAnyPort: Bool = false
     ) {
+        self.bindsAnyPort = bindsAnyPort
         self.config = config
         self.server = server
         self.service = service
@@ -216,8 +220,8 @@ actor RemoteListener {
 
     private func bind(_ address: String, generation: Int) async {
         guard !stopped, !Task.isCancelled, isCurrent(address, generation) else { return }
-        let configuredPort = config.port
-        let listener = makeListener(address, configuredPort)
+        let requestedPort = bindsAnyPort ? 0 : config.port
+        let listener = makeListener(address, requestedPort)
         endpoints[address]?.binding = listener
         let port: UInt16
         do {
@@ -228,7 +232,7 @@ actor RemoteListener {
             endpoints[address]?.binding = nil
             await failed(
                 address, generation: generation,
-                "cannot listen on \(Self.display(address, configuredPort)): \(String(describing: error))"
+                "cannot listen on \(Self.display(address, requestedPort)): \(String(describing: error))"
             )
             return
         }

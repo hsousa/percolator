@@ -17,7 +17,7 @@ private struct Home {
         temp = try TempDir()
         paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
-        try Data(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"], "port": 0}}"#.utf8).write(to: paths.configFile)
+        try Data(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"]}}"#.utf8).write(to: paths.configFile)
         if let devicesJSON {
             try FileManager.default.createDirectory(at: paths.devicesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(devicesJSON.utf8).write(to: paths.devicesFile)
@@ -25,7 +25,9 @@ private struct Home {
     }
 
     func daemon() async throws -> Daemon {
-        try await Daemon(paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry())
+        try await Daemon(
+            paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry(), remoteAnyPort: true
+        )
     }
 
     func local() async throws -> DaemonClient {

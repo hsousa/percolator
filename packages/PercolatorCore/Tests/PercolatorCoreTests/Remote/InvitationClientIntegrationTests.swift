@@ -16,11 +16,13 @@ private struct InvitedHome {
         temp = try TempDir()
         paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
-        try Data(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"], "port": 0}}"#.utf8).write(to: paths.configFile)
+        try Data(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"]}}"#.utf8).write(to: paths.configFile)
     }
 
     func daemon() async throws -> Daemon {
-        let daemon = try await Daemon(paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry())
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry(), remoteAnyPort: true
+        )
         try await daemon.start()
         return daemon
     }

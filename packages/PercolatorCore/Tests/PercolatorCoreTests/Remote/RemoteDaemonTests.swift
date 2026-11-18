@@ -17,13 +17,18 @@ private struct DaemonHome {
         if let config { try Data(config.utf8).write(to: paths.configFile) }
     }
 
-    static func remoteConfig(bind: [String] = ["127.0.0.1"], port: UInt16 = 0) -> String {
+    /// No port: the default one, which `daemon()` never binds (`remoteAnyPort`).
+    static func remoteConfig(bind: [String] = ["127.0.0.1"], port: UInt16? = nil) -> String {
         let addresses = bind.map { "\"\($0)\"" }.joined(separator: ", ")
-        return #"{"remote": {"enabled": true, "bind": [\#(addresses)], "port": \#(port)}}"#
+        let entry = port.map { #", "port": \#($0)"# } ?? ""
+        return #"{"remote": {"enabled": true, "bind": [\#(addresses)]\#(entry)}}"#
     }
 
-    func daemon() async throws -> Daemon {
-        try await Daemon(paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry())
+    /// `anyPort` false binds the configured port, as the daemon executable does.
+    func daemon(anyPort: Bool = true) async throws -> Daemon {
+        try await Daemon(
+            paths: paths, version: "test", environment: { [:] }, terminalShell: nil, registry: ProcessGroupRegistry(), remoteAnyPort: anyPort
+        )
     }
 
     func local() async throws -> DaemonClient {
@@ -66,8 +71,8 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
 
     /// A daemon started with remote access off turns it on and off over a local connection, without a restart.
     @Test func configureOverALocalConnectionAppliesLive() async throws {
-        // Port 0: the daemon binds any port (a configured number that really binds, taken: `bindFailureIsReported…`).
-        let home = try DaemonHome(config: #"{"remote": {"enabled": false, "bind": ["127.0.0.1"], "port": 0}}"#)
+        // `daemon()` binds any port (a configured number that really binds, taken: `bindFailureIsReported…`).
+        let home = try DaemonHome(config: #"{"remote": {"enabled": false, "bind": ["127.0.0.1"]}}"#)
         defer { home.temp.remove() }
         let daemon = try await home.daemon()
         try await daemon.start()
@@ -137,13 +142,43 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         await daemon.stop()
     }
 
-    @Test func bindFailureIsReportedAndTheLocalSocketStillServes() async throws {
+    /// #780: a daemon told to bind any port (`RemoteAnyPortSwitch`) never binds the configured one, here a port
+    /// something else holds, and still reports it as the configured port.
+    @Test func anyPortBindsAnotherPortThanTheConfiguredOneAndStatusKeepsIt() async throws {
         let blocker = WebSocketListener(host: "127.0.0.1", port: 0)
         let taken = try await blocker.start()
         defer { blocker.stop() }
         let home = try DaemonHome(config: DaemonHome.remoteConfig(port: taken))
         defer { home.temp.remove() }
         let daemon = try await home.daemon()
+        try await daemon.start()
+        let port = try #require(await daemon.remoteBoundPorts.first)
+        #expect(port != taken && port != 0)
+        let status = await daemon.remoteStatus
+        #expect(status.port == taken)
+        #expect(status.listening == ["127.0.0.1:\(port)"])
+        #expect(status.failure == nil)
+        await daemon.stop()
+    }
+
+    /// #780: port 0 in `config.json` is not "any port": the daemon's configured port is the default one (remote access
+    /// is off here, so nothing binds it).
+    @Test func aConfiguredPortZeroIsTheDefaultPort() async throws {
+        let home = try DaemonHome(config: #"{"remote": {"enabled": false, "bind": ["127.0.0.1"], "port": 0}}"#)
+        defer { home.temp.remove() }
+        let daemon = try await home.daemon(anyPort: false)
+        try await daemon.start()
+        #expect(await daemon.remoteStatus.port == ResolvedRemote.defaultPort)
+        await daemon.stop()
+    }
+
+    @Test func bindFailureIsReportedAndTheLocalSocketStillServes() async throws {
+        let blocker = WebSocketListener(host: "127.0.0.1", port: 0)
+        let taken = try await blocker.start()
+        defer { blocker.stop() }
+        let home = try DaemonHome(config: DaemonHome.remoteConfig(port: taken))
+        defer { home.temp.remove() }
+        let daemon = try await home.daemon(anyPort: false)
         try await daemon.start()
         #expect(await daemon.remoteBoundPorts.isEmpty)
         let client = try await home.local()
@@ -238,7 +273,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         #expect(listener.liveTaskCount == 0)
         #expect(await daemon.remoteBoundPorts.isEmpty)
         let hostKey = try HostKeyStore.loadOrCreate(at: home.paths.hostKeyFile).publicKey.rawRepresentation.base64URL
-        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 0, hostKey: hostKey))
+        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: ResolvedRemote.defaultPort, hostKey: hostKey))
         #expect(await remote.closes())
         let probe = WebSocketListener(host: "127.0.0.1", port: port)
         defer { probe.stop() }

@@ -71,13 +71,13 @@ actor FixtureDaemon {
     }
 
     /// The global config: the stub `claude`, no real `codex`/`gh`/network (as the Mac harness's `hostToolsOff`), remote
-    /// access on loopback only, on a port the daemon picks (0).
+    /// access on loopback only. No port: the daemon binds one it picks (`PERCOLATOR_REMOTE_ANY_PORT`, `environment`).
     static func configJSON(claude: String) -> String {
         """
         {"claude":{"binaryPath":"\(claude)"},\
         "codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"},\
         "linkPreviews":{"generic":false,"ghBinaryPath":"/nonexistent/percolator-ui-test-gh"},\
-        "remote":{"enabled":true,"bind":["127.0.0.1"],"port":0}}
+        "remote":{"enabled":true,"bind":["127.0.0.1"]}}
         """
     }
 
@@ -96,14 +96,16 @@ actor FixtureDaemon {
             "PERCOLATOR_FULL_DISK_ACCESS_PROBE": home.appending(path: "fda-probe").path,
             "XCSLOT_HOME": home.appending(path: "xcslot", directoryHint: .isDirectory).path,
             "PERCOLATOR_SLOTS_PID_LIVENESS": "1",
+            // The remote listener binds port 0 whatever port is configured (#780).
+            "PERCOLATOR_REMOTE_ANY_PORT": "1",
         ]
     }
 
     // MARK: Lifecycle
 
     /// Runs the daemon and waits until it accepts a connection and its remote listener is bound; returns the bound port,
-    /// read from `remote.status`. The config names port 0: the daemon binds a port itself, so the harness never picks a
-    /// "free" one for it to bind later (#777).
+    /// read from `remote.status` `listening`. `PERCOLATOR_REMOTE_ANY_PORT` (#780): the daemon binds a port itself, so the
+    /// harness never picks a "free" one for it to bind later (#777).
     @discardableResult
     func start(timeout: Duration) async throws -> UInt16 {
         let process = Process()

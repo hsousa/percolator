@@ -8,13 +8,17 @@ enum SchedulingPriority {
 
     /// `pid`'s first thread's base priority; nil when it can't be read (gone, not ours).
     static func of(_ pid: pid_t) -> Int32? {
-        var threads = [UInt64](repeating: 0, count: 64)
-        let bytes = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, &threads, Int32(threads.count * MemoryLayout<UInt64>.size))
-        guard bytes >= Int32(MemoryLayout<UInt64>.size) else { return nil }
-        var info = proc_threadinfo()
-        let size = Int32(MemoryLayout<proc_threadinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTHREADINFO, threads[0], &info, size) == size else { return nil }
-        return info.pth_priority
+        // A just-spawned child replaces its thread at exec: an id listed before that is gone (ESRCH) by the second
+        // call, about once in a thousand spawns (#779). The list is read again then; a process that is gone has none.
+        for _ in 0..<100 {
+            var threads = [UInt64](repeating: 0, count: 64)
+            let bytes = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, &threads, Int32(threads.count * MemoryLayout<UInt64>.size))
+            guard bytes >= Int32(MemoryLayout<UInt64>.size) else { return nil }
+            var info = proc_threadinfo()
+            let size = Int32(MemoryLayout<proc_threadinfo>.size)
+            if proc_pidinfo(pid, PROC_PIDTHREADINFO, threads[0], &info, size) == size { return info.pth_priority }
+        }
+        return nil
     }
 
     /// What a child spawned at `.default` reads: what a plain `posix_spawn` child of the test process reads, default (31)

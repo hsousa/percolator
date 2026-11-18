@@ -371,7 +371,8 @@ import Testing
         served.holdSends()
         _ = try await remote.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios)))
         await sends.waitForSleepers()
-        #expect(served.heldSendCount == 1)
+        // The timeout's sleeper can register before the transport holds the send.
+        #expect(await pollUntil { served.heldSendCount == 1 })
         sends.advance(by: f.remote.gateSendTimeout)
         #expect(await remote.closes())
         #expect(try await local.event() == .pairingResult(PairingResult(id: info.id, outcome: .expired)))
@@ -393,7 +394,7 @@ import Testing
         served.holdSends()
         _ = try await local.request(.pairingDeny(id: info.id))
         await sends.waitForSleepers()
-        #expect(served.heldSendCount == 1)
+        #expect(await pollUntil { served.heldSendCount == 1 })
         sends.advance(by: f.remote.gateSendTimeout)
         #expect(await remote.closes())
         #expect(await pollUntil { await f.limiter.preAuthCount == 0 })

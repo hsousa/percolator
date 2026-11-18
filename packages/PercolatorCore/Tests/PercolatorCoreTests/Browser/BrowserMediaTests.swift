@@ -291,7 +291,8 @@ final class MediaInbox: Sendable {
             fake.emit("m1", keyframe: true, bytes: 1000)
             for _ in 0..<50 { fake.emit("m1", bytes: 30_000) }
             #expect(await rig.records(51))
-            #expect(rig.inbox.parkedCount == 1, "exactly one send in flight")
+            // The records are in; the send task parks on its own schedule.
+            #expect(await pollUntil { rig.inbox.parkedCount == 1 }, "exactly one send in flight")
             let budget = 4_000_000 / 8 / 10
             #expect(await rig.media.outboxBytes(connection: rig.connection, tab: Self.tab("t1")) <= budget + 30_000)
             let sent = await rig.sent()
@@ -806,7 +807,7 @@ final class MediaInbox: Sendable {
             fake.emit("m1", ltr: 5)
             fake.emit("m1")
             #expect(await rig.records(5))
-            #expect(rig.inbox.parkedCount == 1, "the first keyframe in flight, the rest queued")
+            #expect(await pollUntil { rig.inbox.parkedCount == 1 }, "the first keyframe in flight, the rest queued")
             rig.inbox.open()
             #expect(await pollUntil { await rig.media.outboxBytes(connection: rig.connection, tab: Self.tab("t1")) == 0 })
             #expect(rig.inbox.frames.map(\.seq) == [0, 1], "the deltas after the bad keyframe never go out")

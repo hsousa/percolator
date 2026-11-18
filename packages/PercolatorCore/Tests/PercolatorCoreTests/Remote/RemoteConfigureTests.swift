@@ -102,10 +102,12 @@ private struct NoKey: Error {}
             Issue.record("expected a pending pairing"); await f.finish(); return
         }
         #expect(await f.remote.status().pendingPairing?.id == info.id)
-        // Adopted, but the client never sends the first handshake message.
+        // The pending peer holds its pre-auth ticket through pairing.
+        #expect(await f.limiter.preAuthCount == 1)
+        // Adopted, but the client never sends the first handshake message: a second ticket once it is admitted.
         let (handshaking, served) = LoopbackTransport.pair()
         f.server.adopt(served, kind: .remote(source: "10.0.0.3"))
-        #expect(await pollUntil { await f.limiter.preAuthCount == 1 })
+        #expect(await pollUntil { await f.limiter.preAuthCount == 2 })
 
         let off = try #require(status(await f.configure(RemoteConfigureParams(enabled: false))))
         #expect(!off.enabled)

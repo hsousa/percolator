@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # The perf numbers of #626 in one command: sidebar row-switch latency (RowSwitchPerfUITests, `session.switch` signpost;
 # one-turn and LargeTranscript conversations, #743) and transcript scroll hitches (TranscriptScrollPerfUITests,
-# XCTHitchMetric), on this Mac's screen, in an optimized build. Read docs/internals/perf.md first.
+# XCTHitchMetric: over table-heavy answers, and into a Load earlier page as it lands, #768), on this Mac's screen, in an
+# optimized build. Read docs/internals/perf.md first.
 #   scripts/perf.sh            idle
 #   scripts/perf.sh --load     under PerfLoad: one busy `yes` per core + a real build running in another session
 #   scripts/perf.sh --trace    only the LargeTranscript row switch, the app recorded by xctrace (Time Profiler + signposts)
-#   --yes                      skip the confirmation (the run takes over the screen ~15 min; Percolator Dev must be quit)
+#   --yes                      skip the confirmation (the run takes over the screen ~20 min; Percolator Dev must be quit)
 # Prints the summary (scripts/perf-summary.sh) and keeps it with the result bundle in .build/perf/<stamp>-<idle|load>
 # (--trace: also <stamp>-<idle|load>.trace, xctrace's own output in .trace.log).
 # The build is the Debug configuration (its test knobs, identity and home) compiled like Release (-O, whole module; the
@@ -24,7 +25,7 @@ app_name=${PERCOLATOR_PERF_APP:-Percolator Dev}
 # Seconds xctrace gets to save the trace after the run before it is interrupted.
 trace_grace=${PERCOLATOR_PERF_TRACE_GRACE:-300}
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 
 load=0
 confirmed=0
@@ -44,7 +45,7 @@ if [[ $confirmed -eq 0 ]]; then
     echo "perf.sh: the run takes over this Mac's screen; start it from a terminal, or pass --yes" >&2
     exit 2
   fi
-  read -r -p "perf.sh takes over this Mac's screen for ~15 min (quit Percolator Dev first). Start? [y/N] " answer
+  read -r -p "perf.sh takes over this Mac's screen for ~20 min (quit Percolator Dev first). Start? [y/N] " answer
   [[ "$answer" == [yY]* ]] || exit 1
 fi
 
@@ -61,6 +62,7 @@ tests=(
   -only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testRowSwitchLatencyMeasurement
   -only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testLargeTranscriptRowSwitchLatencyMeasurement
   -only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests/testScrollingOverTableHeavyAnswersHitchMeasurement
+  -only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests/testScrollingIntoAnEarlierPageHitchMeasurement
 )
 [[ $trace -eq 1 ]] && tests=(-only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testLargeTranscriptRowSwitchLatencyMeasurement)
 

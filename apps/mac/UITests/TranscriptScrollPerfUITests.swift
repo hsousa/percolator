@@ -1,8 +1,9 @@
 import XCTest
 
 /// A long, table-heavy conversation (`LargeTranscript`, ~5.8 MB) loaded the way a daemon restart loads it, from Claude's
-/// transcript, then scrolled with real scroll-wheel events (#106). The functional test always runs; the hitch
-/// measurement runs only with `PERCOLATOR_PERF=1` in the test runner's environment (`scripts/perf.sh`).
+/// transcript, then scrolled with real scroll-wheel events (#106). The functional tests always run; the hitch
+/// measurements (over the table-heavy answers; into an earlier page as it lands, #768) run only with `PERCOLATOR_PERF=1`
+/// in the test runner's environment (`scripts/perf.sh`).
 final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     /// Points per scroll-wheel call when travelling the whole transcript.
     private static let travelStep: CGFloat = 8000
@@ -63,6 +64,50 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         measure(metrics: [XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
             for _ in 0 ..< Self.measureSteps { transcript.scroll(byDeltaX: 0, deltaY: up * Self.measureStep) }
             for _ in 0 ..< Self.measureSteps { transcript.scroll(byDeltaX: 0, deltaY: -up * Self.measureStep) }
+        }
+    }
+
+    /// The sequence `testScrollingIntoAnEarlierPageHitchMeasurement` measures, once per daemon restart: Load earlier is
+    /// offered again after each restart (the app starts again from the newest window), and its page lands.
+    func testAnEarlierPageLandsWhileScrollingAfterEachRestart() async throws {
+        let last = try await loadLargeConversation()
+        let up = upwardSign(from: last)
+        for round in 1 ... 2 {
+            if round > 1 { restartDaemon(showing: last, up: up) }
+            XCTAssertTrue(scrollUpToLoadEarlier(up: up, timeout: 120), "round \(round): load-earlier never came into view; static texts: \(staticTexts())")
+            scrollIntoTheEarlierPage(up: up)
+            expectTheEarlierPageLanded("round \(round)")
+        }
+    }
+
+    /// Hitches while an earlier page lands under the wheel (#768): Load earlier clicked at the top of the newest window,
+    /// then scrolled up into the page and back down without waiting for it, so its rows are inserted and laid out (their
+    /// layouts are cold) while the transcript scrolls. What has landed by which scroll is the app's and the daemon's
+    /// timing. Each iteration first restarts the daemon, unmeasured: the app then holds the newest window only and
+    /// dropped the page's rows and layouts. Under `PerfLoad` when `PERCOLATOR_PERF_LOAD=1`. Opt-in, no baseline
+    /// (`scripts/perf.sh`).
+    func testScrollingIntoAnEarlierPageHitchMeasurement() async throws {
+        try XCTSkipUnless(isMeasuring, "set TEST_RUNNER_PERCOLATOR_PERF=1 (scripts/perf.sh) to measure scroll hitches")
+        let last = try await loadLargeConversation(loadSession: PerfLoad.isRequested)
+        if PerfLoad.isRequested, let session = seed?.sessions.last {
+            let load = PerfLoad()
+            addTeardownBlock { load.stop() }
+            try await load.start(daemon: daemon, in: session)
+        }
+        let up = upwardSign(from: last)
+
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        var iteration = 0
+        measure(metrics: [XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            iteration += 1
+            restartDaemon(showing: last, up: up)
+            XCTAssertTrue(scrollUpToLoadEarlier(up: up, timeout: 120), "iteration \(iteration): load-earlier never came into view")
+            startMeasuring()
+            scrollIntoTheEarlierPage(up: up)
+            stopMeasuring()
+            expectTheEarlierPageLanded("iteration \(iteration)")
         }
     }
 
@@ -131,10 +176,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         )
 
         // The live turn only wrote the transcript; a restarted daemon rebuilds the conversation from it.
-        daemon.kill()
-        XCTAssertTrue(element("connection-banner").waitForExistence(timeout: 20))
-        try await daemon.start()
-        XCTAssertTrue(element("connection-banner").waitForNonExistence(timeout: 40))
+        restartDaemon()
 
         let last = text(containing: LargeTranscript.lastMarker)
         XCTAssertTrue(
@@ -148,7 +190,66 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         return last
     }
 
+    /// Kills the daemon and starts it again, waiting until the app is connected to the new one. Synchronous (a `measure`
+    /// block can't await): the start runs detached while this waits on the main run loop.
+    private func restartDaemon() {
+        let daemon: TestDaemon = daemon
+        daemon.kill()
+        XCTAssertTrue(element("connection-banner").waitForExistence(timeout: 20), "the app never noticed the daemon was gone")
+        let started = XCTestExpectation(description: "the daemon started again")
+        Task.detached {
+            // A failed start fulfills nothing: the wait below reports it with the daemon's log.
+            guard (try? await daemon.start()) != nil else { return }
+            started.fulfill()
+        }
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [started], timeout: 30), .completed, "the daemon did not start again; log tail:\n\(daemon.logText().suffix(4000))"
+        )
+        XCTAssertTrue(element("connection-banner").waitForNonExistence(timeout: 40), "the app never connected to the restarted daemon")
+    }
+
+    /// The same, then back at the bottom of the conversation the restarted daemon rebuilt: the newest window, with
+    /// `last` in view.
+    private func restartDaemon(showing last: XCUIElement, up: CGFloat) {
+        restartDaemon()
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "the conversation did not load again after the restart; static texts: \(staticTexts())")
+        _ = scrollToBottom(until: last, up: up, timeout: 30)
+        XCTAssertTrue(isVisible(last), "the last answer is not in view after the restart")
+    }
+
     // MARK: Scrolling
+
+    /// The transcript's Load earlier button (its first row while the daemon holds older items).
+    private var loadEarlier: XCUIElement { transcript.descendants(matching: .any).matching(identifier: "load-earlier").firstMatch }
+
+    /// Scrolls toward the top until `load-earlier` is in view and enabled, or `timeout`; never clicks it.
+    private func scrollUpToLoadEarlier(up: CGFloat, timeout: TimeInterval) -> Bool {
+        let loadEarlier = loadEarlier
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if isVisible(loadEarlier), loadEarlier.isEnabled { return true }
+            transcript.scroll(byDeltaX: 0, deltaY: up * Self.travelStep)
+        }
+        return false
+    }
+
+    /// Clicks `load-earlier` (in view) and, without waiting for its page, turns the wheel up into it and back down. No
+    /// lookups in between: each costs the app seconds of accessibility work, which is not scrolling.
+    private func scrollIntoTheEarlierPage(up: CGFloat) {
+        let transcript = transcript
+        loadEarlier.click()
+        for _ in 0 ..< Self.measureSteps { transcript.scroll(byDeltaX: 0, deltaY: up * Self.measureStep) }
+        for _ in 0 ..< Self.measureSteps { transcript.scroll(byDeltaX: 0, deltaY: -up * Self.measureStep) }
+    }
+
+    /// The page asked for by `scrollIntoTheEarlierPage` landed: the button is no longer busy (back for a further page, or
+    /// gone), and it left the viewport, above the rows the page put before the ones in view.
+    private func expectTheEarlierPageLanded(_ what: String) {
+        let loadEarlier = loadEarlier
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false OR enabled == true"), object: loadEarlier)
+        XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 20), .completed, "\(what): the earlier page never finished loading")
+        XCTAssertFalse(isVisible(loadEarlier), "\(what): load-earlier is still in view, so no rows landed above the viewport; static texts: \(staticTexts())")
+    }
 
     /// The sign of `deltaY` that scrolls toward the top, found by trying from the bottom: a scroll toward the top moves the
     /// last answer down (or out of view), one toward the bottom moves nothing.
@@ -164,7 +265,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     private func scrollToTop(
         until target: XCUIElement, up: CGFloat, timeout: TimeInterval, checkEvery: Int = 4
     ) async throws -> (steps: Int, pages: Int, sawLoadEarlier: Bool) {
-        let loadEarlier = transcript.descendants(matching: .any).matching(identifier: "load-earlier").firstMatch
+        let loadEarlier = loadEarlier
         let deadline = Date().addingTimeInterval(timeout)
         var steps = 0, pages = 0, sawLoadEarlier = false
         while Date() < deadline {

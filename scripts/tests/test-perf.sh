@@ -33,6 +33,13 @@ cat > "$work/metrics.json" << 'JSON'
      "metrics": [
        {"displayName": "Hitch Time Ratio", "unitOfMeasurement": "ms per s", "identifier": "c",
         "measurements": [12.5, 3.25, 7.125, 150.4]}
+     ]}]},
+  {"testIdentifier": "PercolatorMacUITests/TranscriptScrollPerfUITests/testScrollingIntoAnEarlierPageHitchMeasurement()",
+   "testRuns": [{"testPlanConfiguration": {"configurationId": "1", "configurationName": "Test Scheme Action"},
+     "device": {"deviceId": "x", "deviceName": "My Mac"},
+     "metrics": [
+       {"displayName": "Hitch Time Ratio", "unitOfMeasurement": "ms per s", "identifier": "c",
+        "measurements": [40, 0, 21.5, 8, 16.25]}
      ]}]}
 ]
 JSON
@@ -43,6 +50,8 @@ grep -qx 'RowSwitchPerfUITests/testRowSwitchLatencyMeasurement  Duration (sessio
 check "summary: median, range and count of an odd series" $?
 grep -qx 'TranscriptScrollPerfUITests/testScrollingOverTableHeavyAnswersHitchMeasurement  Hitch Time Ratio: median 12.5 ms per s (min 3.25, max 150, n 4)' "$work/out"
 check "summary: upper median of an even series; values past 100 rounded" $?
+grep -qx 'TranscriptScrollPerfUITests/testScrollingIntoAnEarlierPageHitchMeasurement  Hitch Time Ratio: median 16.25 ms per s (min 0, max 40, n 5)' "$work/out"
+check "summary: a second test with the same metric gets its own line" $?
 ! grep -q 'Clock Monotonic' "$work/out"
 check "summary: a metric without measurements is left out" $?
 
@@ -116,6 +125,9 @@ grep -q -- '-only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testLargeTra
 check "perf: the large transcript row switch measurement" $?
 grep -q -- '-only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests/testScrollingOverTableHeavyAnswersHitchMeasurement' "$work/log"
 check "perf: the scroll hitch measurement" $?
+grep -q -- '-only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests/testScrollingIntoAnEarlierPageHitchMeasurement' "$work/log"
+check "perf: the earlier-page scroll hitch measurement" $?
+[[ $(grep -o -- '-only-testing:' "$work/log" | wc -l) -eq 4 ]]; check "perf: four measurements" $?
 grep -q -- 'SWIFT_OPTIMIZATION_LEVEL=-O .*PERCOLATOR_PERF_BUILD=YES' "$work/log"; check "perf: an optimized build" $?
 grep -q -- "-derivedDataPath $work/runs/DerivedData" "$work/log"; check "perf: its own DerivedData" $?
 grep -qx 'env PERCOLATOR_UI=local ALLOW=1 PERF=1 LOAD=' "$work/log"; check "perf: idle = local lane, measuring, no load" $?

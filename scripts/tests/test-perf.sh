@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/perf.sh (#626: confirmation, the UI lane it asks test.sh for, idle vs load) with a stub test.sh,
+# Tests for scripts/perf.sh (#626: confirmation, the UI lane it asks test.sh for, idle vs load, --trace) with a stub test.sh,
 # and scripts/perf-summary.sh over a recorded `xcresulttool get test-results metrics` answer.
 # Run: scripts/tests/test-perf.sh
 set -uo pipefail
@@ -63,14 +63,33 @@ cat > "$work/test.sh" << 'STUB'
   echo "args $*"
   echo "env PERCOLATOR_UI=${PERCOLATOR_UI:-} ALLOW=${PERCOLATOR_ALLOW_LOCAL:-} PERF=${TEST_RUNNER_PERCOLATOR_PERF:-} LOAD=${TEST_RUNNER_PERCOLATOR_PERF_LOAD:-}"
 } >> "$STUB_LOG"
+# The app the test would launch: a process perf.sh --trace finds by name.
+[[ -n "${STUB_APP:-}" ]] && "$STUB_APP" 2
 exit "${STUB_STATUS:-0}"
+STUB
+cat > "$work/xctrace.sh" << 'STUB'
+#!/usr/bin/env bash
+echo "xctrace $*" >> "$STUB_LOG"
+[[ -n "${STUB_NO_TRACE:-}" ]] && exit 0
+while [[ $# -gt 0 ]]; do
+  [[ "$1" == --output ]] && mkdir -p "$2"
+  shift
+done
+# A recording that outlives the app: ends only when interrupted.
+if [[ -n "${STUB_HANG:-}" ]]; then
+  trap 'echo "xctrace interrupted" >> "$STUB_LOG"; exit 0' INT
+  while :; do sleep 0.1; done
+fi
 STUB
 cat > "$work/summary.sh" << 'STUB'
 #!/usr/bin/env bash
 echo "summary $1" >> "$STUB_LOG"
 echo "the summary"
 STUB
-chmod +x "$work/test.sh" "$work/summary.sh"
+chmod +x "$work/test.sh" "$work/summary.sh" "$work/xctrace.sh"
+# A symlink runs under its own name without being a new executable file (Gatekeeper scans those).
+app="perfapp$$"
+ln -s /bin/sleep "$work/$app"
 
 run() { # run [env assignments...] -- [perf.sh args...]; stdin is not a terminal
   local assignments=()
@@ -78,7 +97,8 @@ run() { # run [env assignments...] -- [perf.sh args...]; stdin is not a terminal
   shift
   : > "$work/log"
   env -u TEST_RUNNER_PERCOLATOR_PERF_LOAD STUB_LOG="$work/log" PERCOLATOR_PERF_TEST="$work/test.sh" \
-    PERCOLATOR_PERF_SUMMARY="$work/summary.sh" PERCOLATOR_PERF_RUNS="$work/runs" ${assignments[@]+"${assignments[@]}"} \
+    PERCOLATOR_PERF_SUMMARY="$work/summary.sh" PERCOLATOR_PERF_RUNS="$work/runs" \
+    PERCOLATOR_PERF_XCTRACE="$work/xctrace.sh" PERCOLATOR_PERF_APP="$app" ${assignments[@]+"${assignments[@]}"} \
     "$perf" "$@" > "$work/out" 2>&1 < /dev/null
   status=$?
 }
@@ -102,6 +122,33 @@ grep -qx 'env PERCOLATOR_UI=local ALLOW=1 PERF=1 LOAD=' "$work/log"; check "perf
 grep -q "^summary $work/runs/.*-idle.xcresult$" "$work/log"; check "perf: summarizes the idle run's bundle" $?
 ls "$work/runs"/*-idle.txt > /dev/null 2>&1 && grep -q 'the summary' "$work/runs"/*-idle.txt
 check "perf: keeps the summary beside the bundle" $?
+! grep -q '^xctrace ' "$work/log"; check "perf: no recording without --trace" $?
+
+rm -rf "$work/runs"
+run STUB_APP="$work/$app" -- --yes --trace
+[[ $status -eq 0 ]]; check "trace: runs" $?
+grep -q -- '-only-testing:PercolatorMacUITests/RowSwitchPerfUITests/testLargeTranscriptRowSwitchLatencyMeasurement' "$work/log" \
+  && [[ $(grep -o -- '-only-testing:' "$work/log" | wc -l) -eq 1 ]]
+check "trace: only the large transcript row switch" $?
+grep -qE "^xctrace record --template Time Profiler --instrument os_signpost --attach [0-9]+ --output $work/runs/.*-idle\.trace --no-prompt$" "$work/log"
+check "trace: records the launched app with Time Profiler and signposts, beside the bundle" $?
+grep -q "^== trace: $work/runs/.*-idle\.trace$" "$work/out"; check "trace: names the trace" $?
+grep -q '^summary ' "$work/log"; check "trace: still summarizes" $?
+
+run -- --yes --trace
+[[ $status -eq 1 ]] && grep -q 'never started' "$work/out" && ! grep -q '^xctrace ' "$work/log"
+check "trace: an app that never starts records nothing and fails the run" $?
+
+run STUB_APP="$work/$app" STUB_NO_TRACE=1 -- --yes --trace
+[[ $status -eq 1 ]] && grep -q 'xctrace saved none' "$work/out"
+check "trace: a recording that saves nothing fails the run" $?
+
+run STUB_APP="$work/$app" STUB_HANG=1 PERCOLATOR_PERF_TRACE_GRACE=1 -- --yes --trace
+[[ $status -eq 0 ]] && grep -q '^xctrace interrupted$' "$work/log" && grep -q '^== trace: ' "$work/out"
+check "trace: a recording still running past the grace is interrupted and its trace kept" $?
+
+run STUB_APP="$work/$app" STUB_STATUS=65 -- --yes --trace
+[[ $status -eq 65 ]]; check "trace: a failed run exits with the run's status" $?
 
 run -- --yes --load
 grep -qx 'env PERCOLATOR_UI=local ALLOW=1 PERF=1 LOAD=1' "$work/log"; check "perf: --load turns the load on" $?

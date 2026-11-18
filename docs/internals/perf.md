@@ -2,11 +2,12 @@
 
 ## Command
 
-`scripts/perf.sh [--load] [--yes]` (person only: takes the screen ~15 min, local UI lane; quit Percolator Dev first).
+`scripts/perf.sh [--load] [--trace] [--yes]` (person only: takes the screen ~15 min, `--trace` ~5, local UI lane; quit Percolator Dev first).
 
 - Runs `RowSwitchPerfUITests/testRowSwitchLatencyMeasurement` + `testLargeTranscriptRowSwitchLatencyMeasurement` (#743: two `LargeTranscript` sessions rebuilt by a daemon restart, then each one's own prompt) + `TranscriptScrollPerfUITests/testScrollingOverTableHeavyAnswersHitchMeasurement` with `TEST_RUNNER_PERCOLATOR_PERF=1` (`--load`: `TEST_RUNNER_PERCOLATOR_PERF_LOAD=1`).
 - Build = Debug configuration compiled like Release: `SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule GCC_OPTIMIZATION_LEVEL=s`, and `PERCOLATOR_PERF_BUILD=YES` makes `embed-daemon.sh` build the daemon `-c debug -Xswiftc -O` (optimized, but incremental and testable, not whole-module: daemon timings run somewhat above Release). Why not Release: the harness needs the DEBUG-only daemon knobs (scripted shell, catalog probe off, …), the Debug identity/home and no hardened runtime; a Release app also names `Percolator.app`, which the scheme's `PERCOLATORD_BINARY` doesn't. What #466 found Debug inflating is unoptimized code, which this removes. Own DerivedData `.build/perf/DerivedData` (first run builds everything).
 - Output `.build/perf/<stamp>-<idle|load>.{xcresult,txt}`; `.txt` = `scripts/perf-summary.sh` (one line per test/metric: median, min, max, n). Tests: `scripts/tests/test-perf.sh`.
+- `--trace` (#767): only `testLargeTranscriptRowSwitchLatencyMeasurement`, with `xctrace record --template 'Time Profiler' --instrument os_signpost --attach <pid>` on the app the test launches (found by name `Percolator Dev`, a pid not running at start; hence "quit Percolator Dev first"). The recording ends when the teardown terminates the app; one still running 300 s after the run gets SIGINT. Output adds `<stamp>-<idle|load>.trace` (+ `.trace.log`, xctrace's own output); no trace = exit 1. Read it: `xcrun xctrace export --input <trace> --toc`, then `--xpath '/trace-toc/run/data/table[@schema="os-signpost"]'` (switch windows: `session.switch`, `switch.*`, `transcript.update`) and `[@schema="time-profile"]` (1 ms samples with stacks; bucket the main thread's samples inside each window).
 - Numbers: row switch = `Duration (session.switch)` median/max over 10 switches (one per iteration); scroll = `Hitch Time Ratio` (ms per s) over 5 iterations. Baselines live on epic #625 (idle and load, Mac model, date, commit).
 
 ## Load (`PerfLoad`, UI test Support)

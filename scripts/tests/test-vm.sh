@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/test-vm.sh against a stub `tart` (no VM, no tokens). Run: scripts/tests/test-vm.sh
+# Tests for scripts/test-vm.sh (and its use of scripts/retention.sh) against a stub `tart` (no VM, no tokens).
+# Run: scripts/tests/test-vm.sh
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
@@ -292,6 +293,30 @@ cd "$here" > /dev/null
 check "a run admitted ahead of a waiting ticket passes" $((status == 0 ? 0 : 1))
 ! grep -q "^delete percolator-run-$waiter_seq\$" "$work/log"; check "a clone with a waiting ticket is kept" $?
 kill "${holders[@]}" 2> /dev/null; wait "${holders[@]}" 2> /dev/null; holders=()
+
+# #798 (scripts/retention.sh): a run leaves the newest PERCOLATOR_VM_RESULTS_KEEP result folders, however it ended.
+seed_results() { reset; for n in 1 2 3 4 5 6; do mkdir -p "$work/results/2026010$n-101010-vm$n"; done; mkdir "$work/results/notes"; }
+seed_results; run env
+[[ $status -eq 0 && $(ls "$work/results" | wc -l) -eq 6 && ! -e "$work/results/20260101-101010-vm1" && ! -e "$work/results/20260102-101010-vm2" \
+  && -d "$work/results/20260103-101010-vm3" && -d "$work/results/notes" ]] && ls "$work/results"/*/ui.log > /dev/null 2>&1
+check "retention: the newest 5 result folders stay (this run's included), what is not a run too" $?
+seed_results; run env STUB_EXIT=1 PERCOLATOR_VM_RESULTS_KEEP=1
+[[ $status -eq 1 && $(ls "$work/results" | wc -l) -eq 2 ]] && ls "$work/results"/*/ui.log > /dev/null 2>&1
+check "retention: a failing run still prunes, and keeps its own results" $?
+# A run still in progress (its .running pid lives; here this test's) is never pruned; one whose pid died is.
+seed_results
+echo $$ > "$work/results/20260101-101010-vm1/.running"
+echo 999999 > "$work/results/20260102-101010-vm2/.running"
+run env PERCOLATOR_VM_RESULTS_KEEP=1
+[[ $status -eq 0 && $(ls "$work/results" | wc -l) -eq 3 && -d "$work/results/20260101-101010-vm1" && ! -e "$work/results/20260102-101010-vm2" ]]
+check "retention: another run's folder still in use stays, a dead run's goes" $?
+[[ $(ls "$work/results"/*/.running | wc -l) -eq 1 ]]; check "retention: a finished run no longer marks its folder in use" $?
+seed_results; run env STUB_BOOT_EXIT=1 PERCOLATOR_VM_RESULTS_KEEP=2
+[[ $status -eq 5 && $(ls "$work/results" | wc -l) -eq 3 ]]
+check "retention: a run that never booted prunes too" $?
+seed_results; run env PERCOLATOR_VM_RESULTS_KEEP=many
+[[ $status -eq 2 && $(ls "$work/results" | wc -l) -eq 7 ]] && ! grep -q '^clone' "$work/log" && grep -q "PERCOLATOR_VM_RESULTS_KEEP='many' is not a count" "$work/out"
+check "retention: a bad PERCOLATOR_VM_RESULTS_KEEP exits 2, clones and removes nothing" $?
 
 echo
 if ((failures)); then echo "$failures failed"; exit 1; fi

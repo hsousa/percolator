@@ -21,7 +21,7 @@
 # Exit status: the tests' own; 3 if the lane ran zero tests; 5 if the VM would not boot; 6 if tart or the golden image
 # is missing; 7 if the guest's Xcode differs from this Mac's (rebuild the image: docs/ui-tests-vm.md); 75 if no slot
 # freed in time; 124 if xcslot killed a hung step (its hang report is on this host, in the queue's hangs/ dir); 2 if
-# PERCOLATOR_VM_MAX_RUN is not a duration; a failed host build's status.
+# PERCOLATOR_VM_MAX_RUN is not a duration or PERCOLATOR_VM_RESULTS_KEEP not a count; a failed host build's status.
 # Setup of the golden image: docs/ui-tests-vm.md.
 #
 # Environment (all optional):
@@ -32,6 +32,9 @@
 #                               PERCOLATOR_TEST_MAX_RUN. The vm ticket's cap follows.
 #   PERCOLATOR_VM_IMAGE         golden image name (default percolator-golden)
 #   PERCOLATOR_VM_RESULTS       where results land (default <worktree>/.build/vm-results)
+#   PERCOLATOR_VM_RESULTS_KEEP  result folders kept there, newest first (default 5; scripts/retention.sh, #798): older
+#                               ones are removed as a run ends, however it ended; never a run still in progress
+#                               (its folder's .running holds a live pid).
 #   PERCOLATOR_VM_DERIVED       the host build's DerivedData (default <worktree>/.build/vm-derived)
 #   PERCOLATOR_VM_KEEP=1        stop the clone but don't delete it (debugging)
 #   PERCOLATOR_VM_BOOT_TIMEOUT  seconds to wait for the guest agent (default 240)
@@ -72,6 +75,12 @@ fi
 
 # split_test_args, has_test_scope.
 source "$root/scripts/test-args.sh"
+# retention_keep, stale_vm_results, prune_stale.
+source "$root/scripts/retention.sh"
+if ! results_keep=$(retention_keep PERCOLATOR_VM_RESULTS_KEEP 5 2>&1); then
+  log "$results_keep"
+  exit 2
+fi
 
 # seconds <duration>: xcslot duration (90, 90s, 30m, 2h) in seconds; fails on anything else.
 seconds() {
@@ -155,6 +164,8 @@ cleanup() {
     fi
   fi
   [[ -n "${boot_dir:-}" ]] && rm -rf "$boot_dir"
+  [[ -n "${out:-}" ]] && rm -f "$out/.running"
+  stale_vm_results "$results_root" "$results_keep" | prune_stale || true
   exit "$status"
 }
 trap cleanup EXIT
@@ -245,6 +256,8 @@ has_test_scope ${test_args[@]+"${test_args[@]}"} && scope=()
 stamp=$(date +%Y%m%d-%H%M%S)-$slot
 out="$results_root/$stamp"
 mkdir -p "$out"
+# In use until cleanup: another run's (or gc.sh's) retention leaves the folder alone while this pid lives.
+echo $$ > "$out/.running"
 # Test step: pool `tests` holds no build budget; its watchdog (cap PERCOLATOR_VM_MAX_RUN, 30 min idle) sees the
 # guest's output and writes the hang report. Lock order vm -> tests.
 set +e

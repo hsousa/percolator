@@ -53,6 +53,9 @@ check "prep runs once per batch with its n" $?
 [[ $(grep -c '^run ' "$PROBE") -eq 3 ]] && ! grep '^run ' "$PROBE" | grep -qv "^run $out/store xcode:"
 check "1 + 2 copies ran, each on the private store with its own ticket" $?
 
+[[ ! -e "$out/work" && -d "$out/store" && -f "$out/logs/fast-2-2.log" ]]
+check "#798: the work folder is removed on exit; store and job logs stay" $?
+
 "$xcslot" history --json > "$work/real.json" 2> "$work/out"
 [[ $(jq 'length' "$work/real.json") -eq 1 && $(jq -r '.[0].label' "$work/real.json") == xcslot-bench \
   && $(jq '.[0].weight' "$work/real.json") -eq 64 ]]
@@ -77,6 +80,27 @@ check "summary: header, a row per batch, failures counted" $?
   && [[ $(grep -c '^fast	1	' "$out/batches.tsv") -eq 2 && $(wc -l < "$out/batches.tsv") -eq 4 ]] \
   && [[ $(grep -Ec '^fast +1 +default +1/1 ' "$out/summary.txt") -eq 2 ]]
 check "a rerun into the same --out appends its batch; each fast n=1 row counts only its own run" $?
+
+"$bench" --yes --keep-work --n 1 --jobs fast,boom --jobs-file "$work/jobs.sh" --out "$work/kept" > "$work/out" 2>&1 \
+  && [[ -d "$work/kept/work" ]]
+check "#798: --keep-work keeps the work folder" $?
+"$bench" --yes --n 1 --jobs boom --jobs-file "$work/jobs.sh" --out "$work/kept" > "$work/out" 2>&1 \
+  && [[ ! -e "$work/kept/work" && $(wc -l < "$work/kept/batches.tsv") -eq 1 ]]
+check "#798: a rerun without it removes a kept work folder (also when every job was skipped)" $?
+
+# Stopped mid-batch (TERM, as xcslot relays it): the running copy is stopped before work/ goes, so nothing refills it.
+cat >> "$work/jobs.sh" << 'JOBS'
+job_slow() { xc "$1" sh -c 'echo $$ > "$PROBE.slow"; mkdir -p "$0"; while :; do touch "$0/$(date +%s)-$RANDOM"; sleep 0.1; done' "$out/work/refill"; }
+JOBS
+rm -f "$PROBE.slow"
+"$bench" --yes --n 1 --jobs slow --jobs-file "$work/jobs.sh" --out "$work/stopped" > "$work/out" 2>&1 &
+bench_pid=$!
+for _ in $(seq 1 300); do [[ -s "$PROBE.slow" ]] && break; sleep 0.1; done
+[[ -s "$PROBE.slow" ]]; check "#798: the slow job started (positive control)" $?
+kill -TERM "$bench_pid"; wait "$bench_pid" 2> /dev/null
+sleep 0.5
+! kill -0 "$(cat "$PROBE.slow")" 2> /dev/null && [[ ! -e "$work/stopped/work" ]]
+check "#798: a run stopped mid-batch stops its copies and still removes the work folder" $?
 
 "$bench" --summary "$out" > "$work/again" 2> "$work/out"
 diff "$work/again" "$out/summary.txt" > "$work/out"

@@ -96,6 +96,8 @@ The main checkout's local `main` stays behind `origin/main` until someone pulls 
 
 Delete a remote copy of the branch if one exists (`git push origin --delete "$BRANCH"`, ignore "not found").
 
+Disk (#798), both cases: `scripts/gc.sh --worktree` (this checkout's results past retention, bench scratch, coverage profile, coverage builds and index gone stale; builds in use stay warm). Report its `freed` line. Exit 75 = a ticket of this checkout is still running: report it, don't wait or retry.
+
 ## 8. Report
 
 Issues closed, commits merged, push range (`old..new main -> main`), and the state of `main`. Hand-off notes (manual checks) from `/ptr:issue`'s summary stay in the issue summary, not here.

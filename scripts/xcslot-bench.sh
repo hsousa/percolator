@@ -3,7 +3,7 @@
 # `xcslot run` on a private store (budget N, so all are admitted and get their `XCSLOT_JOBS` share as in real use).
 # Holds the whole machine-wide xcode queue meanwhile (weight 64): agents' runs wait (and may give up, exit 75).
 #   scripts/xcslot-bench.sh [--yes] [--n 1,2,3,4] [--qos utility,default] [--jobs core-clean,…] [--snout DIR] [--out DIR]
-#                           [--jobs-file F]
+#                           [--jobs-file F] [--keep-work]
 #   scripts/xcslot-bench.sh --summary DIR     reprint the summary of a finished run
 # Jobs: core-clean core-incr core-test core-test-scaled ui-test snout-clean snout-incr (default: all, this order).
 #   *-clean: fresh scratch/DerivedData (dependencies copied from a seed); *-incr: touch one source, rebuild;
@@ -11,23 +11,25 @@
 #   core-test-scaled: core-test with Swift Testing width 64/N (min 8), N >= 2 only (#682's open question).
 # --qos (#686): each batch once per listed XCSLOT_QOS (default: default, as real runs). Every batch runs a latency
 #   probe beside it (default QoS: a stand-in for the apps in use): p50/p99 ms per ~4 ms burst of work every 10 ms.
-# Out: .build/bench/<stamp>/ (store/, work/, batches.tsv, summary.txt). Snout default ~/Code/personal/snout.
+# Out: .build/bench/<stamp>/ (store/, logs/, batches.tsv, summary.txt; work/ = the copies' scratch and DerivedData, tens
+#   of GB, removed on exit unless --keep-work, #798). Snout default ~/Code/personal/snout.
 # Never run by an agent unasked: the person starts it (takes the whole machine 1-2 h).
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 xcslot=${XCSLOT_BENCH_XCSLOT:-$root/scripts/xcslot}  # test hook
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 
 all_jobs=core-clean,core-incr,core-test,core-test-scaled,ui-test,snout-clean,snout-incr
-confirmed=0 inner=0 summary_only=""
+confirmed=0 inner=0 summary_only="" keep_work=0
 ns=1,2,3,4 qoses=default jobs=$all_jobs snout=$HOME/Code/personal/snout out="" jobs_file=""
 args=("$@")
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --yes) confirmed=1 ;;
     --inner) inner=1 ;;
+    --keep-work) keep_work=1 ;;
     --n) ns=${2:?--n needs a list}; shift ;;
     --qos) qoses=${2:?--qos needs a list}; shift ;;
     --jobs) jobs=${2:?--jobs needs a list}; shift ;;
@@ -258,8 +260,25 @@ fi
 unset XCSLOT_TICKET XCSLOT_POOL XCSLOT_HELD XCSLOT_JOBS
 store=$out/store
 work=$out/work
-mkdir -p "$store" "$work"
-# Appended: a rerun into the same --out (a job that failed or was skipped) adds its batches; work/ stays warm.
+mkdir -p "$store" "$work" "$out/logs"
+# However the run ends (also Ctrl-C/TERM). A batch still running would refill work/ behind the rm: its copies (and what
+# they started: xcslot, the build) are stopped first. The job logs live outside work/.
+pids=()
+kill_tree() {
+  local child
+  for child in $(pgrep -P "$1" 2> /dev/null || true); do kill_tree "$child"; done
+  kill -TERM "$1" 2> /dev/null || true
+}
+remove_work() {
+  local pid
+  [[ -z "${probe_pid:-}" ]] || kill "$probe_pid" 2> /dev/null || true
+  for pid in ${pids[@]+"${pids[@]}"}; do kill_tree "$pid"; done
+  wait_all ${pids[@]+"${pids[@]}"}
+  rm -rf "$work" 2> /dev/null || { sleep 2; rm -rf "$work" || true; }
+}
+[[ $keep_work -eq 1 ]] || trap remove_work EXIT
+# Appended: a rerun into the same --out (a job that failed or was skipped) adds its batches; work/ is still warm only
+# when the earlier run had --keep-work.
 touch "$out/batches.tsv"
 
 swapins() { vm_stat | awk '/^Swapins:/ { gsub(/\./, "", $2); print $2 }'; }
@@ -315,7 +334,7 @@ for job in "${job_list[@]}"; do
       pids=()
       probe_start "$work/probe"
       for ((i = 1; i <= n; i++)); do
-        "job_$fn" "$job/$n/$batch/$i" "$i" > "$work/$job-$n-$i.log" 2>&1 &
+        "job_$fn" "$job/$n/$batch/$i" "$i" > "$out/logs/$job-$n-$i.log" 2>&1 &
         pids+=($!)
       done
       wait_all ${pids[@]+"${pids[@]}"}

@@ -8,7 +8,8 @@
 #   scripts/perf.sh --trace    only the LargeTranscript row switch, the app recorded by xctrace (Time Profiler + signposts)
 #   --yes                      skip the confirmation (the run takes over the screen ~20 min; Percolator Dev must be quit)
 # Prints the summary (scripts/perf-summary.sh) and keeps it with the result bundle in .build/perf/<stamp>-<idle|load>
-# (--trace: also <stamp>-<idle|load>.trace, xctrace's own output in .trace.log).
+# (--trace: also <stamp>-<idle|load>.trace, xctrace's own output in .trace.log). Only the newest PERCOLATOR_PERF_KEEP
+# (default 5) runs keep their bundle and trace; every .txt summary stays (#798, scripts/retention.sh).
 # The build is the Debug configuration (its test knobs, identity and home) compiled like Release (-O, whole module; the
 # embedded daemon -O but not whole-module: PERCOLATOR_PERF_BUILD), in its own DerivedData so Debug builds stay warm.
 # Never run by an agent: the person starts it (apps/mac/UITests/AGENTS.md run policy).
@@ -25,7 +26,9 @@ app_name=${PERCOLATOR_PERF_APP:-Percolator Dev}
 # Seconds xctrace gets to save the trace after the run before it is interrupted.
 trace_grace=${PERCOLATOR_PERF_TRACE_GRACE:-300}
 
-usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+# retention_keep, stale_perf_runs, prune_stale.
+source "$root/scripts/retention.sh"
 
 load=0
 confirmed=0
@@ -39,6 +42,8 @@ for argument in "$@"; do
     *) echo "perf.sh: unknown argument '$argument'" >&2; usage; exit 2 ;;
   esac
 done
+
+keep=$(retention_keep PERCOLATOR_PERF_KEEP 5) || exit 2
 
 if [[ $confirmed -eq 0 ]]; then
   if [[ ! -t 0 ]]; then
@@ -125,6 +130,7 @@ echo "== perf ($scenario): $out.xcresult"
 summary_rc=0
 "$summary_sh" "$out.xcresult" > "$out.txt" || summary_rc=$?
 cat "$out.txt"
+stale_perf_runs "$runs" "$keep" | prune_stale
 [[ $rc -ne 0 ]] && exit $rc
 [[ $summary_rc -ne 0 ]] && exit $summary_rc
 exit $trace_rc

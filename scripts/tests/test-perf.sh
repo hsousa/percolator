@@ -72,6 +72,12 @@ cat > "$work/test.sh" << 'STUB'
   echo "args $*"
   echo "env PERCOLATOR_UI=${PERCOLATOR_UI:-} ALLOW=${PERCOLATOR_ALLOW_LOCAL:-} PERF=${TEST_RUNNER_PERCOLATOR_PERF:-} LOAD=${TEST_RUNNER_PERCOLATOR_PERF_LOAD:-}"
 } >> "$STUB_LOG"
+# The result bundle xcodebuild would leave.
+previous=
+for argument in "$@"; do
+  [[ "$previous" == -resultBundlePath ]] && mkdir -p "$argument"
+  previous=$argument
+done
 # The app the test would launch: a process perf.sh --trace finds by name.
 [[ -n "${STUB_APP:-}" ]] && "$STUB_APP" 2
 exit "${STUB_STATUS:-0}"
@@ -169,6 +175,38 @@ grep -q "^summary $work/runs/.*-load.xcresult$" "$work/log"; check "perf: names 
 run STUB_STATUS=65 -- --yes
 [[ $status -eq 65 ]] && grep -q '^summary ' "$work/log"
 check "perf: a failed run still summarizes, and exits with the run's status" $?
+
+# #798 (scripts/retention.sh): the newest PERCOLATOR_PERF_KEEP runs keep their bundle and trace; summaries stay.
+seed_runs() {
+  rm -rf "$work/runs"
+  mkdir -p "$work/runs/DerivedData"
+  # Only every other run was a --trace run: the oldest (stale) ones have no trace to remove.
+  for n in 1 2 3 4 5 6; do
+    mkdir "$work/runs/2026010$n-101010-idle.xcresult"
+    touch "$work/runs/2026010$n-101010-idle.txt"
+    [[ $((n % 2)) -eq 1 ]] && continue
+    mkdir "$work/runs/2026010$n-101010-idle.trace"
+    touch "$work/runs/2026010$n-101010-idle.trace.log"
+  done
+}
+seed_runs
+run -- --yes
+[[ $status -eq 0 && $(ls -d "$work/runs"/*.xcresult | wc -l) -eq 5 && $(ls -d "$work/runs"/*.trace | wc -l) -eq 2 \
+  && $(ls "$work/runs"/*.trace.log | wc -l) -eq 2 ]] && ! ls "$work/runs"/2026010[12]-* 2> /dev/null | grep -qv '\.txt$' \
+  && ls -d "$work/runs"/2026*-idle.xcresult | tail -1 | grep -qv '/20260106-'
+check "retention: the newest 5 runs (this one included) keep bundle, trace and trace log" $?
+[[ $(ls "$work/runs"/*.txt | wc -l) -eq 7 && -d "$work/runs/DerivedData" ]]
+check "retention: every summary and the DerivedData stay" $?
+
+seed_runs
+run STUB_STATUS=65 PERCOLATOR_PERF_KEEP=1 -- --yes
+[[ $status -eq 65 && $(ls -d "$work/runs"/*.xcresult | wc -l) -eq 1 ]] && ! ls "$work/runs"/202601*.xcresult > /dev/null 2>&1
+check "retention: a failed run still prunes (PERCOLATOR_PERF_KEEP=1 keeps its own bundle)" $?
+
+seed_runs
+run PERCOLATOR_PERF_KEEP=0 -- --yes
+[[ $status -eq 2 && ! -s "$work/log" && $(ls -d "$work/runs"/*.xcresult | wc -l) -eq 6 ]] && grep -q "PERCOLATOR_PERF_KEEP='0' is not a count" "$work/out"
+check "retention: a bad PERCOLATOR_PERF_KEEP runs and removes nothing" $?
 
 run -- --yes --fast
 [[ $status -eq 2 ]] && [[ ! -s "$work/log" ]]; check "perf: an unknown argument runs nothing" $?

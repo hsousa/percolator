@@ -330,17 +330,40 @@ struct Unbindable: Error {}
 final class FakeListener: RemoteListening {
     let inner: WebSocketListener
     let mode: StartMode
+    /// The port `RemoteListener` asked for (`inner` may really bind another: `MadeListeners.onLoopback`).
+    let configuredPort: UInt16
     private let bound = Mutex<UInt16?>(nil)
+    private let released = Mutex(false)
+    /// `inner.stopped`, forwarded: it finishes only after `isReleased` is set.
+    let stopped: AsyncStream<Void>
 
-    init(host: String, port: UInt16, mode: StartMode) {
-        inner = WebSocketListener(host: host, port: port)
+    init(host: String, port: UInt16, configuredPort: UInt16, mode: StartMode) {
+        let inner = WebSocketListener(host: host, port: port)
+        self.inner = inner
+        self.configuredPort = configuredPort
         self.mode = mode
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        stopped = stream
+        // Never starts `inner`, whose `stopped` would then never finish: nothing to forward, nothing bound.
+        if case .unbindable = mode {
+            released.withLock { $0 = true }
+            continuation.finish()
+            return
+        }
+        Task { [weak self] in
+            for await value in inner.stopped { continuation.yield(value) }
+            self?.released.withLock { $0 = true }
+            continuation.finish()
+        }
     }
 
     /// The port `inner` bound (set before a gated `start()` waits).
     var boundPort: UInt16? { bound.withLock { $0 } }
     var accepted: AsyncStream<WebSocketTransport> { inner.accepted }
-    var stopped: AsyncStream<Void> { inner.stopped }
+    /// Whether `inner` gave its port back: its `NWListener` reached `.cancelled` (or never bound). `RemoteListener`
+    /// awaits `stopped` wherever it promises a free port, so this holds as soon as its `stop()`/`reconfigure()` return.
+    /// Never probe the port instead: a freed one may already be a parallel test's `bind(0)` (#622, #776).
+    var isReleased: Bool { released.withLock { $0 } }
 
     func start() async throws -> UInt16 {
         if case .unbindable = mode { throw Unbindable() }
@@ -358,38 +381,29 @@ final class FakeListener: RemoteListening {
 }
 
 /// Every listener `RemoteListener` made, in order (the injected `makeListener`). `mode` picks each one's behaviour
-/// from its address and how many that address had before; `realHost` is the address it really binds; `ports` the port it
-/// really binds per address (else the configured one), so addresses sharing loopback can each hold a `freePort()`.
+/// from its address and how many that address had before; `realHost` is the address it really binds; `anyPort` makes it
+/// really bind port 0 whatever port is configured (`FakeListener.configuredPort` keeps what was asked).
 final class MadeListeners: Sendable {
     private let made = Mutex<[(address: String, listener: FakeListener)]>([])
     private let mode: @Sendable (String, Int) -> StartMode
     private let realHost: @Sendable (String) -> String
-    private let ports: [String: UInt16]
+    private let anyPort: Bool
 
     init(
         mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real },
         realHost: @escaping @Sendable (String) -> String = { $0 },
-        ports: [String: UInt16] = [:]
+        anyPort: Bool = false
     ) {
         self.mode = mode
         self.realHost = realHost
-        self.ports = ports
+        self.anyPort = anyPort
     }
 
-    /// Binds every address on loopback, whatever it is configured as (so tests can configure any address).
-    static func onLoopback(
-        ports: [String: UInt16] = [:], mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }
-    ) -> MadeListeners {
-        MadeListeners(mode: mode, realHost: { _ in "127.0.0.1" }, ports: ports)
-    }
-
-    /// `MadeListeners.onLoopback` with each of `addresses` on its own `freePort()`.
-    static func onLoopback(
-        freePortsFor addresses: [String], mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }
-    ) async throws -> MadeListeners {
-        var ports: [String: UInt16] = [:]
-        for address in addresses { ports[address] = try await freePort() }
-        return onLoopback(ports: ports, mode: mode)
+    /// Binds every address on loopback port 0, whatever address and port are configured: tests configure any address
+    /// and any port number without a real port to find first (a probed "free" port is anyone's by the time it is
+    /// bound, #776).
+    static func onLoopback(mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }) -> MadeListeners {
+        MadeListeners(mode: mode, realHost: { _ in "127.0.0.1" }, anyPort: true)
     }
 
     var all: [FakeListener] { made.withLock { $0.map(\.listener) } }
@@ -400,7 +414,9 @@ final class MadeListeners: Sendable {
 
     func make(_ host: String, _ port: UInt16) -> any RemoteListening {
         made.withLock { made in
-            let listener = FakeListener(host: realHost(host), port: ports[host] ?? port, mode: mode(host, made.filter { $0.address == host }.count))
+            let listener = FakeListener(
+                host: realHost(host), port: anyPort ? 0 : port, configuredPort: port, mode: mode(host, made.filter { $0.address == host }.count)
+            )
             made.append((host, listener))
             return listener
         }
@@ -413,33 +429,4 @@ func dialRemote(port: UInt16, key: Curve25519.KeyAgreement.PrivateKey = .init())
     let secure = SecureTransport(base: ws, role: .initiator, staticKey: key)
     try await secure.start()
     return (Peer(secure), secure)
-}
-
-/// Whether a plain listener can bind `port` on loopback now (the port is free). Only for a `freePort()` port: a freed
-/// ephemeral one (a `bind(0)`) may already be a parallel test's `bind(0)` or outgoing connect, so probing it is an issue
-/// (#622). Bind the listener under test on `freePort()`, or map its addresses with `MadeListeners(ports:)`. Returns only
-/// once the probe released the port (`NWListener` frees it on `.cancelled`, after `stop()`), so the caller can bind it (#725).
-func portIsFree(_ port: UInt16) async -> Bool {
-    if port >= 49152 {
-        Issue.record("probing ephemeral port \(port): bind the listener under test on freePort() (#622)")
-    }
-    let probe = WebSocketListener(host: "127.0.0.1", port: port)
-    guard (try? await probe.start()) != nil else { probe.stop(); return false }
-    probe.stop()
-    for await _ in probe.stopped {}
-    return true
-}
-
-/// A loopback port that is free now (bound by a probe, then released), below the ephemeral range (49152+): the OS hands a
-/// freed ephemeral port to the next `bind(0)` or outgoing connect, which in a parallel run took a test's "free" port
-/// before it bound it (#588). Below it only explicit binds land, and two callers rarely draw the same random port.
-func freePort() async throws -> UInt16 {
-    for _ in 0 ..< 50 {
-        let probe = WebSocketListener(host: "127.0.0.1", port: UInt16.random(in: 20000 ..< 49152))
-        guard let port = try? await probe.start() else { probe.stop(); continue }
-        probe.stop()
-        for await _ in probe.stopped {}
-        return port
-    }
-    throw POSIXError(.EADDRINUSE)
 }

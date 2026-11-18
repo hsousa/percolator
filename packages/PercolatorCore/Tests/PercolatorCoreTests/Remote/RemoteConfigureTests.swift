@@ -51,8 +51,9 @@ private struct NoKey: Error {}
     }
 
     @Test func disableClosesRemoteConnectionsCancelsTheInvitationAndKeepsDevices() async throws {
-        let f = try await RemoteFixture(listening: nil, port: try await freePort())
-        let listener = f.attachListener()
+        let f = try await RemoteFixture(listening: nil, port: 0)
+        let made = MadeListeners()
+        let listener = f.attachListener(made: made)
         await listener.start()
         let port = try #require(await listener.boundPorts.first)
         let key = Curve25519.KeyAgreement.PrivateKey()
@@ -70,7 +71,7 @@ private struct NoKey: Error {}
         #expect(await peer.closes())
         #expect(try await local.event(includingDevices: false) == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
         #expect(await f.devices.all() == devices)
-        #expect(await portIsFree(port))
+        #expect(made.all.map(\.isReleased) == [true])
         #expect(try f.storedRemote()?["enabled"] as? Bool == false)
         // The key stays loaded, but the gate refuses new remote connections.
         #expect(f.remote.hostKey != nil)
@@ -122,7 +123,7 @@ private struct NoKey: Error {}
 
     @Test func changingTheBindWhileEnabledRebindsAndClosesConnections() async throws {
         let f = try await RemoteFixture(listening: nil, bind: ["10.1.1.1"], port: 0)
-        let made = try await MadeListeners.onLoopback(freePortsFor: ["10.1.1.1", "10.2.2.2"])
+        let made = MadeListeners.onLoopback()
         let listener = f.attachListener(made: made)
         await listener.start()
         let old = try #require(await listener.boundPorts.first)
@@ -136,7 +137,7 @@ private struct NoKey: Error {}
         #expect(changed.listening == ["10.2.2.2:\(new)"])
         #expect(changed.bind == ["10.2.2.2"])
         #expect(made.addresses == ["10.1.1.1", "10.2.2.2"])
-        #expect(await portIsFree(old))
+        #expect(made.all.map(\.isReleased) == [true, false])
         #expect(await peer.closes())
         #expect(try f.storedRemote()?["bind"] as? [String] == ["10.2.2.2"])
         await listener.stop()
@@ -192,23 +193,26 @@ private struct NoKey: Error {}
     }
 
     @Test func changingThePortWhileEnabledRebinds() async throws {
-        let f = try await RemoteFixture(listening: nil, port: try await freePort())
-        let listener = f.attachListener()
+        // Port numbers nothing really binds (`onLoopback`): what the listener asks for is each one's `configuredPort`.
+        let f = try await RemoteFixture(listening: nil, port: 4001)
+        let made = MadeListeners.onLoopback()
+        let listener = f.attachListener(made: made)
         await listener.start()
         let old = try #require(await listener.boundPorts.first)
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
         let (peer, _) = try await dialRemote(port: old, key: key)
         try await peer.hello()
-        let new = try await freePort()
 
-        let changed = try #require(status(await f.configure(RemoteConfigureParams(port: new))))
+        let changed = try #require(status(await f.configure(RemoteConfigureParams(port: 4002))))
+        #expect(made.all.map(\.configuredPort) == [4001, 4002])
+        #expect(made.all.map(\.isReleased) == [true, false])
+        let new = try #require(made.all.last?.boundPort)
         #expect(changed.listening == ["127.0.0.1:\(new)"])
-        #expect(changed.port == new)
+        #expect(changed.port == 4002)
         #expect(await listener.boundPorts == [new])
-        #expect(await portIsFree(old))
         #expect(await peer.closes())
-        #expect(try f.storedRemote()?["port"] as? Int == Int(new))
+        #expect(try f.storedRemote()?["port"] as? Int == 4002)
         await listener.stop()
         await f.finish()
     }

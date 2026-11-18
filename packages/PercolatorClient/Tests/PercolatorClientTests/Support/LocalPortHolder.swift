@@ -56,48 +56,6 @@ final class LocalPortHolder: Sendable {
         listener.cancel()
         await cancelled.wait()
     }
-
-    /// A port nothing listens on now, never handed out before in this process (`TestPorts`).
-    static func freePort() async throws -> UInt16 {
-        try TestPorts.reserve()
-    }
-
-    /// `count` distinct free ports (`freePort`).
-    static func freePorts(_ count: Int) async throws -> [UInt16] {
-        try (0..<count).map { _ in try TestPorts.reserve() }
-    }
-}
-
-/// Ports a test plans to bind by number. Parallel tests (one process) and other processes (other worktrees' runs) must
-/// never be handed a port someone else may bind meanwhile, so a port comes from `range`, below the ephemeral range
-/// (49152-65535: `bind(0)`, outgoing connections, any-port forwards draw there), is handed out at most once per process,
-/// and is probed free on `127.0.0.1` and `::1` with plain BSD sockets (closed synchronously: no `NWListener` cancel
-/// still pending when the test binds it). The start is random per process, so concurrent test processes don't walk
-/// the same ports.
-enum TestPorts {
-    static let range: Range<UInt16> = 30000..<45000
-
-    struct Exhausted: Error {}
-
-    private static let next = Mutex<UInt16>(UInt16.random(in: range))
-
-    static func reserve() throws -> UInt16 {
-        for _ in 0..<range.count {
-            let port = next.withLock { next -> UInt16 in
-                defer { next = next + 1 == range.upperBound ? range.lowerBound : next + 1 }
-                return next
-            }
-            if isFree(port) { return port }
-        }
-        throw Exhausted()
-    }
-
-    /// Binds (no reuse options) on both loopbacks: fails while anything holds the port on either family, wildcards
-    /// included. A listening socket closed without connections leaves no TIME_WAIT.
-    private static func isFree(_ port: UInt16) -> Bool {
-        BSDListener.bindError(port: port, address: .loopback4, reuse: .none) == nil
-            && BSDListener.bindError(port: port, address: .loopback6, reuse: .none) == nil
-    }
 }
 
 /// A one-shot signal: `wait()` returns once `fire()` ran (at once if it already did).

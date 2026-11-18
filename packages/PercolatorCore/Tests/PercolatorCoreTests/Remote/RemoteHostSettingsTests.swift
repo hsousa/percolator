@@ -36,8 +36,9 @@ import Testing
     /// Remote AGENTS.md: a change that closes remote connections closes the caller's too. The daemon applies it (config
     /// written, listener stopped), the caller's connection just ends, and local connections keep working.
     @Test func remoteDisableClosesTheCallersConnection() async throws {
-        let f = try await RemoteFixture(listening: nil, port: try await freePort())
-        let listener = f.attachListener()
+        let f = try await RemoteFixture(listening: nil, port: 0)
+        let made = MadeListeners()
+        let listener = f.attachListener(made: made)
         await listener.start()
         let port = try #require(await listener.boundPorts.first)
         let key = Curve25519.KeyAgreement.PrivateKey()
@@ -52,8 +53,8 @@ import Testing
         #expect(envelopes < 16)
         #expect(await pollUntil { !f.remote.current.enabled })
         #expect(try f.storedRemote()?["enabled"] as? Bool == false)
-        // The caller's connection closes before the listener stops (#622): wait for the port, don't race it.
-        #expect(await pollUntil { await portIsFree(port) })
+        // The caller's connection closes before the listener stops (#622): wait for the release, don't race it.
+        #expect(await pollUntil { made.all.map(\.isReleased) == [true] })
         #expect(await pollUntil { f.server.connectedDeviceIDs().isEmpty })
         guard case .devices = try await local.request(.deviceList) else {
             Issue.record("local connection stopped answering")

@@ -34,15 +34,15 @@ enum BrowserHostReaper {
     /// The pid it signalled, or nil (no file, not a regular file of ours, garbage, gone, reused, not a group leader of
     /// ours, ourselves, our parent or our group).
     @discardableResult
-    static func reap(pidFile url: URL, grace: Duration = .seconds(5)) async -> pid_t? {
+    static func reap(pidFile url: URL, grace: Duration = .seconds(5), clock: any Clock<Duration> = ContinuousClock()) async -> pid_t? {
         defer { try? FileManager.default.removeItem(at: url) }
         guard let record = read(url), isTarget(record) else { return nil }
         // The host alone first (as `UnixSocketHostConnection.terminate`): a TERMed network service stalls its cookie flush.
         kill(record.pid, SIGTERM)
-        let deadline = ContinuousClock.now + grace
-        while ContinuousClock.now < deadline, isTarget(record) {
+        let waited = clock.stopwatch()
+        while waited() < grace, isTarget(record) {
             // Cancelled: straight to the KILL below, no spinning on a sleep that returns at once.
-            do { try await Task.sleep(for: pollInterval) } catch { break }
+            do { try await clock.sleep(for: pollInterval) } catch { break }
         }
         // The host leads its own group (`ManagedProcess`): its CEF helpers go with it. A group outliving its leader keeps
         // the leader's pid as its id (the pid can't be reused meanwhile), so stragglers are still this host's.

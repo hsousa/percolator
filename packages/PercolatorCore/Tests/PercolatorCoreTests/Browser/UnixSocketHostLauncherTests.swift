@@ -79,6 +79,13 @@ struct UnixSocketHostLauncherTests {
             return text("pid").flatMap { pid_t($0) }
         }
 
+        /// A host that ignores SIGTERM: the trap goes in the PRELUDE, so it is installed before the pid is written and
+        /// `pid()` (hence `withHost`) is its readiness. A trap in `body` runs after the pid: a TERM sent on `pid()` can
+        /// land first and kill the host (#772, #775).
+        static func ignoringTerm() throws -> Rig {
+            try Rig(prelude: "trap '' TERM", body: "while [ ! -f \"$OUT/go\" ]; do sleep 0.05; done")
+        }
+
         /// Binds the host's listener only once the script runs: the launcher has prepared the run dir and removed any
         /// stale socket before spawning, so it can no longer unlink the test's socket.
         func bindOnceStarted(after delay: Duration = .zero) async throws -> TestListener {
@@ -97,9 +104,14 @@ struct UnixSocketHostLauncherTests {
     /// stay real.
     final class TestNow: Sendable {
         private let base = ContinuousClock.now
-        private let offset = Mutex<Duration>(.zero)
-        var now: @Sendable () -> ContinuousClock.Instant { { self.base + self.offset.withLock { $0 } } }
-        func jump(_ duration: Duration) { offset.withLock { $0 += duration } }
+        private let state = Mutex<(offset: Duration, reads: Int)>((.zero, 0))
+        var now: @Sendable () -> ContinuousClock.Instant {
+            { self.base + self.state.withLock { state in state.reads += 1; return state.offset } }
+        }
+        func jump(_ duration: Duration) { state.withLock { $0.offset += duration } }
+        /// How often the clock was read: a deadline or a stall is on the clock only once the code under test read it, so a
+        /// test waits for a read past this before its `jump` (a jump before it would move the start, not pass the limit).
+        var reads: Int { state.withLock { $0.reads } }
     }
 
     static func spawnCount(_ rig: Rig) -> Int { rig.text("spawns")?.split(separator: "\n").count ?? 0 }
@@ -920,7 +932,7 @@ struct UnixSocketHostLauncherTests {
         let process = try rig.process()
         let exited = Flag()
         do {
-            var connection: UnixSocketHostConnection? = UnixSocketHostConnection(fd: fds[0], process: process, onReaderExit: { exited.set() })
+            var connection: UnixSocketHostConnection? = UnixSocketHostConnection(fd: fds[0], process: process, now: TestNow().now, onReaderExit: { exited.set() })
             // More than the buffer's high-water mark in whole lines nobody consumes: the reader blocks in `push`.
             var lines = Data()
             let line = Data(repeating: 0x63, count: 1 << 20) + Data("\n".utf8)
@@ -975,14 +987,24 @@ struct UnixSocketHostLauncherTests {
         }
     }
 
-    /// No upper bound on the time (#402): a limit that never fires runs into the time limit.
+    /// The limit is timed by the launcher's `now` (#775): on a frozen clock the stalled write goes on until the clock
+    /// jumps past the limit. A limit that never fires runs into the time limit (#402).
     @Test func aWriteWithoutProgressFailsAfterTheStuckWriteLimit() async throws {
         let rig = try Rig()
-        try await Self.withHost(rig, launcher: rig.launcher(stuckWriteLimit: .milliseconds(300))) { host in
-            #expect(host.connection.stuckWriteLimit == .milliseconds(300))
-            let started = ContinuousClock.now
-            await #expect(throws: BrowserHostError.unavailable("write stalled")) { try await host.connection.write(Self.stuckLine) }
-            #expect(ContinuousClock.now - started >= .milliseconds(300))
+        let clock = TestNow()
+        try await Self.withHost(rig, launcher: rig.launcher(stuckWriteLimit: .seconds(10), now: clock.now)) { host in
+            let connection = host.connection
+            #expect(connection.stuckWriteLimit == .seconds(10))
+            let launchReads = clock.reads
+            let writing = Task { try await connection.write(Self.stuckLine) }
+            defer { writing.cancel() }
+            // Two reads: the stall's start is on the clock, and a later look at it still found the limit not passed.
+            #expect(await Self.eventually { clock.reads >= launchReads + 2 })
+            #expect(connection.isWriting, "still writing: the clock has not moved")
+            clock.jump(.seconds(10))
+            await #expect(throws: BrowserHostError.unavailable("write stalled")) {
+                try await withTaskCancellationHandler { try await writing.value } onCancel: { writing.cancel() }
+            }
         }
     }
 
@@ -1034,12 +1056,21 @@ struct UnixSocketHostLauncherTests {
     }
 
     @Test func terminateKillsAHostThatIgnoresSIGTERM() async throws {
-        let rig = try Rig(body: "trap '' TERM\nwhile :; do sleep 0.1; done")
-        try await Self.withHost(rig) { host in
+        let rig = try Rig.ignoringTerm()
+        let clock = TestNow()
+        try await Self.withHost(rig, launcher: rig.launcher(now: clock.now)) { host in
             let pid = try #require(await rig.pid())
-            let started = ContinuousClock.now
-            await host.connection.terminate(killAfter: .milliseconds(500))
-            #expect(ContinuousClock.now - started >= .milliseconds(500))
+            let connection = host.connection
+            let launchReads = clock.reads
+            // `killAfter` is timed by the launcher's `now` (#775): on the frozen clock the TERMed host is left alone
+            // until the clock jumps past it, then killed.
+            let terminating = Task { await connection.terminate(killAfter: .seconds(6)) }
+            // Two reads: the deadline is on the clock, and a later look found it not passed.
+            #expect(await Self.eventually { clock.reads >= launchReads + 2 })
+            #expect(connection.hostTermination == nil, "not killed before killAfter")
+            clock.jump(.seconds(6))
+            _ = await untilCancelled(terminating)
+            #expect(connection.hostTermination == .signaled(SIGKILL))
             #expect(!Self.alive(pid))
         }
     }

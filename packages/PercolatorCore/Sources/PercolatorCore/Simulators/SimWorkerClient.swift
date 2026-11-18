@@ -368,12 +368,6 @@ actor SimWorkerClient: SimWorking {
         registerCrash()
     }
 
-    /// Time elapsed on `clock` since this call.
-    private static func stopwatch<C: Clock<Duration>>(_ clock: C) -> @Sendable () -> Duration {
-        let start = clock.now
-        return { start.duration(to: clock.now) }
-    }
-
     /// A crash or failed launch: first spends the one relaunch, second trips the fuse.
     private func registerCrash() {
         if restartUsed {
@@ -381,8 +375,7 @@ actor SimWorkerClient: SimWorking {
         } else {
             restartUsed = true
             state = .restarting
-            let clock = clock
-            sinceCrash = Self.stopwatch(clock)
+            sinceCrash = clock.stopwatch()
         }
     }
 

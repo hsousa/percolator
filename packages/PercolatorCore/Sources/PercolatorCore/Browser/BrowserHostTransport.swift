@@ -263,7 +263,7 @@ struct UnixSocketHostLauncher: BrowserHostLaunching {
             }
             return .connected(UnixSocketHostConnection(fd: fd, process: process, stuckWriteLimit: stuckWriteLimit,
                                                        logDrained: logDrained, pending: pending,
-                                                       media: .init(socketPath: path, token: token, isHost: isHost)))
+                                                       media: .init(socketPath: path, token: token, isHost: isHost), now: now))
         } catch {
             await process.terminate(grace: Self.failedLaunchGrace)
             throw error
@@ -625,6 +625,9 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     /// A write that makes no progress this long fails (the host stopped reading) even if never cancelled.
     static let defaultStuckWriteLimit: Duration = .seconds(10)
     let stuckWriteLimit: Duration
+    /// Times `stuckWriteLimit` (this connection's and its media connections') and `terminate`'s `killAfter`: the
+    /// launcher's `now` (test seam).
+    private let now: @Sendable () -> ContinuousClock.Instant
 
     /// Where and how a media connection reaches this host (#317). The token is the launch's (never logged).
     struct MediaAccess: Sendable {
@@ -645,10 +648,12 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     /// `onReaderExit` (test seam) runs on the reader thread once it has closed the descriptor.
     init(
         fd: Int32, process: ManagedProcess, stuckWriteLimit: Duration = defaultStuckWriteLimit, logDrained: Task<Void, Never>? = nil,
-        pending: Data = Data(), media: MediaAccess? = nil, onReaderExit: (@Sendable () -> Void)? = nil
+        pending: Data = Data(), media: MediaAccess? = nil, now: @escaping @Sendable () -> ContinuousClock.Instant,
+        onReaderExit: (@Sendable () -> Void)? = nil
     ) {
         let socket = HostSocket(fd: fd)
         self.media = media
+        self.now = now
         // Backpressure: the reader thread stops reading once a line's worth is waiting unread.
         let buffer = OutputBuffer(highWater: BrowserHostCodec.maxLine)
         self.socket = socket
@@ -689,6 +694,8 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     var isWriting: Bool { gate.isHeld }
     /// Test seam: callers parked on the host's exit (the watcher; media connections add none).
     var waiterCountForTesting: Int { process.group.waiterCount }
+    /// Test seam: how the host ended (nil while it runs).
+    var hostTermination: Termination? { process.termination }
 
     /// Returns once the host's exit and stderr tail are in the log (immediately without a log). Test seam.
     func logFlushed() async {
@@ -696,7 +703,7 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     }
 
     func write(_ line: Data) async throws {
-        try await socket.writeWhole(line, gate: gate, stuckWriteLimit: stuckWriteLimit)
+        try await socket.writeWhole(line, gate: gate, stuckWriteLimit: stuckWriteLimit, now: now)
     }
 
     func openMedia() async throws -> any BrowserHostMediaConnection {
@@ -736,7 +743,7 @@ final class UnixSocketHostConnection: BrowserHostConnection {
             try await HostAuth.writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: refused, now: now)
             let (reply, records) = try await HostAuth.readReply(fd, after: afterAuth, deadline: deadline, or: refused, now: now)
             guard reply.id == UnixSocketMediaConnection.handshakeID, reply.ok, reply.result?["media"] == "ready" else { throw refused }
-            let connection = UnixSocketMediaConnection(fd: fd, pending: records, stuckWriteLimit: stuckWriteLimit)
+            let connection = UnixSocketMediaConnection(fd: fd, pending: records, stuckWriteLimit: stuckWriteLimit, now: self.now)
             // Registered after the exit check: a host that exited meanwhile shuts it right here.
             mediaSlot.replace(with: connection.socket, hostGone: process.termination != nil)
             return connection
@@ -753,8 +760,8 @@ final class UnixSocketHostConnection: BrowserHostConnection {
     func terminate(killAfter: Duration) async {
         socket.shutdown()
         process.group.signalLeader(SIGTERM) // under the group's lock: never a reaped (reusable) pid
-        let deadline = ContinuousClock.now + killAfter
-        while process.termination == nil, ContinuousClock.now < deadline, !Task.isCancelled {
+        let deadline = now() + killAfter
+        while process.termination == nil, now() < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(10))
         }
         await process.terminate(grace: process.termination == nil ? .zero : killAfter)
@@ -809,8 +816,10 @@ final class HostSocket: Sendable {
     }
 
     /// One whole line under `gate` (FIFO): non-blocking writes with backoff (1→20 ms), cancellable; no progress for
-    /// `stuckWriteLimit` → `.unavailable("write stalled")`; a failure after part of the line shuts the socket.
-    func writeWhole(_ line: Data, gate: LineGate, stuckWriteLimit: Duration) async throws {
+    /// `stuckWriteLimit` (timed by `now`) → `.unavailable("write stalled")`; a failure after part of the line shuts the socket.
+    func writeWhole(
+        _ line: Data, gate: LineGate, stuckWriteLimit: Duration, now clockNow: @Sendable () -> ContinuousClock.Instant
+    ) async throws {
         guard !line.isEmpty else { return }
         try await gate.acquire()
         defer { gate.release() }
@@ -827,7 +836,7 @@ final class HostSocket: Sendable {
                     stalledSince = nil
                     continue
                 }
-                let now = ContinuousClock.now
+                let now = clockNow()
                 if let stalledSince, now - stalledSince >= stuckWriteLimit { throw BrowserHostError.unavailable("write stalled") }
                 if stalledSince == nil { stalledSince = now }
                 try await Task.sleep(for: pause)

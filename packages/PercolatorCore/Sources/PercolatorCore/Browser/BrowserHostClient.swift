@@ -53,7 +53,8 @@ actor BrowserHostClient {
     private let requestTimeout: Duration
     private let killAfter: Duration
     private let writeTimeout: Duration
-    /// Idle teardown timer only (tests inject a `ManualClock`); other waits use real time.
+    /// Idle teardown timer, `restartDelay` and `healthyUptime` (tests inject a `ManualClock`); request, write and ready
+    /// timeouts use real time.
     private let clock: any Clock<Duration>
 
     private var connection: (any BrowserHostConnection)?
@@ -76,8 +77,10 @@ actor BrowserHostClient {
     private var writeDeadlines: [Int: Task<Void, Never>] = [:]
     private var nextID = 1
     private var restartUsed = false
-    private var restartNotBefore: ContinuousClock.Instant?
-    private var runningSince: ContinuousClock.Instant?
+    /// Time since the last crash on `clock` (nil: no relaunch wait pending).
+    private var sinceCrash: (@Sendable () -> Duration)?
+    /// Time on `clock` since the current host became ready (nil: none running).
+    private var runningFor: (@Sendable () -> Duration)?
     private var state: BrowserHostStatus = .stopped
     private var closed = false
     private var tracked: [BrowserHostTabInfo] = []
@@ -265,7 +268,7 @@ actor BrowserHostClient {
         guard state == .fused else { return }
         state = .stopped
         restartUsed = false
-        restartNotBefore = nil
+        sinceCrash = nil
     }
 
     func stop() async {
@@ -273,11 +276,11 @@ actor BrowserHostClient {
         closed = true
         let stopping = connection
         detach()
-        restartNotBefore = nil
+        sinceCrash = nil
         let restartWaiting = restartWaiters.values
         restartWaiters.removeAll()
         restartWaiting.forEach { $0.resume() }
-        runningSince = nil
+        runningFor = nil
         if state != .fused {
             state = .stopped
             restartUsed = false
@@ -321,10 +324,10 @@ actor BrowserHostClient {
                 }
                 return
             case .restarting:
-                if let notBefore = restartNotBefore {
+                if let sinceCrash, case let remaining = restartDelay - sinceCrash(), remaining > .zero {
                     restartWaiterCount += 1
                     defer { restartWaiterCount -= 1 }
-                    try await sleepOutRestart(until: notBefore)
+                    try await sleepOutRestart(for: remaining)
                 }
                 // stop/recover/another request may have run during the sleep: re-evaluate.
                 if state == .restarting, starting == nil, !closed { startLaunch() }
@@ -358,12 +361,13 @@ actor BrowserHostClient {
         launchWaiters.removeValue(forKey: key)?.resume(throwing: CancellationError())
     }
 
-    /// Waits until `notBefore`, or until `stop()` (which ends every such wait at once: the caller then sees `stopped`), or
+    /// Waits `remaining` on `clock`, or until `stop()` (which ends every such wait at once: the caller then sees `stopped`), or
     /// throws `CancellationError` once the caller is cancelled.
-    private func sleepOutRestart(until notBefore: ContinuousClock.Instant) async throws {
+    private func sleepOutRestart(for remaining: Duration) async throws {
         let key = UUID()
+        let clock = clock
         let timer = Task { [weak self] in
-            guard (try? await Task.sleep(until: notBefore, clock: .continuous)) != nil else { return }
+            guard (try? await clock.sleep(for: remaining)) != nil else { return }
             await self?.endRestartWait(key, with: .success(()))
         }
         defer { timer.cancel() }
@@ -426,8 +430,8 @@ actor BrowserHostClient {
         }
         try await waitForReady(generation: mine)
         state = .running
-        restartNotBefore = nil
-        runningSince = .now
+        sinceCrash = nil
+        runningFor = clock.stopwatch()
         try await replayTabs(generation: mine)
     }
 
@@ -527,8 +531,8 @@ actor BrowserHostClient {
     private func retire() async {
         let old = connection
         detach()
-        if let since = runningSince, ContinuousClock.now - since >= healthyUptime { restartUsed = false }
-        runningSince = nil
+        if let runningFor, runningFor() >= healthyUptime { restartUsed = false }
+        runningFor = nil
         state = .stopped
         failPending(Self.stoppedError)
         if let old { await old.terminate(killAfter: killAfter) }
@@ -558,15 +562,15 @@ actor BrowserHostClient {
 
     /// A crash or failed launch: first spends the one relaunch, second (without `healthyUptime` running) trips the fuse.
     private func registerCrash() {
-        if let since = runningSince, ContinuousClock.now - since >= healthyUptime { restartUsed = false }
-        runningSince = nil
+        if let runningFor, runningFor() >= healthyUptime { restartUsed = false }
+        runningFor = nil
         if restartUsed {
             state = .fused
-            restartNotBefore = nil
+            sinceCrash = nil
         } else {
             restartUsed = true
             state = .restarting
-            restartNotBefore = ContinuousClock.now.advanced(by: restartDelay)
+            sinceCrash = clock.stopwatch()
         }
         publish(BrowserHostEvent(event: BrowserHostEventName.hostLost, data: ["status": state == .fused ? "fused" : "restarting"]))
     }

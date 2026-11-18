@@ -362,7 +362,8 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func terminateKillsMembersIgnoringTermAfterTheLeaderExited() async throws {
-        let process = try launch(#"sh -c 'trap "" TERM; sleep 60' & echo $!"#)
+        // The member prints its own pid once its trap is installed (#775): `$!` from the parent came before the trap.
+        let process = try launch(#"sh -c 'trap "" TERM; echo $$; sleep 60' &"#)
         var lines = process.output.makeAsyncIterator()
         guard case let .line(data)? = await lines.next(), let member = pid_t(String(decoding: data, as: UTF8.self)) else {
             Issue.record("expected the member pid"); return
@@ -375,7 +376,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func terminateKillsMembersIgnoringTermWhileTheLeaderDiesToIt() async throws {
-        let process = try launch(#"sh -c 'trap "" TERM; sleep 60' & echo $!; wait"#)
+        let process = try launch(#"sh -c 'trap "" TERM; echo $$; sleep 60' & wait"#)
         var lines = process.output.makeAsyncIterator()
         guard case let .line(data)? = await lines.next(), let member = pid_t(String(decoding: data, as: UTF8.self)) else {
             Issue.record("expected the member pid"); return

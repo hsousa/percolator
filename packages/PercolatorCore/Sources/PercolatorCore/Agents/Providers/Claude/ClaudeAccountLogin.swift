@@ -338,7 +338,7 @@ actor AccountLoginService: AccountLoginRunning {
     /// was abandoned by its connection, so it ends as `.connectionLost` (`.shutdown` once shutdown has begun).
     private func awaitURL(account: AccountID, token: UUID) async throws -> String {
         let deadline = ContinuousClock.now + urlTimeout
-        var graceEnds: ContinuousClock.Instant?
+        var graceWaited: (@Sendable () -> Duration)?
         while true {
             guard let login = logins[account], login.token == token else {
                 throw Interrupted(end: interruptions.removeValue(forKey: token) ?? .cancelled)
@@ -348,7 +348,7 @@ actor AccountLoginService: AccountLoginRunning {
             if exited { _ = await login.process.waitForExit() }
             guard logins[account]?.token == token else { continue }
             let output = LoginOutput(stdout: login.process.stdoutText, stderr: login.process.stderrText, ended: exited)
-            if let link = link(of: login, printed: output.url, exited: exited, graceEnds: &graceEnds) {
+            if let link = link(of: login, printed: output.url, exited: exited, graceWaited: &graceWaited) {
                 logins[account]?.hasURL = true
                 logins[account]?.handedOutLoopback = link.loopback
                 Task { await self.watch(account: account, token: token) }
@@ -379,18 +379,17 @@ actor AccountLoginService: AccountLoginRunning {
 
     /// The link to hand out now, if any. Not `loopback`: the printed link as soon as it is out. `loopback`: the link the
     /// CLI handed to `BROWSER` as soon as it is a loopback link, unless the CLI exited (its listener is gone); else, once
-    /// the printed link is out, that one after `loopbackGrace` (started by the first poll that sees it; at once if the
-    /// CLI exited).
+    /// the printed link is out, that one after `loopbackGrace` on `clock` (started by the first poll that sees it; at once
+    /// if the CLI exited).
     private func link(
-        of login: Login, printed: String?, exited: Bool, graceEnds: inout ContinuousClock.Instant?
+        of login: Login, printed: String?, exited: Bool, graceWaited: inout (@Sendable () -> Duration)?
     ) -> (url: String, loopback: Bool)? {
         guard login.loopback else { return printed.map { ($0, false) } }
         if !exited, let recorded = login.capture.recordedLink(), Self.isLoopbackLink(recorded) { return (recorded, true) }
         guard let printed else { return nil }
-        let now = ContinuousClock.now
-        let ends = graceEnds ?? now + loopbackGrace
-        graceEnds = ends
-        return exited || now >= ends ? (printed, false) : nil
+        let waited = graceWaited ?? clock.stopwatch()
+        graceWaited = waited
+        return exited || waited() >= loopbackGrace ? (printed, false) : nil
     }
 
     /// After the link: reports the paste prompt once (and again when it comes back after a submitted code), then how

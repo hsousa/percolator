@@ -52,7 +52,7 @@ actor PairingCoordinator {
         self.deviceStore = deviceStore
         self.clock = clock
         self.maxCoolingSources = maxCoolingSources
-        elapsed = Self.elapsed(on: clock)
+        elapsed = clock.stopwatch()
         let (stream, continuation) = AsyncStream<Delivery>.makeStream(bufferingPolicy: .unbounded)
         deliveries = continuation
         deliveryTask = Task {
@@ -99,11 +99,6 @@ actor PairingCoordinator {
     var coolingSourceCount: Int {
         prune(now: elapsed())
         return coolingUntil.count
-    }
-
-    private static func elapsed<C: Clock>(on clock: C) -> @Sendable () -> Duration where C.Duration == Duration {
-        let origin = clock.now
-        return { origin.duration(to: clock.now) }
     }
 
     /// Registers the single pending pairing; throws `pairingBusy` while one is pending (a reconnecting device waits too)

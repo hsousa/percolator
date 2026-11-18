@@ -37,18 +37,26 @@ struct BrowserHostReaperTests {
         #expect(!Self.exists(file))
     }
 
-    /// A host ignoring SIGTERM is SIGKILLed after the grace.
+    /// A host ignoring SIGTERM is SIGKILLed after the grace, not before: the grace runs on the manual clock and the host
+    /// has its trap installed before the TERM (#772: a TERM before the trap killed it at once).
     @Test func aHostIgnoringTermIsKilledAfterTheGrace() async throws {
-        let rig = try Rig(body: "trap '' TERM\nwhile [ ! -f \"$OUT/go\" ]; do sleep 0.05; done")
+        let rig = try Rig.ignoringTerm()
         defer { rig.remove() }
         let process = try rig.process()
         let pid = try #require(await rig.pid())
         let file = rig.temp.url.appending(path: BrowserHostReaper.fileName)
         BrowserHostReaper.record(pid: process.pid, to: file)
-        let started = ContinuousClock.now
-        #expect(await BrowserHostReaper.reap(pidFile: file, grace: .milliseconds(300)) == pid)
-        #expect(ContinuousClock.now - started >= .milliseconds(300))
-        #expect(await UnixSocketHostLauncherTests.gone(pid))
+        let clock = ManualClock()
+        let grace: Duration = .seconds(5)
+        let reap = Task { await BrowserHostReaper.reap(pidFile: file, grace: grace, clock: clock) }
+        // One poll short of the grace: still waiting, the host still there.
+        await clock.waitForSleepers(1)
+        clock.advance(by: grace - BrowserHostReaper.pollInterval)
+        await clock.waitForSleepers(1)
+        #expect(process.termination == nil, "not killed before the grace ended")
+        clock.advance(by: BrowserHostReaper.pollInterval)
+        #expect(await untilCancelled(reap) == pid)
+        #expect(await untilCancelled { await process.waitForExit() } == .signaled(SIGKILL))
         #expect(!Self.exists(file))
     }
 
@@ -76,18 +84,20 @@ struct BrowserHostReaperTests {
 
     /// A cancelled reap stops waiting (no spinning until the grace ends) and goes straight to SIGKILL.
     @Test func aCancelledReapKillsAtOnce() async throws {
-        let rig = try Rig(body: "trap '' TERM\nwhile [ ! -f \"$OUT/go\" ]; do sleep 0.05; done")
+        let rig = try Rig.ignoringTerm()
         defer { rig.remove() }
         let process = try rig.process()
         let pid = try #require(await rig.pid())
         let file = rig.temp.url.appending(path: BrowserHostReaper.fileName)
         BrowserHostReaper.record(pid: process.pid, to: file)
-        // A grace beyond the time limit: only the cancel can end the wait in time (#472).
-        let reap = Task { await BrowserHostReaper.reap(pidFile: file, grace: TestTiming.beyondTheTimeLimit) }
-        try await Task.sleep(for: .milliseconds(200))
+        // A clock that never advances: only the cancel can end the wait (#472), and it is sleeping when cancelled.
+        let clock = ManualClock()
+        let reap = Task { await BrowserHostReaper.reap(pidFile: file, grace: .seconds(5), clock: clock) }
+        await clock.waitForSleepers(1)
+        #expect(process.termination == nil)
         reap.cancel()
         #expect(await untilCancelled(reap) == pid)
-        #expect(await UnixSocketHostLauncherTests.gone(pid))
+        #expect(await untilCancelled { await process.waitForExit() } == .signaled(SIGKILL))
         #expect(!Self.exists(file))
     }
 

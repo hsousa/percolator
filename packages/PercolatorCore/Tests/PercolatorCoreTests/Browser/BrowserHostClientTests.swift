@@ -90,8 +90,10 @@ struct BrowserHostClientTests {
     // 3
     @Test func crashFailsInFlightAndRelaunchReplaysTabsWithLatestURL() async throws {
         let fake = FakeBrowserHost()
-        let restartDelay: Duration = .milliseconds(150)
-        let client = makeClient(fake, restartDelay: restartDelay)
+        // The restart delay runs on the manual clock (#775): no relaunch before the advance, one after.
+        let restartDelay: Duration = .seconds(1)
+        let clock = ManualClock()
+        let client = makeClient(fake, restartDelay: restartDelay, clock: clock)
         let events = await client.events
         let sawURL = Task { () -> BrowserHostEvent? in
             for await event in events where event.event == BrowserHostEventName.url { return event }
@@ -106,15 +108,21 @@ struct BrowserHostClientTests {
         fake.hang(BrowserHostOp.reload)
         let inFlight = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1")) }
         #expect(await eventually { fake.requests(op: BrowserHostOp.reload).count == 1 })
-        let crashedAt = ContinuousClock.now
         fake.crash()
         let failure = await hostError { _ = try await inFlight.value }
         #expect(failure == .unavailable("crashed"))
         #expect(await client.status == .restarting)
 
         fake.unhang(BrowserHostOp.reload)
-        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.back, tab: "t2"))
-        #expect(ContinuousClock.now - crashedAt >= restartDelay)
+        let next = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.back, tab: "t2")) }
+        // One tick short of the delay: the request still waits, nothing relaunched.
+        await clock.waitForSleepers(1)
+        clock.advance(by: restartDelay - .milliseconds(1))
+        await clock.waitForSleepers(1)
+        #expect(await client.restartWaiterCount == 1)
+        #expect(fake.launchCount == 1)
+        clock.advance(by: .milliseconds(1))
+        _ = try await untilCancelled(next)
         #expect(fake.launchCount == 2)
         let second = fake.received.filter { $0.launch == 2 }.map(\.request)
         #expect(second.map(\.op) == [BrowserHostOp.tabCreate, BrowserHostOp.tabCreate, BrowserHostOp.back])
@@ -543,9 +551,13 @@ struct BrowserHostClientTests {
         try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
         fake.crash()
         #expect(await eventually { await client.status == .restarting })
-        _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1"))
+        // The restart delay and the uptime are on the manual clock too.
+        let relaunching = Task { try await client.send(BrowserHostRequest(op: BrowserHostOp.reload, tab: "t1")) }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(20))
+        _ = try await untilCancelled(relaunching)
         #expect(fake.launchCount == 2)
-        try await Task.sleep(for: healthyUptime * 2)
+        clock.advance(by: healthyUptime)
         try await client.destroyTab(id: "t1")
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(20))

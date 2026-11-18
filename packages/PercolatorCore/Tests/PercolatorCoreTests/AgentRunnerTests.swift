@@ -457,8 +457,9 @@ final class OrderedLog: Sendable {
         defer { temp.remove() }
         // A grace far longer than the bound below: only the prompt's expedite can end the retirement in time, however slow the machine.
         let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), retirementGrace: .seconds(120), report: { _ in })
-        // Finishes its turn at once, then ignores SIGTERM, so a retirement only ends at the SIGKILL.
-        let script = #"echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; trap '' TERM; while :; do sleep 0.1; done"#
+        // Ignores SIGTERM (before its result: the retirement's TERM can't come before the trap, #775), then finishes its
+        // turn at once, so a retirement only ends at the SIGKILL.
+        let script = #"trap '' TERM; echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; while :; do sleep 0.1; done"#
         let launch: AgentRunner.Launcher = {
             ProcessConfiguration(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin"], currentDirectory: temp.url)
         }

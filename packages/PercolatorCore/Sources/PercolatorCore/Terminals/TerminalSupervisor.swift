@@ -119,7 +119,7 @@ actor TerminalSupervisor: TerminalAttaching {
         self.flushInterval = flushInterval
         self.flushMaxStaleness = flushMaxStaleness
         self.flushClock = flushClock
-        flushElapsed = Self.elapsed(on: flushClock)
+        flushElapsed = flushClock.stopwatch()
         self.scrollbackCapacity = scrollbackCapacity
         self.subscriberPendingLimit = subscriberPendingLimit
         self.now = now
@@ -669,12 +669,6 @@ extension TerminalSupervisor {
     /// Each starts with `TerminalModeReset`: the program before it may have died with its modes on.
     static let restoredMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
     static let restartedMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: terminal restarted]\u{1B}[0m\r\n"
-
-    /// Time on `clock` since this call, as a closure (an `any Clock`'s instants can't be subtracted without opening it).
-    fileprivate static func elapsed<C: Clock<Duration>>(on clock: C) -> @Sendable () -> Duration {
-        let start = clock.now
-        return { start.duration(to: clock.now) }
-    }
 
     fileprivate func scrollbackStore(_ projectID: ProjectID) -> ScrollbackStore? {
         paths.map { ScrollbackStore(directory: $0.projectDirectory(projectID).appending(path: "terminals", directoryHint: .isDirectory)) }

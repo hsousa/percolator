@@ -80,14 +80,30 @@ import Testing
         let f = try await LoginFixture.make()
         defer { f.temp.remove() }
         let work = try await f.accounts.create(label: "Work")
-        try f.fake.enqueue(FakeLine.loginOpening + ["#partial Paste code here if prompted > ", "#await", "#exit 0"])
-        let logins = f.service()
+        try f.fake.enqueue(FakeLine.loginOpening + ["#partial Paste code here if prompted > ", "#touch printed", "#await", "#exit 0"])
+        // The grace and the polls run on the manual clock (#775): the printed link comes out only once the grace has
+        // passed on it, however long the machine took.
+        let clock = ManualClock()
+        let grace: Duration = .seconds(10)
+        let poll: Duration = .milliseconds(100)
+        let logins = f.service(loopbackGrace: grace, pollInterval: poll, clock: clock)
         let reports = LoginReports()
 
-        let started = ContinuousClock.now
-        #expect(try await logins.start(work.id, reports: reports) == FakeLine.loginURL)
+        let start = Task { try await logins.start(work.id, reports: reports) }
+        // The link is out before the clock moves: polls that saw no link yet would move the clock past the grace
+        // without any grace waited, and the check below would pass on a login that never waited it.
+        #expect(await f.fake.reached("printed"))
+        // One poll per sleeper from here to the end of the test (the watch after the link polls on the clock too).
+        let advancing = Task {
+            while !Task.isCancelled {
+                await clock.waitForSleepers(1)
+                clock.advance(by: poll)
+            }
+        }
+        defer { advancing.cancel() }
+        #expect(try await untilCancelled(start) == FakeLine.loginURL)
         // It waited the grace for a loopback link first.
-        #expect(ContinuousClock.now - started >= LoginFixture.loopbackGrace)
+        #expect(clock.now.offset >= grace)
         #expect(await reports.wait(for: 1) == [.needsCode])
         try await logins.submitCode(work.id, code: "abc")
         #expect(try await f.fake.waitForStdin(count: 1) == ["abc"])

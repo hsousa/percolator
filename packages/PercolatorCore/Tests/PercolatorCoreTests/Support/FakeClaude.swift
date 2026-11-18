@@ -7,7 +7,7 @@ import PercolatorProtocol
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line, past (but logging) any `initialize`/`get_settings` request it meets, so a scenario that doesn't answer the runner's startup requests still awaits the prompt; `#control JSON` reads one stdin line (a control request), logs it and answers it with a success `control_response` of the same `request_id` whose payload is JSON; `#control-error MESSAGE` answers with an error one (MESSAGE needs no JSON escaping); `#control-silent` reads one line and answers nothing; `#hang` reads stdin until it closes, then exits 0;
-/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in), or exits 1 once orphaned (a killed test run); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), its `PATH` (`launchPaths()`), its `ZDOTDIR`/`PERCOLATOR_SHIMS_DIR` (`launchZshVariables()`), and so is its pid (`launchPIDs()`); a `--mcp-config` file is copied as `mcp-<n>.json` (`mcpConfigs()`), `PERCOLATOR_MCP_*` go to `env.log`. `@SESSION@` in a printed line becomes the session ID the fake was
+/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in), or exits 1 once orphaned (a killed test run); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#touch NAME` creates `NAME` in the fake's directory: the steps before it (a trap, a printed line) are done, a test awaits `reached(NAME)` before it signals the fake or depends on them (#775); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), its `PATH` (`launchPaths()`), its `ZDOTDIR`/`PERCOLATOR_SHIMS_DIR` (`launchZshVariables()`), and so is its pid (`launchPIDs()`); a `--mcp-config` file is copied as `mcp-<n>.json` (`mcpConfigs()`), `PERCOLATOR_MCP_*` go to `env.log`. `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
 ///
 /// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
@@ -80,6 +80,7 @@ struct FakeClaude {
         '#closestdin') exec 0<&- ;;
         '#trapterm') trap 'print -r -- term >> "$dir/term.log"; exit 0' TERM ;;
         '#ignoreterm') trap '' TERM ;;
+        '#touch '*) : > "$dir/${step#'#touch '}" ;;
         '#stderr '*) print -r -u2 -- "${step#'#stderr '}" ;;
         '#browser '*) [[ -n ${BROWSER-} ]] && "$BROWSER" "${step#'#browser '}" ;;
         '#exit '*) exit ${step#'#exit '} ;;
@@ -177,6 +178,12 @@ struct FakeClaude {
 
     /// Whether a `#trapterm` step's SIGTERM handler ran (the process got its grace before any SIGKILL).
     var termHandled: Bool { FileManager.default.fileExists(atPath: directory.appending(path: "term.log").path) }
+
+    /// Waits until a `#touch name` step ran (readiness, #775). False only when the test's time limit cancels the wait.
+    func reached(_ name: String) async -> Bool {
+        let path = directory.appending(path: name).path
+        return await waitFor { FileManager.default.fileExists(atPath: path) }
+    }
 
     /// Creates `name` in the fake's directory, releasing a `#waitfile name` step (the browser finishing a sign-in).
     func touch(_ name: String) throws {

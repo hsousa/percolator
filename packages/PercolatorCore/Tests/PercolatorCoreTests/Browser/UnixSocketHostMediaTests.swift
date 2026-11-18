@@ -248,9 +248,18 @@ extension UnixSocketHostLauncherTests {
         let rig = try Rig()
         try await Self.withHost(rig) { host in
             host.listener.close()  // socket file gone: every connect attempt fails
-            let started = ContinuousClock.now
-            await Self.expectRefused { _ = try await host.connection.openMedia(timeout: .milliseconds(300)) }
-            #expect(ContinuousClock.now - started >= .milliseconds(250))
+            // Timed by the injected clock (#775): the connect is retried until the clock jumps past the deadline.
+            let clock = TestNow()
+            let connection = host.connection
+            let opening = Task { try await connection.openMedia(timeout: .seconds(5), now: clock.now) }
+            defer { opening.cancel() }
+            // Three reads: the deadline is on the clock, and two failed connects found it not passed: it retries
+            // (giving up at the first failure takes two reads only).
+            #expect(await Self.eventually { clock.reads >= 3 })
+            clock.jump(.seconds(5))
+            await Self.expectRefused(.unavailable("media connect timed out")) {
+                _ = try await withTaskCancellationHandler { try await opening.value } onCancel: { opening.cancel() }
+            }
         }
     }
 

@@ -29,12 +29,15 @@ final class UnixSocketMediaConnection: BrowserHostMediaConnection {
     private let gate = LineGate()
     /// Last control id sent (ids from 1, per connection).
     private let lastID = Mutex(0)
+    /// Times `stuckWriteLimit` (the owning host connection's `now`).
+    private let now: @Sendable () -> ContinuousClock.Instant
 
     /// `pending` = bytes read after the `media` reply (the first records). `onReaderExit` (test seam) runs on the reader thread after the stream finished.
     init(
         fd: Int32, pending: Data = Data(), stuckWriteLimit: Duration = UnixSocketHostConnection.defaultStuckWriteLimit,
-        onReaderExit: (@Sendable () -> Void)? = nil
+        now: @escaping @Sendable () -> ContinuousClock.Instant, onReaderExit: (@Sendable () -> Void)? = nil
     ) {
+        self.now = now
         let socket = HostSocket(fd: fd)
         let (records, continuation) = AsyncStream.makeStream(of: HostMediaRecord.self,
                                                              bufferingPolicy: .bufferingOldest(Self.recordBuffer))
@@ -79,7 +82,7 @@ final class UnixSocketMediaConnection: BrowserHostMediaConnection {
             id += 1
             return id
         }
-        try await socket.writeWhole(HostMediaCodec.control(control, id: id), gate: gate, stuckWriteLimit: stuckWriteLimit)
+        try await socket.writeWhole(HostMediaCodec.control(control, id: id), gate: gate, stuckWriteLimit: stuckWriteLimit, now: now)
     }
 
     func close() async {

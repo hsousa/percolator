@@ -26,6 +26,8 @@ struct SessionWorkspaceView: View {
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = bodyProbe?.hit(.workspace)
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = Perf.client.emitEvent(Perf.Name.viewBody, "workspace")
         let layout = facts.layout
         let selection = scene.selection(in: facts.sessionID, layout: layout)
         GeometryReader { row in

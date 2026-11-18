@@ -14,7 +14,7 @@ import Testing
             Perf.Name.eventApply, Perf.Name.agentPublish, Perf.Name.sceneStatePersist, Perf.Name.sessionSwitch,
             Perf.Name.switchSurfaceBody, Perf.Name.switchTranscriptMake, Perf.Name.switchTranscriptFill,
             Perf.Name.terminalDeliver, Perf.Name.terminalParse, Perf.Name.terminalReattach, Perf.Name.viewBody,
-            Perf.Name.transcriptRows, Perf.Name.transcriptUpdate, Perf.Name.markdownParse,
+            Perf.Name.viewTeardown, Perf.Name.transcriptRows, Perf.Name.transcriptUpdate, Perf.Name.markdownParse,
             Perf.Name.request, Perf.Name.stateWrite, Perf.Name.sessionUpserted, Perf.Name.gitSpawn, Perf.Name.agentFrame,
             Perf.Name.agentSend, Perf.Name.agentSubscribe, Perf.Name.historyRebuild,
         ]
@@ -22,7 +22,7 @@ import Testing
             "store.apply", "agent.publish", "scene.persist", "session.switch",
             "switch.surface.body", "switch.transcript.make", "switch.transcript.fill",
             "terminal.deliver", "terminal.parse", "terminal.reattach", "view.body",
-            "transcript.rows", "transcript.update", "markdown.parse",
+            "view.teardown", "transcript.rows", "transcript.update", "markdown.parse",
             "request", "state.write", "session.upserted", "git.spawn", "agent.frame",
             "agent.send", "agent.subscribe", "history.rebuild",
         ])

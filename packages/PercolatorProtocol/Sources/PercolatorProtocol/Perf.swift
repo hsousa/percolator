@@ -42,6 +42,8 @@ public enum Perf {
         public static let terminalReattach: StaticString = "terminal.reattach"
         /// A watched view's body ran (#638). Message: the view (`agent.surface`, `composer`, `statusbar`).
         public static let viewBody: StaticString = "view.body"
+        /// A watched view left the hierarchy (#786): what a session switch tears down. Message: the view.
+        public static let viewTeardown: StaticString = "view.teardown"
         // Transcript intervals.
         public static let transcriptRows: StaticString = "transcript.rows"
         public static let transcriptUpdate: StaticString = "transcript.update"

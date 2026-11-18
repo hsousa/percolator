@@ -28,6 +28,8 @@ struct EditorTabStrip: View {
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = bodyProbe?.hit(.tabStrip(region))
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = Perf.client.emitEvent(Perf.Name.viewBody, "tabstrip")
         let tabs = facts.tabs(in: region)
         let surfaces = tabs.map(\.surface)
         let bySurface = Dictionary(tabs.map { ($0.surface, $0) }, uniquingKeysWith: { first, _ in first })

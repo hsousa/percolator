@@ -19,3 +19,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0013](0013-xcslot-per-job-timeline.md) xcslot per-job timeline: store files written by xcslot, streamed by the daemon (#609)
 - [0014](0014-custom-drawn-transcript-rows.md) Transcript rows are CoreText layouts built off main, drawn by thin cells (#729)
 - [0015](0015-worktree-pool.md) Pool and reuse worktrees in stable slots (#748)
+- [0016](0016-kept-agent-surface.md) One agent surface kept across agents; per-agent view state lives outside the views (#786)

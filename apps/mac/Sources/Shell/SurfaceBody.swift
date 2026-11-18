@@ -16,6 +16,8 @@ struct SurfaceBody: View {
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = bodyProbe?.hit(.surfaceBody)
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = Perf.client.emitEvent(Perf.Name.viewBody, "surface.body")
         // Gone: the window's detail replaces the workspace on its next pass.
         if let session = host.store.session(sessionID) {
             content(session)
@@ -92,6 +94,8 @@ private struct AgentTab: View {
     @State private var wantsFocus: Bool?
 
     var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = Perf.client.emitEvent(Perf.Name.viewBody, "agent.tab")
         // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
         ZStack {
             Color.clear
@@ -121,6 +125,7 @@ private struct AgentTab: View {
             lease = SessionLease.acquire(agentID, from: host.agentSessions)
         }
         .onDisappear {
+            Perf.client.emitEvent(Perf.Name.viewTeardown, "agent.tab")
             guard let held = lease else { return }
             lease = nil
             held.release()
@@ -240,6 +245,8 @@ private struct AgentSurfaceHost: View, Equatable {
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = bodyProbe?.hit(.agentSurface)
+        // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
+        let _ = Perf.client.emitEvent(Perf.Name.viewBody, "agent.host")
         let inputs = self.inputs
         let (scene, store, agentID, sessionID) = (actions.scene, actions.host.store, actions.agentID, actions.sessionID)
         AgentSurfaceView(

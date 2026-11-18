@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PercolatorProtocol
 import SwiftUI
 
 /// The composer's text field (#270): a `ComposerNSTextView` showing attachment tokens as chips, bound to the model string
@@ -57,7 +58,10 @@ struct ComposerTextView: NSViewRepresentable {
         context.coordinator.update(from: self)
     }
 
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) { coordinator.typeAhead.isActive = false }
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        Perf.client.emitEvent(Perf.Name.viewTeardown, "composer")
+        coordinator.typeAhead.isActive = false
+    }
 
     /// The proposed width (else the current one) and the text's height at it (`fittingHeight`).
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {

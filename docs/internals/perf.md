@@ -30,7 +30,8 @@ Subsystem `dev.percolator.perf`, `Perf` in PercolatorProtocol (names pinned by `
 | client | `terminal.deliver` | interval | `TerminalSession` per output event on main (#642): replay/live split + handing to renderers (the parse is not in it) | bytes |
 | client | `terminal.parse` | interval | `TerminalFeedQueue` per parse batch, off main (renderer's feed worker) | `replay`/`live` + bytes |
 | client | `terminal.reattach` | event | `TerminalSession` attaching again | `overflow`/`inputDropped` (daemon notice), `streamEnded` (client ended it: past `byteCapacity` or a byte gap), `bind`, `restart` |
-| client | `view.body` | event | body of `AgentSurfaceView`, `Composer`, `StatusBar` (#638: all three count 0 while a reply streams; the transcript and todo strip re-run per publish) | `agent.surface`/`composer`/`statusbar` |
+| client | `view.body` | event | body of `AgentSurfaceView`, `Composer`, `StatusBar` (#638: all three count 0 while a reply streams; the transcript and todo strip re-run per publish) | `agent.surface`/`composer`/`statusbar`; Mac shell (#786, what a session switch re-runs): `workspace`, `tabstrip`, `surface.body`, `agent.tab`, `agent.host` |
+| client | `view.teardown` | event | a session switch's teardown (#786): `TranscriptTableCoordinator.dismantle`, `ComposerTextView.dismantleNSView`, `AgentTab.onDisappear` | `transcript`/`composer`/`agent.tab` |
 | transcript | `transcript.rows` | interval | `TranscriptBuilder.rows`, `IncrementalTranscript.rows` (one per publish) | |
 | transcript | `transcript.update` | interval | `TranscriptTableCoordinator.update` | |
 | transcript | `markdown.parse` | interval | `MarkdownBlockCache.parse` (one finished text, #629) | `main` (a transcript's first fill only; during a scroll = a bug) or `background` |

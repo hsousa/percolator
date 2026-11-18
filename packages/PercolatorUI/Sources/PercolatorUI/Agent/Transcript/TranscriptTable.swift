@@ -217,6 +217,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     func dismantle() {
+        Perf.client.emitEvent(Perf.Name.viewTeardown, "transcript")
         let center = NotificationCenter.default
         let names: [Notification.Name] = [
             NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification,

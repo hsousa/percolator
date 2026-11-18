@@ -1,0 +1,1 @@
+INTERNAL: Decided to keep one agent surface and transcript table across session switches (ADR 0016) and added signposts for what a switch re-runs and tears down. (#786)

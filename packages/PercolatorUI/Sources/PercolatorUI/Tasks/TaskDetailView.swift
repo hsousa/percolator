@@ -11,6 +11,8 @@ struct TaskDetailView: View {
     @State private var retries = 0
     /// The conversation's rows, kept up to date per publish; the subagent's are read from them (#628).
     @State private var transcript = IncrementalTranscript(markingForkPoints: false)
+    /// The subagent transcript's own requests (only its Jump to latest pill writes them): they go with this detail view.
+    @State private var transcriptRequests = AgentSurfaceState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -59,7 +61,7 @@ struct TaskDetailView: View {
             TranscriptView(
                 rows: subagentRows(toolUseID),
                 isTurnActive: task.isRunning, retry: nil, hasMore: session.hasMore, isLoadingOlder: session.isLoadingOlder,
-                loadOlder: { [session] in await session.loadOlder() }, followRequest: 0
+                loadOlder: { [session] in await session.loadOlder() }, state: transcriptRequests
             )
         } else {
             ContentUnavailableView { Text("No transcript", bundle: .module) }

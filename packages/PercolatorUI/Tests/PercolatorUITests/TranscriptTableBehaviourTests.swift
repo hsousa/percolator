@@ -76,7 +76,7 @@ import Testing
 
     @Test func aFollowRequestWhileReadingBackGoesToTheBottom() async throws {
         let probe = try await Self.unpinnedProbe()
-        probe.model.followRequest += 1
+        probe.model.surface.follow()
         await probe.settle()
         Self.expectFollowing(probe)
     }
@@ -245,7 +245,7 @@ import Testing
         coordinator.jumpToLatest()
         coordinator.rowState.toggle("row-1", default: false)
         try await Task.sleep(for: .milliseconds(60))
-        probe.model.followRequest += 1
+        probe.model.surface.follow()
         await probe.settle()
         Self.expectFollowing(probe)
         await probe.scrollToTop()

@@ -12,10 +12,11 @@ public struct TranscriptView: View {
     let isLoadingOlder: Bool
     /// Prepends older rows; true only if any were.
     let loadOlder: (@MainActor @Sendable () async -> Bool)?
-    /// Changes each time the person sends a prompt from this surface: the transcript re-pins and scrolls to the bottom.
-    let followRequest: Int
+    /// The agent's follow requests (each send from its surface: the transcript re-pins and scrolls to the bottom) and
+    /// the pill's jump requests (ADR 0016). The caller's: this view is rebuilt per streamed publish and holds none.
+    let requests: AgentSurfaceState
+    /// Mirrors the table (same for every agent: the table sets it on its first update).
     @State private var showsJumpToLatest = false
-    @State private var jumpRequest = 0
     @Environment(\.messageActionContext) private var messageActionContext
     #if !os(macOS)
     @Environment(\.transcriptFiles) private var files
@@ -24,11 +25,11 @@ public struct TranscriptView: View {
     public init(
         rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
         hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
-        followRequest: Int = 0
+        state: AgentSurfaceState
     ) {
         self.init(
             rows: TranscriptRows(rows), isTurnActive: isTurnActive, retry: retry, hasMore: hasMore, isLoadingOlder: isLoadingOlder,
-            loadOlder: loadOlder, followRequest: followRequest
+            loadOlder: loadOlder, state: state
         )
     }
 
@@ -36,7 +37,7 @@ public struct TranscriptView: View {
     public init(
         rows: TranscriptRows, isTurnActive: Bool, retry: (() -> Void)?,
         hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
-        followRequest: Int = 0
+        state: AgentSurfaceState
     ) {
         self.rows = rows
         self.isTurnActive = isTurnActive
@@ -44,14 +45,14 @@ public struct TranscriptView: View {
         self.hasMore = hasMore
         self.isLoadingOlder = isLoadingOlder
         self.loadOlder = loadOlder
-        self.followRequest = followRequest
+        requests = state
     }
 
     public var body: some View {
         container
             .overlay(alignment: .bottom) {
                 if showsJumpToLatest {
-                    JumpToLatestPill { jumpRequest += 1 }
+                    JumpToLatestPill { [requests] in requests.jump() }
                         .padding(.bottom, Spacing.m)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -69,7 +70,8 @@ public struct TranscriptView: View {
         #if os(macOS)
         TranscriptTable(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
-            loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest, showsJumpToLatest: $showsJumpToLatest
+            loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
+            showsJumpToLatest: $showsJumpToLatest
         )
         // On the table's scroll view only: the pill above is a sibling, so a query for `transcript` never matches it.
         .accessibilityIdentifier("transcript")

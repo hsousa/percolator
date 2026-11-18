@@ -21,9 +21,8 @@ struct AgentTranscriptSection: View {
     let session: AgentSession
     let activity: AgentActivity
     let providerBlock: ProviderBlock?
-    let followRequest: Int
-    /// A send from here (Retry): the surface re-pins the transcript.
-    let onFollow: () -> Void
+    /// The agent's follow and jump requests, read by the transcript only: a send re-runs this section, not the surface.
+    let state: AgentSurfaceState
     let queue: QueueActions
     let fork: ForkAction?
     let linkPreviewer: LinkPreviewer?
@@ -38,7 +37,7 @@ struct AgentTranscriptSection: View {
             hasMore: session.hasMore,
             isLoadingOlder: session.isLoadingOlder,
             loadOlder: { [session] in await session.loadOlder() },
-            followRequest: followRequest
+            state: state
         )
         .transformEnvironment(\.messageActionContext) { [queue, fork] context in
             context.queue = queue
@@ -52,8 +51,9 @@ struct AgentTranscriptSection: View {
 
     private var retry: (() -> Void)? {
         guard let prompt = AgentSurfaceRules.retryPrompt(in: session.conversation) else { return nil }
-        return { [session, onFollow] in
-            onFollow()
+        return { [session, state] in
+            // A send from here: the transcript re-pins.
+            state.follow()
             Task { await session.send(prompt.text, attachments: prompt.attachments) }
         }
     }

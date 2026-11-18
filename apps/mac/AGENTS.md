@@ -2,7 +2,7 @@
 
 Thin shell (ADR 0002): platform-free logic lives in Client/UI with package tests (`HostScope`, notifications, `ErrorMessage` & co: `packages/PercolatorUI/AGENTS.md`; `PendingRoutes`, `AppURLRoute`: Client); here only AppKit, `UNUserNotificationCenter`, `AppModel` wiring.
 
-Dirs: `Sources` (`App`,`Browser`,`Daemon`,`Settings`,`Shell`,`Simulator`), `MenuBar` (target `PercolatorMenuBar`), `Shared` (in both app and helper), `UITests` (`UITests/AGENTS.md`). Daemon counterparts: `packages/PercolatorCore/Sources/PercolatorCore/{Remote,MenuBar,Notifications,Simulators}/AGENTS.md`.
+Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (in both app and helper), `UITests` (`UITests/AGENTS.md`). Daemon counterparts: `packages/PercolatorCore/Sources/PercolatorCore/{Remote,MenuBar,Notifications,Simulators}/AGENTS.md`.
 
 `Percolator.xcodeproj` (ADR 0011): synced folders (new files need no edit), settings in commented `Config/*.xcconfig`. Read `docs/internals/mac-app.md` Project before editing project, xcconfigs or phases.
 
@@ -58,7 +58,7 @@ Dirs: `Sources` (`App`,`Browser`,`Daemon`,`Settings`,`Shell`,`Simulator`), `Menu
 - Site approval notification (#321): `.browserApproval` -> `NotificationContent.site` (title `Allow <site>?`, body `<session> · <project>`, no actions); identifier `<host>|<session>|site` (one per session, newer replaces; in `readIdentifiers`). Retracted via `removeDelivered(identifiers:)` (`sitesChanged`, fed from `store.pendingBrowserApprovals`) once no pending approval; `deliveredSites` = mirror showed one since the post (a banner the mirror never showed stays).
 - Agent reveal (#67; rule: Client AGENTS.md): each window's `SceneSideEffects` iterates its shown host store's `layoutReveals()` (task keyed host+store) → `SceneModel.reveal`. Never raise/activate a window or switch its session. `LayoutRevealUITests` sends `layout.reveal` via `ToolConnectionHelper.send`.
 - #632/#633: no body reads `scene.state` (only `ScenePersistence`) or slot `snapshot`: rows `slots.status(for:)`, `scene.isSelected`; views `SceneModel` cells (new field: `project(from:)`; read-once values: `unobservedState`). Budgets: `store.setHostSetting`.
-- #634: workspace/panels/strips take `WorkspaceFacts`, no `Session` (only `SurfaceBody`; actions read the store). Agent surface inputs: `AgentSurfaceInputs`; closures only in `AgentSurfaceHost`. Pinned: `WorkspaceBodyRunTests`.
+- #634: workspace/panels/strips take `WorkspaceFacts`, no `Session` (only `SurfaceBody`; actions read the store). Agent surface inputs: `AgentSurfaceInputs`; closures only in `AgentSurfaceHost`. Pinned: `WorkspaceBodyRunTests`. Per-agent view state: `scene.surfaceState(for:)` (ADR 0016).
 - Session naming pane: all edits through `SessionNamingPaneModel.write(for:)` (mirrors daemon limits); built-ins `apple`/`cheapest` toggled, never removed.
 
 ## Browser site approval (#321)

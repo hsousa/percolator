@@ -49,14 +49,16 @@ public struct AgentSurfaceView: View {
     /// The transcript's view for the composer's type-ahead (#600): text there redirects to this composer only.
     @State private var typeAheadLink = ComposerTypeAheadLink()
     #endif
-    /// Bumped on every send from here so the transcript re-pins to the bottom.
-    @State private var followRequest = 0
+    /// The host's per-agent state for this agent (ADR 0016); nil: `ownState`.
+    let state: AgentSurfaceState?
+    /// Stands in for a host that owns none (iOS until #643, package tests): lives and dies with this view.
+    @State private var ownState = AgentSurfaceState()
+    /// Per-agent view state (follow and jump requests, the composer's insertion): never `@State` here.
+    private var surface: AgentSurfaceState { state ?? ownState }
     /// The composer holds no text (it reports it): a queued message's Edit is offered only then.
     @State private var composerEmpty = true
     /// The surface's height: a pending request's body scrolls past a share of it (#583).
     @State private var surfaceHeight = 0.0
-    /// A queued message's text taken back by Edit, for the composer to put in.
-    @State private var composerInsertion: ComposerInsertion?
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
     @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
     /// Marks `surface.body` of the session switch this surface was built for (#743).
@@ -87,6 +89,7 @@ public struct AgentSurfaceView: View {
     /// `ProviderUnavailableBanner` and disables send, slash commands, Retry, Fork and queue edits; Interrupt stays.
     /// `onNewSessionInstead` gets the last prompt (`""` when none); `onArchiveInstead` nil hides Archive… (the home).
     /// `providerRecovery` (#457): the banner's Check Again, Open Settings and Switch.
+    /// `state` (ADR 0016): the host's per-agent state object for this agent; nil keeps one with the view.
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, hasSurfaceFocus: Bool = true, onFocusGained: (() -> Void)? = nil,
@@ -105,8 +108,9 @@ public struct AgentSurfaceView: View {
         onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
         attachments: ComposerAttachmentsInput? = nil, providerBlock: ProviderBlock? = nil,
         onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil,
-        providerRecovery: ProviderRecovery = ProviderRecovery()
+        providerRecovery: ProviderRecovery = ProviderRecovery(), state: AgentSurfaceState? = nil
     ) {
+        self.state = state
         self.providerRecovery = providerRecovery
         self.providerBlock = providerBlock
         self.onNewSessionInstead = onNewSessionInstead
@@ -166,8 +170,8 @@ public struct AgentSurfaceView: View {
                 AgentEmptyState()
             } else {
                 AgentTranscriptSection(
-                    session: session, activity: activity, providerBlock: providerBlock, followRequest: followRequest,
-                    onFollow: { followRequest += 1 }, queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer
+                    session: session, activity: activity, providerBlock: providerBlock, state: surface,
+                    queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer
                 )
             }
             AgentTodoSection(session: session, provider: provider, onOpenTasks: onOpenTasks)
@@ -210,9 +214,9 @@ public struct AgentSurfaceView: View {
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused,
                 disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
-                initialText: draft, onSend: { followRequest += 1; onSent() }, onDraftChange: onDraftChange,
+                initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
-                insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 },
+                insertion: surface.composerInsertion, onEmptyChange: { composerEmpty = $0 },
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
@@ -301,9 +305,10 @@ public struct AgentSurfaceView: View {
         // Locked = nothing can be sent: a terminal hand-off or an unavailable provider (#235); the actions say which.
         let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
         let edit = AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked)
+        let surface = self.surface
         return QueueActions(
             sendNow: { [session] id in
-                followRequest += 1
+                surface.follow()
                 Task { await session.sendNow(id) }
             },
             cancel: { [session] id in Task { await session.cancelQueued(id) } },
@@ -312,9 +317,7 @@ public struct AgentSurfaceView: View {
                 let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
                 guard AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked).canEdit else { return }
                 Task {
-                    let taken = await session.takeQueued(id)
-                    guard let insertion = AgentSurfaceRules.insertion(taking: taken, after: composerInsertion) else { return }
-                    composerInsertion = insertion
+                    guard surface.insert(taking: await session.takeQueued(id)) else { return }
                     composerFocused = true
                 }
             },

@@ -280,7 +280,8 @@ import Testing
         var height: CGFloat = 502
         var loadOlder: (@MainActor @Sendable () async -> Bool) = { false }
         var isLoadingOlder = false
-        var followRequest = 0
+        /// The agent's surface state, as its host hands it (ADR 0016).
+        let surface = AgentSurfaceState()
         var isTurnActive = false
         var offersRetry = true
         /// Retry presses (the surface's retry closure).
@@ -321,7 +322,7 @@ import Testing
                 if model.showsTranscript {
                     TranscriptView(
                         rows: model.rows, isTurnActive: model.isTurnActive, retry: model.offersRetry ? { [model] in model.retries += 1 } : nil, hasMore: model.hasMore,
-                        isLoadingOlder: model.isLoadingOlder, loadOlder: model.loadOlder, followRequest: model.followRequest
+                        isLoadingOlder: model.isLoadingOlder, loadOlder: model.loadOlder, state: model.surface
                     )
                 }
             }

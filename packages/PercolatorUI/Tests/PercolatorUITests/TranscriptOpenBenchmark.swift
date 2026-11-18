@@ -52,7 +52,7 @@ struct TranscriptOpenBenchmark {
         var items: [TranscriptItem] = []
         let itemsMS = Self.ms { items = TranscriptItem.items(rows: rows, showsLoadEarlier: true) }
         let versionMS = Self.ms { _ = items.map(\.contentVersion) }
-        let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}).frame(width: 764, height: 700))
+        let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}, state: AgentSurfaceState()).frame(width: 764, height: 700))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 764, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
@@ -78,7 +78,7 @@ struct TranscriptOpenBenchmark {
     /// Seconds until the first pass of a run of `stablePasses` passes with the same geometry.
     func secondsToSettle(_ rows: [TranscriptRow], hasMore: Bool) -> Double {
         let start = ContinuousClock.now
-        let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}, hasMore: hasMore, loadOlder: { false })
+        let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}, hasMore: hasMore, loadOlder: { false }, state: AgentSurfaceState())
             .frame(width: 764, height: 502))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

@@ -323,7 +323,9 @@ private struct AgentSurfaceHost: View, Equatable {
                 guard let current = store.session(sessionID) else { return }
                 scene.confirmingArchive = current
             },
-            providerRecovery: providerRecovery
+            providerRecovery: providerRecovery,
+            // The window's per-agent state (ADR 0016): fetched here, never an `AgentTab` input (#634).
+            state: scene.surfaceState(for: agentID)
         )
         // The agent's transcript layouts (ADR 0014), kept with its warm session: a switch back lays nothing out.
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))

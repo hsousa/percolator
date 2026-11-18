@@ -194,7 +194,7 @@ import Testing
         let exit = try #require(Rows.drawnCells(probe)["x"])
         let button = try #require(exit.retryButton)
         #expect(!button.isHidden)
-        model.followRequest += 1
+        model.surface.follow()
         await probe.settle()
         exit.retry?()
         #expect(model.retries == 1)

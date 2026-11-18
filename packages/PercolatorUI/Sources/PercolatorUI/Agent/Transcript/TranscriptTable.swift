@@ -129,8 +129,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     let wheelRouter = TranscriptWheelRouter()
 
     private var hasUpdated = false
-    private var lastFollowRequest = 0
-    private var lastJumpRequest = 0
+    /// The requests of the last update (readable: tests check a request reached the table).
+    private(set) var lastFollowRequest = 0
+    private(set) var lastJumpRequest = 0
     private var lastTurnActive = false
     private var lastPromptID: String?
     /// Set by Load earlier: the row that was first keeps the top once older rows land above it.

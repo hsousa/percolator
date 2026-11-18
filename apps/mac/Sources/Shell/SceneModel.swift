@@ -285,6 +285,18 @@ final class SceneModel {
         return draft
     }
 
+    /// This window's per-agent surface state (ADR 0016): what an agent's surface has in flight or shows again when it
+    /// comes back. Memory only; dropped with the agent or a host switch, like the drafts.
+    @ObservationIgnored private var surfaceStates: [AgentID: AgentSurfaceState] = [:]
+
+    /// The window's surface state for `agent`: the same object on every ask until the agent is gone.
+    func surfaceState(for agent: AgentID) -> AgentSurfaceState {
+        if let state = surfaceStates[agent] { return state }
+        let state = AgentSurfaceState()
+        surfaceStates[agent] = state
+        return state
+    }
+
     /// Screenshots attached from a simulator tab (#290) for drafts this window hasn't made yet.
     @ObservationIgnored private var pendingStored: [AgentID: [StoredAttachment]] = [:]
 
@@ -478,6 +490,7 @@ final class SceneModel {
     private func clearHostState() {
         tasksModels.removeAll()
         composerDrafts.removeAll()
+        surfaceStates.removeAll()
         pendingStored.removeAll()
         diffSelections.removeAll()
         filesReveals.removeAll()
@@ -681,6 +694,7 @@ final class SceneModel {
         if let agent = returnConfirmation, !agentIDs.contains(agent) { returnConfirmation = nil }
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
         composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
+        surfaceStates = surfaceStates.filter { agentIDs.contains($0.key) }
         pendingStored = pendingStored.filter { agentIDs.contains($0.key) }
         let terminalIDs = Set(sessions.flatMap(\.terminals).map(\.id))
         dismissedRestoreNotices = dismissedRestoreNotices.filter { terminalIDs.contains($0.key) }

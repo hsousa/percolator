@@ -31,7 +31,7 @@ struct TranscriptScrollBenchmark {
         var rows = (0..<6).map { TranscriptRow.text(id: "before-\($0)", text: "Paragraph \($0) with *some* text.", isStreaming: false) }
         rows.append(.text(id: "context", text: Self.contextMessage(tables: tables), isStreaming: false))
         rows += (0..<6).map { TranscriptRow.text(id: "after-\($0)", text: "Paragraph \($0).", isStreaming: false) }
-        let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}).frame(width: 900, height: 700))
+        let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}, state: AgentSurfaceState()).frame(width: 900, height: 700))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host

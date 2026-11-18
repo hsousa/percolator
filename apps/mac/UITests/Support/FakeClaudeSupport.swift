@@ -406,15 +406,16 @@ extension PercolatorUITestCase {
 /// `/context`-style answers of five 40-row markdown tables each (inline code, bold, a right-aligned number column).
 /// The first prompt contains `firstMarker`, the last answer is `lastMarker`. Lines carry `@ID@` for the session id.
 ///
-/// Sizing: the daemon cuts a subscribe snapshot to `ConversationWindow.byteBudget` (4 MiB of encoded items plus their
-/// tool results; there is no item cap), and the app fetches older items (`agent.history`, a page is at most 200 items
-/// and 4 MiB) only when the snapshot says `hasMore`, through the transcript's `load-earlier` button. Nothing on the
-/// client caps rows, so bytes alone trigger paging. Four MiB of rendered markdown would be far too tall to scroll through
-/// in a UI test, so most of the bytes are tool results, which a collapsed tool line shows as one row: each exchange
-/// carries three results of `resultLength` characters (just under `ToolResult.maxContentLength`, 32,768, so none is
-/// cut). The transcript is ~6.0 MB and rebuilds into 241 items: the snapshot starts at item 74 (all the `/context`
-/// answers but the first), and the oldest 18 exchanges, with the first marker, arrive only after one `load-earlier`
-/// click (one page of 74 items, under the 200-item page limit).
+/// Sizing: the daemon cuts a subscribe snapshot to `ConversationWindow.snapshotByteBudget` (1 MiB of encoded items plus
+/// their tool results; there is no item cap), and the app fetches older items (`agent.history`, a page is at most 200
+/// items and 4 MiB) only when the snapshot says `hasMore`, through the transcript's `load-earlier` button. Nothing on the
+/// client caps rows, so bytes alone trigger paging. Megabytes of rendered markdown would be far too tall to scroll
+/// through in a UI test, so most of the bytes are tool results, which a collapsed tool line shows as one row: each
+/// exchange carries three results of `resultLength` characters (just under `ToolResult.maxContentLength`, 32,768, so
+/// none is cut). The transcript is ~6.0 MB and rebuilds into 241 items. A restarted daemon decodes only its newest
+/// ~4 MiB first (#648), numbered from 0, and the snapshot is the newest 1 MiB of that; the first page reaches the start
+/// of the decoded part, so the daemon loads the rest below index 0 and the page crosses it (#781). The oldest exchanges,
+/// with the first marker, arrive after a couple of `load-earlier` clicks.
 /// Kept in step by hand with `TranscriptLargeConversation` (its newest rows, for PercolatorUI's tests) and
 /// `TranscriptScrollBenchmark.contextMessage` in `packages/PercolatorUI/Tests/PercolatorUITests`: a change to the shape of
 /// one goes to the others.

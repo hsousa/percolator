@@ -97,14 +97,12 @@ import Testing
         #expect(conversation.toolResults == ["t1": newer, "t0": other])
     }
 
-    @Test func aPageLongerThanTheBaseIsRefused() {
+    /// A daemon that loaded only the recent part of a transcript first puts the older part at negative indices (#648),
+    /// so a page may reach below index 0 (#781).
+    @Test func aPageLongerThanTheBaseTakesTheBaseBelowZero() {
         var conversation = Conversation(items: [Self.user("u1")], baseIndex: 1)
-        let refused = conversation.prepend([Self.user("a"), Self.user("b")], toolResults: [:])
-        #expect(!refused)
-        #expect(conversation.baseIndex == 1)
-        #expect(conversation.items == [Self.user("u1")])
-        let accepted = conversation.prepend([Self.user("u0")], toolResults: [:])
-        #expect(accepted)
-        #expect(conversation.baseIndex == 0)
+        conversation.prepend([Self.user("a"), Self.user("b"), Self.user("u0")], toolResults: [:])
+        #expect(conversation.baseIndex == -2)
+        #expect(conversation.items == [Self.user("a"), Self.user("b"), Self.user("u0"), Self.user("u1")])
     }
 }

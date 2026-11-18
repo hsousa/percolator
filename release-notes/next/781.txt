@@ -1,0 +1,1 @@
+Fixed: Load earlier did nothing in a long conversation reopened after a daemon restart or a long idle, so its oldest messages could not be reached. (#781)

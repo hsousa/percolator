@@ -68,14 +68,12 @@ public struct Conversation: Codable, Hashable, Sendable {
     }
 
     /// Puts an older page in front of the items. `toolResults` only fills in results this conversation doesn't have.
-    /// Refuses (false, nothing changed) a page longer than `baseIndex`: nothing comes before index 0.
-    @discardableResult
-    public mutating func prepend(_ older: [ConversationItem], toolResults olderResults: [String: ToolResult]) -> Bool {
-        guard older.count <= baseIndex else { return false }
+    /// `baseIndex` may go below 0: a daemon that loaded a transcript's recent part first numbers it from 0 and the older
+    /// part below (#648). The caller checks that the page joins (`AgentSession.loadOlder`).
+    public mutating func prepend(_ older: [ConversationItem], toolResults olderResults: [String: ToolResult]) {
         items.insert(contentsOf: older, at: 0)
         baseIndex -= older.count
         toolResults.merge(olderResults) { current, _ in current }
-        return true
     }
 
     public mutating func apply(_ event: AgentEvent) {

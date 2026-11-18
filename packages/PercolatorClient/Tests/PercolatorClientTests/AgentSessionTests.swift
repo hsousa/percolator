@@ -259,6 +259,32 @@ import Testing
         await session.stop()
     }
 
+    /// The daemon loads a long transcript's recent part first and puts the rest at negative indices (#648): the page
+    /// that reaches it is longer than the window's base (#781: it was refused, so Load earlier never got past it).
+    @Test(.timeLimit(.minutes(1)))
+    func loadOlderPrependsAPageReachingBelowIndexZero() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u1", "u2"], from: 1, hasMore: true), stream))
+        source.enqueuePage(Self.page(["a", "b", "u0"], from: -2, hasMore: true))
+        source.enqueuePage(Self.page(["z"], from: -3, hasMore: false))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+
+        #expect(await session.loadOlder())
+        #expect(Self.ids(session.conversation) == ["a", "b", "u0", "u1", "u2"])
+        #expect(session.conversation.baseIndex == -2)
+        #expect(session.hasMore)
+
+        #expect(await session.loadOlder())
+        #expect(Self.ids(session.conversation) == ["z", "a", "b", "u0", "u1", "u2"])
+        #expect(session.conversation.baseIndex == -3)
+        #expect(!session.hasMore)
+        #expect(source.recorded.historyBefores == [1, -2])
+        await session.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aPageThatNoLongerJoinsTheWindowIsDropped() async {
         let source = FakeAgentSource()

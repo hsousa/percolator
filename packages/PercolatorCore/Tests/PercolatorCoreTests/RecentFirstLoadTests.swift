@@ -72,6 +72,12 @@ import PercolatorProtocol
         #expect(paged.toolResults == whole.toolResults)
         #expect(paged.baseIndex == -page.items.count)
         #expect(R.turnResults(whole).count == 6)
+
+        // What a client does with the page (#781: it refused one reaching below index 0, so its history never grew).
+        var client = snapshot.conversation
+        client.prepend(page.items, toolResults: page.toolResults)
+        #expect(client.items == whole.items)
+        #expect(client.baseIndex == page.firstIndex)
     }
 
     @Test(.timeLimit(.minutes(1)))

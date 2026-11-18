@@ -258,7 +258,7 @@ public final class AgentSession {
             guard state.baseIndex == before, page.firstIndex + page.items.count == before else { return false }
             // Pending events note item indexes against the window they land in: fold them before it grows.
             fold()
-            guard state.prepend(page.items, toolResults: page.toolResults) else { return false }
+            state.prepend(page.items, toolResults: page.toolResults)
             journal.noteReset()
             needsPublish = true
             hasMore = page.hasMore

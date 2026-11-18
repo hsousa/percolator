@@ -27,7 +27,7 @@ import Testing
         }
 
         mutating func prepend(_ items: [ConversationItem]) {
-            guard conversation.prepend(items, toolResults: [:]) else { return }
+            conversation.prepend(items, toolResults: [:])
             journal.noteReset()
         }
 
@@ -174,9 +174,12 @@ import Testing
         let transcript = IncrementalTranscript()
         var previous: TranscriptRows?
         Self.check(driver, transcript, previous: &previous)
-        driver.prepend((0 ..< 5).map { .user(UserMessage(id: "u\($0)", text: "x", parentToolUseID: nil)) })
+        // A page reaching below index 0 (a daemon's older part, #648).
+        driver.prepend((-2 ..< 5).map { .user(UserMessage(id: "u\($0)", text: "x", parentToolUseID: nil)) })
         driver.publish()
         Self.check(driver, transcript, previous: &previous)
+        #expect(driver.conversation.baseIndex == -2)
+        #expect(Set(previous?.map(\.id) ?? []).count == 8)
         #expect(previous?.changes == nil)
         #expect(transcript.counters.fullBuilds == 2)
         // A revision the journal no longer has: rebuild too.

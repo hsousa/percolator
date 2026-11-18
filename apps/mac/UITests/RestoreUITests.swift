@@ -103,12 +103,27 @@ final class RestoreUITests: PercolatorUITestCase {
         XCTAssertFalse(element("workspace").exists, "the closed window's selection is not restored")
     }
 
+    /// Waits until a project's `sessions.json` mentions `needle`. The daemon writes session changes (a layout among
+    /// them) behind, up to 2 s later (`StateStore.defaultSaveDelay`, #646), and a SIGKILL flushes nothing: a daemon
+    /// killed sooner comes back without the change.
+    private func waitForSavedSessions(containing needle: String) async throws {
+        let projects = daemon.home.appending(path: "projects")
+        _ = try await daemon.poll("sessions.json mentioning \(needle)", timeout: .seconds(10)) {
+            let directories = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
+            let saved = directories.contains { directory in
+                (try? String(contentsOf: directory.appending(path: "sessions.json"), encoding: .utf8))?.contains(needle) ?? false
+            }
+            return saved ? true : nil
+        }
+    }
+
     func testRelaunchAfterTheDaemonWasKilledBringsEverythingBack() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         selectHome(timeout: 20)
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
+        try await waitForSavedSessions(containing: "\"diff\"")
 
         quitGracefully()
         daemon.kill()

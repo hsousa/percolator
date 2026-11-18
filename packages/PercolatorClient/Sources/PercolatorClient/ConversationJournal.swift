@@ -37,7 +37,7 @@ struct ConversationJournal {
     mutating func note(_ event: AgentEvent, itemCount: Int, activity: some Sequence<String>, in conversation: Conversation) {
         let base = conversation.baseIndex
         if conversation.items.count > itemCount {
-            pending.items.insert(integersIn: base + itemCount ..< base + conversation.items.count)
+            noteItems(base + itemCount ..< base + conversation.items.count)
         }
         switch event {
         case .messageStarted(let start): noteAssistant(start.messageID, in: conversation)
@@ -84,6 +84,14 @@ struct ConversationJournal {
     private mutating func noteAssistant(_ id: String, in conversation: Conversation) {
         guard let offset = conversation.items.lastIndex(where: { if case .assistant(let message) = $0 { message.id == id } else { false } })
         else { return }
-        pending.items.insert(conversation.baseIndex + offset)
+        let index = conversation.baseIndex + offset
+        noteItems(index ..< index + 1)
+    }
+
+    /// Notes the items at absolute `indexes`. An `IndexSet` holds no negative index (an older part paged in below 0,
+    /// #648), so a change there is a reset: rebuild everything.
+    private mutating func noteItems(_ indexes: Range<Int>) {
+        guard indexes.lowerBound >= 0 else { return noteReset() }
+        pending.items.insert(integersIn: indexes)
     }
 }

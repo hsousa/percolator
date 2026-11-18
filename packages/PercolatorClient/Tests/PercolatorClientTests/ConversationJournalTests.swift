@@ -33,6 +33,23 @@ import Testing
         #expect(journal.changes(since: 2) == ConversationChanges())
     }
 
+    /// Items below index 0 (an older part paged in, #648) don't fit an `IndexSet`: a change there is a reset.
+    @Test func aChangeBelowIndexZeroIsAReset() {
+        var conversation = Conversation(baseIndex: -3)
+        var journal = ConversationJournal()
+        Self.apply(.messageStarted(MessageStart(messageID: "a", parentToolUseID: nil)), to: &conversation, &journal)
+        journal.commit()
+        #expect(journal.changes(since: 0) == nil)
+        Self.apply(Self.delta("a", "hi"), to: &conversation, &journal)
+        journal.commit()
+        #expect(journal.changes(since: 1) == nil)
+        // Back above zero: noted as usual.
+        conversation.baseIndex = 4
+        Self.apply(Self.delta("a", "!"), to: &conversation, &journal)
+        journal.commit()
+        #expect(journal.changes(since: 2) == ConversationChanges(items: IndexSet([4])))
+    }
+
     @Test func toolResultsActivityAndTheTurnEndNoteTheirTools() {
         var conversation = Conversation()
         var journal = ConversationJournal()

@@ -185,8 +185,10 @@ extension TranscriptDrawnCell {
 
         override func accessibilityFrame() -> NSRect {
             guard let cell else { return .zero }
+            // Accessibility calls in on main. A held element frames at the row as it is now (#787): a change since only
+            // marked the row.
+            MainActor.assumeIsolated { cell.buildAccessibilityChildrenIfNeeded() }
             let rect = rectInCell
-            // Accessibility calls in on main.
             return MainActor.assumeIsolated {
                 guard let window = cell.window else { return .zero }
                 return window.convertToScreen(cell.convert(rect, to: nil))

@@ -76,7 +76,7 @@ final class TranscriptDrawnCell: NSView {
     /// What the table overlay's strip of this row shows (#739): the cell carries it as accessibility elements
     /// (`stripElement`), where XCUITest and VoiceOver reach it.
     var stripReport: MessageStripReport? {
-        didSet { if stripReport != oldValue { updateAccessibilityChildren() } }
+        didSet { if stripReport != oldValue { invalidateAccessibilityChildren() } }
     }
     /// The strip's element (`message-toolbar-<row>`) on a message row, kept for reuse.
     var stripElement: StripElement?
@@ -103,6 +103,13 @@ final class TranscriptDrawnCell: NSView {
     /// The rows the region elements were made for: layout passes update them in place (VoiceOver keeps its focus).
     var regionsFor: (id: String, version: Int)?
     var regionElements: [NSAccessibilityElement] = []
+    /// The row changed since its elements were built (#787): they are built when accessibility asks
+    /// (`buildAccessibilityChildrenIfNeeded`), never at placement.
+    var accessibilityStale = true
+    /// How many times the elements were built (tests: a row nobody reads builds none).
+    var accessibilityBuilds = 0
+    /// Posts an accessibility notification (tests record it).
+    var postAccessibility: (Any, NSAccessibility.Notification) -> Void = { NSAccessibility.post(element: $0, notification: $1) }
     private var thumbnails: [String: Thumbnail] = [:]
     private var thumbnailLoads: [String: Task<Void, Never>] = [:]
     /// What the mouse went down on: released on it, it acts.
@@ -309,7 +316,7 @@ final class TranscriptDrawnCell: NSView {
         placeCopies(copies)
         updateClipHighlights()
         rowLinks = rowLayout?.links(geometry: geometry, isShown: isShown) ?? []
-        updateAccessibilityChildren()
+        invalidateAccessibilityChildren()
         window?.invalidateCursorRects(for: self)
     }
 
@@ -490,7 +497,7 @@ final class TranscriptDrawnCell: NSView {
                 self.thumbnails[key] = image.map(Thumbnail.image) ?? .unavailable
                 self.needsDisplay = true
                 // Loaded: the image's button; unreadable: its note.
-                self.updateAccessibilityChildren()
+                self.invalidateAccessibilityChildren()
             }
         }
     }

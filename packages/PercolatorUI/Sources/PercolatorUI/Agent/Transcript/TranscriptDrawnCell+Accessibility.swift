@@ -6,8 +6,8 @@ import AppKit
 extension TranscriptDrawnCell {
     // MARK: Accessibility (#741)
 
-    /// Every row is a group: its regions in reading order (`updateAccessibilityChildren`), each with its links, its
-    /// native views beside them.
+    /// Every row is a group: its regions in reading order, each with its links, its native views beside them, built
+    /// when asked for (`buildAccessibilityChildrenIfNeeded`).
     func updateAccessibility() {
         guard rowLayout != nil else { return }
         // A group: its regions and native views are its children (an ignored container hides views listed in it).
@@ -29,9 +29,42 @@ extension TranscriptDrawnCell {
         return (key, rowLayout.folds.first { $0.key == key }?.expandsByDefault ?? false)
     }
 
+    /// The row changed (placement, strip report, image state): its elements are built again when next asked for
+    /// (#787: building them per placement cost every switch and scroll, read or not). A client that read the row since
+    /// its last change is told to read again; a row nobody read, or out of a window, tells nobody.
+    func invalidateAccessibilityChildren() {
+        guard !accessibilityStale else { return }
+        accessibilityStale = true
+        if window != nil { postAccessibility(self, .layoutChanged) }
+    }
+
+    /// Builds the row's elements if it changed since they were built. Every way accessibility reads them calls this
+    /// first: the children, a hit test, an element's frame.
+    func buildAccessibilityChildrenIfNeeded() {
+        guard accessibilityStale, rowLayout != nil else { return }
+        accessibilityStale = false
+        accessibilityBuilds += 1
+        updateAccessibilityChildren()
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        buildAccessibilityChildrenIfNeeded()
+        return super.accessibilityChildren()
+    }
+
+    override func accessibilityVisibleChildren() -> [Any]? {
+        buildAccessibilityChildrenIfNeeded()
+        return super.accessibilityVisibleChildren()
+    }
+
+    override func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol]? {
+        buildAccessibilityChildrenIfNeeded()
+        return super.accessibilityChildrenInNavigationOrder()
+    }
+
     /// The region elements for the current state, at their frames in the cell, each with its links, then the shown
-    /// native views.
-    func updateAccessibilityChildren() {
+    /// native views. Only through `buildAccessibilityChildrenIfNeeded`.
+    private func updateAccessibilityChildren() {
         guard let rowLayout else { return }
         let x = Self.contentX(width: Double(bounds.width))
         let geometry = self.geometry
@@ -202,6 +235,7 @@ extension TranscriptDrawnCell {
     }
 
     private func regionHitTest(_ point: NSPoint) -> Any? {
+        buildAccessibilityChildrenIfNeeded()
         guard let window, !regionElements.isEmpty || stripElement != nil else { return super.accessibilityHitTest(point) }
         let inCell = convert(window.convertPoint(fromScreen: point), from: nil)
         if let hit = stripHit(inCell) { return hit }
@@ -217,8 +251,11 @@ extension TranscriptDrawnCell {
         return hit ?? super.accessibilityHitTest(point)
     }
 
-    /// The regions' elements (for tests).
-    var accessibilityRegions: [NSAccessibilityElement] { regionElements }
+    /// The regions' elements, built as accessibility would read them (for tests).
+    var accessibilityRegions: [NSAccessibilityElement] {
+        buildAccessibilityChildrenIfNeeded()
+        return regionElements
+    }
 
     /// A region as an element; a toggle's press toggles the row. Its screen frame is computed from the cell each time
     /// (the cell is flipped, scrolls and moves; a stored parent-space frame would be mirrored or stale).

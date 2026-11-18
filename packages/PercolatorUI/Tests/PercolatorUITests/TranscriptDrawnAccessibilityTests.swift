@@ -248,5 +248,131 @@ import Testing
         cell.sentAt = Date()
         #expect(Self.regions(cell).allSatisfy { Self.sent($0).isEmpty }, "no message actions: not a message row")
     }
+
+    // MARK: On demand (#787)
+
+    /// The layout-changed notifications a cell posted.
+    @MainActor final class Posted {
+        var count = 0
+
+        func watch(_ cell: TranscriptDrawnCell) {
+            cell.postAccessibility = { [self] element, notification in
+                if element as AnyObject === cell, notification == .layoutChanged { count += 1 }
+            }
+        }
+    }
+
+    static func window(_ cell: TranscriptDrawnCell) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Status.width, height: cell.frame.height),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(cell)
+        return window
+    }
+
+    /// Showing, laying out, a strip report and a resize build nothing: nobody asked for the row's elements.
+    @Test func placingARowBuildsNoElements() throws {
+        let (cell, _) = try Status.cell(Links.reply)
+        cell.messageActions = { [] }
+        cell.layout()
+        cell.stripReport = MessageStripReport(isShown: true, items: [])
+        cell.setFrameSize(NSSize(width: Status.width + 40, height: cell.frame.height))
+        cell.layout()
+        #expect(cell.accessibilityBuilds == 0)
+        #expect(cell.regionElements.isEmpty && cell.stripElement == nil)
+    }
+
+    /// The children are built when asked for, once per change: a second read of an unchanged row builds nothing.
+    @Test func theChildrenAreBuiltWhenAskedForOncePerChange() throws {
+        let (cell, _) = try Status.cell(Links.reply)
+        let children = try #require(cell.accessibilityChildren())
+        #expect(children.contains { $0 is TranscriptDrawnCell.RegionElement })
+        #expect(cell.accessibilityBuilds == 1)
+        _ = cell.accessibilityChildren()
+        _ = cell.accessibilityRegions
+        #expect(cell.accessibilityBuilds == 1, "unchanged: the cached elements")
+        cell.placeSubviews()
+        #expect(cell.accessibilityBuilds == 1, "a placement only invalidates")
+        _ = cell.accessibilityChildren()
+        #expect(cell.accessibilityBuilds == 2)
+    }
+
+    /// Every way in builds first: the visible and navigation-order children, a hit test.
+    @Test func everyEntryPointBuilds() throws {
+        let (visible, _) = try Status.cell(Links.reply)
+        _ = visible.accessibilityVisibleChildren()
+        #expect(visible.accessibilityBuilds == 1)
+        let (ordered, _) = try Status.cell(Links.reply)
+        _ = ordered.accessibilityChildrenInNavigationOrder()
+        #expect(ordered.accessibilityBuilds == 1)
+
+        let (cell, layout) = try Status.cell(Links.reply)
+        let window = Self.window(cell)
+        let region = try #require(cell.accessibleRegions(of: layout).first)
+        let x = TranscriptDrawnCell.contentX(width: Double(cell.bounds.width))
+        let inCell = CGRect(x: region.rect.midX + x, y: region.rect.midY, width: 0, height: 0)
+        let point = window.convertToScreen(cell.convert(inCell, to: nil)).origin
+        #expect(cell.accessibilityBuilds == 0)
+        #expect(cell.accessibilityHitTest(point) is TranscriptDrawnCell.CellElement)
+        #expect(cell.accessibilityBuilds == 1)
+    }
+
+    /// An element a client holds answers its frame as the row is now, without the children being read again.
+    @Test func aHeldElementFramesAtTheRowAsItIsNow() throws {
+        let (cell, _) = try Status.cell(Links.reply)
+        let window = Self.window(cell)
+        let element = try #require(Self.regions(cell).first)
+        let before = element.accessibilityFrame()
+        cell.setFrameSize(NSSize(width: Status.width + 40, height: cell.frame.height))
+        cell.layout()
+        let moved = TranscriptDrawnCell.contentX(width: Status.width + 40) - TranscriptDrawnCell.contentX(width: Status.width)
+        #expect(moved != 0)
+        #expect(abs(element.accessibilityFrame().minX - before.minX - moved) < 0.5)
+        #expect(Self.regions(cell).first === element, "kept: VoiceOver's focus stays")
+        _ = window
+    }
+
+    /// A change tells accessibility to read again only when a client read the row since the last change, and only in a
+    /// window.
+    @Test func aChangeIsPostedOnlyForARowThatWasRead() throws {
+        let (cell, _) = try Status.cell(Links.reply)
+        cell.messageActions = { [] }
+        let posted = Posted()
+        posted.watch(cell)
+        let window = Self.window(cell)
+        cell.placeSubviews()
+        cell.stripReport = MessageStripReport(isShown: true, items: [])
+        #expect(posted.count == 0, "never read: nobody to tell")
+        _ = cell.accessibilityChildren()
+        cell.stripReport = MessageStripReport(isShown: false, items: [])
+        #expect(posted.count == 1)
+        cell.placeSubviews()
+        #expect(posted.count == 1, "not read since: told already")
+        _ = cell.accessibilityChildren()
+        cell.placeSubviews()
+        #expect(posted.count == 2)
+        _ = cell.accessibilityChildren()
+        cell.removeFromSuperview()
+        cell.placeSubviews()
+        #expect(posted.count == 2, "out of a window: no client holds it")
+        _ = window
+    }
+
+    /// Opening a transcript and scrolling it build no row's elements; reading one row builds that row only.
+    @Test func openingAndScrollingATranscriptBuildNoElements() async throws {
+        let model = TranscriptRenderTests.Model(TranscriptOpenBenchmark.rows(turns: 40), hasMore: false)
+        let probe = try await TranscriptOpenCostTests.opened(model)
+        let table = try #require(probe.table)
+        func builds() -> Int { TranscriptDrawnRowsTests.drawnCells(probe).values.reduce(0) { $0 + $1.accessibilityBuilds } }
+        #expect(!TranscriptDrawnRowsTests.drawnCells(probe).isEmpty)
+        #expect(builds() == 0, "opened")
+        await probe.scroll(to: table.bounds.height / 2)
+        await probe.scrollToTop()
+        #expect(!TranscriptDrawnRowsTests.drawnCells(probe).isEmpty)
+        #expect(builds() == 0, "scrolled")
+        let cell = try #require(TranscriptDrawnRowsTests.drawnCells(probe).values.first)
+        #expect(cell.accessibilityChildren()?.isEmpty == false)
+        #expect(builds() == 1)
+    }
 }
 #endif

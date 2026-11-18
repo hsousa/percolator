@@ -1,0 +1,1 @@
+INTERNAL: Transcript rows build their accessibility elements when VoiceOver or a UI test asks, not each time a row is shown. (#787)

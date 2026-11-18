@@ -59,10 +59,18 @@ class PercolatorUITestCase: XCTestCase {
     /// the window, so a test would depend on the previous one. A suite testing restore turns it on.
     var restoresWindows: Bool { false }
 
+    /// The main window's frame at every launch, in AppKit's saved-frame form (frame, then the screen it was saved on);
+    /// AppKit fits it to a smaller screen (the VM's 1024x768). The scene's default size.
+    static let mainWindowFrame = "40 40 1100 720 0 0 1440 900 "
+
     func launchApp(extraArguments: [String] = []) {
         app = XCUIApplication()
         app.launchEnvironment["PERCOLATOR_HOME"] = daemon.home.path
         app.launchArguments += ["-UITesting", "-SkipDaemonRegistration"] + extraArguments
+        // AppKit saves the main window's frame per bundle ID (`NSWindow Frame main-AppWindow-1`), outside the throwaway
+        // home and untouched by `-ApplePersistenceIgnoreState`: a test that resizes the window (`SettingsWindowUITests`)
+        // left every later one a narrow window (#782). As an argument it overrides the saved frame and is never saved.
+        app.launchArguments += ["-NSWindow Frame main-AppWindow-1", Self.mainWindowFrame]
         if !restoresWindows { app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"] }
         app.launch()
         // On the host's own screen another app (the terminal running the tests) can keep focus, leaving the window

@@ -1,0 +1,1 @@
+INTERNAL: Mac UI tests launch with a fixed main window frame, so a test that resizes the window no longer leaves later ones a narrow window. (#782)
